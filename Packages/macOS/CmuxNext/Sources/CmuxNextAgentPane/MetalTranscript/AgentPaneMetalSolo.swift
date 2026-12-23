@@ -148,8 +148,13 @@ extension AgentPaneMetalSide {
             return
         }
         guard !pane.holdsPageAway else { return }
+        view.openings = overlays(pane) + rows.live.openings(in: view)
+    }
+
+    /// Where the page's popups and bars are, in the view.
+    func overlays(_ pane: AgentPaneView) -> [MetalTranscriptNSView.Opening] {
         let page = pane.page?.frame ?? pane.webView.frame
-        view.openings = pane.model.sessionInfo.overlays.compactMap { overlay in
+        return pane.model.sessionInfo.overlays.compactMap { overlay in
             let zoom = pane.pageBoxZoom(overlay.zoom)
             let box = AgentPaneView.sessionInfoOverlayRect(overlay.rect, page: page, zoom: zoom, flipped: pane.isFlipped)
             let rect = view.convert(box, from: pane)

@@ -130,6 +130,9 @@ final class TranscriptRenderer {
         pictures = pictures.filter { near.contains($0.key) }
     }
 
+    /// Frees those pictures.
+    func dropPictures(where goes: (String) -> Bool) { pictures = pictures.filter { !goes($0.key) } }
+
     struct Overlay {
         var selection: TranscriptSelection?
         /// The control under the pointer, and whether it is held down (its hover or pressed fill).

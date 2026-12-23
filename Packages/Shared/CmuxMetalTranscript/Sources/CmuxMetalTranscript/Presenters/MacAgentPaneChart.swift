@@ -21,9 +21,16 @@ extension MacAgentPanePresenter {
         static let expand = "expand"
     }
 
+    /// What stands for a card of its host's until there is a picture of it (`.acpmux-render-card`, `.acpmux-tour`): as round, and with
+    /// its title where the card has it.
+    private enum Live {
+        static let radius: Float = 12, left: CGFloat = 18, top: CGFloat = 4, head: CGFloat = 30
+    }
+
     /// How tall the card is without its source, and where its picture goes, from the card's own corner. `sized`: that is the
     /// picture's shape.
     func chartBox(_ chart: RichChart, _ failure: String, width: CGFloat, context: BlockLayoutContext) -> (height: CGFloat, picture: CGRect, sized: Bool) {
+        if let live = chart.live { return (live.height, CGRect(x: 0, y: 0, width: width, height: live.height), true) }
         if chart.showsSource {
             let words = chart.failed ? chartWords(failure, top: 0, left: 0, width: width, context: context).bottom + 2 * Chart.words.height : 0
             return (Chart.bar + words, .zero, true)
@@ -51,6 +58,14 @@ extension MacAgentPanePresenter {
     func chart(_ chart: RichChart, _ failure: String, y: CGFloat, left: CGFloat, width: CGFloat, context: BlockLayoutContext) -> LaidBlock {
         let box = chartBox(chart, failure, width: width, context: context), card = CGRect(x: left, y: y, width: width, height: box.height)
         var drawn = DrawnPieces()
+        if chart.live != nil {
+            drawn.rects.append(PlacedRect(rect: card, color: MacColor.card.index, radius: Live.radius))
+            let line = faces.bar.line
+            drawn.glyphs += ellipsized(chart.label, font: faces.bar.regular, color: MacColor.muted.index, left: left + Live.left, top: y + Live.top + (Live.head - line) / 2,
+                                       width: max(0, width - 2 * Live.left), line: line, context: context).glyphs
+            drawn.pictures.append(PlacedPicture(src: chart.src, frame: card.insetBy(dx: -RichChart.Live.line, dy: -RichChart.Live.line), radius: 0, outline: TranscriptPalette.clear, sized: true))
+            return Self.empty.with(height: card.maxY).with(drawn)
+        }
         drawn.rects.append(PlacedRect(rect: CGRect(x: left, y: y, width: width, height: Chart.bar), color: MacColor.card.index, radius: Chart.radius, corners: 3))
         // The ring shows through the bar's fill. Over the source it has no foot: that is the source's own, one pixel down (it draws over this).
         let ring = CGRect(x: left, y: y, width: width, height: box.height + (chart.showsSource ? 1 : 0))

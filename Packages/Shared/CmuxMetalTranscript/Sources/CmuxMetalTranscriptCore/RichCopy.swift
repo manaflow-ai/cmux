@@ -96,6 +96,11 @@ struct RichCopy {
                 lines += rows.map { row in row.map { $0.map(\.text).joined() }.joined(separator: "\t") }
             case .strip: continue
             // Its source, though a picture shows. Else that is the leaf after it, under why there is none.
+            case .chart(let chart) where chart.live != nil && chart.source.isEmpty:
+                // Its host said what it is called and no more: its title, as the page's copy.
+                guard !chart.label.isEmpty else { continue }
+                node = .words([.text(chart.label)], own: leaf.own)
+                lines.append(chart.label)
             case .chart(let chart) where !chart.showsSource:
                 node = .code(tag: Self.tag(chart.tag), chart.source)
                 lines.append(chart.source)

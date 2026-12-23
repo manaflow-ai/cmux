@@ -41,7 +41,7 @@ public struct PageReply: Sendable {
     public mutating func replace(_ range: Range<Int>, with new: [PageBlock]) -> Change {
         // The room over a block depends on the one before it and on whether either ends the message; a block's place, which
         // its buttons name, on how many are before it.
-        let old = range.lowerBound > 0 && (blocks[range.lowerBound - 1].isTable || blocks[range.lowerBound - 1].isChart) ? range.lowerBound - 1 : range.lowerBound
+        let old = range.lowerBound > 0 && (blocks[range.lowerBound - 1].isTable || blocks[range.lowerBound - 1].isChart || blocks[range.lowerBound - 1].live != nil) ? range.lowerBound - 1 : range.lowerBound
         let end = new.count != range.count ? blocks.count : min(range.upperBound + 1, blocks.count)
         let kept = end - range.upperBound
         blocks.replaceSubrange(range, with: new)
@@ -81,8 +81,8 @@ public struct PageReply: Sendable {
     private func gap(over index: Int) -> CGFloat {
         guard index > 0, !blocks[index - 1].isLiteral, !blocks[index].isLiteral else { return 0 }
         var room: CGFloat = 12
-        if index > 1 { room += blocks[index - 1].isTable ? 14 : blocks[index - 1].isCard ? 19 : blocks[index - 1].isChart ? 8 : 0 }
-        if index < blocks.count - 1 { room += blocks[index].isTable ? 6.5 : blocks[index].isChart ? 8 : 0 }
+        if index > 1 { room += blocks[index - 1].live?.under ?? (blocks[index - 1].isTable ? 14 : blocks[index - 1].isCard ? 19 : blocks[index - 1].isChart ? 8 : 0) }
+        if index < blocks.count - 1 { room += blocks[index].live?.over ?? (blocks[index].isTable ? 6.5 : blocks[index].isChart ? 8 : 0) }
         return isField ? room + blocks[index - 1].fieldMargins.under + blocks[index].fieldMargins.over : room
     }
 
@@ -117,8 +117,18 @@ extension PageReply: Codable {
 
 private extension PageBlock {
     var isTable: Bool { if case .table = self { true } else { false } }
-    var isCard: Bool { if case .code(let code) = self { code.chart == nil } else { false } }
+    var isCard: Bool { if case .code(let code) = self { code.chart == nil && code.live == nil } else { false } }
     var isChart: Bool { if case .code(let code) = self { code.chart != nil } else { false } }
+    /// A card of the page's own: its margins (`.acpmux-tour`, `.acpmux-render-card`).
+    var live: RichChart.Live? {
+        guard case .code(let code) = self, let live = code.live else { return nil }
+        let (over, under): (CGFloat, CGFloat) = switch code.as {
+        case "tour": (4, 4)
+        case "preview", "render": (0, 8)
+        default: (0, 0)
+        }
+        return .init(id: live.id, height: max(1, live.h), over: over, under: under)
+    }
     var isList: Bool { if case .list = self { true } else { false } }
     var isMath: Bool { if case .math = self { true } else { false } }
     /// Words of a prompt as typed or pasted, in no Markdown, or what stands under them; and what a search or a read found.
@@ -212,7 +222,7 @@ private struct PageLeaves {
         // A list in a list has none (`.cv-list .cv-list`), one under a paragraph of a quote 3.5.
         case .list: (over, under) = depth > 0 ? (0, 0) : (last?.isParagraph == true ? 3.5 : 0, next?.isList == true ? 0 : 6.5)
         case .table: (over, under) = (6.5, 14)
-        case .code: (over, under) = block.isChart ? (8, 8) : (0, 19)
+        case .code: (over, under) = block.live.map { ($0.over, $0.under) } ?? (block.isChart ? (8, 8) : (0, 19))
         case .math: (over, under) = (last?.isParagraph == true ? 12 : last?.isMath == true ? -1 : 0, 13.5)
         case .notes, .typed, .paste, .strip, .hits, .peek: (over, under) = (0, 0)
         }
@@ -243,6 +253,12 @@ private struct PageLeaves {
         case .table(let table): self.table(table, at: place, left: left)
         case .code(let code):
             if let chart = code.chart { self.chart(chart, code, at: place, left: left); break }
+            if let live = block.live {
+                var card = RichChart(label: code.label ?? "", src: RichPicture.live(live.id), tag: code.lang, source: code.code, place: place)
+                card.live = live
+                emit(.chart(card), left: left)
+                break
+            }
             let card = RichCode(tag: code.lang, label: code.label, plain: code.open == true || code.as == "plain", diagram: code.as == "tree",
                                 wraps: code.wrap, panel: code.panel == true, place: place)
             emit(.code(card), left: left) { $1 += Array(code.code.utf8) }

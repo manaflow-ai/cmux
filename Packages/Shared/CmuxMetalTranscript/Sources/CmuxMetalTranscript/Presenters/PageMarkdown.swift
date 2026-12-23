@@ -112,6 +112,13 @@ public struct PageCode: Codable, Equatable, Sendable {
     public var `as`: String?
     /// Of a chart: its card. `label` and `wrap` are then its source's.
     public var chart: PageChart?
+    /// Of a preview, a render or a tour: the page draws the card itself, over the room kept for it.
+    public var live: PageLive?
+}
+
+/// A card of the page's own (webviews InlinePreview.tsx, RenderCard.tsx, TourBlock.tsx): what the page calls it, and how tall it is.
+public struct PageLive: Codable, Equatable, Sendable {
+    public var id: String, h: Double
 }
 
 /// A chart's card (webviews DiagramBlock.tsx). The page draws the picture and sends it when it is asked for by `pic`.
