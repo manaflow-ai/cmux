@@ -391,6 +391,15 @@ pub trait Backend: Send + Sync {
     /// answer: the grant then, or None while the dialog is still open. Only `camera_request` calls
     /// this, and only while the grant is [`Camera::NotDetermined`].
     fn request_camera(&self, wait: Duration) -> Option<Camera>;
+    /// This process's id. macOS shows a background process's Camera dialog only once that process
+    /// is the active app (tccd "Delaying prompt" until then; 2026-12-22, the helper's ask waited
+    /// unseen), so the app yields activation to this pid before `camera_request`.
+    fn pid(&self) -> u32 {
+        std::process::id()
+    }
+    /// Gives activation back to `pid` (the app that yielded it) once the person answered the
+    /// dialog, if this process is still the active one.
+    fn hand_back(&self, pid: i32);
     /// The capture devices, once one named `name` appears or `wait` passes.
     fn devices(&self, name: &str, wait: Duration) -> Vec<DeviceInfo>;
     /// Starts the capture device `unique_id`, delivering to `sink`.

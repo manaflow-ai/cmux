@@ -226,4 +226,27 @@ import Testing
         early.refused = true
         #expect(early.mayRetry(camera: unasked))
     }
+
+    /// macOS showed no Camera dialog for the helper asked from the background (2026-12-22, iPhone 16 Plus: tccd
+    /// "Delaying prompt", the pane stayed on stills): the ask hands the helper the front, by the pid its status
+    /// named, and passes cmux's pid back; with cmux not active nothing is handed and the ask goes as before.
+    @Test func theCameraAskHandsTheHelperTheFrontWhileCmuxIsActive() async {
+        let pids = Mutex<[Int32]>([])
+        for active in [true, false] {
+            let host = FakeCaptureHost { fields in
+                fields["op"] as? String == "camera_status" ? ["camera": "not_determined", "pid": 4242]
+                    : ["camera": "granted", "asked": true, "answered": true]
+            }
+            let capture = IPhoneLiveCapture(host: host, deviceName: { _ in "iPhone" }, frontForDialog: { pid in
+                pids.withLock { $0.append(pid) }
+                return active ? 77 : nil
+            })
+            #expect(await capture.camera() == .notDetermined)
+            #expect(await capture.requestCamera().access == .granted)
+            let ask = host.requests.last
+            #expect(ask?["op"] as? String == "camera_request")
+            #expect(ask?["return_pid"] as? Int == (active ? 77 : nil))
+        }
+        #expect(pids.withLock { $0 } == [4242, 4242])
+    }
 }

@@ -51,6 +51,9 @@ impl Drop for FakeStream {
     }
 }
 
+/// The fake helper's process id.
+const FAKE_PID: u32 = 4242;
+
 /// AVFoundation's part, faked: its devices, the grant, and the sinks of the open sessions, so a
 /// test delivers frames from its own thread as the capture queue would.
 struct Fake {
@@ -60,6 +63,8 @@ struct Fake {
     /// times it was shown.
     answer: Option<Camera>,
     asked: Mutex<usize>,
+    /// The apps activation was given back to after an answered dialog.
+    handed_back: Mutex<Vec<i32>>,
     sinks: Mutex<Vec<(String, Arc<dyn FrameSink>)>>,
     events: Mutex<Sender<Event>>,
     /// A first frame each open delivers at once, from another thread.
@@ -76,6 +81,7 @@ impl Fake {
             camera: Mutex::new(Camera::Granted),
             answer: None,
             asked: Mutex::new(0),
+            handed_back: Mutex::default(),
             sinks: Mutex::default(),
             events: Mutex::new(events),
             first,
@@ -100,6 +106,14 @@ impl Backend for Fake {
         let answer = self.answer?;
         *self.camera.lock().unwrap() = answer;
         Some(answer)
+    }
+
+    fn pid(&self) -> u32 {
+        FAKE_PID
+    }
+
+    fn hand_back(&self, pid: i32) {
+        self.handed_back.lock().unwrap().push(pid);
     }
 
     fn devices(&self, _name: &str, _wait: Duration) -> Vec<DeviceInfo> {
@@ -213,6 +227,7 @@ fn camera_fake(camera: Camera, answer: Option<Camera>) -> Arc<Fake> {
         camera: Mutex::new(camera),
         answer,
         asked: Mutex::new(0),
+        handed_back: Mutex::default(),
         sinks: Mutex::default(),
         events: Mutex::new(events),
         first: None,
@@ -244,7 +259,10 @@ fn camera_status_reads_the_grant_and_never_asks() {
     ] {
         let fake = camera_fake(camera, Some(Camera::Granted));
         let hub = Hub::new(fake.clone());
-        assert_eq!(hub.handle(&json!({"op": "camera_status"})).unwrap(), json!({"camera": wire}));
+        assert_eq!(
+            hub.handle(&json!({"op": "camera_status"})).unwrap(),
+            json!({"camera": wire, "pid": FAKE_PID})
+        );
         assert_eq!(*fake.asked.lock().unwrap(), 0);
         hub.close();
     }
@@ -584,4 +602,33 @@ fn a_reader_that_stops_reading_ends_its_connection_and_the_session_stops() {
     assert!(!hub.running("u"));
     drop(stalled);
     hub.close();
+}
+
+/// macOS shows a background helper's Camera dialog only while it is the active app, so the app
+/// yields activation to the pid `camera_status` names and passes its own as `return_pid`; the
+/// helper gives activation back once the person answered, and keeps it while the dialog is open
+/// (2026-12-22: tccd delayed the dialog unseen and the live screen never started).
+#[test]
+fn camera_request_gives_activation_back_only_after_an_answer() {
+    let request = json!({"op": "camera_request", "return_pid": 77});
+    let answered = camera_fake(Camera::NotDetermined, Some(Camera::Granted));
+    let hub = Hub::new(answered.clone());
+    assert_eq!(hub.handle(&request).unwrap()["answered"], json!(true));
+    assert_eq!(*answered.handed_back.lock().unwrap(), vec![77]);
+    // Decided now: nothing was asked, so nothing is handed back.
+    hub.handle(&request).unwrap();
+    assert_eq!(*answered.handed_back.lock().unwrap(), vec![77]);
+    hub.close();
+
+    let open = camera_fake(Camera::NotDetermined, None);
+    let hub = Hub::new(open.clone());
+    assert_eq!(hub.handle(&request).unwrap()["answered"], json!(false));
+    assert!(open.handed_back.lock().unwrap().is_empty(), "the open dialog lost activation");
+    // No return_pid (an older app): answered, nothing handed back.
+    let plain = camera_fake(Camera::NotDetermined, Some(Camera::Denied));
+    let hub2 = Hub::new(plain.clone());
+    hub2.handle(&json!({"op": "camera_request"})).unwrap();
+    assert!(plain.handed_back.lock().unwrap().is_empty());
+    hub.close();
+    hub2.close();
 }

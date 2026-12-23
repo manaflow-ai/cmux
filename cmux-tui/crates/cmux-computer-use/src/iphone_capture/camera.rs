@@ -2,8 +2,10 @@
 //! time (`camera_status`), asked for only when the person presses Allow in the app's iPhone Use
 //! setup (`camera_request`). Nothing else here, and nothing in the hub, ever asks.
 //!
-//! - `camera_status`: `{"camera": STATE}`, read without asking.
-//! - `camera_request`: asks macOS once when the grant was never decided (its one dialog, under the
+//! - `camera_status`: `{"camera": STATE, "pid": PID}`, read without asking. PID is this process:
+//!   macOS shows its Camera dialog only while it is the active app, so the app yields activation
+//!   to it before asking.
+//! - `camera_request` (`return_pid`: the app to give activation back to once answered): asks macOS once when the grant was never decided (its one dialog, under the
 //!   helper's name with its `NSCameraUsageDescription`), then waits up to [`REQUEST_WAIT`] for the
 //!   person's answer: `{"camera": STATE, "asked": bool, "answered": bool}`. A decided grant is
 //!   answered at once (`asked: false`): macOS shows no dialog for it, so the app offers System
@@ -60,20 +62,35 @@ impl Camera {
 /// The answer to a Camera op, or None when `request` is not one.
 pub fn answer(backend: &dyn Backend, request: &Value) -> Option<Result<Value, Failure>> {
     match request.get("op").and_then(Value::as_str)? {
-        "camera_status" => Some(Ok(json!({"camera": backend.camera().wire()}))),
-        "camera_request" => Some(Ok(ask(backend, REQUEST_WAIT))),
+        "camera_status" => {
+            Some(Ok(json!({"camera": backend.camera().wire(), "pid": backend.pid()})))
+        }
+        "camera_request" => {
+            let back = request
+                .get("return_pid")
+                .and_then(Value::as_i64)
+                .and_then(|pid| i32::try_from(pid).ok());
+            Some(Ok(ask(backend, REQUEST_WAIT, back.filter(|pid| *pid > 0))))
+        }
         _ => None,
     }
 }
 
-/// Asks only while the grant is undecided; any other state is answered as it is.
-pub fn ask(backend: &dyn Backend, wait: Duration) -> Value {
+/// Asks only while the grant is undecided; any other state is answered as it is. Once the person
+/// answered a dialog, activation goes back to `back` (the app that yielded it for the dialog); a
+/// dialog still open keeps it, so the dialog stays in front.
+pub fn ask(backend: &dyn Backend, wait: Duration, back: Option<i32>) -> Value {
     let before = backend.camera();
     if before != Camera::NotDetermined {
         return json!({"camera": before.wire(), "asked": false, "answered": true});
     }
     match backend.request_camera(wait) {
-        Some(after) => json!({"camera": after.wire(), "asked": true, "answered": true}),
+        Some(after) => {
+            if let Some(pid) = back {
+                backend.hand_back(pid);
+            }
+            json!({"camera": after.wire(), "asked": true, "answered": true})
+        }
         None => json!({"camera": backend.camera().wire(), "asked": true, "answered": false}),
     }
 }

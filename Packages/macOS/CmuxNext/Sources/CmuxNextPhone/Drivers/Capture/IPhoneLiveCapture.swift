@@ -34,17 +34,25 @@ public final class IPhoneLiveCapture: Sendable {
     /// Lockdown names per phone: read once (a few hundred ms over lockdown), dropped when the helper finds no device
     /// of that name (the phone was renamed or unplugged).
     private let names = Mutex([String: String]())
+    /// The helper's process id, from its last Camera answer (`pid`), so the app can hand it the front for macOS's
+    /// Camera dialog (``requestCamera()``).
+    private let helperPID = Mutex<Int32?>(nil)
+    private let frontForDialog: @MainActor @Sendable (Int32) -> Int32?
 
     /// `host`: the Computer Use helper (``BluetoothHostCall``). `deviceName`: a wired phone's lockdown name (tests).
     public convenience init(host: any BluetoothHosting) {
         self.init(host: host, deviceName: { udid in
             await Task.detached(priority: .userInitiated) { LockdownValues.read(udid: udid)?.deviceName }.value
-        })
+        }, frontForDialog: IPhoneLiveCapture.yieldFront(toHelper:))
     }
 
-    init(host: any BluetoothHosting, deviceName: @escaping @Sendable (String) async -> String?) {
+    /// `frontForDialog`: hands the app's activation to the helper's pid for the Camera dialog and returns the app's
+    /// own pid to give it back to, or nil when the app is not active (tests fake it).
+    init(host: any BluetoothHosting, deviceName: @escaping @Sendable (String) async -> String?,
+         frontForDialog: @escaping @MainActor @Sendable (Int32) -> Int32? = { _ in nil }) {
         self.host = host
         readName = deviceName
+        self.frontForDialog = frontForDialog
     }
 
     /// Writes a PNG of the phone's newest frame to `file`, starting its session if none runs and waiting up to `wait`
@@ -79,16 +87,30 @@ public final class IPhoneLiveCapture: Sendable {
 
     /// The person pressed Allow Camera: the helper asks macOS once while the grant was never decided (its dialog) and
     /// answers the person's choice, or `answered: false` while the dialog is still open (`camera_request`).
+    ///
+    /// macOS shows the helper's dialog only while the helper is the active app; asked from the background it waits
+    /// unseen (2026-12-22: tccd "Delaying prompt", and the live screen never started). So while cmux is active it
+    /// hands the helper the front for the dialog, and the helper gives it back once the person answered
+    /// (`return_pid`). With cmux in the background the dialog waits until the person comes back.
     public func requestCamera() async -> (access: IPhoneCameraAccess?, answered: Bool) {
-        await cameraCall("camera_request")
+        var fields: [String: Any] = ["op": "camera_request"]
+        if let helper = helperPID.withLock({ $0 }), let back = await frontForDialog(helper) {
+            fields["return_pid"] = Int(back)
+        }
+        return await cameraCall(fields)
     }
 
     private func cameraCall(_ op: String) async -> (access: IPhoneCameraAccess?, answered: Bool) {
+        await cameraCall(["op": op])
+    }
+
+    private func cameraCall(_ fields: [String: Any]) async -> (access: IPhoneCameraAccess?, answered: Bool) {
         var access: IPhoneCameraAccess?
         var answered = true
         do {
-            let reply = try await host.call(try JSONSerialization.data(withJSONObject: ["op": op]))
+            let reply = try await host.call(try JSONSerialization.data(withJSONObject: fields))
             let object = try JSONSerialization.jsonObject(with: reply) as? [String: Any]
+            if let pid = (object?["pid"] as? Int).flatMap(Int32.init(exactly:)), pid > 0 { helperPID.withLock { $0 = pid } }
             access = (object?["camera"] as? String).flatMap(IPhoneCameraAccess.init(rawValue:))
             answered = object?["answered"] as? Bool ?? true
         } catch let error as BluetoothHostError where error.code == "capture_unavailable" {

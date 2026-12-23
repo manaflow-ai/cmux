@@ -360,6 +360,13 @@ impl Backend for MacCapture {
         answer.recv_timeout(wait).ok().map(|_| self.camera())
     }
 
+    fn hand_back(&self, pid: i32) {
+        let me = i32::try_from(std::process::id()).ok();
+        if me.is_some() && super::workspace::frontmost_pid() == me {
+            super::workspace::activate(pid);
+        }
+    }
+
     fn devices(&self, name: &str, wait: Duration) -> Vec<DeviceInfo> {
         let Some(api) = api() else { return Vec::new() };
         if !self.prepare(api) {
