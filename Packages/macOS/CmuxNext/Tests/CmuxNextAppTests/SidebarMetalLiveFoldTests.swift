@@ -16,6 +16,10 @@ import Testing
 struct SidebarMetalLiveFoldTests {
     @Test(arguments: ["dark", "light"])
     func aSpinningRowWhoseGroupFoldsAndOpensShowsAgain(_ appearance: String) throws {
+        // Spinners turn only where Reduce Motion is off (`Motion.indicators.animatesLoops`); a display host with it on
+        // turns none, and the test would read a missing spinner as a lost row. Pin it off, in process, for this test.
+        Motion.reduceMotionOverride = false
+        defer { Motion.reduceMotionOverride = nil }
         let host = SidebarListBenchHost()
         let subject = host.current().subject
         defer {
@@ -50,7 +54,7 @@ struct SidebarMetalLiveFoldTests {
         subject.apply([.status(id: id.rawValue, .working)])
         pump(metal, subject, seconds: 0.5)
         let before = look(key, metal, list)
-        print("LIVEFOLD \(appearance) before \(before)")
+        print("LIVEFOLD \(appearance) before \(before) loops=\(Motion.indicators.animatesLoops)")
         try #require(before.isWhole, "the spinning row did not show before the fold: \(before)")
 
         subject.setGroup(group.rawValue, collapsed: true)
@@ -75,6 +79,10 @@ struct SidebarMetalLiveFoldTests {
     /// is live, its own view shows it whole and turning. On cmux23 (r20) the light pass after the dark one drew them as
     /// still rings.
     @Test func spinningRowsKeepTurningAcrossALoadAndALookChange() throws {
+        // Spinners turn only where Reduce Motion is off (`Motion.indicators.animatesLoops`); a display host with it on
+        // turns none, and the test would read a missing spinner as a lost row. Pin it off, in process, for this test.
+        Motion.reduceMotionOverride = false
+        defer { Motion.reduceMotionOverride = nil }
         let host = SidebarListBenchHost()
         let subject = host.current().subject
         defer {

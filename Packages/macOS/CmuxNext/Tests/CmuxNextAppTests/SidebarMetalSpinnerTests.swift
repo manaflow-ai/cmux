@@ -15,6 +15,10 @@ import Testing
 @MainActor @Suite(.serialized, .closesItsWindows, .enabled(if: MTLCreateSystemDefaultDevice() != nil, "the Metal list needs a GPU"))
 struct SidebarMetalSpinnerTests {
     @Test func aSpinningRowIsDrawnByItsOwnView() throws {
+        // Spinners turn only where Reduce Motion is off (`Motion.indicators.animatesLoops`); a display host with it on
+        // turns none, and the test would read a missing spinner as a lost row. Pin it off, in process, for this test.
+        Motion.reduceMotionOverride = false
+        defer { Motion.reduceMotionOverride = nil }
         let host = SidebarListBenchHost()
         let subject = host.current().subject
         defer {
@@ -56,7 +60,7 @@ struct SidebarMetalSpinnerTests {
         settle(metal, subject)
         let spinItems = items()
         print("METALSPINNER spinning=\(metal.liveRows.count) rows=\(metal.counters.spinnerRows) changes=\(metal.counters.spinnerChanges) "
-              + "items=\(spinItems?.map { "\($0.kind)" } ?? []) hasSpinner=\(engine.lastFrame.hasSpinner) idleItems=\(drawnIdle) view=\(viewShows())")
+              + "loops=\(Motion.indicators.animatesLoops) items=\(spinItems?.map { "\($0.kind)" } ?? []) hasSpinner=\(engine.lastFrame.hasSpinner) idleItems=\(drawnIdle) view=\(viewShows())")
         #expect(metal.liveRows.contains(key), "a working row's template turned no spinner")
         #expect(spinItems != nil, "the spinning row has no display in the frame")
         #expect(spinItems?.contains { $0.kind == .spinner } == false, "the Metal list drew the row's spinner")
