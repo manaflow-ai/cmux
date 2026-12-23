@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import os
 
 /// What reached the screen, for a bench: each frame the renderer presented (the surface's frame serial and when it was
 /// shown), each frame's GPU time and the render thread's CPU time. A bench compares lists by what a person sees, so
@@ -7,7 +8,7 @@ import Foundation
 /// thread, a fold on cmux23 (r19) showed no new frame for 450 to 490 ms while the main thread's ticks were on time.
 ///
 /// Thread safe: presents and GPU times arrive on Metal's threads, render CPU on the render queue.
-public final class ListPresentLog: @unchecked Sendable {
+public final class ListPresentLog: Sendable {
     public struct Present: Equatable, Sendable {
         /// The surface's serial of the frame (`ListSurface.frameSerial`).
         public var serial: Int
@@ -37,57 +38,52 @@ public final class ListPresentLog: @unchecked Sendable {
         }
     }
 
-    private let lock = NSLock()
-    private var recording = false
-    private var taken = Taken()
-    private var newest = 0
+    private struct State {
+        var recording = false
+        var taken = Taken()
+        var newest = 0
+    }
+
+    private let state = OSAllocatedUnfairLock(initialState: State())
 
     public init() {}
 
     /// The serial of the newest frame shown (0 before any). Kept whether or not a recording runs.
-    public var newestPresented: Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return newest
-    }
+    public var newestPresented: Int { state.withLock { $0.newest } }
 
     public func begin() {
-        lock.lock()
-        taken = Taken()
-        recording = true
-        lock.unlock()
+        state.withLock {
+            $0.taken = Taken()
+            $0.recording = true
+        }
     }
 
     public func end() -> Taken {
-        lock.lock()
-        defer { lock.unlock() }
-        recording = false
-        let result = taken
-        taken = Taken()
-        return result
+        state.withLock {
+            $0.recording = false
+            let result = $0.taken
+            $0.taken = Taken()
+            return result
+        }
     }
 
     /// A frame reached the screen. `presentedTime` 0 (no time reported) takes `now`, the callback's own time.
     public func presented(serial: Int, presentedTime: Double, now: Double) {
-        lock.lock()
-        defer { lock.unlock() }
-        // Presents can arrive out of order across drawables: the newest shown is the highest serial.
-        if serial > newest { newest = serial }
-        guard recording else { return }
-        let reported = presentedTime > 0
-        taken.presents.append(Present(serial: serial, time: reported ? presentedTime : now, reported: reported))
+        state.withLock {
+            // Presents can arrive out of order across drawables: the newest shown is the highest serial.
+            if serial > $0.newest { $0.newest = serial }
+            guard $0.recording else { return }
+            let reported = presentedTime > 0
+            $0.taken.presents.append(Present(serial: serial, time: reported ? presentedTime : now, reported: reported))
+        }
     }
 
     public func gpu(ms: Double) {
-        lock.lock()
-        if recording { taken.gpuMs.append(ms) }
-        lock.unlock()
+        state.withLock { if $0.recording { $0.taken.gpuMs.append(ms) } }
     }
 
     public func renderCpu(ms: Double) {
-        lock.lock()
-        if recording { taken.renderCpuMs.append(ms) }
-        lock.unlock()
+        state.withLock { if $0.recording { $0.taken.renderCpuMs.append(ms) } }
     }
 }
 
