@@ -46,11 +46,11 @@ import { L } from "../../cloud/strings";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
 import { Popover } from "../../../ui/Popover";
-import { useSettingsRouter, useSettingsSelector, useStore, useCardMemory } from "../context";
+import { deepEqual, useSettingsRouter, useSettingsSelector, useStore, useCardMemory } from "../context";
 import { Switch } from "../editors/ToggleEditor";
 import { Icon } from "../icons";
 import { sectionHref } from "../router";
-import type { ConnectedGitHubRepo, SettingsState, SettingsStore, WorktreeProject } from "../store";
+import type { ConnectedGitHubRepo, SettingsStore, WorktreeProject } from "../store";
 import { t } from "../strings";
 import { CmuxAccountButtons } from "./CmuxAccountButtons";
 import { cmuxAccountView } from "./cmuxAccountView";
@@ -77,7 +77,6 @@ type Listing =
 
 const failureCode = (error: unknown) =>
   typeof error === "object" && error !== null && "code" in error ? String((error as { code: unknown }).code) : "";
-const accountsOf = (state: SettingsState) => state.accounts;
 const LOADING: Listing = { kind: "loading" };
 
 type ProjectPart = "variables" | "script" | "secrets" | "network";
@@ -337,8 +336,11 @@ function createPendingEnvironmentStore(client: EnvironmentClient): { editor: Env
 
 export function EnvironmentsSetup({ title, focus = null }: { title: string; focus?: string | null }) {
   const store = useStore();
-  const accounts = useSettingsSelector(accountsOf);
-  const [accountsRead, setAccountsRead] = useState(!!accounts);
+  const { hasAccounts, cmux } = useSettingsSelector(
+    (state) => ({ hasAccounts: state.accounts !== null, cmux: state.accounts?.cmux ?? null }),
+    deepEqual,
+  );
+  const [accountsRead, setAccountsRead] = useState(hasAccounts);
   useEffect(() => {
     if (accountsRead) return;
     let live = true;
@@ -347,7 +349,7 @@ export function EnvironmentsSetup({ title, focus = null }: { title: string; focu
       live = false;
     };
   }, [store, accountsRead]);
-  const access = projectSetupAccess(accounts?.cmux, accountsRead || !!accounts);
+  const access = projectSetupAccess(cmux, accountsRead || hasAccounts);
   return (
     <div className="project-setup" data-access={access}>
       {access !== "open" && (
@@ -371,7 +373,7 @@ export function EnvironmentsSetup({ title, focus = null }: { title: string; focu
 /** Signed out: the account row's own actions (Sign In, or Open in Browser and Cancel while one runs), in its words. */
 function SignInPrompt() {
   const store = useStore();
-  const cmux = useSettingsSelector(accountsOf)?.cmux;
+  const cmux = useSettingsSelector((state) => state.accounts?.cmux ?? null, deepEqual);
   const line = cmux ? (cmux.busy ? cmuxAccountView(cmux).title : cmux.note) : null;
   return (
     <div className="row" data-environments-unavailable="">
@@ -399,8 +401,7 @@ type AddMode = "repo" | "project" | null;
 function Environments({ title, focus }: { title: string; focus: string | null }) {
   const store = useStore();
   const router = useSettingsRouter();
-  const accounts = useSettingsSelector(accountsOf);
-  const github = accounts?.github;
+  const github = useSettingsSelector((state) => state.accounts?.github, deepEqual);
   const [client] = useState(() => settingsEnvironmentClient(store));
   // The list a visit before showed draws at once (names, setup scripts and plain variables; a secret
   // never carries its value). The editor opens only once this visit's own list answers, and reads its
