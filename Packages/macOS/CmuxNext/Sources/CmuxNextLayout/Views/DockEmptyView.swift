@@ -229,6 +229,7 @@ public final class DockEmptyView: NSView {
 /// pointer; no bezel and no accent.
 @MainActor
 final class DockEmptyButton: NSButton {
+    private var hoverArea: NSTrackingArea?
     var fill: NSColor = .clear { didSet { redraw() } }
     var hover: NSColor = .clear { didSet { redraw() } }
     private var hovered = false { didSet { redraw() } }
@@ -240,8 +241,8 @@ final class DockEmptyButton: NSButton {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
+        // Its own area only: removing every area of the view also dropped AppKit's tool-tip areas.
+        keepVisibleRectTrackingArea(&hoverArea, options: [.mouseEnteredAndExited, .activeInKeyWindow])
     }
 
     override func mouseEntered(with event: NSEvent) { hovered = true }
