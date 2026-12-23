@@ -15,7 +15,11 @@ function weigh(value: unknown): number {
 }
 
 const size = (row: MetalRow) =>
-  80 + (row.text?.length ?? 0) + (row.label?.length ?? 0) + (row.pictures ? weigh(row.pictures) : 0) + (row.md ? weigh(row.md) : 0);
+  80 +
+  (row.text?.length ?? 0) +
+  (row.label?.length ?? 0) +
+  (row.pictures ? weigh(row.pictures) : 0) +
+  (row.md ? weigh(row.md) : 0);
 
 const sizeOf = (op: Exclude<MetalOp, { op: "splice" }>) => 80 + (op.op === "md" ? weigh(op.md) : op.add.length);
 

@@ -138,11 +138,18 @@ test("a right-click in the app reports what one on the page's own row does", asy
 test("a right-click on a picture a call returned is on that picture, small on its line or whole under it", async () => {
   const b = new SimBuilder("menu-shots", "a chat with a call's picture").prompt("Draw the beds.");
   const data = png(40, 30);
-  const content = [{ type: "content", content: { type: "image", mimeType: "image/png", data: data.slice(data.indexOf(",") + 1) } }];
-  call(b, "draw", { title: "mcp__garden__draw", kind: "other", _meta: { claude: { tool: "mcp__garden__draw" } } }, { content });
+  const content = [
+    { type: "content", content: { type: "image", mimeType: "image/png", data: data.slice(data.indexOf(",") + 1) } },
+  ];
+  call(
+    b,
+    "draw",
+    { title: "mcp__garden__draw", kind: "other", _meta: { claude: { tool: "mcp__garden__draw" } } },
+    { content },
+  );
   const { reports } = await reported(b.say("There they are.").turnEnd().build());
   const line = () => one(({ k, pictures }) => k === "line" && pictures !== undefined);
-  for (const isOpen of [true, undefined]) {
+  for (const isOpen of [true, undefined] as const) {
     expect(line().open).toBe(isOpen);
     await open!.say({ menu: { id: line().id, press: line().pictures![0]!.press } });
     expect(reports.pop()).toEqual({ openImage: true, image: true });

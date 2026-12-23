@@ -4,7 +4,12 @@
 import { afterEach, expect, test } from "bun:test";
 import { call, says } from "../../../../test/support/metalCalls";
 import { png } from "../../../../test/support/metalMarkdown";
-import { metalRowsHarness, openAll, type HarnessOptions, type MetalRowsHarness } from "../../../../test/support/metalRowsHarness";
+import {
+  metalRowsHarness,
+  openAll,
+  type HarnessOptions,
+  type MetalRowsHarness,
+} from "../../../../test/support/metalRowsHarness";
 import { ImageViewerContext } from "../conversation/imageViewerContext";
 import { SimBuilder } from "../sim/script";
 import { MOUNTED_CAPTURES, NEAR } from "./RowSource";
@@ -34,7 +39,9 @@ async function chat(calls: (b: SimBuilder) => void, options: HarnessOptions = {}
   calls(b);
   const scenario = b.say("There they are.").turnEnd().build();
   const around = (transcript: React.ReactNode) => (
-    <ImageViewerContext.Provider value={(...shown) => void viewed.push(shown)}>{transcript}</ImageViewerContext.Provider>
+    <ImageViewerContext.Provider value={(...shown) => void viewed.push(shown)}>
+      {transcript}
+    </ImageViewerContext.Provider>
   );
   open = await metalRowsHarness(scenario, { markdown: true, around, ...options });
   await open.at(scenario.steps.length - 1);
@@ -99,7 +106,11 @@ test("a file a call wrote is asked about once its line is near, and one that is 
         if (method !== "link.inspect") return undefined;
         const paths = params.paths as string[];
         inspected.push(...paths);
-        return { paths: Object.fromEntries(paths.map((path) => [path, { place: path === gone ? "missing" : "root", folder: false }])) };
+        return {
+          paths: Object.fromEntries(
+            paths.map((path) => [path, { place: path === gone ? "missing" : "root", folder: false }]),
+          ),
+        };
       },
     },
   );
@@ -143,7 +154,10 @@ test("a search's pages stand under its line, over what it said, and open to a li
   expect(none).toEqual([]);
   expect(sources!.label).toContain("almanac.example");
   await pane.press(line!.id, line!.toggle);
-  expect(under().map(({ id, k }) => [id === sources!.id ? "sources" : k, k])).toEqual([["sources", "note"], ["result", "result"]]);
+  expect(under().map(({ id, k }) => [id === sources!.id ? "sources" : k, k])).toEqual([
+    ["sources", "note"],
+    ["result", "result"],
+  ]);
   expect(under()[1]!.text).toBe("Sow after the last frost.");
 
   await pane.press(sources!.id, sources!.toggle);

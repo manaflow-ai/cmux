@@ -50,7 +50,11 @@ import "../../src/agent-session/acpmux/conversation/conversation.css";
 
 export type InkEdit = { path: string; from: string | null; to: string };
 /// A reply, a message of the chat `SENDER`, a file that a call reads, or a call: what it is, then how it ended.
-export type InkSaid = string | { message: string } | { read: string } | { call: [Record<string, unknown>, Record<string, unknown>] };
+export type InkSaid =
+  | string
+  | { message: string }
+  | { read: string }
+  | { call: [Record<string, unknown>, Record<string, unknown>] };
 
 const CHAT = { sessionId: "chat-north-bed", title: "Water the north bed", cwd: "/garden", branch: "north" };
 const SENDER = {

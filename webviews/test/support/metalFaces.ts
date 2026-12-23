@@ -24,7 +24,17 @@ declare global {
 
 /** Before a page's own scripts: keeps what the page tells the app. */
 export function standIn(): void {
-  const app: App = { rows: [], held: [], paints: [], g: -1, open: false, last: 0, batches: 0, hovering: false, pics: {} };
+  const app: App = {
+    rows: [],
+    held: [],
+    paints: [],
+    g: -1,
+    open: false,
+    last: 0,
+    batches: 0,
+    hovering: false,
+    pics: {},
+  };
   window.__app = app;
   const apply = (ops: any[]) => {
     for (const op of ops) {

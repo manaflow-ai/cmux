@@ -140,7 +140,8 @@ export class RowSource {
   private readonly unread = new Map<string, Capture>();
   private wanted: readonly Capture[] = [];
   private live: ReadonlySet<string> = new Set();
-  private held: readonly string[] = [];
+  /** The captured rows the reader pressed last, newest first. */
+  private pressed: readonly string[] = [];
   private rows: readonly AcpmuxRow[] = [];
   /** The rows the pieces were made of, the last pieces the last rows (older ones may not have theirs yet). */
   private known: readonly AcpmuxRow[] = [];
@@ -389,7 +390,7 @@ export class RowSource {
 
   /** Mounts `capture`, whose row the reader pressed. */
   hold({ capture }: Capture): void {
-    this.held = [capture, ...this.held.filter((key) => key !== capture)].slice(0, HELD);
+    this.pressed = [capture, ...this.pressed.filter((key) => key !== capture)].slice(0, HELD);
     this.want();
   }
 
@@ -844,7 +845,7 @@ export class RowSource {
     const first = Math.max(0, this.pieces.length - MOUNTED_WITHIN);
     for (let at = this.pieces.length - 1; at >= first && newest.length < MOUNTED_CAPTURES; at -= 1)
       for (const part of this.pieces[at]!.drawn.parts) if (isCapture(part)) newest.push(part);
-    for (const key of this.held) {
+    for (const key of this.pressed) {
       const piece = this.byCapture.get(key);
       const part = piece?.laid && piece.drawn.parts.find((one) => isCapture(one) && one.capture === key);
       if (part && isCapture(part) && !newest.includes(part)) newest.push(part);
