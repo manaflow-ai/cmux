@@ -19,6 +19,7 @@
 // A row with a `peek` keeps its card shown while shut: the card holds the peek (an inbox thread's
 // newest message, whole, InboxNoticeCard.tsx), and opening swaps it for the body in place, the line
 // never carrying a first line of its own.
+import { observeElementsResize } from "../../../ui/sharedResizeObserver";
 import { useId, useLayoutEffect, useRef, type ReactNode } from "react";
 import { ChevronRight } from "./icons";
 
@@ -156,7 +157,7 @@ export function AgentMessageRow({
   useLayoutEffect(() => {
     const preview = previewRef.current;
     const line = preview?.closest<HTMLElement>(".cv-agentmsg__line");
-    if (!preview || !line || typeof ResizeObserver === "undefined") return;
+    if (!preview || !line) return;
     let goneAt: { line: number; room: number } | null = null;
     const fit = () => {
       if (goneAt) {
@@ -174,10 +175,7 @@ export function AgentMessageRow({
     preview.removeAttribute("data-squeezed");
     fit();
     // row-motion-ok: watches widths on one line to hide a squeezed first line; the row's height never changes.
-    const observer = new ResizeObserver(fit);
-    observer.observe(line);
-    observer.observe(preview);
-    return () => observer.disconnect();
+    return observeElementsResize([line, preview], fit);
   });
   const closeToToggle = (event?: unknown) => {
     // The click itself, so a drag across the line toggles nothing (useAnchoredCollapse `deliberateClick`).
