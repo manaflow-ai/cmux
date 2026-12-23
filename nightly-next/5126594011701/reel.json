@@ -1,0 +1,75 @@
+{
+  "version": 1,
+  "build": "5126594011701",
+  "notes": "notes/5126594011701.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 87993,
+      "title": "build(bundle): omit unused off-by-default agent-pane chunks/c/ classic copies (-3.94 MiB installed)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87993/hv-f1f97938d1ba-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 87994,
+      "title": "perf(webviews): eliminate 120Hz rAF spin and transcript subtree scans in Session Info overlays",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87994/hv-fab91846aa83-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 87996,
+      "title": "ci(steps): Wave 16 — close 6 false-hit steps, isolate host state, refresh cargo .reads, fix cmux-next-acpmux routes",
+      "author": "cmux-agents-ci-watch-2[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87884,
+      "title": "perf(webviews): eliminate pane-resize-drag O(N) layout and IDB blocking frames",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87884/hv-8ec3f677b709-flow-after.mp4",
+      "source": "manual",
+      "note": "9 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 87888,
+      "title": "perf(webviews): optimize chief-views, settings search, chiefEditing, and commandRules",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87889,
+      "title": "perf(cmux-next): accelerate check-l10n.sh (3.1x) and check-no-raw-spawn.py (3.6x)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87882,
+      "title": "build(cache): unify Dev/Debug/PR/Nightly/RC helper caches, SwiftPM seeding, Xcode CAS, and Rust cache keys",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87901,
+      "title": "fix(updater,computer-use): silently pre-warm Gatekeeper via gktool scan before swapping staged bundles",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87901/hv-6038bee0cd20-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 87990,
+      "title": "perf(cmux-next): add missing shadowPaths to TabCell, VerticalTabListView, MacScreenPane, SidebarUpdateToggle, and HomeChiefSettingsTabs",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87990/hv-b01849859c19-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    }
+  ]
+}
