@@ -136,7 +136,9 @@ struct SidebarMetalLiveRowsTests {
         layer.removeAllAnimations()
 
         // Something inside the row moves (a marquee): the row turns live, and is not looked at again.
-        let inner = try #require(layer.sublayers?.first, "the row's layer has no sublayer")
+        // On the title, where a marquee runs: the list's configure resets the row's other layers every turn, which took a
+        // test animation on its first sublayer away before the recheck looked (diagnosed on 66c1ef3f).
+        let inner = try #require((list.rowViews[key] as? WorkspaceRowView)?.title.layer, "the row's title has no layer")
         let slide = CABasicAnimation(keyPath: "position")
         slide.duration = 5
         inner.add(slide, forKey: "test.slide")

@@ -111,22 +111,24 @@ struct SidebarMetalPinTests {
         subject.scrollOffset = (subject.contentHeight - subject.viewportHeight) / 2
         settle(metal, subject)
         var turns = 0
-        while turns < 40, metal.templates.stockedFor == nil {
+        // Until the stock is found full for this place: one found full at the top before the scroll says nothing here,
+        // and the first idle turn after the change would then stock for the scroll, not for the change (diagnosed on
+        // 66c1ef3f: stockedFor at clip minY -0.5 with the clip at 7008.5).
+        func stockState() -> [Double] {
+            let clip = subject.list.enclosingScrollView?.contentView.bounds ?? .zero
+            let t = metal.templates
+            return [Double(clip.minY), Double(clip.width), Double(clip.height), Double(subject.list.displayed.rows.count),
+                    Double(subject.list.displayed.totalHeight), Double(t.made + t.retaken + t.sparesTaken)]
+        }
+        while turns < 40, metal.templates.stockedFor != stockState() {
             idle(metal)
             metal.stockSparesWhenIdle()
             turns += 1
         }
-        try #require(metal.templates.stockedFor != nil,
+        try #require(metal.templates.stockedFor == stockState(),
                      "the stock was not found full after \(turns) idle turns (\(Self.busy(metal)), spares \(metal.templates.spareCount))")
 
-        func stockState() -> String {
-            let clip = subject.list.enclosingScrollView?.contentView.bounds ?? .zero
-            let t = metal.templates
-            return "clip=\(clip) rows=\(subject.list.displayed.rows.count) height=\(subject.list.displayed.totalHeight) "
-                + "made=\(t.made) retaken=\(t.retaken) taken=\(t.sparesTaken) stockedFor=\(String(describing: t.stockedFor))"
-        }
-        print("METALSPAREDIAG before \(stockState())")
-        defer { print("METALSPAREDIAG after \(stockState())") }
+        print("METALSPAREDIAG state=\(stockState()) stockedFor=\(String(describing: metal.templates.stockedFor))")
         let looks = metal.templates.stockLooks, made = metal.templates.sparesMade
         let ids = subject.visibleWorkspaces().filter { !$0.pinned }.prefix(2).map(\.id)
         try #require(ids.count == 2, "the n500 pose shows \(ids.count) workspaces to change")
