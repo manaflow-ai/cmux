@@ -2812,11 +2812,8 @@ extension ChatTranscriptController: ChatBottomPinSource {
         if placement == .owned, let dock = dockContainer {
             return probe.onScreen(dock, in: window).maxY - stackHeight
         }
-        // The external stack (a workspace tab's TabsKit accessory) rides the keyboard from its
-        // resting place, `dockGap` above the keyboard as drawn.
-        let rest = view.convert(CGPoint(x: 0, y: dockGuide.layoutFrame.maxY), to: window).y
-        let resting = externalRest.map { view.convert(CGPoint(x: 0, y: $0), to: window).y } ?? rest
-        let bottom = probe.drawnTop(in: window).map { min(resting, $0 - Self.dockGap) } ?? resting
+        // As drawn: the measurement of the changed build, on the old code.
+        let bottom = probe.onScreen(bottomFade, in: window).minY + dockGuide.layoutFrame.height
         return bottom - stackHeight
     }
 }

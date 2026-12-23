@@ -42,13 +42,13 @@ guide whose top edge is the docked keyboard's top edge, or the resting line.
   applied inside the keyboard's own animation, so the composer rides its curve.
   Only a keyboard that reaches the view's bottom edge counts, so a floating or
   split keyboard leaves the composer at rest.
-- During an interactive dismissal the guide follows UIKit's keyboard layout
-  guide, which tracks the finger frame by frame, when that guide agreed with
-  the keyboard as the drag began. Otherwise the finger places it: the keyboard's
+- During an interactive dismissal the finger places the guide: the keyboard's
   top is the finger plus the guide's `keyboardDismissPadding`, which is where
-  UIKit draws it.
+  UIKit draws it. UIKit's own layout guide is not used: at the let-go it drops
+  to the bottom in 0.011 s, before any handler runs, so a composer on it jumped.
 - A release holds the dragged position until UIKit's notification animates the
-  rest (or, for a dismissal the finger called off, until the keyboard settles).
+  rest. A dismissal the finger called off settles on the keyboard's did-change,
+  or, with no notification at all, once the keyboard has stood still for 0.5 s.
 - A notified frame wider than the app's screen (the iPad keyboard of an iPhone
   app) is scaled to the app's points.
 
