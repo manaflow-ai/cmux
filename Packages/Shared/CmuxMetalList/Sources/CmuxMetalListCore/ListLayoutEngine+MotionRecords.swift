@@ -58,6 +58,7 @@ struct RowMotion {
         }
         fading = fading.compactMap { fading in
             var fading = fading
+            fading.scale.step(to: now)
             return fading.opacity.step(to: now) ? fading : nil
         }
         return moving || !fading.isEmpty
