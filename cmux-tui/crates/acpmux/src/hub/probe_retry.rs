@@ -41,6 +41,17 @@ pub(crate) const PROBE_RETRY_DELAYS: [Duration; 2] =
 /// How old a failed probe may be before a read of the lists (a picker open) probes it again.
 pub(crate) const FAILED_REPROBE_AGE: Duration = Duration::from_secs(60);
 
+/// Exponential backoff ages for re-probing a harness that keeps failing on `_acpmux/models`
+/// background revalidation: 1 m -> 2 m -> 10 m -> 30 m (capped). Explicit `refresh_models`,
+/// config reloads, Harness Health checks, and on-disk binary/auth fingerprint changes still
+/// probe immediately.
+pub(crate) const FAILED_REPROBE_BACKOFF: [Duration; 4] = [
+    FAILED_REPROBE_AGE,
+    Duration::from_secs(2 * 60),
+    Duration::from_secs(10 * 60),
+    Duration::from_secs(30 * 60),
+];
+
 /// Which probe a retry runs again. Each kind keeps its own streak: one kind's answer never ends
 /// another's, and a retry of one kind runs that kind's probe alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -127,9 +138,16 @@ pub(crate) struct ProbeState {
     confirmed: std::collections::HashSet<String>,
     /// Harnesses whose latest probe failure needs the person (`recovery::probe_needs_person`: a
     /// sign-in, a provider key): no retry and never Checking, like a confirmed refusal, but a
-    /// picker read still probes them again after [`FAILED_REPROBE_AGE`], so a sign-in in the
-    /// terminal shows within a minute.
+    /// picker read still probes them again with exponential backoff starting at
+    /// [`FAILED_REPROBE_AGE`], so a sign-in in the terminal shows within a minute.
     needs_person: std::collections::HashSet<String>,
+    /// Harnesses whose latest probe failed because the executable is missing or not installed
+    /// (`recovery::probe_missing_executable`): stands at once without 10 s / 30 s retries or
+    /// Checking, and backs off exponentially across reads.
+    missing_executable: std::collections::HashSet<String>,
+    /// Consecutive standing failures per harness, cleared on any successful answer: drives
+    /// [`FAILED_REPROBE_BACKOFF`].
+    consecutive_stands: HashMap<String, u32>,
     /// Test only: runs inside `failed`, between its decision and its write, lock held.
     #[cfg(all(test, acpmux_tests_hub))]
     pub(crate) hook: Option<TestHook>,
@@ -158,12 +176,18 @@ impl ProbeState {
             Stand,
         }
         let before = self.view(harness);
-        // Kiro, Grok and OpenRouter answer every probe this way until the person acts: retried,
-        // they read Checking with no Sign In (2026-12-13). Any other failure is transient again.
+        // Kiro, Grok, UniiChat and OpenRouter answer every probe this way until the person acts:
+        // retried, they read Checking with no Sign In (2026-12-13). Missing executables stand at
+        // once too instead of looping every 10 s / 30 s forever. Any other failure is transient.
         if crate::recovery::probe_needs_person(reason) {
             self.needs_person.insert(harness.to_owned());
+            self.missing_executable.remove(harness);
+        } else if crate::recovery::probe_missing_executable(reason) {
+            self.needs_person.remove(harness);
+            self.missing_executable.insert(harness.to_owned());
         } else {
             self.needs_person.remove(harness);
+            self.missing_executable.remove(harness);
         }
         let key = (harness.to_owned(), kind);
         let episode = self.episodes.get(&key).copied().unwrap_or_default();
@@ -209,6 +233,8 @@ impl ProbeState {
                         running,
                     },
                 );
+                let streak = self.consecutive_stands.entry(harness.to_owned()).or_default();
+                *streak = streak.saturating_add(1);
                 AfterFailure::Stands { changed: before != self.view(harness) }
             }
             Next::Stand => {
@@ -217,6 +243,8 @@ impl ProbeState {
                     episode.pending = None;
                     episode.fired = false;
                 }
+                let streak = self.consecutive_stands.entry(harness.to_owned()).or_default();
+                *streak = streak.saturating_add(1);
                 AfterFailure::Stands { changed: before != self.view(harness) }
             }
         }
@@ -316,6 +344,8 @@ impl ProbeState {
         }
         self.confirmed.remove(harness);
         self.needs_person.remove(harness);
+        self.missing_executable.remove(harness);
+        self.consecutive_stands.remove(harness);
         self.errors.remove(harness);
         before != self.view(harness)
     }
@@ -364,18 +394,43 @@ impl ProbeState {
     pub(crate) fn view(&self, harness: &str) -> (Option<String>, bool, bool) {
         let checking = self.checking(harness);
         let reason = if checking { None } else { self.errors.get(harness).cloned() };
-        let settled = self.confirmed.contains(harness) || self.needs_person.contains(harness);
+        let settled = self.confirmed.contains(harness)
+            || self.needs_person.contains(harness)
+            || self.missing_executable.contains(harness);
         (reason, settled, checking)
     }
 
-    /// The transient failures with no retry pending: a read probes them again after
-    /// [`FAILED_REPROBE_AGE`]. Any other keeps the base's `LIVE_MAX_AGE`.
+    /// Per-harness re-probe max age for failed probes that are not currently checking: starts at
+    /// [`FAILED_REPROBE_AGE`] (60 s) on the first standing failure and backs off along
+    /// [`FAILED_REPROBE_BACKOFF`] (2 m -> 10 m -> 30 m) across consecutive standing failures.
+    /// Confirmed chat-start refusals keep `LIVE_MAX_AGE`.
+    pub(crate) fn reprobe_ages(&self) -> HashMap<String, Duration> {
+        self.errors
+            .keys()
+            .filter(|h| {
+                (self.transient(h)
+                    || self.needs_person.contains(*h)
+                    || self.missing_executable.contains(*h))
+                    && !self.checking(h)
+            })
+            .map(|h| {
+                let streak = self.consecutive_stands.get(h).copied().unwrap_or(1);
+                let idx = usize::try_from(streak.saturating_sub(1))
+                    .unwrap_or(usize::MAX)
+                    .min(FAILED_REPROBE_BACKOFF.len() - 1);
+                (h.clone(), FAILED_REPROBE_BACKOFF[idx])
+            })
+            .collect()
+    }
+
+    /// Test helper: the failed probes eligible for age-based re-probing (not confirmed, not
+    /// currently checking).
+    #[cfg(all(test, acpmux_tests_hub))]
     pub(crate) fn reprobe_soon(&self) -> HashMap<String, String> {
+        let ages = self.reprobe_ages();
         self.errors
             .iter()
-            .filter(|(h, _)| {
-                (self.transient(h) || self.needs_person.contains(*h)) && !self.checking(h)
-            })
+            .filter(|(h, _)| ages.contains_key(*h))
             .map(|(h, e)| (h.clone(), e.clone()))
             .collect()
     }
@@ -385,12 +440,14 @@ impl ProbeState {
         self.errors.clone()
     }
 
-    /// The one predicate every retry path asks (the 10 s/30 s retries, the 60 s re-probe on read,
-    /// the checking state): whether `harness`'s failure may be transient. A confirmed chat-start
-    /// refusal (sign-in) is not: it keeps the base's handling until an answer. Nor is a probe's
-    /// own sign-in or provider-key refusal (`needs_person`), which a picker read re-probes sooner.
+    /// The one predicate every retry path asks (the 10 s/30 s retries, the checking state):
+    /// whether `harness`'s failure may be transient. Confirmed chat-start refusals, sign-in /
+    /// provider-key refusals (`needs_person`), and missing executables (`missing_executable`) are
+    /// not retried on the 10 s / 30 s transient loop.
     pub(crate) fn transient(&self, harness: &str) -> bool {
-        !self.confirmed.contains(harness) && !self.needs_person.contains(harness)
+        !self.confirmed.contains(harness)
+            && !self.needs_person.contains(harness)
+            && !self.missing_executable.contains(harness)
     }
 
     /// A retry of some kind is pending or a probe runs, and the latest answer of any kind was a
@@ -437,12 +494,10 @@ impl ProbeState {
 }
 
 /// How old each harness's last probe may be before a read of the lists probes it again: a failed
-/// one (a published reason, `Hub::probe_errors`) after [`FAILED_REPROBE_AGE`], any other after
+/// one uses its backed-off age from `ages` ([`FAILED_REPROBE_BACKOFF`]), any other uses
 /// `LIVE_MAX_AGE`.
-pub(crate) fn reprobe_age(failed: &HashMap<String, String>) -> impl Fn(&str) -> Duration + '_ {
-    move |name| {
-        if failed.contains_key(name) { FAILED_REPROBE_AGE } else { super::live_ages::LIVE_MAX_AGE }
-    }
+pub(crate) fn reprobe_age(ages: &HashMap<String, Duration>) -> impl Fn(&str) -> Duration + '_ {
+    move |name| ages.get(name).copied().unwrap_or(super::live_ages::LIVE_MAX_AGE)
 }
 
 /// The retry's probe as a boxed `Send` future: the probes call `probe_failed`, which starts this, so
@@ -628,10 +683,10 @@ impl Hub {
         self.probe_state().base_errors()
     }
 
-    /// The failed probes a read probes again after [`FAILED_REPROBE_AGE`]: not a confirmed
-    /// sign-in refusal, which waits the base's `LIVE_MAX_AGE` like any other answer.
-    pub(crate) fn probe_failures_to_reprobe(&self) -> HashMap<String, String> {
-        self.probe_state().reprobe_soon()
+    /// Per-harness backed-off re-probe ages for failed probes (not confirmed chat-start refusals,
+    /// which keep `LIVE_MAX_AGE`).
+    pub(crate) fn probe_reprobe_ages(&self) -> HashMap<String, Duration> {
+        self.probe_state().reprobe_ages()
     }
 
     /// Records `error` as `harness`'s probe reason without an announcement (tests seed state).
