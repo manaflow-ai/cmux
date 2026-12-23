@@ -54,6 +54,12 @@ enum MacAgentPaneSelection {
         return best
     }
 
+    /// Black or white, whichever reads better on `fill` (`readableInk`).
+    static func readable(on fill: RGB) -> RGB {
+        let black = RGB(r: 0, g: 0, b: 0), white = RGB(r: 1, g: 1, b: 1)
+        return contrast(black, fill) >= contrast(white, fill) ? black : white
+    }
+
     static func rgb(_ hex: UInt32) -> RGB {
         RGB(r: Double((hex >> 16) & 0xFF) / 255, g: Double((hex >> 8) & 0xFF) / 255, b: Double(hex & 0xFF) / 255)
     }

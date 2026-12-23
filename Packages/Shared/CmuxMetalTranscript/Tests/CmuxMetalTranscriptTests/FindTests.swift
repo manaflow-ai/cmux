@@ -119,6 +119,30 @@ struct FindTests {
         }
     }
 
+    /// A link's words on the page are marked as the words beside them, whose colour theirs is not; what of its underline is under a
+    /// match is over the fill, in the letters' own colour. Against what React's page drew.
+    @Test(arguments: [(false, 0x9CC3EA, 0x0869CB), (true, 0x153C63, 0x0869CB)] as [(Bool, UInt32, UInt32)])
+    func aLinksMatchKeepsItsUnderline(dark: Bool, other: UInt32, current: UInt32) throws {
+        let blue = RGBA(hex: 0x0869CB), colors = TranscriptFind.Colors(match: RGBA(blue.r, blue.g, blue.b, 0.4), current: blue, ink: RGBA(hex: 0xFFFFFF))
+        let view = try Self.view([Self.text("a", "The maple, the [maple walk](https://example.com/walk).")], dark: dark), palette = MacAgentPanePresenter().palette(dark: dark)
+        func lines(_ mark: Quad) -> [Quad] {
+            view.surface.renderer.instances.filter { $0.kind & 0xFF == 2 && $0.color.w == 1 && $0.size.y == 1 }
+                .map { (rect: CGRect(x: CGFloat($0.origin.x), y: CGFloat($0.origin.y), width: CGFloat($0.size.x), height: CGFloat($0.size.y)), color: $0.color) }
+                .filter { mark.rect.contains($0.rect) }
+        }
+        view.setFind(Self.find("maple", in: "a", colors: colors))
+        var marks = Self.draw(view).marks
+        #expect(marks.count == 2 && Self.near(marks[0].color, current) && Self.near(marks[1].color, other), "\(marks)")
+        #expect(marks[0].rect.height == marks[1].rect.height && lines(marks[0]).isEmpty)
+        let link = palette[MacColor.link.index], line = try #require(lines(marks[1]).first)
+        #expect(line.rect.width == marks[1].rect.width && line.rect.maxY < marks[1].rect.maxY, "\(line) in \(marks[1])")
+        #expect(line.color == SIMD4(link.r, link.g, link.b, 1))
+        view.setFind(Self.find("maple", in: "a", nth: 1, step: "2", colors: colors))
+        marks = Self.draw(view, at: 101).marks
+        let own = try #require(lines(marks[1]).first)
+        #expect(Self.near(marks[1].color, current) && Self.near(own.color, 0xFFFFFF), "\(own)")
+    }
+
     /// Letters match whatever their case, a match at a time, and across a line's end each line has its part.
     @Test func matchesAreFoundAsThePageFindsThem() throws {
         let view = try Self.view([Self.text("a", "OAKOAK \u{130}stanbul " + String(repeating: "winter barley oats rye ", count: 40))]), finder = view.surface.finder
@@ -155,7 +179,8 @@ struct FindTests {
         #expect(viewport.followsBottom)
         view.setFind(Self.find("oak", in: "a"))
         let mark = try #require(Self.draw(view).marks.first?.rect)
-        #expect(abs(mark.minY - 200) <= 1 && !viewport.followsBottom, "\(mark)")
+        // A third of the way down, under the room the page keeps over a chat's first row (React: 340 of 924).
+        #expect(abs(mark.minY - 232) <= 1 && !viewport.followsBottom, "\(mark)")
         let there = Self.offset(view)
         view.setFind(Self.find("oak", in: "a", nth: 1, step: "2"))
         #expect(Self.draw(view, at: 100.1).marks.count == 2 && Self.offset(view) == there)

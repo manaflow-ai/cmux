@@ -36,16 +36,25 @@ extension TranscriptRenderer {
             let slide = block.block.sideways?.shared?.isEmpty == true ? Slide()
                 : scrolled(block, scale: scale, veiled: overlay.hoveredCard?.contains(block.index) == true)
             let kind = held(2, in: block, fades: true, shift: overlay.shift, scale: scale), top = Float(block.y) + overlay.shift
+            let underlines = block.block.rects.filter { $0.color == MacColor.linkLine.index || $0.color == MacColor.link.index && $0.rect.height == 1 }
             for range in ranges {
                 let rects = block.block.markRects(range), isCurrent = range == current
                 guard let first = rects.first else { continue }
                 let paint = fitted(isCurrent ? colors.current : colors.match, to: first, in: block.block, ink: isCurrent ? colors.ink : nil)
                 if isCurrent { found = FoundMatch(block: block.index, rects: rects, ink: paint.ink) }
-                for rect in rects {
+                func fill(_ rect: CGRect, _ color: SIMD4<Float>) {
                     let across = Self.pixels(Float(rect.minX) * scale - slide.by, Float(rect.maxX) * scale - slide.by, snaps: snaps)
                     let down = Self.pixels((top + Float(rect.minY)) * scale, (top + Float(rect.maxY)) * scale, snaps: snaps)
                     instances.append(QuadInstance(origin: SIMD2(across.at, down.at), size: SIMD2(across.length, down.length), uv: .zero,
-                                                  color: paint.fill, radius: 0, corners: 0, kind: kind, clip: slide.clip))
+                                                  color: color, radius: 0, corners: 0, kind: kind, clip: slide.clip))
+                }
+                for rect in rects {
+                    fill(rect, paint.fill)
+                    // A link's underline is over the fill, in its letters' own colour.
+                    let ink = isCurrent ? SIMD4(paint.ink.x, paint.ink.y, paint.ink.z, 1) : palette[MacColor.link.index].vector
+                    for line in underlines where line.rect.intersects(rect) && line.isDrawn(pointing: overlay.pointing(at: block.index)) {
+                        fill(line.rect.intersection(rect), ink)
+                    }
                 }
             }
         }
@@ -63,7 +72,10 @@ extension TranscriptRenderer {
         }
         let own = ink ?? laid.glyphs.first { glyph in
             CGFloat(glyph.x) >= rect.minX - 0.5 && CGFloat(glyph.x) < rect.maxX && CGFloat(glyph.y) >= rect.minY && CGFloat(glyph.y) <= rect.maxY
-        }.map { palette[$0.color].over(surface) } ?? palette[.text]
+        }.map { glyph in
+            // The page cannot read a link's colour, which is a mix in OKLab (`parseComputedColor`), and takes black or white for it.
+            glyph.color == MacColor.link.index ? MacAgentPaneSelection.rgba(MacAgentPaneSelection.readable(on: surface.rgb)) : palette[glyph.color].over(surface)
+        } ?? palette[.text]
         let key = FindFit(base: base.vector, surface: surface.vector, ink: own.vector, current: ink != nil)
         if let fit = fits[key] { return fit }
         let fit = MacAgentPaneSelection.fit(base: base.rgb, alpha: Double(base.a), surfaces: [surface.rgb], ink: own.rgb,
