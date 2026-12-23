@@ -226,7 +226,7 @@ final class ListBenchFrames {
         func position(_ time: Double) -> Double { (time - grid) / refresh }
         var presentedAt: [Int: Int] = [:]
         var slots = Set<Int>()
-        for present in presents where present.time >= grid, present.time <= until {
+        for present in presents where present.time >= grid && present.time <= until {
             let x = position(present.time)
             let slot = Int(present.reported ? x.rounded() : (x + 1e-6).rounded(.down))
             presentedAt[present.serial] = min(presentedAt[present.serial] ?? .max, slot)
