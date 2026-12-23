@@ -101,14 +101,14 @@ struct AgentPaneMetalPageMessageTests {
         for step in chat.steps.dropFirst() {
             let press = try #require(step.press), id = try #require(press["id"])
             let row = try #require(chat.rows.first { $0.item.id == id }, "no row \(id): \(chat.lines)")
-            let given = try await chat.press(row.text, "toggle")
+            let given = try await chat.press(row, "toggle")
             #expect(given == press, "\(step.label)")
             try await chat.play(step.label)
         }
         let rows = chat.rows, message = "activity-4|send-1:1"
         let at = try #require(rows.firstIndex { $0.item.id == message })
         #expect(rows[at...].prefix(4).map(\.item.id) == [message, message + ":open", message + ":details", message + ":open:2"])
-        #expect(rows[at + 1].text == "The pump is off until noon." && rows[at + 2].text == "Raw")
+        #expect(rows[at + 1].text == "The pump is off until noon." && rows[at + 2].words == "[Raw]")
         #expect(rows[at + 3].text.contains("Sent."))
         let left = try [message, message + ":open:2"].map { id in
             let block = chat.document.firstBlock(ofItem: try #require(chat.document.items.firstIndex { $0.id == id }))

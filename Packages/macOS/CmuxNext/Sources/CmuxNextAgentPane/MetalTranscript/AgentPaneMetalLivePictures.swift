@@ -74,10 +74,11 @@ final class AgentPaneMetalLivePictures {
         }
     }
 
-    /// `rect` with its edges on the nearest pixels.
+    /// `rect` with its edges on the nearest pixels, half of one going down as in a browser: over the page's top too, where the same card
+    /// was a pixel taller, and what was known of it drawn a pixel off.
     private static func whole(_ rect: CGRect) -> CGRect {
-        let x = rect.minX.rounded(), y = rect.minY.rounded()
-        return CGRect(x: x, y: y, width: max(1, rect.maxX.rounded() - x), height: max(1, rect.maxY.rounded() - y))
+        let edge = { (at: CGFloat) in (at + 0.5).rounded(.down) }, x = edge(rect.minX), y = edge(rect.minY)
+        return CGRect(x: x, y: y, width: max(1, edge(rect.maxX) - x), height: max(1, edge(rect.maxY) - y))
     }
 
     @concurrent

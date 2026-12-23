@@ -159,7 +159,9 @@ struct AgentPaneMetalPageLiveTests {
         func shoot() async throws {
             let card = try #require(side.view.surface.liveCards.first)
             let at = AgentPaneMetalPageRows.onPage(card.rect, of: side.view, in: chat.pane)
-            let image = try Self.picture(red: CGRect(x: at[0], y: at[1], width: at[2], height: at[3]).insetBy(dx: -1, dy: -1))
+            // A browser draws a box from the pixel nearest its edge.
+            let edges = [at[0] - 1, at[1] - 1, at[0] + at[2] + 1, at[1] + at[3] + 1].map { ($0 * 2 + 0.5).rounded(.down) / 2 }
+            let image = try Self.picture(red: CGRect(x: edges[0], y: edges[1], width: edges[2] - edges[0], height: edges[3] - edges[1]))
             live.shoot = { _ in image }
             await live.take([card], side, chat.pane) { true }
         }

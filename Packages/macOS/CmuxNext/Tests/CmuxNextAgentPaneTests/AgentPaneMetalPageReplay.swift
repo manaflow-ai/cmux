@@ -148,8 +148,12 @@ final class AgentPaneMetalPageReplay {
 
     /// Presses control `action` of the row that says `words`, in Metal, and returns the press the page is given.
     func press(_ words: String, _ action: String) async throws -> [String: String] {
-        let row = try #require(rows.first { $0.text.hasPrefix(words) }, "no row says \(words): \(lines)")
-        try #require(row.controls.contains { $0.action == action }, "\(words) has no \(action)")
+        try await press(try #require(rows.first { $0.text.hasPrefix(words) }, "no row says \(words): \(lines)"), action)
+    }
+
+    /// The same of `row`, which may have no words but its buttons'.
+    func press(_ row: Row, _ action: String) async throws -> [String: String] {
+        try #require(row.controls.contains { $0.action == action }, "\(row.words) has no \(action)")
         side.view.onControl?(row.item.id, action)
         for await script in scripts {
             for line in script.split(separator: "\n") {

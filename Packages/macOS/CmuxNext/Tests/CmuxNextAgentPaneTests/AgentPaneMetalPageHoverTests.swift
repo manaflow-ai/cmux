@@ -33,6 +33,8 @@ struct AgentPaneMetalPageHoverTests {
         chat.pane.setFrameSize(Solo.frame.size)
         try #require(chat.pane.page).frame = Solo.frame
         await chat.takes(try Reader.whole(Self.rows, session: chat.session, list: 1))
+        // The reader's own scroll: no other takes the view from the chat's end, where none of these are.
+        chat.side.view.surface.viewport.setOffset(0, byReader: true)
         scroll(chat, to: 0)
         return (chat, file)
     }
