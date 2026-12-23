@@ -64,6 +64,11 @@ public protocol TabsDataSource: AnyObject, Observable {
     /// of cutting to it in the frame the zoom lands. Asked for the zooming tab only, never for
     /// every card of the grid. The default is `cardContentOffset`, for a card the kit moves.
     func zoomContentOffset(for id: TabsKitTab.ID, visibleHeight: CGFloat) -> CGFloat
+    /// Page points at the page's bottom that hold none of a tab's content, from the page's bottom
+    /// edge: the bottom bar's inset (`insets.bottom`) and what rests on it (a composer, a key
+    /// row). A grid card ends above them. One answer for the grid, since
+    /// its cards are one shape. Default: `insets.bottom`.
+    func cardBottomChrome(pageSize: CGSize, insets: EdgeInsets) -> CGFloat
     /// A snapshot of the tab's page at full screen size for the default card.
     func thumbnail(for id: TabsKitTab.ID) -> UIImage?
     /// The tab grid is about to appear: refresh thumbnails now (once per
@@ -239,6 +244,7 @@ extension TabsDataSource where EditingBackground == TabsKitAddressSuggestions {
 
 extension TabsDataSource {
     public func thumbnail(for id: TabsKitTab.ID) -> UIImage? { nil }
+    public func cardBottomChrome(pageSize: CGSize, insets: EdgeInsets) -> CGFloat { insets.bottom }
     public func cardContentOffset(for id: TabsKitTab.ID, visibleHeight: CGFloat) -> CGFloat { 0 }
     public func zoomContentOffset(for id: TabsKitTab.ID, visibleHeight: CGFloat) -> CGFloat {
         cardContentOffset(for: id, visibleHeight: visibleHeight)
@@ -316,9 +322,9 @@ extension EnvironmentValues {
     /// out at its own size (its long-press menu preview and its drag preview), so a card never
     /// takes its own size for the page's.
     @Entry public var tabsKitCardPageSize: CGSize? = nil
-    /// A grid card's height over its width: the card shows its page from the top, `width x aspect`
-    /// points of it. Safari's iPhone card (249.3 / 177, the top of a taller page) in a compact size
-    /// class; the page's own aspect (all of it) in a regular width and height (`OverviewLayout`).
+    /// How far down its page a grid card shows, over the page's width: the card ends
+    /// `width x aspect` points below the page's top, above the page's bottom bar
+    /// (`OverviewLayout.cardPageAspect`). The default is for a card drawn outside a grid.
     @Entry public var tabsKitCardAspect: CGFloat = 249.3 / 177.0
     /// The card stands in for its page in the zoom (a card opened from the grid, until its live
     /// page lands): the kit moves it by `TabsDataSource.zoomContentOffset(for:visibleHeight:)`

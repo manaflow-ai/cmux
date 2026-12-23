@@ -2,9 +2,11 @@
 import CoreGraphics
 import Testing
 
-/// iPhone 17 Pro Max: 440 x 956 pt, 62 pt top / 34 pt bottom safe area.
+/// iPhone 17 Pro Max: 440 x 956 pt, 62 pt top / 34 pt bottom safe area, 110 pt under the top bar and
+/// 136 pt under the key row and composer.
 private func proMax(count: Int) -> OverviewLayout {
-    OverviewLayout(size: CGSize(width: 440, height: 956), safeTop: 62, safeBottom: 34, count: count)
+    OverviewLayout(size: CGSize(width: 440, height: 956), safeTop: 62, safeBottom: 34, count: count,
+                   chromeTop: 110, chromeBottom: 136)
 }
 
 struct OverviewLayoutTests {
@@ -13,7 +15,7 @@ struct OverviewLayoutTests {
             for count in [1, 2, 8] {
                 let grid = OverviewLayout(size: CGSize(width: width, height: 1032), safeTop: 24, safeBottom: 20,
                                           count: count, safeLeading: width > 700 ? 320 : 0,
-                                          wholePageCards: width > 700, adaptiveColumns: true)
+                                          largeCards: width > 700, adaptiveColumns: true)
                 #expect(grid.cardRadius == 15)
                 #expect(grid.closeInset(radius: grid.cardRadius, close: 22) == 4)
             }
@@ -22,7 +24,7 @@ struct OverviewLayoutTests {
 
     @Test func iPadReflowsPinsCardsAndZoomDestinationsWithTheDetail() {
         var grid = OverviewLayout(size: CGSize(width: 1180, height: 820), safeTop: 6, safeBottom: 20,
-                                  count: 17, pinned: 4, safeLeading: 320, wholePageCards: true, adaptiveColumns: true)
+                                  count: 17, pinned: 4, safeLeading: 320, largeCards: true, adaptiveColumns: true)
         #expect(grid.columns == 3)
         #expect(grid.pinnedRows == 2)
         #expect(grid.rows == 5)
@@ -46,12 +48,13 @@ struct OverviewLayoutTests {
     }
 
     /// One tab: a larger centred card (device Pro Max 294.7 pt at x 72.7;
-    /// simulator Pro 268 pt at x 66.7, top 122, bottom 500).
+    /// simulator Pro 268 pt at x 66.7, top 122), as tall as the page's content at that width.
     @Test func loneTabIsALargerCentredCard() {
-        let pro = OverviewLayout(size: CGSize(width: 402, height: 874), safeTop: 62, safeBottom: 34, count: 1)
+        let pro = OverviewLayout(size: CGSize(width: 402, height: 874), safeTop: 62, safeBottom: 34, count: 1,
+                                 chromeTop: 110, chromeBottom: 136)
         let r = pro.card(0)
         #expect(r.width == 268 && r.minX == 67 && r.minY == 122)
-        #expect(abs(r.maxY - 500) < 1)
+        #expect(abs(r.height - 268 * 628 / 402) < 1e-9)
         let max = proMax(count: 1).card(0)
         #expect(abs(max.width - 294.7) < 2 && abs(max.midX - 220) < 0.5)
         // Two tabs: back to columns.
@@ -66,21 +69,21 @@ struct OverviewLayoutTests {
         #expect(abs(g.cardRadius - 15.2) < 0.1)
     }
 
-    /// Grid metrics measured on the device recordings.
-    @Test func proMaxMetricsMatchSafari() {
+    /// Columns, insets and first row as measured in Safari; the card's height is the page's content's.
+    @Test func proMaxMetrics() {
         let g = proMax(count: 7)
         #expect(g.cardWidth == 196)
-        #expect(abs(g.cardHeight - 276) < 0.5)
+        #expect(abs(g.cardHeight - 196 * 710 / 440) < 1e-9)
         #expect(g.card(0).origin == CGPoint(x: 16, y: 122))
         #expect(g.card(1).minX == 228)
-        #expect(abs(g.card(5).minY - 752) < 0.5)
-        // safari-scroll-into-view-device.mp4: fully scrolled, row 2 sits at 244.
-        #expect(abs(g.maxOffset - 508) < 2)
+        #expect(abs(g.card(5).minY - (122 + 2 * g.pitch)) < 1e-9)
+        // Fully scrolled, the last title row ends 12 pt above the bottom bar.
+        #expect(abs(g.screenFrame(6, offset: g.maxOffset).maxY + 23 - (g.barRect.minY - 12)) < 1e-9)
     }
 
     /// The zoom endpoint is the card's frame converted to the screen at the
     /// grid's scroll offset, also for cards partly or wholly off screen.
-    @Test(arguments: [0.0, 120, 315, 400, 508])
+    @Test(arguments: [0.0, 120, 315, 508])
     func endpointIsTheCardsScreenFrame(offset: CGFloat) {
         let g = proMax(count: 7)
         for i in 0..<7 {
@@ -88,11 +91,11 @@ struct OverviewLayoutTests {
             #expect(e == g.card(i).offsetBy(dx: 0, dy: -offset))
             #expect(e.size == CGSize(width: g.cardWidth, height: g.cardHeight))
         }
-        // At offset 400 the first row is above the screen and the last row is
+        // At offset 508 the first row is above the screen and the last row is
         // cut off by the bottom: frames still follow the content exactly.
-        if offset == 400 {
-            #expect(g.screenFrame(0, offset: 400).maxY < 0)
-            #expect(!g.isFullyVisible(6, offset: 400))
+        if offset == 508 {
+            #expect(g.screenFrame(0, offset: 508).maxY < 0)
+            #expect(!g.isFullyVisible(6, offset: 508))
         }
     }
 
@@ -107,7 +110,7 @@ struct OverviewLayoutTests {
         #expect(g.zoomEndpoint(0, contentOrigin: nil, fallbackOffset: 120) == g.screenFrame(0, offset: 120))
     }
 
-    /// Recorded cases: index 5 and 6 of 7 from offset 0 both end at 508.
+    /// Recorded cases: index 5 and 6 of 7 from offset 0 both end fully scrolled.
     @Test func revealMatchesTheRecording() {
         let g = proMax(count: 7)
         #expect(abs(g.offset(revealing: 5, from: 0) - g.maxOffset) < 0.5)
@@ -159,73 +162,104 @@ struct OverviewLayoutTests {
     /// A card's content anchor (cardContentOffset) moves with the zoom: none
     /// full screen, all of it at the card's width, linear in between.
     @Test func cardAnchorFollowsTheZoomScale() {
-        let g = OverviewLayout(size: CGSize(width: 402, height: 874), safeTop: 62, safeBottom: 34, count: 5)
+        let g = OverviewLayout(size: CGSize(width: 402, height: 874), safeTop: 62, safeBottom: 34, count: 5,
+                               chromeTop: 110, chromeBottom: 136)
         #expect(g.cardAnchorFraction(402) == 0)
         #expect(g.cardAnchorFraction(g.cardWidth) == 1)
         #expect(abs(g.cardAnchorFraction((402 + g.cardWidth) / 2) - 0.5) < 1e-9)
         #expect(g.cardAnchorFraction(g.cardWidth - 20) == 1)
         // The page points a card shows: the page width at the card's aspect.
-        #expect(abs(g.cardPageHeight - 402 * 249.3 / 177) < 1e-9)
+        #expect(abs(g.cardPageHeight - 628) < 1e-9)
     }
 
-    /// A regular width and height (iPhone Duo's inner display): a card has the page's own aspect,
-    /// so the page zooms into it whole, with no empty band under a near-square page beside the
-    /// Workspaces list and no cut-off bottom of a tall one. A compact class keeps Safari's iPhone
-    /// card even with `wholePageCards` off, whatever the page.
-    @Test func aRegularPageZoomsIntoACardOfItsOwnShape() {
-        for page in [CGSize(width: 590, height: 669), CGSize(width: 951, height: 669), CGSize(width: 349, height: 951),
-                     CGSize(width: 669, height: 951)] {
-            var g = OverviewLayout(size: page, safeTop: 24, safeBottom: 20, count: 5)
-            #expect(abs(g.cardAspect - 249.3 / 177) < 1e-9)
-            g.wholePageCards = true
-            #expect(abs(g.cardAspect - page.height / page.width) < 1e-9)
-            #expect(abs(g.cardPageHeight - page.height) < 1e-9)
-            #expect(abs(g.card(0).height / g.card(0).width - page.height / page.width) < 1e-9)
-            // The lone card too.
-            g.count = 1
-            #expect(abs(g.card(0).height / g.card(0).width - page.height / page.width) < 1e-9)
+    /// Every layout a workspace's grid shows in: the window's size, its side insets (the Workspaces
+    /// list, iPhone Duo's strip, a landscape iPhone's), and what the page's bars take.
+    struct Layout: CustomTestStringConvertible, Sendable {
+        var name: String
+        var size: CGSize
+        var leading: CGFloat = 0, trailing: CGFloat = 0
+        var top: CGFloat, bottom: CGFloat
+        var large = false, pad = false
+        var testDescription: String { name }
+
+        func grid(_ count: Int) -> OverviewLayout {
+            OverviewLayout(size: size, safeTop: 24, safeBottom: 20, count: count, safeLeading: leading,
+                           safeTrailing: trailing, largeCards: large, adaptiveColumns: pad,
+                           chromeTop: top, chromeBottom: bottom)
         }
-        // An iPhone's page is unchanged.
-        let phone = OverviewLayout(size: CGSize(width: 402, height: 874), safeTop: 62, safeBottom: 34, count: 5)
-        #expect(phone.card(0).origin == CGPoint(x: 16, y: 122) && phone.card(0).width == 177)
-        #expect(abs(phone.card(0).height - 249.3) < 1e-9)
+    }
+    static let layouts = [
+        Layout(name: "iPhone portrait", size: CGSize(width: 402, height: 874), top: 116, bottom: 136),
+        Layout(name: "iPhone landscape", size: CGSize(width: 874, height: 402), leading: 62, trailing: 62, top: 60, bottom: 123),
+        Layout(name: "small iPhone", size: CGSize(width: 375, height: 667), top: 74, bottom: 102),
+        Layout(name: "Duo outer portrait", size: CGSize(width: 466, height: 669), top: 82, bottom: 122),
+        Layout(name: "Duo outer landscape", size: CGSize(width: 669, height: 466), trailing: 84, top: 82, bottom: 122),
+        Layout(name: "Duo inner portrait, list", size: CGSize(width: 669, height: 951), leading: 250, top: 82, bottom: 185, large: true),
+        Layout(name: "Duo inner portrait, no list", size: CGSize(width: 669, height: 951), top: 82, bottom: 185, large: true),
+        Layout(name: "Duo inner landscape, list", size: CGSize(width: 951, height: 669), leading: 320, trailing: 84, top: 82, bottom: 122, large: true),
+        Layout(name: "Duo inner landscape, no list", size: CGSize(width: 951, height: 669), trailing: 84, top: 82, bottom: 122, large: true),
+        Layout(name: "iPad portrait, list", size: CGSize(width: 834, height: 1210), leading: 320, top: 80, bottom: 122, large: true, pad: true),
+        Layout(name: "iPad landscape, list", size: CGSize(width: 1210, height: 834), leading: 320, top: 80, bottom: 122, large: true, pad: true),
+        Layout(name: "iPad landscape, no list", size: CGSize(width: 1210, height: 834), top: 80, bottom: 122, large: true, pad: true),
+    ]
+
+    /// A card has the shape of the area its tab shows in, scaled to the card's width: between the
+    /// side insets and between the bars, in every layout, for the lone card too (Aziz, 2026-12-22:
+    /// "height should be based off of aspect ratio when fitting in the given width of the right side
+    /// of the sidebar list"). It was the whole window's height in a regular size, Safari's fixed
+    /// 249.3 / 177 elsewhere.
+    @Test(arguments: layouts)
+    func aCardHasTheShapeOfTheAreaItsTabShowsIn(_ l: Layout) {
+        let area = CGRect(x: l.leading, y: l.top, width: l.size.width - l.leading - l.trailing,
+                          height: l.size.height - l.top - l.bottom)
+        for count in [1, 2, 7] {
+            let g = l.grid(count)
+            for i in 0..<count {
+                let card = g.card(i)
+                #expect(abs(card.height - card.width * area.height / area.width) < 1e-6)
+                #expect(card.minX >= l.leading + 16 - 1e-9 && card.maxX <= l.size.width - l.trailing - 16 + 1e-9)
+            }
+            // The card shows exactly that area.
+            #expect(abs(g.shownMinX - area.minX) < 1e-9 && abs(g.shownWidth - area.width) < 1e-9)
+            #expect(abs(g.shownMinY - area.minY) < 1e-9 && abs(g.cardPageHeight - area.height) < 1e-6)
+            // What a card's content is told: where the area ends, over the page's whole width.
+            #expect(abs(g.cardPageAspect - area.maxY / l.size.width) < 1e-9)
+            // The zoom: the whole page full screen, the area's band on the card.
+            let full = g.pageSpan(forWidth: l.size.width), onCard = g.pageSpan(forWidth: g.cardWidth)
+            #expect(full.minX == 0 && full.width == l.size.width)
+            #expect(abs(onCard.minX - area.minX) < 1e-9 && abs(onCard.width - area.width) < 1e-9)
+        }
     }
 
-    /// iPhone Duo's inner display in landscape (951 x 669 pt): the page runs under the floating
-    /// Workspaces list (320 pt) and the side strip (84 pt), which are its side insets. A card is the
-    /// band between them, the terminal's own frame (Aziz 2026-12-06: "the preview aspect ratio should
-    /// be the same aspect ratio as the terminal's aspect ratio within the active detail view bounds"),
-    /// and the zoom draws that band onto the card.
-    @Test func aCardIsThePagesBandBetweenItsSideInsets() {
-        for (leading, trailing) in [(CGFloat(320), CGFloat(84)), (0, 84), (0, 0)] {
-            var g = OverviewLayout(size: CGSize(width: 951, height: 669), safeTop: 0, safeBottom: 20, count: 3,
-                                   safeLeading: leading, safeTrailing: trailing, wholePageCards: true)
-            let band = 951 - leading - trailing
-            #expect(abs(g.cardAspect - 669 / band) < 1e-9)
-            #expect(abs(g.card(0).height / g.card(0).width - 669 / band) < 1e-9)
-            #expect(g.shownMinX == leading && g.shownWidth == band)
-            // The card shows the page's whole height; its content (laid out at the page's size) reads
-            // that height over the page's whole width.
-            #expect(abs(g.cardPageHeight - 669) < 1e-9)
-            #expect(abs(g.cardPageAspect - 669 / 951) < 1e-9)
-            // The zoom's span: the whole page full screen, the band on the card, the band's leading
-            // edge on the card's leading edge.
-            let full = g.pageSpan(forWidth: 951)
-            #expect(full.minX == 0 && full.width == 951)
-            let onCard = g.pageSpan(forWidth: g.cardWidth)
-            #expect(abs(onCard.minX - leading) < 1e-9 && abs(onCard.width - band) < 1e-9)
-            let mid = g.pageSpan(forWidth: (951 + g.cardWidth) / 2)
-            #expect(abs(mid.minX - leading / 2) < 1e-9 && abs(mid.width - (951 + band) / 2) < 1e-9)
-            g.count = 1
-            #expect(abs(g.card(0).height / g.card(0).width - 669 / band) < 1e-9)
-        }
-        // Not on a phone: the whole width, Safari's card.
-        let phone = OverviewLayout(size: CGSize(width: 874, height: 402), safeTop: 0, safeBottom: 21, count: 3,
-                                   safeLeading: 62, safeTrailing: 62)
-        #expect(phone.shownMinX == 0 && phone.shownWidth == 874)
-        let phoneSpan = phone.pageSpan(forWidth: phone.cardWidth)
-        #expect(phoneSpan.minX == 0 && phoneSpan.width == 874)
-        #expect(abs(phone.cardAspect - 249.3 / 177) < 1e-9 && abs(phone.cardPageAspect - 249.3 / 177) < 1e-9)
+    /// The reported screen: iPhone Duo's inner display in portrait beside the 250 pt list. Its cards
+    /// were 2.27 times as tall as wide, so one row filled the display.
+    @Test func besideTheListInPortraitTwoRowsFit() throws {
+        let l = try #require(Self.layouts.first { $0.name == "Duo inner portrait, list" })
+        let g = l.grid(7)
+        #expect(g.cardWidth == 185)
+        #expect(g.cardHeight < 185 * 951 / 419 * 0.75)
+        #expect(g.isFullyVisible(3, offset: 0))
+    }
+
+    /// The list opening or closing, or a turn, changes the card with the area.
+    @Test func theCardFollowsTheSidebarAndTheOrientation() {
+        var g = OverviewLayout(size: CGSize(width: 951, height: 669), safeTop: 0, safeBottom: 20, count: 4,
+                               safeLeading: 320, safeTrailing: 84, largeCards: true, chromeTop: 82, chromeBottom: 122)
+        #expect(abs(g.cardAspect - 465.0 / 547) < 1e-9)
+        g.safeLeading = 0
+        #expect(abs(g.cardAspect - 465.0 / 867) < 1e-9)
+        g.size = CGSize(width: 669, height: 951)
+        g.safeTrailing = 0
+        #expect(abs(g.cardAspect - 747.0 / 669) < 1e-9)
+    }
+
+    /// Bars measured wrong (larger than the page) still leave a card: never under a third of the page.
+    @Test func aCardIsNeverEmpty() {
+        var g = proMax(count: 2)
+        g.chromeTop = 900
+        g.chromeBottom = 900
+        #expect(g.cardPageHeight >= 956.0 / 3 - 1e-9)
+        #expect(g.cardPageBottom <= 956)
     }
 
     /// The Workspaces list over the page's leading inset (`coveredLeading`, its opaque ground): the
@@ -235,7 +269,7 @@ struct OverviewLayoutTests {
     /// leading corners start square where the page meets the list.
     @Test func besideTheListTheZoomRunsFromWhatIsSeenOfThePage() {
         var g = OverviewLayout(size: CGSize(width: 951, height: 669), safeTop: 0, safeBottom: 20, count: 3,
-                               safeLeading: 320, safeTrailing: 84, wholePageCards: true, coveredLeading: 320)
+                               safeLeading: 320, safeTrailing: 84, largeCards: true, coveredLeading: 320)
         #expect(g.seenRect == CGRect(x: 320, y: 0, width: 631, height: 669))
         #expect(abs(g.cardAnchorFraction(631)) < 1e-9 && abs(g.cardAnchorFraction(g.cardWidth) - 1) < 1e-9)
         for k in 0...20 {
@@ -283,7 +317,7 @@ struct OverviewLayoutTests {
             }
         }
         let duo = OverviewLayout(size: CGSize(width: 951, height: 669), safeTop: 0, safeBottom: 20, count: 3,
-                                 safeTrailing: 84, wholePageCards: true)
+                                 safeTrailing: 84, largeCards: true)
         #expect(duo.cardRadius > 30)
         #expect(abs(duo.closeInset(radius: duo.cardRadius, close: 22) - (duo.cardRadius - 11)) < 1e-9)
         // A corner a 22 pt circle already nests in at 4 pt keeps 4.
@@ -340,12 +374,12 @@ struct OverviewLayoutTests {
     /// and not which cards count as fully on screen at any scroll offset.
     @Test func gridStartsBelowAHostBar() {
         let duo = OverviewLayout(size: CGSize(width: 951, height: 669), safeTop: 0, safeBottom: 20, count: 4,
-                                 safeLeading: 320, safeTrailing: 84, wholePageCards: true, barBottom: 82)
+                                 safeLeading: 320, safeTrailing: 84, largeCards: true, barBottom: 82)
         #expect(duo.card(0).minY == 88)
         #expect(duo.topEdgeBand == 88)
         #expect(!duo.isFullyVisible(0, offset: 10))
         let pinned = OverviewLayout(size: CGSize(width: 951, height: 669), safeTop: 0, safeBottom: 20, count: 4, pinned: 2,
-                                    safeLeading: 320, safeTrailing: 84, wholePageCards: true, barBottom: 82)
+                                    safeLeading: 320, safeTrailing: 84, largeCards: true, barBottom: 82)
         #expect(pinned.pinnedTop == 88)
         // iPhone 17 Pro portrait (bar 54 pt under a 62 pt top) and landscape (no top inset, a
         // compact bar), against the same layout without a bar.

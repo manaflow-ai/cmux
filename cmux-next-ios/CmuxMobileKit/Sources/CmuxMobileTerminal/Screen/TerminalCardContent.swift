@@ -239,7 +239,7 @@ public struct TerminalCardLiveRefresh: Sendable {
 /// the card's bottom edge (VERIFY-round5 V5-6; the kit's hook for this is
 /// UPSTREAM-REQUESTS U4).
 public struct TerminalCardCrop: Equatable, Sendable {
-    /// TabsKit's card on iPhone (Safari's, 249.3 / 177); a regular width and height gives the page's own.
+    /// For a card drawn outside a grid; a grid passes its own (`tabsKitCardAspect`).
     public static let cardAspect: CGFloat = 249.3 / 177.0
     public var width: CGFloat
     public var imageHeight: CGFloat

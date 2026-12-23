@@ -303,7 +303,7 @@ public struct StreamedBrowserCard: View {
                 StreamPageFill.color(model.topColor)
                 Image(decorative: image, scale: 1).resizable().interpolation(.medium).scaledToFit()
                     // Centred between the page's sides: a card on iPhone Duo's inner display shows
-                    // the band between them (TabsKit's `wholePageCards`).
+                    // the band between them (TabsKit's `OverviewLayout.shownWidth`).
                     .padding(.leading, insets?.leading ?? 0)
                     .padding(.trailing, insets?.trailing ?? 0)
             } else if let image = model.snapshot?.image, let insets {
