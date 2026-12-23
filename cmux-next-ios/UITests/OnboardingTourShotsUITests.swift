@@ -25,12 +25,14 @@ final class OnboardingTourShotsUITests: UIStateCaptureCase {
     func testTourScreens() {
         let device = XCUIDevice.shared
         defer { device.orientation = .portrait }
+        let windowed = UIDevice.current.userInterfaceIdiom == .pad && useApps("Full Screen Apps")
+        defer { if windowed { _ = useApps("Windowed Apps") } }
         for orientation in [UIDeviceOrientation.portrait, .landscapeLeft] {
             for look in Look.allCases {
                 for page in ["terminal", "agent", "chief", "browser"] {
                     device.appearance = look.device
                     device.orientation = orientation
-                    let app = open(page, look: look)
+                    let app = open(page, look: look, sideways: orientation != .portrait)
                     defer { app.terminate() }
                     let window = app.windows.firstMatch.frame.size
                     // A phone's screen keeps the app upright: there is one picture, not two.
@@ -48,8 +50,14 @@ final class OnboardingTourShotsUITests: UIStateCaptureCase {
     }
 
     @MainActor
-    private func open(_ page: String, look: Look) -> XCUIApplication {
+    private func open(_ page: String, look: Look, sideways: Bool) -> XCUIApplication {
         let app = XCUIApplication()
+        // As much sample content as fits the display's height (`DemoTour`), so nothing is cut by a bar.
+        let screen = XCUIApplication(bundleIdentifier: "com.apple.springboard").frame.size
+        let short = min(screen.width, screen.height)
+        // A phone's screen under 600 pt keeps the app upright (`IntroDisplay`).
+        let height = sideways && short >= 600 ? short : max(screen.width, screen.height)
+        app.launchEnvironment["CMUX_MOBILE_DEMO_TOUR"] = height < 760 ? "compact" : height < 1000 ? "regular" : "tall"
         let demo = ["terminal": "ws-terminal-idle", "agent": "ws-agent-idle", "browser": "ws-browser-idle"][page] ?? "chief-open"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmuxMobile.settings.appearance", look.rawValue,
                                 "-cmux-mobile-demo", demo]
@@ -61,6 +69,32 @@ final class OnboardingTourShotsUITests: UIStateCaptureCase {
         app.launch()
         _ = app.wait(for: .runningForeground, timeout: 20)
         return app
+    }
+
+    /// Picks how an iPad shows apps in Settings. In windowed apps every screenshot has the window's resize
+    /// handle in its corner. False (and a picture of Settings) when the choice isn't found; the tour goes on.
+    @MainActor
+    private func useApps(_ choice: String) -> Bool {
+        let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        settings.launch()
+        defer { settings.terminate() }
+        let row = settings.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Multitasking'")).firstMatch
+        let option = settings.descendants(matching: .any).matching(NSPredicate(format: "label == %@", choice)).firstMatch
+        for _ in 0..<4 where !(row.exists && row.isHittable) { settings.swipeUp() }
+        if row.waitForExistence(timeout: 5) { row.tap() }
+        let found = option.waitForExistence(timeout: 5)
+        if found { option.tap(); Self.pause(1) }
+        let shot = XCTAttachment(screenshot: Self.display(of: settings))
+        shot.lifetime = .keepAlways
+        shot.name = "settings~~\(choice)~~\(found ? "picked" : "missing")"
+        add(shot)
+        if !found {
+            let tree = XCTAttachment(string: settings.debugDescription)
+            tree.lifetime = .keepAlways
+            tree.name = "settings-tree"
+            add(tree)
+        }
+        return found
     }
 
     /// Nil once `page` is drawn, else why not.

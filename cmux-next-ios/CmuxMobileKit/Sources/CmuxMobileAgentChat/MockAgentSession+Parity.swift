@@ -69,6 +69,24 @@ extension MockAgentSession {
         }
     }
 
+    /// The turn before the waiting question in setup's intro pictures (`DemoTour`): none on a short
+    /// display, a line on a taller one, a table and the report's diff on an iPad's.
+    func replayTourTurn(_ tour: DemoTour, at start: Date) {
+        guard tour != .compact else { return }
+        let turnID = "history-tour"
+        emit(.userMessage(text: "Audit the transport switch", promptId: "p-tour", turnId: turnID, attachments: [], at: start))
+        emit(.turnStarted(turnId: turnID, at: start))
+        if tour == .tall {
+            emit(.update(.toolCall(ACPToolCall(
+                id: "tour-w1", title: "Write transport-report.html", kind: .edit, status: .completed,
+                content: [.diff(path: "cmux-next-ios/verify/transport-report.html", oldText: nil, newText: MockArtifactSource.reportHTML)],
+                locations: [.init(path: "cmux-next-ios/verify/transport-report.html")]
+            ))))
+        }
+        emit(.update(.agentMessageChunk(text: tour == .tall ? MockScript.tourAnswer : MockScript.tourShortAnswer, messageId: "tour-m1")))
+        emit(.turnResult(turnId: turnID, status: .completed, errorText: nil, at: start.addingTimeInterval(41)))
+    }
+
     /// A finished turn that fanned out to three subagents and left a report,
     /// a screenshot, a recording, a PDF and links behind.
     func replaySubagentTurn(at start: Date) {

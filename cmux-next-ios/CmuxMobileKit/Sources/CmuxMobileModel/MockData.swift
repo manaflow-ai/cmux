@@ -184,7 +184,7 @@ extension AppStore {
         if let variant = ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_PINNED_PARITY"], !variant.isEmpty {
             all = Self.mockPinnedParity(all, variant: variant)
         }
-        return AppStore(teams: teams, activeTeamID: "team-manaflow", workspaces: all, feed: feed, tabMemory: tabMemory, groupFolds: groupFolds)
+        return AppStore(teams: teams, activeTeamID: "team-manaflow", workspaces: all.filter { !(DemoTour.current?.hiddenWorkspaces.contains($0.id) ?? false) }, feed: feed, tabMemory: tabMemory, groupFolds: groupFolds)
     }
 
     /// `ws-strip`: a pane of six tabs (agents, terminals, a page; one-word to truncated titles), a

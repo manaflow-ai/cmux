@@ -110,6 +110,8 @@ def import_from(sources):
                     print(f"skipped {name}: no {w}x{h} layout in IntroShotLayout.swift", file=sys.stderr)
                     continue
                 family, suffix = known[(w, h)]
+                if page == "Terminal" and not suffix:
+                    continue  # a real Codex session, not a capture of this suite (OnboardingTourShotsUITests)
                 folder = CATALOG / f"OnboardingTour{page}{suffix}.imageset"
                 folder.mkdir(exist_ok=True)
                 out = f"{page.lower()}-{look}.heic"
@@ -125,6 +127,8 @@ def import_from(sources):
                 images = [{"filename": f"{page.lower()}-light.heic", "idiom": idiom},
                           {"appearances": [{"appearance": "luminosity", "value": "dark"}],
                            "filename": f"{page.lower()}-dark.heic", "idiom": idiom}]
+                for old in folder.glob("*.jpg"):
+                    old.unlink()
                 (folder / "Contents.json").write_text(json.dumps(
                     {"images": images, "info": {"author": "xcode", "version": 1}}, indent=2) + "\n")
                 wrote += 1

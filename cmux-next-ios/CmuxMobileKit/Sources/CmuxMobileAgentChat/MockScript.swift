@@ -286,6 +286,18 @@ struct MockScript {
         """
     }
 
+    static let tourShortAnswer = "The switch holds up: 14 dialer tests and 31 link tests pass."
+
+    static let tourAnswer = """
+    The transport switch holds up:
+
+    | Area | Result |
+    | --- | --- |
+    | WebRTC dialer | First LAN attempt can time out once (8 s ICE), retry succeeds |
+    | WireGuard | Handshake retries bounded; relay after 3 s without UDP |
+    | Tests | 14 dialer tests, 31 link tests pass |
+    """
+
     static let subagentAnswer = """
     The transport switch holds up. Three subagents checked it in parallel:
 

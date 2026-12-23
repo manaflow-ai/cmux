@@ -1,6 +1,7 @@
 import CmuxAgentQuestion
 import CmuxConversationCore
 import CmuxMobileArtifacts
+import CmuxMobileModel
 import CmuxMobileTransport
 import CmuxStreamingVideo
 import Foundation
@@ -496,6 +497,9 @@ struct ChiefMockScript {
             let seq = index + 1
             // The seeded lines keep their ids and numbers with older lines before them.
             let number = seq - older.count
+            // Setup's intro pictures keep the last few, which fit under the header.
+            let first = DemoTour.current.map { 9 - $0.chiefMessages } ?? 1
+            if number < first, DemoTour.current != nil { continue }
             let id = number > 0 ? "msg_local_\(number)" : "msg_local_older_\(seq)"
             // Chief's Markdown as the wire draws it (ChiefWire.message): bold runs, stars removed.
             let shown = line.me ? ChiefMarkdownBold.Rendered(text: line.text, runs: [], links: [], mentions: []) : ChiefMarkdownBold.render(line.text)
@@ -507,9 +511,9 @@ struct ChiefMockScript {
                 textRuns: shown.runs
             )
             // Chief answers the request inline (an incoming reply quoting an outgoing message).
-            if number == 5 { message.replyToID = "msg_local_4" }
+            if number == 5, first <= 4 { message.replyToID = "msg_local_4" }
             // And the user answers one of Chief's inline (an outgoing reply quoting Chief).
-            if number == 7 { message.replyToID = "msg_local_6" }
+            if number == 7, first <= 6 { message.replyToID = "msg_local_6" }
             if number == 6 {
                 message.reactions = [ConversationReactionMark(participantID: identity.meID, reaction: .heart)]
             }
