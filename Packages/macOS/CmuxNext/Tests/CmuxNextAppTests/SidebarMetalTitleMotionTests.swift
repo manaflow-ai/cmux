@@ -21,7 +21,7 @@ struct SidebarMetalTitleMotionTests {
         var arrives = false
     }
 
-    @Test func aVisibleRowsRenameRollsOnItsShownViewAsInTodaysList() async throws {
+    @Test(.enabled(if: NSScreen.main != nil, "a title rolls only on a screen: run on a GUI host")) func aVisibleRowsRenameRollsOnItsShownViewAsInTodaysList() async throws {
         let old = try await rename(metal: false)
         let metal = try await rename(metal: true)
         print("METALTITLE old=\(old) metal=\(metal)")
@@ -29,7 +29,7 @@ struct SidebarMetalTitleMotionTests {
         #expect(metal == old, "the Metal list's shown row did \(metal), today's list \(old)")
     }
 
-    @Test func aFirstTitleOverTheLoadingBarArrivesAsInTodaysList() async throws {
+    @Test(.enabled(if: NSScreen.main != nil, "a title arrives only on a screen: run on a GUI host")) func aFirstTitleOverTheLoadingBarArrivesAsInTodaysList() async throws {
         let old = try await rename(metal: false, from: "", motion: "crossfade")
         let metal = try await rename(metal: true, from: "", motion: "crossfade")
         print("METALARRIVAL old=\(old) metal=\(metal)")

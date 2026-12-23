@@ -26,12 +26,12 @@ struct SidebarMetalThemeTests {
     @Test func aPaletteChangeRedrawsEveryRowAsAFreshList() async throws {
         let mounted = try await mount(Self.paper)
         defer { close(mounted) }
-        let before = try #require(await frame(mounted), "no Metal frame")
+        let before = try await soundFrame(mounted)
         mounted.scope.setOverride(try #require(ThemeSpec("Metal Sand")), input: Self.sand, animated: false)
         let after = try #require(await frame(mounted), "no Metal frame")
         let fresh = try #require(await freshFrame(mounted), "no fresh Metal frame")
         #expect(after != before, "the Metal rows kept the old palette")
-        #expect(after == fresh, "the Metal rows after the change differ from a list drawn fresh in the new palette")
+        #expect(after == fresh, "the Metal rows after the change differ from a list drawn fresh in the new palette: \(differences(after, fresh, mounted))")
     }
 
     @Test func anAccentChangeRedrawsTheSelectedRowAsAFreshList() async throws {
@@ -40,12 +40,12 @@ struct SidebarMetalThemeTests {
         blue.accentColor = ThemeRGB(hex: 0x2060E0)
         let mounted = try await mount(red)
         defer { close(mounted) }
-        let before = try #require(await frame(mounted), "no Metal frame")
+        let before = try await soundFrame(mounted)
         mounted.scope.setOverride(try #require(ThemeSpec("Metal Blue")), input: blue, animated: false)
         let after = try #require(await frame(mounted), "no Metal frame")
         let fresh = try #require(await freshFrame(mounted), "no fresh Metal frame")
         #expect(after != before, "the Metal rows kept the old accent")
-        #expect(after == fresh, "the Metal rows after the accent change differ from a list drawn fresh with it")
+        #expect(after == fresh, "the Metal rows after the accent change differ from a list drawn fresh with it: \(differences(after, fresh, mounted))")
     }
 
     /// No row view reads its window's key state (today's list draws the same in a key window and another), so neither
@@ -62,7 +62,7 @@ struct SidebarMetalThemeTests {
 
     /// A blended theme change blends on the rows' shown views as on today's: the Metal list's rows turn live and their
     /// own views take the blends their templates ran.
-    @Test func aBlendedThemeChangeBlendsTheShownRowsAsInTodaysList() async throws {
+    @Test(.enabled(if: NSScreen.main != nil, "a theme change blends only on a screen: run on a GUI host")) func aBlendedThemeChangeBlendsTheShownRowsAsInTodaysList() async throws {
         let old = try await blends(metal: false)
         let metal = try await blends(metal: true)
         print("METALTHEMEBLEND old=\(old) metal=\(metal)")
@@ -120,15 +120,54 @@ struct SidebarMetalThemeTests {
         Motion.reduceMotionOverride = nil
     }
 
-    /// The Metal list's frame now, after a few turns, as premultiplied RGBA bytes.
-    private func frame(_ mounted: Mounted) async -> [UInt8]? {
+    /// A Metal frame drawn as the frame of a list attached anew with nothing changed: the check that a fresh list is a
+    /// sound oracle here (no state of the kept list, a live row or a hover, shows in one frame and not the other).
+    private func soundFrame(_ mounted: Mounted) async throws -> Frame {
+        let kept = try #require(await frame(mounted), "no Metal frame")
+        let fresh = try #require(await freshFrame(mounted), "no fresh Metal frame")
+        try #require(kept == fresh, "a list attached anew draws differently with nothing changed: \(differences(kept, fresh, mounted))")
+        return fresh
+    }
+
+    /// A Metal frame: premultiplied RGBA bytes, `width` pixels a line.
+    private struct Frame: Equatable {
+        let bytes: [UInt8]
+        let width: Int
+    }
+
+    /// The Metal list's frame now, after a few turns.
+    private func frame(_ mounted: Mounted) async -> Frame? {
         for _ in 0..<4 { await settle(mounted.subject) }
-        guard let metal = mounted.subject.list.metal, let image = metal.view.surface.renderImage() else { return nil }
-        return Self.bytes(image)
+        guard let metal = mounted.subject.list.metal, let image = metal.view.surface.renderImage(),
+              let bytes = Self.bytes(image) else { return nil }
+        return Frame(bytes: bytes, width: image.width)
+    }
+
+    /// Where two frames differ: how many pixels, and the rows (and live rows) at the lines they differ on.
+    private func differences(_ a: Frame, _ b: Frame, _ mounted: Mounted) -> String {
+        guard a.width == b.width, a.bytes.count == b.bytes.count, a.width > 0 else {
+            return "sizes \(a.width)x\(a.bytes.count / max(a.width * 4, 1)) and \(b.width)x\(b.bytes.count / max(b.width * 4, 1))"
+        }
+        var pixels = 0
+        var lines = IndexSet()
+        for index in stride(from: 0, to: a.bytes.count, by: 4) where a.bytes[index..<index + 4] != b.bytes[index..<index + 4] {
+            pixels += 1
+            lines.insert(index / 4 / a.width)
+        }
+        let list = mounted.subject.list
+        let scale = list.window?.backingScaleFactor ?? 2
+        let clip = list.enclosingScrollView?.contentView.bounds ?? .zero
+        let rows = list.displayed.rows.filter { row in
+            let frame = list.frame(for: row).offsetBy(dx: 0, dy: -clip.minY)
+            let span = Int(frame.minY * scale)..<Int(frame.maxY * scale) + 1
+            return lines.rangeView.contains { $0.overlaps(span) }
+        }.map { "\($0.key)" }
+        let live = list.metal.map { $0.liveRows.map { "\($0)" }.sorted() } ?? []
+        return "\(pixels) pixels on lines \(Array(lines.rangeView.prefix(12))), rows \(rows), live \(live)"
     }
 
     /// The frame of a Metal list attached anew to the same list, which draws every row from nothing.
-    private func freshFrame(_ mounted: Mounted) async -> [UInt8]? {
+    private func freshFrame(_ mounted: Mounted) async -> Frame? {
         SidebarMetalList.force(mounted.subject.list, false)
         SidebarMetalList.force(mounted.subject.list, true)
         return await frame(mounted)

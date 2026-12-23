@@ -51,8 +51,8 @@ struct SidebarMetalHeaderControlsTests {
             hover.state.pressed = true
             // The pointer goes on to a workspace row while the button is held.
             list.setHovered(.workspace(WorkspaceID(other)))
-            await settle(metal, subject)
-            await settle(metal, subject)
+            // Past any fade the hover or press started on the header's view: only the lit button keeps it live now.
+            await settleLong(metal, subject)
             print("METALHEADERPRESS \(name) lit=\(view.controlsLit) live=\(metal.liveRows.contains(header)) shows=\(shows(view))")
             #expect(list.rowViews[header] === view, "the header lost its view while its \(name) button was pressed")
             #expect(metal.liveRows.contains(header), "a pressed \(name) button did not make its header live")
@@ -71,13 +71,18 @@ struct SidebarMetalHeaderControlsTests {
         let view = try headerView()
         view.moreButton.showsMenu = true
         list.setHovered(nil)
-        await settle(metal, subject)
-        await settle(metal, subject)
+        await settleLong(metal, subject)
+        #expect(metal.liveRows.contains(header), "an open editor's lit more button did not keep its header live")
         #expect(view.controlsLit, "the more button of an open editor is not lit")
         #expect(list.rowViews[header] === view && shows(view), "the header's own view does not show while its editor is open")
         view.moreButton.showsMenu = false
         await settleUntilStill(metal, subject, header)
         #expect(metal.view.engine.lastFrame.blankRows == 0, "a visible row drew nothing")
+    }
+
+    /// Settles about a second, longer than any hover or press fade, so a row stays live only for what still lights it.
+    private func settleLong(_ metal: SidebarMetalList, _ subject: SidebarListBenchSubject) async {
+        for _ in 0..<40 { await settle(metal, subject) }
     }
 
     /// Settles until `key`'s row is no longer live (its animations ended and the list's timer drew it again), at most 2 s.

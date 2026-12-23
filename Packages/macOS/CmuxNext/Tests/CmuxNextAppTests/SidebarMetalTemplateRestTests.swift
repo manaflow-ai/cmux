@@ -13,7 +13,7 @@ import Testing
 /// spun, and each change to the row laid it out again, though the row's own view drew the row.
 @MainActor @Suite(.serialized, .closesItsWindows, .enabled(if: MTLCreateSystemDefaultDevice() != nil, "the Metal list needs a GPU"))
 struct SidebarMetalTemplateRestTests {
-    @Test func aSpinningRowsTemplateRestsWhileItsOwnViewSpins() async throws {
+    @Test(.enabled(if: NSScreen.main != nil, "a spinner turns only on a screen: run on a GUI host")) func aSpinningRowsTemplateRestsWhileItsOwnViewSpins() async throws {
         let host = SidebarListBenchHost()
         let subject = host.current().subject
         defer {
