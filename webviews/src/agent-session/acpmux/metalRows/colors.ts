@@ -122,11 +122,11 @@ export const PAGE_COLOR_ROLES: readonly Role[] = [
   // Another agent's name chip (conversation.css --cv-chip-bg, --cv-chip-ink) and the five sender tones.
   ["agentTag", "var(--cv-chip-bg)", "page"],
   ["agentTagInk", "var(--cv-chip-ink)", "page"],
-  ["tone0", tone(2, "#3fb950"), "page"],
-  ["tone1", tone(5, "#a371f7"), "page"],
-  ["tone2", tone(3, "#d29922"), "page"],
-  ["tone3", tone(6, "#39c5cf"), "page"],
-  ["tone4", tone(13, "#db61a2"), "page"],
+  ["tone0", tone(2, "#3fb950"), "page"], // colour-allow: the rule's own fallback
+  ["tone1", tone(5, "#a371f7"), "page"], // colour-allow: the rule's own fallback
+  ["tone2", tone(3, "#d29922"), "page"], // colour-allow: the rule's own fallback
+  ["tone3", tone(6, "#39c5cf"), "page"], // colour-allow: the rule's own fallback
+  ["tone4", tone(13, "#db61a2"), "page"], // colour-allow: the rule's own fallback
   // An opened message's ring and its corner Copy at rest (AgentMessageRow.css card look, CardCopy.css), on the card.
   ["messageRing", share(TEXT, 12), "card"],
   ["messageCopy", share(MUTED, 45), "card"],
@@ -164,10 +164,10 @@ export const PAGE_COLOR_ROLES: readonly Role[] = [
   ],
   ["strongInk", share("var(--agent-text)", 88)],
   ["_accent", "var(--agent-accent)", "page"],
-  ["pageInk", "var(--agent-on-accent, var(--agent-page-bg, #fff))", "_accent"],
+  ["pageInk", "var(--agent-on-accent, var(--agent-page-bg, #fff))", "_accent"], // colour-allow: the rule's own fallback
   // A clip's length on its still (conversation.css .cv-user__video-length: the rule's own black and white).
-  ["scrim", "rgb(0 0 0 / 0.55)"],
-  ["scrimInk", "#fff", "scrim"],
+  ["scrim", "rgb(0 0 0 / 0.55)"], // colour-allow: the rule's own, over a picture
+  ["scrimInk", "#fff", "scrim"], // colour-allow: the rule's own, over a picture
   // The theme's own selection colour, before the app fits it to what it sits on (ui/adaptiveSelection.ts).
   ["selection", SELECTION_BASE],
 ];
@@ -192,7 +192,7 @@ function over(top: RGBA, bottom: RGBA): RGBA {
 }
 
 /** The probe's own colour while it reads: what an edge falls back to when a colour names a variable that is not there. */
-const UNSET = "rgb(1, 2, 3)";
+const UNSET = "rgb(1, 2, 3)"; // colour-allow: a mark on the probe, never drawn
 
 /**
  * `css` as the probe computes it, in sRGB whatever space it mixes in (`oklab()` and the like become `color(srgb ...)`). Null
