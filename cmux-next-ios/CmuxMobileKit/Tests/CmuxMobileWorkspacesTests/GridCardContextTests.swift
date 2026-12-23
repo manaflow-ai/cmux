@@ -118,7 +118,7 @@ import UIKit
     /// The preview of a card 177 x 249.
     private func preview(_ source: PictureSource) -> AnyView {
         let context = GridCardContext(
-            source: source, swipes: CardSwipeState(),
+            source: source, swipes: CardSwipeState(), chrome: TabZoomDriver(),
             layout: OverviewLayout(size: Self.page, safeTop: 62, safeBottom: 34, count: 1),
             theme: TabsKitTheme(), selecting: false, gridInteractive: true, swipeInteractive: true, hiddenTabId: nil,
             selection: .constant(TabSelection()), dragging: .constant(nil), selectingMode: .constant(false),
