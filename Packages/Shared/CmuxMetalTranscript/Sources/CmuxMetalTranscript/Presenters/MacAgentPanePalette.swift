@@ -66,6 +66,8 @@ enum MacColor: UInt8, CaseIterable {
     case actionHover
     /// A name that opens its chat, under the pointer (AgentTag.css): its chip, the text at 16 %, and the ring over that, at 30 %.
     case senderHover, senderRing
+    /// The dot of a result not seen yet, and the address of the page a command serves (`--agent-accent`).
+    case accent
 
     var index: ColorIndex { rawValue }
 }
@@ -108,7 +110,7 @@ enum MacAgentPanePalette {
             .chipLine: 0x505050, .pageInk: 0x1E1E1E, .notesFill: 0x323232, .scrimInk: 0xFFFFFF,
             .tableTools: 0xAAAAAA, .bubbleCodeBackground: 0x4D4D4D, .unread: 0xFFFFFF,
             .noteMark: 0xFFFFFF, .noteMarkInk: 0x1E1E1E, .popover: 0x1E1E1E, .chartInk: 0xBEBEBE,
-            .actionHover: 0x3D3D3D, .senderHover: 0x424242, .senderRing: 0x7B7B7B,
+            .actionHover: 0x3D3D3D, .senderHover: 0x424242, .senderRing: 0x7B7B7B, .accent: 0xFFFFFF,
         ] : [
             .text: 0x000000, .muted: 0x616161, .activity: 0x6B6B6B, .inlineCodeBackground: 0xEAEBEB, .card: 0xF4F5F5,
             .cardRing: 0xDBDCDC, .codeText: 0x181818, .codeActions: 0x363636, .bubble: 0xDADBDB, .link: 0x0A66D7,
@@ -124,7 +126,7 @@ enum MacAgentPanePalette {
             .chipLine: 0xC6C7C7, .pageInk: 0xFEFFFF, .notesFill: 0xE7E8E8, .scrimInk: 0xFFFFFF,
             .tableTools: 0x616161, .bubbleCodeBackground: 0xC9CACA, .unread: 0x000000,
             .noteMark: 0x000000, .noteMarkInk: 0xFEFFFF, .popover: 0xFEFFFF, .chartInk: 0x494949,
-            .actionHover: 0xDBDCDC, .senderHover: 0xD5D6D6, .senderRing: 0x959696,
+            .actionHover: 0xDBDCDC, .senderHover: 0xD5D6D6, .senderRing: 0x959696, .accent: 0x000000,
         ]
         for (color, hex) in table { colors[Int(color.rawValue)] = RGBA(hex: hex) }
         // Translucent, as the page has them (MetalTranscript/page-colors.json): a diff's lines and numbers are its add and

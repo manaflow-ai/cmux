@@ -2,21 +2,32 @@
 // (CmuxNextAgentPaneTests `AgentPaneMetalPageRowsTests`): one fixture a chat, its steps in order, each
 // with the chat's records up to it, the posts the page made of them and, for a press in the app, the
 // press it answers.
+import { act } from "react";
 import { call, diff } from "./metalCalls";
 import { metalRowsHarness } from "./metalRowsHarness";
+import type { ChiefFace } from "../../src/agent-session/acpmux/chiefFace";
 import type { MetalBatch, MetalRow } from "../../src/agent-session/acpmux/metalRows/schema";
 import { SimBuilder, type SimScenario } from "../../src/agent-session/acpmux/sim/script";
 
 type Step = {
   label: string;
   press?: { id: string; action: string };
+  /** The pictures the app asked for. */
+  pics?: string[];
   records: SimScenario["events"];
   posts: MetalBatch[];
 };
 export type PostsFixture = { session: string; steps: Step[] };
 
-/** What to do next: go to the last step of a longer build of the same chat, or press a row. */
-type Go = { label: string; to?: number; press?: (rows: readonly MetalRow[]) => MetalRow | undefined };
+/** What to do next: go to the last step of a longer build of the same chat, press a row, ask for pictures, or
+ * have the Chief known by another `face`. */
+type Go = {
+  label: string;
+  to?: number;
+  press?: (rows: readonly MetalRow[]) => MetalRow | undefined;
+  pics?: (rows: readonly MetalRow[]) => string[];
+  face?: ChiefFace;
+};
 
 const last = (scenario: SimScenario) => scenario.steps.length - 1;
 const head = (rows: readonly MetalRow[]) => rows.find((row) => row.k === "head")!;
@@ -244,19 +255,64 @@ const files = (): [SimScenario, Go[]] => {
   ];
 };
 
-export const POSTS = { running, "mid-text": midText, stopped, alone, workshop: opened, files, calls, messages };
+/** The Chief by its name and its picture, one grey pixel, and by letters. */
+const SCOUT = {
+  name: "Scout",
+  src: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNoAAAAggCBd81ytgAAAABJRU5ErkJggg==",
+};
+const LETTERS = { name: "Scout", text: "SC" };
+
+/** A chat the Chief began: what it saw and a short task, then what it saw, opened, and one of nine lines, opened and shut, a
+ * message with neither, and one of the person's. */
+const chief = (): [SimScenario, Go[]] => {
+  const b = new SimBuilder("chief", "prompts the Chief sent");
+  const saw =
+    "<chat>\nfern: the shed is dry, and the can is by the door\nmoss: the pond is low\n</chat>\n\nYour task:\n\n";
+  const sent = (words: string, id: string) => b.prompt(words, 1_000, { promptId: `optchat-${id}` });
+  const beds = Array.from({ length: 9 }, (_, at) => `${at + 1}. Turn bed ${at + 1}.`).join("\n");
+  sent(`${saw}Fill the pond.`, "task:1").say("The pond is full.").turnEnd();
+  sent(`${saw}${beds}`, "task:2").say("All turned.").turnEnd();
+  sent("Now rest.", "tell:3").say("Resting.").turnEnd();
+  b.prompt("Water the ferns.").say("Done.").turnEnd();
+  const scenario = b.build();
+  const long = (rows: readonly MetalRow[]) => rows.find((row) => row.k === "prompt" && row.fold);
+  const pics = (rows: readonly MetalRow[]) => [...new Set(rows.flatMap(({ from }) => from?.pic ?? []))];
+  return [
+    scenario,
+    [
+      { label: "ended", to: last(scenario) },
+      { label: "picture", pics },
+      { label: "context opened", press: (rows) => rows.filter(({ look }) => look === "context").at(-1) },
+      { label: "opened", press: long },
+      { label: "closed", press: long },
+      { label: "letters", face: LETTERS },
+    ],
+  ];
+};
+
+export const POSTS = { running, "mid-text": midText, stopped, alone, workshop: opened, files, calls, messages, chief };
 /** Those an app that draws Markdown asks for. */
-const DRAWN: readonly (keyof typeof POSTS)[] = ["calls", "messages"];
+const DRAWN: readonly (keyof typeof POSTS)[] = ["calls", "messages", "chief"];
 
 /** `posts` of a list as a fixture has them: numbered from 1, and without the theme's colours and the chat's look, which a page
  * with no stylesheet does not know (test/metal-colors.browser.test.ts records those). */
 export const numbered = (posts: readonly MetalBatch[], first: number): MetalBatch[] =>
   posts.map(({ colors: _colors, look: _look, ...post }) => ({ ...post, g: post.g - first + 1 }));
 
+/** The page forgets who the Chief is and asks its host. */
+async function askAgain(): Promise<void> {
+  const { loadChiefFace, setChiefFaceHost } = await import("../../src/agent-session/acpmux/chiefFace");
+  const { DEFAULT_CHIEF } = await import("../../src/agent-session/acpmux/managedBy");
+  setChiefFaceHost(undefined);
+  await act(async () => void (await loadChiefFace(DEFAULT_CHIEF)));
+}
+
 /** Records fixture `name`: the page's own posts. */
 export async function recordPosts(name: keyof typeof POSTS): Promise<PostsFixture> {
   const [scenario, goes] = POSTS[name]();
-  const pane = await metalRowsHarness(scenario, { markdown: DRAWN.includes(name) });
+  let face: ChiefFace = SCOUT;
+  const host = (method: string) => (method === "chief.face" ? face : undefined);
+  const pane = await metalRowsHarness(scenario, { markdown: DRAWN.includes(name), host });
   try {
     const steps: Step[] = [];
     let seen = 0;
@@ -264,14 +320,21 @@ export async function recordPosts(name: keyof typeof POSTS): Promise<PostsFixtur
       const from = pane.app.batches.length;
       const row = go.press?.(pane.app.rows);
       if (go.press && !row) continue;
+      const pics = go.pics?.(pane.app.rows);
       if (row) await pane.press(row.id, row.toggle);
-      else await pane.at(go.to!);
+      else if (pics) await pane.pictures(pics);
+      else if (go.face) {
+        face = go.face;
+        await askAgain();
+        await pane.settle();
+      } else await pane.at(go.to!);
       const at = scenario.steps[go.to ?? 0];
       const seq = at?.type === "event" ? at.seq : 0;
-      const records = row ? [] : scenario.events.filter((event) => event.seq > seen && event.seq <= seq);
+      const records =
+        go.to === undefined ? [] : scenario.events.filter((event) => event.seq > seen && event.seq <= seq);
       seen = Math.max(seen, seq);
       const press = row && { press: { id: row.id, action: row.toggle! } };
-      steps.push({ label: go.label, ...press, records, posts: pane.app.batches.slice(from) });
+      steps.push({ label: go.label, ...press, ...(pics && { pics }), records, posts: pane.app.batches.slice(from) });
     }
     const first = pane.app.batches[0]!.g;
     for (const step of steps) step.posts = numbered(step.posts, first);

@@ -6,6 +6,7 @@ import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { ChiefPromptBubble } from "./ChiefPromptBubble";
+import { resetTranscriptDisclosure } from "./transcriptDisclosureModel";
 import { settleReact } from "../../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;
@@ -29,7 +30,7 @@ function render(text: string, actions?: React.ReactNode): HTMLElement {
   const host = dom.window.document.getElementById("root")!;
   act(() => {
     root = createRoot(host);
-    root.render(<ChiefPromptBubble text={text} actions={actions} />);
+    root.render(<ChiefPromptBubble rowId="user-1" text={text} actions={actions} />);
   });
   return host;
 }
@@ -38,6 +39,7 @@ afterEach(async () => {
   act(() => root?.unmount());
   root = undefined;
   await settleReact();
+  resetTranscriptDisclosure();
   dom?.window.close();
   dom = undefined;
   for (const [key, value] of saved) {
@@ -84,7 +86,9 @@ test("Show all is the bubble's own bottom row; the action row stays under the bu
   expect(bubble.lastElementChild).toBe(toggle);
   expect(bubble.nextElementSibling?.classList.contains("cv-user__actions")).toBe(true);
   // A short prompt has no toggle, and its action row stays where it was.
-  act(() => root?.render(<ChiefPromptBubble text="Short" actions={<div className="cv-user__actions">a</div>} />));
+  act(() =>
+    root?.render(<ChiefPromptBubble rowId="user-1" text="Short" actions={<div className="cv-user__actions">a</div>} />),
+  );
   expect(host.querySelector(".cv-user__more")).toBeNull();
   expect(host.querySelector(".cv-user__actions")).not.toBeNull();
 });

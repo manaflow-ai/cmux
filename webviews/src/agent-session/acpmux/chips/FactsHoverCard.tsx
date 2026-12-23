@@ -81,6 +81,8 @@ export interface HoverFact {
 export interface FactsTrigger {
   ref: (element: HTMLElement | null) => void;
   "aria-describedby"?: string;
+  /** It has a card, for the app's transcript to ask for (metalRows/face.ts). */
+  "data-hover-card"?: "";
   onPointerEnter?: (event: PointerEvent<HTMLElement>) => void;
   onPointerMove?: (event: PointerEvent<HTMLElement>) => void;
   onPointerLeave?: (event: PointerEvent<HTMLElement>) => void;
@@ -127,7 +129,7 @@ export function WithFacts({
   if (lines.length === 0) return <>{children({ ref: setAnchor })}</>;
   return (
     <>
-      {children({ ref: setAnchor, "aria-describedby": id, ...hover.trigger })}
+      {children({ ref: setAnchor, "aria-describedby": id, "data-hover-card": "", ...hover.trigger })}
       <span id={id} hidden>
         {spoken(lines)}
       </span>

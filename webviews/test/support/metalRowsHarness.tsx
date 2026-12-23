@@ -97,11 +97,10 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
   const { defaultRegistry } = await import("../../src/agent-session/acpmux/rows/registry");
   const { turnViewFrom, toggleTurnFold } = await import("../../src/agent-session/acpmux/conversation/turns");
   const { resetAnnotationStore } = await import("../../src/agent-session/acpmux/annotations/annotationModel");
+  const { setChiefFaceHost } = await import("../../src/agent-session/acpmux/chiefFace");
   const { resetPageSpaces } = await import("../../src/agent-session/acpmux/conversation/disclosureStore");
   const { resetTranscriptDisclosure } =
     await import("../../src/agent-session/acpmux/conversation/transcriptDisclosureModel");
-  const { TranscriptDisclosureProvider } =
-    await import("../../src/agent-session/acpmux/conversation/transcriptDisclosure");
   const { SubagentClockContext } = await import("../../src/agent-session/acpmux/subagents/subagentGroupModel");
   const { PromptMarksSession } = await import("../../src/agent-session/acpmux/threadMinimap/promptMarks");
   const { MetalRowSource } = await import("../../src/agent-session/acpmux/metalRows/MetalRowSource");
@@ -361,23 +360,21 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
         shown.render(
           <SubagentClockContext.Provider value={snapshot?.clockOffsetMs ?? 0}>
             <PromptMarksSession.Provider value={scenario.sessionId}>
-              <TranscriptDisclosureProvider sessionId={scenario.sessionId}>
-                {rows.map((row) => {
-                  const Row = defaultRegistry[rowKind(row)];
-                  return (
-                    <article key={row.id} data-id={row.id}>
-                      {Row && (
-                        <Row
-                          row={row}
-                          sessionId={scenario.sessionId}
-                          expanded={row.foldOpen ?? folds.has(row.id)}
-                          onToggleActivity={toggle}
-                        />
-                      )}
-                    </article>
-                  );
-                })}
-              </TranscriptDisclosureProvider>
+              {rows.map((row) => {
+                const Row = defaultRegistry[rowKind(row)];
+                return (
+                  <article key={row.id} data-id={row.id}>
+                    {Row && (
+                      <Row
+                        row={row}
+                        sessionId={scenario.sessionId}
+                        expanded={row.foldOpen ?? folds.has(row.id)}
+                        onToggleActivity={toggle}
+                      />
+                    )}
+                  </article>
+                );
+              })}
             </PromptMarksSession.Provider>
           </SubagentClockContext.Provider>,
         ),
@@ -430,6 +427,7 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
     async close() {
       await act(async () => root?.unmount());
       setNativeHost(undefined);
+      setChiefFaceHost(undefined);
       resetAnnotationStore();
       resetPageSpaces();
       resetTranscriptDisclosure();

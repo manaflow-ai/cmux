@@ -25,8 +25,9 @@ export function goNow(
   if ("by" in reveal) return reveal;
   if ("under" in reveal) {
     const { rowId, ...how } = reveal;
-    const [first] = laid(rows.findIndex(({ id }) => id === rowId)) ?? [];
-    return first && { row: first.id, ...how };
+    const at = rows.findIndex(({ id }) => id === rowId);
+    const [first] = laid(at) ?? [];
+    return first && { row: nameOf(rows[at]!, first), ...how };
   }
   const at = findRowIndex(rows, reveal.rowId, rowHolds({ toolId: reveal.toolId }));
   const row = rows[at];
@@ -39,6 +40,8 @@ export function goNow(
     return line && { row: line.id, ...land };
   }
   const [first] = laid(at) ?? [];
-  // The edited-files card has its turn's own name.
-  return first && { row: row.ended ? first.id : row.id, ...land };
+  return first && { row: nameOf(row, first), ...land };
 }
+
+/** All of `row`, whose top is its `first`; an edited-files card has its turn's own name. */
+const nameOf = (row: AcpmuxRow, first: MetalRow) => (row.ended ? first.id : row.id);

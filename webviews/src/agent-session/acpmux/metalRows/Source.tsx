@@ -4,6 +4,7 @@ import { useSentAnnotationsVersion } from "../annotations/annotationModel";
 import { subscribeChatDisplay } from "../chatDisplay";
 import { CapacityWaitContext, waitsFor } from "../capacityWait";
 import { PresentationContext } from "../conversation/presentationContextModel";
+import { PreviewChipsContext } from "../conversation/previewChipModel";
 import { subscribeDisclosure } from "../conversation/disclosureStore";
 import { LiveLinePulseContext } from "../conversation/liveLinePulse";
 import { useTranscriptReadOnly } from "../conversation/readOnly";
@@ -31,7 +32,7 @@ import { AppEdit, AppTimeline, AppReply } from "./AppEdit";
 import { AppHover } from "./AppHover";
 import { AppNotes } from "./AppNotes";
 import { onMetalPress, onMetalInk, onMetalPics, onMetalMath, onMetalMenu } from "./asked";
-import { CapturedRow, type Reads } from "./CapturedRow";
+import { CapturedRow, OwnRow, type Reads } from "./CapturedRow";
 import { Cards } from "./cards";
 import { Charts, isChartPic, type ChartView } from "./charts";
 import { Clips, type Playing } from "./clips";
@@ -39,6 +40,7 @@ import { readPageColors, watchPageColors } from "./colors";
 import "./colors.css";
 import type { Capture, MetalEnv, MetalTurnEnv } from "./drawn";
 import { useLooking } from "./find";
+import { Stage } from "./face";
 import type { Reveal } from "./go";
 import { Ink } from "./ink";
 import type { OwnMedia } from "./md/reading";
@@ -123,6 +125,8 @@ export default function Source(props: SourceProps) {
   // Its element's callback ref, apart from it: the compiler takes what `ref` is given for a ref, and the row source reads
   // the probe while it is made.
   const [mount] = useState(() => (node: HTMLElement | null) => probe.place(node));
+  const [stage] = useState(() => new Stage());
+  const [column] = useState(() => (node: HTMLElement | null) => stage.place(node));
   const [source] = useState(
     () =>
       new RowSource(
@@ -135,6 +139,7 @@ export default function Source(props: SourceProps) {
           gaveUp: () => void postNative(METAL_ROWS_OP, { gaveUp: true }),
           colors: probe.colors,
           look: probe.look,
+          faces: stage,
         },
         Date.now(),
       ),
@@ -208,6 +213,7 @@ export default function Source(props: SourceProps) {
       }),
     [source, charts],
   );
+  useEffect(() => stage.watch((all) => source.relaid(all)), [stage, source]);
   useEffect(() => watchLook(window, () => source.relook()), [source]);
   useEffect(() => subscribeChatDisplay(() => source.spread()), [source]);
   const { t } = env;
@@ -224,8 +230,9 @@ export default function Source(props: SourceProps) {
       read: (capture, drawn, markdown) => source.captured(capture, drawn, markdown),
       markdown: words !== undefined,
       host: (key, host) => (host ? hosts.set(key, host) : hosts.delete(key)),
+      stage,
     }),
-    [source, hosts, words],
+    [source, hosts, words, stage],
   );
   useEffect(
     () =>
@@ -240,7 +247,7 @@ export default function Source(props: SourceProps) {
       }),
     [source, hosts, words, pressWords, lay, t],
   );
-  const rightClick = useRightClick(source, pictures);
+  const rightClick = useRightClick(source, pictures, stage);
   useEffect(() => onMetalMenu(rightClick), [rightClick]);
   useEffect(() => {
     const ink = new Ink({
@@ -267,34 +274,42 @@ export default function Source(props: SourceProps) {
     };
   }, [pictures, charts]);
   useEffect(() => onMetalMath((wanted) => source.equations.ask(wanted)), [source]);
+  const own = (capture: Capture) => ({
+    capture,
+    registry,
+    sessionId,
+    onToggleActivity,
+    onLoadFold,
+    expanded: expanded.has(capture.row.id),
+    onOpenDiff,
+    githubRepository,
+  });
   return (
     // A running line read here hears the chunks the transcript's own hears.
     <LiveLinePulseContext.Provider value={pulse}>
       <span ref={mount} aria-hidden="true" data-metal-colors="" style={{ display: "none" }} />
+      <div className="metal-stage" aria-hidden="true" inert>
+        <div className="acpmux-spacer">
+          <div ref={column} className="acpmux-thread" />
+        </div>
+      </div>
       {/* As VirtualTranscript provides it: a row's pin and its senders are the chat's. */}
       <PromptMarksSession.Provider value={sessionId ?? ""}>
         {wanted.map((capture) => (
           <CapturedRow
             key={capture.capture}
-            capture={capture}
-            registry={registry}
             reads={reads}
             replyIn={editing?.of === capture.row.id ? editing.host : undefined}
-            sessionId={sessionId}
-            onToggleActivity={onToggleActivity}
-            onLoadFold={onLoadFold}
-            expanded={expanded.has(capture.row.id)}
-            onOpenDiff={onOpenDiff}
-            githubRepository={githubRepository}
+            {...own(capture)}
           />
         ))}
+        <AppHover source={source} stage={stage} row={(capture) => <OwnRow {...own(capture)} />} />
       </PromptMarksSession.Provider>
       <AppCards cards={cards} />
       {editing?.kind === "edit" && <AppEdit key={editing.id} {...editing} />}
       {editing?.kind === "reply" && <AppReply key={editing.id} {...editing} />}
       {editing?.kind === "timeline" && <AppTimeline key={editing.id} {...editing} />}
       <AppNotes source={source} sessionId={sessionId} />
-      <AppHover source={source} />
       <AppCharts charts={charts} view={chart} onClose={() => setChart(undefined)} />
       {playing && (
         <VideoViewer
@@ -341,6 +356,7 @@ function useMetalEnv(
   const counts = useContext(WorkingCountsContext);
   const capacityWait = useContext(CapacityWaitContext);
   const wraps = useWraps();
+  const previews = useContext(PreviewChipsContext);
   const unread = useUnread();
   const forks = !fork ? undefined : forkAny ? ("any" as const) : (forkSeq ?? -1);
   const actions = useMetalActions(sessionId, forks, box);
@@ -379,6 +395,7 @@ function useMetalEnv(
       actions,
       unread,
       wraps,
+      previews,
       fork,
       lay,
       recordOf: recordsOf(client),
@@ -399,6 +416,7 @@ function useMetalEnv(
       actions,
       unread,
       wraps,
+      previews,
       fork,
       lay,
       client,

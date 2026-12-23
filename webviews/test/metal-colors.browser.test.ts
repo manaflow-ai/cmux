@@ -167,7 +167,7 @@ await requireBrowserLane("metal-colors.browser.test.ts", async () => {
       const sent = await inPage(page, (app) => app.batches().flatMap((batch) => (batch.colors ? [batch.colors] : [])));
       const [glass, opaque] = sent.map((colors) => colors.roles.popover!);
       const { r, g, b, a } = parseComputedColor(popup)!;
-      expect(near(opaque!, [r, g, b, a], 0.01), `${popup} ${opaque}`).toBe(true);
+      expect(near(opaque!, [r, g, b, a], 0.01), `${popup} ${opaque!.join()}`).toBe(true);
       expect(near(glass!, opaque!, 1), "another fill than the glass's").toBe(false);
     } finally {
       await page.close();

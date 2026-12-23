@@ -29,3 +29,13 @@ export function chiefEnvelope(text: string | undefined): ChiefEnvelope | undefin
   const lines = context.split("\n").filter((line) => line.trim() !== "" && line !== OPEN && line !== CLOSE).length;
   return { context, lines, task: rest.slice(start + TASK.length).trim() };
 }
+
+/** What the bubble of a prompt the Chief sent says, and what came with it; undefined for the person's own prompt. */
+export function chiefPrompt(row: {
+  from?: "chief";
+  text?: string;
+}): { task: string; envelope?: ChiefEnvelope } | undefined {
+  const envelope = chiefEnvelope(row.text);
+  if (envelope) return { task: envelope.task, envelope };
+  return row.from === "chief" ? { task: row.text ?? "" } : undefined;
+}

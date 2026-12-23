@@ -4,6 +4,7 @@ import type { Translate } from "../i18n";
 import type { TranscriptView } from "../conversation/transcriptView";
 import { chooseDisclosure, disclosureOpen, type DisclosureLinks } from "../conversation/transcriptDisclosureModel";
 import type { ReferenceScope } from "../conversation/bareReferences";
+import type { PreviewChips } from "../conversation/previewChipModel";
 import type { WordOptions } from "../conversation/markdownReads";
 import type { RenderPage } from "../conversation/renderCall";
 import type { PromptContent } from "./md/prompt";
@@ -75,6 +76,8 @@ export type MetalEnv = {
   unread: Unread | undefined;
   /** Whether each kind of card wraps: only the open cards are redrawn as it changes. */
   wraps: Wraps;
+  /** The pages the chat's running commands serve, by the call that started each: only those calls are redrawn as they change. */
+  previews: PreviewChips | undefined;
   /** What `turnOpen` reads: another object when a turn's fold may have changed. */
   folds: unknown;
   turnOpen: (rowId: string) => boolean;
@@ -153,7 +156,7 @@ export const TOGGLE = "toggle";
 
 /** A disclosure as the components read it (`useTranscriptDisclosure`), and its toggle. */
 export function disclosure(
-  env: MetalEnv,
+  env: Pick<MetalEnv, "sessionId" | "view">,
   rowId: string,
   key: string,
   opens: boolean,
@@ -170,6 +173,10 @@ export function disclosure(
     },
   };
 }
+
+/** One in a message of the person's: the transcript draws those in no chat's scope and no view (MessageRow.tsx). */
+export const messageDisclosure = (rowId: string, key: string) =>
+  disclosure({ sessionId: undefined, view: "normal" }, rowId, key, false);
 
 /** A line's, which the Verbose view opens. */
 export const lineDisclosure = (

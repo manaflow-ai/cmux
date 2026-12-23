@@ -61,5 +61,22 @@ struct AgentPaneMetalPageCallTests {
         #expect(searched == [0..<0, 0..<0, 0..<0, 0..<0])
         #expect(chat.document.items.first { $0.id == "activity-4|mcp-3:call:0" }?.searched == nil)
     }
+
+    /// The page a running command serves is a button on its line, which the page is told of by its own action; one the reader approved
+    /// says so.
+    @Test(.timeLimit(.minutes(1)))
+    func aLineSaysWhatStandsAtItsEnd() async throws {
+        let chat = try AgentPaneMetalPageReplay(nil)
+        let rows: [[String: Any]] = [
+            ["id": "serve", "v": 1, "k": "line", "label": "water beds", "icon": "tool.shell", "toggle": "toggle", "state": "running",
+             "marks": ["page": ["label": "Open http://localhost:5173/", "words": "localhost:5173"]]],
+            ["id": "asked", "v": 1, "k": "line", "label": "Ran rake", "icon": "tool.shell", "toggle": "toggle",
+             "marks": ["approved": "Approved", "fresh": "New result"]],
+            AgentPaneMetalPageReaderTests.end,
+        ]
+        try await chat.takes(AgentPaneMetalPageReaderTests.whole(rows, session: chat.session, list: 1))
+        #expect(chat.rows.map { $0.controls.map(\.label) } == [["water beds", "Open http://localhost:5173/"], ["Ran rake, New result, Approved"]])
+        #expect(try await chat.press("water beds", "press:page") == ["id": "serve", "action": "page"])
+    }
 }
 #endif
