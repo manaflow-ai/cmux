@@ -74,10 +74,11 @@ struct IntroShotLayout: Equatable, Sendable {
     }
 
     /// The preview's corners when it is `width` wide: 26 pt on an iPhone's, as its screen's; an iPad's
-    /// and iPhone Duo's displays are rounded less for their size.
+    /// and iPhone Duo's displays are rounded less for their size. An iPhone with a Home button has a
+    /// square screen: its corners only soften the card, and leave the status bar whole.
     func cornerRadius(width: CGFloat, height: CGFloat) -> CGFloat {
         switch family {
-        case .phone: 26
+        case .phone: ratio > 0.5 ? 6 : 26
         case .cover, .inner: min(width, height) * 0.07
         case .pad: min(width, height) * 0.035
         }

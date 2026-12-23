@@ -74,6 +74,16 @@ import UIKit
         }
     }
 
+    /// An iPhone with a Home button has a square screen; round corners would cut its status bar.
+    @Test func aSquareScreensPreviewIsNearlySquare() {
+        func radius(_ width: CGFloat, _ height: CGFloat) -> CGFloat {
+            IntroShotLayout.best(for: IntroDisplay(size: CGSize(width: width, height: height), isPad: false))
+                .cornerRadius(width: 200, height: 200 * height / width)
+        }
+        #expect(radius(375, 667) == 6)
+        #expect(radius(402, 874) == 26)
+    }
+
     @Test func theWordsNameTheDevice() {
         #expect(String(localized: IntroTourPage.pages(isPad: true)[0].detail) == "Ghostty terminals on your iPad, with smooth scrolling.")
         #expect(String(localized: IntroTourPage.pages(isPad: false)[0].detail) == "Ghostty terminals on your phone, with smooth scrolling.")
