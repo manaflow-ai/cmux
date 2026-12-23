@@ -57,7 +57,7 @@ struct CallEndTests {
             ($0.marks.page, $0.marks.opens) = ("localhost:5173", "Open http://localhost:5173/")
             $0.clock = .init(before: "", after: "", base: 0)
         }
-        let (block, top) = try Self.line(serves)
+        let (block, top) = try Self.line("Watered beds", serves)
         let left = Self.right - Self.width("00s") - 16 - 18 - Self.width("localhost:5173")
         let globe = try #require(block.icons.first { $0.color == MacColor.accent.index }).rect
         #expect(Self.near(globe.minX, left) && globe.minY == top + 9 && globe.size == CGSize(width: 14, height: 14), "\(globe) from \(left)")
