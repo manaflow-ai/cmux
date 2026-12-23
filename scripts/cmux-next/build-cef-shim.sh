@@ -53,42 +53,77 @@ common=(
   -I"$CEF_DIR"
 )
 
-sdk_sig() {
-  if [[ -f "$SDK/SDKSettings.json" ]]; then
-    shasum -a 256 "$SDK/SDKSettings.json" | awk '{print $1}'
-  elif [[ -f "$SDK/SDKSettings.plist" ]]; then
-    shasum -a 256 "$SDK/SDKSettings.plist" | awk '{print $1}'
-  else
-    printf 'sdk-none\n'
-  fi
-}
+# Compute both wrapper_key and key in one python3 -I call instead of ~16
+# cat/find/sort/xargs/5x shasum/3x awk forks on every warm build.
+read -r wrapper_key key < <(
+  python3 -I - "$CEF_DIR" "$SDK" "$SHIM_DIR" "$ABI_ID" "${BASH_SOURCE[0]}" "$CXX_VERSION" "$ARCH" "$MIN_OS" "${wrapper_common[@]}" <<'PY'
+import hashlib
+import os
+import sys
 
-wrapper_key="$(
-  {
-    cat "$CEF_DIR/CMUX-ARTIFACT.json" 2>/dev/null || cat "$CEF_DIR/archive.json"
-    printf 'wrapper-v1\n'
-    printf '%s\n' "${wrapper_common[@]}"
-    printf '%s\n' "$CXX_VERSION"
-    sdk_sig
-    echo "$ARCH $MIN_OS"
-  } | shasum -a 256 | awk '{print $1}'
-)"
+cef_dir, sdk, shim_dir, abi_id, script_path, cxx_version, arch, min_os = sys.argv[1:9]
+wrapper_common = sys.argv[9:]
+
+
+def sha_file(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+artifact_path = os.path.join(cef_dir, "CMUX-ARTIFACT.json")
+if not os.path.isfile(artifact_path):
+    artifact_path = os.path.join(cef_dir, "archive.json")
+with open(artifact_path, "rb") as f:
+    artifact_bytes = f.read()
+
+sdk_json = os.path.join(sdk, "SDKSettings.json")
+sdk_plist = os.path.join(sdk, "SDKSettings.plist")
+if os.path.isfile(sdk_json):
+    sdk_digest = sha_file(sdk_json)
+elif os.path.isfile(sdk_plist):
+    sdk_digest = sha_file(sdk_plist)
+else:
+    sdk_digest = "sdk-none"
+
+wh = hashlib.sha256()
+wh.update(artifact_bytes)
+wh.update(b"wrapper-v1\n")
+for flag in wrapper_common:
+    wh.update((flag + "\n").encode("utf-8", "surrogateescape"))
+wh.update(f"{cxx_version}\n{sdk_digest}\n{arch} {min_os}\n".encode("utf-8", "surrogateescape"))
+wrapper_key = wh.hexdigest()
+
+shim_files = []
+stack = [("", shim_dir)]
+while stack:
+    rel_dir, abs_dir = stack.pop()
+    with os.scandir(abs_dir) as it:
+        for entry in it:
+            rel = f"{rel_dir}/{entry.name}" if rel_dir else entry.name
+            if entry.is_dir(follow_symlinks=False):
+                stack.append((rel, entry.path))
+            elif entry.is_file(follow_symlinks=False) and (entry.name.endswith(".h") or entry.name.endswith(".mm")):
+                shim_files.append((f"./{rel}", entry.path))
+shim_files.sort()
+
+kh = hashlib.sha256()
+kh.update(artifact_bytes)
+for rel_dot, full_path in shim_files:
+    kh.update(f"{sha_file(full_path)}  {rel_dot}\n".encode("utf-8", "surrogateescape"))
+kh.update(f"abi {abi_id}\n{sha_file(script_path)}  -\n{cxx_version}\n{arch} {min_os}\n".encode("utf-8", "surrogateescape"))
+build_key = kh.hexdigest()
+
+print(f"{wrapper_key} {build_key}")
+PY
+)
 WRAPPER_DIR="$CACHE_DIR/wrapper-$(basename "$CEF_DIR")-${wrapper_key:0:16}"
 WRAPPER_LIB="$WRAPPER_DIR/libcef_dll_wrapper.a"
 wrapper_complete() {
   [[ -f "$1/.wrapper-key" && "$(cat "$1/.wrapper-key")" == "$wrapper_key" && -f "$1/libcef_dll_wrapper.a" ]]
 }
-
-key="$(
-  {
-    cat "$CEF_DIR/CMUX-ARTIFACT.json" 2>/dev/null || cat "$CEF_DIR/archive.json"
-    (cd "$SHIM_DIR" && find . -type f \( -name '*.h' -o -name '*.mm' \) -print0 | sort -z | xargs -0 shasum -a 256)
-    echo "abi $ABI_ID"
-    shasum -a 256 < "${BASH_SOURCE[0]}"
-    printf '%s\n' "$CXX_VERSION"
-    echo "$ARCH $MIN_OS"
-  } | shasum -a 256 | awk '{print $1}'
-)"
 FINAL_DIR="$CACHE_DIR/$(basename "$CEF_DIR")-${key:0:16}"
 complete() { [[ -f "$1/.build-key" && "$(cat "$1/.build-key")" == "$key" && -f "$1/libcmux_cef_shim.dylib" && -x "$1/cmux-cef-helper" && -x "$1/cmux-rb-host-helper" && -x "$1/cmux-chromium-host" ]]; }
 # A use refreshes the entry's mtime, so the week-old pruning below (here and

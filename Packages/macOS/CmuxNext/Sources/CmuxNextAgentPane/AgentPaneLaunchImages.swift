@@ -1,6 +1,5 @@
 public import AppKit
 import CmuxNextCompat
-import CmuxNextHibernation
 import CmuxNextPages
 import ImageIO
 public import CmuxNextDesign

@@ -1,4 +1,6 @@
 import CmuxNextAgentPane
+public import CmuxNextCompat
+public import CmuxNextDaemon
 public import CmuxNextWindowRules
 import CmuxUpdater
 import CoreGraphics
@@ -16,6 +18,7 @@ public import Foundation
 public final class UpdateIdleGate {
     private let activity: UpdateAgentActivity
     private weak var daemon: DaemonService?
+    private let tabActivity: @MainActor (TabModel) -> RelaunchTabActivity
     private let newChatDrafts: @MainActor () -> Int?
     private let endsWork: @MainActor () -> Bool
     private let rules = WindowRules()
@@ -28,11 +31,14 @@ public final class UpdateIdleGate {
     /// - Parameters:
     ///   - endsWork: whether a relaunch would end running programs (cmux Classic's terminals live in the app's process).
     ///   - newChatDrafts: new chats' typed text the app keeps before they have a session; nil unknown.
-    public init(activity: UpdateAgentActivity, daemon: DaemonService, endsWork: @escaping @MainActor () -> Bool = { false },
+    public init(activity: UpdateAgentActivity, daemon: DaemonService,
+                tabActivity: @escaping @MainActor (TabModel) -> RelaunchTabActivity,
+                endsWork: @escaping @MainActor () -> Bool = { false },
                 newChatDrafts: @escaping @MainActor () -> Int?) {
         self.endsWork = endsWork
         self.activity = activity
         self.daemon = daemon
+        self.tabActivity = tabActivity
         self.newChatDrafts = newChatDrafts
     }
 
@@ -70,7 +76,7 @@ public final class UpdateIdleGate {
         default: break
         }
         guard let daemon, !endsWork() else { return (.unknown, nil) }
-        let blockers = activity.applying(to: daemon.currentRelaunchBlockers(quietInput: nil))
+        let blockers = activity.applying(to: daemon.currentRelaunchBlockers(quietInput: nil, tabActivity: tabActivity))
         if let drafts = Self.agentFacts(census: activity.census, blockers: blockers, newChatDrafts: newChatDrafts()) {
             facts.unsentDrafts = drafts
         }
