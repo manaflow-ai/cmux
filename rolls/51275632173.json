@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51275632173",
+  "recorded_at": "2026-12-23T07:40:02Z",
+  "reason": "cmux-tui 052a9f84dd4f changes the image's cmux-tui (pinned acb1a78f86d5)",
+  "dry_run": false,
+  "cmux_tui": "052a9f84dd4fc401f7987dbd0c044bf169a4137f",
+  "fixes": [
+    {
+      "sha": "391f1c3273000d930810cd79d65bb37299583aa4",
+      "mergedAt": "2026-12-23T07:10:59Z",
+      "subject": "cmux-tui: the output scan jumps ignored string bodies (Kitty uploads) instead of stepping each byte (#85222)"
+    },
+    {
+      "sha": "26d7f87fd0a128a922aeea58810c68e5570dac00",
+      "mergedAt": "2026-12-23T07:03:03Z",
+      "subject": "test(acpmux): gate hub::page_bytes tests on acpmux_tests_hub shard (#88008)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-23T07:40:02Z",
+    "snapshot_id": "sh-86a0fc594ae74471b1f74500b955260b",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51275632173): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "8318f9690a7d34ada46de63c79f7ae2c1355c19c",
+    "image": "cloud-native-auto-052a9f84-51275632173-1",
+    "revision": "ci-51275632173-1",
+    "at": "2026-12-23T07:40:02Z"
+  },
+  "rolled_back": false
+}
