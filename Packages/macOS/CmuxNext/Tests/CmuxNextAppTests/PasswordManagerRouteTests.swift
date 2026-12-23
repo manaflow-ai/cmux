@@ -45,7 +45,8 @@ struct PasswordManagerRouteTests {
     /// run again (the app's `NSApp.sendEvent` by default; a test whose window is never key passes its window's).
     /// `environment` is the app's launch environment (empty by default; a test of a first-run page turns onboarding on).
     /// `memoryPressureSource`: one the test drives (normal unless it sets a level), never the kernel's (`AppServices.init`).
-    static func withApp(home: String = NSHomeDirectory(), environment: [String: String] = [:],
+    /// `installKey`: the daemon then knows the app by it, as the installed app's (what only the verified app may ask).
+    static func withApp(installKey: FrontendInstallKey? = nil, home: String = NSHomeDirectory(), environment: [String: String] = [:],
                         agentPaneEnvironment: [String: String]? = nil, memoryPressureSource: any MemoryPressureSource = ManualMemoryPressureSource(),
                         heldKeyReplay: @escaping HeldKeyReplay = { event, _, _ in NSApp?.sendEvent(event) },
                         _ body: (AppServices, DaemonConnection) async throws -> Void) async throws {
@@ -55,7 +56,7 @@ struct PasswordManagerRouteTests {
         defer { if reaped { try? FileManager.default.removeItem(at: root) } }
         let launcher = DaemonLauncher(
             configuration: .init(binary: binary, session: "cn-pwroute-\(UUID().uuidString.prefix(8).lowercased())",
-                                 stateDirectory: root.appendingPathComponent("state"), exitWithProcess: ProcessInfo.processInfo.processIdentifier),
+                                 stateDirectory: root.appendingPathComponent("state"), installKey: installKey, exitWithProcess: ProcessInfo.processInfo.processIdentifier),
             environment: { ["HOME": home, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "SHELL": "/bin/sh", "TERM": "xterm-256color"] })
         let owner = AppTestDaemonOwner(launcher)
         _ = NSApplication.shared
@@ -64,7 +65,7 @@ struct PasswordManagerRouteTests {
         AppActions.bind(services)
         services.windows.ordersWindowsIn = false
         services.daemon.start {
-            DaemonConnection(configuration: DaemonConnection.Configuration(terminalEnvironment: nil), endpointProvider: owner.endpointProvider)
+            DaemonConnection(configuration: DaemonConnection.Configuration(terminalEnvironment: nil, clientHello: installKey.map { .init(installKey: $0) }), endpointProvider: owner.endpointProvider)
         }
         services.windows.restoreWhenLoaded()
         // Registered before restore can suspend or fail, including before the test body starts.
