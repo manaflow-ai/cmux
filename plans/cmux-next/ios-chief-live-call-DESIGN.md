@@ -149,6 +149,10 @@ HTTP mapping. Live verification: `cmux-next-ios/verify/chief_call_live.py`.
 
 - `CMUX_MOBILE_CALL_DEMO=1|hold`: a scripted call through the real session, tools and screen
   (the Realtime API's event shapes), for simulator recordings without a key or microphone.
+- A Simulator has no phone app, so its CallKit ends every call at once. `SimulatorCallProvider`
+  grants the app's requests there instead; it rings nothing and draws nothing. Ringing, the Lock
+  Screen, the Dynamic Island and AirPods are checked on an iPhone.
+  `-chiefCall.simulatorCallKit YES` runs the Simulator's own CallKit, to check a newer one.
 - `CMUX_MOBILE_CALL_SEED_KEY=<key>`: stores that key unchecked, for simulator runs of the real
   path.
 

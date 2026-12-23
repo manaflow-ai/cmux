@@ -48,7 +48,7 @@ public final class ChiefLiveCall {
     @ObservationIgnored public var navigator: ChiefCallNavigator?
     #if DEBUG
     /// The call in the phone's own call system (CallKit).
-    @ObservationIgnored private lazy var provider = CallKitCallProvider()
+    @ObservationIgnored private lazy var provider: any SystemCallProvider = Self.makeProvider()
     /// Made by the first call or ring: an app with calls off never meets the call system.
     @ObservationIgnored private var madePhone: SystemCallCoordinator?
     private var phone: SystemCallCoordinator {
@@ -181,6 +181,14 @@ public final class ChiefLiveCall {
             self?.watchChief(for: session, toolbox: toolbox)
         }
         return true
+    }
+
+    /// CallKit, except on a Simulator, which can't host a system call.
+    private static func makeProvider() -> any SystemCallProvider {
+        #if targetEnvironment(simulator)
+        if !SimulatorCallProvider.usesCallKit { return SimulatorCallProvider.shared }
+        #endif
+        return CallKitCallProvider()
     }
 
     private func makePhone() -> SystemCallCoordinator {

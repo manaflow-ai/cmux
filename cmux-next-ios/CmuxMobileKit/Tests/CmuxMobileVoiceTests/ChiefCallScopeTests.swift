@@ -21,7 +21,7 @@ import Testing
     @Test func theBriefingIsTheCalledChiefs() {
         let text = Self.toolbox(Self.chief("agent_atlas", "Atlas")).briefing().instructions(now: Date())
         #expect(text.contains("You are Atlas"))
-        #expect(text.contains("this call is with Atlas only"))
+        #expect(text.contains("This call is with Atlas only"))
     }
 
     /// The Cloud session is shared by the account's Cloud Chiefs: opening another one on Home

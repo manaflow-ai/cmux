@@ -8,7 +8,8 @@
     "CmuxMobileRealtimeTests/SystemCallTests",
     "CmuxMobileRealtimeTests/ChiefRingTests",
     "CmuxMobileRealtimeTests/VoiceCallSessionTests",
-    "CmuxMobileVoiceTests/ChiefCallScopeTests"
+    "CmuxMobileVoiceTests/ChiefCallScopeTests",
+    "CmuxMobileVoiceTests/SimulatorCallProviderTests"
   ],
   "ui": [
     "ChiefCallKitUITests"
@@ -19,6 +20,7 @@
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileRealtime/ChiefRing.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileRealtime/VoiceCallTools.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileVoice/CallKitCallProvider.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileVoice/SimulatorCallProvider.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileVoice/ChiefCallAudio.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileVoice/ChiefIncomingCalls.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileVoice/ChiefLiveCall.swift"
