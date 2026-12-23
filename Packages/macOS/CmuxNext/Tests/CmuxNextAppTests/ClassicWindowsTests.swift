@@ -119,6 +119,6 @@ import UserNotifications
         ClassicWindowHandlers.bind(into: registry, classic: classic)
         #expect(classic.unavailableReason != nil)
         #expect(await classic.openWindow() == classic.unavailableReason)
-        #expect(registry.makeMainMenuItem(for: "newClassicWindow")?.isHidden != false)
+        #expect(registry.action(for: "newClassicWindow")?.menuHidden?() == true)
     }
 }
