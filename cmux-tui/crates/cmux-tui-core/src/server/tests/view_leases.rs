@@ -599,3 +599,84 @@ fn attach_worker_cleanup_starts_after_stream_commit() {
     assert!(observed_rx.recv_timeout(Duration::from_secs(1)).unwrap());
     worker.join().unwrap();
 }
+
+fn attach_measured_view(
+    mux: &Arc<Mux>,
+    client: u64,
+    surface: SurfaceId,
+    writer: &MessageWriter,
+) -> (u64, String) {
+    let stream = writer.start_stream(&json!({"event": "test"})).unwrap();
+    let marked =
+        mark_client_attached(mux, client, surface, stream.clone(), Some((80, 24))).unwrap();
+    commit_client_attach(
+        mux,
+        client,
+        surface,
+        stream.id,
+        marked.client_changed,
+        marked.size_rollback,
+    )
+    .unwrap();
+    (stream.id, marked.lease.unwrap())
+}
+
+fn measured_client(mux: &Arc<Mux>, surface: SurfaceId) -> (u64, MessageWriter, String) {
+    let writer = test_writer();
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    handle_command(
+        mux,
+        client,
+        json_command(json!({
+            "cmd": "set-client-info", "kind": "frontend",
+            "capabilities": [VIEW_ATTACHMENT_LEASE_CAPABILITY],
+        })),
+        &writer,
+    )
+    .unwrap();
+    let (_, lease) = attach_measured_view(mux, client, surface, &writer);
+    (client, writer, lease)
+}
+
+#[test]
+fn cell_pixels_from_another_client_with_the_same_grid_cannot_overwrite_the_owner() {
+    let mux = test_mux();
+    let surface = mux.new_workspace(None, Some((80, 24))).unwrap();
+    mux.pin_latest_size_policy_for_test(surface.id);
+    let (owner, first, owner_lease) = measured_client(&mux, surface.id);
+    let (other, second, other_lease) = measured_client(&mux, surface.id);
+    let claim = |client, writer: &MessageWriter| {
+        handle_command(
+            &mux,
+            client,
+            Command::SetClientSizing {
+                surface: surface.id,
+                client: None,
+                enabled: true,
+                exclusive: true,
+            },
+            writer,
+        )
+        .unwrap();
+    };
+    let report = |client, writer: &MessageWriter, lease: &str, width: u16, height: u16| {
+        handle_command(
+            &mux,
+            client,
+            json_command(json!({
+                "cmd": "resize-attached-view", "surface": surface.id, "lease": lease,
+                "cols": 80, "rows": 24, "view_cell_width": width, "view_cell_height": height,
+            })),
+            writer,
+        )
+        .unwrap()
+    };
+    claim(owner, &first);
+    report(owner, &first, &owner_lease, 13, 20);
+    assert_eq!(surface.cell_pixel_size(), (13, 20));
+    assert_eq!(report(other, &second, &other_lease, 17, 26)["accepted"], false);
+    assert_eq!(surface.cell_pixel_size(), (13, 20));
+    claim(other, &second);
+    report(other, &second, &other_lease, 17, 26);
+    assert_eq!(surface.cell_pixel_size(), (17, 26));
+}
