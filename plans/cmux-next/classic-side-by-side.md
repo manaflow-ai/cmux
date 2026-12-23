@@ -1,68 +1,63 @@
-# cmux Classic beside cmux NEXT
+# cmux Classic's windows inside cmux
 
-Status: built, 2026-12-22. Request: people moving from Classic want the old app for a few more days.
+Request (2026-12-22): people moving from Classic want to keep using it for a few more days. One app, one bundle id
+(`com.cmuxterm.app`): File > New Classic Window opens Classic beside the new windows, on the data it already had.
 
-NEXT took Classic's place: same bundle id (`com.cmuxterm.app`), same update feed. macOS runs one app per bundle id,
-so the two cannot both be open. NEXT's id stays. Classic gets a new one.
+## How it works
 
-## What ships
+macOS runs one app per bundle id, so Classic runs inside this app's process, as a loadable bundle:
 
-- `scripts/cmux-next/bundle-classic.sh` puts Classic's last release (v0.65.2.2, pinned by SHA-256, the same pin as
-  `ClassicRelease.swift`) in `Contents/Library/cmux Classic.app` with a new identity, and signs it. No Classic source
-  changes and nothing of it is built again.
-- **Open cmux Classic**: the cmux menu, the palette, `cmux settings open-classic` (action `updates.openClassic`). A
-  build that carries no Classic leaves the row out of the menu.
-- The first open copies Classic's data. Later opens copy nothing.
-- Classic runs from a copy in `~/Library/Application Support/cmux-next/classic-app/<id>/`, not from inside NEXT: an
-  update of NEXT replaces its bundle and would take the files from a running Classic.
+    cmux.app/Contents/PlugIns/CmuxClassic.bundle
+      Contents/MacOS/CmuxClassic          Classic's program, built as a library
+      Contents/MacOS/cmux-classic-worker  runs Classic's own worker processes (paste, sidebar, Simulator)
+      Contents/Resources                  Classic's CLI, pages and helpers, from its last release
 
-Rules in Rust (`cmux-app-ffi`, `src/updater/classic_app.rs`); Swift passes paths, writes preferences and launches.
+- `scripts/cmux-next/classic/build.sh` checks out Classic's last release (v0.65.2.2, pinned), applies `embed.patch`,
+  compiles it, and takes everything that is not the program from that release's disk image (pinned by SHA-256).
+- `ClassicWindows` (Swift host) loads the bundle on the first New Classic Window. An app that never opens one loads
+  nothing. The two sides meet in one Objective-C protocol, `CmuxClassicEntryPoint`.
+- `Bundle.main` is still cmux, so Classic finds its preferences, session file, history, sign-in and socket under the
+  names it always used. Nothing is copied or converted.
 
-## The id
+## Who owns what
 
-| NEXT | Its Classic |
+| Thing | Owner |
 | --- | --- |
-| `com.cmuxterm.app` | `com.cmuxterm.app.staging.classic` |
-| `com.cmuxterm.app.debug.<tag>` | `com.cmuxterm.app.debug.<tag>.classic` |
-| `com.cmuxterm.app.<channel>` | `com.cmuxterm.app.staging.classic-<channel>` |
+| App delegate, updates, crash reports, Dock icon, notification delegate, links, file types, Services | cmux. Classic's own are off. |
+| Events | A Classic window's events go straight to AppKit; cmux's shortcuts do not see them (`CmuxApplication.isClassicWindow`). |
+| Menu bar | Classic's while a Classic window is key, else cmux's. |
+| Quit | cmux asks first, then Classic asks about its busy terminals and saves. A Cancel in either keeps both open. |
+| Dock click | The window that was in front, from either side. |
+| Notification click | The side that posted it, by category. |
+| Sign-in | Shared: one Keychain item, as cmux already did on purpose. Signing out in one signs out the other. |
+| Preferences | One domain. The keys both use are the sign-in's, the update settings', telemetry and language, and they mean the same. |
+| Control socket | Classic's stays Classic's, so its CLI and hooks work in its terminals; cmux's is `~/.local/state/cmux-next/cmux.sock`. |
+| Settings file | Classic reads `~/.config/cmux/cmux.json`; cmux reads `~/.config/cmux-next/`. |
 
-Classic decides its behaviour from its id. One it does not know (`com.cmuxterm.app.classic`) gets **stable's** control
-socket and updates itself from the public feed. Under `.staging.` and `.debug.` it has a socket of its own and asks no
-feed. Its backend is production either way.
+## What Classic does not do here
 
-## What could collide
+- Updates, the menu bar icon, the system-wide shortcut, the Dock icon choice, Computer Use's helper app and the Cloud
+  tunnel extension: cmux has its own, or they need an app of their own.
+- Pairing with an iPhone: the Mac's pairing is cmux's.
+- On macOS 14.0 to 14.3 the menu bar stays cmux's while a Classic window is key. Classic's shortcuts still work.
 
-| Thing | Classic beside NEXT |
-| --- | --- |
-| Preferences | Own domain. Copied once, without NEXT's and Sparkle's keys. |
-| Windows, scrollback, histories, agent journal | Files named by bundle id. Copied once to the new names. |
-| Browser history, `config`, `config.ghostty` | Own folder. Copied once. |
-| Control socket | `/tmp/cmux-staging-classic.sock`; NEXT's is `~/.local/state/cmux-next/cmux.sock`. |
-| `cmux:`, `ssh:`, `http:` links, file types, Services | Removed from Classic. NEXT answers them. |
-| Updates | No feed, no checks. |
-| Login items | Classic registers none. |
-| Global shortcut | Off in the copy: one shortcut cannot show both apps. |
-| Agent chats that resume at launch | Off in the copy. NEXT brought the same chats over, and one resumed in both apps has two writers. Settings > Terminal turns it on. |
-| iPhone pairing | Off in the copy; the Mac's pairing identity stays NEXT's. |
-| `~/.config/cmux/cmux.json` | Classic's alone; NEXT reads `cmux-next.json`. |
+## Limits to know
 
-## Not carried over
-
-- Sign-in: the Keychain item belongs to the old id. Sign in once in Classic.
-- Browser cookies: NEXT writes the same WebKit store under the shared id, so a copy of it could be torn. Sign in to
-  sites again.
-- The Cloud tunnel extension and passkeys need Apple profiles for the new id.
-- Workspaces made in Classic from here on do not come over by themselves: the import reads the four old channels
-  (`cmux-classic-import`). Adding this id there is the follow-up if people want it.
+- One process: a crash in Classic closes cmux too. cmux's terminals run in its daemon and survive; Classic's end, as
+  they did when Classic crashed.
+- cmux brought Classic's workspaces over at the first launch. The same agent chat resumed on both sides has two
+  writers, so use it on one.
 
 ## Alternatives
 
-| | Works | Cost |
+| | One bundle id | Cost |
 | --- | --- | --- |
-| `open -n` on an old copy | No. Same id: shared preferences, windows file and socket; the old copy updates itself to NEXT. | — |
-| Separate download | Yes, with the same re-signed app. | A release artifact, a page, a second thing to find. NEXT's size does not change. |
-| **Inside NEXT** (this) | Yes, offline, one menu item. | +78 MB per download (336 → about 414 MB), +233 MB on disk, for everyone. |
+| **In this process** (this) | Yes | A patch on a frozen release. A crash is shared. |
+| Classic as a second app inside cmux, with its own id | No | Two Dock icons, a copy of the data, a new sign-in. |
+| `open -n` on an old copy | Yes, but both write one session file and socket, and the old copy updates itself to v2 | Can lose data. |
+| Separate download | Needs its own id too | Same as a second app, and people must find it. |
 
-Keep it inside NEXT for the migration window only. Remove the `Bundle cmux Classic` step in `release.yml` when it ends:
-the menu row goes with it, and a Classic already opened keeps its app and its data. If the size matters sooner, the same
-signed app can become an on-demand pack (`bundle-size-DESIGN.md`).
+## Ending it
+
+Remove the two `cmux Classic` steps in `release.yml`: the menu row goes with the bundle, and Classic's data stays.
+Dev builds carry Classic only with `CMUX_NEXT_CLASSIC=1` or a tag that starts with `classic-`, on a Mac builder.

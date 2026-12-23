@@ -158,7 +158,10 @@ final class QuitCoordinator {
             let choice = QuitPolicy.decide(origin, behavior: behavior)
             // Unsaved documents (R96 quit hook) are the only question a quit can ask.
             // cmux Classic's windows come after them, with Classic's own question and last save.
-            guard await reply.holding({ await resolveUnsaved(origin) && services.classic.readyToQuit(asking: asksClassic(origin)) }) else { // the person may be asked
+            guard await reply.holding({
+                guard await resolveUnsaved(origin) else { return false }
+                return await services.classic.readyToQuit(asking: asksClassic(origin))
+            }) else { // the person may be asked
                 isQuitting = false
                 reply.send(false)
                 quitRefused()
