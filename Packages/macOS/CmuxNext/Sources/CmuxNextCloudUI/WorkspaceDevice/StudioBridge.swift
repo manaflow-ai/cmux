@@ -43,7 +43,15 @@ final class StudioBridge: StudioTransport {
         let process = Process()
         let output = Pipe()
         let home = FileManager.default.homeDirectoryForCurrentUser
-        process.executableURL = home.appending(path: ".local/bin/fexe-thin-lark-next", directoryHint: .notDirectory)
+        let helperCandidates = [
+            home.appending(path: ".local/bin/fexe-thin", directoryHint: .notDirectory),
+            home.appending(path: ".local/bin/fexe-thin-lark-next", directoryHint: .notDirectory),
+        ]
+        guard let helper = helperCandidates.first(where: { FileManager.checked.isExecutableFile(atPath: $0.path) }) else {
+            await receive(Data("{\"type\":\"offline\",\"state\":\"missing\",\"text\":\"Install fexe-thin to use Cloud.\"}".utf8))
+            return
+        }
+        process.executableURL = helper
         process.arguments = ["studio", "native", "--lark"]
         process.environment = [
             "HOME": home.path,
