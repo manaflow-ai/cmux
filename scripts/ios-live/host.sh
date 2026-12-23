@@ -1240,12 +1240,16 @@ healing_build() {
 }
 
 build_app() {
-  local log="$root/logs/build-$(date -u +%Y%m%dT%H%M%SZ).log" tag_settings=()
+  local log="$root/logs/build-$(date -u +%Y%m%dT%H%M%SZ).log" tag_settings=() stamp
+  # The app names what it was built from (Info.plist CmuxMobileSourceCommit): the commit, plus the patch's digest when
+  # one rides on it. A bench reads it and refuses an app of another build than the commit it asked for.
+  stamp="$(git -C "$src" rev-parse HEAD)"
+  [[ -n "${patch:-}" && -s "${patch:-}" ]] && stamp+="+patch-$(shasum -a 256 "$patch" | cut -c1-12)"
   # A pair's phone is its Mac's tag's app (dev.cmux.mobile.TAG), a plain build (the live code build takes no tag).
   [[ -z "$pair" ]] || tag_settings=("CMUX_MOBILE_DEV_TAG=.$(pair_tag "$pair")" "CMUX_MOBILE_TAG=.$(pair_tag "$pair")")
   if has_live_code && [[ -z "$pair" ]]; then
     build_kind=live-code
-    (cd "$src" && XCODEGEN="$xcodegen" JOBS="$jobs" healing_build "$root/live/dd" "the app build" "$log" bash scripts/live-code/ios-sim.sh build "$root/live" Demo) \
+    (cd "$src" && XCODEGEN="$xcodegen" JOBS="$jobs" CMUX_MOBILE_SOURCE_COMMIT="$stamp" healing_build "$root/live/dd" "the app build" "$log" bash scripts/live-code/ios-sim.sh build "$root/live" Demo) \
       || { tail -30 "$log"; die "live code build failed (log $log)"; }
     app="$(cat "$root/live/app-path")"
   else
@@ -1253,7 +1257,7 @@ build_app() {
     healing_build "$root/dd" "the app build" "$log" xcodebuild -project "$src/cmux-next-ios/CmuxMobileApp.xcodeproj" -scheme CmuxMobileApp -configuration Demo \
       -destination 'generic/platform=iOS Simulator' -derivedDataPath "$root/dd" -jobs "$jobs" \
       CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
-      COMPILER_INDEX_STORE_ENABLE=NO ${tag_settings[@]+"${tag_settings[@]}"} \
+      COMPILER_INDEX_STORE_ENABLE=NO ${tag_settings[@]+"${tag_settings[@]}"} "CMUX_MOBILE_SOURCE_COMMIT=$stamp" \
       'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) DEBUG CMUX_MOBILE_DEMO' build \
       || { grep -E "error:" "$log" | sort -u | head -30 >&2; die "build failed (log $log)"; }
     app="$root/dd/Build/Products/Demo-iphonesimulator/CmuxMobileApp.app"

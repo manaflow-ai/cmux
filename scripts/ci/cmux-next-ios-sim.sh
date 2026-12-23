@@ -1507,6 +1507,9 @@ elif [[ "$mode" == handoff ]]; then
   build_settings+=("CMUX_MOBILE_TAG=.$handoff_tag" "CMUX_MOBILE_DEV_TAG=.$handoff_tag" "CMUX_MOBILE_DISPLAY_NAME=cmux $handoff_tag"
     "CMUX_MOBILE_SOURCE_COMMIT=$(git rev-parse HEAD)")
 fi
+# Every build names the commit it was built from (Info.plist CmuxMobileSourceCommit), so a caller can refuse a result
+# from another build than the one it asked for (scripts/ci/ios_sim_run.py reads `app commit` below).
+[[ " ${build_settings[*]-} " == *" CMUX_MOBILE_SOURCE_COMMIT="* ]] || build_settings+=("CMUX_MOBILE_SOURCE_COMMIT=$(git rev-parse HEAD)")
 if [[ "$mode" == pair-e2e ]]; then
   # A tag of this run only for the Mac app built below: its own bundle id, socket, settings and state.
   # A tagged dev Mac's hostd registers in the build space dev:<tag> (CMUX_BUILD_SPACE, #43648), and a
@@ -1665,6 +1668,9 @@ if [[ "$mode" == release-build ]]; then
 fi
 bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")"
 note "- build: $((SECONDS - t0)) s (FFI + xcodegen + $configuration simulator app), bundle $bundle_id"
+app_commit=none
+[[ -f "$app/Info.plist" ]] && app_commit="$(/usr/libexec/PlistBuddy -c 'Print :CmuxMobileSourceCommit' "$app/Info.plist" 2>/dev/null || echo none)"
+note "- app commit: $app_commit"
 
 # --- handoff: the device app ------------------------------------------------
 device_app=""
@@ -1730,7 +1736,7 @@ build_base_app() {
   xcodebuild -project "$base_src/cmux-next-ios/CmuxMobileApp.xcodeproj" -scheme CmuxMobileApp -configuration Demo \
     -destination 'generic/platform=iOS Simulator' -derivedDataPath "$dd_root/dd-base" \
     CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
-    "${build_settings[@]}" build >"$work/build-base.log" 2>&1
+    "${build_settings[@]}" "CMUX_MOBILE_SOURCE_COMMIT=$(git -C "$base_src" rev-parse HEAD)" build >"$work/build-base.log" 2>&1
   status=$?
   set -e
   cp "$work/build-base.log" "$out/build-base.log" 2>/dev/null || true
