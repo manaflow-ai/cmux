@@ -4225,7 +4225,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // only once the frame just placed covers the rows the page shows
         // (qa11 wt-read2-a: a frame of the end released it over the
         // reader's rows, one black frame).
-        if freezeView != nil {
+        // A frame of other rows than the still's was drawn before the viewport moved to them.
+        if freezeView != nil, !frameIsOlderThanPlace() {
             placedSinceHold = true
             if heldFrameMayGo() { unfreeze() }
         }
@@ -4241,6 +4242,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         let columns: Int
         /// When the rows got their numbers in the rebuilt mirror (nil: not yet).
         var placedAt: CFTimeInterval?
+        /// A frame of other rows came since.
+        var turnedDown = false
 
         mutating func shift(by count: Int) {
             rows.top += count
@@ -4258,11 +4261,48 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             return
         }
         heldRows?.shift(by: shift)
-        heldRows?.placedAt = CACurrentMediaTime()
+        let now = CACurrentMediaTime()
+        heldRows?.placedAt = now
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.heldRowsWait) { [weak self] in
+            guard let self, self.heldRows?.placedAt == now else { return }
+            self.heldRowsUnproven()
+        }
         #if DEBUG
         probeHeldRows = heldRows.map { ($0.rows, CACurrentMediaTime() + 1) }
         benchReportsFirst()
         #endif
+    }
+
+    /// How long a still waits for a frame that shows its rows once they are placed, seconds. (Rows
+    /// that changed with the rebuild, a theme or a selection gone, are never shown again.)
+    private static let heldRowsWait: CFTimeInterval = 0.15
+
+    /// The frame just placed shows other rows than the still over it. Ghostty reports a viewport as
+    /// it begins to draw it, so a frame drawn before the move to the reader's rows, still in the GPU
+    /// then, is presented behind the report of that move and taken for theirs: a reader 12,500
+    /// rows up saw the newest rows for a frame, and their Jump to bottom went with it.
+    private func frameIsOlderThanPlace() -> Bool {
+        guard let held = heldRows, held.placedAt != nil, let rows = presentedRows,
+              held.rows.shown(by: rows, top: presentedTop) == false else { return false }
+        probeCount("held-frame-older")
+        heldRows?.turnedDown = true
+        // Not the rows it was placed at: the next frame is placed by the report, not by these.
+        presentedRows = nil
+        steadyViewport = nil
+        placedSinceHold = false
+        surface.setNeedsTerminalDraw()
+        return true
+    }
+
+    /// No frame showed the still's rows in time: the still goes by the report, as one of no known rows does.
+    private func heldRowsUnproven() {
+        let turnedDown = heldRows?.turnedDown == true
+        heldRows = nil
+        guard turnedDown, freezeView != nil, !model.isTUI, cell.height > 0 else { return }
+        probeCount("held-frame-unproven")
+        placeFrameAgain(visible: visibleRowRange)
+        placedSinceHold = true
+        if heldFrameMayGo() { unfreeze() }
     }
 
     #if DEBUG
