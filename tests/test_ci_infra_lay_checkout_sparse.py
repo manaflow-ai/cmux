@@ -121,6 +121,18 @@ def _wraps(t: str) -> bool:
 
 
 class CiInfraLayCheckoutSparse(unittest.TestCase):
+    def test_batch_node_pin_checkout_does_not_lay_unused_overlay(self) -> None:
+        workflow = ROOT / ".github/workflows/cmux-next-batch.yml"
+        steps = yaml.load(workflow.read_text(), Loader=yaml.BaseLoader)["jobs"]["regen-linux"]["steps"]
+        checkout = next(s for s in steps if s.get("name") == "Check out the Node pins")
+        sparse = (checkout.get("with") or {}).get("sparse-checkout", "")
+        self.assertNotIn(LAY, sparse)
+        nested = ".build/node-pin/"
+        lays = [s for s in steps
+                if s.get("uses") == "./" + LAY
+                and str((s.get("with") or {}).get("path", "")).startswith(nested)]
+        self.assertEqual(lays, [])
+
     def test_artifact_publishers_lay_scripts_once(self) -> None:
         workflow = ROOT / ".github/workflows/cmux-tui-artifacts.yml"
         jobs = yaml.load(workflow.read_text(), Loader=yaml.BaseLoader)["jobs"]

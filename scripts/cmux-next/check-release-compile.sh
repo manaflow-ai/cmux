@@ -154,6 +154,9 @@ else
   fi
 fi
 compile_command=("$repo_root/scripts/ci/run-xcodebuild-with-diagnostics.sh" --)
+if [[ -f "$repo_root/scripts/lib/xcodebuild_env.py" ]]; then
+  compile_command=(python3 -I "$repo_root/scripts/lib/xcodebuild_env.py" -- "${compile_command[@]}")
+fi
 compile_cache_adapter="$repo_root/scripts/ci/lib/compile-output-cache.sh"
 if [[ -f "$compile_cache_adapter" ]]; then
   # shellcheck source=scripts/ci/lib/compile-output-cache.sh
@@ -217,6 +220,16 @@ package_update_args=()
 # shellcheck source=scripts/ci/swiftpm-binary-module-guard.sh
 source "$repo_root/scripts/ci/swiftpm-binary-module-guard.sh"
 github_git_auth_env
+# Seed this build's isolated -packageCachePath from the host's checksum-keyed
+# SwiftPM binary-artifact store (matching app-build-release.sh, nightly-golden-compile.sh,
+# and compile-app-host-test-product.sh) so Release/bench/nightly compile checks reuse
+# cached binary xcframeworks without re-downloading them from GitHub.
+if [[ "${CMUX_SWIFTPM_SKIP_SEED:-0}" != 1 && ( "${GITHUB_ACTIONS:-}" == "true" || "${CI:-}" == "true" || -n "${CMUX_SWIFTPM_ARTIFACT_STORE:-}" ) ]] \
+    && [[ -f "$repo_root/scripts/ci/lib/swiftpm-seed.sh" ]]; then
+  # shellcheck source=scripts/ci/lib/swiftpm-seed.sh
+  source "$repo_root/scripts/ci/lib/swiftpm-seed.sh"
+  swiftpm_seed_package_cache "$repo_root" "$derived_data/SourcePackages/.package-cache"
+fi
 if (( kept_path )); then
   # A binary target's headers changed since the last build there: build cold
   # (scripts/ci/swiftpm-binary-module-guard.sh, xcode_binary_module_guard).

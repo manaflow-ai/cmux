@@ -1438,6 +1438,8 @@ export type AcpmuxSnapshot = {
   peerResources?: Record<string, MachineResources>;
   /// Peer group (`peers[].group`, environments.ts peerGroupsFromStatus): own or agent.
   peerGroups?: Record<string, PeerGroup>;
+  /// Configured default target machine (`defaultMachine`) from `_acpmux/peers` / `_acpmux/status`.
+  defaultMachine?: string | null;
   /// Open chat is a fork: seq of its `forked` event, where copied history ends (cx-ncc.61).
   forkedAtSeq?: number;
   /// Chat's newest held surge snapshot (conversation/surgeHold.ts), for Session Info's

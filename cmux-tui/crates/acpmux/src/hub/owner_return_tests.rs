@@ -85,3 +85,62 @@ async fn owner_return_not_enrolled_moves_nothing() {
     r.tick(&hub, false, Some(0.0), &target).await;
     assert!(target.0.lock().unwrap().is_empty());
 }
+
+/// Idle with zero placed sessions: the loop parks with zero HID polls and zero ticks, then wakes
+/// immediately once an AutoCloud-placed session is indexed.
+#[tokio::test(start_paused = true)]
+async fn owner_return_loop_parks_without_hid_polls_until_placed_session_arrives() {
+    let mut cfg = Config::default();
+    cfg.store.mode = crate::config::StoreMode::Memory;
+    let store = crate::store::open(&cfg.store, Path::new("/nonexistent")).unwrap();
+    store.save(&meta("mine", false)).unwrap();
+    let hub = Hub::new(cfg, store);
+    let clock = ManualClock::new();
+    hub.set_clock(clock.clone());
+    hub.resolve("mine").unwrap();
+
+    let idle_polls = Arc::new(AtomicU64::new(0));
+    let idle_polls_loop = idle_polls.clone();
+    let target = Arc::new(FakeTarget::default());
+    let target_loop = target.clone();
+    let weak = Arc::downgrade(&hub);
+    let handle = tokio::spawn(async move {
+        owner_return_loop_with(
+            weak,
+            target_loop.as_ref(),
+            || async { true },
+            move || {
+                let n = idle_polls_loop.fetch_add(1, Ordering::SeqCst);
+                Some(if n == 0 { 900.0 } else { 1.0 })
+            },
+        )
+        .await;
+    });
+
+    // Advance 60s with zero placed sessions: must stay parked with zero HID polls.
+    tokio::time::advance(std::time::Duration::from_secs(60)).await;
+    tokio::task::yield_now().await;
+    assert_eq!(idle_polls.load(Ordering::SeqCst), 0, "no HID polls while no placed sessions exist");
+
+    // Add a placed session and index it: the parked loop wakes and starts polling.
+    hub.store.save(&meta("placed-new", true)).unwrap();
+    let placed = hub.resolve("placed-new").unwrap();
+    hub.update_live_session_index(&placed);
+
+    // Yield and advance two ticks so away -> back triggers a move.
+    tokio::task::yield_now().await;
+    clock.advance(std::time::Duration::from_secs(60));
+    tokio::time::advance(TICK).await;
+    tokio::task::yield_now().await;
+    clock.advance(TICK);
+    tokio::time::advance(TICK).await;
+    tokio::task::yield_now().await;
+    assert!(idle_polls.load(Ordering::SeqCst) >= 2, "woke and polled once placed session arrived");
+    assert_eq!(*target.0.lock().unwrap(), ["placed-new"]);
+
+    hub.stop_idle_reaper();
+    tokio::time::timeout(std::time::Duration::from_secs(1), handle)
+        .await
+        .expect("owner_return_loop exits on stop")
+        .unwrap();
+}

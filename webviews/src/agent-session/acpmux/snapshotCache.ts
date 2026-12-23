@@ -193,6 +193,7 @@ export function cachedSnapshot(view: string | null = null): AcpmuxSnapshot {
         ...value,
         earlierPrompts: undefined,
         connection: "connecting",
+        defaultMachine: undefined,
         drewKeptTail: undefined,
         chatRead: undefined,
         turnsEnded: undefined,
