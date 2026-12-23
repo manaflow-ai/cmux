@@ -930,6 +930,48 @@ require_display_screen() {
   exit 1
 }
 
+# start_virtual_display: a display step with CMUX_CI_VIRTUAL_DISPLAY=mirror (or main) holds a 120 Hz virtual display
+# for its tests (scripts/ci/frame-pacing/vdisplay.m, the bench's own) and makes it the main display, mirror also
+# mirroring every other display onto it, so the tests' windows show on a display that is awake. Display steps reported
+# their test window not visible (occlusion without .visible, isVisible true), so no status indicator turned its
+# spinner and no theme blend ran. The display goes when this step exits, or after its hold (40 min) if the step dies
+# first.
+virtual_display_pid=""
+start_virtual_display() {
+  local mode="${CMUX_CI_VIRTUAL_DISPLAY:-}"
+  [ -n "$mode" ] && [ "${CMUX_CI_DISPLAY_ROUTED:-}" = 1 ] && [ "$lane_os" != Linux ] || return 0
+  case "$mode" in main|mirror) ;; *) echo "package-test-lane.sh: CMUX_CI_VIRTUAL_DISPLAY takes main or mirror (got '$mode')" >&2; exit 2 ;; esac
+  local work out
+  work="$(mktemp -d "${TMPDIR:-/tmp}/vdisplay.XXXXXX")"; out="$work/vdisplay.out"
+  mkdir -p "$work/VDisplay.app/Contents/MacOS"
+  if ! xcrun clang -fobjc-arc -O2 -Wno-deprecated-declarations -framework AppKit -framework CoreVideo \
+      scripts/ci/frame-pacing/vdisplay.m -o "$work/VDisplay.app/Contents/MacOS/VDisplay" 2>"$work/clang.err"; then
+    echo "::error title=Virtual display did not build::$(head -c 300 "$work/clang.err" | tr '\n' ' ')"; exit 1
+  fi
+  cp scripts/ci/frame-pacing/VDisplay-Info.plist "$work/VDisplay.app/Contents/Info.plist"
+  codesign -s - --force "$work/VDisplay.app" >/dev/null 2>&1 || true
+  "$work/VDisplay.app/Contents/MacOS/VDisplay" 120 2400 "$mode" 1440x900 hidpi >"$out" 2>"$work/vdisplay.err" &
+  virtual_display_pid=$!
+  # Stop it when the step exits, before any EXIT trap already set (whose `status=$?` still reads the step's status).
+  local prev_trap
+  prev_trap="$(trap -p EXIT)"; prev_trap="${prev_trap#trap -- \'}"; prev_trap="${prev_trap%\' EXIT}"
+  # shellcheck disable=SC2064  # the earlier trap's text is meant to be fixed now
+  trap "vd_status=\$?; stop_virtual_display; set +e; (exit \$vd_status); $prev_trap" EXIT
+  local _
+  for _ in $(seq 300); do grep -q '^ready\|^error' "$out" 2>/dev/null && break; sleep 0.1; done
+  if ! grep -q '^ready' "$out" 2>/dev/null; then
+    echo "::error title=Virtual display not ready::$(head -c 300 "$out" "$work/vdisplay.err" 2>/dev/null | tr '\n' ' ')"
+    stop_virtual_display; exit 1
+  fi
+  echo "display step: virtual display ($mode): $(head -1 "$out")"
+}
+stop_virtual_display() {
+  [ -n "$virtual_display_pid" ] || return 0
+  kill "$virtual_display_pid" 2>/dev/null || true
+  wait "$virtual_display_pid" 2>/dev/null || true
+  virtual_display_pid=""
+}
+
 # CmuxMobileKit's binary target, Frameworks/CmuxMobileLinkFFI.xcframework, is gitignored and built from
 # cmux-next-ios/rust; SwiftPM loads no part of the package without it (macOS links none of it: its
 # dependents name it for iOS only). The worker's source-keyed cache (scripts/ci/ios_ffi_cache.py, the
@@ -984,6 +1026,7 @@ run_suite() {
     echo "Xcode: $DEVELOPER_DIR"
   fi
   require_display_screen
+  start_virtual_display
   if grep -q 'GhosttyKit\.xcframework' "$suite_package/Package.swift"; then
     ensure_ghosttykit
   fi
