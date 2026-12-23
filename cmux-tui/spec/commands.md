@@ -5776,6 +5776,20 @@ terminal. Other leases retain passive sizes for later promotion.
 Params: `surface:Id`, `lease:string`, `cols:uint16`, and `rows:uint16` are
 required. Dimensions are clamped to `1..10000`.
 
+When the daemon advertises `terminal-cell-pixels-v1`, a leased view can
+also send `view_cell_width:uint16` and `view_cell_height:uint16`. These give the size
+of one rendered cell in backing pixels, excluding margins. Send both
+positive dimensions together or omit both to keep the current scale.
+An incomplete pair or a zero fails before recording the report. A change
+in font or display scale can require a new report at the same grid size.
+A relay sub-view cannot send the pair.
+
+The daemon applies the pair to a local or holder-backed PTY when the view
+owns both axes alone and its grid matches the selected grid. Grid and cell
+dimensions change together in the PTY and terminal parser. A passive view
+must report its current cell dimensions again after acquiring ownership.
+Independently hosted terminals keep their existing grid-only resize path.
+
 Result:
 
 ```text

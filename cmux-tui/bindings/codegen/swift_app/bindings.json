@@ -3239,7 +3239,9 @@
             "surface",
             "lease",
             "cols",
-            "rows"
+            "rows",
+            "view_cell_width",
+            "view_cell_height"
           ],
           "omit": [
             "view",
@@ -3250,6 +3252,14 @@
               "type": "SurfaceID"
             },
             "cols": {
+              "type": "Int"
+            },
+            "view_cell_width": {
+              "name": "cellWidth",
+              "type": "Int"
+            },
+            "view_cell_height": {
+              "name": "cellHeight",
               "type": "Int"
             },
             "rows": {

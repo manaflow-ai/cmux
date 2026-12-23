@@ -18,6 +18,8 @@ public final class ResizeAttachedViewRequest implements WireValue {
     private final int rows;
     private final UInt64 surface;
     private final Field<String> view;
+    private final Field<Integer> viewCellHeight;
+    private final Field<Integer> viewCellWidth;
 
     private ResizeAttachedViewRequest(Builder builder) {
         if (!builder.colsSet) throw new IllegalArgumentException("cols is required");
@@ -29,6 +31,8 @@ public final class ResizeAttachedViewRequest implements WireValue {
         if (!builder.surfaceSet) throw new IllegalArgumentException("surface is required");
         this.surface = Wire.nonNull(builder.surface, "surface");
         this.view = builder.view;
+        this.viewCellHeight = builder.viewCellHeight;
+        this.viewCellWidth = builder.viewCellWidth;
     }
 
     public static Builder builder() { return new Builder(); }
@@ -39,6 +43,8 @@ public final class ResizeAttachedViewRequest implements WireValue {
     public int rows() { return rows; }
     public UInt64 surface() { return surface; }
     public Field<String> view() { return view; }
+    public Field<Integer> viewCellHeight() { return viewCellHeight; }
+    public Field<Integer> viewCellWidth() { return viewCellWidth; }
 
     public static ResizeAttachedViewRequest fromWire(Object value) {
         Map<String, Object> object = Wire.object(value, "ResizeAttachedViewRequest");
@@ -61,6 +67,14 @@ public final class ResizeAttachedViewRequest implements WireValue {
         if (!Wire.isMissing(rawView)) {
             builder.view(rawView == null ? null : Wire.string(rawView, "ResizeAttachedViewRequest.view"));
         }
+        Object rawViewCellHeight = Wire.optional(object, "view_cell_height");
+        if (!Wire.isMissing(rawViewCellHeight)) {
+            builder.viewCellHeight(rawViewCellHeight == null ? null : Wire.uint16(rawViewCellHeight, "ResizeAttachedViewRequest.view_cell_height"));
+        }
+        Object rawViewCellWidth = Wire.optional(object, "view_cell_width");
+        if (!Wire.isMissing(rawViewCellWidth)) {
+            builder.viewCellWidth(rawViewCellWidth == null ? null : Wire.uint16(rawViewCellWidth, "ResizeAttachedViewRequest.view_cell_width"));
+        }
         return builder.build();
     }
 
@@ -73,17 +87,19 @@ public final class ResizeAttachedViewRequest implements WireValue {
         Wire.put(object, "rows", rows);
         Wire.put(object, "surface", surface);
         Wire.put(object, "view", view);
+        Wire.put(object, "view_cell_height", viewCellHeight);
+        Wire.put(object, "view_cell_width", viewCellWidth);
         return Collections.unmodifiableMap(object);
     }
 
     @Override
     public boolean equals(Object other) {
         if (!(other instanceof ResizeAttachedViewRequest that)) return false;
-        return Objects.equals(cols, that.cols) && Objects.equals(identity, that.identity) && Objects.equals(lease, that.lease) && Objects.equals(rows, that.rows) && Objects.equals(surface, that.surface) && Objects.equals(view, that.view);
+        return Objects.equals(cols, that.cols) && Objects.equals(identity, that.identity) && Objects.equals(lease, that.lease) && Objects.equals(rows, that.rows) && Objects.equals(surface, that.surface) && Objects.equals(view, that.view) && Objects.equals(viewCellHeight, that.viewCellHeight) && Objects.equals(viewCellWidth, that.viewCellWidth);
     }
 
     @Override
-    public int hashCode() { return Objects.hash(cols, identity, lease, rows, surface, view); }
+    public int hashCode() { return Objects.hash(cols, identity, lease, rows, surface, view, viewCellHeight, viewCellWidth); }
 
     @Override
     public String toString() { return "ResizeAttachedViewRequest" + toWire(); }
@@ -98,6 +114,8 @@ public final class ResizeAttachedViewRequest implements WireValue {
         private UInt64 surface;
         private boolean surfaceSet;
         private Field<String> view = Field.omitted();
+        private Field<Integer> viewCellHeight = Field.omitted();
+        private Field<Integer> viewCellWidth = Field.omitted();
 
         public Builder cols(int value) {
             this.cols = value;
@@ -124,6 +142,14 @@ public final class ResizeAttachedViewRequest implements WireValue {
         }
         public Builder view(String value) {
             this.view = Field.ofNullable(value);
+            return this;
+        }
+        public Builder viewCellHeight(Integer value) {
+            this.viewCellHeight = Field.ofNullable(value);
+            return this;
+        }
+        public Builder viewCellWidth(Integer value) {
+            this.viewCellWidth = Field.ofNullable(value);
             return this;
         }
         public ResizeAttachedViewRequest build() { return new ResizeAttachedViewRequest(this); }

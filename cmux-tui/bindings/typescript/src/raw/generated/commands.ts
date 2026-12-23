@@ -2454,6 +2454,8 @@ export interface ResizeAttachedViewRequest extends CmuxRequestBase {
   "rows": number;
   "surface": T.Id;
   "view"?: (string) | null;
+  "view_cell_height"?: (number) | null;
+  "view_cell_width"?: (number) | null;
 }
 export type ResizeAttachedViewResult = T.AttachedViewResizeResult;
 

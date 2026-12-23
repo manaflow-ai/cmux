@@ -2,6 +2,10 @@
 
 use super::*;
 
+fn grid(cols: u16, rows: u16) -> cmd_sizing::ViewSize {
+    cmd_sizing::ViewSize { cols, rows, view_cell_width: None, view_cell_height: None }
+}
+
 #[test]
 fn attachment_leases_fence_independent_same_connection_views() {
     let mux = test_mux();
@@ -77,8 +81,7 @@ fn attachment_leases_fence_independent_same_connection_views() {
             lease: Some(first_lease.clone()),
             view: None,
             identity: None,
-            cols: 110,
-            rows: 35,
+            size: grid(110, 35),
         },
         &writer,
     )
@@ -94,8 +97,7 @@ fn attachment_leases_fence_independent_same_connection_views() {
             lease: Some(second_lease.clone()),
             view: None,
             identity: None,
-            cols: 70,
-            rows: 20,
+            size: grid(70, 20),
         },
         &writer,
     )
@@ -116,8 +118,7 @@ fn attachment_leases_fence_independent_same_connection_views() {
                 lease: Some(lease),
                 view: None,
                 identity: None,
-                cols: 40,
-                rows: 10,
+                size: grid(40, 10),
             },
             &writer,
         )
@@ -134,8 +135,7 @@ fn attachment_leases_fence_independent_same_connection_views() {
             lease: Some(second_lease.clone()),
             view: None,
             identity: None,
-            cols: 40,
-            rows: 10,
+            size: grid(40, 10),
         },
         &foreign_writer,
     )
@@ -175,8 +175,7 @@ fn attachment_leases_fence_independent_same_connection_views() {
             lease: Some(first_lease.clone()),
             view: None,
             identity: None,
-            cols: 60,
-            rows: 18,
+            size: grid(60, 18),
         },
         Command::ReleaseAttachedViewSize {
             surface: surface.id,
@@ -196,8 +195,7 @@ fn attachment_leases_fence_independent_same_connection_views() {
             lease: Some(second_lease.clone()),
             view: None,
             identity: None,
-            cols: 90,
-            rows: 28,
+            size: grid(90, 28),
         },
         &writer,
     )
@@ -214,8 +212,7 @@ fn attachment_leases_fence_independent_same_connection_views() {
             lease: Some(second_lease.clone()),
             view: None,
             identity: None,
-            cols: 55,
-            rows: 16,
+            size: grid(55, 16),
         },
         &writer,
     )
@@ -310,8 +307,7 @@ fn attachment_resize_waits_for_detach_lifecycle_and_becomes_superseded() {
                 lease: Some(lease),
                 view: None,
                 identity: None,
-                cols: 80,
-                rows: 24,
+                size: grid(80, 24),
             },
             &resize_writer,
         );
@@ -388,8 +384,7 @@ fn terminal_view_leases_converge_after_500_rapid_attach_resize_detach_cycles() {
                 lease: Some(lease.clone()),
                 view: None,
                 identity: None,
-                cols: resized.0,
-                rows: resized.1,
+                size: grid(resized.0, resized.1),
             },
             &writer,
         )
@@ -405,8 +400,7 @@ fn terminal_view_leases_converge_after_500_rapid_attach_resize_detach_cycles() {
                 lease: Some(lease),
                 view: None,
                 identity: None,
-                cols: 40,
-                rows: 10,
+                size: grid(40, 10),
             },
             &writer,
         )
@@ -636,6 +630,84 @@ fn measured_client(mux: &Arc<Mux>, surface: SurfaceId) -> (u64, MessageWriter, S
     .unwrap();
     let (_, lease) = attach_measured_view(mux, client, surface, &writer);
     (client, writer, lease)
+}
+
+/// A second view on the same connection can report exactly the winning grid
+/// with a different backing scale. The lease still decides whose scale wins.
+#[test]
+fn cell_pixels_follow_only_the_current_geometry_lease() {
+    let mux = test_mux();
+    let surface = mux.new_workspace(None, Some((80, 24))).unwrap();
+    let (client, writer, owner) = measured_client(&mux, surface.id);
+    let (other_stream, passive) = attach_measured_view(&mux, client, surface.id, &writer);
+    let run = |cmd| handle_command(&mux, client, cmd, &writer);
+    let report = |lease: &str, width, height| {
+        run(Command::ResizeAttachedView {
+            surface: surface.id,
+            lease: Some(lease.to_string()),
+            view: None,
+            identity: None,
+            size: cmd_sizing::ViewSize {
+                cols: 80,
+                rows: 24,
+                view_cell_width: Some(width),
+                view_cell_height: Some(height),
+            },
+        })
+        .unwrap()
+    };
+    assert_eq!(report(&owner, 13, 20)["outcome"], "applied");
+    assert_eq!(surface.size(), (80, 24));
+    assert_eq!(surface.cell_pixel_size(), (13, 20));
+
+    assert_eq!(report(&passive, 17, 26)["outcome"], "passive");
+    assert_eq!(surface.cell_pixel_size(), (13, 20));
+    // A legacy grid-only report must not erase the last measured scale.
+    run(Command::ResizeSurface { surface: surface.id, cols: 80, rows: 24 }).unwrap();
+    assert_eq!(surface.cell_pixel_size(), (13, 20));
+    let master = surface.test_master_size();
+    assert_eq!((master.pixel_width, master.pixel_height), (1040, 480));
+    detach_committed_attach(&mux, client, surface.id, other_stream);
+    assert_eq!(report(&passive, 17, 26)["outcome"], "superseded");
+    assert_eq!(surface.cell_pixel_size(), (13, 20));
+    assert_eq!(report(&owner, 15, 23)["outcome"], "applied");
+    assert_eq!(surface.cell_pixel_size(), (15, 23));
+}
+
+#[test]
+fn cell_pixels_reject_partial_zero_and_relay_reports_before_resize() {
+    let mux = test_mux();
+    let surface = mux.new_workspace(None, Some((80, 24))).unwrap();
+    let before = surface.cell_pixel_size();
+    let (client, writer, lease) = measured_client(&mux, surface.id);
+    for (view_cell_width, view_cell_height) in
+        [(Some(0), Some(20)), (Some(13), Some(0)), (Some(13), None), (None, Some(20))]
+    {
+        let cmd = Command::ResizeAttachedView {
+            surface: surface.id,
+            lease: Some(lease.clone()),
+            view: None,
+            identity: None,
+            size: cmd_sizing::ViewSize { cols: 90, rows: 28, view_cell_width, view_cell_height },
+        };
+        assert!(handle_command(&mux, client, cmd, &writer).is_err());
+    }
+    let relay = Command::ResizeAttachedView {
+        surface: surface.id,
+        lease: None,
+        view: Some("mobile:p1".to_string()),
+        identity: None,
+        size: cmd_sizing::ViewSize {
+            cols: 90,
+            rows: 28,
+            view_cell_width: Some(13),
+            view_cell_height: Some(20),
+        },
+    };
+    assert!(handle_command(&mux, client, relay, &writer).is_err());
+    assert_eq!(surface.cell_pixel_size(), before);
+    assert_eq!(surface.size(), (80, 24));
+    assert_eq!(mux.client_surface_size(surface.id, client), Some((80, 24)));
 }
 
 #[test]

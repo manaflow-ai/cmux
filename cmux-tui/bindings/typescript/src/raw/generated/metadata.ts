@@ -4,7 +4,7 @@
 
 export const SDK_SCHEMA_VERSION = 2 as const;
 export const MUX_PROTOCOL_VERSION = 12 as const;
-export const SDK_IR_SHA256 = "075588b7b320e7803c1a67dc7e8b8f1759dd222094ceb0a32d6ea0b2ea59fbb8" as const;
+export const SDK_IR_SHA256 = "d3cc3f36ad4d9e46d90f843cecf8d2eb3295abcdc8e0fbad23019cd9922be388" as const;
 export const PROTOCOL = {
   "id_type": "uint64",
   "javascript_id_policy": "All protocol identifiers are uint64 JSON numbers. JavaScript and TypeScript SDKs must decode them losslessly as bigint (or validated decimal strings at their public boundary), and must not expose IEEE-754 number ids. Pairing request ids, revisions, timestamps, frame sequences, and reservation ids follow the same rule.",
@@ -2996,6 +2996,14 @@ export const COMMAND_METADATA = {
       "view": {
         "since": 12,
         "capability": "shared-sizing-v1"
+      },
+      "view_cell_height": {
+        "since": 12,
+        "capability": "terminal-cell-pixels-v1"
+      },
+      "view_cell_width": {
+        "since": 12,
+        "capability": "terminal-cell-pixels-v1"
       }
     },
     "stream": null,
@@ -30179,6 +30187,34 @@ export const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
           "type": {
             "kind": "scalar",
             "name": "string"
+          }
+        },
+        "view_cell_height": {
+          "capability": "terminal-cell-pixels-v1",
+          "constraints": [
+            "Positive cell height in backing pixels. Send view_cell_width and view_cell_height together."
+          ],
+          "default": null,
+          "nullable": true,
+          "presence": "optional",
+          "since": 12,
+          "type": {
+            "kind": "scalar",
+            "name": "uint16"
+          }
+        },
+        "view_cell_width": {
+          "capability": "terminal-cell-pixels-v1",
+          "constraints": [
+            "Positive cell width in backing pixels. Send view_cell_width and view_cell_height together."
+          ],
+          "default": null,
+          "nullable": true,
+          "presence": "optional",
+          "since": 12,
+          "type": {
+            "kind": "scalar",
+            "name": "uint16"
           }
         }
       },

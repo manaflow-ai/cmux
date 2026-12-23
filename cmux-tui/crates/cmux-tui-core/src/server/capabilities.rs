@@ -336,6 +336,7 @@ pub(super) fn advertised_capabilities(
         crate::resource_api::MACHINE_CATALOG_READ_CAPABILITY,
         ATTACH_INITIAL_SIZE_CAPABILITY,
         "attach-identity-v1",
+        "terminal-cell-pixels-v1",
         crate::terminal_activity::CAPABILITY,
         split_kind::SPLIT_CLIENT_KEYS_CAPABILITY,
         split_kind::SPLIT_CLIENT_SPLIT_ID_CAPABILITY,

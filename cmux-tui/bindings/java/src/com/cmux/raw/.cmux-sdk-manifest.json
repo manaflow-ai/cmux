@@ -842,8 +842,8 @@
     },
     {
       "path": "Commands.java",
-      "sha256": "be738a5ce15ee0e285dbdff4969647b3b23d5599b99b3e155344ad310b6cec82",
-      "size": 91117
+      "sha256": "7616550b86c2d930821c35cb9043e70cbbb4f2266739e688ed4f5768f5e23852",
+      "size": 91303
     },
     {
       "path": "ComputerUseApprovalsRequest.java",
@@ -2422,7 +2422,7 @@
     },
     {
       "path": "Protocol.java",
-      "sha256": "6df6e83db08d798302722a65b4b2d144849cea36e87057c271cec0f90abe4394",
+      "sha256": "659467d3f937d691159cd3bc8cb3fd0fe6608c66d7438028901537cdb8601c58",
       "size": 8835
     },
     {
@@ -2692,8 +2692,8 @@
     },
     {
       "path": "ResizeAttachedViewRequest.java",
-      "sha256": "e980db073207ca20139638fdcef1771752bcded773df04e3e84d28bd7c8773a8",
-      "size": 5216
+      "sha256": "022ee6186ab815c7e2423e58c9414f08273794428afe89d553f0970a28d00968",
+      "size": 6810
     },
     {
       "path": "ResizeSurfaceRequest.java",
@@ -4042,7 +4042,7 @@
     }
   ],
   "format": 1,
-  "ir_sha256": "075588b7b320e7803c1a67dc7e8b8f1759dd222094ceb0a32d6ea0b2ea59fbb8",
+  "ir_sha256": "d3cc3f36ad4d9e46d90f843cecf8d2eb3295abcdc8e0fbad23019cd9922be388",
   "language": "java",
   "mux_protocol": 12,
   "schema_version": 2

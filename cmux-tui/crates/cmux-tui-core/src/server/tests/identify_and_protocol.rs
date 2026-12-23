@@ -453,6 +453,7 @@ fn identify_advertises_additive_capabilities() {
 
     let capabilities = identity["capabilities"].as_array().expect("capabilities");
     for expected in [
+        "terminal-cell-pixels-v1",
         "attach-initial-size",
         SURFACE_SUBSCRIBE_FILTER_CAPABILITY,
         "workspace-registry-v1",

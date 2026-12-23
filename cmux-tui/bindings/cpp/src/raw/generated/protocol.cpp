@@ -35805,6 +35805,16 @@ Result<Json> Codec<ResizeAttachedViewRequest>::encode(const ResizeAttachedViewRe
         if (!encoded) return std::move(encoded).error();
         object.emplace("view", std::move(encoded).value());
     }
+    if (!value.view_cell_height.is_absent()) {
+        auto encoded = encode_value(value.view_cell_height);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("view_cell_height", std::move(encoded).value());
+    }
+    if (!value.view_cell_width.is_absent()) {
+        auto encoded = encode_value(value.view_cell_width);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("view_cell_width", std::move(encoded).value());
+    }
     return Json(std::move(object));
 }
 
@@ -35867,6 +35877,26 @@ Result<ResizeAttachedViewRequest> Codec<ResizeAttachedViewRequest>::decode(const
             auto decoded = decode_value<std::string>(*field_view);
             if (!decoded) return std::move(decoded).error();
             result.view = Field<std::string>(std::move(decoded).value());
+        }
+    }
+    const Json* field_view_cell_height = value.find("view_cell_height");
+    if (field_view_cell_height) {
+        if (field_view_cell_height->is_null()) {
+            result.view_cell_height = Field<std::uint16_t>::null();
+        } else {
+            auto decoded = decode_value<std::uint16_t>(*field_view_cell_height);
+            if (!decoded) return std::move(decoded).error();
+            result.view_cell_height = Field<std::uint16_t>(std::move(decoded).value());
+        }
+    }
+    const Json* field_view_cell_width = value.find("view_cell_width");
+    if (field_view_cell_width) {
+        if (field_view_cell_width->is_null()) {
+            result.view_cell_width = Field<std::uint16_t>::null();
+        } else {
+            auto decoded = decode_value<std::uint16_t>(*field_view_cell_width);
+            if (!decoded) return std::move(decoded).error();
+            result.view_cell_width = Field<std::uint16_t>(std::move(decoded).value());
         }
     }
     return result;
@@ -51594,9 +51624,11 @@ constexpr std::array<CommandFieldRequirement, 8> kCommand229FieldRequirements{{
     {"release", 12U, "workspace-name-source-v1"},
     {"source", 12U, "workspace-name-source-v1"},
 }};
-constexpr std::array<CommandFieldRequirement, 2> kCommand234FieldRequirements{{
+constexpr std::array<CommandFieldRequirement, 4> kCommand234FieldRequirements{{
     {"identity", 12U, "shared-sizing-v1"},
     {"view", 12U, "shared-sizing-v1"},
+    {"view_cell_height", 12U, "terminal-cell-pixels-v1"},
+    {"view_cell_width", 12U, "terminal-cell-pixels-v1"},
 }};
 constexpr std::array<CommandFieldRequirement, 1> kCommand236FieldRequirements{{
     {"tab", 12U, "terminal-by-tab-v1"},

@@ -19390,6 +19390,34 @@
         "clamped_maximum": 10000
        }
       ]
+     },
+     "view_cell_width": {
+      "type": {
+       "kind": "scalar",
+       "name": "uint16"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "since": 12,
+      "capability": "terminal-cell-pixels-v1",
+      "constraints": [
+       "Positive cell width in backing pixels. Send view_cell_width and view_cell_height together."
+      ]
+     },
+     "view_cell_height": {
+      "type": {
+       "kind": "scalar",
+       "name": "uint16"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "since": 12,
+      "capability": "terminal-cell-pixels-v1",
+      "constraints": [
+       "Positive cell height in backing pixels. Send view_cell_width and view_cell_height together."
+      ]
      }
     },
     "additional_properties": false

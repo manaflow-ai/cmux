@@ -315,7 +315,28 @@ pub(super) fn resize_surface(
     }))
 }
 
-#[allow(clippy::too_many_arguments)]
+/// A leased view reports one measurement. Older clients only send a grid.
+#[derive(serde::Deserialize)]
+pub(super) struct ViewSize {
+    pub(super) cols: u16,
+    pub(super) rows: u16,
+    pub(super) view_cell_width: Option<u16>,
+    pub(super) view_cell_height: Option<u16>,
+}
+
+impl ViewSize {
+    /// Validate before touching the lease or recording a size.
+    fn cell_pixels(&self) -> anyhow::Result<Option<(u16, u16)>> {
+        match (self.view_cell_width, self.view_cell_height) {
+            (None, None) => Ok(None),
+            (Some(w), Some(h)) if w > 0 && h > 0 => Ok(Some((w, h))),
+            _ => anyhow::bail!(
+                "bad request: view_cell_width and view_cell_height must be positive and supplied together"
+            ),
+        }
+    }
+}
+
 pub(super) fn resize_attached_view(
     mux: &Arc<Mux>,
     client: u64,
@@ -323,13 +344,17 @@ pub(super) fn resize_attached_view(
     lease: Option<String>,
     view: Option<String>,
     identity: Option<ClientIdentityWire>,
-    cols: u16,
-    rows: u16,
+    size: ViewSize,
 ) -> anyhow::Result<Value> {
-    let (cols, rows) = clamp_terminal_size(cols, rows);
+    let cell_pixels = size.cell_pixels()?;
+    let (cols, rows) = clamp_terminal_size(size.cols, size.rows);
     let lease = match (lease, view) {
         (Some(lease), None) => lease,
         (None, Some(view)) => {
+            anyhow::ensure!(
+                cell_pixels.is_none(),
+                "bad request: relay sub-views cannot report cell pixels"
+            );
             validate_relay_view(&view)?;
             // A phone's lane is never a relay of other people's devices: its
             // sub-views name no user and no device, so none can take another
@@ -385,12 +410,13 @@ pub(super) fn resize_attached_view(
             "outcome": "passive",
         })),
         ViewResizePreparation::GeometryOwner { update, previous_view_size } => {
-            let resize = match mux.resize_surface_for_prepared_control_client_with_completion(
+            let resize = match mux.resize_surface_for_prepared_control_client_with_metrics(
                 surface,
                 client,
                 (cols, rows),
                 None,
                 Some(update),
+                cell_pixels,
             ) {
                 Ok(resize) => resize,
                 Err(error) => {
