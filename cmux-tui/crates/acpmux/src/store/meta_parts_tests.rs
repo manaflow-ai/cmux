@@ -397,3 +397,122 @@ fn a_save_hashes_the_parts_only_when_they_changed() {
     assert_eq!(loaded.tools.rows[0].status.as_deref(), Some("failed"));
     assert_eq!(loaded.available_commands, None);
 }
+
+#[test]
+fn parts_memo_bounds_entries_and_evicts_cold_before_hot() {
+    let dir = tempfile::tempdir().unwrap();
+    let memo = PartsMemo::with_cap(4);
+    let make_meta = |id: &str| {
+        let mut m = SessionMeta::new(
+            id.into(),
+            id.into(),
+            "claude".into(),
+            "/tmp".into(),
+            "s".into(),
+            1,
+        );
+        m.available_commands = Some(json!({"unique": id}).into());
+        m
+    };
+
+    let hot = make_meta("hot");
+    let hot_weak = hot.available_commands.as_ref().unwrap().downgrade();
+    let hot_dir = dir.path().join("hot");
+    std::fs::create_dir_all(&hot_dir).unwrap();
+    memo.write(&hot_dir, &hot).unwrap();
+    drop(hot);
+
+    let mut cold_weaks = Vec::new();
+    for i in 0..8 {
+        let id = format!("cold-{i}");
+        let m = make_meta(&id);
+        cold_weaks.push(m.available_commands.as_ref().unwrap().downgrade());
+        let chat_dir = dir.path().join(&id);
+        std::fs::create_dir_all(&chat_dir).unwrap();
+        // Keep `hot` recently used so LRU evicts cold entries first.
+        let _ = memo.get("hot");
+        memo.write(&chat_dir, &m).unwrap();
+    }
+
+    assert!(memo.len() <= 4, "PartsMemo grew to {}, past cap 4", memo.len());
+    assert!(memo.has_handles("hot"), "recently used hot chat must stay cached");
+    assert_eq!(hot_weak.strong_count(), 1, "hot chat handle stays cached in memo");
+    assert_eq!(
+        cold_weaks[0].strong_count(),
+        0,
+        "evicted cold chat must drop its pinned SharedValue handle"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn delete_and_evict_release_pinned_parts_handles_on_local_and_journal_stores() {
+    let unique_god = |id: &str| {
+        let mut m = god(id);
+        if let Some(cmds) = m.available_commands.as_mut() {
+            cmds["uniqueTag"] = json!(id);
+        }
+        m.tools.rows[0].name = format!("tool-{id}");
+        m
+    };
+
+    // LocalStore: forget_evicted and delete both drop strong Arc handles immediately.
+    let dir = tempfile::tempdir().unwrap();
+    let local_store = local(dir.path());
+    for (id, action) in [("local-evict", "evict"), ("local-delete", "delete")] {
+        let m = unique_god(id);
+        let cmds_weak = m.available_commands.as_ref().unwrap().downgrade();
+        let rows_weak = m.tools.rows.downgrade();
+        local_store.save(&m).unwrap();
+        drop(m);
+        assert_eq!(cmds_weak.strong_count(), 1, "{action}: memo pins commands while resident");
+        assert_eq!(rows_weak.strong_count(), 1, "{action}: memo pins tool rows while resident");
+        if action == "evict" {
+            local_store.forget_evicted(id);
+        } else {
+            local_store.delete(id).unwrap();
+        }
+        assert_eq!(cmds_weak.strong_count(), 0, "{action}: commands handle leaked in PartsMemo");
+        assert_eq!(rows_weak.strong_count(), 0, "{action}: tool rows handle leaked in PartsMemo");
+        assert!(!local_store.parts.has_handles(id));
+    }
+
+    // JournalStore: pending checkpoint drops memo handles on evict, then flush releases Pending
+    // without re-pinning handles in PartsMemo.
+    let home = tempfile::tempdir().unwrap();
+    let storage = cmux_journal::SimStorage::new(73);
+    let jstore = journal(home.path(), &storage);
+    let id = "journal-evict-pending";
+    let m = unique_god(id);
+    let cmds_weak = m.available_commands.as_ref().unwrap().downgrade();
+    let rows_weak = m.tools.rows.downgrade();
+    jstore.save(&m).unwrap();
+    drop(m);
+    jstore.forget_evicted(id);
+    jstore.flush().unwrap();
+    assert_eq!(
+        cmds_weak.strong_count(),
+        0,
+        "journal evict + flush must release commands Arc"
+    );
+    assert_eq!(
+        rows_weak.strong_count(),
+        0,
+        "journal evict + flush must release tool rows Arc"
+    );
+    let reloaded = jstore.load(id).unwrap().expect("evicted chat reloads cleanly");
+    assert_eq!(reloaded.tools.rows[0].name, format!("tool-{id}"));
+
+    // JournalStore after checkpoint: forget_evicted drops handles immediately.
+    let id2 = "journal-evict-after-flush";
+    let m2 = unique_god(id2);
+    let cmds_weak2 = m2.available_commands.as_ref().unwrap().downgrade();
+    let rows_weak2 = m2.tools.rows.downgrade();
+    jstore.save(&m2).unwrap();
+    drop(m2);
+    jstore.flush().unwrap();
+    assert_eq!(cmds_weak2.strong_count(), 1, "memo still pins commands until evict");
+    jstore.forget_evicted(id2);
+    assert_eq!(cmds_weak2.strong_count(), 0, "evict after flush drops commands Arc immediately");
+    assert_eq!(rows_weak2.strong_count(), 0, "evict after flush drops tool rows Arc immediately");
+}

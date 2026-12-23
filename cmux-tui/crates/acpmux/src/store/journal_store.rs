@@ -1343,6 +1343,22 @@ impl Store for JournalStore {
     /// lose the lines of a chat whose delete a crash took back). The file is the store's to
     /// remove until that removal succeeds, so a delete that fails and is tried again still
     /// removes it (review of #35562, D3).
+    fn forget_evicted(&self, id: &str) {
+        let pending = {
+            let mut order = self.inner.order.lock_or_recover();
+            let pending = order.metas.contains_key(id);
+            if !pending {
+                order.images.remove(id);
+            }
+            pending
+        };
+        if pending {
+            self.inner.local.parts.release_handles(id);
+        } else {
+            self.inner.local.parts.forget(id);
+        }
+        self.inner.local.forget_stamp(id);
+    }
     fn delete(&self, id: &str) -> Result<()> {
         let inner = &self.inner;
         let repair = {

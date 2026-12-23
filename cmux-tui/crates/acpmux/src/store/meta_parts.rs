@@ -194,11 +194,49 @@ fn stamp_metadata(meta: &std::fs::Metadata) -> Stamp {
     Stamp { ino, len: meta.len(), modified_ns }
 }
 
+/// Most chats kept in [`PartsMemo`]: fits `sessions-2000-attached` with headroom while bounding
+/// retained entries and strong `Arc` handles across infinite chats.
+pub(crate) const MAX_SEEN: usize = 4096;
+
 /// What the store last wrote or read of each chat's parts file: its fingerprint and the file's
 /// stamp then. A save whose parts have that fingerprint, with that same file there, writes none.
-#[derive(Default)]
 pub struct PartsMemo {
-    seen: Mutex<HashMap<String, Seen>>,
+    state: Mutex<MemoState>,
+}
+
+impl Default for PartsMemo {
+    fn default() -> Self {
+        Self::with_cap(MAX_SEEN)
+    }
+}
+
+struct MemoState {
+    seen: HashMap<String, Seen>,
+    clock: u64,
+    cap: usize,
+}
+
+impl MemoState {
+    fn tick(&mut self) -> u64 {
+        self.clock = self.clock.wrapping_add(1);
+        self.clock
+    }
+
+    fn evict_if_full(&mut self, incoming: &str) {
+        if self.cap == 0 || self.seen.contains_key(incoming) || self.seen.len() < self.cap {
+            return;
+        }
+        let drop_count = (self.cap / 16).max(1).min(self.seen.len());
+        let mut stamps: Vec<u64> = self.seen.values().map(|s| s.used).collect();
+        let pivot = drop_count.saturating_sub(1);
+        let (_, cutoff, _) = stamps.select_nth_unstable(pivot);
+        let cutoff = *cutoff;
+        self.seen.retain(|_, s| s.used > cutoff);
+        while self.seen.len() >= self.cap {
+            let Some(oldest) = self.seen.keys().next().cloned() else { break };
+            self.seen.remove(&oldest);
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -212,6 +250,7 @@ struct Seen {
     /// serialized its commands and tool rows (up to ~1 MB) only to hash them, the same bytes each
     /// turn (sessions-2000-attached, `write_snapshot`).
     from: Option<(Option<SharedValue>, SharedRows)>,
+    used: u64,
 }
 
 impl Seen {
@@ -228,20 +267,60 @@ impl Seen {
 }
 
 impl PartsMemo {
-    fn get(&self, id: &str) -> Option<Seen> {
-        self.seen.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(id).cloned()
+    pub(crate) fn with_cap(cap: usize) -> Self {
+        Self { state: Mutex::new(MemoState { seen: HashMap::new(), clock: 0, cap }) }
     }
 
-    fn set(&self, id: &str, seen: Seen) {
-        self.seen
+    fn get(&self, id: &str) -> Option<Seen> {
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let used = state.tick();
+        let entry = state.seen.get_mut(id)?;
+        entry.used = used;
+        Some(entry.clone())
+    }
+
+    fn set(&self, id: &str, mut seen: Seen) {
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if state.cap == 0 {
+            return;
+        }
+        state.evict_if_full(id);
+        seen.used = state.tick();
+        state.seen.insert(id.to_owned(), seen);
+    }
+
+    /// Forgets `id` (a deleted or evicted chat, or a store that wrote nothing it can vouch for).
+    pub fn forget(&self, id: &str) {
+        self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).seen.remove(id);
+    }
+
+    /// Drops the strong `Arc` handles pinned for `id` while keeping its fingerprint and stamp
+    /// (for a chat evicted while its journal checkpoint is still pending).
+    pub fn release_handles(&self, id: &str) {
+        if let Some(seen) = self
+            .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(id.to_owned(), seen);
+            .seen
+            .get_mut(id)
+        {
+            seen.from = None;
+        }
     }
 
-    /// Forgets `id` (a store that wrote nothing it can vouch for).
-    pub fn forget(&self, id: &str) {
-        self.seen.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(id);
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).seen.len()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_handles(&self, id: &str) -> bool {
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .seen
+            .get(id)
+            .is_some_and(|s| s.from.is_some())
     }
 
     /// `meta`'s parts' fingerprint: hashed only when its parts are not the copies the memo last
@@ -257,25 +336,35 @@ impl PartsMemo {
     /// for the split `session.json`. One `lstat` when nothing changed, and no hash of the parts
     /// when they are the copies the last save had.
     pub fn write(&self, dir: &Path, meta: &SessionMeta) -> Result<String> {
+        self.write_inner(dir, meta, true)
+    }
+
+    fn write_inner(&self, dir: &Path, meta: &SessionMeta, keep_from: bool) -> Result<String> {
         let known = self.get(&meta.id);
         let fingerprint = match &known {
             Some(seen) if seen.made_from(meta) => seen.fingerprint.clone(),
             _ => fingerprint(meta),
         };
-        let from = Some((meta.available_commands.clone(), meta.tools.rows.clone()));
+        let from = keep_from.then(|| (meta.available_commands.clone(), meta.tools.rows.clone()));
         let path = dir.join(PARTS_FILE);
         let now = stamp(&path);
         if let Some(seen) = known
             && seen.fingerprint == fingerprint
             && seen.stamp == now
         {
-            if seen.from.is_none() {
-                self.set(&meta.id, Seen { fingerprint: fingerprint.clone(), stamp: now, from });
+            if keep_from && seen.from.is_none() {
+                self.set(
+                    &meta.id,
+                    Seen { fingerprint: fingerprint.clone(), stamp: now, from, used: 0 },
+                );
             }
             return Ok(fingerprint);
         }
         if !has_parts(meta) && now.is_none() {
-            self.set(&meta.id, Seen { fingerprint: fingerprint.clone(), stamp: None, from });
+            self.set(
+                &meta.id,
+                Seen { fingerprint: fingerprint.clone(), stamp: None, from, used: 0 },
+            );
             return Ok(fingerprint);
         }
         let out = PartsOut {
@@ -286,7 +375,10 @@ impl PartsMemo {
         let bytes = serde_json::to_vec(&out)?;
         crate::config::write_atomic(&path, &bytes)?;
         note_written(bytes.len());
-        self.set(&meta.id, Seen { fingerprint: fingerprint.clone(), stamp: stamp(&path), from });
+        self.set(
+            &meta.id,
+            Seen { fingerprint: fingerprint.clone(), stamp: stamp(&path), from, used: 0 },
+        );
         Ok(fingerprint)
     }
 
@@ -296,7 +388,7 @@ impl PartsMemo {
     pub fn ensure(&self, dir: &Path, meta: &SessionMeta) -> Result<String> {
         match self.get(&meta.id) {
             Some(seen) => Ok(seen.fingerprint),
-            None => self.write(dir, meta),
+            None => self.write_inner(dir, meta, false),
         }
     }
 
@@ -357,7 +449,7 @@ impl PartsMemo {
         meta.available_commands = parts.available_commands;
         meta.tools.rows = parts.tool_rows;
         // The file's own fingerprint; the next save hashes what it read once.
-        self.set(&meta.id, Seen { fingerprint: parts.fingerprint, stamp: at, from: None });
+        self.set(&meta.id, Seen { fingerprint: parts.fingerprint, stamp: at, from: None, used: 0 });
     }
 }
 
