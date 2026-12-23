@@ -21,7 +21,7 @@ final class AgentPaneMetalPageRows {
     static let asks = "page md"
     static let event = "cmux-metal-rows"
 
-    private weak var side: AgentPaneMetalSide?
+    private(set) weak var side: AgentPaneMetalSide?
     private var feed: AgentPaneMetalPageFeed?
     /// Whether this pane's page was asked for its rows; nil before the first layout.
     private var asked: Bool?

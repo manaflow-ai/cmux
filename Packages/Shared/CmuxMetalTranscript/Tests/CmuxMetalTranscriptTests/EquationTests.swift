@@ -111,8 +111,10 @@ struct EquationTests {
         let (_, block) = try Self.laid(#"{"b":"p","i":["One ",\#(Self.alone)," two"]}"#, Self.line)
         #expect(block.lines.count == 3)
         let top = try #require(block.lines.first).top
-        #expect(block.lines.map { $0.top - top } == [0, 28.75, 59.75] && block.lines.map { $0.bottom - top } == [22.75, 53.75, 82.5])
-        #expect(block.lines[1].origin.y - top == 22.75 + 6 + 2 + 14)
+        let tops: [CGFloat] = block.lines.map { $0.top - top }, bottoms: [CGFloat] = block.lines.map { $0.bottom - top }
+        #expect(tops == [0, 28.75, 59.75])
+        #expect(bottoms == [22.75, 53.75, 82.5])
+        #expect(block.lines[1].origin.y - top == 44.75)
         let first = try #require(block.glyphs.suffix(3).first)
         #expect(abs(CGFloat(first.x) - Self.column.left - (Self.column.width - 42) / 2) < 0.01 && CGFloat(first.y) == block.lines[1].origin.y)
         #expect(block.sideways == nil)

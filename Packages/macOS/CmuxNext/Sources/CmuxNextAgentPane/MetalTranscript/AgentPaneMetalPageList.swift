@@ -93,7 +93,7 @@ nonisolated struct AgentPaneMetalPageList {
             for index in op.at..<last { if let picture = picture(index) { ops.append(picture) } }
             // So are words in its buttons' line under it, and the one whose buttons stand in the gap over it, when that gap changed.
             if let words, let at = waiting(from: last)?.at, past(at) != words.past { ops.append(.splice(at..<(at + 1), [item(at)])) }
-            if let over, below(over.at) != over.below { ops.append(.splice(over.at..<(over.at + 1), [item(over.at)])) }
+            if let over, self.below(over.at) != over.below { ops.append(.splice(over.at..<(over.at + 1), [item(over.at)])) }
         case .text:
             guard rows.indices.contains(op.at), rows[op.at].id == op.id, let add = op.add else { return false }
             let next = drawn(from: op.at + 1), stood = next.map(under)

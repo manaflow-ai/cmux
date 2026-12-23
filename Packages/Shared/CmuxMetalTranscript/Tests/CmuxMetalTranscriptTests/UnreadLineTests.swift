@@ -17,7 +17,7 @@ struct UnreadLineTests {
         let view = try #require(MetalTranscriptNSView(presenter: MacAgentPanePresenter()))
         view.setFrameSize(NSSize(width: width, height: 600))
         view.setItems([TranscriptItem(id: "a", role: .assistant, kind: .text, string: "The beds are wet."),
-                       TranscriptItem(id: "new", role: .assistant, kind: .tool, title: MacAgentPaneMarks.roomed(row.title, 0, whole: true, runs: []))])
+                       TranscriptItem(id: "new", role: .assistant, kind: .tool, title: MacAgentPaneMarks.roomed(row.title, 0, whole: true, runs: []), string: "")])
         return view
     }
 
