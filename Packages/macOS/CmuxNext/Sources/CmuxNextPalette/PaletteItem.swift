@@ -2,7 +2,7 @@ public import CmuxNextActions
 public import CmuxNextDesign
 public import CoreGraphics
 import CmuxAgentBrands
-import Foundation
+public import Foundation
 
 /// One row of palette results.
 public struct PaletteItem: Identifiable {
@@ -148,6 +148,13 @@ public struct PaletteItem: Identifiable {
         commands += secondary
         if let closeCommand { commands.append(closeCommand) }
         return commands
+    }
+
+    private static let relativeDateFormatter = RelativeDateTimeFormatter()
+
+    /// Formats `date` relative to `now` using a shared main-actor `RelativeDateTimeFormatter`.
+    public static func relativeDate(_ date: Date, relativeTo now: Date = Date()) -> String {
+        relativeDateFormatter.localizedString(for: date, relativeTo: now)
     }
 }
 

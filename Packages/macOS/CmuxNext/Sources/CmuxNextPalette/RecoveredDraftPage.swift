@@ -8,7 +8,6 @@ import Foundation
 @MainActor
 public struct RecoveredDraftPage {
     public static let id = "file.openRecoveredDraft"
-    private static let relativeDateFormatter = RelativeDateTimeFormatter()
     private let store: RecoveryDraftStore
 
     public init(store: RecoveryDraftStore) {
@@ -29,7 +28,7 @@ public struct RecoveredDraftPage {
     static func item(for draft: RecoveryDraft, store: RecoveryDraftStore, now: Date = Date()) -> PaletteItem {
         PaletteItem(
             id: draft.id, title: draft.title, subtitle: draft.filePath,
-            accessory: Self.relativeDateFormatter.localizedString(for: draft.savedAt, relativeTo: now),
+            accessory: PaletteItem.relativeDate(draft.savedAt, relativeTo: now),
             symbol: "doc.badge.clock", keywords: [draft.filePath ?? ""], isEnabled: store.restoreHandler != nil,
             primary: PaletteCommand(id: "open", title: PaletteStrings.open, symbol: "return",
                                     effect: .perform { [weak store] in store?.restoreHandler?(draft) }))

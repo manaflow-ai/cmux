@@ -5,7 +5,6 @@ import Foundation
 import Testing
 
 @MainActor
-@Suite(.serialized)
 struct HomeRowTimeFormatterCacheTests {
     private static func uncachedHomeListTime(_ date: Date, now: Date, calendar: Calendar, locale: Locale) -> String {
         guard date > .distantPast else { return "" }
@@ -30,7 +29,7 @@ struct HomeRowTimeFormatterCacheTests {
     }
 
     @Test func matchesUncachedFormatterAcrossStylesLocalesCalendarsAndTimeZones() {
-        HomeListTimeFormatters.resetForTesting()
+        let cache = HomeListTimeFormatterCache()
         let now = Date(timeIntervalSince1970: 1_766_500_000)
         let samples: [Date] = [
             .distantPast,
@@ -56,7 +55,7 @@ struct HomeRowTimeFormatterCacheTests {
                 calendar.timeZone = tz
                 for locale in locales {
                     for sample in samples {
-                        let actual = sample.homeListTime(now: now, calendar: calendar, locale: locale)
+                        let actual = sample.homeListTime(now: now, calendar: calendar, locale: locale, cache: cache)
                         let expected = Self.uncachedHomeListTime(sample, now: now, calendar: calendar, locale: locale)
                         #expect(actual == expected, "mismatch for \(id)/\(tz.identifier)/\(locale.identifier)/\(sample)")
                     }
@@ -66,7 +65,7 @@ struct HomeRowTimeFormatterCacheTests {
     }
 
     @Test func reusesFormattersAndSkipsAllocationForYesterdayAndBoundsCache() {
-        HomeListTimeFormatters.resetForTesting()
+        let cache = HomeListTimeFormatterCache()
         let now = Date(timeIntervalSince1970: 1_766_500_000)
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .current
@@ -74,12 +73,12 @@ struct HomeRowTimeFormatterCacheTests {
 
         // Yesterday returns early without inserting any formatter into the cache.
         let yesterday = now.addingTimeInterval(-86_400)
-        #expect(yesterday.homeListTime(now: now, calendar: calendar, locale: locale) == HomeConversationStrings.yesterday)
-        #expect(HomeListTimeFormatters.cachedCount == 0)
+        #expect(yesterday.homeListTime(now: now, calendar: calendar, locale: locale, cache: cache) == HomeConversationStrings.yesterday)
+        #expect(cache.cachedCount == 0)
 
         // Repeated calls across 200 rows share at most 3 cached formatters (.time, .weekday, .shortDate).
-        let todayFormatter = HomeListTimeFormatters.formatter(calendar: calendar, locale: locale, style: .time)
-        let sameTodayFormatter = HomeListTimeFormatters.formatter(calendar: calendar, locale: locale, style: .time)
+        let todayFormatter = cache.formatter(calendar: calendar, locale: locale, style: .time)
+        let sameTodayFormatter = cache.formatter(calendar: calendar, locale: locale, style: .time)
         #expect(todayFormatter === sameTodayFormatter)
 
         for i in 0..<200 {
@@ -89,16 +88,48 @@ struct HomeRowTimeFormatterCacheTests {
             case 2: -Double((i % 5 + 2) * 86_400)
             default: -Double((i % 30 + 10) * 86_400)
             }
-            _ = now.addingTimeInterval(offset).homeListTime(now: now, calendar: calendar, locale: locale)
+            _ = now.addingTimeInterval(offset).homeListTime(now: now, calendar: calendar, locale: locale, cache: cache)
         }
-        #expect(HomeListTimeFormatters.cachedCount == 3)
+        #expect(cache.cachedCount == 3)
 
         // Cache stays bounded even across many distinct locales/styles.
-        for i in 0..<(HomeListTimeFormatters.maxEntries + 10) {
+        for i in 0..<(HomeListTimeFormatterCache.maxEntries + 10) {
             let distinct = Locale(identifier: "en_US_POSIX_\(i)")
-            _ = HomeListTimeFormatters.formatter(calendar: calendar, locale: distinct, style: .shortDate)
-            #expect(HomeListTimeFormatters.cachedCount <= HomeListTimeFormatters.maxEntries)
+            _ = cache.formatter(calendar: calendar, locale: distinct, style: .shortDate)
+            #expect(cache.cachedCount <= HomeListTimeFormatterCache.maxEntries)
         }
+    }
+
+    @Test func sidebarModelReusesInjectedCacheAcrossRefreshes() {
+        let cache = HomeListTimeFormatterCache()
+        let now = Date(timeIntervalSince1970: 1_766_500_000)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .current
+        let locale = Locale(identifier: "en_US")
+        let me = Participant(id: ParticipantID("me"), kind: .human, displayName: "Me")
+        let summaries = (0..<40).map { i -> ConversationSummary in
+            let offset: TimeInterval = switch i % 4 {
+            case 0: -Double((i + 1) * 60)
+            case 1: -86_400
+            case 2: -Double((i % 5 + 2) * 86_400)
+            default: -Double((i % 20 + 10) * 86_400)
+            }
+            let ts = now.addingTimeInterval(offset)
+            let peer = Participant(id: ParticipantID("p_\(i)"), kind: .human, displayName: "Peer \(i)")
+            return ConversationSummary(id: ConversationID("conv_\(i)"), title: "Peer \(i)",
+                                       participants: [me, peer], lastSeq: 1, createdAt: ts, updatedAt: ts)
+        }
+        var mirror = HomeMirror()
+        _ = mirror.apply(inbox: InboxSnapshot(me: me, conversations: summaries, rev: 1))
+        let rows = mirror.inboxRows(log: IntentLog())
+
+        let first = HomeSidebarModel(rows: rows, pins: HomePins(), me: me.id, now: now,
+                                     calendar: calendar, locale: locale, timeFormatters: cache)
+        #expect(cache.cachedCount == 3)
+        let second = HomeSidebarModel(rows: rows, pins: HomePins(), me: me.id, now: now,
+                                      calendar: calendar, locale: locale, timeFormatters: cache)
+        #expect(cache.cachedCount == 3)
+        #expect(first.rows.map(\.time) == second.rows.map(\.time))
     }
 
     @Test func chiefRosterActivityMatchesFreshFormatter() {

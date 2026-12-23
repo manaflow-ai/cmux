@@ -7,6 +7,14 @@ import Testing
 struct PaletteFormatterCacheTests {
     private static let now = Date(timeIntervalSince1970: 1_766_500_000)
 
+    @Test func paletteItemRelativeDateMatchesFreshFormatter() {
+        let fresh = RelativeDateTimeFormatter()
+        for delta: TimeInterval in [-30, -300, -7_200, -86_400, -604_800, 0] {
+            let date = Self.now.addingTimeInterval(delta)
+            #expect(PaletteItem.relativeDate(date, relativeTo: Self.now) == fresh.localizedString(for: date, relativeTo: Self.now))
+        }
+    }
+
     @Test func paletteFactsRelativeMatchesFreshFormatter() {
         let fresh = RelativeDateTimeFormatter()
         fresh.unitsStyle = .abbreviated
@@ -18,40 +26,51 @@ struct PaletteFormatterCacheTests {
         }
     }
 
-    @Test func tabSearchPlanRelativeMatchesFreshFormatterAndIsThreadSafe() async {
+    @Test func tabSearchPlanReusesFormatterAndRankerIsThreadSafe() async {
         let fresh = RelativeDateTimeFormatter()
         fresh.unitsStyle = .abbreviated
         fresh.dateTimeStyle = .named
         let deltas: [TimeInterval] = [-15, -300, -3_600, -86_400, -400_000, 0, 90]
-        let expected = deltas.map { delta in
-            let date = Self.now.addingTimeInterval(delta)
-            return fresh.localizedString(for: min(date, Self.now), relativeTo: Self.now)
+        let entries = deltas.enumerated().map { index, delta in
+            TabSearchEntry(id: "closed-\(index)", kind: .terminal, title: "Tab \(index)",
+                           state: .closed(closedAt: Self.now.addingTimeInterval(delta)), order: index)
+        }
+        let shared = TabSearchPlan.makeRelativeFormatter()
+        let rowsWithShared = TabSearchPlan.rows(entries, style: .recent, now: Self.now, relativeFormatter: shared)
+        let rowsDefault = TabSearchPlan.rows(entries, style: .recent, now: Self.now)
+        #expect(rowsWithShared == rowsDefault)
+        for row in rowsWithShared {
+            if case .closed(let closedAt) = row.entry.state {
+                #expect(row.accessory == fresh.localizedString(for: min(closedAt, Self.now), relativeTo: Self.now))
+            }
         }
 
-        for (delta, want) in zip(deltas, expected) {
-            #expect(TabSearchPlan.relative(Self.now.addingTimeInterval(delta), now: Self.now) == want)
-        }
-
-        // Exercise TabSearchPlan.relative concurrently across nonisolated tasks.
-        let now = Self.now
-        let results = await Self.concurrentTabSearchRelative(deltas: deltas, now: now)
+        // Exercise TabSearchRanker concurrently across nonisolated tasks.
+        let ranker = TabSearchRanker()
+        let expectedAccessories = rowsWithShared.map(\.accessory)
+        let results = await Self.concurrentRankerSearch(ranker: ranker, entries: entries, now: Self.now)
         for batch in results {
-            #expect(batch == expected)
+            #expect(batch == expectedAccessories)
         }
     }
 
-    private nonisolated static func concurrentTabSearchRelative(deltas: [TimeInterval], now: Date) async -> [[String]] {
-        await withTaskGroup(of: [String].self) { group in
+    private nonisolated static func concurrentRankerSearch(
+        ranker: TabSearchRanker,
+        entries: [TabSearchEntry],
+        now: Date
+    ) async -> [[String?]] {
+        await withTaskGroup(of: [String?].self) { group in
             for _ in 0..<8 {
                 group.addTask {
-                    var outputs: [String] = []
-                    for _ in 0..<25 {
-                        outputs = deltas.map { TabSearchPlan.relative(now.addingTimeInterval($0), now: now) }
+                    var accessories: [String?] = []
+                    for _ in 0..<10 {
+                        accessories = ranker.search(entries, query: "", style: .recent, includeClosed: true, limit: 50, now: now)
+                            .map(\.row.accessory)
                     }
-                    return outputs
+                    return accessories
                 }
             }
-            var batches: [[String]] = []
+            var batches: [[String?]] = []
             for await batch in group { batches.append(batch) }
             return batches
         }

@@ -1,13 +1,13 @@
 import MessagesLabHome
 import CmuxHomeCore
-import Foundation
+public import Foundation
 
-/// Bounded main-actor cache of `DateFormatter`s for `Date.homeListTime(now:calendar:locale:)`.
-/// `DateFormatter` initialization loads ICU tables (~0.5 ms per instance on the main thread);
-/// keying by resolved calendar, time zone, and locale keeps exact output for custom callers
-/// and invalidates automatically when system settings change.
-enum HomeListTimeFormatters {
-    enum Style: Hashable {
+/// Bounded main-actor cache of `DateFormatter`s for `Date.homeListTime(now:calendar:locale:cache:)`.
+/// Owned by a long-lived sidebar source (`HomeSidebarSource`) or scoped to a single `HomeSidebarModel`
+/// build pass; keying by resolved calendar, time zone, and locale preserves exact output for custom
+/// callers and invalidates automatically when system settings change.
+public final class HomeListTimeFormatterCache {
+    public enum Style: Hashable {
         case time
         case weekday
         case shortDate
@@ -22,10 +22,12 @@ enum HomeListTimeFormatters {
         let style: Style
     }
 
-    static let maxEntries = 32
-    private static var cache: [Key: DateFormatter] = [:]
+    public static let maxEntries = 32
+    private var cache: [Key: DateFormatter] = [:]
 
-    static func formatter(calendar: Calendar, locale: Locale, style: Style) -> DateFormatter {
+    public init() {}
+
+    public func formatter(calendar: Calendar, locale: Locale, style: Style) -> DateFormatter {
         let timeZone = calendar.timeZone
         let key = Key(
             calendar: calendar,
@@ -36,7 +38,7 @@ enum HomeListTimeFormatters {
             style: style
         )
         if let cached = cache[key] { return cached }
-        if cache.count >= maxEntries { cache.removeAll(keepingCapacity: true) }
+        if cache.count >= Self.maxEntries { cache.removeAll(keepingCapacity: true) }
         let formatter = DateFormatter()
         formatter.calendar = calendar
         formatter.timeZone = timeZone
@@ -55,26 +57,25 @@ enum HomeListTimeFormatters {
         return formatter
     }
 
-    static var cachedCount: Int { cache.count }
-
-    static func resetForTesting() { cache.removeAll(keepingCapacity: false) }
+    public var cachedCount: Int { cache.count }
 }
 
 extension Date {
     /// Messages' list time: the time today, "Yesterday", the weekday within
     /// the last week, else the short date (the locale's own words and order).
-    func homeListTime(now: Date, calendar: Calendar, locale: Locale) -> String {
+    func homeListTime(now: Date, calendar: Calendar, locale: Locale,
+                      cache: HomeListTimeFormatterCache? = nil) -> String {
         guard self > .distantPast else { return "" }
         if calendar.isDate(self, inSameDayAs: now) {
-            return HomeListTimeFormatters.formatter(calendar: calendar, locale: locale, style: .time).string(from: self)
+            return (cache ?? HomeListTimeFormatterCache()).formatter(calendar: calendar, locale: locale, style: .time).string(from: self)
         }
         let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: self), to: calendar.startOfDay(for: now)).day ?? 0
         // Foundation's relative formatting compares with the real clock, not `now`.
         if days == 1 { return HomeConversationStrings.yesterday }
         if (2...6).contains(days) {
-            return HomeListTimeFormatters.formatter(calendar: calendar, locale: locale, style: .weekday).string(from: self)
+            return (cache ?? HomeListTimeFormatterCache()).formatter(calendar: calendar, locale: locale, style: .weekday).string(from: self)
         }
-        return HomeListTimeFormatters.formatter(calendar: calendar, locale: locale, style: .shortDate).string(from: self)
+        return (cache ?? HomeListTimeFormatterCache()).formatter(calendar: calendar, locale: locale, style: .shortDate).string(from: self)
     }
 }
 
