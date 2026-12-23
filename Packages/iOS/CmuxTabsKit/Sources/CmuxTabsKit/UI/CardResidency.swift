@@ -177,12 +177,13 @@ final class CardResidency {
     }
 }
 
-/// The grid as of its last run, for its cards' actions (`TabOverview.live`). Not observed: a run
-/// of the grid that changes only its flags (interactive, the hidden card) re-runs no card, and a
-/// card's tap or swipe reads them here when it happens.
+/// The grid's values as of its last run, for its cards (`TabOverview.live`, `GridCardContext`).
+/// Not observed: a run of the grid that changes only its flags (interactive, the hidden card)
+/// re-runs no card, and a card's tap or swipe reads them here when it happens. It holds no copy
+/// of the grid's view: the grid's `@State` holds this box.
 @MainActor
 final class GridCardLive<Source: TabsDataSource> {
-    var grid: TabOverview<Source>?
+    var context: GridCardContext<Source>?
 }
 
 /// One grid card: built (`TabOverview.builtCard`) while its slot is built or something holds
@@ -201,11 +202,11 @@ struct GridCardView<Source: TabsDataSource>: View, Equatable {
 
     var body: some View {
         let _ = theme
-        if let grid = live.grid {
+        if let context = live.context {
             if slot.built || model.held {
-                grid.builtCard(model)
+                context.builtCard(model, live: live)
             } else {
-                grid.standIn(model)
+                context.standIn(model, live: live)
             }
         }
     }
