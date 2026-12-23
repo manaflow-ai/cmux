@@ -25,7 +25,7 @@ import { drawnNow, drawnPulse, subscribeDrawnNow } from "../transcript/drawnNow"
 import { SessionCwdContext } from "../turnChanges/sessionRows";
 import { useAppKeys } from "./appKeys";
 import { AppCharts } from "./AppCharts";
-import { AppEdit, AppTimeline } from "./AppEdit";
+import { AppEdit, AppTimeline, AppReply } from "./AppEdit";
 import { AppNotes } from "./AppNotes";
 import { onMetalPress, onMetalInk, onMetalPics, onMetalMath, onMetalMenu } from "./asked";
 import { CapturedRow, type Reads } from "./CapturedRow";
@@ -225,7 +225,10 @@ export default function Source(props: SourceProps) {
         const copied = () => void postNative(METAL_ROWS_OP, { copied: { id, action, word: t("code.copied") } });
         const did = (words && pressWords(action, source.words(id))) || source.press(id, action, from);
         if (did instanceof Promise) void did.then((took) => took && copied());
-        else if (did && did !== true) pressCaptured(did, action, hosts.get(did.capture), copied, lay, from);
+        else if (did && did !== true) {
+          const [host, row] = [hosts.get(did.capture), source.drawn(id)];
+          pressCaptured({ capture: did, host, row, action, from, copied, lay });
+        }
       }),
     [source, hosts, words, pressWords, lay, t],
   );
@@ -268,6 +271,7 @@ export default function Source(props: SourceProps) {
             capture={capture}
             registry={registry}
             reads={reads}
+            replyIn={editing?.of === capture.row.id ? editing.host : undefined}
             sessionId={sessionId}
             onToggleActivity={onToggleActivity}
             onLoadFold={onLoadFold}
@@ -278,6 +282,7 @@ export default function Source(props: SourceProps) {
         ))}
       </PromptMarksSession.Provider>
       {editing?.kind === "edit" && <AppEdit key={editing.id} {...editing} />}
+      {editing?.kind === "reply" && <AppReply key={editing.id} {...editing} />}
       {editing?.kind === "timeline" && <AppTimeline key={editing.id} {...editing} />}
       <AppNotes source={source} sessionId={sessionId} />
       <AppCharts charts={charts} view={chart} onClose={() => setChart(undefined)} />

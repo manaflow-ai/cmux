@@ -16,11 +16,9 @@ import type { MenuAsk } from "./asked";
 import { blockAt } from "./md/place";
 import { openPicture, readPicture, type ReadPicture } from "./openPicture";
 import type { Pictures } from "./pictures";
+import { SENDER } from "./press";
 import type { RowSource } from "./RowSource";
 import type { MetalRow } from "./schema";
-
-/** The name of the chat a `received` row came from, as a press: it is a part of its line (IncomingMessageCard.tsx). */
-const SENDER = "sender";
 
 /** The card at `at` of what `drawn` draws, or the card it is. */
 function cardPart(row: AcpmuxRow, drawn: MetalRow, at: string | undefined): MenuPart | undefined {

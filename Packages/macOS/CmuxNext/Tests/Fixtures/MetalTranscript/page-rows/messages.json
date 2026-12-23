@@ -1,0 +1,846 @@
+{
+ "session": "sim-0000-0000-0000-000000000001",
+ "steps": [
+  {
+   "label": "sent",
+   "records": [
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 1,
+     "at": 1795237201000,
+     "dir": "mux",
+     "kind": "user_message",
+     "msg": {
+      "text": "Tell the others.",
+      "promptId": "prompt-1",
+      "turnId": "turn-1",
+      "client": "pane",
+      "_meta": {
+       "origin": {
+        "actor": "person"
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 2,
+     "at": 1795237201300,
+     "dir": "mux",
+     "kind": "status",
+     "msg": {
+      "status": "running"
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 3,
+     "at": 1795237201300,
+     "dir": "mux",
+     "kind": "turn_started",
+     "msg": {
+      "turnId": "turn-1",
+      "promptId": "prompt-1"
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 4,
+     "at": 1795237201500,
+     "dir": "in",
+     "kind": "tool_call",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "send-1",
+        "status": "in_progress",
+        "title": "acpmux send shed 'The pump is **off** until noon.'",
+        "kind": "execute",
+        "rawInput": {
+         "command": "acpmux send shed 'The pump is **off** until noon.'"
+        }
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 5,
+     "at": 1795237202400,
+     "dir": "in",
+     "kind": "tool_call_update",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "send-1",
+        "status": "completed",
+        "content": [
+         {
+          "type": "content",
+          "content": {
+           "type": "text",
+           "text": "Sent."
+          }
+         }
+        ]
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 6,
+     "at": 1795237202600,
+     "dir": "in",
+     "kind": "tool_call",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "send-2",
+        "status": "in_progress",
+        "title": "acpmux send gate \"$(cat note.md)\"",
+        "kind": "execute",
+        "rawInput": {
+         "command": "acpmux send gate \"$(cat note.md)\""
+        }
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 7,
+     "at": 1795237203500,
+     "dir": "in",
+     "kind": "tool_call_update",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "send-2",
+        "status": "completed",
+        "content": [
+         {
+          "type": "content",
+          "content": {
+           "type": "text",
+           "text": "Sent."
+          }
+         }
+        ]
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 8,
+     "at": 1795237203700,
+     "dir": "in",
+     "kind": "tool_call",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "send-3",
+        "status": "in_progress",
+        "title": "mcp__acpmux__send",
+        "kind": "other",
+        "rawInput": {
+         "to": "pond",
+         "text": "The fish are fed.\n\nNothing else today."
+        },
+        "_meta": {
+         "claude": {
+          "tool": "mcp__acpmux__send"
+         }
+        }
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 9,
+     "at": 1795237204600,
+     "dir": "in",
+     "kind": "tool_call_update",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "send-3",
+        "status": "completed",
+        "content": [
+         {
+          "type": "content",
+          "content": {
+           "type": "text",
+           "text": "Sent to pond."
+          }
+         }
+        ]
+       }
+      }
+     }
+    }
+   ],
+   "posts": [
+    {
+     "s": "sim-0000-0000-0000-000000000001",
+     "g": 1,
+     "n": 0,
+     "count": 4,
+     "ops": [
+      {
+       "op": "splice",
+       "at": 0,
+       "remove": 0,
+       "rows": [
+        {
+         "id": "user-1",
+         "v": 0,
+         "k": "prompt",
+         "buttons": [
+          {
+           "id": "copy",
+           "icon": "action.copy",
+           "label": "Copy"
+          },
+          {
+           "id": "bookmark",
+           "icon": "tabgroup.save",
+           "label": "Bookmark this turn"
+          }
+         ],
+         "at": 1795237201000,
+         "seq": 1,
+         "text": "Tell the others."
+        },
+        {
+         "id": "worked-user-1",
+         "v": 0,
+         "k": "head",
+         "state": "running",
+         "clock": {
+          "before": "Working for ",
+          "after": "",
+          "base": 1795237201300
+         },
+         "toggle": "toggle",
+         "above": 32
+        },
+        {
+         "id": "thinking-live",
+         "k": "live",
+         "state": "running",
+         "clock": {
+          "before": "Waiting on the model after: Used acpmux: send pond ",
+          "after": "",
+          "base": 1795237205000
+         },
+         "v": 0,
+         "above": 0
+        },
+        {
+         "id": "end",
+         "v": 1,
+         "k": "end",
+         "above": 24
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "label": "opened 1",
+   "press": {
+    "id": "worked-user-1",
+    "action": "toggle"
+   },
+   "records": [],
+   "posts": [
+    {
+     "s": "sim-0000-0000-0000-000000000001",
+     "g": 1,
+     "n": 1,
+     "count": 5,
+     "ops": [
+      {
+       "op": "splice",
+       "at": 1,
+       "remove": 2,
+       "rows": [
+        {
+         "id": "worked-user-1",
+         "v": 1,
+         "k": "head",
+         "state": "running",
+         "clock": {
+          "before": "Working for ",
+          "after": "",
+          "base": 1795237201300
+         },
+         "toggle": "toggle",
+         "open": true,
+         "above": 32
+        },
+        {
+         "id": "thinking-live",
+         "k": "live",
+         "state": "running",
+         "clock": {
+          "before": "Waiting on the model after: Used acpmux: send pond ",
+          "after": "",
+          "base": 1795237205000
+         },
+         "v": 1,
+         "above": 8
+        }
+       ]
+      },
+      {
+       "op": "splice",
+       "at": 2,
+       "remove": 0,
+       "rows": [
+        {
+         "k": "line",
+         "icon": "message.send",
+         "label": "Sent 3 messages shed, gate, pond",
+         "toggle": "b0",
+         "id": "activity-4|send-1",
+         "v": 0,
+         "row": "activity-4",
+         "seq": 4,
+         "above": 0
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "label": "opened 2",
+   "press": {
+    "id": "activity-4|send-1",
+    "action": "b0"
+   },
+   "records": [],
+   "posts": [
+    {
+     "s": "sim-0000-0000-0000-000000000001",
+     "g": 1,
+     "n": 2,
+     "count": 8,
+     "ops": [
+      {
+       "op": "splice",
+       "at": 2,
+       "remove": 1,
+       "rows": [
+        {
+         "k": "line",
+         "icon": "message.send",
+         "label": "Sent 3 messages shed, gate, pond",
+         "toggle": "b0",
+         "open": true,
+         "id": "activity-4|send-1",
+         "v": 1,
+         "row": "activity-4",
+         "seq": 4,
+         "above": 0
+        },
+        {
+         "k": "line",
+         "icon": "message.send",
+         "label": "Sent to shed The pump is off until noon.",
+         "toggle": "b1",
+         "id": "activity-4|send-1:1",
+         "v": 0,
+         "row": "activity-4",
+         "seq": 4
+        },
+        {
+         "k": "line",
+         "icon": "message.send",
+         "label": "Sent to gate note.md",
+         "toggle": "b2",
+         "id": "activity-4|send-1:2",
+         "v": 0,
+         "row": "activity-4",
+         "seq": 4
+        },
+        {
+         "k": "line",
+         "icon": "message.send",
+         "label": "Sent to pond The fish are fed.",
+         "toggle": "b3",
+         "id": "activity-4|send-1:3",
+         "v": 0,
+         "row": "activity-4",
+         "seq": 4
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "label": "opened 3",
+   "press": {
+    "id": "activity-4|send-1:1",
+    "action": "b1"
+   },
+   "records": [],
+   "posts": [
+    {
+     "s": "sim-0000-0000-0000-000000000001",
+     "g": 1,
+     "n": 3,
+     "count": 10,
+     "ops": [
+      {
+       "op": "splice",
+       "at": 3,
+       "remove": 3,
+       "rows": [
+        {
+         "k": "line",
+         "icon": "message.send",
+         "label": "Sent to shed",
+         "toggle": "b1",
+         "open": true,
+         "id": "activity-4|send-1:1",
+         "v": 1,
+         "row": "activity-4",
+         "seq": 4
+        },
+        {
+         "k": "body",
+         "id": "activity-4|send-1:1:open",
+         "v": 0,
+         "row": "activity-4",
+         "seq": 4,
+         "md": [
+          {
+           "b": "p",
+           "i": [
+            "The pump is ",
+            {
+             "t": "off",
+             "f": 1
+            },
+            " until noon."
+           ]
+          }
+         ]
+        },
+        {
+         "id": "activity-4|send-1:1:details",
+         "k": "note",
+         "look": "details",
+         "label": "Raw",
+         "toggle": "b3",
+         "above": 16,
+         "v": 0,
+         "row": "activity-4",
+         "seq": 4
+        },
+        {
+         "k": "line",
+         "icon": "message.send",
+         "label": "Sent to gate note.md",
+         "toggle": "b4",
+         "id": "activity-4|send-1:2",
+         "v": 1,
+         "row": "activity-4",
+         "seq": 4
+        },
+        {
+         "k": "line",
+         "icon": "message.send",
+         "label": "Sent to pond The fish are fed.",
+         "toggle": "b5",
+         "id": "activity-4|send-1:3",
+         "v": 1,
+         "row": "activity-4",
+         "seq": 4
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "label": "opened 4",
+   "press": {
+    "id": "activity-4|send-1:1:details",
+    "action": "b3"
+   },
+   "records": [],
+   "posts": [
+    {
+     "s": "sim-0000-0000-0000-000000000001",
+     "g": 1,
+     "n": 4,
+     "count": 11,
+     "ops": [
+      {
+       "op": "splice",
+       "at": 5,
+       "remove": 3,
+       "rows": [
+        {
+         "id": "activity-4|send-1:1:details",
+         "k": "note",
+         "look": "details",
+         "label": "Raw",
+         "toggle": "b3",
+         "open": true,
+         "above": 16,
+         "v": 1,
+         "row": "activity-4",
+         "seq": 4
+        },
+        {
+         "k": "line",
+         "icon": "tool.shell",
+         "label": "Ran acpmux send shed 'The pump is **off** until noon.'",
+         "find": [
+          0,
+          54
+         ],
+         "toggle": "b4",
+         "id": "activity-4|send-1:1:open:2",
+         "v": 0,
+         "indent": 16,
+         "above": 0,
+         "row": "activity-4",
+         "seq": 4
+        },
+        {
+         "k": "line",
+         "icon": "message.send",
+         "label": "Sent to gate note.md",
+         "toggle": "b5",
+         "id": "activity-4|send-1:2",
+         "v": 2,
+         "row": "activity-4",
+         "seq": 4
+        },
+        {
+         "k": "line",
+         "icon": "message.send",
+         "label": "Sent to pond The fish are fed.",
+         "toggle": "b6",
+         "id": "activity-4|send-1:3",
+         "v": 2,
+         "row": "activity-4",
+         "seq": 4
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "label": "opened 5",
+   "press": {
+    "id": "activity-4|send-1:1:open:2",
+    "action": "b4"
+   },
+   "records": [],
+   "posts": [
+    {
+     "s": "sim-0000-0000-0000-000000000001",
+     "g": 1,
+     "n": 5,
+     "count": 11,
+     "ops": [
+      {
+       "op": "splice",
+       "at": 6,
+       "remove": 3,
+       "rows": [
+        {
+         "k": "line",
+         "icon": "tool.shell",
+         "label": "Ran acpmux send shed 'The pump is **off** until noon.'",
+         "toggle": "b4",
+         "open": true,
+         "id": "activity-4|send-1:1:open:2",
+         "v": 1,
+         "indent": 16,
+         "cmd": "acpmux send shed 'The pump is **off** until noon.'",
+         "cmdInk": [
+          6,
+          5,
+          11,
+          0,
+          33,
+          3
+         ],
+         "text": "Sent.",
+         "fold": {
+          "more": "Show all output",
+          "less": "Show less",
+          "tail": [
+           400,
+           40000
+          ]
+         },
+         "took": "900ms",
+         "wrap": true,
+         "above": 0,
+         "row": "activity-4",
+         "seq": 4
+        },
+        {
+         "k": "line",
+         "icon": "message.send",
+         "label": "Sent to gate note.md",
+         "toggle": "b7",
+         "id": "activity-4|send-1:2",
+         "v": 3,
+         "row": "activity-4",
+         "seq": 4
+        },
+        {
+         "k": "line",
+         "icon": "message.send",
+         "label": "Sent to pond The fish are fed.",
+         "toggle": "b8",
+         "id": "activity-4|send-1:3",
+         "v": 3,
+         "row": "activity-4",
+         "seq": 4
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "label": "opened 6",
+   "press": {
+    "id": "activity-4|send-1:2",
+    "action": "b7"
+   },
+   "records": [],
+   "posts": [
+    {
+     "s": "sim-0000-0000-0000-000000000001",
+     "g": 1,
+     "n": 6,
+     "count": 12,
+     "ops": [
+      {
+       "op": "splice",
+       "at": 7,
+       "remove": 2,
+       "rows": [
+        {
+         "k": "line",
+         "icon": "message.send",
+         "label": "Sent to gate note.md",
+         "toggle": "b7",
+         "open": true,
+         "id": "activity-4|send-1:2",
+         "v": 4,
+         "row": "activity-4",
+         "seq": 4
+        },
+        {
+         "k": "line",
+         "icon": "tool.shell",
+         "label": "Ran acpmux send gate \"$(cat note.md)\"",
+         "find": [
+          0,
+          37
+         ],
+         "toggle": "b8",
+         "id": "activity-4|send-1:2:open",
+         "v": 0,
+         "indent": 16,
+         "above": 12,
+         "row": "activity-4",
+         "seq": 4
+        },
+        {
+         "k": "line",
+         "icon": "message.send",
+         "label": "Sent to pond The fish are fed.",
+         "toggle": "b9",
+         "id": "activity-4|send-1:3",
+         "v": 4,
+         "row": "activity-4",
+         "seq": 4
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "label": "opened 7",
+   "press": {
+    "id": "activity-4|send-1:2:open",
+    "action": "b8"
+   },
+   "records": [],
+   "posts": [
+    {
+     "s": "sim-0000-0000-0000-000000000001",
+     "g": 1,
+     "n": 7,
+     "count": 12,
+     "ops": [
+      {
+       "op": "splice",
+       "at": 8,
+       "remove": 2,
+       "rows": [
+        {
+         "k": "line",
+         "icon": "tool.shell",
+         "label": "Ran acpmux send gate \"$(cat note.md)\"",
+         "toggle": "b8",
+         "open": true,
+         "id": "activity-4|send-1:2:open",
+         "v": 1,
+         "indent": 16,
+         "cmd": "acpmux send gate \"$(cat note.md)\"",
+         "cmdInk": [
+          6,
+          5,
+          11,
+          0,
+          1,
+          3,
+          2,
+          7,
+          3,
+          5,
+          8,
+          0,
+          1,
+          7,
+          1,
+          3
+         ],
+         "text": "Sent.",
+         "fold": {
+          "more": "Show all output",
+          "less": "Show less",
+          "tail": [
+           400,
+           40000
+          ]
+         },
+         "took": "900ms",
+         "wrap": true,
+         "above": 12,
+         "row": "activity-4",
+         "seq": 4
+        },
+        {
+         "k": "line",
+         "icon": "message.send",
+         "label": "Sent to pond The fish are fed.",
+         "toggle": "b11",
+         "id": "activity-4|send-1:3",
+         "v": 5,
+         "row": "activity-4",
+         "seq": 4
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "label": "opened 8",
+   "press": {
+    "id": "activity-4|send-1:3",
+    "action": "b11"
+   },
+   "records": [],
+   "posts": [
+    {
+     "s": "sim-0000-0000-0000-000000000001",
+     "g": 1,
+     "n": 8,
+     "count": 13,
+     "ops": [
+      {
+       "op": "splice",
+       "at": 9,
+       "remove": 1,
+       "rows": [
+        {
+         "k": "line",
+         "icon": "message.send",
+         "label": "Sent to pond",
+         "toggle": "b11",
+         "open": true,
+         "id": "activity-4|send-1:3",
+         "v": 6,
+         "row": "activity-4",
+         "seq": 4
+        },
+        {
+         "k": "body",
+         "id": "activity-4|send-1:3:open",
+         "v": 0,
+         "row": "activity-4",
+         "seq": 4,
+         "md": [
+          {
+           "b": "p",
+           "i": "The fish are fed."
+          },
+          {
+           "b": "p",
+           "i": "Nothing else today."
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}
