@@ -88,7 +88,7 @@ struct HelperWindowsTests {
 
             // The helper focused, panes beside it: Cmd-W closes nothing. With a pane beside it focused, it closes that
             // pane's tab: the commands run in order, so what is left after each one shows what the one before it did.
-            func focus(_ pane: PaneModel) async throws {
+            @MainActor func focus(_ pane: PaneModel) async throws {
                 let content = try #require(window.content), id = try #require(content.handles.paneIDs[pane.handle])
                 PaneHandlers.focus(id, in: content)
                 try await PasswordManagerRouteTests.until({ window.focusedPane?.pane === pane }, report: { "pane \(pane.id) never took the focus" })
