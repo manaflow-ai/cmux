@@ -39,8 +39,13 @@ struct AgentPaneMetalPageLaunchTests {
         // The time it stopped at stays: the app was not there to count.
         chat.now = base + 7_200_000
         #expect(chat.lines == kept.map(\.words))
-        _ = side.view.surface.viewport.frame()
-        let offset = side.view.surface.viewport.offset
+        /// Where the view stands, of what.
+        func stands() -> [Double] {
+            let viewport = side.view.surface.viewport
+            _ = viewport.frame()
+            return [viewport.offset, viewport.height, chat.document.totalHeight] + chat.document.items.indices.map { chat.document.top(of: chat.document.firstBlock(ofItem: $0)) }
+        }
+        let before = stands()
 
         // The page loads: an empty list, then the chat.
         chat.now = base + 13_200
@@ -52,8 +57,8 @@ struct AgentPaneMetalPageLaunchTests {
         #expect(rows.map(\.item.id) == kept.map(\.item.id))
         #expect(rows.map(\.words).prefix(3) == kept.map(\.words).prefix(3))
         #expect(zip(rows, kept).allSatisfy { abs($0.top - $1.top) < 0.5 }, "\(rows.map(\.top)) over \(kept.map(\.top))")
-        _ = side.view.surface.viewport.frame()
-        #expect(abs(side.view.surface.viewport.offset - offset) < 0.5)
+        let after = stands()
+        #expect(abs(after[0] - before[0]) < 0.5, "offset, height, content and tops \(after) from \(before), end followed: \(side.view.surface.viewport.followsBottom)")
         #expect(side.cover.isHidden)
     }
 

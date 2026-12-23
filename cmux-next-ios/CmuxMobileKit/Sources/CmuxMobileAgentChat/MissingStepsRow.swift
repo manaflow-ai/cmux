@@ -17,10 +17,14 @@ struct MissingStepsRow: View {
     /// The row's height (the list's estimate is the drawn one, so nothing moves when it is measured).
     static let height: CGFloat = 32
 
+    static var words: String {
+        String(localized: "mobile.agentChat.missingSteps.loading", defaultValue: "Loading earlier steps\u{2026}", bundle: .module)
+    }
+
     var body: some View {
         HStack(spacing: 8) {
             CmuxSpinner(size: 16, role: .page)
-            Text(String(localized: "mobile.agentChat.missingSteps.loading", defaultValue: "Loading earlier steps\u{2026}", bundle: .module))
+            Text(Self.words)
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }

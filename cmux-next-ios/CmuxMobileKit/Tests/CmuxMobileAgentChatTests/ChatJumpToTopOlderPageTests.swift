@@ -29,6 +29,9 @@ import UIKit
         func events() -> AsyncStream<AgentSessionEvent> { AsyncStream { _ in } }
         func send(_ intent: AgentClientIntent) {}
         func loadEarlierHistory() { asks += 1 }
+        /// What was asked for of a turn whose steps are not all read.
+        var stepAsks: [MissingSteps] = []
+        func loadMissingSteps(turnID: String, _ missing: MissingSteps) { stepAsks.append(missing) }
     }
 
     @MainActor struct Chat {

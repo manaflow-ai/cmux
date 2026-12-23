@@ -1400,11 +1400,11 @@
       "i": [
        "Ask ",
        {
-        "t": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+        "t": "Digger",
         "chip": "helper",
         "icon": "agent:claude",
         "press": "helper:3fa85f64-5717-4562-b3fc-2c963f66afa6",
-        "title": "Digger\nDigs the beds"
+        "title": "Digs the beds"
        },
        " about it."
       ]

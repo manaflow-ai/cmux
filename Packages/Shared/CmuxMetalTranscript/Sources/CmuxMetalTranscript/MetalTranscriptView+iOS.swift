@@ -74,6 +74,7 @@ public final class MetalTranscriptUIView: UIView, UIScrollViewDelegate, UIGestur
         controlPress.addTarget(self, action: #selector(controlTapped(_:)))
         scrollView.addGestureRecognizer(controlPress)
         surface.onFrame = { [weak self] in self?.frameDrawn() }
+        surface.onStale = surface.onFrame
         // Background layout lands after the link may have paused (idle): the viewport moved (following the bottom,
         // keeping the anchor), so the link runs again to draw it. Without this the first screen of a chat kept the
         // estimates' bottom until the next touch.
@@ -212,10 +213,10 @@ public final class MetalTranscriptUIView: UIView, UIScrollViewDelegate, UIGestur
     // `replaceItem`; across `setItems` (which clears it) it is kept by item id here.
     public func setItems(_ items: [TranscriptItem]) { setItems(items, keepingReader: false) }
 
-    /// `keepingReader`: a rebuild of the same transcript (see `TranscriptSurface.setItems(_:keepingReader:)`).
-    public func setItems(_ items: [TranscriptItem], keepingReader: Bool) {
+    /// `keepingReader`: a rebuild of the same transcript (see `TranscriptSurface.setItems(_:keepingReader:passing:)`).
+    public func setItems(_ items: [TranscriptItem], keepingReader: Bool, passing moves: (String) -> Bool = { _ in false }) {
         let saved = textView.save()
-        change(from: 0) { surface.setItems(items, keepingReader: keepingReader) }
+        change(from: 0) { surface.setItems(items, keepingReader: keepingReader, passing: moves) }
         textView.restore(saved)
     }
     public func append(_ items: [TranscriptItem]) {

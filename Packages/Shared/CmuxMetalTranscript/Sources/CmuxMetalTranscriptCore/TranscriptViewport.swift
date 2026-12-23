@@ -272,6 +272,12 @@ public final class TranscriptViewport {
         let marks: [(id: String, block: Int, within: Double)]
         /// Where they stay when none of those is left.
         let offset: Double
+
+        /// The place held by the first item that `moves` does not name: one that goes up with what comes in under it (a line
+        /// that stands for the turns above it, or for steps still being read) holds it only when nothing else is left.
+        public func passing(_ moves: (String) -> Bool) -> ReadingAnchor {
+            ReadingAnchor(followsBottom: followsBottom, marks: marks.filter { !moves($0.id) } + marks.filter { moves($0.id) }, offset: offset)
+        }
     }
 
     public var readingAnchor: ReadingAnchor {

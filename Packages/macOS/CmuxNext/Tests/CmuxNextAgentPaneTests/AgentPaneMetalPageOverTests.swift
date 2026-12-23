@@ -36,8 +36,8 @@ struct AgentPaneMetalPageOverTests {
         return (chat, file)
     }
 
-    private func edits(_ chat: Replay, _ n: Int, _ row: Json) async throws {
-        let splice: Json = ["op": "splice", "at": 0, "remove": 1, "rows": [row]]
+    private func edits(_ chat: Replay, _ n: Int, _ row: Json, at: Int = 0) async throws {
+        let splice: Json = ["op": "splice", "at": at, "remove": 1, "rows": [row]]
         await chat.takes(try AgentPaneMetalStreamReplay.frame(["s": chat.session, "g": 1, "n": n, "count": 3, "ops": [splice]]))
         chat.frame()
     }
@@ -99,7 +99,7 @@ struct AgentPaneMetalPageOverTests {
         defer { try? FileManager.default.removeItem(at: file) }
         let row = try #require(chat.rows.first { $0.item.id == "f" })
         let button = try #require(row.controls.first { $0.action == "more" })
-        let press = try await chat.click(row.text, "more")
+        let press = try await chat.click("", "more")
         #expect(press["id"] as? String == "f" && press["action"] as? String == "more")
         let from = try inView(try #require(press["from"] as? [Double]), chat)
         #expect(near(from, chat.side.view.inView(button.rect.offsetBy(dx: 0, dy: row.top - chat.side.view.surface.viewport.offset))))
@@ -109,18 +109,22 @@ struct AgentPaneMetalPageOverTests {
     }
 
     /// Edit leaves room for the page's editor in the bubble's place: 70 % of the column, on its right edge, as tall as the page says.
-    /// The row stays where it is while that grows, and is the bubble again once the page has closed it.
+    /// The row stays where it is while that grows, and is the bubble again once the page has closed it. The page is told of the
+    /// place once: said to be gone at each change of the chat, the editor was hidden under a person who typed in it.
     @Test(.timeLimit(.minutes(1))) func editLeavesRoomForThePagesEditor() async throws {
         let (chat, file) = try await open()
         defer { try? FileManager.default.removeItem(at: file) }
         let document = chat.document, view = chat.side.view, presenter = document.presenter
         func top(_ item: Int) -> Double { document.top(of: document.firstBlock(ofItem: item)) - view.surface.viewport.offset }
         let above = (prompt: top(0), reply: top(1))
+        var place: [Double] = []
         for (n, height) in [(1, 60.0), (2, 101.5)] {
             try await edits(chat, n, Room.row("p", "prompt", ["text": "", "editing": ["h": height]]))
-            let said = try #require(try await chat.said("editing") as? Json)
-            #expect(said["id"] as? String == "p")
-            let place = try [said["x"], said["y"], said["w"]].map { try #require($0 as? Double) }
+            if place.isEmpty {
+                let said = try #require(try await chat.said("editing") as? Json)
+                #expect(said["id"] as? String == "p")
+                place = try [said["x"], said["y"], said["w"]].map { try #require($0 as? Double) }
+            }
             let room = try inView(place + [height], chat), column = presenter.reach(width: document.context.width)
             #expect(abs(room.maxX - column.upperBound) < 0.02 && abs(room.width - 0.7 * (column.upperBound - column.lowerBound)) < 0.02)
             let row = try #require(view.surface.lastVisible.first)
@@ -128,7 +132,9 @@ struct AgentPaneMetalPageOverTests {
             // One line in its bubble is 42.75 tall.
             #expect(top(0) == above.prompt && abs(top(1) - above.reply - (height - 42.75)) < 0.01)
         }
-        try await edits(chat, 3, Self.prompt)
+        // The reply under it streams on.
+        try await edits(chat, 3, Room.row("r", "text", ["text": "The beds are watered. All of them.", "above": 32]), at: 1)
+        try await edits(chat, 4, Self.prompt)
         #expect(try await chat.said("editing") is NSNull)
         #expect(chat.rows.first?.text == "Water the beds." && top(0) == above.prompt && top(1) == above.reply)
     }

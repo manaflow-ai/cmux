@@ -65,6 +65,8 @@ public final class TranscriptSurface {
     public var inMotion = false
     public var stats: FrameStats { renderer.stats }
     public var onFrame: (() -> Void)?
+    /// Runs when the document changed under the last frame (``visibleChanged()``), before the next is drawn.
+    public var onStale: (() -> Void)?
     /// How far past an edge the phone's scroll view is (its rubber band): the frame draws shifted by it.
     public var overscroll: Double = 0 { didSet { if overscroll != oldValue { needsDraw = true } } }
 
@@ -111,10 +113,11 @@ public final class TranscriptSurface {
     }
 
     /// `setItems` for a rebuild of the same transcript: the reader stays on the text they were reading (by item id),
-    /// and stays at the bottom only if they were following it.
-    public func setItems(_ items: [TranscriptItem], keepingReader: Bool) {
+    /// and stays at the bottom only if they were following it. `passing`: the items that do not hold their place
+    /// (``TranscriptViewport/ReadingAnchor/passing(_:)``).
+    public func setItems(_ items: [TranscriptItem], keepingReader: Bool, passing moves: (String) -> Bool = { _ in false }) {
         guard keepingReader else { setItems(items); return }
-        let anchor = viewport.readingAnchor
+        let anchor = viewport.readingAnchor.passing(moves)
         setItems(items)
         viewport.restore(anchor)
     }
@@ -163,13 +166,14 @@ public final class TranscriptSurface {
         needsDraw = true
     }
 
-    /// The last frame's blocks no longer match the document (indices moved or went away): accessibility and the
-    /// host's per-frame state are rebuilt from the next frame, not from stale indices.
+    /// The last frame's blocks no longer match the document (indices moved or went away): what was made from them goes,
+    /// and is made again from the next frame. It is no frame: told as one, the page hid the editor it has over the
+    /// transcript at every streamed chunk, for a frame that showed no row.
     func visibleChanged() {
         lastVisible = []
         finder.forget()
         notes.forget()
-        onFrame?()
+        onStale?()
     }
 
     /// Loads picture `src` of a reply, which nears the screen, and gives it to ``setPicture(_:size:for:)``.

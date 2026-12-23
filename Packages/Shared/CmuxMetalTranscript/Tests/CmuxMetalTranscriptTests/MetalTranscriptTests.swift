@@ -142,6 +142,17 @@ struct MetalTranscriptTests {
         #expect(!viewport.followsBottom)
         #expect(abs((document.top(of: block) - viewport.offset) - screenY) < 0.5)
 
+        // A row that goes up with what comes in under it does not hold the place: the one after it does.
+        let next = document.items[item + 1].id
+        let below = document.top(of: document.firstBlock(ofItem: item + 1)) - viewport.offset
+        let passing = viewport.readingAnchor.passing { $0 == id }
+        var filled = document.items
+        filled.insert(contentsOf: older.map { TranscriptItem(id: "in-" + $0.id, role: .assistant, kind: .text, string: "Read later.") }, at: item + 1)
+        document.setItems(filled)
+        viewport.restore(passing)
+        let after = try #require(document.items.firstIndex { $0.id == next })
+        #expect(abs((document.top(of: document.firstBlock(ofItem: after)) - viewport.offset) - below) < 0.5)
+
         viewport.scrollToBottom()
         let following = viewport.readingAnchor
         document.setItems(items)
