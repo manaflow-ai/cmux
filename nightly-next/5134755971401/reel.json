@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "build": "5134755971401",
+  "notes": "notes/5134755971401.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 88048,
+      "title": "closed.lookup: where a closed tab is now (open, reopenable, gone, unknown)",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88048/hv-d6192725061c-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
