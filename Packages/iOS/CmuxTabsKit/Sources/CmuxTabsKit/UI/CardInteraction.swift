@@ -56,6 +56,9 @@ struct CardInteraction: UIViewRepresentable {
     /// The view UIKit lifts for the menu: the card at its size.
     static func liftedView(_ card: AnyView, size: CGSize) -> UIView {
         let host = UIHostingController(rootView: card)
+        // UIKit puts it at its window's top before it moves it onto the card: the status bar's inset
+        // there pushed the card down inside its own shape, so it lifted below the card.
+        host.safeAreaRegions = []
         host.view.backgroundColor = .clear
         host.view.frame = CGRect(origin: .zero, size: size)
         return host.view
