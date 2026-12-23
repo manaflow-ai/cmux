@@ -115,6 +115,7 @@ import {
   captureCommittedRows,
   capturePreCommitAnchor,
   computeRelativeAnchorTarget,
+  computeRoomOnlyAnchorTarget,
   resolvePreCommitCandidate,
 } from "./prependAnchor";
 import { ReservePlanner } from "./reservePlanner";
@@ -614,6 +615,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   const turnEnd = useRef<{ capture?: TurnEndCapture; end?: TurnEndFold }>({});
   const committedRowsRef = useRef<readonly CommittedRow[]>([]);
   const preCommitAnchorRef = useRef<PreCommitAnchor | null>(null);
+  const preCommitReaderTopRef = useRef<number | undefined>(undefined);
   const preCommitVirtualizerDeltaRef = useRef(0);
   const prevHoldOffsetRef = useRef(0);
   const topInsetRef = useRef(topInset);
@@ -1927,6 +1929,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     const el = scroller.current;
     const virtualizerDelta = preCommitVirtualizerDeltaRef.current;
     preCommitVirtualizerDeltaRef.current = 0;
+    preCommitReaderTopRef.current = undefined;
     if (
       before.sessionId === next.sessionId &&
       el &&
@@ -1944,9 +1947,11 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         placed.geometry.count === before.rows.length
           ? { rows: before.rows, geometry: placed.geometry, contentStart: contentStartRef.current }
           : undefined;
+      const liveTop = el.scrollTop;
+      preCommitReaderTopRef.current = liveTop;
       preCommitAnchorRef.current = capturePreCommitAnchor(
         before.sessionId,
-        el.scrollTop,
+        liveTop,
         topInsetRef.current,
         committedRowsRef.current,
         virtualizerDelta,
@@ -2065,6 +2070,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     readingAnchorRef.current = null;
     committedRowsRef.current = [];
     preCommitAnchorRef.current = null;
+    preCommitReaderTopRef.current = undefined;
     preCommitVirtualizerDeltaRef.current = 0;
     prevHoldOffsetRef.current = 0;
     cancelResizeRestore();
@@ -2427,7 +2433,9 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   // travel is never snapped back, and performs zero scrollTop writes when the anchor did not move.
   useLayoutEffect(() => {
     const preCommit = preCommitAnchorRef.current;
+    const preCommitReaderTop = preCommitReaderTopRef.current;
     preCommitAnchorRef.current = null;
+    preCommitReaderTopRef.current = undefined;
     const prev = prevAppliedOriginRef.current;
     prevAppliedOriginRef.current = { sessionId, origin };
     const prevEdge = prevEdgeIdsRef.current;
@@ -2539,20 +2547,21 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
               ceiling,
               structuralChange,
             });
-          } else if (originChanged) {
-            const anchor = readingAnchorRef.current?.sessionId === sessionId ? readingAnchorRef.current : null;
-            const anchorIdx = anchor ? rowIndexOf(rows, anchor.rowId) : undefined;
-            if (anchor && anchorIdx !== undefined) {
-              const measurements = virtualApi.getMeasurements();
-              const item = anchorIdx < measurements.length ? measurements[anchorIdx] : undefined;
-              if (item) {
-                nextTop = Math.max(effectiveOlderFloor, Math.min(ceiling, item.start - holdOffset - anchor.screenY));
-              }
-            } else if (!edgeKeysChanged) {
-              nextTop = Math.max(effectiveOlderFloor, Math.min(ceiling, lastScrollTopRef.current + deltaOrigin));
-            }
+          } else if (originChanged && !edgeKeysChanged) {
+            // A room-only commit shifts every row by deltaOrigin. The reading anchor and last
+            // scroll event can be a wheel step behind the live offset. Edge changes instead belong
+            // to virtual-core's prepend/trim anchoring when no pre-commit candidate survives.
+            const live = el.scrollTop;
+            nextTop = computeRoomOnlyAnchorTarget({
+              liveScrollTop: live,
+              previousScrollTop: preCommitReaderTop ?? lastScrollTopRef.current,
+              domMaxTop: Math.max(0, el.scrollHeight - viewH),
+              deltaOrigin,
+              olderRoomPx: effectiveOlderFloor,
+              ceiling,
+            });
           }
-          // Even if all visible pre-commit candidates collapsed without `olderChanged`, never leave
+          // Even if all visible pre-commit candidates collapsed without `originChanged`, never leave
           // the viewport stranded inside the blank `olderRoom` spacer above `rows[0]`.
           if (nextTop === undefined && effectiveOlderFloor > 0.5 && el.scrollTop < effectiveOlderFloor - 0.5) {
             nextTop = Math.min(ceiling, effectiveOlderFloor);

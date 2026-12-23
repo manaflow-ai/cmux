@@ -18,7 +18,7 @@
 //   CMUX_BROWSER_TESTS=1 bun test test/agent-pane-scroll-up-never-snaps-browser.test.ts
 // SCROLL_SNAP_TRACE=1 prints each frame; SCROLL_SNAP_SHOTS=DIR saves the before/after stills.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { chromium, type Browser, type Page } from "playwright";
+import { chromium, webkit, type Browser, type Page } from "playwright";
 import { papercutPane } from "./support/papercutChat";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { COMPOSER_EDITOR, MAIN_DOCK } from "../src/agent-session/acpmux/composerSelectors";
@@ -257,6 +257,147 @@ await requireBrowserLane("agent-pane-scroll-up-never-snaps-browser.test.ts", asy
       await page.close();
     }
   });
+
+  test.each(["chromium", "webkit"] as const)(
+    "%s: wheel across the start of a multi-viewport reply while older history and streaming are active",
+    async (engine) => {
+      // A separate fixture keeps the original subagent and send tests unchanged. The most recent
+      // completed reply has one assistant row several viewports tall, with a running turn below it.
+      const engineBrowser = engine === "chromium" ? browser! : await webkit.launch({ headless: true });
+      let longPane: Awaited<ReturnType<typeof papercutPane>> | undefined;
+      try {
+        longPane = await papercutPane(() => engineBrowser, {
+          turns: 40,
+          running: true,
+          answer: (n) =>
+            n === 40
+              ? "Answer 40: oversized reply starts here.\n\n" +
+                Array.from({ length: 80 }, (_, i) => `Paragraph ${i + 1}: the completed checks are green.`).join("\n\n")
+              : `Answer ${n}: the checks on the merged head are green.`,
+          attachPage: 24,
+          historyDelayMs: 40,
+          ready: "[data-row-id]",
+          readyNewest: true,
+        });
+        const page = await longPane.open({ width: 900, height: 600 });
+        try {
+          const box = (await page.locator(".acpmux-scroll").boundingBox())!;
+          await page.mouse.move(box.x + box.width / 2, box.y + box.height / 3);
+          await page.evaluate(() => {
+            const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
+            const read = () => {
+              const view = scroller.getBoundingClientRect();
+              const rows = [...scroller.querySelectorAll<HTMLElement>(".acpmux-row[data-row-id]")];
+              const reply = rows.find((row) => row.textContent?.includes("Answer 40: oversized reply starts here."));
+              const rect = reply?.getBoundingClientRect();
+              const promptVisible = (text: string) => {
+                const prompt = [...scroller.querySelectorAll<HTMLElement>(".cv-user__bubble")].find(
+                  (bubble) => bubble.textContent?.trim() === text,
+                );
+                const box = prompt?.getBoundingClientRect();
+                return Boolean(box && box.bottom > view.top && box.top < view.bottom);
+              };
+              return {
+                y: rect ? rect.top - view.top : null,
+                height: rect?.height ?? 0,
+                viewport: view.height,
+                promptVisible: promptVisible("Question 40"),
+                olderVisible: promptVisible("Question 35"),
+                ids: rows.map((row) => row.dataset.rowId),
+              };
+            };
+            const log = [read()];
+            const stop = window.cmuxAfterPaint(() => {
+              log.push(read());
+              return true;
+            });
+            const w = window as any;
+            w.__oversizedRead = () => log.at(-1)!;
+            w.__oversizedStop = () => {
+              stop();
+              return log;
+            };
+          });
+          type Sample = {
+            y: number | null;
+            height: number;
+            viewport: number;
+            promptVisible: boolean;
+            olderVisible: boolean;
+            ids: (string | undefined)[];
+          };
+          let crossed = false;
+          let reachedOlder = false;
+          for (let step = 0; step < 220 && !reachedOlder; step++) {
+            await page.mouse.wheel(0, step % 2 === 0 ? -32 : -120);
+            if (step % 3 === 0) {
+              longPane.record(
+                "agent_message_chunk",
+                update({
+                  sessionUpdate: "agent_message_chunk",
+                  content: { type: "text", text: `Streaming below the reader: chunk ${step}.\n\n` },
+                }),
+                "in",
+              );
+            }
+            if (step % 10 === 0) {
+              // Model a reader wheel step arriving while the main thread is busy processing output.
+              await page.evaluate(() => {
+                const until = performance.now() + 40;
+                while (performance.now() < until) {
+                  // Intentional main-thread work; the stall is the simulated load.
+                }
+              });
+            }
+            await paints(page, 2);
+            const after: Sample = await page.evaluate(() => (window as any).__oversizedRead());
+            crossed ||= after.y !== null && after.y >= 0 && after.promptVisible;
+            reachedOlder = crossed && after.olderVisible;
+          }
+          const log: Sample[] = await page.evaluate(() => (window as any).__oversizedStop());
+          let oversized = false;
+          let seenInside = false;
+          let travel = 0;
+          const snaps: number[] = [];
+          for (let i = 1; i < log.length; i++) {
+            const before = log[i - 1]!;
+            const after = log[i]!;
+            expect(new Set(after.ids).size).toBe(after.ids.length);
+            if (after.height > 2 * after.viewport) oversized = true;
+            if (after.y !== null && after.y < -after.viewport && after.y + after.height > after.viewport)
+              seenInside = true;
+            // Compare adjacent painted frames in visual coordinates: a page above the view may
+            // change the absolute scrollTop while keeping its rows fixed on screen.
+            if (
+              before.y !== null &&
+              after.y !== null &&
+              before.y < before.viewport &&
+              before.y + before.height > 0 &&
+              after.y < after.viewport &&
+              after.y + after.height > 0 &&
+              seenInside
+            ) {
+              const moved = after.y - before.y;
+              if (moved < -2) snaps.push(moved);
+              if (moved > 0) travel += moved;
+            }
+          }
+          expect(oversized).toBe(true);
+          expect(seenInside).toBe(true);
+          expect(crossed).toBe(true);
+          expect(reachedOlder).toBe(true);
+          expect(longPane.history.requests.some((before) => typeof before === "number")).toBe(true);
+          expect(snaps).toEqual([]);
+          expect(travel).toBeGreaterThan(log[0]!.viewport);
+        } finally {
+          await page.close();
+        }
+      } finally {
+        await longPane?.close();
+        if (engine === "webkit") await engineBrowser.close();
+      }
+    },
+  );
 
   test("with sendScrollsToTop off, a prompt sent from the latest row and its turn sit at the bottom, not the top", async () => {
     const page = await pane!.open({ width: 1100, height: 760 });

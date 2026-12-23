@@ -242,3 +242,25 @@ export function computeRelativeAnchorTarget(input: RelativeAnchorInput): number 
   if (Math.abs(liveScrollTop - desired) <= 0.5) return undefined;
   return desired;
 }
+
+/// With unchanged row edges, an origin-only shift moves all rows uniformly. Use the live offset
+/// (including wheel travel ahead of its scroll event). If the browser has already clamped to the
+/// shortened DOM end, recover the pre-clamp offset so the room delta is applied only once.
+export function computeRoomOnlyAnchorTarget({
+  liveScrollTop,
+  previousScrollTop,
+  domMaxTop,
+  deltaOrigin,
+  olderRoomPx,
+  ceiling,
+}: {
+  readonly liveScrollTop: number;
+  readonly previousScrollTop: number;
+  readonly domMaxTop: number;
+  readonly deltaOrigin: number;
+  readonly olderRoomPx: number;
+  readonly ceiling: number;
+}): number {
+  const clamped = liveScrollTop >= domMaxTop - 0.5 && previousScrollTop > liveScrollTop + 0.5;
+  return Math.max(olderRoomPx, Math.min(ceiling, (clamped ? previousScrollTop : liveScrollTop) + deltaOrigin));
+}

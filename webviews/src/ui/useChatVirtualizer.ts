@@ -665,6 +665,13 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
     measureElement: (node) => latestRef.current.measureElement(node),
     remeasureElement: (node) => {
       const instance = latestRef.current;
+      // An explicit image/disclosure remeasure can run before the pending wheel's scroll event,
+      // just like a ResizeObserver batch. Adopt the live offset and its active-scroll policy
+      // before resizeItem can write from the previous offset.
+      if (scrollInputPendingRef.current || pointerHeldRef.current) {
+        scrollInputPendingRef.current = false;
+        readOffsetIn(instance, readOffsetRef.current);
+      }
       inExplicitMeasureRef.current = true;
       try {
         // Registers and observes the node, and resizes it unless the person is scrolling.
