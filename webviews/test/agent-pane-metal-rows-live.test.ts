@@ -230,6 +230,7 @@ await requireBrowserLane("agent-pane-metal-rows-live.test.ts", async () => {
         call("named", "bun run build");
         let output = "";
         for (let tick = 1; tick <= 75; tick += 1) {
+          // fixed-wait: the pace the command prints at, which the app has to keep up with.
           await new Promise((next) => setTimeout(next, 120));
           output += `check ${tick} passed\n`;
           mock.emit(target, {
