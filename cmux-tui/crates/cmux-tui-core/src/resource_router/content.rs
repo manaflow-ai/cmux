@@ -939,6 +939,19 @@ fn terminal_mouse(surface: &Surface, fields: &Map<String, Value>) -> Result<(), 
     let column = required_u64_action(fields, "column")? as u16;
     let mods = terminal_modifiers(fields)?;
     let (cols, rows) = surface.size();
+    // The encoder takes surface pixels: the center of the target cell on the
+    // real cell metrics, and the screen size in pixels. SGR 1006 divides the
+    // position back down to a cell by the cell size, while SGR-pixels 1016
+    // reports the pixel position as-is, so cell numbers must never be passed
+    // off as pixels.
+    let (cell_width, cell_height) = surface.cell_pixel_size();
+    let cell_size = (u32::from(cell_width.max(1)), u32::from(cell_height.max(1)));
+    let position = (
+        (f32::from(column) + 0.5) * cell_size.0 as f32,
+        (f32::from(row) + 0.5) * cell_size.1 as f32,
+    );
+    let screen_size =
+        (u32::from(cols).saturating_mul(cell_size.0), u32::from(rows).saturating_mul(cell_size.1));
     let button =
         fields.get("button").and_then(Value::as_str).map(terminal_mouse_button).transpose()?;
     let mut output = Vec::new();
@@ -953,9 +966,9 @@ fn terminal_mouse(surface: &Surface, fields: &Map<String, Value>) -> Result<(), 
                 action,
                 button,
                 mods,
-                position: (f32::from(column) + 0.5, f32::from(row) + 0.5),
-                screen_size: (u32::from(cols), u32::from(rows)),
-                cell_size: (1, 1),
+                position,
+                screen_size,
+                cell_size,
                 any_button_pressed: kind == "down",
             };
             let encoded = if kind == "up" {
@@ -998,9 +1011,9 @@ fn terminal_mouse(surface: &Surface, fields: &Map<String, Value>) -> Result<(), 
                             action: MouseAction::Press,
                             button: Some(wheel),
                             mods,
-                            position: (f32::from(column) + 0.5, f32::from(row) + 0.5),
-                            screen_size: (u32::from(cols), u32::from(rows)),
-                            cell_size: (1, 1),
+                            position,
+                            screen_size,
+                            cell_size,
                             any_button_pressed: false,
                         },
                         &mut output,
