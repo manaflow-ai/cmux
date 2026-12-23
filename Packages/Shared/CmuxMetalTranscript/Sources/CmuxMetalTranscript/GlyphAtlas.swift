@@ -120,7 +120,9 @@ final class GlyphAtlas {
         context.setLineWidth(line)
         context.setLineCap(.round)
         context.setLineJoin(.round)
-        context.strokePath()
+        // Its outline filled: a round end stroked at a pixel a point is up to 0.4 lighter than what it covers.
+        context.replacePathWithStrokedPath()
+        context.fillPath()
         return context.makeImage()
     }
 

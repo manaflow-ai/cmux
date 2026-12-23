@@ -98,20 +98,18 @@ struct AgentPaneMetalPageRoomTests {
     @Test func aRowStandsWhereThePageSaysItDoes() throws {
         let line = Self.row("a", "line", ["label": "Read bed.md", "icon": "tool.read"]), said = Self.row("a", "text", ["text": "Watered."])
         let prompt = Self.row("a", "prompt", ["text": "Water the beds."])
-        /// From the first line of what is over it to the foot of its box there.
-        let foot: [(over: Json, left: Double)] = [(line, 11), (Self.head("a"), 23), (Self.head("a", open: true), 23), (said, 6.75), (prompt, 14.75)]
+        /// From the baseline of what is over it to the foot of its box there: a one-line row's is 21 down in its box, a bubble's 26.
+        let foot: [(over: Json, left: Double)] = [(line, 11), (Self.head("a"), 19), (Self.head("a", open: true), 19), (said, 6.75), (prompt, 16.75)]
         for (over, left) in foot {
             for gap in [0.0, 8, 24, 37] {
                 func place(_ kind: String, _ fields: Json) throws -> Double {
                     let at = try Self.places(try Self.list([over, Self.row("b", kind, fields.merging(["above": gap]) { $1 })]).whole.items)
                     return try #require(at["b"]) - (try #require(at["a"])) - left - gap
                 }
-                let name = "\(over["k"] ?? ""), \(gap)"
-                #expect(try place("line", ["label": "Read shed.md", "icon": "tool.read"]) == 21, "a line under \(name)")
-                #expect(try place("text", ["text": "The shed too."]) == 16, "a reply under \(name)")
-                #expect(try place("head", ["label": "Worked for 2s", "toggle": "toggle"]) == 21, "a turn's line under \(name)")
-                // Its buttons are in the middle of its 32.
-                #expect(try place("footer", ["alone": true, "buttons": [Self.copy]]) == 16, "a footer under \(name)")
+                let places = [try place("line", ["label": "Read shed.md", "icon": "tool.read"]), try place("text", ["text": "The shed too."]),
+                              try place("head", ["label": "Worked for 2s", "toggle": "toggle"]), try place("footer", ["alone": true, "buttons": [Self.copy]])]
+                // A line, a reply, a turn's line and a footer's buttons, in the middle of its 32.
+                #expect(places == [21, 16, 21, 16], "under \(over["k"] ?? ""), \(gap): \(places)")
             }
         }
     }

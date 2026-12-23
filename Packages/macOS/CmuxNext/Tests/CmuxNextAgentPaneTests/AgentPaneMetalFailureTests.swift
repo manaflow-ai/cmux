@@ -74,9 +74,8 @@ struct AgentPaneMetalFailureTests {
         #expect(card.title == MacAgentPaneMarks.hidden)
         #expect(MacAgentPaneMarks.plainTitle(footer.title).dropFirst().split(separator: Character(MacAgentPaneMarks.field)) == ["footer-rest", "quiet"])
         #expect(records.items.contains { MacAgentPaneMarks.plainTitle($0.title).hasPrefix("Failed after 0s") })
-        // Its row keeps React's room under it: 67 from the line's top to the next prompt's bubble (19 to the fold's
-        // end, the quiet footer's 16, the prompt's 32), which the app draws as 52 px from the label's bottom to the
-        // bubble on both halves (verify on 558bb23 p-failed-older-gap; on ea00197, with no footer room, 41 against 57).
+        // Its row keeps React's room under it: its label's line, 20 tall, is 6 down in a box of 40, and the next prompt's bubble
+        // 32 under that (verify on 558bb23 p-failed-older-gap; on ea00197, with no footer room, 41 against 57).
         let document = TranscriptDocument(metrics: .mac, width: 700, presenter: MacAgentPanePresenter())
         document.setItems(records.items)
         func block(_ id: String) throws -> Int {
@@ -91,7 +90,7 @@ struct AgentPaneMetalFailureTests {
         let prompt = try block("u4")
         let bubble = document.top(of: prompt) + Double(try #require(document.laidBlock(prompt).block.rects.map(\.rect.minY).min()))
         let footerTop = document.top(of: try block("footer-3"))
-        #expect(abs(bubble - line - 67) < 0.5, "line \(line) bubble \(bubble) footer \(footerTop)")
+        #expect(abs(bubble - line - 66) < 0.5, "line \(line) bubble \(bubble) footer \(footerTop)")
     }
 
     /// The fold's time is whole seconds floored, as React's `formatDuration`.
