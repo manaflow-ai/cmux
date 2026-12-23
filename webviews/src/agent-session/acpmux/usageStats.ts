@@ -173,21 +173,45 @@ export function byUsage<T extends { sessionId: string; usageStats?: SessionUsage
     );
 }
 
-type ContextUsage = NonNullable<AcpmuxSnapshot["summary"]>["usage"];
+type Summary = NonNullable<AcpmuxSnapshot["summary"]>;
+type ContextSummary = Pick<Summary, "usage" | "usageStats"> & {
+  contextBreakdown?: { maxTokens?: unknown; totalTokens?: unknown; autocompactSource?: unknown };
+};
+
+/** Who chose a compaction window under the model's: a Claude settings file (`autoCompactWindow`,
+ *  `--autocompact`) or the environment (`CLAUDE_CODE_AUTO_COMPACT_WINDOW`, which cmux's
+ *  `agents.claudeAutocompactWindow` sets). Unknown otherwise. */
+export type CompactSource = "settings" | "env";
+
+/** A chat's context reading against the window it compacts at, with the model's own window
+ *  beside it when the chat compacts below it. */
+export type ContextUsage = NonNullable<Summary["usage"]> & {
+  /** The model's window, only when the chat compacts below it (`size`). */
+  modelWindow?: number;
+  /** Who set that lower window, when the harness said. */
+  compactSource?: CompactSource;
+};
 
 /** Live context usage, or the harness's stored reading before a live event arrives, read against
- *  the window the session compacts at, as Claude Code's own
- *  /context reads it (Leo 2026-10-20, of a ring that read "213.1K of 1M tokens": "I usually have,
- *  like, 400K on my typical [Claude] sessions"; 2026-11-02, of "/ 1M" on a 400k chat: "whatever a
- *  user set their compact window to it should be that instead of always showing the defautl"). The
- *  smaller of the window /context itself names (`breakdown.maxTokens`, which already reads the
- *  person's autocompact setting) and acpmux's autocompact cap, each only when it is under the
- *  model's window. `usage` itself when neither is. */
-export function compactingUsage(
-  usage: ContextUsage,
-  stats: SessionUsageStats | undefined,
-  breakdown?: { maxTokens?: unknown; totalTokens?: unknown },
-): ContextUsage {
+ *  the window the session compacts at, as Claude Code's own /context reads it (Leo 2026-10-20, of
+ *  a ring that read "213.1K of 1M tokens": "I usually have, like, 400K on my typical [Claude]
+ *  sessions"; 2026-11-02, of "/ 1M" on a 400k chat: "whatever a user set their compact window to
+ *  it should be that instead of always showing the defautl").
+ *
+ *  The window is Claude Code's own report when there is one (`breakdown.maxTokens`, asked at each
+ *  turn's end and kept with the chat): it names the window Claude Code actually compacts at,
+ *  whichever setting decided it. acpmux's autocompact cap (`stats.autocompactCap`) is acpmux's
+ *  reading of the same settings, used only until a report arrives; a report replaces it, so the
+ *  ring, the card and Session Info's /context bars all read one window. A cap that disagrees with
+ *  the report is not Claude's (acpmux used to read `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=40` as a
+ *  400K cap of a 1M model Claude Code 2.1.353 does not apply; it no longer does: cmux feedback,
+ *  "the chat view still caps the context window at 400K").
+ *
+ *  When that window is under the model's, the reading keeps the model's as `modelWindow` so the pane
+ *  shows both ("339.9K / 400K", "compacts at 400K of the model's 1M"). */
+export function compactingUsage(summary: ContextSummary | undefined): ContextUsage | undefined {
+  if (!summary) return undefined;
+  const { usage, usageStats: stats, contextBreakdown: breakdown } = summary;
   let reading = usage;
   if (!reading) {
     const savedUsed = count(stats?.contextTokens);
@@ -200,12 +224,17 @@ export function compactingUsage(
       reading = { used: reportedUsed, size: reportedSize };
   }
   if (!reading) return undefined;
-  const under = (n: unknown) =>
-    typeof n === "number" && Number.isFinite(n) && n > 0 && (reading.size <= 0 || n < reading.size) ? n : undefined;
-  const windows = [
-    under(breakdown?.maxTokens),
-    under(stats?.autocompact === "capped" ? stats.autocompactCap : undefined),
-  ];
-  const known = windows.filter((n): n is number => n !== undefined);
-  return known.length === 0 ? reading : { ...reading, size: Math.min(...known) };
+  const reported = positive(breakdown?.maxTokens);
+  const limit = reported ?? positive(stats?.autocompact === "capped" ? stats.autocompactCap : undefined);
+  if (limit === undefined || (reading.size > 0 && limit >= reading.size)) return reading;
+  const source = reported !== undefined ? breakdown?.autocompactSource : undefined;
+  return {
+    ...reading,
+    size: limit,
+    ...(reading.size > 0 ? { modelWindow: reading.size } : {}),
+    ...(source === "settings" || source === "env" ? { compactSource: source } : {}),
+  };
 }
+
+const positive = (n: unknown): number | undefined =>
+  typeof n === "number" && Number.isFinite(n) && n > 0 ? n : undefined;

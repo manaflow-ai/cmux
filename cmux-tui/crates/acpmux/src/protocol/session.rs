@@ -458,8 +458,8 @@ pub struct UsageStats {
     pub autocompact: Autocompact,
     /// The cap, when `autocompact` is `capped` and its value is known (Claude
     /// Code's `--autocompact`, `CLAUDE_CODE_AUTO_COMPACT_WINDOW`,
-    /// `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` of a known window, `autoCompactWindow`;
-    /// Codex's `model_auto_compact_token_limit`); null otherwise.
+    /// `autoCompactWindow`; Codex's `model_auto_compact_token_limit`); null
+    /// otherwise.
     pub autocompact_cap: Option<u64>,
     /// The last call's context: its input, cache read and cache write tokens.
     pub context_tokens: Option<u64>,

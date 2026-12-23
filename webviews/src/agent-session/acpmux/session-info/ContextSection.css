@@ -38,6 +38,16 @@
   color: var(--agent-muted);
   font-variant-numeric: tabular-nums;
 }
+/* "Compacts at 400K of the model's 1M" under the total, when the chat compacts below its model's
+   window (ContextCard.tsx CompactsAtLine): muted detail text on the rows' inset. */
+.acpmux-session-info-context__compacts-at {
+  padding: 0 var(--ds-space-2) var(--ds-space-fixed-1);
+  color: var(--agent-muted);
+  font-size: var(--text-detail);
+  line-height: var(--text-detail--line-height);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: var(--text-detail--letter-spacing);
+}
 /* Compact session: "130K until auto-compact" on the rows' leading edge and a real button on their
    trailing edge, both inset 8px as the rows are, as Claude Code desktop's Session Info. */
 .acpmux-session-info-context__actions {

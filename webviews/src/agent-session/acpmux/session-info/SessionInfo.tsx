@@ -555,7 +555,7 @@ export function SessionInfo({
     if (imessage?.expanded) (onSection ?? setSessionInfoSection)("connectors", true);
   }, [imessage?.expanded, onSection]);
   const [gallery, setGallery] = useState(false);
-  const usage = compactingUsage(summary?.usage, summary?.usageStats, summary?.contextBreakdown);
+  const usage = compactingUsage(summary);
   const known = usage !== undefined && usage.size > 0;
   // Same reading as the composer's ContextRing.
   const percent = known ? Math.round(Math.min(1, Math.max(0, usage.used / usage.size)) * 100) : 0;

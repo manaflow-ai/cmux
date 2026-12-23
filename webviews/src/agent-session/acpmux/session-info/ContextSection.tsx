@@ -18,6 +18,8 @@ import "../../../ui/controls.css";
 import "./sessionInfo.css";
 import "./ContextSection.css";
 import { type ContextPart, contextParts, type Breakdown, contextBreakdown } from "./contextSectionModel";
+import { CompactsAtLine } from "../ContextCard";
+import type { CompactSource } from "../usageStats";
 import { intl } from "../../../ui/intl";
 const LIST_LABEL = {
   mcpTools: "sessionInfo.context.mcpTools",
@@ -131,7 +133,9 @@ export function ContextSection({
   breakdown: reported,
   onCompact,
 }: {
-  usage: { used: number; size: number };
+  /// `compactingUsage`'s reading: `size` is the window the chat compacts at, `modelWindow` the
+  /// model's when that is lower.
+  usage: { used: number; size: number; modelWindow?: number; compactSource?: CompactSource };
   percent: number;
   /// Claude Code's /context, as acpmux kept it (`summary.contextBreakdown`).
   breakdown?: unknown;
@@ -158,6 +162,12 @@ export function ContextSection({
           {tokens.format(usage.used)} / {tokens.format(usage.size)}
         </span>
       </div>
+      <CompactsAtLine
+        size={usage.size}
+        modelWindow={usage.modelWindow}
+        source={usage.compactSource}
+        className="acpmux-session-info-context__compacts-at"
+      />
       {breakdown ? (
         <ContextBreakdownView breakdown={breakdown} />
       ) : (
