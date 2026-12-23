@@ -108,6 +108,49 @@ struct AgentPaneMetalPageLiveTests {
         #expect(((again["at"] as? [[String: Any]])?.first?["y"] as? Double).map { abs($0 - page[1] + 40) < 0.02 } == true)
     }
 
+    /// A card in an opened run of calls opens where the run's box shows it, the page is told how far that is, and the wheel over it
+    /// scrolls the box to its end before the transcript.
+    @Test(.timeLimit(.minutes(1))) func aCardInAnOpenedRunStaysInItsBox() async throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: "metal-live-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let chat = try Replay(nil, solo: Solo.store(file: file)), view = chat.side.view, live = chat.side.rows.live
+        chat.pane.setFrameSize(Solo.frame.size)
+        try #require(chat.pane.page).frame = Solo.frame
+        live.pictures.shoot = { _ in nil }
+        let line = { (id: String, more: [String: Any]) in (["id": id, "v": 1, "k": "line", "label": "Bed \(id)", "icon": "tool.group", "toggle": "b0"] as [String: Any]).merging(more) { $1 } }
+        let steps = (0..<11).map { line("s\($0)", ["run": ["run"]]) }
+        var block = Self.card(100)
+        (block["as"], block["code"]) = ("recovery", "")
+        let card: [String: Any] = ["id": "s4:recovery", "v": 1, "k": "text", "look": "card", "above": 0, "run": ["run"], "md": [block]]
+        let rows = [line("run", ["open": true, "above": 32])] + steps[..<5] + [card] + steps[5...] + [Page.reply("more", (0..<60).map { Page.paragraph("Bed \($0)") })]
+        await chat.takes(try Reader.whole(rows, session: chat.session, list: 1))
+        scroll(chat, to: 0)
+        // The step after the card stands right under it, as it would under the call's line.
+        let document = view.surface.document, tops = try (4...7).map { try #require(document.heights.topInBox(document.firstBlock(ofItem: $0))) }
+        #expect(tops[3] - tops[2] == 100 && tops[2] - tops[1] == tops[1] - tops[0], "\(tops)")
+        let place = try #require(view.surface.liveCards.first), shows = try #require(place.shows)
+        try #require(shows.upperBound < place.rect.maxY)
+        let told = try #require(try await chat.said("live") as? [String: Any]), n = try #require(told["n"] as? Int)
+        let at = try #require((told["at"] as? [[String: Any]])?.first), from = try #require(at["y"] as? Double)
+        #expect((at["shows"] as? [Double]).map { [$0.count == 2, $0.first == from, abs(($0.last ?? 0) - from - Double(shows.upperBound - shows.lowerBound)) < 0.02] } == [true, true, true])
+        await drew(chat, n)
+        let opening = try #require(place.opening)
+        #expect(view.openings == [.init(rect: view.inView(opening))] && opening.maxY < shows.upperBound)
+
+        // A gesture goes on in the box though that is at its end; the next one there scrolls the transcript.
+        let now = ContinuousClock.now
+        live.scroll(by: 60, over: "bed-1", notch: false, in: view, now: now)
+        chat.frame()
+        #expect(view.surface.liveCards.first.map { abs($0.rect.minY - place.rect.minY + 60) < 1 } == true && view.surface.viewport.offset == 0)
+        live.scroll(by: 10_000, over: "bed-1", notch: false, in: view, now: now + .milliseconds(50))
+        live.scroll(by: 40, over: "bed-1", notch: false, in: view, now: now + .milliseconds(100))
+        chat.frame()
+        let last = try #require(view.surface.liveCards.first?.shows)
+        #expect(view.surface.viewport.offset == 0 && last.upperBound - last.lowerBound > 20)
+        live.scroll(by: 40, over: "bed-1", notch: false, in: view, now: now + .seconds(1))
+        #expect(view.surface.viewport.offset == 40)
+    }
+
     /// The picture is the card alone, whole though the view showed it in two parts, and none is taken of what lies under a menu.
     @Test(.timeLimit(.minutes(1))) func aCardIsPicturedPartByPart() async throws {
         let (chat, file) = try await open(700)

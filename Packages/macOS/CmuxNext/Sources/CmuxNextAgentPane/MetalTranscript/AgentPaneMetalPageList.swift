@@ -132,23 +132,24 @@ nonisolated struct AgentPaneMetalPageList {
 
     // MARK: Items
 
-    /// What the row at `index` stands under: the last over it that takes a line. `past`: one that takes none is between.
+    /// What the row at `index` stands under: the last over it that takes a line. `past`: one that takes none is between. `card`: the
+    /// page's own card under that line is.
     private struct Under: Equatable {
-        var above: AgentPaneMetalPageItem.Above, past: Bool
+        var above: AgentPaneMetalPageItem.Above, past = false, card = false
     }
 
     private func under(_ index: Int) -> Under {
-        guard index > 0, index <= rows.count else { return Under(above: .init(nil), past: false) }
-        let drawn = rows[..<index].lastIndex { !$0.takesNoLine }
-        return Under(above: .init(drawn.map { rows[$0] }), past: drawn != index - 1)
+        guard index > 0, index <= rows.count else { return Under(above: .init(nil)) }
+        let last = rows[index - 1], drawn = rows[..<index].lastIndex { !$0.takesNoLine && !$0.isUnderCall }
+        return Under(above: .init(drawn.map { rows[$0] }), past: last.takesNoLine, card: last.isUnderCall)
     }
 
     /// The first row from `index` on that takes a line: what stands under an edit over it.
-    private func drawn(from index: Int) -> Int? { rows[index...].firstIndex { !$0.takesNoLine } }
+    private func drawn(from index: Int) -> Int? { rows[index...].firstIndex { !$0.takesNoLine && !$0.isUnderCall } }
 
     private func item(_ index: Int) -> TranscriptItem {
         let row = rows[index], under = under(index)
-        return inks.coloured(AgentPaneMetalPageItem(row: row, above: under.above, past: under.past, wrapped: wrapped[row.id] ?? [],
+        return inks.coloured(AgentPaneMetalPageItem(row: row, above: under.above, past: under.past, onCard: under.card, wrapped: wrapped[row.id] ?? [],
                                                    unfolded: unfolded.contains(row.id), asCame: asCame.contains(row.id), below: below(index), edge: past(index)).item)
     }
 

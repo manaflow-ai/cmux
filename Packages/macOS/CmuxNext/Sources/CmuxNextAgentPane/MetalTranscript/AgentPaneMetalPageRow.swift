@@ -170,6 +170,9 @@ nonisolated struct AgentPaneMetalPageRow: Codable, Equatable, Sendable {
 
     /// A footer with nothing in it is only where React's buttons come under the pointer.
     var takesNoLine: Bool { k == .footer && (quiet == true || (buttons ?? []).isEmpty && (word ?? "").isEmpty) }
+    /// The page's own card under a call's line (webviews metalRows/callCards.ts), as tall as it says, its room with it: what follows
+    /// stands as right under the line.
+    var isUnderCall: Bool { k == .text && look == "card" }
 
     /// It is the line over what came since the reader looked, whose words are its own, or the header that has it.
     var since: News? { isSince ? News(label: label ?? "", word: word ?? "") : news }

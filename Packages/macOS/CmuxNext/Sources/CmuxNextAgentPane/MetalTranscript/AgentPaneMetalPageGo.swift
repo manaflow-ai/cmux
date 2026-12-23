@@ -24,6 +24,8 @@ extension AgentPaneMetalPageBatch {
         /// The reader scrolls so far, down for more of the chat's end; `glide`: a notch of a mouse's wheel.
         var by: Double?
         var glide: Bool?
+        /// The page's own card the wheel is over (``AgentPaneMetalPageLive``), which may be in a box that scrolls first.
+        var card: String?
 
         /// The reader asked for it: they are not going back to where they are.
         var isAsked: Bool { land != true }
@@ -34,7 +36,10 @@ extension AgentPaneMetalSide {
     /// Puts what `go` names where the page puts it: a row whole in view stays, another goes a third of the way down; a comment's
     /// words go to the middle.
     func show(_ go: AgentPaneMetalPageBatch.Go) {
-        if let by = go.by { return view.scroll(by: by, notch: go.glide == true) }
+        if let by = go.by {
+            guard let card = go.card else { return view.scroll(by: by, notch: go.glide == true) }
+            return rows.live.scroll(by: by, over: card, notch: go.glide == true, in: view)
+        }
         guard let row = go.row else { return }
         let surface = view.surface, items = surface.document.items, made = rows.drawnRows
         if let from = go.from, let to = go.to {

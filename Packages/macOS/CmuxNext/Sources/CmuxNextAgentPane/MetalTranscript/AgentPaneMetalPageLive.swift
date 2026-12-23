@@ -12,7 +12,11 @@ import Foundation
 /// room is shut and Metal draws its last picture of the card (``AgentPaneMetalLivePictures``), so the card goes with the words.
 @MainActor
 final class AgentPaneMetalPageLive {
-    nonisolated struct Place: Encodable, Equatable { var id: String, x: Double, y: Double, w: Double }
+    nonisolated struct Place: Encodable, Equatable {
+        var id: String, x: Double, y: Double, w: Double
+        /// The top and bottom of what shows of it, in a box that scrolls by itself.
+        var shows: [Double]?
+    }
     /// `n` grows by one each time: the page says which of them it drew at.
     private nonisolated struct Said: Encodable { var n: Int, rests: Bool, at: [Place] }
 
@@ -38,7 +42,11 @@ final class AgentPaneMetalPageLive {
         cards = side.view.surface.liveCards
         let now = cards.map { card in
             let at = AgentPaneMetalPageRows.onPage(card.rect, of: side.view, in: pane)
-            return Place(id: card.id, x: at[0], y: at[1], w: at[2])
+            let shows = card.shows.map { range in
+                let part = AgentPaneMetalPageRows.onPage(CGRect(x: card.rect.minX, y: range.lowerBound, width: card.rect.width, height: range.upperBound - range.lowerBound), of: side.view, in: pane)
+                return [part[1], part[1] + part[3]]
+            }
+            return Place(id: card.id, x: at[0], y: at[1], w: at[2], shows: shows)
         }
         guard now != places else {
             // It stands where it did, as tall as the page says now.
@@ -98,9 +106,23 @@ final class AgentPaneMetalPageLive {
     /// What of `view` the page draws now.
     func openings(in view: MetalTranscriptNSView) -> [MetalTranscriptNSView.Opening] {
         cards.filter { open.contains($0.id) }.compactMap { card in
-            let shown = view.inView(card.outer).intersection(view.bounds)
-            return shown.isEmpty ? nil : .init(rect: shown)
+            guard let shown = card.opening.map({ view.inView($0).intersection(view.bounds) }), !shown.isEmpty else { return nil }
+            return .init(rect: shown)
         }
+    }
+
+    /// The box the wheel over a card scrolls, by its key (nil: the transcript), since when: a gesture scrolls one thing to its end.
+    private var wheel: (card: String, box: String?, at: ContinuousClock.Instant)?
+    private static let gesture: Duration = .milliseconds(150)
+
+    /// The reader's wheel over card `id`, which had no use for it: scrolls what a wheel over the rows beside it does.
+    func scroll(by delta: Double, over id: String, notch: Bool, in view: MetalTranscriptNSView, now: ContinuousClock.Instant = .now) {
+        let last = wheel.flatMap { !notch && $0.card == id && now - $0.at < Self.gesture ? $0 : nil }
+        let box = last.map { $0.box } ?? view.surface.box(ofLiveCard: id, by: delta)
+        wheel = (id, box, now)
+        guard let box else { return view.scroll(by: delta, notch: notch) }
+        view.surface.scrollBox(box, by: delta)
+        view.setNeedsRedraw()
     }
 
     private func cut(_ side: AgentPaneMetalSide, _ pane: AgentPaneView) {

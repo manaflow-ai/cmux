@@ -67,6 +67,66 @@ struct LiveCardTests {
         #expect(!view.surface.renderer.hasPicture("live:bed-1"))
     }
 
+    /// One under a call's line: its words after the call's icon until its host's stands there, on no card, as tall as its host says.
+    static func gate(_ height: Double, runs: [String] = []) throws -> TranscriptItem {
+        var item = try ReplyPictureTests.reply(#"[{"b":"c","as":"recovery","lang":"","code":"","label":"Open the garden's gate","live":{"id":"gate-1","h":\#(height)}}]"#)
+        (item.id, item.title) = ("gate", MacAgentPaneMarks.roomed("", 0, whole: true, runs: runs))
+        return item
+    }
+
+    /// What an extension draws under a call may be nothing: then it takes no room, and its host is still asked where it would be.
+    @Test func oneUnderACallsLineIsAsTallAsItsHostSays() throws {
+        func view(_ height: Double) throws -> MetalTranscriptNSView {
+            let view = try PageLineTests.view([PageLineTests.line("a", "Listed the beds"), Self.gate(height), PageLineTests.line("b", "Watered them")])
+            _ = view.surface.viewport.frame()
+            return view
+        }
+        let none = try view(0), some = try view(22)
+        let top = { (view: MetalTranscriptNSView) in view.surface.document.top(of: view.surface.document.firstBlock(ofItem: 2)) }
+        #expect(top(some) - top(none) == 22)
+        #expect(none.surface.liveCards.map(\.id) == ["gate-1"] && none.surface.liveCards.first?.rect.height == 0)
+        let gate = some.surface.document, laid = gate.laidBlock(gate.firstBlock(ofItem: 1)).block
+        let line = gate.laidBlock(gate.firstBlock(ofItem: 0)).block, icon = try #require(line.icons.first).rect
+        #expect(laid.rects.isEmpty && laid.height == 22)
+        // The words of the call's line begin where these do.
+        let words = try #require(laid.glyphs.first).x, card = try #require(some.surface.liveCards.first)
+        #expect(card.rect.height == 22 && CGFloat(words) - card.rect.minX >= 24 && CGFloat(words) - card.rect.minX < 26 && card.rect.minX <= icon.minX)
+        #expect(card.shows == nil && card.opening == card.outer)
+    }
+
+    /// An opened run of calls scrolls in a box of its own: its host's card may only stand where that shows it whole, and a wheel over
+    /// the card scrolls the box first.
+    @Test func oneInAnOpenedRunShowsAsFarAsItsBox() throws {
+        let steps = { (range: Range<Int>) in range.map { PageLineTests.line("s\($0)", "Bed \($0)", runs: ["run"]) } }
+        let view = try PageLineTests.view([PageLineTests.line("run", "Used the garden", open: true)] + steps(0..<5) + [Self.gate(100, runs: ["run"])] + steps(5..<20))
+        let surface = view.surface, viewport = surface.viewport, block = surface.document.firstBlock(ofItem: 6)
+        viewport.setOffset(0, byReader: true)
+        _ = surface.document.laidBlock(block)
+        _ = viewport.frame()
+        let first = try #require(surface.liveCards.first), box = try #require(viewport.boxEdges(ofBlock: block))
+        let low = CGFloat(box.top), high = CGFloat(box.bottom)
+        #expect(high - low == 224 && first.rect.height == 100)
+        try #require(first.rect.minY > low && first.rect.minY < high - 24 && first.rect.maxY > high)
+        // The box fades its last 24.
+        let shown = ClosedRange(uncheckedBounds: (first.rect.minY, high)), clear = ClosedRange(uncheckedBounds: (first.rect.minY, high - 24))
+        #expect(first.shows == shown && first.clear == clear)
+        #expect(first.opening == CGRect(x: first.outer.minX, y: first.outer.minY, width: first.outer.width, height: high - 24 - first.outer.minY))
+        #expect(surface.box(ofLiveCard: "gate-1", by: 10) == "run" && surface.box(ofLiveCard: "gate-1", by: -10) == nil)
+
+        surface.scrollBox("run", by: Double(first.rect.minY - low) - 40)
+        _ = viewport.frame()
+        let whole = try #require(surface.liveCards.first)
+        #expect(whole.rect.minY == low + 40 && whole.shows?.lowerBound == whole.rect.minY && whole.shows?.upperBound == whole.rect.maxY)
+        #expect(whole.clear == whole.shows && whole.opening == whole.outer)
+        #expect(surface.box(ofLiveCard: "gate-1", by: -10) == "run")
+
+        // Out of the box, its host is told that nothing of it shows.
+        surface.scrollBox("run", by: 10_000)
+        _ = viewport.frame()
+        let gone = try #require(surface.liveCards.first), shows = try #require(gone.shows)
+        #expect(shows.lowerBound == shows.upperBound && gone.opening == nil && viewport.offset == 0)
+    }
+
     /// A copy across it writes its source as a fence, as across a chart.
     @Test func aCopyWritesItsSource() throws {
         let view = try ReplyPictureTests.view(Self.reply(), width: 800)

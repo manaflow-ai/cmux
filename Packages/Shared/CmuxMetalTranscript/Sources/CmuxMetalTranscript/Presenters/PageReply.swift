@@ -135,7 +135,9 @@ private extension PageBlock {
         case "preview", "render": (0, 8)
         default: (0, 0)
         }
-        return .init(id: live.id, height: max(1, live.h), over: over, under: under)
+        // One under a call's line has its margins in its height, and none while there is nothing to draw.
+        let isBare = code.as == "recovery" || code.as == "widget"
+        return .init(id: live.id, height: max(isBare ? 0 : 1, live.h), over: over, under: under, isBare: isBare)
     }
     var isList: Bool { if case .list = self { true } else { false } }
     var isMath: Bool { if case .math = self { true } else { false } }

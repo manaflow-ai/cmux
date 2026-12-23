@@ -64,6 +64,8 @@ nonisolated struct AgentPaneMetalPageItem {
     let above: Above
     /// A footer with nothing in it is between the two, which takes no line (conversation.css `.cv-turn-actions--empty`).
     var past = false
+    /// The page's own card stands between the two (``AgentPaneMetalPageRow/isUnderCall``).
+    var onCard = false
     /// Its code cards the reader wraps, by where their fences open, or by their leaves (``PageReply``). Kept on this side: the
     /// page's own row is not drawn.
     let wrapped: Set<Int>

@@ -28,7 +28,7 @@ nonisolated extension AgentPaneMetalPageItem {
     func roomed(_ title: String) -> String {
         let runs = (row.run ?? []).map(Self.plain)
         if row.k == .footer, row.quiet == true { return MacAgentPaneMarks.roomed(title, 0, whole: true, runs: runs) }
-        guard let gap = row.above else { return MacAgentPaneMarks.roomed(title, between + (past ? passed : 0) + left, runs: runs) }
+        guard let gap = row.above else { return MacAgentPaneMarks.roomed(title, between + (past ? passed : onCard && row.k != .edit ? -16 : 0) + left, runs: runs) }
         return MacAgentPaneMarks.roomed(title, gap + under + inside + left, whole: true, runs: runs)
     }
 
@@ -64,7 +64,8 @@ nonisolated extension AgentPaneMetalPageItem {
     }
 
     /// Points more over the row than the presenter's own gap (``MacAgentPanePresenter/gapAbove``), which goes by the kinds of the
-    /// two items and takes an empty footer between them for a line: `between`, and `passed` past such a footer.
+    /// two items and takes an empty footer between them for a line, and the page's card under a call's line for words: `between`, and
+    /// `passed` past such a footer, or 16 less under such a card, whose height has its own room.
 
     /// What the presenter's gap under a line falls short of the one under what is over the empty footer.
     private var passed: Double {

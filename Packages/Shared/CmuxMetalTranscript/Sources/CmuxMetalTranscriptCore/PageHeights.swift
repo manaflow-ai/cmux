@@ -488,6 +488,17 @@ public struct PageHeights: Sendable {
         }
     }
 
+    /// Where the top of block `block` is on the page as the innermost box it scrolls in stands, past that box's edges too, where
+    /// ``top(_:)`` stops. nil: it is in none.
+    public func topInBox(_ block: Int) -> Double? {
+        for level in levels.indices {
+            guard let box = hit(block, level), let at = levels[level].box(holding: block) else { continue }
+            let index = under(level)
+            return box.top - box.rule.head + index.top(block) - index.top(levels[level].boxes[at].box.blocks.lowerBound) - box.offset
+        }
+        return nil
+    }
+
     /// The innermost box block `block` scrolls in.
     public func innermostBox(of block: Int) -> Hit? { levels.indices.lazy.compactMap { hit(block, $0) }.first }
 

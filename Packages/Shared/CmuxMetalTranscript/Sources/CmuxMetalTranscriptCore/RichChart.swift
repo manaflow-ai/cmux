@@ -20,9 +20,13 @@ public struct RichChart: Sendable, Equatable {
         public var height: CGFloat
         /// The host's own room over it and under it, beyond what blocks have between them.
         public var over: CGFloat, under: CGFloat
+        /// It has no card of its own around it: words, or what an extension draws, on the chat's ground. No height: nothing yet.
+        public var isBare: Bool
         /// The line around the card, outside its height.
         public static let line: CGFloat = 1
-        public init(id: String, height: CGFloat, over: CGFloat = 0, under: CGFloat = 0) { self.id = id; self.height = height; self.over = over; self.under = under }
+        public init(id: String, height: CGFloat, over: CGFloat = 0, under: CGFloat = 0, isBare: Bool = false) {
+            self.id = id; self.height = height; self.over = over; self.under = under; self.isBare = isBare
+        }
     }
 
     /// The bar's words.

@@ -386,6 +386,7 @@ function between(before: MetalRect | undefined, after: MetalRect): "" | " " | "\
 }
 
 /** A column that is being dragged to another width is not laid out at each on the way: the app cuts its rows to it meanwhile. */
+// motion-allow: waits for the column to stand still; nothing moves by it
 const SETTLED_MS = 120;
 
 export class Stage {

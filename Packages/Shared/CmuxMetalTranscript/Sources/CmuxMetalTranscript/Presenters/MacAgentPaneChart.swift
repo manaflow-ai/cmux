@@ -25,6 +25,8 @@ extension MacAgentPanePresenter {
     /// its title where the card has it.
     private enum Live {
         static let radius: Float = 12, left: CGFloat = 18, top: CGFloat = 4, head: CGFloat = 30
+        /// A bare one's words, after the room of a call's icon (`.cv-command__error`).
+        static let bare: CGFloat = 24, bareHead: CGFloat = 20
     }
 
     /// How tall the card is without its source, and where its picture goes, from the card's own corner. `sized`: that is the
@@ -58,11 +60,17 @@ extension MacAgentPanePresenter {
     func chart(_ chart: RichChart, _ failure: String, y: CGFloat, left: CGFloat, width: CGFloat, context: BlockLayoutContext) -> LaidBlock {
         let box = chartBox(chart, failure, width: width, context: context), card = CGRect(x: left, y: y, width: width, height: box.height)
         var drawn = DrawnPieces()
-        if chart.live != nil {
-            drawn.rects.append(PlacedRect(rect: card, color: MacColor.card.index, radius: Live.radius))
-            let line = faces.bar.line
-            drawn.glyphs += ellipsized(chart.label, font: faces.bar.regular, color: MacColor.muted.index, left: left + Live.left, top: y + Live.top + (Live.head - line) / 2,
-                                       width: max(0, width - 2 * Live.left), line: line, context: context).glyphs
+        if let live = chart.live {
+            guard live.height > 0 else {
+                // Its host still asks where it would be.
+                drawn.pictures.append(PlacedPicture(src: chart.src, frame: card.insetBy(dx: -RichChart.Live.line, dy: -RichChart.Live.line), radius: 0, outline: TranscriptPalette.clear, sized: true))
+                return Self.empty.with(height: card.maxY).with(drawn)
+            }
+            if !live.isBare { drawn.rects.append(PlacedRect(rect: card, color: MacColor.card.index, radius: Live.radius)) }
+            let line = faces.bar.line, start = live.isBare ? Live.bare : Live.left
+            let top = live.isBare ? min(live.height, Live.bareHead) : Live.head
+            drawn.glyphs += ellipsized(chart.label, font: faces.bar.regular, color: MacColor.muted.index, left: left + start, top: y + (live.isBare ? 0 : Live.top) + (top - line) / 2,
+                                       width: max(0, width - start - (live.isBare ? 0 : Live.left)), line: line, context: context).glyphs
             drawn.pictures.append(PlacedPicture(src: chart.src, frame: card.insetBy(dx: -RichChart.Live.line, dy: -RichChart.Live.line), radius: 0, outline: TranscriptPalette.clear, sized: true))
             return Self.empty.with(height: card.maxY).with(drawn)
         }

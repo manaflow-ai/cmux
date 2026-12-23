@@ -48,8 +48,14 @@ final class AgentPaneMetalLivePictures {
         // Under a menu there is nothing to picture.
         let over = side.overlays(pane).map(\.rect)
         let onPage = { (rect: CGRect) in AgentPaneView.sessionInfoPageRect(pane.convert(rect, from: view), bounds: page, flipped: pane.isFlipped, zoom: 1) }
+        // The page draws all of a card its box shows a part of, under the cards beside that box.
+        let others = view.surface.liveCards
         let shown = cards.compactMap { card -> (card: TranscriptSurface.LiveCard, whole: CGRect, part: CGRect)? in
-            let whole = view.inView(card.outer), part = whole.intersection(view.bounds)
+            let whole = view.inView(card.outer)
+            var part = whole.intersection(view.bounds)
+            if let shows = card.shows, others.contains(where: { $0.id != card.id && $0.rect.height > 0 && $0.outer.intersects(card.outer) }) {
+                part = part.intersection(view.inView(CGRect(x: card.outer.minX, y: shows.lowerBound, width: card.outer.width, height: shows.upperBound - shows.lowerBound)))
+            }
             return part.isEmpty || over.contains { $0.intersects(part) } ? nil : (card, onPage(whole), onPage(part))
         }
         guard !shown.isEmpty, page.width > 0, let image = await shoot(pane), stands(), look == ground else { return }
