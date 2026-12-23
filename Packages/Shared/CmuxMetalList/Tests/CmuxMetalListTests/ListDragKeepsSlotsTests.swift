@@ -89,8 +89,10 @@ import Testing
         // The other rows took their places at once.
         #expect(first.rows.first { $0.id == "a1" }?.origin.y == 40)
         #expect(first.rows.first { $0.id == "b1" }?.origin.y == 240)
-        let settled = engine.frame(at: 6)
-        #expect(settled.rows.first { $0.id == "a0" }?.origin.y == 200)
+        // Frames as a display link draws them (a spring steps at most 0.1 s a frame).
+        var settled = first
+        for tick in 1...120 { settled = engine.frame(at: 2.008 + Double(tick) / 60) }
+        #expect(abs((settled.rows.first { $0.id == "a0" }?.origin.y ?? 0) - 200) < 0.01)
     }
 
     @MainActor @Test func reducedMotionDropsInPlace() {
