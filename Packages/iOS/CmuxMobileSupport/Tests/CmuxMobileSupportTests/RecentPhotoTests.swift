@@ -9,7 +9,7 @@ import CoreGraphics
 /// is read from it before a tap.
 @MainActor
 @Suite struct RecentPhotoTests {
-    static let start = Date(timeIntervalSince1970: 1_800_000_000)
+    nonisolated static let start = Date(timeIntervalSince1970: 1_800_000_000)
 
     static func ledger() -> RecentPhotoLedger {
         RecentPhotoLedger(defaults: UserDefaults(suiteName: "recent-photo-\(UUID().uuidString)")!)
