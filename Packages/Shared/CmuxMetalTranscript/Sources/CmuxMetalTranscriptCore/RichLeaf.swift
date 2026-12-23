@@ -165,6 +165,8 @@ public struct RichCode: Sendable, Equatable {
     public var panel: Bool
     /// Where its block is in the message, for its buttons.
     public var place: String
+    /// Its colours, once its host read them; the presenter reads it itself until then.
+    public var ink: CodeInk?
     public init(tag: String, label: String? = nil, plain: Bool = false, diagram: Bool = false, wraps: Bool? = nil, panel: Bool = false, place: String = "") {
         self.tag = tag; self.label = label; self.plain = plain; self.diagram = diagram; self.wraps = wraps; self.panel = panel; self.place = place
     }

@@ -97,6 +97,8 @@ public struct BlockLayoutContext {
     public var itemLength = 0
     /// The code card the block is a line of (layout only: an estimate goes by the block alone).
     public var fence: CodeFence?
+    /// The colours of a line of code or of a patch, when the host read them.
+    public var ink: ArraySlice<CodeInk.Run>?
     /// How wide the widest line of an output's sideways box runs, for its last line (``TranscriptPresenter/keepsLane(_:)``).
     public var runWidth: CGFloat = 0
     /// The block is a line of an output taller than its box (``ScrollBoxRule``), whose scrollbar takes room beside it.

@@ -207,6 +207,12 @@ public final class MetalTranscriptNSView: NSView {
         rehover()
     }
 
+    /// Colours the code card at `place` of item `index`, or its patch (nil), as its host read it.
+    public func setInk(_ ink: CodeInk, ofItem index: Int, card place: String?) {
+        surface.document.setInk(ink, item: index, card: place)
+        setNeedsRedraw()
+    }
+
     /// Runs `edit`, the reader's press on item `id`'s disclosure, keeping that row where it is on screen
     /// (``TranscriptViewport/keeping(itemID:_:)``).
     public func keepingItem(_ id: String?, _ edit: () -> Void) {

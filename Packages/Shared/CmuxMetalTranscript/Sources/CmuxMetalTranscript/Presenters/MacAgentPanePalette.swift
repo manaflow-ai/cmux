@@ -14,7 +14,7 @@ enum MacColor: UInt8, CaseIterable {
     /// The selection fill fit to the surfaces under its ends (MacAgentPaneSelection), by surface set: bit 0 the page,
     /// bit 1 a prompt bubble, bit 2 a card. The page alone is `ColorRole.selection`.
     case selection2, selection3, selection4, selection5, selection6, selection7
-    /// Shiki's `list` role (`punctuation.definition.list`, ANSI slot 9: #FF453A reads on both cards unlifted).
+    /// Shiki's `list` role (`punctuation.definition.list`, ANSI slot 9).
     case listMark
     /// Another agent's name chip (`--cv-chip-bg`, `--cv-chip-ink`) and the five sender tones' ink (agentTones.ts,
     /// subagents.css `--agent-tone-ink`).
@@ -39,6 +39,8 @@ enum MacColor: UInt8, CaseIterable {
     case quietInk, noteInk, notesRule, taskFill, taskLine
     /// A quote's bar in a prompt (the muted ink at 58 %).
     case askedBar
+    /// Shiki's roles for Markdown written in a fence (ANSI slots 10 to 14): code, bold, a heading, italic, a link.
+    case inkRaw, inkStrong, inkHeading, inkSlant, inkLink
 
     var index: ColorIndex { rawValue }
 }
@@ -59,8 +61,9 @@ enum MacAgentPanePalette {
             .function: 0x5799DC, .type: 0x479EC2, .tag: 0xDD7B75, .imageOutline: 0x3A3A3A,
             .editCard: 0x272727, .editBox: 0x383838, .editAdd: 0x47B258, .editDelete: 0xE08882,
             .controlHover: 0x2F2F2F, .controlPressed: 0x3A3A3A,
-            .actionFill: 0xFFFFFF, .actionFillHover: 0xFFFFFF, .actionInk: 0x1E1E1E, .controlLine: 0x424242, .listMark: 0xFF453A,
+            .actionFill: 0xFFFFFF, .actionFillHover: 0xFFFFFF, .actionInk: 0x1E1E1E, .controlLine: 0x424242, .listMark: 0xFF5F56,
             .messageRing: 0x414141, .messageCopy: 0x626262,
+            .inkRaw: 0x32D74B, .inkStrong: 0xFFD60A, .inkHeading: 0x3198FF, .inkSlant: 0xC76EF4, .inkLink: 0x76D6FF,
         ] : [
             .text: 0x000000, .muted: 0x616161, .activity: 0x6B6B6B, .inlineCodeBackground: 0xEAEBEB, .card: 0xF4F5F5,
             .cardRing: 0xDBDCDC, .codeText: 0x191A1A, .codeActions: 0x383838, .bubble: 0xDADBDB, .link: 0x0A66D7,
@@ -70,8 +73,9 @@ enum MacAgentPanePalette {
             .function: 0x0869CB, .type: 0x377B97, .tag: 0xCC372E, .imageOutline: 0xE0E1E1,
             .editCard: 0xF4F5F5, .editBox: 0xE0E1E1, .editAdd: 0x1B752A, .editDelete: 0xB83129,
             .controlHover: 0xEFF0F0, .controlPressed: 0xE0E1E1,
-            .actionFill: 0x000000, .actionFillHover: 0x000000, .actionInk: 0xFFFFFF, .controlLine: 0xD5D6D6, .listMark: 0xFF453A,
+            .actionFill: 0x000000, .actionFillHover: 0x000000, .actionInk: 0xFFFFFF, .controlLine: 0xD5D6D6, .listMark: 0xD13930,
             .messageRing: 0xD7D8D8, .messageCopy: 0xB2B3B3,
+            .inkRaw: 0x1E812D, .inkStrong: 0x897100, .inkHeading: 0x0972DB, .inkSlant: 0xA04CCB, .inkLink: 0x3F7991,
         ]
         for (color, hex) in table { colors[Int(color.rawValue)] = RGBA(hex: hex) }
         // Solved from the page's pixels over the card and over its ring (verify on 26550e7).
@@ -90,7 +94,7 @@ enum MacAgentPanePalette {
         // light green tone draws #114C1B, its dark one #6CC179 (cold-real chat on 907628b).
         colors[Int(MacColor.agentTag.rawValue)] = dark ? RGBA(hex: 0x2E2E2E) : RGBA(hex: 0xECEDED)
         colors[Int(MacColor.agentTagInk.rawValue)] = dark ? RGBA(hex: 0xD7D7D7) : RGBA(hex: 0x2E2E2E)
-        let tones = [table[.string], table[.keyword], table[.constant], table[.type]].map { $0 ?? 0 } + [dark ? 0xC76EF4 : 0xA04CCB]
+        let tones = [table[.string], table[.keyword], table[.constant], table[.type]].map { $0 ?? 0 } + [table[.inkSlant] ?? 0]
         for (n, tone) in tones.enumerated() {
             let share = dark ? 0.72 : 0.58, text = dark ? 255.0 : 0
             let mix = { (shift: UInt32) in UInt32((Double((tone >> shift) & 0xFF) * share + text * (1 - share)).rounded()) }
@@ -134,6 +138,26 @@ enum MacAgentPanePalette {
         case .type: return .type
         case .list: return .listMark
         case .deleted: return .tag
+        }
+    }
+
+    /// The colour of a run the page read (``CodeInk/Run/color``): 1 + its slot of the terminal's palette (`--agent-ansi-N`).
+    static func ink(_ color: UInt8) -> MacColor {
+        switch Int(color) - 1 {
+        case 1: .tag
+        case 2: .string
+        case 3: .constant
+        case 4: .function
+        case 5: .keyword
+        case 6: .type
+        case 8: .comment
+        case 9: .listMark
+        case 10: .inkRaw
+        case 11: .inkStrong
+        case 12: .inkHeading
+        case 13: .inkSlant
+        case 14: .inkLink
+        default: .codeText
         }
     }
 }

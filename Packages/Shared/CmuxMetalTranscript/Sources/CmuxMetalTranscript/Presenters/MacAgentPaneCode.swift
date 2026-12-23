@@ -62,7 +62,7 @@ extension MacAgentPanePresenter {
         item.text.withUnsafeBufferPointer { bytes in
             let range = Int(block.start)..<min(Int(block.end), bytes.count)
             appendSyntax(bytes, range, language: shape.plain || !Self.highlighted.contains(shape.tag) ? .plain : shape.language,
-                         italics: true, into: &builder)
+                         ink: shape.plain ? nil : context.ink, italics: true, into: &builder)
         }
         builder.setTabs(every: CGFloat(shape.tab) * codeAdvance)
         let body = CGRect(x: col.left + 13, y: top + (first ? shape.header : 0), width: col.right - col.left - 14, height: 0)

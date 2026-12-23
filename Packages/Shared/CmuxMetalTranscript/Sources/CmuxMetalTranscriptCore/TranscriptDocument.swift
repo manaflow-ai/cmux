@@ -452,6 +452,7 @@ public final class TranscriptDocument {
         context.now = now
         context.fence = fence(index)
         let block = blocks[index], item = items[Int(block.item)]
+        context.ink = ink(of: block, in: item)
         guard block.kind == .toolLine || item.kind == .tool && item.leaves != nil && block.kind != .toolHeader else { return context }
         context.boxed = !boxed.isEmpty && boxed.contains(item.id)
         if block.flags.contains(.lastInItem), presenter.keepsLane(item) { context.runWidth = runWidth(index) }

@@ -145,8 +145,7 @@ nonisolated struct AgentPaneMetalPageItem {
     private var file: TranscriptItem {
         let flags = [(row.open != true, "f"), (row.wrap == true, "w"), (row.wrap == nil, "n"), (row.joins == true, "c"), (row.joins == true && above == .card(file: true), "l"), (row.more == true, "j"), (row.toggle == nil, "s"),
                      (row.inset == true, "i")]
-        var patch = Array((row.text ?? "").utf8)
-        if patch.last == UInt8(ascii: "\n") { patch.removeLast() }
+        let patch = Self.patch(row.text ?? "")
         // The widest number any of its numbered edits shows.
         var most = 0
         let bare = Set(row.bare ?? [])
@@ -160,6 +159,13 @@ nonisolated struct AgentPaneMetalPageItem {
         let title = edit(MacAgentPaneMarks.file, flags: flags.filter(\.0).map(\.1).joined(), numbers: numbers,
                          path: MacAgentPanePresenter.diffPath(patch))
         return TranscriptItem(id: row.id, role: .assistant, kind: .diff, title: title, status: .completed, text: patch)
+    }
+
+    /// A patch as its item has it.
+    static func patch(_ words: String) -> [UInt8] {
+        var patch = Array(words.utf8)
+        if patch.last == UInt8(ascii: "\n") { patch.removeLast() }
+        return patch
     }
 
     private var undo: AgentPaneMetalPageRow.Button? { row.buttons?.first { $0.icon == "action.undo" } }

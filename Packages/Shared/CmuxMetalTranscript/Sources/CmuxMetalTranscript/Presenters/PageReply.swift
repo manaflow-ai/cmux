@@ -20,6 +20,7 @@ public struct PageReply: Sendable {
     public struct Change: Sendable {
         public var range: Range<Int>
         public var text: RichText
+        public init(range: Range<Int>, text: RichText) { self.range = range; self.text = text }
     }
 
     public init(_ blocks: [PageBlock], field: Bool = false) {

@@ -30,7 +30,7 @@ actor AgentPaneMetalPageFeed {
     private static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "metal-transcript")
     private let snapshots: AgentPaneMetalRowSnapshots
     private let apply: @Sendable (Update) -> Void
-    private var list = AgentPaneMetalPageList()
+    private var list: AgentPaneMetalPageList
     /// Whether the view was given the whole of ``list``: only then do its later changes mean anything there.
     private var given = false
     /// The row the reader is on in what the view draws, which the page's list does not have yet (``hold(_:list:)``).
@@ -41,6 +41,7 @@ actor AgentPaneMetalPageFeed {
     init(snapshots: AgentPaneMetalRowSnapshots, apply: @escaping @Sendable (Update) -> Void) {
         self.snapshots = snapshots
         self.apply = apply
+        list = AgentPaneMetalPageList(inks: snapshots.inks)
     }
 
     /// Takes one post. True when it does not follow the last one, and the page should send its whole list again.
@@ -87,7 +88,7 @@ actor AgentPaneMetalPageFeed {
     func show(_ rows: [AgentPaneMetalPageRow], of session: String) {
         guard !AgentPaneMetalPageBatch.shows(list.session, session: session) || !list.draws else { return }
         let wrapped = list.wrapped
-        list = AgentPaneMetalPageList(session: session, rows: rows)
+        list = AgentPaneMetalPageList(session: session, rows: rows, inks: snapshots.inks)
         list.wrapped = wrapped
         given = true
     }
@@ -155,6 +156,6 @@ actor AgentPaneMetalPageFeed {
 }
 
 private nonisolated extension AgentPaneMetalRecords.Op {
-    var isText: Bool { switch self { case .text, .leaves: true; default: false } }
+    var isText: Bool { switch self { case .text, .leaves, .ink: true; default: false } }
 }
 #endif

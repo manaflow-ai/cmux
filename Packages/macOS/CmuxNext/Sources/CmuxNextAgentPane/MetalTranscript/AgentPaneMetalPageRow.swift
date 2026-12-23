@@ -107,6 +107,15 @@ nonisolated struct AgentPaneMetalPageBatch: Decodable, Sendable {
         var md: [PageBlock]?
     }
 
+    /// The colours of a row's code, asked for (``AgentPaneMetalPageInks``): of the card at `at` in its message (as `block:PLACE`
+    /// names it), or of its patch (""). `n`: how long the text they were read from was, UTF-16. `runs`: as ``CodeInk`` reads them.
+    struct Ink: Decodable, Sendable {
+        var id: String
+        var at: String
+        var n: Int
+        var runs: [Int]
+    }
+
     /// The chat: its session, or `<session>:subagent:<id>` while the page shows one of its subagents.
     var s: String
     /// The list; a new number starts an empty one.
@@ -118,6 +127,7 @@ nonisolated struct AgentPaneMetalPageBatch: Decodable, Sendable {
     var ops: [Op]
     /// The reader sent a prompt from the page's composer: the view goes to the chat's end, even from far up.
     var sent: Bool?
+    var ink: [Ink]?
 
     /// Whether these are rows of the chat `session`'s pane.
     static func shows(_ list: String, session: String?) -> Bool {

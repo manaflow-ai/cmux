@@ -42,6 +42,8 @@ nonisolated struct AgentPaneMetalRecords {
         case text(Int, [UInt8])
         /// Leaves of a reply the page read, changed (``PageReply/Change``).
         case leaves(Int, PageReply.Change)
+        /// The colours of the code card at `card` of an item, or of its patch (nil).
+        case ink(Int, card: String?, CodeInk)
         /// The items changed in ways the other ops do not say: the feed rebuilds them from every record.
         case rebuild
     }

@@ -30,12 +30,14 @@ nonisolated struct AgentPaneMetalPageList {
     var wrapped: [String: Set<Int>] = [:]
     private var next = 0
     private var parts: [AgentPaneMetalPageBatch.Op] = []
+    /// The colours the page read, for the rows it sends again and the chats it opens next.
+    private let inks: AgentPaneMetalPageInks
     /// The picture each row was last drawn with, by the length of its data: the same one is not decoded twice.
     private var pictures: [String: Int] = [:]
 
-    init() {}
-
-    init(session: String, rows: [Row]) { self.session = session; self.rows = rows }
+    init(session: String = "", rows: [Row] = [], inks: AgentPaneMetalPageInks = AgentPaneMetalPageInks()) {
+        self.session = session; self.rows = rows; self.inks = inks
+    }
 
     /// Whether it has a row to draw: a new list of the page's starts with none.
     var draws: Bool { rows.contains { $0.k != .end } }
@@ -45,7 +47,9 @@ nonisolated struct AgentPaneMetalPageList {
     mutating func take(_ batch: AgentPaneMetalPageBatch) -> Taken {
         if batch.g != number || batch.s != session {
             guard batch.n == 0 else { return .lost }
-            self = Self(session: batch.s, number: batch.g, wrapped: wrapped)
+            let wrapped = wrapped
+            self = Self(session: batch.s, inks: inks)
+            (number, self.wrapped) = (batch.g, wrapped)
         }
         guard batch.n == next else { return .lost }
         next += 1
@@ -57,11 +61,12 @@ nonisolated struct AgentPaneMetalPageList {
         for op in all {
             guard apply(op, into: &ops) else { return .lost }
         }
-        return rows.count == batch.count ? .ops(ops, rows: all.flatMap { $0.rows ?? [] }) : .lost
-    }
-
-    private init(session: String, number: Int, wrapped: [String: Set<Int>]) {
-        self.session = session; self.number = number; self.wrapped = wrapped
+        guard rows.count == batch.count else { return .lost }
+        for answer in batch.ink ?? [] {
+            guard let index = rows.firstIndex(where: { $0.id == answer.id }), let ink = inks.take(answer, for: rows[index]) else { continue }
+            ops.append(.ink(index, card: answer.at.isEmpty ? nil : answer.at, ink))
+        }
+        return .ops(ops, rows: all.flatMap { $0.rows ?? [] })
     }
 
     private mutating func apply(_ op: AgentPaneMetalPageBatch.Op, into ops: inout [Op]) -> Bool {
@@ -88,7 +93,8 @@ nonisolated struct AgentPaneMetalPageList {
             // A prompt's bubble is as wide as its widest line, and an argument's blocks have spacing of their own: laid out
             // again whole.
             let moved = moveWraps(rows[op.at].id, by: change)
-            ops.append(moved || rows[op.at].k != .text && rows[op.at].k != .body ? .splice(op.at..<(op.at + 1), [item(op.at)]) : .leaves(op.at, change))
+            ops.append(moved || rows[op.at].k != .text && rows[op.at].k != .body ? .splice(op.at..<(op.at + 1), [item(op.at)])
+                : .leaves(op.at, PageReply.Change(range: change.range, text: inks.coloured(change.text))))
         }
         return true
     }
@@ -126,7 +132,7 @@ nonisolated struct AgentPaneMetalPageList {
     }
 
     private func item(_ index: Int) -> TranscriptItem {
-        AgentPaneMetalPageItem(row: rows[index], above: above(index), wrapped: wrapped[rows[index].id] ?? []).item
+        inks.coloured(AgentPaneMetalPageItem(row: rows[index], above: above(index), wrapped: wrapped[rows[index].id] ?? []).item)
     }
 
     /// Every row's item, and the pictures in them.

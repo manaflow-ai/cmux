@@ -37,6 +37,7 @@ final class AgentPaneMetalPageRows {
     private var asking: Set<String> = [], told: Set<String> = []
     /// What the page was last told of whether the reader is at the chat's end, since its newest list.
     private var following: Bool?
+    private lazy var ink = AgentPaneMetalPageInkAsk { [weak self] in self?.drew() }
     /// How many of the page's changes the view drew, and what the last ones cost the main thread, ms (the debug state's).
     private(set) var changes = 0
     private(set) var costs: [Double] = []
@@ -160,7 +161,7 @@ final class AgentPaneMetalPageRows {
             let document = side.view.surface.document
             let top = place.map { _ in document.items[Int(document.blocks[viewport.anchorBlock].item)].id }
             made = update.rows
-            if drawn != update.number { (told, following) = ([], nil) }
+            if drawn != update.number { (told, following) = ([], nil); ink.restart() }
             asking = []
             // The records path's rows give way to the page's: the same chat under other ids.
             let reader = drawn == nil && moves ? AgentPaneMetalPlace.Reader(viewport) : nil
@@ -216,6 +217,7 @@ final class AgentPaneMetalPageRows {
         guard let side, let pane = side.pane else { return }
         let viewport = side.view.surface.viewport, document = side.view.surface.document
         tell(pane, viewport)
+        if drawn.map({ $0 != 0 }) == true, let code = ink.next(viewport, changes: changes) { pane.evaluateScript(Self.asks(for: code)) }
         guard !asking.isEmpty else { return }
         guard document.blockCount > 0 else { return }
         let first = document.heights.block(at: max(0, viewport.offset - viewport.height)).index
@@ -308,6 +310,12 @@ final class AgentPaneMetalPageRows {
                 pane.evaluateScript(Self.press(page, on: item))
             }
         }
+    }
+
+    /// Asks the page for the colours of `code` (webviews metalRows/ink.ts).
+    static func asks(for code: [AgentPaneMetalPageInkAsk.Place]) -> String {
+        let list = (try? JSONEncoder().encode(code.map { ["id": $0.id, "at": $0.at] })).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
+        return "window.dispatchEvent(new CustomEvent('\(event)', { detail: { ink: \(list) } }));"
     }
 
     /// A press in the page on row `id`'s `action` (metalRows/asked.ts `onMetalPress`).

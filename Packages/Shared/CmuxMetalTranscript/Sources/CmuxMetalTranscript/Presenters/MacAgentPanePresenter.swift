@@ -33,7 +33,7 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
     let label = MacAgentPanePresenter.system(14, bold: false)
     private let inlineCode = MacAgentPanePresenter.mono(13)
     let code = MacAgentPanePresenter.mono(12)
-    let codeItalic = MacAgentPanePresenter.italic(MacAgentPanePresenter.mono(12))
+    let codeItalic = MacAgentPanePresenter.italic(MacAgentPanePresenter.mono(12)), codeBold = MacAgentPanePresenter.mono(12, bold: true)
     // `.cv-table`: 0.875 of the chat font; its inline code 0.875 of prose code's 13.
     /// A table's digits are all one width (`font-variant-numeric: tabular-nums`).
     let tableFont = MacAgentPanePresenter.tabular(12.25, bold: false)
@@ -503,7 +503,7 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
             } else {
                 // The +, - or space mark is drawn as the tint and bar, over them the code in its file's colours.
                 appendSyntax(bytes, range.isEmpty ? range : (range.lowerBound + 1)..<range.upperBound,
-                             language: Self.language(path: Self.rowLabel(item).0), into: &builder)
+                             language: Self.language(path: Self.rowLabel(item).0), ink: context.ink, into: &builder)
             }
             builder.setTabs(every: Self.hanging(code))
             let text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: col.left + 12, top: 0,
