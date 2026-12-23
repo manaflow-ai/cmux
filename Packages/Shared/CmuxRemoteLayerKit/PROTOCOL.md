@@ -448,8 +448,9 @@ The SDK does this. Without it: on `axHost`, make elements of both tokens with Ap
 `accessibilityHitTest:` for the whole view. cmux checks that the token is of your process and never calls it.
 
 A computer-use tool may leave out elements of another process or window, and press one of cmux's instead. So also name
-cmux's process on your view (`accessibilitySetPresenterProcessIdentifier:`) and answer `windowNumber` as your window's
-`accessibilityWindowNumber`. Both are private methods.
+cmux's process on your view (`accessibilitySetPresenterProcessIdentifier:`) and answer `windowNumber` as your view's
+`accessibilityWindowNumber`, not your window's: a tool aimed at your app finds your window by its own number. Both are
+private methods.
 
 - **Focus.** A client that sets `AXFocused` asks you, not cmux, and what it types next goes to cmux. Send `axFocus`, and
   answer the client only once `focus` says the pane has the keyboard (the SDK waits 0.3 s at most).

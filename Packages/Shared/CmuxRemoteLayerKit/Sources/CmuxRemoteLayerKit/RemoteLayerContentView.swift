@@ -10,6 +10,8 @@ final class RemoteLayerContentView: NSView {
     var onClientFocus: (() -> Void)?
     /// cmux's pane, the parent of this element. Nil: the helper's elements are its own window's.
     var host: RemoteLayerRemoteElement?
+    /// The window server's number of cmux's window, while the helper's elements stand in it.
+    var hostWindowNumber: Int?
     private var searching = false
     /// How many focus requests of assistive apps asked for cmux's keyboard (``RemoteLayerAccessibilityRequests``).
     var clientFocuses = 0
@@ -36,6 +38,15 @@ final class RemoteLayerContentView: NSView {
     }
 
     override func accessibilityParent() -> Any? { host?.object ?? super.accessibilityParent() }
+
+    /// The window an assistive app is told an element in here is in, by number. AppKit asks the element for this private
+    /// method, then each parent, until one has it: `NSWindow` does. With the helper's window's own number, a
+    /// computer-use tool that works in cmux's window took the elements for another window's, and pressed a tab of cmux in
+    /// place of a checkbox (Peekaboo 4.11.0, 2026-12-22). Answered here and not by the window, which keeps its own: a tool
+    /// aimed at the helper itself looks its window up by number.
+    @objc(accessibilityWindowNumber) func numberForAssistiveApps() -> Int {
+        (host == nil ? nil : hostWindowNumber) ?? window?.windowNumber ?? 0
+    }
 
     /// The element at a point on screen. The search begins in cmux's window and comes here, where the helper's window
     /// goes on with it as it does for its own.
@@ -91,7 +102,7 @@ extension RemoteLayerSurface {
         pane.setWindow(cmuxWindow)
         stage.host = pane
         RemoteLayerRemoteElement.present(stage, by: pid)
-        window.hostWindowNumber = host.windowNumber.flatMap { $0 > 0 ? $0 : nil }
+        stage.hostWindowNumber = host.windowNumber.flatMap { $0 > 0 ? $0 : nil }
         send(.accessibilityElement(.init(token: token)))
     }
 
