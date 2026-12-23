@@ -1,10 +1,15 @@
-// The drawn rows as one ordered list, and what changed in it since the app last had it. A change touches
-// the rows it replaces and nothing else, so a streamed chunk costs the same however long the chat is.
+// The drawn rows as one ordered list, and the ops that bring the app's copy of it along. A change costs the
+// rows it replaces and nothing else, so a streamed chunk costs the same however long the chat is.
 import { diffRows } from "./diffRows";
 import type { MetalOp, MetalRow } from "./schema";
 
+/** `count` rows from `at` become `rows`. */
+export type Change = { at: number; count: number; rows: readonly MetalRow[] };
+
 /** Items put in place this many at a time: an argument list has a limit. */
 const AT_ONCE = 5_000;
+/** Ops kept for an app that has not answered yet; past them it gets the list whole. */
+const KEPT_OPS = 500;
 
 /** Replaces `count` items of `list` from `at` with `items`, in place. */
 export function replace<Item>(list: Item[], at: number, count: number, items: readonly Item[]): void {
@@ -16,10 +21,10 @@ export function replace<Item>(list: Item[], at: number, count: number, items: re
 export class RowList {
   /** The room under the last row is always there. */
   private readonly rows: MetalRow[] = [{ id: "end", v: 0, k: "end" }];
-  private sent: MetalRow[] = [];
-  /** Rows at each end that are as they were sent. */
-  private head = 0;
-  private tail = 0;
+  private ops: MetalOp[] = [];
+  /** The app gets every row next, in place of the `sent` it has. */
+  private whole = true;
+  private sent = 0;
   private readonly used = new Set<string>();
   private shown: string | undefined;
 
@@ -32,45 +37,99 @@ export class RowList {
     return this.rows.find((row) => row.id === id);
   }
 
-  replace(at: number, count: number, rows: readonly MetalRow[]): void {
-    for (let old = at; old < at + count; old += 1) this.used.delete(this.rows[old]!.id);
-    this.changed(at, count);
-    replace(
-      this.rows,
-      at,
-      count,
-      rows.map((row) => this.unique(row)),
-    );
+  /** `changes` in their order, no two of the same rows, each at its place before any of them. */
+  change(changes: readonly Change[]): void {
+    const each = this.apart(changes) ? changes : [this.joined(changes)];
+    const footer = this.footerAfter(each);
+    for (const { at, count } of each)
+      for (let old = at; old < at + count; old += 1) this.used.delete(this.rows[old]!.id);
+    let moved = 0;
+    for (const { at, count, rows } of each) {
+      this.put(
+        at + moved,
+        count,
+        rows.map((row) => this.unique(row, footer)),
+      );
+      moved += rows.length - count;
+    }
     this.dress();
   }
 
   /** What turns the list as it was last taken into this one. */
   take(): MetalOp[] {
-    const { rows, sent } = this;
-    const head = Math.min(this.head, rows.length, sent.length);
-    const tail = Math.min(this.tail, rows.length - head, sent.length - head);
-    const ops = diffRows(sent, rows, head, tail);
-    replace(sent, head, sent.length - head - tail, rows.slice(head, rows.length - tail));
-    this.head = this.tail = Number.POSITIVE_INFINITY;
-    return ops;
+    const { rows, sent, whole, ops } = this;
+    this.sent = rows.length;
+    this.whole = false;
+    this.ops = [];
+    return whole ? [{ op: "splice", at: 0, remove: sent, rows: [...rows] }] : ops;
   }
 
   /** The app starts again from an empty list. */
   restart(): void {
-    this.sent = [];
-    this.head = this.tail = 0;
+    this.whole = true;
+    this.sent = 0;
+    this.ops = [];
   }
 
-  private changed(at: number, count: number): void {
-    this.head = Math.min(this.head, at);
-    this.tail = Math.min(this.tail, this.rows.length - at - count);
+  /** Whether no row leaves one change for another: the app would have it twice in between. */
+  private apart(changes: readonly Change[]): boolean {
+    if (changes.length < 2) return true;
+    const left = new Map<string, Change>();
+    for (const change of changes)
+      for (let old = change.at; old < change.at + change.count; old += 1) left.set(this.rows[old]!.id, change);
+    return changes.every((change) => change.rows.every(({ id }) => (left.get(id) ?? change) === change));
   }
 
-  private unique(row: MetalRow): MetalRow {
+  /** One change from the first of them to the last, with the rows between them as they are. */
+  private joined(changes: readonly Change[]): Change {
+    const { at } = changes[0]!;
+    const rows: MetalRow[] = [];
+    let next = at;
+    for (const change of changes) {
+      for (; next < change.at; next += 1) rows.push(this.rows[next]!);
+      for (const row of change.rows) rows.push(row);
+      next += change.count;
+    }
+    return { at, count: next - at, rows };
+  }
+
+  private put(at: number, count: number, rows: readonly MetalRow[]): void {
+    const ops = diffRows(this.rows.slice(at, at + count), rows);
+    if (!this.whole) for (const op of ops) this.keep({ ...op, at: op.at + at });
+    replace(this.rows, at, count, rows);
+  }
+
+  private keep(op: MetalOp): void {
+    const last = this.ops.at(-1);
+    if (op.op === "text" && last?.op === "text" && last.id === op.id && last.at === op.at) last.add += op.add;
+    else this.ops.push(op);
+    if (this.ops.length <= KEPT_OPS) return;
+    this.whole = true;
+    this.ops = [];
+  }
+
+  /** The last footer there is once `changes` are made. */
+  private footerAfter(changes: readonly Change[]): string | undefined {
+    const { rows } = this;
+    let end = rows.length;
+    for (let one = changes.length - 1; one >= -1; one -= 1) {
+      const change = changes[one];
+      const start = change ? change.at + change.count : 0;
+      for (let at = end - 1; at >= start; at -= 1) if (rows[at]!.k === "footer") return rows[at]!.id;
+      const footers = change?.rows.filter((row) => row.k === "footer");
+      if (footers?.length) return footers.at(-1)!.id;
+      end = change?.at ?? 0;
+    }
+    return undefined;
+  }
+
+  /** `row` with an id no other has; the `footer` that will be last goes in shown (`dress` sees to any other case). */
+  private unique(row: MetalRow, footer: string | undefined): MetalRow {
     let id = row.id;
     for (let n = 2; this.used.has(id); n += 1) id = `${row.id}#${n}`;
     this.used.add(id);
-    return id === row.id ? row : { ...row, id };
+    const shown = row.k === "footer" && id === footer;
+    return id === row.id && !shown ? row : { ...row, id, ...(shown && { shown }) };
   }
 
   /** The one footer shown at rest is the list's last. */
@@ -79,20 +138,15 @@ export class RowList {
     let last = rows.length - 1;
     while (last >= 0 && rows[last]!.k !== "footer") last -= 1;
     const shown = rows[last]?.id;
-    if (last >= 0 && !rows[last]!.shown) this.set(last, { ...rows[last]!, shown: true });
+    if (last >= 0 && !rows[last]!.shown) this.put(last, 1, [{ ...rows[last]!, shown: true }]);
     if (this.shown !== undefined && this.shown !== shown) {
       let old = last - 1;
       while (old >= 0 && !(rows[old]!.id === this.shown && rows[old]!.shown)) old -= 1;
       if (old >= 0) {
         const { shown: _, ...rest } = rows[old]!;
-        this.set(old, rest);
+        this.put(old, 1, [rest]);
       }
     }
     this.shown = shown;
-  }
-
-  private set(at: number, row: MetalRow): void {
-    this.changed(at, 1);
-    this.rows[at] = row;
   }
 }

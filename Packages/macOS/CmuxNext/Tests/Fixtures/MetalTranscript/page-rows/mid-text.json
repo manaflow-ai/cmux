@@ -176,7 +176,7 @@
       {
        "op": "splice",
        "at": 3,
-       "remove": 1,
+       "remove": 0,
        "rows": [
         {
          "id": "user-5",
@@ -184,7 +184,28 @@
          "k": "prompt",
          "text": "Also add the pond",
          "seq": 5
-        },
+        }
+       ]
+      },
+      {
+       "op": "splice",
+       "at": 4,
+       "remove": 1,
+       "rows": [
+        {
+         "id": "thinking-live",
+         "k": "live",
+         "state": "running",
+         "label": "Thinking",
+         "v": 1
+        }
+       ]
+      },
+      {
+       "op": "splice",
+       "at": 4,
+       "remove": 0,
+       "rows": [
         {
          "k": "note",
          "label": "Send now",
@@ -193,13 +214,6 @@
          "id": "user-5#2",
          "v": 0,
          "seq": 5
-        },
-        {
-         "id": "thinking-live",
-         "k": "live",
-         "state": "running",
-         "label": "Thinking",
-         "v": 1
         }
        ]
       }

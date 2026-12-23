@@ -10,7 +10,8 @@ import { filePatch } from "./fileChange";
 import type { MetalButton, MetalClock, MetalRow } from "./schema";
 
 const PRESSABLE = "button, summary, a[href]";
-const SKIPPED = "[aria-hidden='true'], [inert], [hidden], svg, .cv-tool-error, .cv-tool-error__inline";
+// The hint to run a command in the background is seen only with the pointer on its line (BackgroundHint.tsx).
+const SKIPPED = "[aria-hidden='true'], [inert], [hidden], svg, .cv-tool-error, .cv-tool-error__inline, .cv-command__bg";
 
 const PREVIEW = ".cv-agentmsg__preview:not(:empty), .cv-received__preview, .cv-msgline__preview";
 

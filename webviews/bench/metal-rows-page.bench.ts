@@ -132,9 +132,14 @@ try {
             `${name}: open own: ${line(app.own)}; ${app.rows} drawn rows, ${app.posts} posts, ${app.bytes >> 10} KB`,
           );
         }
+        if (asks && profiles) await cdp.send("Profiler.start");
         const stream = await tasks(cdp, () =>
           page.evaluate((every) => (window as unknown as Page).__metalRows.stream(every), EVERY_MS),
         );
+        if (asks && profiles) {
+          const { profile } = (await cdp.send("Profiler.stop")) as unknown as { profile: Profile };
+          for (const one of stretches(profile)) console.log(`${name}: stream profile: ${one}`);
+        }
         const app = await take();
         console.log(`${name}: stream: ${line(stream)}`);
         if (asks)

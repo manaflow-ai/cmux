@@ -235,6 +235,12 @@
        "op": "splice",
        "at": 2,
        "remove": 1,
+       "rows": []
+      },
+      {
+       "op": "splice",
+       "at": 2,
+       "remove": 0,
        "rows": [
         {
          "k": "footer",

@@ -5,8 +5,10 @@ import {
   drawnWords,
   metalRowsHarness,
   type MetalRowsHarness,
+  type HarnessOptions,
 } from "../../../../test/support/metalRowsHarness";
 import { answersAlone, call, diff, workshop } from "../../../../test/support/metalRowsPosts";
+import { RunInBackgroundContext } from "../conversation/runInBackground";
 import type { MetalRow } from "./schema";
 import { SCENARIOS } from "../sim/scenarios";
 import { SimBuilder, type SimScenario } from "../sim/script";
@@ -16,7 +18,8 @@ afterEach(async () => {
   await open?.close();
   open = undefined;
 });
-const chat = async (scenario: SimScenario) => (open = await metalRowsHarness(scenario));
+const chat = async (scenario: SimScenario, options?: HarnessOptions) =>
+  (open = await metalRowsHarness(scenario, options));
 
 const lastStep = (scenario: SimScenario) => scenario.steps.length - 1;
 const stepOf = (scenario: SimScenario, label: string, nth = 0) =>
@@ -50,6 +53,17 @@ test("a running turn shows its time and the live call, its finished calls folded
   expect(opened[1]).toStartWith("head open: Working for");
   for (const file of ["cat shed.txt", "sort shed.txt", "uniq shed.txt"]) expect(opened).toContain(`line: ${file}`);
   expect(drawnWords(await pane.press(rows[1]!.id))).toHaveLength(4);
+});
+
+test("a running command's line says the command, without the hint that shows under the pointer", async () => {
+  const scenario = busyTurn().build();
+  const pane = await chat(scenario, {
+    around: (transcript) => (
+      <RunInBackgroundContext.Provider value={() => {}}>{transcript}</RunInBackgroundContext.Provider>
+    ),
+  });
+  const live = (await pane.at(lastStep(scenario))).filter((row) => row.k === "live");
+  expect(drawnWords(live)).toEqual([expect.stringMatching(/^live: wc -l shed\.txt( …)?$/)]);
 });
 
 test("a message sent into a streaming reply leaves no gap before the rest of it", async () => {
@@ -103,6 +117,27 @@ test("a streamed chunk sends what it added, never the list again", async () => {
   expect(sent.length).toBeGreaterThan(0);
   expect(JSON.stringify(sent).length).toBeLessThan(1_000);
   expect(sent.some((op) => op.op === "text" && op.add.length > 0)).toBe(true);
+});
+
+test("a busy page sends a long chat in parts, each row once, while a reply streams at its end", async () => {
+  const b = new SimBuilder("parts", "a long chat opened while a reply streams");
+  for (let turn = 0; turn < 120; turn += 1)
+    b.prompt(`Question ${turn}`).tool(`look ${turn}`).say(`Answer ${turn}.`).turnEnd();
+  b.prompt("And the last one?").say("One word after another, for as long as it takes to say it all.", { chunks: 12 });
+  b.turnEnd();
+  const scenario = b.build();
+  const calm = await chat(scenario);
+  const whole = drawnWords(await calm.at(lastStep(scenario)));
+  await calm.close();
+
+  const pane = await chat(scenario, { busy: true });
+  // A chunk every twenty rows of it, all while older ones are still on their way.
+  for (let step = lastStep(scenario) - 14; step <= lastStep(scenario); step += 1) await pane.at(step, 20);
+  expect(pane.app.batches.at(-1)!.part).toBe(true);
+  while (pane.app.batches.at(-1)!.part) await pane.settle(20);
+  expect(drawnWords(pane.app.rows)).toEqual(whole);
+  const sent = pane.app.batches.flatMap((batch) => batch.ops.map((op) => (op.op === "splice" ? op.rows.length : 0)));
+  expect(sent.reduce((rows, more) => rows + more, 0)).toBeLessThan(1.1 * pane.app.rows.length);
 });
 
 test("a page the app does not ask sends nothing, and one it asks sends the whole list", async () => {

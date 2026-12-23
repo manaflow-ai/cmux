@@ -8,12 +8,12 @@ import type { AcpmuxRow } from "../model";
 import { sameJson } from "../sameJson";
 import { isCapture, nothing, sameBase, type Capture, type Drawn, type MetalEnv, type MetalTurnEnv } from "./drawn";
 import { isBubble, projectRow } from "./projectRow";
-import { replace, RowList } from "./rowList";
+import { replace, RowList, type Change } from "./rowList";
 import type { MetalBatch, MetalOp, MetalReply, MetalRow } from "./schema";
 import { flipWrap, WRAP, type Wraps } from "./wraps";
 
-/** Work done in one go before the page gets its turn back. */
-const SLICE_MS = 2;
+/** Work done in one go before the page gets its turn back: a slice also sends, and may be the one a collection falls in. */
+const SLICE_MS = 1;
 /** Rows sent in one call while a list is sent for the first time. */
 const PART_BYTES = 64 * 1024;
 /** Older cards read in one go, once the page is idle. */
@@ -79,11 +79,9 @@ export class RowSource {
   private queued = false;
   /** Every row has its piece. */
   private whole = false;
-  /** Rows were read that are not in the list yet. */
+  /** Rows were read that the app was not sent yet. */
   private late = false;
   private stopped = false;
-  /** When this task's share of the work is over: its first pass says so, for the ones after it too. */
-  private until: number | undefined;
   /** A list has gone, and whether its last part still has to. */
   private started = false;
   private open = false;
@@ -156,9 +154,12 @@ export class RowSource {
     if (!piece) return;
     // One that reads as it did changes nothing (a mounted card drawn again): no pass over the chat.
     const moved = !same || piece.waits;
-    if (moved) {
-      this.place(piece, { ...piece });
-      this.touch(this.pieces.lastIndexOf(piece));
+    const { laid } = piece;
+    if (moved) this.place(piece, { ...piece });
+    if (laid && laid !== piece.rows) {
+      const at = this.offset(this.pieces.lastIndexOf(piece));
+      piece.laid = piece.rows;
+      this.list.change([{ at, count: laid.length, rows: piece.rows }]);
     }
     this.late ||= moved;
     if (this.backlog().length && !(moved && this.live.has(key))) this.soon();
@@ -295,16 +296,15 @@ export class RowSource {
   }
 
   private flush(): void {
-    if (this.late) this.pass();
-    this.until = undefined;
+    this.late = false;
     this.send();
   }
 
   /** Projects the rows that changed, for a slice at most, and puts them in the list. */
   private pass(): void {
     if (this.stopped || !this.env) return;
-    this.late = false;
-    const until = (this.until ??= this.ports.clock() + SLICE_MS);
+    // The first slice pays for its code being compiled: one row.
+    const until = this.ports.clock() + (this.pieces.length ? SLICE_MS : 0);
     const { rows } = this;
     const [from, kept] = this.settled();
     // Newest first: they are on screen. One row at least is done, whatever it costs.
@@ -363,47 +363,49 @@ export class RowSource {
     });
   }
 
-  /** Puts `next` in place of the pieces between the first `from` and the last `kept`. */
+  /** Puts `next` in place of the pieces between the first `from` and the last `kept`: each part that changed, alone. */
   private lay(from: number, kept: number, next: readonly Piece[]): void {
-    const { pieces } = this;
-    const same = (old: Piece, now: Piece) => old === now && now.laid === now.rows;
-    let end = pieces.length - kept;
-    let first = 0;
-    let last = next.length;
-    while (from < end && first < last && same(pieces[from]!, next[first]!)) {
-      from += 1;
-      first += 1;
-    }
-    while (end > from && last > first && same(pieces[end - 1]!, next[last - 1]!)) {
-      end -= 1;
-      last -= 1;
-    }
     this.stale = undefined;
-    if (from === end && first === last) return;
-    const count = (start: number, stop: number) => {
-      let sum = 0;
-      for (let at = start; at < stop; at += 1) sum += pieces[at]!.laid?.length ?? 0;
-      return sum;
-    };
-    const removed = count(from, end);
-    const offset =
-      from < pieces.length - end ? count(0, from) : this.list.length - 1 - count(end, pieces.length) - removed;
-    for (let at = from; at < end; at += 1) {
-      const piece = pieces[at]!;
-      piece.laid = undefined;
-      if (this.byId.get(piece.row.id) === piece) this.byId.delete(piece.row.id);
+    const { pieces } = this;
+    const parts = changed(pieces, from, pieces.length - kept, next);
+    if (!parts.length) return;
+    let walked = parts[0]!.from;
+    let at = this.offset(walked);
+    const changes: Change[] = [];
+    for (const { from: start, to, pieces: placed } of parts) {
+      at += this.count(walked, start);
+      const count = this.count(start, to);
+      changes.push({ at, count, rows: placed.flatMap((piece) => piece.rows) });
+      at += count;
+      walked = to;
     }
-    const placed: MetalRow[] = [];
-    const laid = next.slice(first, last);
-    for (const piece of laid) {
-      piece.laid = piece.rows;
-      this.byId.set(piece.row.id, piece);
-      for (const row of piece.rows) placed.push(row);
-      for (const part of piece.drawn.parts)
-        if (isCapture(part) && this.read.get(part.capture)?.row !== part.row) this.unread.set(part.capture, part);
-    }
-    replace(pieces, from, end - from, laid);
-    this.list.replace(offset, removed, placed);
+    for (const { from: start, to } of parts)
+      for (const piece of pieces.slice(start, to)) {
+        piece.laid = undefined;
+        if (this.byId.get(piece.row.id) === piece) this.byId.delete(piece.row.id);
+      }
+    for (const { pieces: placed } of parts)
+      for (const piece of placed) {
+        piece.laid = piece.rows;
+        this.byId.set(piece.row.id, piece);
+        for (const part of piece.drawn.parts)
+          if (isCapture(part) && this.read.get(part.capture)?.row !== part.row) this.unread.set(part.capture, part);
+      }
+    for (const { from: start, to, pieces: placed } of parts.reverse()) replace(pieces, start, to - start, placed);
+    this.list.change(changes);
+  }
+
+  /** The list's rows of the pieces from `start` to `end`. */
+  private count(start: number, end: number): number {
+    let sum = 0;
+    for (let at = start; at < end; at += 1) sum += this.pieces[at]!.laid?.length ?? 0;
+    return sum;
+  }
+
+  /** Where piece `at` starts in the list, counted from the nearer end. */
+  private offset(at: number): number {
+    const { length } = this.pieces;
+    return at < length - at ? this.count(0, at) : this.list.length - 1 - this.count(at, length);
   }
 
   /** Mounts the newest captured rows, and reads the older ones a few at a time (`soon`). */
@@ -486,6 +488,32 @@ export class RowSource {
 
 /** Rows that also read `MetalTurnEnv`: a turn's header and its footer. */
 const TURN_KINDS = new Set([WORKED, WORKING, "turnSummary"]);
+
+/** A part of the list's pieces, from `from` to `to`, and what stands there now. */
+type Part = { from: number; to: number; pieces: readonly Piece[] };
+
+/** The parts of `old`, between `from` and `end`, that differ in `next`: a piece that stands as it is is in none. */
+function changed(old: readonly Piece[], from: number, end: number, next: readonly Piece[]): Part[] {
+  const stands = (piece: Piece) => piece.laid === piece.rows;
+  const parts: Part[] = [];
+  let at = from;
+  let now = 0;
+  while (at < end || now < next.length) {
+    const start = at;
+    const first = now;
+    while (now < next.length && !stands(next[now]!)) now += 1;
+    if (now === next.length) at = end;
+    while (at < end && old[at] !== next[now]) at += 1;
+    // A piece that stood somewhere else: all after it is put in again.
+    if (at === end) now = next.length;
+    if (at > start || now > first) parts.push({ from: start, to: at, pieces: next.slice(first, now) });
+    while (at < end && now < next.length && old[at] === next[now] && stands(next[now]!)) {
+      at += 1;
+      now += 1;
+    }
+  }
+  return parts;
+}
 
 const inBox = (row: MetalRow, run: string[] | undefined): MetalRow => (run === undefined ? row : { ...row, run });
 

@@ -39,19 +39,28 @@ setNativeHost((method, params) => {
 const own: number[] = [];
 let depth = 0;
 let spent = 0;
+let running = false;
+/// Comes after the task it is posted in and before any the source posts in it.
+const taskEnd = new MessageChannel();
+taskEnd.port1.onmessage = () => {
+  own.push(spent);
+  spent = 0;
+  running = false;
+};
 const source = RowSource.prototype as unknown as Record<string, (...args: unknown[]) => unknown>;
 for (const name of ["update", "disclosed", "captured", "work", "flush"]) {
   const run = source[name]!;
   // The name is what the bench's profile knows the source's own time by.
   source[name] = function metalRowsOwn(this: RowSource, ...args: unknown[]) {
     if (depth > 0) return run.apply(this, args);
+    if (!running) taskEnd.port2.postMessage(0);
+    running = true;
     depth = 1;
     const from = performance.now();
     try {
       return run.apply(this, args);
     } finally {
       depth = 0;
-      if (spent === 0) setTimeout(() => (own.push(spent), (spent = 0)), 0);
       spent += performance.now() - from;
     }
   };
