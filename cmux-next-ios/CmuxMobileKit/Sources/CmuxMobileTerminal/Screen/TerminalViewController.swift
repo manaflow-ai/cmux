@@ -3235,6 +3235,11 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         readingMark = nil
         readingMarkAwaitsReport = false
         restoredMark = nil
+        // (The rows read for it, as in `dropPendingRestore`.)
+        if rebuild == nil {
+            replayRows = nil
+            placeAwaitsRows = false
+        }
         sizingLog.notice("reading mark dropped: the person went to the prompt")
         probeNote("place DROPPED: the person went to the prompt during a replay (state=\(scroll.state))")
     }
@@ -4190,9 +4195,10 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// The last request was for a row among the newest ones, by the row count of then.
     private var requestedNewest = false
     /// The last request was for a row among the newest ones (a page dragged down to its end), which
-    /// Ghostty follows from then on: its frames are at the newest rows, not at that one.
+    /// Ghostty follows from then on: its frames are at the newest rows, not at that one. (Not a row far from
+    /// them: a report from before the request can still say the viewport is at the end.)
     private var requestFollows: Bool {
-        !surface.newestRowsRequested && viewportTracker.reportedSinceRequest && scrollbar.offset == scrollbar.total - max(1, surfaceRows)
+        requestedNewest && !surface.newestRowsRequested && viewportTracker.reportedSinceRequest && scrollbar.offset == scrollbar.total - max(1, surfaceRows)
     }
     /// It was not heard yet whether Ghostty follows from that row or stays at it.
     private var requestMayFollow: Bool {

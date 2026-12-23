@@ -132,7 +132,7 @@ final class TerminalScrollWhileStreamingUITests: XCTestCase {
             XCTAssertGreaterThan(phases[key]?["frames"] as? Int ?? 0, 10, "frames measured in \(key)")
         }
         for (key, stats) in phases {
-            XCTAssertEqual(stats["misplacedFrames"] as? Int, 0, "\(key): frames placed where their rows do not belong: \(scroll["misplaced"] ?? "-")")
+            Self.expectRowsInPlace(key, stats, scroll)
             XCTAssertEqual(stats["blankFrames"] as? Int, 0, "\(key): frames with blank rows: \(scroll["blank"] ?? "-")")
             if key.hasPrefix("reading") {
                 XCTAssertEqual(stats["readerMovedFrames"] as? Int, 0, "\(key): the reader's rows moved (at most \(stats["readerMovedMaxPt"] ?? "-") pt)")
@@ -150,6 +150,15 @@ final class TerminalScrollWhileStreamingUITests: XCTestCase {
     /// Whether this test process launched the bench once already: the first launch on a fresh
     /// simulator draws nothing for its first seconds (``AgentCLIHybridBenchUITests``).
     @MainActor private static var warmedUp = false
+
+    /// No frame of other rows than belong where it is. Ghostty can draw its next frame into the buffer on
+    /// screen: a frame the page placed right then shows the rows of the next viewport for a refresh or two.
+    /// The page cannot help those; they are few, and more of them is a failure too.
+    static func expectRowsInPlace(_ key: String, _ stats: [String: Any], _ scroll: [String: Any], file: StaticString = #filePath, line: UInt = #line) {
+        let misplaced = stats["misplacedFrames"] as? Int ?? .max, redrawn = stats["redrawnFrames"] as? Int ?? 0
+        XCTAssertEqual(misplaced - redrawn, 0, "\(key): frames placed where their rows do not belong: \(scroll["misplaced"] ?? "-")", file: file, line: line)
+        XCTAssertLessThanOrEqual(redrawn, 3, "\(key): frames whose buffer was drawn into on screen: \(scroll["misplaced"] ?? "-")", file: file, line: line)
+    }
 
     /// Returns the screen's counters.
     @MainActor @discardableResult
@@ -190,7 +199,7 @@ final class TerminalScrollWhileStreamingUITests: XCTestCase {
         for (key, phase) in phases {
             // No frame of other rows.
             if rowsStay {
-                XCTAssertEqual(phase["misplacedFrames"] as? Int, 0, "\(key): frames placed where their rows do not belong: \(scroll["misplaced"] ?? "-")")
+                Self.expectRowsInPlace(key, phase, scroll)
             }
             // Never a blank page. `cat` under the flood is reported, not asserted: with about 290 new rows
             // per display frame and a page of rows pruned every other frame, consecutive frames share

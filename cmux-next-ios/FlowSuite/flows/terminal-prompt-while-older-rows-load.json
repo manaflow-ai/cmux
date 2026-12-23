@@ -1,6 +1,6 @@
 {
   "id": "terminal-prompt-while-older-rows-load",
-  "title": "Typing or Jump to bottom while older rows load: the page goes to the prompt and stays there",
+  "title": "A key typed while older rows load: the page goes to the prompt and stays there",
   "source": [
     "regression:terminal-prompt-while-older-rows-load",
     "aziz:2026-12-21"

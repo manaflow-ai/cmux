@@ -121,7 +121,7 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
         XCTAssertGreaterThan(asks.min() ?? 0, 1500, "older rows were asked for with the reader at the oldest row held (offsets \(asks)): the page stopped there until they came")
         let phases = scroll["phases"] as? [String: [String: Any]] ?? [:]
         for (key, stats) in phases {
-            XCTAssertEqual(stats["misplacedFrames"] as? Int, 0, "\(key): frames placed where their rows do not belong: \(scroll["misplaced"] ?? "-")")
+            TerminalScrollWhileStreamingUITests.expectRowsInPlace(key, stats, scroll)
             XCTAssertEqual(stats["blankFrames"] as? Int, 0, "\(key): frames with blank rows: \(scroll["blank"] ?? "-")")
             XCTAssertEqual(stats["emptyFrames"] as? Int, 0, "\(key): frames mostly of background where the terminal has rows")
             XCTAssertEqual(stats["topGapFrames"] as? Int, 0, "\(key): the first row rested below the top bar (at most \(stats["topGapMaxPt"] ?? "-") pt)")
@@ -253,17 +253,20 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
         said.name = "\(name)-false-top"
         said.lifetime = .keepAlways
         add(said)
+        var caught = false
         if askedByPlace {
-            // (The next flick's finger can be down before the rows are in: that fling is over.)
+            // (The next flick's finger can be down before the rows are in: that fling is over, and none is left to go on.)
             let flings = later.filter { $0.contains("a fling ran into the oldest row held") || $0.contains("F reset: ") }
             let left = zip(flings, flings.dropFirst()).filter { $0.contains("a fling ran into") && $1.contains("reset: no finger") }
-            try XCTSkipIf(left.isEmpty, "every fling that ran into the oldest row held was caught by the next flick: \(flings)")
-            XCTAssertGreaterThan(carried.count, 0, "a fling that ran into the oldest row held did not go on into the rows that came: \(ran) \(stopped)")
+            XCTAssertGreaterThan(ran.count, 0, "no fling ran into the oldest row held: nothing was tried")
+            caught = !ran.isEmpty && left.isEmpty
+            if !caught { XCTAssertGreaterThan(carried.count, 0, "a fling that ran into the oldest row held did not go on into the rows that came: \(ran) \(stopped)") }
         } else {
             XCTAssertEqual(ran.count, 0, "a fling ran into a row that is not the start of the history, \(ran.count) times (it came to rest there \(stopped.count) times): \(ran)")
             XCTAssertEqual(stopped.count, 0, "a fling stopped at a row that is not the start of the history, \(stopped.count) times: \(stopped)")
         }
         XCTAssertEqual(timeline.filter { $0.contains("place DROPPED") }.count, 0, "a reader lost their place: \(timeline.filter { $0.contains("DROPPED") })")
+        try XCTSkipIf(caught, "every fling that ran into the oldest row held was caught by the next flick")
     }
 
     /// XCUITest waits for an idle app before and after each touch it sends, and an app that draws
@@ -368,7 +371,7 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
         XCTAssertEqual(timeline.filter { $0.contains("place DROPPED") }.count, 0, "a reader lost their place: \(timeline.filter { $0.contains("DROPPED") })")
         let phases = scroll["phases"] as? [String: [String: Any]] ?? [:]
         for (key, stats) in phases {
-            XCTAssertEqual(stats["misplacedFrames"] as? Int, 0, "\(key): frames placed where their rows do not belong: \(scroll["misplaced"] ?? "-")")
+            TerminalScrollWhileStreamingUITests.expectRowsInPlace(key, stats, scroll)
             XCTAssertEqual(stats["blankFrames"] as? Int, 0, "\(key): frames with blank rows: \(scroll["blank"] ?? "-")")
             XCTAssertEqual(stats["emptyFrames"] as? Int, 0, "\(key): frames mostly of background where the terminal has rows")
             if key.hasPrefix("reading") {
@@ -853,7 +856,7 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
         XCTAssertEqual(rebuilt["bareFrames"] as? Int, 0, "frames with the rows being rebuilt and nothing over them: \(rebuilt)")
         XCTAssertFalse(phases.keys.filter { $0.hasPrefix("reading") }.isEmpty, "the page was never at rest above the prompt: \(phases.keys.sorted())")
         for (key, stats) in phases where !key.hasPrefix("interacting") {
-            XCTAssertEqual(stats["misplacedFrames"] as? Int, 0, "\(key): frames placed where their rows do not belong: \(scroll["misplaced"] ?? "-")")
+            TerminalScrollWhileStreamingUITests.expectRowsInPlace(key, stats, scroll)
             XCTAssertEqual(stats["blankFrames"] as? Int, 0, "\(key): frames with blank rows: \(scroll["blank"] ?? "-")")
             XCTAssertEqual(stats["emptyFrames"] as? Int, 0, "\(key): frames mostly of background where the terminal has rows")
             XCTAssertEqual(stats["topGapFrames"] as? Int, 0, "\(key): the first row rested below the top bar (at most \(stats["topGapMaxPt"] ?? "-") pt): \(scroll["topGap"] ?? "-")")
@@ -941,7 +944,7 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
             XCTAssertEqual(stats["emptyFrames"] as? Int, 0,
                            "\(key): frames mostly of background where the terminal has rows (a run of \(stats["leadingEmptyRowsMax"] ?? "-") from the top)")
             XCTAssertEqual(stats["topGapFrames"] as? Int, 0, "\(key): the first row rested below the top bar (at most \(stats["topGapMaxPt"] ?? "-") pt)")
-            XCTAssertEqual(stats["misplacedFrames"] as? Int, 0, "\(key): frames placed where their rows do not belong: \(scroll["misplaced"] ?? "-")")
+            TerminalScrollWhileStreamingUITests.expectRowsInPlace(key, stats, scroll)
         }
     }
 }

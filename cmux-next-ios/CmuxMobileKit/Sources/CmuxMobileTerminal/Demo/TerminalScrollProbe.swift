@@ -163,6 +163,8 @@ public final class TerminalScrollProbe {
         var hitchMs = 0.0
         var seconds = 0.0
         var misplaced = 0
+        /// Those of them that were right as they were presented (`Sample.redrawn`).
+        var redrawn = 0
         var readerMoved = 0
         var readerMovedMaxPt = 0.0
         var blank = 0
@@ -285,8 +287,6 @@ public final class TerminalScrollProbe {
     /// Frames placed at a viewport asked for after they were drawn.
     private var olderFrames = 0
     private var olderFramesLog: [String] = []
-    /// Frames of other rows that were right as they were presented (`Sample.redrawn`).
-    private var redrawnFrames = 0
     private var replaysHeld = 0
 
     /// Whether this replay's count is one from inside it (`midReplayReports`). Not the first
@@ -806,8 +806,8 @@ public final class TerminalScrollProbe {
             bucket.compared += compared
             let misplaced = compared >= 4 && differs * 10 > compared * 3
             if misplaced {
-                // (Not a frame the page put at the wrong place, and none it could have placed better.)
-                if sample.redrawn { redrawnFrames += 1 } else { bucket.misplaced += 1 }
+                bucket.misplaced += 1
+                if sample.redrawn { bucket.redrawn += 1 }
                 if misplacedLog.count < 24 {
                     // With how the screen placed it, and the frames before the first of a run.
                     let before = lastMisplaced ? "" : " after: " + recentTexts.dropLast().joined(separator: " / ")
@@ -1051,6 +1051,7 @@ public final class TerminalScrollProbe {
                 "hitches": bucket.hitches,
                 "hitchMsPerS": bucket.seconds > 0 ? round1(bucket.hitchMs / bucket.seconds) : 0,
                 "misplacedFrames": bucket.misplaced,
+                "redrawnFrames": bucket.redrawn,
                 "rowsCompared": bucket.compared,
                 "blankFrames": bucket.blank,
                 "emptyFrames": bucket.empty,
@@ -1123,7 +1124,7 @@ public final class TerminalScrollProbe {
                 "firstRow": ["rests": firstRow.rests, "restFrames": firstRow.restFrames],
                 "jumpRowMissingFrames": jumpRowMissing.frames, "jumpRowBlinks": jumpRowBlinks.frames,
                 "otherRowsAfterRebuild": otherRows, "otherRows": otherRowsLog,
-                "olderFramesShown": olderFrames, "olderFrames": olderFramesLog, "redrawnFrames": redrawnFrames,
+                "olderFramesShown": olderFrames, "olderFrames": olderFramesLog,
                 "hitched": hitchLog, "trace": traceLog, "followBack": followBackLog, "readerMoved": readerMovedLog, "topGap": topGapLog,
                 "followLag": followLagLog]
     }

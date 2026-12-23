@@ -5,7 +5,9 @@
     "regression:terminal-dropped-rows-one-frame",
     "aziz:2026-12-21"
   ],
-  "kit": [],
+  "kit": [
+    "CmuxMobileTerminalTests/TerminalHistoryPruneTests"
+  ],
   "ui": [
     "TerminalScrollWhileStreamingUITests"
   ],
