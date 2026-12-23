@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51365839340",
+  "recorded_at": "2026-12-23T15:27:09Z",
+  "reason": "cmux-tui de60a226ee03 changes the image's cmux-tui (pinned ba0a08666f53)",
+  "dry_run": false,
+  "cmux_tui": "de60a226ee038cdfc647203511c4f7eb39e2c783",
+  "fixes": [
+    {
+      "sha": "de60a226ee038cdfc647203511c4f7eb39e2c783",
+      "mergedAt": "2026-12-23T14:54:05Z",
+      "subject": "test(cmux-tui): detect kept workspace terminal exit in scroll_event_rate (#88102)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-23T15:27:09Z",
+    "snapshot_id": "sh-28d6912cf21b40bab93d9fd9ad48b904",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51365839340): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "56813d262deed9b673b62645bd054439e18d35e3",
+    "image": "cloud-native-auto-de60a226-51365839340-1",
+    "revision": "ci-51365839340-1",
+    "at": "2026-12-23T15:27:09Z"
+  },
+  "rolled_back": false
+}
