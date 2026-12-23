@@ -196,7 +196,7 @@ final class ListBenchFrames {
                                      until: gridEnd + refresh)
         let screenIntervals = zip(slots.dropFirst(), slots).map { Double($0 - $1) * refreshMs }
         let screen = screenIntervals.count >= 2 ? Intervals(screenIntervals, refreshMs: refreshMs) : ticks
-        let source = screenIntervals.count < 2 ? -1 : presents.isEmpty ? 0 : presents.contains { !$0.reported } ? 2 : 1
+        let source = screenIntervals.count < 2 ? -1 : presents.isEmpty ? 0 : presents.contains(where: { !$0.reported }) ? 2 : 1
         let gpu = taken?.gpuMs ?? [], render = taken?.renderCpuMs ?? []
         return Summary(
             frames: screen.frames, p50: screen.p50, p95: screen.p95, p99: screen.p99, max: screen.max,

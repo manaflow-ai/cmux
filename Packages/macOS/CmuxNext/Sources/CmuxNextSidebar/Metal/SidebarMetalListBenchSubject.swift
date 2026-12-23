@@ -55,12 +55,15 @@ public final class SidebarMetalListBenchSubject: ListBenchSubject {
     /// visible slot neither fills is blank, one both fill is doubled (r19 over-list fling: a slot under the pointer
     /// showed nothing and the row "unread menu" showed twice, while the built frame counted no blank row).
     public func screenCheck() -> ListBenchScreen {
-        guard let metal = base.list.metal, let clip = base.list.enclosingScrollView?.contentView else {
-            return ListBenchScreen(blank: base.blankSlots())
-        }
-        let surface = metal.view.surface
+        guard let surface = base.list.metal?.view.surface else { return ListBenchScreen(blank: base.blankSlots()) }
         let presented = surface.presents.newestPresented
-        guard let frame = shown[presented > 0 ? presented : surface.frameSerial] ?? shown[surface.frameSerial] else {
+        return screenCheck(of: shown[presented] == nil ? surface.frameSerial : presented)
+    }
+
+    /// The check against the frame of `serial` (one of the last 16 made; else today's subject's blank slots).
+    func screenCheck(of serial: Int) -> ListBenchScreen {
+        guard let metal = base.list.metal, let clip = base.list.enclosingScrollView?.contentView,
+              let frame = shown[serial] else {
             return ListBenchScreen(blank: base.blankSlots())
         }
         var check = ListBenchScreen()

@@ -38,31 +38,34 @@ struct SidebarMetalScreenCheckTests {
             metal.view.setNeedsRedraw()
             metal.view.surface.drawIfNeeded(layer: layer, now: max(metal.view.engine.now, CACurrentMediaTime()))
         }
+        // The frame just made, whenever the GPU presents it (the bench reads the newest presented).
+        func check() -> ListBenchScreen { bench.screenCheck(of: metal.view.surface.frameSerial) }
         draw()
-        let still = bench.screenCheck()
+        #expect(metal.view.surface.frameSerial > 0, "no frame was made")
+        let still = check()
         #expect(still == ListBenchScreen(), "a settled list: \(still)")
 
         let view = try #require(list.rowViews[key]?.layer, "the selected row has no view")
         #expect(view.isHidden, "the Metal list draws the selected row with its view hidden")
         view.isHidden = false
-        let twice = bench.screenCheck()
+        let twice = check()
         #expect(twice.doubled == 1, "the row's view shows over the Metal row: \(twice)")
         view.isHidden = true
 
         // The Metal list leaves the row to its view (live), and the view is hidden: the slot shows nothing.
         metal.liveRows.insert(key)
         draw()
-        let empty = bench.screenCheck()
+        let empty = check()
         #expect(empty.blank == 1, "a slot neither fills: \(empty)")
         metal.liveRows.remove(key)
         draw()
-        #expect(bench.screenCheck().blank == 0)
+        #expect(check().blank == 0)
 
         // The clip moved and no frame was made for it yet: the frame on screen lags the views.
         subject.scrollOffset = 40
-        #expect(bench.screenCheck().lagging, "the frame on screen at the old offset does not lag")
+        #expect(check().lagging, "the frame on screen at the old offset does not lag")
         draw()
-        #expect(!bench.screenCheck().lagging)
+        #expect(!check().lagging)
     }
 
     private func settle(_ metal: SidebarMetalList, _ subject: SidebarListBenchSubject) {
