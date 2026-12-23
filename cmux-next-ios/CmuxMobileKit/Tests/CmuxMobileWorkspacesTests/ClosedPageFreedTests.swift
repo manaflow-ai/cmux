@@ -26,6 +26,8 @@ import UIKit
         }
         var count: Int { made.count }
         var alive: Int { made.count { $0() != nil } }
+        /// Diagnostic: which canaries live, in the order they were made.
+        var mask: String { made.map { $0() != nil ? "1" : "0" }.joined() }
     }
 
     @Observable @MainActor final class Path { var ids: [String] = [] }
@@ -105,11 +107,48 @@ import UIKit
         #expect(canaries.alive == 0, "\(canaries.alive) of \(canaries.count) pages still held")
     }
 
+<<<<<<< da631ae4254a330c97f3999389017573913b2417
     /// The tab view's slot: a source while it shows, nil once it is taken out; and whether its grid shows.
     @Observable @MainActor final class Slot {
         var source: PageSource?
         var grid = false
     }
+=======
+    /// Diagnostic: which page stays held, for how long, and whether the window's teardown frees it.
+    @Test func diagWhichPageIsHeld() async throws {
+        for round in 0 ..< 5 {
+            let store = AppStore.mock(tabMemory: .inMemory())
+            let path = Path()
+            let canaries = Canaries()
+            var window: UIWindow? = host(Stack(store: store, path: path, canaries: canaries))
+            let ids = Array(store.workspaces.filter { store.openingTab(for: $0) != nil }.prefix(3).map(\.id))
+            var steps: [String] = []
+            for id in ids {
+                path.ids = [id]
+                await settle(window!) { store.lastTabByWorkspace[id] != nil }
+                steps.append("open \(id) \(canaries.mask)")
+                path.ids = []
+                let start = ContinuousClock.now
+                await settle(window!) { canaries.alive == 0 }
+                steps.append("close \(canaries.mask) \(ContinuousClock.now - start)")
+            }
+            for _ in 0 ..< 500 where canaries.alive > 0 {
+                window!.rootViewController?.view.layoutIfNeeded()
+                try? await Task.sleep(for: .milliseconds(10)) // diagnostic
+            }
+            steps.append("+5s \(canaries.mask)")
+            window!.isHidden = true
+            window!.rootViewController = nil
+            window = nil
+            for _ in 0 ..< 100 where canaries.alive > 0 { try? await Task.sleep(for: .milliseconds(10)) } // diagnostic
+            steps.append("windowGone \(canaries.mask)")
+            Issue.record("DIAG round \(round): \(steps.joined(separator: " | "))")
+        }
+    }
+
+    /// The tab view's slot: a source while it shows, nil once it is taken out.
+    @Observable @MainActor final class Slot { var source: PageSource? }
+>>>>>>> d6c0ea1edd5d86197ae72bfaa9efd1e2f983e1bd
 
     struct Slotted: View {
         @Bindable var slot: Slot
