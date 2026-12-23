@@ -39,10 +39,11 @@ import UIKit
         var body: some View { TabsView(source: source, isShowingOverview: $grid.shows).tabsKitTheme(theme) }
     }
 
-    @Test func theCardsAreNotRunForEachFrameOfTheirFade() async {
-        let source = CardSource(), grid = Grid()
+    /// Opens the grid on `screen` as soon as its cards are built and waits for its rest. Returns the
+    /// most a card ran meanwhile (not t0, the page's own card, built as the page lands on it).
+    private func mostRunsOpening(_ screen: some View, _ source: CardSource, _ grid: Grid) async -> Int {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
-        window.rootViewController = UIHostingController(rootView: Screen(source: source, grid: grid, theme: TabsKitTheme()))
+        window.rootViewController = UIHostingController(rootView: screen)
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
         func turn() async {
@@ -56,9 +57,22 @@ import UIKit
         grid.shows = true
         for _ in 0 ..< 3000 where !source.gridRests { await turn() }
         #expect(source.gridRests, "the grid never came to rest")
-        // t0 is the page's own card, built as the page lands on it. No other is run for one of the
-        // fade's frames (about 35); a few runs are left for changes of a card's own.
-        let most = source.cardRuns.filter { $0.key != "t0" }.values.max() ?? 0
+        return source.cardRuns.filter { $0.key != "t0" }.values.max() ?? 0
+    }
+
+    /// The first grid in the process, opened and left uncounted: for its first half second SwiftUI
+    /// runs every card on each of the grid's frames, equal or not (none on any later opening,
+    /// however soon after its screen appears).
+    private func openTheFirstGrid() async {
+        let source = CardSource(), grid = Grid()
+        _ = await mostRunsOpening(Screen(source: source, grid: grid, theme: TabsKitTheme()), source, grid)
+    }
+
+    /// The fade is about 35 frames; a few runs are left for changes of a card's own.
+    @Test func theCardsAreNotRunForEachFrameOfTheirFade() async {
+        await openTheFirstGrid()
+        let source = CardSource(), grid = Grid()
+        let most = await mostRunsOpening(Screen(source: source, grid: grid, theme: TabsKitTheme()), source, grid)
         #expect(most <= 5, "a card ran \(most) times while the grid opened: \(source.cardRuns)")
     }
 }
