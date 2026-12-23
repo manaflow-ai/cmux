@@ -2,10 +2,11 @@
 // The page's transcript with the app's row source beside it, as App.tsx mounts them, for the theme's colours the page
 // tells the app (metalRows/colors.ts, metal-colors.browser.test.ts): `theme` applies a theme as the host does (the shared
 // web theme, then the pane's), `show` draws a chat of two turns up to the first, `more` lets the second come, and `batches`
-// is every batch the app was sent.
+// is every batch the app was sent; `display` is the host's display event, for the chat's look (metalRows/look.ts).
 import { useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { VirtualTranscript } from "../../src/agent-session/acpmux/App";
+import { setChatDisplay } from "../../src/agent-session/acpmux/chatDisplay";
 import { turnViewFrom } from "../../src/agent-session/acpmux/conversation/turns";
 import { AcpmuxDirectClient } from "../../src/agent-session/acpmux/direct";
 import { METAL_ROWS_EVENT } from "../../src/agent-session/acpmux/metalRows/asked";
@@ -119,12 +120,18 @@ async function more(): Promise<MetalBatch[]> {
 /// Resolves once `count` batches carried colours.
 const colored = (count: number) => until(() => batches.filter((batch) => batch.colors).length >= count);
 
+/// The host's `display` event (chatDisplay.ts): the person's chat display keys.
+const display = (values: Record<string, unknown>) => setChatDisplay(values);
+/// Every look the app was told, and a wait until it was told `count`.
+const looks = () => batches.flatMap((batch) => (batch.look ? [batch.look] : []));
+const looked = (count: number) => until(() => looks().length >= count);
+
 const root = document.getElementById("root")!;
 document.documentElement.style.height = document.body.style.height = "100%";
 document.body.style.margin = "0";
 Object.assign(root.style, { height: "100%", display: "flex", flexDirection: "column" });
 createRoot(root).render(<Pane />);
 
-const page = { theme, show, more, colored, batches: () => batches };
+const page = { theme, show, more, colored, display, looks, looked, batches: () => batches };
 export type MetalColorsPage = typeof page;
 (window as unknown as { __metalColors: MetalColorsPage }).__metalColors = page;

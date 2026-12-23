@@ -3,14 +3,17 @@
 // stylesheets (metalRows/colors.ts) and sends them with a list's first batch, and again once they change. Real WebKit, the
 // app's engine, on the pane's CSS (browser/metal-colors.harness.tsx), the theme applied as the host applies it. The default
 // themes' colours are recorded for the app's own tables (MetalTranscript/page-colors.json, PageColorsTests.swift);
-// PAGE_COLORS_RECORD=1 writes them again.
+// PAGE_COLORS_RECORD=1 writes them again. The chat's look (metalRows/look.ts) goes the same way: told with a list's first
+// batch once the page has the host's display, and again once it changes.
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import { webkit, type Browser, type Page } from "playwright";
 import { readWebThemeBootstrap } from "../dev-server/galleryHost";
 import { PAGE_COLOR_ROLES } from "../src/agent-session/acpmux/metalRows/colors";
+import { fontFamilies } from "../src/agent-session/acpmux/metalRows/look";
 import type { MetalColors } from "../src/agent-session/acpmux/metalRows/schema";
+import { TERMINAL_FONT_FALLBACK_STACK } from "../src/appearance";
 import { parseGhosttyTheme, type GhosttyTheme } from "../src/gallery/theme/ghostty";
 import { agentPaneTheme, themeTokens, webThemePayload } from "../src/gallery/theme/web";
 import { deriveAppTheme } from "../src/theme/appTheme";
@@ -35,9 +38,9 @@ await requireBrowserLane("metal-colors.browser.test.ts", async () => {
 
   /** What the host applies for `theme` (AgentPaneTheme.swift `script`); `seeThrough`: the window is translucent, its
    * page clear (AgentPaneTheme.pageColor). */
-  const payloads = (theme: GhosttyTheme, seeThrough = false, transition = "0ms") => {
+  const payloads = (theme: GhosttyTheme, seeThrough = false, transition = "0ms", fontFamily?: string) => {
     const tokens = themeTokens(theme);
-    const web = webThemePayload(tokens, deriveAppTheme(theme, "neutral"), seeThrough);
+    const web = webThemePayload(tokens, deriveAppTheme(theme, "neutral"), seeThrough, { fontFamily });
     return {
       web: { ...web, transition: { ...web.transition, duration: transition } },
       agent: agentPaneTheme(tokens, false, seeThrough),
@@ -76,10 +79,11 @@ await requireBrowserLane("metal-colors.browser.test.ts", async () => {
     return page;
   }
 
-  const apply = (page: Page, theme: GhosttyTheme, seeThrough = false, transition = "0ms") =>
+  /** `fontFamily`: the terminal's font, which the theme's payload carries. */
+  const apply = (page: Page, theme: GhosttyTheme, seeThrough = false, transition = "0ms", fontFamily?: string) =>
     page.evaluate(
       ({ web, agent }) => (window as any).__metalColors.theme(web, agent),
-      payloads(theme, seeThrough, transition),
+      payloads(theme, seeThrough, transition, fontFamily),
     );
 
   const drawn = new Map<string, MetalColors>();
@@ -164,6 +168,104 @@ await requireBrowserLane("metal-colors.browser.test.ts", async () => {
       expect(next.some((batch) => batch.ops.length > 0)).toBe(true);
       expect(next.filter((batch) => batch.colors)).toEqual([]);
       expect(await inPage(page, (app) => app.batches().filter((batch) => batch.colors).length)).toBe(2);
+    } finally {
+      await page.close();
+    }
+  });
+
+  // The chat's look (metalRows/look.ts): what the person's display asks of the app's rows.
+  /** The code face with no terminal font: the stylesheet's own (conversation.css --cv-mono-default). */
+  const STACK = ["ui-monospace", "SF Mono", "Menlo", "monospace"];
+  /** The terminal font's families after its own (appearance.ts codeFontFamily). */
+  const TERMINAL = fontFamilies(TERMINAL_FONT_FALLBACK_STACK);
+
+  /** A page with the chat's first turn drawn in the default dark theme, after the host's first `display`. */
+  async function looking(): Promise<Page> {
+    const page = await open();
+    await apply(page, DARK);
+    await inPage(page, (app) => app.show());
+    await inPage(page, (app) => app.display({}));
+    await inPage(page, (app) => app.looked(1));
+    return page;
+  }
+
+  /** The host's `display` event, `values` its keys, and the look the app is told of it (`count` looks in all by then). */
+  const display = (page: Page, values: Record<string, unknown>, count: number) =>
+    page.evaluate(
+      async ({ values, count }) => {
+        const app = (window as any).__metalColors as MetalColorsPage;
+        app.display(values);
+        await app.looked(count);
+        return app.looks().at(-1)!;
+      },
+      { values, count },
+    );
+
+  test("the look: told once the page has the display, plain by default, and nothing more while it stands", async () => {
+    const page = await open();
+    try {
+      await apply(page, DARK);
+      await inPage(page, (app) => app.show());
+      // Before the host's first display the page draws the defaults without knowing they are the person's: it says
+      // nothing of the look, so nothing claims it is not plain.
+      expect(await inPage(page, (app) => app.looks())).toEqual([]);
+      expect(await display(page, {}, 1)).toEqual({ plain: true, mono: STACK });
+      // The same display, the same theme, then the next turn: its batches carry no look, and none came between.
+      await inPage(page, (app) => app.display({}));
+      await apply(page, DARK);
+      const next = await inPage(page, (app) => app.more());
+      expect(next.some((batch) => batch.ops.length > 0)).toBe(true);
+      expect(next.filter((batch) => batch.look)).toEqual([]);
+      expect(await inPage(page, (app) => app.looks())).toHaveLength(1);
+    } finally {
+      await page.close();
+    }
+  });
+
+  test("another code font changes the look's code face and nothing else", async () => {
+    const page = await looking();
+    try {
+      // The terminal's font, with the host's theme (the shared web theme's `terminal.fontFamily`, then the pane's).
+      await apply(page, DARK, false, "0ms", "Mono Garden");
+      await inPage(page, (app) => app.looked(2));
+      expect((await inPage(page, (app) => app.looks()))[1]).toEqual({
+        plain: true,
+        mono: ["Mono Garden", ...TERMINAL],
+      });
+      // The chat's own code font, in front of it (chatDisplay.ts --cv-mono).
+      const own = await display(page, { "agentPane.display.code.family": "Fern Code" }, 3);
+      expect(own).toEqual({ plain: true, mono: ["Fern Code", "Mono Garden", ...TERMINAL] });
+    } finally {
+      await page.close();
+    }
+  });
+
+  test("the column: the person's width in px, 0 for Full Width, none at the default", async () => {
+    const page = await looking();
+    try {
+      expect(await display(page, { "agentPane.display.width": 960 }, 2)).toEqual({
+        plain: true,
+        column: 960,
+        mono: STACK,
+      });
+      const full = { "agentPane.display.width": 960, "agentPane.display.fullWidth": true };
+      expect(await display(page, full, 3)).toEqual({ plain: true, column: 0, mono: STACK });
+      expect(await display(page, {}, 4)).toEqual({ plain: true, mono: STACK });
+    } finally {
+      await page.close();
+    }
+  });
+
+  test("a size or a font of the person's own is not plain, and back to the default it is again, in the same list", async () => {
+    const page = await looking();
+    try {
+      expect((await display(page, { "agentPane.display.font.size": 16 }, 2)).plain).toBe(false);
+      expect((await display(page, {}, 3)).plain).toBe(true);
+      expect((await display(page, { "agentPane.display.font.preset": "serif" }, 4)).plain).toBe(false);
+      expect((await display(page, {}, 5)).plain).toBe(true);
+      const told = await inPage(page, (app) => app.batches().filter((batch) => batch.look));
+      expect(told.map((batch) => batch.look!.plain)).toEqual([true, false, true, false, true]);
+      expect(new Set(told.map((batch) => batch.g)).size).toBe(1);
     } finally {
       await page.close();
     }

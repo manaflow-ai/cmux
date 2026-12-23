@@ -14,7 +14,17 @@ import { Replies, type Words } from "./md/replies";
 import type { Reply } from "./md/reply";
 import { isBubble, projectRow } from "./projectRow";
 import { replace, RowList, type Change } from "./rowList";
-import type { MetalBatch, MetalColors, MetalFind, MetalInk, MetalOp, MetalPic, MetalReply, MetalRow } from "./schema";
+import type {
+  MetalBatch,
+  MetalColors,
+  MetalFind,
+  MetalInk,
+  MetalLook,
+  MetalOp,
+  MetalPic,
+  MetalReply,
+  MetalRow,
+} from "./schema";
 import { split } from "./split";
 import { Told } from "./told";
 import { flipWrap, WRAP, type Wraps } from "./wraps";
@@ -68,6 +78,8 @@ export type Ports = {
   capture: (wanted: readonly Capture[]) => void;
   /** The theme's colours now (colors.ts); undefined while they cannot be read or are still moving. */
   colors?: () => MetalColors | undefined;
+  /** The chat's look now (look.ts); undefined until the page knows it. */
+  look?: () => MetalLook | undefined;
 };
 
 export class RowSource {
@@ -119,6 +131,8 @@ export class RowSource {
   private finds: MetalFind = CLOSED;
   /** The theme's colours (colors.ts). */
   private readonly colors = new Told(() => this.ports.colors?.());
+  /** The chat's look (look.ts). */
+  private readonly looks = new Told(() => this.ports.look?.());
 
   constructor(
     private readonly session: string,
@@ -170,6 +184,12 @@ export class RowSource {
   /** The theme may have changed: the app is told its colours if they did. */
   recolor(): void {
     this.colors.ask();
+    this.flushSoon();
+  }
+
+  /** The chat's display or the theme may have changed: the app is told the chat's look if it did. */
+  relook(): void {
+    this.looks.ask();
     this.flushSoon();
   }
 
@@ -650,13 +670,15 @@ export class RowSource {
     };
     // A list's first batch carries them; they alone send a batch only once the app has a list.
     const colors = this.colors.next(this.batch === 0);
-    const none = !ops.length && !extra.ink && !extra.pics && !extra.find && !(colors && this.started);
+    const look = this.looks.next(this.batch === 0);
+    const none = !ops.length && !extra.ink && !extra.pics && !extra.find && !((colors || look) && this.started);
     if (none && !(this.open && this.whole) && !(this.sent && this.started)) return;
     if (colors) this.colors.sent(colors);
+    if (look) this.looks.sent(look);
     this.started = true;
     this.busy = true;
     this.open = !this.whole;
-    void this.deliver(ops, this.list.length, this.open, extra, { ...(colors && { colors }) });
+    void this.deliver(ops, this.list.length, this.open, extra, { ...(colors && { colors }), ...(look && { look }) });
   }
 
   /** The list's rows of transcript row `id`, or of the edited-files card that has its id. */
@@ -714,13 +736,14 @@ export class RowSource {
     this.list.restart();
     this.finds = CLOSED;
     this.colors.forget();
+    this.looks.forget();
     this.open = false;
   }
 }
 
 type Extra = Pick<MetalBatch, "ink" | "pics" | "find">;
 /** What the app is told of the page beside the rows (told.ts), on a batch's first part. */
-type PageNews = Pick<MetalBatch, "colors">;
+type PageNews = Pick<MetalBatch, "colors" | "look">;
 const CLOSED: MetalFind = { q: "" };
 const CLOSED_LOOK: Looking = CLOSED;
 

@@ -217,6 +217,8 @@ export type MetalBatch = {
   find?: MetalFind;
   /** The theme's colours (colors.ts): with a list's first batch, and again only once they changed. */
   colors?: MetalColors;
+  /** The chat's look (look.ts): with a list's first batch once the page knows it, and again only once it changed. */
+  look?: MetalLook;
 };
 
 /**
@@ -228,5 +230,12 @@ export type MetalColors = {
   dark: boolean;
   roles: Record<string, readonly [r: number, g: number, b: number, a: number]>;
 };
+
+/**
+ * What the person's chat display asks of the rows. `plain`: the chat draws as the app's own rows do (any other font, size,
+ * look or high contrast is the page's). `column`: the transcript's cap in px at a ui scale of 1, 0 to fill the pane, none
+ * at the default. `mono`: the code face's families in order, unquoted, generics as they are.
+ */
+export type MetalLook = { plain: boolean; column?: number; mono?: string[] };
 
 export type MetalReply = { resync?: boolean };
