@@ -63,6 +63,8 @@ enum MacColor: UInt8, CaseIterable {
     case popover, popoverLine, popoverHover, popoverShade, tooltipShade, popoverRing, popoverDrop
     /// What the pointer lays over an error card's other buttons (`.cv-turn-auth-action:hover`: the accent, which is the text's ink, at 10 %).
     case actionHover
+    /// A name that opens its chat, under the pointer (AgentTag.css): its chip, the text at 16 %, and the ring in it, at 30 %.
+    case senderHover, senderRing
 
     var index: ColorIndex { rawValue }
 }
@@ -162,9 +164,9 @@ enum MacAgentPanePalette {
         let laid = { (over: RGBA, under: RGBA) in
             RGBA(over.r * over.a + under.r * (1 - over.a), over.g * over.a + under.g * (1 - over.a), over.b * over.a + under.b * (1 - over.a))
         }
-        if theme?[String(describing: MacColor.actionHover)] == nil {
-            colors[Int(MacColor.actionHover.rawValue)] = colors[Int(MacColor.text.rawValue)]
-            colors[Int(MacColor.actionHover.rawValue)].a = 0.1
+        for (color, share) in [(MacColor.actionHover, Float(0.1)), (.senderHover, 0.16), (.senderRing, 0.3)] where theme?[String(describing: color)] == nil {
+            colors[Int(color.rawValue)] = colors[Int(MacColor.text.rawValue)]
+            colors[Int(color.rawValue)].a = share
         }
         colors[Int(MacColor.ringTwice.rawValue)] = laid(colors[Int(MacColor.editCardEdge.rawValue)], colors[Int(MacColor.cardRing.rawValue)])
         colors[Int(MacColor.popover.rawValue)] = laid(colors[Int(MacColor.popover.rawValue)], background)

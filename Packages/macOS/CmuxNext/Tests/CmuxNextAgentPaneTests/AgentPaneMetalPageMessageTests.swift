@@ -61,6 +61,17 @@ struct AgentPaneMetalPageMessageTests {
         return (chat, file)
     }
 
+    /// A sender's name that opens their chat is pressed in the page by its own name; one the page sent no chat for is no button.
+    @Test(.timeLimit(.minutes(1))) func aSendersNameOpensTheirChatInThePage() async throws {
+        let line = Room.row("m", "received", ["label": "shed", "word": "The beds are ready.", "tone": 1, "toggle": "open", "sender": "Open shed's chat"])
+        let (chat, file) = try await open([line, Room.row("n", "received", ["label": "barn", "word": "So are the pots.", "tone": 1, "toggle": "open"])])
+        defer { try? FileManager.default.removeItem(at: file) }
+        let press = try await chat.click("shed", "sender")
+        #expect(press["id"] as? String == "m" && press["action"] as? String == "sender")
+        #expect(try await chat.click("shed", "toggle")["action"] as? String == "open")
+        #expect(try #require(chat.rows.first { $0.text.hasPrefix("barn") }).controls.map(\.action) == ["toggle"])
+    }
+
     @Test(.timeLimit(.minutes(1))) func detailsOpenAndCloseInThePage() async throws {
         let (chat, file) = try await open([Self.line, Self.words, Self.details(["open": true, "text": "Message id: msg_1\nWater the beds."])])
         defer { try? FileManager.default.removeItem(at: file) }

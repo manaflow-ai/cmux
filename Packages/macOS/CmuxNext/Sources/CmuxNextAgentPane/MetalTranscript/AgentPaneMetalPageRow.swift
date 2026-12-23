@@ -129,6 +129,8 @@ nonisolated struct AgentPaneMetalPageRow: Codable, Equatable, Sendable {
     var wrap: Bool?
     var tone: Int?
     var at: Double?
+    /// Of a `received`: its sender's name opens their chat, the action `sender`, and this is what that button is called.
+    var sender: String?
     /// Of a call's line: the part of its `label` that Find reads, from and to (UTF-16). The rest, and any other line, is a
     /// summary of what the call holds, which Find leaves out.
     var find: [Int]?

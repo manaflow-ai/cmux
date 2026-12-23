@@ -161,6 +161,38 @@ struct LineHoverTests {
         #expect(shown(18) == [0, 1])
     }
 
+    /// A sender's name that opens their chat is a button on the line: under the pointer it lights alone, in the text's ink on a stronger
+    /// chip, and the line's age stays away; beside it a press opens the message. A name with no chat is the line's.
+    @Test func aSendersNameLightsAlone() throws {
+        func line(_ sender: String) -> TranscriptItem {
+            let fields = ["received", "shed", "The beds are ready.", "1", "1700000000000", sender]
+            return TranscriptItem(id: "m", role: .assistant, kind: .tool, title: MacAgentPaneMarks.card + fields.joined(separator: MacAgentPaneMarks.field), text: [])
+        }
+        let host = try PaneHost(items: [line("Open shed's chat")]), surface = host.view.surface
+        let block = try #require(surface.viewport.frame().blocks.first)
+        let name = try #require(block.block.controls.first { $0.action == "sender" })
+        #expect(name.label == "Open shed's chat" && name.radius == 8 && name.rect.height == 16)
+        let on = CGPoint(x: name.rect.midX, y: CGFloat(block.y) + name.rect.midY), beside = CGPoint(x: name.rect.maxX + 30, y: on.y)
+        #expect(hit(host, on) == "m sender" && hit(host, beside) == "m toggle")
+        let text = surface.renderer.color(MacColor.text.index), ink = surface.renderer.color(MacColor.agentTagInk.index)
+        let wash = SIMD4(text.x, text.y, text.z, 0.16)
+        let rest = drawn(host, at: beside), lit = drawn(host, at: on)
+        #expect(rest.count(ink) == 4 && rest.count(text) == 0 && !rest.fills.contains(wash))
+        #expect(lit.count(text) == 4 && lit.count(ink) == 0 && lit.fills.contains(wash) && lit.icons == rest.icons)
+        #expect(!lit.fills.contains(surface.renderer.color(MacColor.agentTag.index)))
+        /// How much of the line's age shows a while after the pointer came to `point`.
+        func age(_ point: CGPoint, _ now: Double) -> Float {
+            surface.hover(at: point, now: now)
+            return surface.reveal.inks(now + 1, cards: false, host.document.blocks(of:)).first?.ink ?? 0
+        }
+        #expect(age(beside, 10) == 1)
+        #expect(age(on, 20) == 0)
+        #expect(age(beside, 30) == 1)
+
+        let plain = try PaneHost(items: [line("")]), only = try #require(plain.view.surface.viewport.frame().blocks.first)
+        #expect(only.block.controls.map(\.action) == ["toggle"] && only.block.rects.map(\.radius) == [4])
+    }
+
     /// An error card's plain button takes the accent at 10 % (`.cv-turn-auth-action:hover`), not the grey of an icon's button.
     @Test func aFailuresButtonIsWashedInTheAccent() throws {
         let fields = ["error", "The model is busy.", "again=Try again=1\tmodel=Switch model=0", "529"]

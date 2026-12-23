@@ -95,7 +95,7 @@ nonisolated struct AgentPaneMetalPageItem {
         case .error:
             return tool(card(["error", row.label ?? "", actions, row.text ?? "", row.above == nil && Self.isWork(above) ? "row" : "", row.toggle == nil ? "plain" : "", row.word ?? ""]))
         case .received:
-            return tool(card(["received", row.label ?? "", row.word ?? "", String(row.tone ?? 0), row.at.map { String($0) } ?? ""]))
+            return tool(card(["received", row.label ?? "", row.word ?? "", String(row.tone ?? 0), row.at.map { String($0) } ?? "", row.sender ?? ""]))
         case .footer where row.takesNoLine && !row.offersBelow:
             return TranscriptItem(id: row.id, role: .assistant, kind: .tool, title: MacAgentPaneMarks.hidden, text: [])
         case .footer:

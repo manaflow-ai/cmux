@@ -36,10 +36,12 @@ public final class TranscriptSurface {
         hoveredItem = point.flatMap { viewport.item(at: $0) }
         hoveredLink = point.flatMap { viewport.linkRef(at: $0) }
         hoveredCard = point.flatMap { viewport.card(at: $0) }
-        var places = (hoveredItem.map { document.presenter.revealed(by: $0, in: document.items) } ?? []).map { document.place(ofItem: $0) }
+        let on = point.flatMap { viewport.control(at: $0) }, button = on.flatMap { document.control($0) }
+        let alone = button?.control.isAlone == true ? hoveredItem : nil
+        var places = (hoveredItem.map { document.presenter.revealed(by: $0, in: document.items) } ?? []).filter { $0 != alone }
+            .map { document.place(ofItem: $0) }
         if let hoveredCard { places.append(document.place(ofCard: hoveredCard)) }
         if let message = point.flatMap({ viewport.messageCard(at: $0) }) { places.append(document.place(ofCard: message)) }
-        let on = point.flatMap { viewport.control(at: $0) }, button = on.flatMap { document.control($0) }
         if let on, let button, button.control.swaps {
             if swapped != button.itemID { places.append(document.place(ofSwapIn: on.block)) }
         } else if on.map({ document.laidBlock($0.block).block.controls.contains(where: \.swaps) }) != true {

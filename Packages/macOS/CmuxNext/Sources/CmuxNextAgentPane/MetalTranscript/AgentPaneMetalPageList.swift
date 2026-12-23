@@ -203,6 +203,7 @@ nonisolated struct AgentPaneMetalPageList {
         if verb == "copy-message" { return row.md == nil ? nil : "copy" }
         let marks = ["undo": "action.undo", "dismiss": "action.close", "open-changes": "link.external"]
         if verb == "toggle" || verb == "toggle-file" { return row.toggle }
+        if verb == "sender" { return row.sender.map { _ in "sender" } }
         if verb == "wrap" || verb == "wrap-diff" { return row.wrap.map { _ in "wrap" } }
         // Of a long output that is Markdown the page sends what shows.
         if verb == "unfold" { return row.fold?.press }
