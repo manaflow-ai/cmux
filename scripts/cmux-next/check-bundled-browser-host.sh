@@ -100,8 +100,7 @@ verify_out="$(/usr/bin/codesign --verify --strict --verbose=2 "$host" 2>&1)" || 
 if [[ -n "$verify_out" ]]; then
   while IFS= read -r line; do
     printf 'codesign: %s\n' "$line"
-  done < <(printf '%s
-' "$verify_out")
+  done < <(printf '%s\n' "$verify_out")
 fi
 (( verify_rc == 0 )) || fail "codesign --verify failed on $host"
 
@@ -115,8 +114,7 @@ format_sign_info() {
         out+="${line%%hashes=*};"
         ;;
     esac
-  done < <(printf '%s
-' "$sig")
+  done < <(printf '%s\n' "$sig")
   printf '%s' "$out"
 }
 echo "browser host signature: $(format_sign_info "$host_sig")"

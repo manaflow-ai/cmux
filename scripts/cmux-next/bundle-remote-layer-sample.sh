@@ -38,8 +38,7 @@ swift_config="release"
 [[ "${CMUX_REMOTE_LAYER_SAMPLE_ALLOW_NON_DARWIN:-0}" == "1" || "$(uname -s)" == Darwin ]] || skip "not a Mac"
 package="${SRCROOT:?}/Packages/Shared/CmuxRemoteLayerKit"
 scratch="${TARGET_TEMP_DIR:?}/remote-layer-sample"
-read -r -a archs < <(printf '%s
-' "${ARCHS:-arm64}")
+read -r -a archs < <(printf '%s\n' "${ARCHS:-arm64}")
 identity="${EXPANDED_CODE_SIGN_IDENTITY:-}"
 [[ -n "$identity" ]] || identity="-"
 xcrun_bin="${CMUX_XCRUN:-/usr/bin/xcrun}"
