@@ -16,7 +16,9 @@ Run: python3 -I tests/test_cmux_next_daemon_test_products.py
 
 from __future__ import annotations
 
+import json
 import re
+import runpy
 import unittest
 from pathlib import Path
 
@@ -66,7 +68,7 @@ class DaemonTestProducts(unittest.TestCase):
 
     def test_build_names_products_not_every_test(self) -> None:
         self.assertIn('--product "$product"', self.block)
-        self.assertRegex(self.block, r'CMUX_NEXT_FOLD_GENERATED" == true \]\]; then\n[^\n]*-- swift build --build-tests\n\s+else',
+        self.assertRegex(self.block, r'CMUX_NEXT_FOLD_GENERATED" == true \]\]; then\n[^\n]*-- swift build --build-tests(?: \|\| exit)?\n\s+else',
                          "--build-tests only for the folded generated-files checks")
 
     def test_every_run_names_one_built_product(self) -> None:
@@ -95,6 +97,57 @@ class DaemonTestProducts(unittest.TestCase):
     def test_suite_names_reads_module_prefix_and_names(self) -> None:
         self.assertEqual(suite_names("^CmuxNextDaemonTests\\."), ["CmuxNextDaemonTests"])
         self.assertEqual(suite_names("FirstLaunchTests|MarkdownPageFindTests"), ["FirstLaunchTests", "MarkdownPageFindTests"])
+
+
+class DaemonAppSubset(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tool = runpy.run_path(str(ROOT / "scripts/cmux-next/compare-daemon-app.py"))
+
+    @unittest.skipUnless(TESTS.is_dir(), "needs the App sources")
+    def test_filter_includes_extensions_and_parameterized_rows(self):
+        folder = TESTS / "CmuxNextAppTests"
+        manifest = (TESTS.parent / "Package.swift").read_text().split('Context.environment["CMUX_DAEMON_APP_SUBSET"]')[-1]
+        selected = re.findall(r'^        "([^"]+\.swift)",$', manifest, re.M)
+        suites = self.tool["selection"]().split("|")
+        expected = self.tool["inventory"](folder, suites, selected)
+        self.assertEqual((len(selected), len(suites), len(expected["methods"]), len(expected["cases"])), (17, 6, 52, 13))
+        self.assertIn("PinnedPageTests.swift", selected)  # AppTestDaemonOwner
+        selected.remove("ClassicUpgradeContinuityTests.swift")
+        with self.assertRaisesRegex(ValueError, "missing source"):
+            self.tool["inventory"](folder, suites, selected)
+
+    def test_only_a_complete_matching_run_is_comparable(self):
+        expected = {"methods": {"f(_:)": "Suite"}, "cases": [["Suite/f(_:)", "true"]]}
+        method = "Module.Suite/f(_:)/Suite.swift:3:6"
+        suite = "Module.Suite"
+        case = {"displayName": "true"}
+
+        def event(kind, name="", **fields):
+            return json.dumps({"version": 0, "kind": "event", "payload": {
+                "kind": kind, "testID": name, "messages": [{"symbol": "pass"}], **fields}})
+
+        events = [event("runStarted"), event("testStarted", suite), event("testStarted", method),
+                  event("testCaseStarted", method, _testCase=case), event("testCaseEnded", method, _testCase=case),
+                  event("testEnded", method), event("testEnded", suite), event("runEnded")]
+        verify = self.tool["verify"]
+        verdict = verify(events, expected, "Module")
+        for bad in (events[:-1], events + events, events[:3] + events[5:],
+                    events[:2] + [event("testSkipped", method)] + events[3:],
+                    [e.replace("true", "false") for e in events],
+                    [e.replace("pass", "fail") for e in events]):
+            with self.assertRaises(ValueError):
+                verify(bad, expected, "Module")
+        compare = self.tool["compare"]
+        control, subset = [
+            dict(arm=arm, product=product, inputs={"head": "a"}, phase="complete", exit=0,
+                 verdict=verdict, build_seconds=1, test_seconds=2)
+            for arm, product in self.tool["PRODUCT"].items()]
+        self.assertEqual(compare(control, subset), [(1, 2), (1, 2)])
+        for difference in (dict(exit=1), dict(phase="building"), dict(inputs={"head": "b"}),
+                           dict(verdict=dict(verdict, issues=["new"]))):
+            with self.assertRaises(ValueError):
+                compare(dict(control, **difference), subset)
 
 
 if __name__ == "__main__":

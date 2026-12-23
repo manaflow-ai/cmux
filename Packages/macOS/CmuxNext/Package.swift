@@ -3632,3 +3632,37 @@ let package = !targetsLinux ? Package(
     dependencies: linuxPackageDependencies,
     targets: linuxTargets,
 )
+
+// Opt-in comparison only. Keep every source in its original directory for #filePath fixtures.
+// Replace the test target only in the isolated graph so SwiftPM never owns a source twice.
+if !targetsLinux, Context.environment["CMUX_DAEMON_APP_SUBSET"] == "1" {
+    guard let appTests = package.targets.first(where: { $0.name == "CmuxNextAppTests" }) else {
+        fatalError("CmuxNextAppTests is missing")
+    }
+    let files = [
+        "AppServices+PlacementsSettled.swift",
+        "ClassicImportTestSupport.swift",
+        "ClassicImportTests.swift",
+        "ClassicMigrationTests.swift",
+        "ClassicUpgradeContinuityTests.swift",
+        "ClassicUpgradeProfile.swift",
+        "ClassicUpgradeSimulationTests.swift",
+        "ClassicUpgradeSimulator.swift",
+        "DaemonCommandTap.swift",
+        "DaemonService+Testing.swift",
+        "FileSourceSwitchTests.swift",
+        "FirstLaunchTests.swift",
+        "ManualMemoryPressureSource.swift",
+        "MarkdownPageFindTests.swift",
+        "PasswordManagerRouteTests.swift",
+        "PinnedPageTests.swift",
+        "WindowStateReport.swift",
+    ]
+    let path = "Tests/CmuxNextAppTests"
+    let folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent(path)
+    appTests.name = "CmuxNextDaemonAppTests"
+    appTests.path = path
+    appTests.sources = files
+    appTests.exclude = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+        .filter { !$0.hasPrefix(".") && !files.contains($0) }.sorted()
+}
