@@ -62,6 +62,8 @@ public final class FakeChromiumPage: PageChromiumPage {
     public var onCall: (() -> Void)?
     /// Answers a call by its method and params before the defaults (nil: the defaults answer).
     public var answer: ((_ method: String, _ params: [String: any Sendable]) -> String?)?
+    /// Answers or throws a DevTools error before ``answer`` and the defaults (nil: fall through).
+    public var throwingAnswer: ((_ method: String, _ params: [String: any Sendable]) throws -> String?)?
     /// Runs when the host closes the page.
     public var onClose: (() -> Void)?
     /// Runs after each ``load(_:)`` and ``reload()``, once it is recorded: a new document starts.
@@ -88,6 +90,7 @@ public final class FakeChromiumPage: PageChromiumPage {
         calls.append((method, params))
         if sentBeforeFirstAwait == nil { sentBeforeFirstAwait = calls.count }
         defer { onCall?() }
+        if let thrown = try throwingAnswer?(method, params) { return thrown }
         return reply(method, params)
     }
 

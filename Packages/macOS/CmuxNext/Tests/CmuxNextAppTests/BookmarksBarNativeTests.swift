@@ -153,6 +153,20 @@ struct BookmarksBarNativeTests {
         _ = source.favicon(for: one)
         #expect(!source.awaitedIconsLanded)
     }
+
+    @Test func bookmarkBarItemKeepsItsVisibleRectTrackingAreaAcrossUpdates() throws {
+        let item = BookmarkBarItemView(node: try Self.link("Docs"), image: nil)
+        item.frame = NSRect(x: 0, y: 0, width: 96, height: 22)
+        item.updateTrackingAreas()
+        let area = try #require(item.trackingAreas.first { $0.owner === item })
+        #expect(area.options == [.mouseEnteredAndExited, .activeAlways, .inVisibleRect])
+        for step in 1...5 {
+            item.frame = NSRect(x: 0, y: 0, width: 96 + CGFloat(step * 4), height: 22)
+            item.updateTrackingAreas()
+        }
+        let after = item.trackingAreas.filter { $0.owner === item }
+        #expect(after.count == 1 && after.first === area)
+    }
 }
 
 /// A bar host that records what the bar asks of the app.
