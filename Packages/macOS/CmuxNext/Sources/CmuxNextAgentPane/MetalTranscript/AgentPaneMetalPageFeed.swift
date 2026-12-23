@@ -20,6 +20,8 @@ actor AgentPaneMetalPageFeed {
         var asks: Set<String> = []
         /// What each of its rows stands for in the page's transcript.
         var rows: [String: AgentPaneMetalPlace.Row] = [:]
+        /// The row what came since the reader looked begins at (``AgentPaneMetalPageRow/since``), when there is any.
+        var since: String?
         /// The reader sent a prompt (``AgentPaneMetalPageBatch/sent``).
         var sent = false
         /// The page's Find, with a change of it and with every whole list.
@@ -149,7 +151,7 @@ actor AgentPaneMetalPageFeed {
 
     private func send(_ change: AgentPaneMetalFeed.Change, rows: [AgentPaneMetalPageRow]) {
         apply(Update(session: list.session, number: list.number, change: change,
-                     asks: Set(rows.lazy.filter { $0.asks == true }.map(\.id)), rows: Self.made(rows), sent: sent, find: finds ? find : nil, colors: colors, look: look,
+                     asks: Set(rows.lazy.filter { $0.asks == true }.map(\.id)), rows: Self.made(rows), since: list.rows.last { $0.since != nil }?.id, sent: sent, find: finds ? find : nil, colors: colors, look: look,
                      equations: equations))
         (sent, finds, colors, look, equations) = (false, false, [], nil, [:])
     }

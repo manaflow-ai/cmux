@@ -33,7 +33,7 @@ public struct HoverReveal {
 
     /// The pointer brings out `places` now. `elsewhere`: it is on the transcript.
     public mutating func point(on places: [Place], elsewhere: Bool, now: Double) {
-        shown.removeAll { !$0.comes && ink($0, now) <= 0 }
+        shown = shown.filter { $0.comes || ink($0, now) > 0 }
         for index in shown.indices {
             let one = shown[index]
             if let place = places.first(where: { $0 == one.place }) {

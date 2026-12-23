@@ -43,6 +43,8 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
     let ageFont = MacAgentPanePresenter.system(11, bold: false)
     /// When a message was sent: figures of one width (conversation.css `.cv-user__time`, `.cv-turn-time`).
     let timeFont = MacAgentPanePresenter.tabular(11, bold: false)
+    /// "3 new messages", beside a turn's line and as large (unread.css `.cv-since__tag`).
+    let sinceFont = MacAgentPanePresenter.tabular(14, bold: false)
     /// A call's machine name, in the page's own mono face (`--font-mono`).
     let callFace = MacAgentPanePresenter.systemMono(11)
 
@@ -265,7 +267,7 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
             let rows = wraps == false ? 1 : TextLayoutEngine.estimatedLines(bytes: Int(block.end - block.start), newlines: 0,
                                                                             columns: Int(max(20, frame.room / 7.23)))
             let foot = shell ? item.fold == nil ? 20 : 40 : 8 + outputFoot(item)
-            return Double(rows) * 18 + (block.flags.contains(.lastInItem) ? foot : 0)
+            return Double(rows) * 18 + Self.underCut(block, item, shell: shell) + (block.flags.contains(.lastInItem) ? foot : 0)
         case .codeLine: return estimateCode(block)
         case .image: return first + min(360, max(40, Double(item.imageSize.height)))
         default:
@@ -443,7 +445,11 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
     /// starts 40 under the row's top. `top` below is 4 down in it.
     /// `page`: the same line as the page drew it, whose time ticks while its turn runs (``MacAgentPanePageRow``).
     func foldRow(_ item: TranscriptItem, page: MacAgentPanePageRow?, top: CGFloat, col: Column, context: BlockLayoutContext) -> LaidBlock {
-        let words = page?.words(at: context.now) ?? MacAgentPaneMarks.title(item)
+        var words = page?.words(at: context.now) ?? MacAgentPaneMarks.title(item)
+        // Its words give way to "New" at its end, never to the longer ones (unread.css: `3ch` and a gap).
+        if page?.news != nil, col.proseWidth > 150 {
+            words = Self.oneLine(words, font: body, width: col.proseWidth - 3 * Self.lineWidth("0", body) - 8 - (page?.toggles == true ? 15 : 0))
+        }
         var builder = DisplayBuilder()
         builder.append(words, font: body, color: MacColor.muted.index)
         if let word = page?.word, !word.isEmpty { builder.append("  " + word, font: body, color: MacColor.failure.index) }
@@ -470,11 +476,13 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         let ruled = failed ? folds && open : open || !(page?.alone ?? MacAgentPaneMarks.isAlone(item))
         let rules = !ruled ? [] : [
             PlacedRect(rect: CGRect(x: col.proseLeft, y: top + 29, width: col.right - col.proseLeft, height: 1),
-                       color: MacColor.rule.index),
+                       color: (page?.news == nil ? MacColor.rule : .unread).index),
         ]
+        let news = page?.news.map { newsWords($0, middle: top + 12, col: col, context: context) } ?? []
         // 16 of the 40 are the gap a reply has over it; the work an opened one shows has none.
-        return finish(text, height: top + 20 + (folds && open ? 16 : 0), rects: rules, icons: icons, controls: controls,
-                      changesAt: page?.nextTick(after: context.now))
+        let height = top + 20 + (folds && open ? 16 : 0)
+        return finish(text, height: height, rects: rules, icons: icons, controls: controls, changesAt: page?.nextTick(after: context.now))
+            .with(height: height, glyphs: news)
     }
 
     /// An opened edit's line (EditDiff.tsx, diffTheme.ts): 12/18 Menlo, a tinted row and a side bar for added and

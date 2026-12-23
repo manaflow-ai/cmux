@@ -154,7 +154,15 @@ extension MacAgentPanePresenter {
             box?.pad = 2 * frame.pad
             foot = shell ? foot + lane : lane
         }
+        foot += Self.underCut(block, item, shell: shell)
         return outputSlice(finish(text, height: text.bottom + foot, sideways: box), item: item, last: last, shell: shell, col: col, context: context)
+    }
+
+    /// The room between the "…" over a long output's end and its lines: a shell's box parts its pieces by 8 (`.cv-shell__body`
+    /// `gap`), any other's "…" is a line of its text.
+    static func underCut(_ block: Block, _ item: TranscriptItem, shell: Bool) -> CGFloat {
+        guard shell, block.start == 0, let fold = item.fold, fold.cut, !fold.open, item.leaves == nil else { return 0 }
+        return 8
     }
 
     /// One leaf of an output that is Markdown, in its card (ToolOutputBody.tsx, `.cv-tool-output__markdown`): read as a reply is, at a

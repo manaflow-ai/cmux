@@ -50,7 +50,7 @@ extension MacAgentPanePresenter {
             var icon = PlacedIcon(rect: CGRect(x: square.minX + (narrow ? 0 : 4), y: square.midY - glyph / 2, width: glyph, height: glyph),
                                   name: MacPackIcon(button.icon, solid: button.isOn).atlasName, color: MacColor.muted.index)
             (icon.isOffered, icon.isDim) = (!rests, button.isOff)
-            var control = PlacedControl(rect: CGRect(x: x, y: top, width: width, height: offerLine), action: button.id, label: button.label, radius: 6,
+            var control = PlacedControl(rect: CGRect(x: x, y: top, width: width, height: offerLine), action: button.id, label: button.label, radius: min(9, width / 2),
                                         hover: MacColor.controlHover.index, pressed: MacColor.controlPressed.index, hoverInk: MacColor.text.index)
             (control.plate, control.isOff) = (square, button.isOff)
             icons.append(icon)

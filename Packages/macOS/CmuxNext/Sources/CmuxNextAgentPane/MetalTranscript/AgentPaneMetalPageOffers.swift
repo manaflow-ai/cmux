@@ -60,7 +60,7 @@ nonisolated extension AgentPaneMetalPageRow {
 nonisolated extension AgentPaneMetalPageList {
     /// The row over `index` whose buttons stand in the gap that ends there, and what they stand over.
     func offering(over index: Int) -> (at: Int, below: AgentPaneMetalPageBelow)? {
-        guard let at = rows[..<index].lastIndex(where: { $0.offersBelow || !($0.takesNoLine || $0.k == .note && $0.trailing == true) }),
+        guard let at = rows[..<index].lastIndex(where: { $0.offersBelow || !($0.takesNoLine || $0.k == .note && ($0.trailing == true || $0.quiet == true)) }),
               rows[at].offersBelow else { return nil }
         return (at, below(at))
     }
@@ -71,14 +71,14 @@ nonisolated extension AgentPaneMetalPageList {
 
     /// The words under a prompt from `index` on that stand in its buttons' line, and how far before the edge they end.
     func waiting(from index: Int) -> (at: Int, past: Double?)? {
-        rows[index...].prefix { $0.k == .note && $0.trailing == true }.firstIndex { $0.quiet == true }.map { ($0, past($0)) }
+        rows[index...].prefix { $0.k == .note && $0.trailing == true }.firstIndex { $0.quiet == true && !$0.isSince }.map { ($0, past($0)) }
     }
 
     /// How far before the bubble's edge words in its buttons' line end: where its time does, at the buttons, or Send now on the
     /// edge. nil: words with a line of their own.
     func past(_ index: Int) -> Double? {
         let row = rows[index]
-        guard row.k == .note, row.trailing == true, row.quiet == true else { return nil }
+        guard row.k == .note, row.trailing == true, row.quiet == true, !row.isSince else { return nil }
         guard !row.sends else { return 0 }
         return Double(rows[..<index].last { $0.k == .prompt }?.buttons?.count ?? 0) * 24 - 4
     }

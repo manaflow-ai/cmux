@@ -46,7 +46,12 @@ extension MacAgentPanePresenter {
     /// fold row says only its line ("Worked for 0s", once), the error card its sentence, a row its label.
     public func accessibilityKind(_ item: TranscriptItem) -> String? {
         // An argument's own words are its name and value; the card's heading stands over the first.
-        if let page = MacAgentPanePageRow(item), page.kind != .line { return page.kind == .field && !page.head.isEmpty ? page.head + ", " : "" }
+        if let page = MacAgentPanePageRow(item), page.kind != .line {
+            // Drawn beside its text, or in place of any.
+            if let news = page.news { return page.kind == .head ? news.label + ". " : news.label }
+            if page.kind == .date { return page.label }
+            return page.kind == .field && !page.head.isEmpty ? page.head + ", " : ""
+        }
         if MacAgentPaneMarks.isFold(item) { return "" }
         if MacAgentPaneMarks.isCard(item) {
             let fields = MacAgentPaneMarks.fields(item)

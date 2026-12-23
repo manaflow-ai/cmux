@@ -37,7 +37,7 @@ nonisolated struct AgentPaneMetalPageItem {
                 self = .text(fenced: end.count >= 3)
             case .head: self = .head(open: row.open == true)
             // A line under a bubble is 16 tall, a date 20, any other words 32.
-            case .note where row.quiet == true: self = .within((row.above ?? 0) + (row.trailing == true ? 16 : row.date == nil ? 32 : 20))
+            case .note where row.quiet == true: self = .within((row.above ?? 0) + (row.trailing == true || row.isSince ? 16 : row.date == nil ? 32 : 20))
             case .note where row.trailing == true: self = .trailing
             case .note where row.look != nil: self = .detail
             case .line, .live, .received, .body, .note: self = .line
@@ -135,7 +135,8 @@ nonisolated struct AgentPaneMetalPageItem {
         page.label = row.date ?? row.label ?? ""
         page.icon = row.icon ?? (row.k == .note ? "" : "tool.group")
         (page.names, page.raw) = (row.k == .note && row.look == "name", row.k == .note && row.look == "raw")
-        page.word = row.word ?? ""
+        page.word = row.isSince ? "" : row.word ?? ""
+        page.news = row.since.map { .init(label: $0.label, word: $0.word) }
         page.counts = row.counts ?? []
         page.clock = row.clock.map { .init(before: $0.before, after: $0.after, base: $0.base, from: $0.from ?? 0) }
         page.command = row.cmd
@@ -149,7 +150,7 @@ nonisolated struct AgentPaneMetalPageItem {
         (page.heading, page.gap) = (row.heading == true, row.gap == true)
         let output = row.open == true ? self.output : (text: "", md: nil, fold: nil)
         answer(&page, output.md != nil)
-        let status: TranscriptItem.Status = row.state == "running" ? .running : row.word == nil || row.k == .head ? .completed : .failed
+        let status: TranscriptItem.Status = row.state == "running" ? .running : row.word == nil || row.k == .head || row.isSince ? .completed : .failed
         var item = tool(page.title, status: status, text: output.text, image: row.imageData.map(AgentPaneMetalRecords.imageSize) ?? .zero)
         if let md = output.md { (item.text, item.leaves) = (md.text, md.leaves) }
         item.fold = output.fold

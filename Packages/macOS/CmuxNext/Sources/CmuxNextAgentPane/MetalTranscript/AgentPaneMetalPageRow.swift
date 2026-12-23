@@ -46,6 +46,9 @@ nonisolated struct AgentPaneMetalPageRow: Codable, Equatable, Sendable {
 
     struct Editing: Codable, Equatable, Sendable { var h: Double }
 
+    /// What came since the reader looked: its words, and the shorter ones for a narrow pane.
+    struct News: Codable, Equatable, Sendable { var label: String, word: String }
+
     var id: String
     var v: Int
     var k: Kind
@@ -99,6 +102,8 @@ nonisolated struct AgentPaneMetalPageRow: Codable, Equatable, Sendable {
     var buttons: [Button]?
     var date: String?
     var fold: Fold?
+    /// Of a `head`: what came since the reader looked begins with it.
+    var news: News?
     /// What a prompt was sent with, over its bubble. With no `text` and no `md` it has no bubble.
     var over: [PageBand]?
     var alone: Bool?
@@ -125,6 +130,10 @@ nonisolated struct AgentPaneMetalPageRow: Codable, Equatable, Sendable {
 
     /// A footer with nothing in it is only where React's buttons come under the pointer.
     var takesNoLine: Bool { k == .footer && (quiet == true || (buttons ?? []).isEmpty && (word ?? "").isEmpty) }
+
+    /// It is the line over what came since the reader looked, whose words are its own, or the header that has it.
+    var since: News? { isSince ? News(label: label ?? "", word: word ?? "") : news }
+    var isSince: Bool { k == .note && look == "new" }
 
     /// The transcript row it draws; nil for the room under the last one.
     var made: AgentPaneMetalPlace.Row? { k == .end ? nil : .init(row: row ?? id, seq: seq) }

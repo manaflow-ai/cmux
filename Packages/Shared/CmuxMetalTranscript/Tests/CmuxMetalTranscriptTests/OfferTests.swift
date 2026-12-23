@@ -65,7 +65,7 @@ struct OfferTests {
         #expect(foot == 20, "\(foot)")
         let right = CGFloat(end.x) + MacAgentPanePresenter.lineWidth("o", MacAgentPanePresenter().timeFont) - bubble.maxX
         #expect(abs(right + 70) < 0.6, "\(right)")
-        #expect(last.controls.map(\.label) == ["Copy", "Fork from here", "Bookmark"])
+        #expect(last.controls.map(\.label) == ["Copy", "Fork from here", "Bookmark"] && last.controls.map(\.radius) == [9, 9, 9])
     }
 
     /// They take no room: nothing stands elsewhere for them, whether they show or not.

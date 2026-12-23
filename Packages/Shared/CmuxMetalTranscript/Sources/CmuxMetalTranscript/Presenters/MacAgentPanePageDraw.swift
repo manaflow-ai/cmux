@@ -10,6 +10,7 @@ extension MacAgentPanePresenter {
         switch page.kind {
         case .line: toolRow(item, page: page, top: top, col: col, context: context)
         case .head: foldRow(item, page: page, top: top, col: col, context: context)
+        case .note where page.news != nil: newsRow(page, top: top, col: col, context: context)
         case .note where page.trailing: trailingRow(page, top: top, col: col, context: context)
         case .note where page.names: callName(page, top: top, col: col, context: context)
         case .note where page.raw: rawRow(item, page, top: top, col: col, context: context)
@@ -38,6 +39,27 @@ extension MacAgentPanePresenter {
                                           pressed: MacColor.controlPressed.index))
         }
         return finish(text, height: text.bottom + 6, icons: icons, controls: controls, changesAt: page.nextTick(after: context.now))
+    }
+
+    /// The line over what came since the reader looked (SinceDivider.tsx, unread.css): a rule in the accent across the column, its
+    /// words at the rule's end, both on the middle of its 16. Glyphs only, as a date.
+    private func newsRow(_ page: MacAgentPanePageRow, top: CGFloat, col: Column, context: BlockLayoutContext) -> LaidBlock {
+        guard let news = page.news else { return Self.empty }
+        // It stops short of the long words even where the short ones stand in their place: the two share a cell.
+        let end = col.right - Self.lineWidth(news.label, sinceFont) - 8
+        let rule = PlacedRect(rect: CGRect(x: col.proseLeft, y: top + 7.5, width: max(0, end - col.proseLeft), height: 1), color: MacColor.unread.index)
+        return LaidBlock(height: top + 16, glyphs: newsWords(news, middle: top + 8, col: col, context: context), rects: [rule], lines: [], text: "",
+                         links: [], linkRanges: [], imageFrame: nil)
+    }
+
+    /// Its words at the column's end, in a turn's line's type and ink: the short ones in a column of 360 or less, none at 150.
+    func newsWords(_ news: MacAgentPanePageRow.News, middle: CGFloat, col: Column, context: BlockLayoutContext) -> [PlacedGlyph] {
+        let room = col.right - col.proseLeft, words = room > 360 ? news.label : room > 150 ? news.word : ""
+        guard !words.isEmpty else { return [] }
+        var builder = DisplayBuilder()
+        builder.append(words, font: sinceFont, color: MacColor.muted.index)
+        return TextLayoutEngine.layout(builder, fonts: context.fonts, left: col.right - Self.lineWidth(words, sinceFont), top: middle - 10, width: 100_000,
+                                       lineHeight: .page(20), wrap: false).glyphs
     }
 
     /// Words in the line of a waiting prompt's buttons, over the middle of the gap: after a clock where the prompt's time is once
