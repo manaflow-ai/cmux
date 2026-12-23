@@ -469,7 +469,7 @@ class CuaClient(Listing):
         self.c = McpClient([app.cua_bin, "mcp"], stderr_path=stderr)
         self.c.initialize()
         self.version = self.c.server_info.get("version")
-        self.session = f"axev-{os.getpid()}-{int(time.time())}"
+        self.session = f"axev-{os.getpid()}-{time.time_ns()}"  # two clients in one second must not share a session
         self.window_id = None
 
     def call(self, tool: str, **args) -> tuple[dict, bool, str, float]:

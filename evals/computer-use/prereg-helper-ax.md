@@ -336,3 +336,9 @@ Order from here: step 4's second round on the stand-ins (running), then its othe
 **The final head's short run, and a fault in `launch`** (written 2026-12-23 09:15 PST).
 - `fh` on 788ecc05833a: fields 40/40 and 12/12, requests 44/44, menufocus 20/20, the menu round 22 cases with 8/8 presses acting once, pids 48/48, cover 12/12 (3 rounds, the covered ones proven by front app and picture).
 - `launch` made **1 of its 10 starts** (good) and then stopped with an error of mine: the next start could not empty the folder the last cmux was still writing to. The one start counts; the arm is run again in full as `f-launch2` with a folder for each start, same rule. The one start is not added to those ten.
+
+**The covered tryout and the first `bh` are void** (written 2026-12-23 09:20 PST; both are my faults, no cycle has run on the final head).
+- `tc`, 3 of 3 invalid: the camera and the cua-driver client were made in the same second and got one session name, so the driver refused the second; and in the third cycle reading the text off a picture failed inside Vision. Fixed: a session name of its own for each client; the reading runs in a fresh process, up to three tries, after the pictures are taken.
+- The rule gets stricter in one place. The app's list shows "water plants 1" too, so looking for the texts anywhere in the pane could not show a stale field. Both texts are now looked for only **inside the Title field's own frame**: before, the old text has to be there; after, the new text has to be there and the old one not.
+- `bh` was stopped after 7 rows: I read Launch Services' answer wrongly (so all rows said FAIL), and I was testing the text reading on the same Mac meanwhile. It runs again in full. The rows are in `steps/void/`.
+- Order now: `bh`, `tc`, `c10`, `tb`; then `bg`, started by hand.
