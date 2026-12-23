@@ -234,6 +234,18 @@ export function loadSentImage(
   return load;
 }
 
+/// The bytes of the sent image `id` as they are, for a copy made off the main thread: read as `loadSentImage` reads them,
+/// but not decoded here, which holds the page as long as the image is large, and not kept.
+export async function readSentImage(
+  id: string,
+  read: (id: string) => Promise<string | undefined>,
+): Promise<ImageEntry | undefined> {
+  const held = sentImageEntry(id) ?? (await (reading.get(id) ?? fileThumbnails.get(id)?.pending));
+  if (held) return held;
+  const src = await withAttachmentRetries(() => read(id));
+  return src ? { src } : undefined;
+}
+
 /// The bytes of each image the pane is priming, by the id acpmux names it by, from the moment its
 /// hash is known until it is kept: only while it decodes, so this holds no image for long.
 const digested = new Map<string, string>();
