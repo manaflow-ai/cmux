@@ -15,12 +15,13 @@ import Testing
 struct RemoteLayerPaneSightTests {
     typealias Stand = RemoteLayerPaneSessionTests
 
-    /// A window on screen whose occlusion state, Space and key state the test sets.
+    /// A window whose occlusion state and Space the test sets, on screen unless the test says it is not shown yet.
     final class ReportedWindow: NSWindow {
         var reported: NSWindow.OcclusionState = []
         var activeSpace = true
+        var onScreen = true
         override var occlusionState: NSWindow.OcclusionState { reported }
-        override var isVisible: Bool { true }
+        override var isVisible: Bool { onScreen }
         override var isOnActiveSpace: Bool { activeSpace }
     }
 
@@ -53,7 +54,8 @@ struct RemoteLayerPaneSightTests {
     }
 
     /// A pane of a shared helper, in a window macOS has not called visible; a tab of `panes`, if given.
-    static func opened(in panes: RemoteLayerPanes? = nil, behind others: Others = Others(hide: false)) async throws -> Pane {
+    static func opened(in panes: RemoteLayerPanes? = nil, behind others: Others = Others(hide: false),
+                       onScreen: Bool = true) async throws -> Pane {
         _ = NSApplication.shared // the sight rule asks whether the app is active
         let launcher = Stand.StandInLauncher()
         let runtime = RemoteLayerHelperRuntime(source: Stand.source, launcher: launcher)
@@ -73,6 +75,7 @@ struct RemoteLayerPaneSightTests {
         let frame = NSRect(x: 0, y: 0, width: 480, height: 320)
         let window = ReportedWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false // ARC owns it; `close()` must not release it again
+        window.onScreen = onScreen
         session.view.frame = frame
         window.contentView?.addSubview(session.view)
         try await Stand.until { !launcher.helpers.isEmpty }
@@ -99,6 +102,26 @@ struct RemoteLayerPaneSightTests {
         Self.report([], for: pane.window)
         #expect(!pane.session.surfaceHidden)
         #expect(RemoteLayerFrameNudge.isShown(pane.session.view))
+    }
+
+    /// A window not shown yet is about to appear: its helper is told it shows, and the helper's frames commit in cmux's
+    /// window. A helper that draws once before the window appears and then sits still sends no other frame, so skipping
+    /// that one would leave showing it to chance.
+    @Test func aWindowNotShownYetTakesItsHelpersFrames() async throws {
+        let pane = try await Self.opened(onScreen: false)
+        defer { pane.runtime.stop() }
+        #expect(!pane.window.isVisible && !pane.window.occlusionState.contains(.visible))
+        #expect(pane.told.first?.state != .hidden)
+        let surface = try #require(pane.session.surfaceID)
+        pane.helper.send(.surface(id: surface, message: .resized(.init(width: 480, height: 320))))
+        pane.helper.send(.surface(id: surface, message: .context(.init(id: 77))))
+        try await Stand.until { pane.session.view.contextID == 77 }
+        let nudge = pane.session.view.frameNudge
+        let seen = nudge.framesSeen, steps = nudge.steps
+        pane.helper.send(.surface(id: surface, message: .frame))
+        try await Stand.until { nudge.framesSeen == seen + 1 }
+        #expect(nudge.steps > steps)
+        #expect(nudge.unseen == 0)
     }
 
     @Test func aWindowCoveredFromTheStartHidesItsHelperUntilItShows() async throws {
