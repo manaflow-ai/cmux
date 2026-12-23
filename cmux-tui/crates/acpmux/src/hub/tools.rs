@@ -102,7 +102,6 @@ impl Hub {
                 tools
             }
         };
-        let tools = if claude { tools.for_claude_guidance() } else { tools };
         let mut cmux = tools.tool_rows(claude, claude);
         let all = crate::session_manifest::all_tools(meta.manifest.as_ref(), &meta.cwd, || {
             crate::agent_tools::lists_all_tools(&meta.harness, profile, &profile.env, &meta.cwd)

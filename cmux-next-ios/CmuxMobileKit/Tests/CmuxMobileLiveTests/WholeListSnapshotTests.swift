@@ -8,15 +8,19 @@ import Testing
 @Suite struct WholeListSnapshotTests {
     /// A daemon that cuts each read's pages from a copy of its order made at the first page
     /// (`snapshot: true`), and answers the catch-up (`since`) with `catchUp`.
+    ///
+    /// Answers one request at a time, like the Mac's daemon: a read with a window past 1 asks
+    /// several pages at once from a task group, and `answer` appending to `requests` from two of
+    /// them crashed the test process in `Array.append` (T134). `beforePage` runs under the same
+    /// lock. The test sets the fields before a read and reads them after it ends, never during one.
     final class SnapshotDaemon: @unchecked Sendable {
+        private let lock = NSLock()
         var order: [Int]
         let perPage: Int
         var revision = 7
         var requests: [[String: Any]] = []
         /// The snapshots made, by id.
         var snapshots: [String: [Int]] = [:]
-        /// The rows of each snapshot its pages have given so far.
-        private var served: [String: Set<Int>] = [:]
         var made = 0
         /// Runs before each page past the first is answered (the live order may change).
         var beforePage: ((SnapshotDaemon, Int) -> Void)?
@@ -39,17 +43,11 @@ import Testing
             ["id": id, "key": "k\(id)", "name": "ws \(id)", "screens": [] as [Any]]
         }
 
-        /// One request at a time, as the Mac's daemon answers the lines of its channel: a windowed
-        /// read (`window` > 1) sends its pages from several tasks at once, and two of them
-        /// appending to `requests` or swapping `snapshots` together freed a buffer under the other
-        /// and killed the test process with SIGSEGV (`Array.append` in `answer`, run 49395467210).
-        private let lock = NSLock()
-
         func answer(_ json: Data) -> Data {
-            lock.withLock { answerOne(json) }
+            lock.withLock { answerAlone(json) }
         }
 
-        private func answerOne(_ json: Data) -> Data {
+        private func answerAlone(_ json: Data) -> Data {
             let params = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] ?? [:]
             requests.append(params)
             var data: [String: Any] = ["registry_id": "reg", "generation": "gen", "workspace_revision": revision,
@@ -77,7 +75,6 @@ import Testing
                 made += 1
                 let name = "s\(made)"
                 snapshots = [name: order]
-                served = [:]
                 id = name
                 data["epoch"] = "e"
                 data["seq"] = 5
@@ -99,10 +96,9 @@ import Testing
             if let id {
                 data["snapshot"] = id
                 data["page_tree_revision"] = "rev\(revision)"
-                // Gone once every row of it was read, not when the last page is: a windowed read's
-                // pages are answered in any order, and an earlier one may still be on its way.
-                served[id, default: []].formUnion(min(after, end)..<end)
-                if served[id, default: []].count >= rows.count { snapshots = [:]; served = [:] }
+                // The last page does not drop the snapshot (cmux-tui/spec/commands.md,
+                // `list-workspaces-snapshot-v1`): a windowed read's last page can be answered before an
+                // earlier one, which then still finds it.
             }
             return FakeDaemonLine.line(data)
         }
