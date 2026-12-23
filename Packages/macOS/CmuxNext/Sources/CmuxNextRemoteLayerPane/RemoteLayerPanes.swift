@@ -1,5 +1,6 @@
 public import AppKit
 public import CmuxRemoteLayerWire
+import CmuxNextPages
 import Foundation
 
 /// Every any-content pane of the app, by tab key: their sessions, the helpers tabs about to open will show, and the
@@ -27,6 +28,12 @@ public final class RemoteLayerPanes {
     public var onNotify: ((_ key: String, _ name: String, _ title: String, _ body: String) -> Void)?
     /// The badges of the helpers' tabs, added per helper (Settings > Helper Apps' rows), observed by the Settings page.
     public let badges = RemoteLayerBadges()
+    /// Opens a web link a helper asked for (`link.open`) as a link clicked in its pane: the link, whether its tab
+    /// opens in the background, and the pane's view. It goes through ``LinkRouter``, as a terminal's link does: the
+    /// person's link settings, a cmux browser tab beside the pane.
+    public var openLink: ((URL, Bool, NSView) -> Void)? = { url, background, view in
+        LinkRouter.shared.open(url, background: background, source: LinkRouter.shared.sourceTab(view))
+    }
     /// The id `cmux tab` commands know tab `key` by, its store tab's (the App's; nil for an app-only tab, whose key is
     /// its id, or before the daemon made it). `remoteLayer.state` prints it as `store_tab`, and every `tab` parameter
     /// takes it, so `cmux tab <store_tab> close` closes the tab `helper open` opened.
@@ -145,6 +152,7 @@ public final class RemoteLayerPanes {
             guard let self, let session else { return }
             onNotify?(key, session.name, title, body)
         }
+        session.onOpenLink = { [weak self] url, background, view in self?.openLink?(url, background, view) }
         session.onApp = { [weak self] app in self?.readIcon(key, app: app) }
         session.onBlocked = { [weak self, weak session] block in
             guard let self, let session else { return }

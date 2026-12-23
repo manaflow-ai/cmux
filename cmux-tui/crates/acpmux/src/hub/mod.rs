@@ -1418,10 +1418,10 @@ pub struct Hub {
     pub(super) bg_starts: tokio::sync::Mutex<()>,
     /// The chats' task folders at their last look (`bg_folder.rs`).
     pub(super) bg_folders: bg_folder::BgFolders,
-    /// The harnesses the model probes may start (`ACPMUX_PROBE_HARNESSES`);
-    /// None: every harness.
+    /// Harnesses model probes may start (`ACPMUX_PROBE_HARNESSES`); None = all.
     pub(super) probe_only: StdMutex<Option<std::collections::BTreeSet<String>>>,
     pub(super) idle_wake: Arc<Notify>,
+    pub(super) owner_return_wake: Arc<Notify>,
     /// Paces the host's background capacity continuations (`auto_resume/capacity_gate.rs`).
     pub(super) capacity_gate: auto_resume::CapacityGate,
     pub(super) idle_reaper: AtomicBool,
