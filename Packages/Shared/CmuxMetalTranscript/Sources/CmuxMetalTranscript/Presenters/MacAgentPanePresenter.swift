@@ -48,6 +48,8 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
     let caption = MacAgentPanePresenter.system(12, bold: false)
     /// A received line's age: React's `--text-caption` (11 px at the chat's default text scale).
     let ageFont = MacAgentPanePresenter.system(11, bold: false)
+    /// An argument's name, at the same size (MacAgentPaneToolDetail).
+    let keyFont = MacAgentPanePresenter.mono(11)
 
     /// The theme's selection colour (`--cmux-text-selection`) in light and dark. The host sets it from the pane's own
     /// theme (``setSelectionBase(_:)``), the value its page gets, then redraws with the palette.
@@ -91,7 +93,9 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         var set = 0
         for end in ends {
             if end.item.role == .user { set |= 2 }
-            else if end.block == .codeLine || end.block == .toolLine || end.block == .diffLine { set |= 4 }
+            // A call's lines are in its card, whatever they are; an opened thought's are on the page.
+            else if end.item.kind == .tool, end.block != .toolHeader { set |= MacAgentPanePageRow(end.item)?.thought == true ? 1 : 4 }
+            else if end.block == .codeLine || end.block == .diffLine { set |= 4 }
             else { set |= 1 }
         }
         return MacAgentPanePalette.selectionIndex(max(set, 1))
@@ -182,7 +186,9 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         // An opened message's Details: the envelope on the card's left edge (MacAgentPaneMessage).
         case .toolLine where MacAgentPaneMarks.isCard(item), .toolMore where MacAgentPaneMarks.isCard(item):
             return opened(item) ? detailsLine(block, item: item, col: col, context: context) : Self.empty
-        case .toolLine, .toolMore: return opened(item) ? outputLine(block, item: item, col: col, context: context) : Self.empty
+        case _ where item.kind == .tool:
+            if let page = MacAgentPanePageRow(item), page.kind == .field { return fieldLine(block, item: item, page: page, col: col, context: context) }
+            return opened(item) ? outputLine(block, item: item, col: col, context: context) : Self.empty
         case .diffLine where MacAgentPaneMarks.isFile(item) || detail == .normal && MacAgentPaneMarks.isEdit(item):
             return opened(item) ? editCardLine(block, item: item, col: col, context: context) : Self.empty
         case .diffLine: return opened(item) ? diffLine(block, item: item, col: col, context: context) : Self.empty
@@ -201,6 +207,9 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
     public func estimate(_ block: Block, item: TranscriptItem, context: BlockLayoutContext) -> Double {
         if item.kind == .thought && detail == .normal || MacAgentPaneMarks.isHidden(item) { return 0 }
         let first = block.flags.contains(.firstInItem) ? 24.0 : 0
+        if item.kind == .tool, let page = MacAgentPanePageRow(item), page.kind == .field || page.kind == .result {
+            return estimateDetail(block, item: item, page: page, context: context)
+        }
         if let leaf = item.leaf(of: block) {
             let col = column(context.width)
             return first + estimate(leaf, block, item: item, width: (col.right - col.left) * (item.role == .user ? 0.7 : 1), context: context)

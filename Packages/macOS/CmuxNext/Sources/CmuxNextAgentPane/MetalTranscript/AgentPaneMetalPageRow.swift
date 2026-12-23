@@ -7,7 +7,7 @@ import Foundation
 /// shortened, its folds are applied, and the order is the transcript's.
 nonisolated struct AgentPaneMetalPageRow: Codable, Equatable, Sendable {
     enum Kind: String, Codable, Sendable {
-        case prompt, text, line, diff, head, live, edit, error, received, body, footer, note, end
+        case prompt, text, line, diff, field, result, head, live, edit, error, received, body, footer, note, end
     }
 
     struct Clock: Codable, Equatable, Sendable {
@@ -57,6 +57,10 @@ nonisolated struct AgentPaneMetalPageRow: Codable, Equatable, Sendable {
     var folder: String?
     var took: String?
     var exit: String?
+    /// A `field` or a `result`: the heading over its card, and how a field's value reads (`prose`, `value`, `tree`,
+    /// `markdown`).
+    var head: String?
+    var look: String?
     var image: String?
     var buttons: [Button]?
     var date: String?

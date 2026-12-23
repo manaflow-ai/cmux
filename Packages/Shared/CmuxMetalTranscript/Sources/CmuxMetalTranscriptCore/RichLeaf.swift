@@ -76,13 +76,15 @@ public struct RichLeaf: Sendable, Equatable {
     public var runs: [RichRun] = []
     /// The lists and quotes it is in, the outermost first, and whether its words are a list item's own, in no paragraph.
     public var within: [Box] = [], own = false
+    /// A heading as large as the words around it.
+    public var flat = false
 
     public init(_ kind: Kind) { self.kind = kind }
 
     /// Whether `other` is drawn the same, its own words aside.
     func frames(as other: RichLeaf) -> Bool {
         kind == other.kind && left == other.left && above == other.above && tail == other.tail
-            && bars == other.bars && marks == other.marks && runs == other.runs && within == other.within && own == other.own
+            && bars == other.bars && marks == other.marks && runs == other.runs && within == other.within && own == other.own && flat == other.flat
     }
 }
 
@@ -228,7 +230,7 @@ public extension TranscriptItem {
 
     /// The leaf `block` draws (a part of); nil when the item is Markdown.
     func leaf(of block: Block) -> RichLeaf? {
-        guard let leaves, !leaves.isEmpty else { return nil }
+        guard block.kind != .toolHeader, let leaves, !leaves.isEmpty else { return nil }
         // A layout's own copy of the item has only its block's leaf (`TranscriptDocument.snapshot`).
         return leaves.count == 1 ? leaves[0] : leaves.indices.contains(Int(block.extra)) ? leaves[Int(block.extra)] : nil
     }

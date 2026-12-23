@@ -56,7 +56,7 @@ extension MacAgentPanePresenter {
     /// A paragraph, a heading, a list item's words or a note.
     private func richWords(_ leaf: RichLeaf, _ bytes: UnsafeBufferPointer<UInt8>, from start: Int, y: CGFloat, left: CGFloat, width: CGFloat,
                            asked: Bool, context: BlockLayoutContext) -> LaidBlock {
-        let faces = asked && !leaf.bars.isEmpty && leaf.kind == .paragraph ? self.faces.quiet : richFaces(leaf.kind)
+        let faces = asked && !leaf.bars.isEmpty && leaf.kind == .paragraph ? self.faces.quiet : richFaces(leaf)
         guard leaf.end > leaf.start else { return Self.empty.with(height: y) }
         var words = RichWords(faces)
         words.append(leaf.runs[...], bytes, from: start, heavy: faces.heavy)
@@ -83,7 +83,7 @@ extension MacAgentPanePresenter {
                         widest = max(widest, leaf.left + codeWidth(UnsafeBufferPointer(rebasing: line), tab: 2) + 34)
                     }
                 case .paragraph, .heading, .note:
-                    let faces = richFaces(leaf.kind)
+                    let faces = richFaces(leaf)
                     var words = RichWords(faces)
                     words.append(leaf.runs[...], bytes, from: leaf.start, heavy: faces.heavy)
                     let laid = TextLayoutEngine.layout(words.builder, fonts: fonts, left: 0, top: 0, width: most, lineHeight: .page(faces.line), wrap: false,
@@ -95,9 +95,9 @@ extension MacAgentPanePresenter {
         }
     }
 
-    func richFaces(_ kind: RichLeaf.Kind) -> MacFaces {
-        switch kind {
-        case .heading(let level): self.faces.headings[max(1, min(4, level)) - 1]
+    func richFaces(_ leaf: RichLeaf) -> MacFaces {
+        switch leaf.kind {
+        case .heading(let level): faces.headings[leaf.flat ? 3 : max(1, min(4, level)) - 1]
         case .note: faces.notes
         case .table: faces.table
         case .paragraph, .rule, .code, .pictures: faces.prose
@@ -177,7 +177,7 @@ extension MacAgentPanePresenter {
 
     /// A leaf's height before it is laid out.
     func estimate(_ leaf: RichLeaf, _ block: Block, item: TranscriptItem, width: CGFloat, context: BlockLayoutContext) -> Double {
-        let faces = richFaces(leaf.kind), room = Double(leaf.above + leaf.tail)
+        let faces = richFaces(leaf), room = Double(leaf.above + leaf.tail)
         switch leaf.kind {
         case .code(let code):
             let line = code.diagram ? 13.8 : 20.0

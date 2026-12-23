@@ -290,7 +290,10 @@ public final class TranscriptDocument {
     /// The box `item`'s output or diff lines (among its blocks, `range`) show in.
     private func lineBox(_ item: TranscriptItem, _ range: Range<Int>) -> ScrollBox? {
         guard item.kind == .tool || item.kind == .diff else { return nil }
-        func isLine(_ index: Int) -> Bool { blocks[index].kind == .toolLine || blocks[index].kind == .diffLine }
+        func isLine(_ index: Int) -> Bool {
+            let kind = blocks[index].kind
+            return kind == .toolLine || kind == .diffLine || item.leaves != nil && kind != .toolHeader
+        }
         guard let first = range.first(where: isLine), let last = range.last(where: isLine) else { return nil }
         var context = context
         context.boxed = presenter.overflowsBox(item, lines: last - first + 1, context: context)
@@ -448,9 +451,8 @@ public final class TranscriptDocument {
         var context = context(for: blocks[index])
         context.now = now
         context.fence = fence(index)
-        let block = blocks[index]
-        guard block.kind == .toolLine else { return context }
-        let item = items[Int(block.item)]
+        let block = blocks[index], item = items[Int(block.item)]
+        guard block.kind == .toolLine || item.kind == .tool && item.leaves != nil && block.kind != .toolHeader else { return context }
         context.boxed = !boxed.isEmpty && boxed.contains(item.id)
         if block.flags.contains(.lastInItem), presenter.keepsLane(item) { context.runWidth = runWidth(index) }
         return context

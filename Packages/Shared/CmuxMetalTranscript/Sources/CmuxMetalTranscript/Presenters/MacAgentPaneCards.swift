@@ -24,7 +24,8 @@ extension MacAgentPanePresenter {
     /// What VoiceOver says before an item's text, from the drawn titles, never the mapping's marks or card fields: a
     /// fold row says only its line ("Worked for 0s", once), the error card its sentence, a row its label.
     public func accessibilityKind(_ item: TranscriptItem) -> String? {
-        if let page = MacAgentPanePageRow(item), page.kind != .line { return "" }
+        // An argument's own words are its name and value; the card's heading stands over the first.
+        if let page = MacAgentPanePageRow(item), page.kind != .line { return page.kind == .field && !page.head.isEmpty ? page.head + ", " : "" }
         if MacAgentPaneMarks.isFold(item) { return "" }
         if MacAgentPaneMarks.isCard(item) {
             let fields = MacAgentPaneMarks.fields(item)

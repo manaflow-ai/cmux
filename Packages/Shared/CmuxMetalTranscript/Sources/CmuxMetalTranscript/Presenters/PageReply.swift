@@ -5,13 +5,16 @@ import Foundation
 /// A message's blocks (``PageBlock``) and the leaves they are drawn from, kept together so that an edit costs the blocks it
 /// touches. Each leaf's place comes from the page's own rules (`conversation.css` from `.cv-md` on): the message is a column
 /// with 12 between its blocks, whose margins count only for a card or a table with a block on both sides; a list is such a
-/// column too; in a list item or a quote blocks flow and their margins collapse.
+/// column too; in a list item or a quote blocks flow and their margins collapse. In an opened call's argument words keep 4
+/// under them wherever they are, and a heading is no larger than they are (`.cv-tool-detail__value.is-markdown`).
 public struct PageReply: Sendable {
     public private(set) var blocks: [PageBlock] = []
     /// Every block's leaves.
     public private(set) var rich = RichText()
     /// By block: its first leaf.
     private var tops: [Int] = []
+    /// It is the value of an opened call's argument.
+    private var isField = false
 
     /// What an edit changed: the leaves `range` were are `text` now.
     public struct Change: Sendable {
@@ -19,7 +22,10 @@ public struct PageReply: Sendable {
         public var text: RichText
     }
 
-    public init(_ blocks: [PageBlock]) { _ = replace(0..<0, with: blocks) }
+    public init(_ blocks: [PageBlock], field: Bool = false) {
+        isField = field
+        _ = replace(0..<0, with: blocks)
+    }
 
     /// Puts `new` in the place of blocks `range`.
     @discardableResult
@@ -36,10 +42,11 @@ public struct PageReply: Sendable {
         var text = RichText(), starts: [Int] = []
         for index in made {
             starts.append(first + text.leaves.count)
-            var maker = PageLeaves()
+            var maker = PageLeaves(field: isField)
             maker.top(blocks[index], at: index)
             guard !maker.text.leaves.isEmpty else { continue }
             maker.text.leaves[0].above += gap(over: index)
+            if isField, index == blocks.count - 1 { maker.text.leaves[maker.text.leaves.count - 1].tail += blocks[index].fieldMargins.under }
             text.append(maker.text)
         }
         let moved = text.leaves.count - (last - first)
@@ -65,7 +72,7 @@ public struct PageReply: Sendable {
         var room: CGFloat = 12
         if index > 1 { room += blocks[index - 1].isTable ? 14 : blocks[index - 1].isCard ? 19 : 0 }
         if index < blocks.count - 1, blocks[index].isTable { room += 6.5 }
-        return room
+        return isField ? room + blocks[index - 1].fieldMargins.under + blocks[index].fieldMargins.over : room
     }
 
     /// Whether its last block ends in a code card.
@@ -88,11 +95,22 @@ private extension PageBlock {
     var isMath: Bool { if case .math = self { true } else { false } }
     /// A `<p>`: words, or a row of pictures.
     var isParagraph: Bool { switch self { case .paragraph, .pictures: true; default: false } }
+    /// Its own margins in an argument, whatever it is in; none where it keeps a message's.
+    var fieldMargins: (over: CGFloat, under: CGFloat) {
+        switch self {
+        case .paragraph, .pictures, .list, .quote: (0, 4)
+        case .heading: (8, 4)
+        case .rule, .table, .code, .math, .notes: (0, 0)
+        }
+    }
 }
 
 /// Lays one block of the message out as leaves: a pass over the tree with the room still to be given to the next leaf.
 private struct PageLeaves {
     var text = RichText()
+    let field: Bool
+
+    init(field: Bool) { self.field = field }
 
     /// Room that stands already, and the margins still collapsing into one.
     private var fixed: CGFloat = 0, high: CGFloat = 0, low: CGFloat = 0
@@ -152,7 +170,8 @@ private struct PageLeaves {
     // MARK: Blocks
 
     /// The margins of `block` in a list item or a quote, over it and under it.
-    private static func margins(_ block: PageBlock, in parent: Parent, depth: Int, after last: PageBlock?, before next: PageBlock?) -> (CGFloat, CGFloat) {
+    private func margins(_ block: PageBlock, in parent: Parent, depth: Int, after last: PageBlock?, before next: PageBlock?) -> (CGFloat, CGFloat) {
+        if field, case let own = block.fieldMargins, own.under > 0 { return own }
         var (over, under): (CGFloat, CGFloat)
         switch block {
         case .paragraph, .pictures:
@@ -173,7 +192,7 @@ private struct PageLeaves {
     private mutating func flow(_ blocks: [PageBlock], at place: String, left: CGFloat, depth: Int, in parent: Parent) {
         for (index, block) in blocks.enumerated() {
             add(block, at: "\(place).\(index)", left: left, depth: depth,
-                margins: Self.margins(block, in: parent, depth: depth, after: index > 0 ? blocks[index - 1] : nil,
+                margins: margins(block, in: parent, depth: depth, after: index > 0 ? blocks[index - 1] : nil,
                                       before: index + 1 < blocks.count ? blocks[index + 1] : nil))
         }
     }
@@ -184,7 +203,10 @@ private struct PageLeaves {
         switch block {
         case .paragraph(let words): emit(.paragraph, left: left) { $0.runs = PageLeaves.runs(words, into: &$1) }
         case .heading(let level, let words):
-            emit(.heading(max(1, min(4, level))), left: left) { $0.runs = PageLeaves.runs(words, into: &$1) }
+            emit(.heading(max(1, min(4, level))), left: left) {
+                $0.runs = PageLeaves.runs(words, into: &$1)
+                $0.flat = field
+            }
         case .rule: emit(.rule, left: left)
         case .quote(let blocks): quote(blocks, at: place, left: left, depth: depth)
         case .list(let first, let items): list(first, items, at: place, left: left, depth: depth)

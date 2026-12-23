@@ -85,9 +85,10 @@ nonisolated struct AgentPaneMetalPageList {
             if op.at + 1 < rows.count, above(op.at + 1) != under { ops.append(.splice((op.at + 1)..<(op.at + 2), [item(op.at + 1)])) }
         case .md, .code:
             guard rows.indices.contains(op.at), rows[op.at].id == op.id, let change = change(op) else { return false }
-            // A prompt's bubble is as wide as its widest line, so it is laid out again whole.
+            // A prompt's bubble is as wide as its widest line, and an argument's blocks have spacing of their own: laid out
+            // again whole.
             let moved = moveWraps(rows[op.at].id, by: change)
-            ops.append(moved || rows[op.at].k == .prompt ? .splice(op.at..<(op.at + 1), [item(op.at)]) : .leaves(op.at, change))
+            ops.append(moved || rows[op.at].k != .text && rows[op.at].k != .body ? .splice(op.at..<(op.at + 1), [item(op.at)]) : .leaves(op.at, change))
         }
         return true
     }

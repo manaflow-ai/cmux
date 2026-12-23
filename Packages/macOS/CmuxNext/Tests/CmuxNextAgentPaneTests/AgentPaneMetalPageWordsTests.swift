@@ -40,11 +40,33 @@ struct AgentPaneMetalPageWordsTests {
         #expect(wrong.isEmpty, "\(wrong.prefix(12).joined(separator: "\n"))")
     }
 
+    /// An opened call's arguments and output, as the page sends them: each row of its own under the line, 2 below it, and
+    /// the page's Copy on the output.
+    @Test(.timeLimit(.minutes(1)))
+    func anOpenedCallShowsWhatItWasAskedAndWhatCameBack() async throws {
+        let chat = try Replay(nil), plan: [[String: Any]] = [["b": "h", "n": 2, "i": "Goal"], ["b": "p", "i": "Water the beds."]]
+        let rows: [[String: Any]] = [
+            ["id": "call", "v": 1, "k": "line", "label": "Create issue", "icon": "tool.group", "toggle": "toggle", "open": true],
+            ["id": "call:in:title", "v": 1, "k": "field", "head": "Input", "label": "title", "text": "Dry beds", "look": "prose", "more": true],
+            ["id": "call:in:plan", "v": 1, "k": "field", "label": "plan", "md": plan, "look": "markdown", "joins": true],
+            ["id": "call:out", "v": 1, "k": "result", "head": "Output", "text": "GARDEN-12", "wrap": true,
+             "buttons": [["id": "copy", "label": "Copy output", "icon": "action.copy"]]],
+            ["id": "next", "v": 1, "k": "line", "label": "Read", "icon": "tool.read"], AgentPaneMetalPageReaderTests.end,
+        ]
+        try await chat.takes(AgentPaneMetalPageReaderTests.whole(rows, session: chat.session, list: 1))
+        let drawn = chat.rows
+        #expect(drawn.map(\.item.id) == ["call", "call:in:title", "call:in:plan", "call:out", "next"])
+        #expect(drawn[1].text == "title\nDry beds" && drawn[2].text == "plan\nGoal\nWater the beds." && drawn[3].text == "Output\nGARDEN-12", "\(drawn.map(\.text))")
+        // The chat's 32, the call's line and 4 under it; then 2, the heading, and the first argument.
+        #expect(drawn[1].top == 68 && drawn[2].top - drawn[1].top == 2 + 28 + 52)
+        #expect(try await chat.press("Output", "copy") == ["id": "call:out", "action": "copy"])
+    }
+
     /// What a row says, a piece at a time: its patch's lines without their marks, its Markdown without its own.
     private static func words(_ row: AgentPaneMetalPageRow) -> [String] {
         var words = [row.date, row.label, row.word, row.clock?.before].compactMap(\.self) + (row.counts ?? [])
         if row.k == .footer { words += (row.buttons ?? []).filter { $0.icon == nil }.map(\.label) }
-        if row.k == .prompt || row.k == .text || row.open == true, let text = row.text {
+        if [.prompt, .text, .field, .result].contains(row.k) || row.open == true, let text = row.text {
             let lines = text.split(separator: "\n").map(String.init)
             words += row.k == .diff
                 ? lines.filter { $0.hasPrefix("+") && !$0.hasPrefix("+++") || $0.hasPrefix("-") && !$0.hasPrefix("---") }.map { String($0.dropFirst()) }

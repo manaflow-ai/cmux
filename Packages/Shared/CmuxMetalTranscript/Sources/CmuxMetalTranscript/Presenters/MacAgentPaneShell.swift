@@ -155,7 +155,8 @@ extension MacAgentPanePresenter {
             foot = shell ? foot + lane : lane
         }
         let outer = CGRect(x: col.left, y: 0, width: col.right - col.left, height: text.bottom + foot)
-        return finish(text, height: outer.height + (last ? 8 : 0), rects: card(outer, top: false, bottom: last), sideways: box)
+        let under = !last ? 0 : MacAgentPanePageRow(item)?.kind == .result ? Self.resultRoom : 8
+        return finish(text, height: outer.height + under, rects: card(outer, top: false, bottom: last), sideways: box)
     }
 
     /// The room under a shell's unwrapped output for the thumb: while a line runs past the box, and all the while its command
@@ -167,6 +168,7 @@ extension MacAgentPanePresenter {
     public func overflowsBox(_ item: TranscriptItem, lines: Int, context: BlockLayoutContext) -> Bool {
         guard item.kind == .tool, opened(item), !MacAgentPaneMarks.isCard(item), !MacAgentPaneMarks.isHidden(item),
               MacAgentPanePageRow(item)?.thought != true else { return false }
+        if let page = MacAgentPanePageRow(item), page.kind == .field { return fieldOverflows(item, page, lines: lines, context: context) }
         guard lines <= 8 else { return true }
         let (shell, button) = MacAgentPaneMarks.output(item)
         guard button != false else { return false }
@@ -202,7 +204,9 @@ extension MacAgentPanePresenter {
             rule.foot = file ? rule.under + Double(frame.below) : 16
             return rule
         }
-        guard MacAgentPanePageRow(item)?.thought != true else { return nil }
+        let page = MacAgentPanePageRow(item)
+        guard page?.thought != true else { return nil }
+        if let page, page.kind == .field { return fieldRule(page, col: col) }
         let (shell, button) = MacAgentPaneMarks.output(item), frame = Self.outputFrame(shell: shell, wraps: button, boxed: false, col: col)
         // Its thumb: 4 px with 2 clear on each side, at the right of the box.
         var bar = ScrollBoxRule.Bar(width: 4, right: Double(col.right - frame.right) + 2, ends: 2, least: 4, timing: .page, color: MacColor.outputThumb.index)
@@ -215,7 +219,7 @@ extension MacAgentPanePresenter {
         } else {
             rule.over = 8
             rule.under = 8
-            rule.foot = 16
+            rule.foot = 8 + (page?.kind == .result ? Double(Self.resultRoom) : 8)
             // It runs down the card's paddings too, but for the one the sideways thumb takes.
             bar.over = 8
             bar.under = button == false && context.runWidth > frame.room - 8 + 0.5 ? 0 : 8
