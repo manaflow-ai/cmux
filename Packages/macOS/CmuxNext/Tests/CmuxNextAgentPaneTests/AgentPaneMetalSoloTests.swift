@@ -154,6 +154,50 @@ struct AgentPaneMetalSoloTests {
         #expect(pane.metalNativeRects(in: pane.pageContent) == shown)
     }
 
+    /// A picture of the page has no transcript in it: the page hides its own under Metal. One that stands over the pane until
+    /// the page draws (a relaunch's) leaves Metal's rect and the header's native tools in sight, and a new document's cover
+    /// goes under Metal (verify on 768eb1fe, M4: a relaunch showed the transcript, then an empty one until the page painted).
+    @Test func aPictureOfThePageLeavesTheTranscriptInSight() throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: "metal-solo-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let picks = Self.picks(Self.store(file: file))
+        let (pane, side, _) = try Self.pane(picks)
+        pane.frame = Self.frame
+        let place = { pane.pageContent.frame = AgentPaneMetalSide.split(pane, pane.topBar.pageFrame(in: pane.bounds)) }
+        place()
+        pane.model.setToastAvoidance(AgentPaneSessionInfoOverlay(rect: CGRect(x: 0, y: 480, width: 800, height: 120), zoom: 1))
+        place()
+        // The pane in its pane's content area, whose picture lies over all of it.
+        let area = NSView(frame: Self.frame)
+        area.addSubview(pane)
+        /// Whether the picture covers the pane at the header's tools, in the transcript, and at the composer.
+        func covered() throws -> [Bool] {
+            let picture = NSView(frame: area.bounds)
+            picture.wantsLayer = true
+            area.addSubview(picture)
+            defer { picture.removeFromSuperview() }
+            pane.keepNativeUI(over: picture)
+            let shape = try #require(picture.layer?.mask as? CAShapeLayer).path
+            return [CGPoint(x: 740, y: 580), CGPoint(x: 100, y: 300), CGPoint(x: 100, y: 60)].map { shape?.contains($0) == true }
+        }
+        pane.model.tabRow.holes = [CGRect(x: 680, y: 560, width: 120, height: 40)]
+        // The tools lie over the transcript's top too: two places that overlap are both left.
+        #expect(try covered() == [false, false, true])
+
+        pane.model.markPainted()
+        pane.pageRenderFailed()
+        try #require(pane.documentCover.isShown)
+        let order = [pane.pageContent, pane.documentCover.view, side.view].map { pane.subviews.firstIndex(of: $0) ?? -1 }
+        #expect(order[0] >= 0 && order[0] < order[1] && order[1] < order[2], "\(order)")
+
+        // Side by side the page has its transcript, and so has its picture.
+        let registry = ActionRegistry(catalog: [])
+        AgentPaneMetalLayoutAction(picks: picks).bind(into: registry)
+        try #require(registry.perform(AgentPaneMetalLayoutAction.id, argument: "side-by-side"))
+        place()
+        #expect(try covered() == [false, true, true])
+    }
+
     /// A tab opens over the stack it was closed with (a long draft's too), and one not seen yet over the newest.
     @Test func aTabOpensOverTheStackItWasClosedWith() throws {
         let suite = "metal-stacks-\(UUID().uuidString)"
