@@ -89,15 +89,16 @@ import Testing
         #expect(login.calls == ["unregister"])
     }
 
-    @Test func anExplicitOffRemovesTheLoginItemEvenWhenTheConnectionsReadArrivesLast() async throws {
+    @Test func connectionsOffRemovesTheLoginItemWhenTheConnectionsReadArrivesLast() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let login = Login()
         login.status = .enabled
         let host = Self.host(login: login, directory: directory)
         defer { host.stop() }
-        host.standby.follow({ false }, host: host)
-        try await Self.until { host.standby.setting == false }
+        host.standby.follow({ true }, host: host)
+        try await Self.until { host.standby.setting == true }
+        host.accountChanged(Self.account)
         #expect(login.statusReads == 0)
         host.follow(allowed: { false })
         try await Self.until { host.allowedRead }
