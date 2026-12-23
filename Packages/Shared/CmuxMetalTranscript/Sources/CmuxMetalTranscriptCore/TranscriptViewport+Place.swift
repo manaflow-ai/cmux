@@ -37,7 +37,9 @@ extension TranscriptViewport {
     ///
     /// A control at the item's foot (``TranscriptPresenter/foot(of:under:context:)``) keeps its own place instead once the top
     /// of the transcript row, which starts with item `row`, is out of view: held by a top nobody sees, a long prompt closed
-    /// from its Show less went up past the view and took the button with it (React's `foldHoldTarget`, `holdBlock`).
+    /// from its Show less went up past the view and took the button with it (React's `foldHoldTarget`, `holdBlock`). A prompt's
+    /// keeps its place always, so its bubble grows up from it: what the page does (measured on 5df53f70 with a real press, Metal on
+    /// and off), though PromptText.tsx says it holds the bubble's top.
     public func keeping(itemID id: String?, inRowOf row: String? = nil, _ edit: () -> Void) {
         let index = { (id: String) in self.document.items.firstIndex { $0.id == id } }
         guard let id, let item = index(id) else { edit(); return }
@@ -49,7 +51,7 @@ extension TranscriptViewport {
             // A press where the last one left the view undoes it: it holds what that one did, so the pair never drifts.
             let undoes = held.map { $0.item == id && abs(screen + $0.within) <= 1 } == true
             let start = row.flatMap(index).map { document.top(of: document.firstBlock(ofItem: $0)) } ?? top
-            if undoes ? held?.foot == true : start + room < offset - 0.5 { foot = bottom(ofItem: item) - offset }
+            if document.items[item].role == .user || (undoes ? held?.foot == true : start + room < offset - 0.5) { foot = bottom(ofItem: item) - offset }
         }
         edit()
         guard let now = index(id) else { return }

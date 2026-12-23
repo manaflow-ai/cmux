@@ -69,6 +69,8 @@ nonisolated struct AgentPaneMetalPageRow: Codable, Equatable, Sendable {
     var toggle: String?
     var open: Bool?
     var cmd: String?
+    /// Its colours, as pairs of a length (UTF-16) and a style (``AgentPaneMetalPageBatch/Ink``); past them it is plain.
+    var cmdInk: [Int]?
     var folder: String?
     var took: String?
     var exit: String?

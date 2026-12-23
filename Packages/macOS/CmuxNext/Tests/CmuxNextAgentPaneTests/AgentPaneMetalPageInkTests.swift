@@ -83,5 +83,24 @@ struct AgentPaneMetalPageInkTests {
         try await again.takes(Reader.whole(rows, session: again.session, list: 1))
         #expect(Self.colours(again) == [1, 2, 2, 3])
     }
+
+    /// The lines a read opened to are asked for and coloured too, and stay so when the page sends them again. Up to 5df53f70 they had
+    /// only the app's own colours, which it has none of for most languages.
+    @Test(.timeLimit(.minutes(1)))
+    func aReadsLinesHaveThePagesColours() async throws {
+        let chat = try Replay(nil), code = "top: 1\nbed: \(UUID().uuidString)"
+        let call: [String: Any] = ["id": "read", "v": 1, "k": "line", "label": "Read beds.yaml", "icon": "tool.read", "toggle": "toggle", "open": true]
+        let peek: [String: Any] = ["b": "peek", "icon": "file.code", "t": "beds.yaml", "path": "/garden/beds.yaml", "range": "Lines 4-5", "from": 4, "code": code]
+        let rows = [call, ["id": "read:out", "v": 1, "k": "found", "md": [peek]], Reader.end]
+        try await chat.takes(Reader.whole(rows, session: chat.session, list: 1))
+        let plain = Self.colours(chat)
+        chat.side.view.surface.onFrame?()
+        #expect(try await chat.inkAsk() == ["read:out 0"])
+        let answer: [String: Any] = ["id": "read:out", "at": "0", "n": code.utf16.count, "runs": [1, 3, 7, 0]]
+        try await chat.takes(Self.post(chat, 1, count: 3, ink: [answer]))
+        #expect(plain.count == 2 && Self.colours(chat) == [plain[0] + 1, plain[1]])
+        try await chat.takes(Self.post(chat, 2, Array(rows.prefix(2)), count: 3))
+        #expect(Self.colours(chat) == [plain[0] + 1, plain[1]])
+    }
 }
 #endif

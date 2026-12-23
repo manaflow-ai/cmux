@@ -68,7 +68,7 @@ nonisolated struct AgentPaneMetalPageList {
         guard rows.count == batch.count else { return .lost }
         for answer in batch.ink ?? [] {
             guard let index = rows.firstIndex(where: { $0.id == answer.id }), let ink = inks.take(answer, for: rows[index]) else { continue }
-            ops.append(.ink(index, card: answer.at.isEmpty ? nil : answer.at, ink))
+            ops.append(.ink(index, card: answer.at.isEmpty || rows[index].k == .found ? nil : answer.at, ink))
         }
         return .ops(ops, rows: all.flatMap { $0.rows ?? [] })
     }

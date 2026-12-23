@@ -27,7 +27,7 @@ extension MacAgentPanePresenter {
     static func editUndo(_ item: TranscriptItem) -> String? { editField(item, 6) }
 
     /// The card's file: its title's path, else (a whole item) its patch's `---` line.
-    static func editPath(_ item: TranscriptItem) -> String { editField(item, 5) ?? diffPath(item.text) }
+    public static func editPath(_ item: TranscriptItem) -> String { editField(item, 5) ?? diffPath(item.text) }
 
     /// What a read found is in the edit's card with room of its own (FileResultCard.css `.cv-filepeek`): lines 20 tall, 8 over the
     /// first, their numbers 12 in and 8 before the code.

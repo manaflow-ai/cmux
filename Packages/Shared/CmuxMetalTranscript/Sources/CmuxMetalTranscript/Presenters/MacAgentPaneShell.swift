@@ -46,9 +46,7 @@ extension MacAgentPanePresenter {
         }
         var line = DisplayBuilder()
         line.append("$ ", font: code, color: MacColor.muted.index)
-        for (word, role) in Self.shellWords(command) {
-            line.append(word, font: code, color: (role.map(MacAgentPanePalette.syntax) ?? .text).index)
-        }
+        for (words, color) in Self.shellInk(command, item.ink) { line.append(words, font: code, color: color.index) }
         let commandLine = TextLayoutEngine.layout(line, fonts: context.fonts, left: left, top: cardTop + 39, width: width,
                                                   lineHeight: .page(18), wrap: true, hanging: Self.hanging(code))
         var icons: [PlacedIcon] = [], controls: [PlacedControl] = []
@@ -374,7 +372,21 @@ extension MacAgentPanePresenter {
         return 2 * CGFloat(CTFontGetAdvancesForGlyphs(font, .horizontal, &glyph, nil, 1))
     }
 
-    /// The command's words by role, as ShellCommand colours them: each command's program (first word, and the first
+    /// The command's words in the colours the page gave them; read here when it gave none (the records path).
+    static func shellInk(_ command: String, _ ink: CodeInk?) -> [(String, MacColor)] {
+        guard let ink else { return shellWords(command).map { ($0, $1.map(MacAgentPanePalette.syntax) ?? .text) } }
+        let bytes = Array(command.utf8)
+        var out: [(String, MacColor)] = [], at = 0
+        for run in ink.line(at: 0) where at < bytes.count {
+            let end = min(at + Int(run.length), bytes.count)
+            out.append((String(decoding: bytes[at..<end], as: UTF8.self), run.color == 0 ? .text : MacAgentPanePalette.ink(run.color)))
+            at = end
+        }
+        if at < bytes.count { out.append((String(decoding: bytes[at...], as: UTF8.self), .text)) }
+        return out
+    }
+
+    /// The command's words by role, near enough as ShellCommand colours them: each command's program (first word, and the first
     /// after `|`, `&&`, `||` or `;`) a function, a flag an attribute (shellHighlight.ts: ANSI slot 3, the constants'
     /// yellow), an operator a keyword, a quoted word a string, the rest plain.
     static func shellWords(_ command: String) -> [(String, MacAgentPaneSyntax.Role?)] {

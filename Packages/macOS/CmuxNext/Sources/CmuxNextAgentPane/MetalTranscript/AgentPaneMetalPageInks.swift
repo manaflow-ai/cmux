@@ -28,9 +28,8 @@ nonisolated final class AgentPaneMetalPageInks: Sendable {
     /// Keeps `answer`, read from row `row`; nil when the row's code changed on the way.
     func take(_ answer: AgentPaneMetalPageBatch.Ink, for row: AgentPaneMetalPageRow) -> CodeInk? {
         let key: Int, ink: CodeInk?
-        if answer.at.isEmpty {
-            guard row.k == .diff, let words = row.text, words.utf16.count == answer.n else { return nil }
-            let patch = AgentPaneMetalPageItem.patch(words)
+        if let (tag, words, patch) = Self.patch(row, at: answer.at) {
+            guard words.utf16.count == answer.n else { return nil }
             var lines: [Range<Int>] = []
             patch.withUnsafeBufferPointer { text in
                 PatchLine.read(text) { range, line in
@@ -38,7 +37,7 @@ nonisolated final class AgentPaneMetalPageInks: Sendable {
                     return true
                 }
             }
-            (key, ink) = (Self.key("", patch[...]), CodeInk(answer.runs, lines: lines, after: 1, of: patch))
+            (key, ink) = (Self.key(tag, patch[...]), CodeInk(answer.runs, lines: lines, after: 1, of: patch))
         } else {
             guard let rich = row.md?.rich, let leaf = rich.leaves.first(where: { $0.code?.place == answer.at }), let card = leaf.code else { return nil }
             let text = Array(rich.text[leaf.start..<leaf.end])
@@ -56,13 +55,25 @@ nonisolated final class AgentPaneMetalPageInks: Sendable {
         return ink
     }
 
+    /// The patch row `row` draws and the page's words of it: an edit's, or a read's lines, which the page has as a block at `at`.
+    private static func patch(_ row: AgentPaneMetalPageRow, at: String) -> (tag: String, words: String, patch: [UInt8])? {
+        if at.isEmpty { return row.k == .diff ? row.text.map { ("", $0, AgentPaneMetalPageItem.patch($0)) } : nil }
+        guard row.k == .found, case .peek(let peek)? = row.md?.blocks.first else { return nil }
+        return (peek.path, peek.code, Array(AgentPaneMetalPageItem.patch(of: peek).text.utf8))
+    }
+
+    /// A read's lines name no file themselves, so its path is part of what they are kept by.
+    private static func tag(_ item: TranscriptItem) -> String {
+        MacAgentPanePresenter.editFlags(item).contains("r") ? MacAgentPanePresenter.editPath(item) : ""
+    }
+
     // MARK: What has them
 
     /// `item` with the colours kept for its code.
     func coloured(_ item: TranscriptItem) -> TranscriptItem {
         guard item.kind == .diff || item.leaves != nil, holdsAny else { return item }
         var item = item
-        if item.kind == .diff { item.ink = kept("", item.text[...]) } else if var leaves = item.leaves, colour(&leaves, item.text) { item.leaves = leaves }
+        if item.kind == .diff { item.ink = kept(Self.tag(item), item.text[...]) } else if var leaves = item.leaves, colour(&leaves, item.text) { item.leaves = leaves }
         return item
     }
 
@@ -94,7 +105,7 @@ nonisolated final class AgentPaneMetalPageInks: Sendable {
         return state.withLock { $0.kept[key] }
     }
 
-    /// `tag`: the fence's; none for a patch, which names its file.
+    /// `tag`: the fence's, or a read's path; none for a patch, which names its file.
     private static func key(_ tag: String, _ code: ArraySlice<UInt8>) -> Int {
         var hasher = Hasher()
         hasher.combine(tag)
@@ -169,9 +180,9 @@ final class AgentPaneMetalPageInkAsk {
 
     private static func uncoloured(_ line: Block, in item: TranscriptItem) -> Place? {
         if line.kind == .diffLine {
-            // A read's lines are the page's `peek`, no patch it could find by this: they keep the app's own colours.
-            guard item.ink == nil, !item.text.isEmpty, !MacAgentPanePresenter.editFlags(item).contains("r") else { return nil }
-            return Place(id: item.id, at: "", length: item.text.count)
+            guard item.ink == nil, !item.text.isEmpty else { return nil }
+            // A read's lines are a block of the page's row (`peek`), an edit's are the row's own.
+            return Place(id: item.id, at: MacAgentPanePresenter.editFlags(item).contains("r") ? "0" : "", length: item.text.count)
         }
         guard let leaf = item.leaf(of: line), let card = leaf.code, !card.plain, card.ink == nil else { return nil }
         return Place(id: item.id, at: card.place, length: leaf.end - leaf.start)

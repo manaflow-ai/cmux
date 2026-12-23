@@ -4,8 +4,9 @@ import AppKit
 @testable import CmuxMetalTranscriptCore
 import Testing
 
-/// Show more and Show less leave the reader where they are, as React's do (PromptText.tsx, `holdBlock`). Up to 9f28fcac a press held
-/// the top of its row whether it was in view or not: Show less under a long prompt closed it up past the view, its button with it.
+/// A long prompt's Show more and Show less stay under the pointer, as the page's do. Up to 9f28fcac a press held the top of its row
+/// whether it was in view or not: Show less under a long prompt closed it up past the view, its button with it. Up to 5df53f70
+/// Show more went down with what it opened.
 @MainActor @Suite("A pressed control keeps its place")
 struct HeldControlTests {
     static let prose = String(repeating: "A line of prose about the garden, long enough to fill the column and wrap onto a second line.\n\n", count: 20)
@@ -59,31 +60,38 @@ struct HeldControlTests {
         #expect(abs(after - before) < 0.5)
     }
 
-    /// With the bubble's top in view that stays instead, also when the row's room over it is not.
+    /// So does one whose bubble is in view: it closes down to the button.
     @Test(arguments: [40.0, -20])
-    func aBubbleInViewKeepsItsTop(top: Double) throws {
-        let view = try Self.view(22, open: true, top: top)
+    func aBubbleInViewClosesToItsButton(top: Double) throws {
+        let view = try Self.view(22, open: true, top: top), less = try Self.button(view, "Show less").y
         try Self.press(view, "Show less", lines: 22, opens: false)
-        #expect(abs(Self.top(view) - top) < 0.5)
+        let more = try Self.button(view, "Show more").y
+        #expect(abs(more - less) < 0.5 && Self.top(view) > top + 10)
     }
 
-    /// Show more grows the words down from where they are, and a Show less right after puts the view back; after a scroll it is the
-    /// button that stays.
+    /// Show more grows the words up from the button, which becomes Show less under the pointer, and that puts the view back.
     @Test func showLessUndoesShowMore() throws {
         let view = try Self.view(24, open: false, top: -200), more = try Self.button(view, "Show more").y
-        try Self.press(view, "Show more", lines: 24, opens: true)
-        let less = try Self.button(view, "Show less").y
-        #expect(abs(Self.top(view) + 200) < 0.5)
-        #expect(less > more + 60)
-        try Self.press(view, "Show less", lines: 24, opens: false)
-        let undone = try Self.button(view, "Show more").y
-        #expect(abs(undone - more) < 0.5)
-        #expect(abs(Self.top(view) + 200) < 0.5)
-        try Self.press(view, "Show more", lines: 24, opens: true)
-        view.surface.viewport.scroll(by: 30)
-        try Self.press(view, "Show less", lines: 24, opens: false)
-        let scrolled = try Self.button(view, "Show more").y
-        #expect(abs(scrolled - (less - 30)) < 0.5)
+        for _ in 0..<2 {
+            try Self.press(view, "Show more", lines: 24, opens: true)
+            let less = try Self.button(view, "Show less").y
+            #expect(abs(less - more) < 0.5 && Self.top(view) < -260)
+            try Self.press(view, "Show less", lines: 24, opens: false)
+            let undone = try Self.button(view, "Show more").y
+            #expect(abs(undone - more) < 0.5 && abs(Self.top(view) + 200) < 0.5)
+        }
+    }
+
+    /// In a chat that fits its view the button goes as far as the chat scrolls: to its end.
+    @Test func aPromptThatOutgrowsTheViewEndsAtTheEnd() throws {
+        let view = try #require(MetalTranscriptNSView(presenter: MacAgentPanePresenter()))
+        view.setFrameSize(NSSize(width: 800, height: 700))
+        view.setItems([TranscriptItem(id: "before", role: .assistant, kind: .text, string: "Hill."), try PromptPieceTests.long(40, open: false)])
+        for _ in 0..<2 { _ = view.surface.viewport.frame() }
+        let viewport = view.surface.viewport
+        try #require(viewport.offset == 0 && view.surface.document.totalHeight < 700)
+        try Self.press(view, "Show more", lines: 40, opens: true)
+        #expect(viewport.offset > 0 && abs(viewport.offset + 700 - view.surface.document.totalHeight) < 1)
     }
 }
 #endif

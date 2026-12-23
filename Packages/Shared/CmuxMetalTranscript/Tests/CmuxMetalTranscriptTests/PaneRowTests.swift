@@ -50,6 +50,18 @@ struct PaneRowTests {
         #expect(abs(chevron.rect.minX - failed.from - width("failed", row) - 1.8125) < 0.1, "\(chevron.rect.minX)")
     }
 
+    /// An opened call's command wears the colours its item has for it, over all its lines; what is past them is plain.
+    @Test func aCommandWearsItsItemsColours() throws {
+        let command = "for b in 1 2\ndo seq \u{E9}\"$b\"; done"
+        var item = Line.line("c", "Ran a loop", open: true) { $0.command = command }
+        // `for` a keyword; `seq`, on the next line, a function; then a constant past a letter of two bytes.
+        item.ink = CodeInk([5, 3, 6, 13, 0, 3, 5, 2, 0, 4, 4], lines: [0..<command.utf8.count], of: Array(command.utf8))
+        let glyphs = try Self.block(item).glyphs
+        func count(_ color: MacColor) -> Int { glyphs.filter { $0.color == color.index }.count }
+        #expect(count(.keyword) == 3 && count(.function) == 3 && count(.constant) == 4)
+        #expect(MacAgentPanePresenter.shellInk(command, item.ink).map(\.0).joined() == command)
+    }
+
     private static func card(_ id: String, _ fields: [String]) -> TranscriptItem {
         TranscriptItem(id: id, role: .assistant, kind: .tool, title: MacAgentPaneMarks.card + fields.joined(separator: MacAgentPaneMarks.field), text: [])
     }

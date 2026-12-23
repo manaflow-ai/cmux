@@ -135,6 +135,10 @@ nonisolated struct AgentPaneMetalPageItem {
         var item = tool(page.title, status: status, text: output.text, image: row.imageData.map(AgentPaneMetalRecords.imageSize) ?? .zero)
         if let md = output.md { (item.text, item.leaves) = (md.text, md.leaves) }
         item.fold = output.fold
+        if let command = row.cmd, let ink = row.cmdInk {
+            let bytes = Array(command.utf8)
+            item.ink = CodeInk([ink.count / 2] + ink, lines: [0..<bytes.count], of: bytes)
+        }
         if let find = row.find, find.count == 2, find[0] >= 0, find[0] < find[1] { item.searched = find[0]..<find[1] }
         return item
     }
@@ -199,10 +203,14 @@ nonisolated struct AgentPaneMetalPageItem {
         return item
     }
 
-    /// A read's lines as a patch that changes none of them, numbered from where the read began.
+    /// A read's lines as a patch that changes none of them, numbered from where the read began, and the last one's number.
+    static func patch(of peek: PagePeek) -> (text: String, last: Int) {
+        let lines = peek.code.split(separator: "\n", omittingEmptySubsequences: false)
+        return ("@@ -\(peek.from),\(lines.count) +\(peek.from),\(lines.count) @@\n" + lines.map { " " + $0 }.joined(separator: "\n"), peek.from + lines.count - 1)
+    }
+
     private func peek(_ peek: PagePeek) -> TranscriptItem {
-        let lines = peek.code.split(separator: "\n", omittingEmptySubsequences: false), last = peek.from + lines.count - 1
-        let patch = "@@ -\(peek.from),\(lines.count) +\(peek.from),\(lines.count) @@\n" + lines.map { " " + $0 }.joined(separator: "\n")
+        let (patch, last) = Self.patch(of: peek)
         let fields = [peek.t, peek.range, "", peek.opens == true ? "snro" : "snr", MacAgentPanePresenter.numbers(digits: String(last).count, bare: []), peek.path, "-", peek.icon]
         let title = MacAgentPaneMarks.roomed(MacAgentPaneMarks.file + fields.map(Self.plain).joined(separator: MacAgentPaneMarks.field), room, runs: (row.run ?? []).map(Self.plain))
         return TranscriptItem(id: row.id, role: .assistant, kind: .diff, title: title + MacAgentPaneMarks.open, string: patch)
