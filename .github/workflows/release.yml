@@ -688,6 +688,13 @@ jobs:
             ./scripts/cmux-next/generate-third-party-notices.sh --tui-source tree \
             --cargo-trees "$RUNNER_TEMP/cmux-notices-cargo-trees" --write-cargo-trees
 
+      # cmux Classic's windows inside this app (plans/cmux-next/classic-side-by-side.md), compiled beside it.
+      - name: Start building cmux Classic
+        if: steps.presign-probe.outputs.hit != 'true'
+        run: |
+          python3 scripts/ci/background_build.py start --state "$RUNNER_TEMP/nightly-helper-builds" classic -- \
+            ./scripts/cmux-next/classic/build.sh --prepare "arm64 x86_64"
+
       - name: Download pre-built GhosttyKit.xcframework
         if: steps.presign-probe.outputs.hit != 'true'
         run: ./scripts/download-prebuilt-ghosttykit.sh
@@ -960,6 +967,12 @@ jobs:
         env:
           NIGHTLY_COMPILE_ARCHS: arm64 x86_64
         run: bash scripts/ci/nightly-steps/app-bundle-chief-and-mobile-host.sh
+
+      - name: Bundle cmux Classic
+        if: steps.presign-probe.outputs.hit != 'true'
+        run: |
+          python3 scripts/ci/background_build.py join --state "$RUNNER_TEMP/nightly-helper-builds" classic
+          ./scripts/cmux-next/classic/build.sh --app build-universal/Build/Products/Release/cmux.app
 
       - name: Report the embedded Chromium engine
         if: steps.presign-probe.outputs.hit != 'true'

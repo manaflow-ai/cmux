@@ -102,6 +102,12 @@ compile() { # ARCHS OUT: the bundle, unstamped and unsigned
   ditto "$release/Resources" "$b/Contents/Resources"
   # The Computer Use helper app stays out, so its icon does too.
   rm -f "$b/Contents/Resources/ComputerUseHelperIcon.icns" "$b/Contents/Resources/cmux.sdef"
+  # Classic's ghostty helper links GNU libintl; the host ships the same tool without it.
+  cat >"$b/Contents/Resources/bin/ghostty" <<'SH'
+#!/bin/sh
+exec "$(dirname "$0")/../../../../../Resources/bin/ghostty" "$@"
+SH
+  chmod 755 "$b/Contents/Resources/bin/ghostty"
   cp "$release/Frameworks/libcmux_command_palette_nucleo_ffi.dylib" "$b/Contents/Frameworks/"
   cp "$release/Info.plist" "$b/Contents/Info.plist"
   for lproj in "$built/Resources/"*.lproj; do

@@ -210,6 +210,10 @@ if [[ "$SIGN_MODE" == "all" ]]; then
       if [[ "$(basename "$plugin")" == "$SHARE_EXTENSION" ]]; then
         cmux_codesign_parallel_run "plugin:$(basename "$plugin")" \
           "$SCRIPT_DIR/codesign-retry.sh" "${COMMON[@]}" --entitlements "$SHARE_EXTENSION_ENTITLEMENTS" "$plugin"
+      elif [[ "$(basename "$plugin")" == CmuxClassic.bundle ]]; then
+        # cmux Classic: stamped for this app's final bundle id, its helpers signed with their own entitlements.
+        cmux_codesign_parallel_run "plugin:$(basename "$plugin")" \
+          "$SCRIPT_DIR/cmux-next/classic/build.sh" --sign "$APP_PATH" --identity "$IDENTITY"
       else
         cmux_codesign_parallel_run "plugin:$(basename "$plugin")" \
           "$SCRIPT_DIR/codesign-retry.sh" "${COMMON[@]}" --deep "$plugin"

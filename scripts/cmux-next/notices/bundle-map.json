@@ -98,6 +98,31 @@
       "notices": ["first-party"]
     },
     {
+      "path": "Contents/PlugIns/CmuxClassic.bundle/*",
+      "what": "cmux Classic v0.65.2.2 (scripts/cmux-next/classic): its program, CLI and helpers, whose notices are that release's own THIRD_PARTY_LICENSES.md beside them",
+      "notices": ["first-party", "file:Contents/PlugIns/CmuxClassic.bundle/Contents/Resources/THIRD_PARTY_LICENSES.md"]
+    },
+    {
+      "path": "Contents/PlugIns/CmuxClassic.bundle/Contents/MacOS/CmuxClassic",
+      "what": "cmux Classic: the program, with Iroh linked in (Rust)",
+      "notices": ["rust-std", "section:manual-rust-and-zig-standard-libraries"]
+    },
+    {
+      "path": "Contents/PlugIns/CmuxClassic.bundle/Contents/Frameworks/libcmux_command_palette_nucleo_ffi.dylib",
+      "what": "cmux Classic: the command palette matcher (Rust)",
+      "notices": ["rust-std", "section:manual-rust-and-zig-standard-libraries"]
+    },
+    {
+      "path": "Contents/PlugIns/CmuxClassic.bundle/Contents/Resources/bin/cmux-diff-sidecar",
+      "what": "cmux Classic: the diff viewer sidecar (Rust)",
+      "notices": ["rust-std", "section:manual-rust-and-zig-standard-libraries"]
+    },
+    {
+      "path": "Contents/PlugIns/CmuxClassic.bundle/Contents/Resources/bin/cmux-tui",
+      "what": "cmux Classic: its remote terminal client (Rust, with libghostty-vt)",
+      "notices": ["rust-std", "zig-std", "section:manual-rust-and-zig-standard-libraries"]
+    },
+    {
       "path": "Contents/Resources/bin/cmux",
       "what": "the cmux CLI and daemon (cmux-tui crates; acpmux, libghostty-vt, the browser host, the app host, the agent screen-detection plugin and the Cloud app server are linked in and run by argv[0] as the bin/cmux-browser-host, bin/cmux-app-host, bin/cmux-agent-screen-detection and bin/cmux-cloud links; check_ghostty_vt_notices.py checks libghostty-vt's Zig packages)",
       "notices": ["first-party", "section:rust-cmux-cli", "section:manual-ghostty", "rust-std", "zig-std", "section:manual-rust-and-zig-standard-libraries", "section:manual-ghostty-shell-integration", "section:rust-cmux-browser-host", "section:manual-cmux-browser-host-runtime-javascript", "section:rust-cmux-app-host", "section:rust-cmux-agent-screen-detection", "section:manual-herdr-agent-detection-plugin", "section:rust-cmux-cloud"]
