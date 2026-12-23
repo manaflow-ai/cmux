@@ -74,11 +74,8 @@ extension WorkspacesMetalController {
 
     func watchForRest() {
         guard rules.restTimer == nil else { return }
-        let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] timer in
-            MainActor.assumeIsolated {
-                guard let self else { return timer.invalidate() }
-                self.applyDeferredOrder()
-            }
+        let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.applyDeferredOrder() }
         }
         RunLoop.main.add(timer, forMode: .common)
         rules.restTimer = timer
@@ -135,9 +132,9 @@ extension WorkspacesMetalController {
 
     func watchForSlow() {
         guard rules.slowTimer == nil else { return }
-        let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] timer in
+        let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self else { return timer.invalidate() }
+                guard let self else { return }
                 if self.pending == nil {
                     self.stopWatchingForSlow()
                 } else if !self.applyScheduled {
