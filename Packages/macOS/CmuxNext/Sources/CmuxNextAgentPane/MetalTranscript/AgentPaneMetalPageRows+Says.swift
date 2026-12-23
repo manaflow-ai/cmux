@@ -1,7 +1,7 @@
 import AppKit
 import CmuxMetalTranscript
 import CmuxMetalTranscriptCore
-import CmuxNextDaemon
+import CmuxNextSettings
 #if DEBUG || CMUX_BENCH_HOOKS
 
 /// What the app says to the page about its rows, as the script that says it (webviews metalRows/asked.ts).

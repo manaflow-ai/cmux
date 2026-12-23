@@ -2,7 +2,6 @@ import AppKit
 import CmuxMetalTranscript
 import CmuxMetalTranscriptCore
 @testable import CmuxNextAgentPane
-import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextPages
 import CmuxNextWakeups
@@ -128,8 +127,9 @@ final class AgentPaneMetalPageReplay {
 
     /// Tells the app that the clipboard took what the press `action` on row `id` copies, as the page does.
     func copied(_ id: String, _ action: String, _ word: String) async {
-        let said: JSONValue = .object(["id": .string(id), "action": .string(action), "word": .string(word)])
-        _ = try? await pane.pageEvents?.call(AgentPageOps.namespace + "pane.metalRows", params: .object(["copied": said]), context: Self.context)
+        _ = try? await pane.pageEvents?.call(AgentPageOps.namespace + "pane.metalRows",
+                                             params: .object(["copied": .object(["id": .string(id), "action": .string(action), "word": .string(word)])]),
+                                             context: Self.context)
     }
 
     /// The buttons that say they did it, as "ROW: WORD".
