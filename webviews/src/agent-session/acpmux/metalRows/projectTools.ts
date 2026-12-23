@@ -7,6 +7,7 @@ import { stripsEnvelopeImages, toolImages } from "../toolImages";
 import { toolKind } from "../toolNames";
 import { toolLabel } from "../toolPaths";
 import { experimentArm } from "../../../experiments/experiment";
+import { backgroundReactionLook, marksNew } from "../conversation/backgroundReaction.experiment";
 import { commandLine, commandLook, commandSaid } from "../conversation/commandActions";
 import { commandFolder } from "../conversation/commandFolder";
 import { useEditTotals as editTotalsOf } from "../conversation/editCountsModel";
@@ -14,6 +15,7 @@ import { cleanText, mcpCall } from "../conversation/mcpCalls";
 import { copyTextResult } from "../conversation/clipboard";
 import { wholeBlocksAfter } from "../conversation/markdownCut";
 import { visibleToolItems } from "../conversation/mcpPresentation";
+import { previewAddress } from "../conversation/previewChipModel";
 import { readFullPath, readPath } from "../conversation/readPath";
 import { RUNNING_TIME_FROM_MS } from "../conversation/RunningTime";
 import { runScroll } from "../conversation/runScroll.experiment";
@@ -78,6 +80,8 @@ const CALL_ICONS: Record<string, string> = {
 
 /** The action that shows all of a cut output that is Markdown, or its end again. */
 const ALL = "all";
+/** The action of a press on the page a call serves (schema.ts `MetalMarks`). */
+const PAGE = "page";
 
 /** A picture over this many characters stays on the page. */
 const IMAGE_CHARS = 1_500_000;
@@ -322,6 +326,19 @@ class ToolProjection {
     );
   }
 
+  /** What stands at the end of a call's line (PreviewChip.tsx, ReactionMark.tsx, ApprovedMark.tsx). */
+  private marks(tool: Tool): MetalRow["marks"] {
+    const { t, previews } = this.env;
+    const page = tool.background?.state === "running" ? previews?.byTool.get(tool.id) : undefined;
+    const fresh = tool.reaction?.fresh && marksNew(experimentArm(backgroundReactionLook));
+    if (!page && !fresh && !tool.approved) return undefined;
+    return {
+      ...(page && { page: { label: t("sessionInfo.servers.open", { url: page.url }), words: previewAddress(page.url) } }),
+      ...(fresh && { fresh: t("backgroundReaction.new") }),
+      ...(tool.approved && { approved: t("tools.approved") }),
+    };
+  }
+
   /** One call's line, open to its shell card, its files' changes, its output or its picture. */
   private callLine(
     tool: Tool,
@@ -356,15 +373,28 @@ class ToolProjection {
       ...(find && { find }),
       ...(facts && { facts }),
     };
-    if (!card && !image && !hasDiff) {
-      this.drawn.parts.push(row);
-      return;
-    }
-    if (!this.line(row, row.id, false, {}, around)) return;
+    const marks = this.marks(tool);
+    if (marks) row.marks = marks;
+    const opens = Boolean(card || image || hasDiff);
+    const open = opens && this.line(row, row.id, false, {}, around);
+    if (!opens) this.drawn.parts.push(row);
+    if (marks?.page) this.serves(row.id, tool.id);
+    if (!open) return;
     if (closed) delete row.find;
     const files = hasDiff ? toolFiles([tool]) : [];
     if (!files.length && card) this.open(row, card());
     for (const file of files) this.drawn.parts.push(fileRow(this.env, row.id, file));
+  }
+
+  /** A press on the page a call serves opens that, never the line. */
+  private serves(id: string, toolId: string): void {
+    const line = this.drawn.press.get(id);
+    const { previews } = this.env;
+    this.drawn.press.set(id, (action, from) => {
+      if (action !== PAGE) return line?.(action, from);
+      const page = previews?.byTool.get(toolId);
+      if (page) previews!.open(page);
+    });
   }
 
   private open(line: MetalRow, card: ReturnType<Card>): void {

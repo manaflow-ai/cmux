@@ -46,6 +46,21 @@ nonisolated struct AgentPaneMetalPageRow: Codable, Equatable, Sendable {
         var open: Bool?
     }
 
+    /// The page a call serves, by its address `words`, a press on which is the action `page`; what a dot means that says its result has
+    /// not been seen; the words for a call the reader approved.
+    struct Marks: Codable, Equatable, Sendable {
+        struct Page: Codable, Equatable, Sendable { var label: String, words: String }
+        var page: Page?
+        var fresh: String?
+        var approved: String?
+
+        var drawn: MacAgentPanePageRow.Marks {
+            var marks = MacAgentPanePageRow.Marks()
+            (marks.page, marks.opens, marks.fresh, marks.approved) = (page?.words ?? "", page?.label ?? "", fresh ?? "", approved ?? "")
+            return marks
+        }
+    }
+
     struct Editing: Codable, Equatable, Sendable { var h: Double }
 
     /// What came since the reader looked: its words, and the shorter ones for a narrow pane.
@@ -145,6 +160,8 @@ nonisolated struct AgentPaneMetalPageRow: Codable, Equatable, Sendable {
     var face: RowFace?
     /// The words of its `label` that the page has a hover card about.
     var facts: [Fact]?
+    /// What stands at the end of a call's line, before its time.
+    var marks: Marks?
     struct Fact: Decodable, Encodable, Equatable, Sendable { var at: [Int] }
 
     /// What it opens shows: a line's output is in the line's own row, any other row is there only then.

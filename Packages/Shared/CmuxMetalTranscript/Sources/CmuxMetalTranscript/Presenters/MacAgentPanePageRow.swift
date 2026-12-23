@@ -43,6 +43,15 @@ public struct MacAgentPanePageRow: Equatable, Sendable {
         public init(label: String, word: String) { self.label = label; self.word = word }
     }
 
+    /// What stands at the end of a call's line, before its time (``MacAgentPanePresenter/callEnd(_:right:top:context:)``).
+    public struct Marks: Equatable, Sendable {
+        /// The address of the page it serves, and what is read out for that; what the dot of a result not seen yet means; the words for
+        /// a call the reader approved.
+        public var page = "", opens = "", fresh = "", approved = ""
+
+        public init() {}
+    }
+
     public var kind: Kind
     public var label = "", icon = ""
     /// Over a `field` or a `result`: the heading of its card. A `result`'s ``word`` names its Copy.
@@ -54,6 +63,7 @@ public struct MacAgentPanePageRow: Equatable, Sendable {
     /// Lines added and removed ("+12", "-3").
     public var counts: [String] = []
     public var clock: Clock?
+    public var marks = Marks()
     /// A shell call's command, for its card once open.
     public var command: String?
     /// Around the command in that card: the folder it ran in, how long it took, and a failed one's "Exit code 1". A thought's
@@ -103,7 +113,7 @@ public struct MacAgentPanePageRow: Equatable, Sendable {
         let time = clock.map { "\($0.base) \($0.from)" } ?? ""
         let parts = [kind.rawValue, flags, icon, label, word, counts.joined(separator: " "), time, clock?.before ?? "",
                      clock?.after ?? "", command == nil ? "" : "c", command ?? "", folder, took, exit, head, source, past.map { String($0) } ?? "",
-                     news?.label ?? "", news?.word ?? ""]
+                     news?.label ?? "", news?.word ?? "", marks.page, marks.opens, marks.fresh, marks.approved]
         // The wrapped cards are last: their mark is one of the title's own.
         return MacAgentPaneMarks.wrapTitle(MacAgentPaneMarks.page + (parts.map(Self.plain) + [""]).joined(separator: MacAgentPaneMarks.field), cards: Array(wrapped))
     }
@@ -113,7 +123,7 @@ public struct MacAgentPanePageRow: Equatable, Sendable {
         let plain = MacAgentPaneMarks.plainTitle(item.title)
         guard plain.hasPrefix(MacAgentPaneMarks.page) else { return nil }
         let parts = plain.dropFirst().split(separator: Character(MacAgentPaneMarks.field), omittingEmptySubsequences: false).map(String.init)
-        guard parts.count == 20, let kind = Kind(rawValue: parts[0]) else { return nil }
+        guard parts.count == 24, let kind = Kind(rawValue: parts[0]) else { return nil }
         self.kind = kind
         for (flag, path) in Self.flags where parts[1].contains(flag) { self[keyPath: path] = true }
         wraps = parts[1].contains("w") ? true : parts[1].contains("b") ? false : nil
@@ -126,6 +136,7 @@ public struct MacAgentPanePageRow: Equatable, Sendable {
         (folder, took, exit, head, source) = (parts[11], parts[12], parts[13], parts[14], parts[15])
         past = Double(parts[16])
         if !parts[17].isEmpty { news = News(label: parts[17], word: parts[18]) }
+        (marks.page, marks.opens, marks.fresh, marks.approved) = (parts[19], parts[20], parts[21], parts[22])
         wrapped = MacAgentPaneMarks.wrapped(plain)
     }
 

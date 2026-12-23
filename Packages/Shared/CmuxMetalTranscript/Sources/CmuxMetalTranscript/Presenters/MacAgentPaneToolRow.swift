@@ -20,13 +20,13 @@ extension MacAgentPanePresenter {
             (room: CGFloat(at == 0 ? 8 : 4), words: count, font: counting, color: count.hasPrefix("+") ? MacColor.diffAddCount : .diffDeleteCount)
         }
         if !failed.isEmpty { after.append((room: 3.9, words: failed, font: row, color: .failure)) }
-        // At the row's end: how long a thought took (`.cv-thought__time`), or how long a call has run (`.cv-command__meta`), in
-        // room for the widest time of its shape, so that no tick moves it.
-        let runs = page?.time(at: context.now), took = page?.thought == true ? page?.took ?? "" : ""
-        let figures = Self.tabular(runs == nil ? 13 : 12, bold: false), time = runs ?? took
-        let ends = time.isEmpty ? 0 : 8 + Self.lineWidth(runs.map(MacAgentPanePageRow.widest) ?? took, figures)
-        let trail = after.reduce(ends) { $0 + $1.room + Self.lineWidth($1.words, $1.font) }
-        let room = col.proseWidth - 24 - trail - (discloses ? Self.chevronRoom : 0) - (picture && !opened(item) ? 42 : 0)
+        // The opened edit card's header (cc:2419-2538): margin 4 0 8, 32 px, the card fill and ring.
+        let isCard = detail == .verbose && item.kind == .diff, rowTop = top + (isCard ? 4 : 0)
+        // A closed picture's chip stands after the line, which ends 8 before it.
+        let chip = picture && !opened(item), end = chip ? col.right - 42 : col.right
+        let marks = page.map { callEnd($0, right: end, top: rowTop, context: context) } ?? CallEnd()
+        let trail = after.reduce(marks.room) { $0 + $1.room + Self.lineWidth($1.words, $1.font) }
+        let room = col.proseWidth - 24 - trail - (discloses ? Self.chevronRoom : 0) - (chip ? 42 : 0)
         // An opened thought is prose from its row on: its line whole, in the text's tone (`.cv-thought__preview.is-open`).
         let prose = page?.thought == true && opened(item) && item.status != .running
         var builder = DisplayBuilder()
@@ -39,14 +39,11 @@ extension MacAgentPanePresenter {
             builder.append(part.words, font: part.font, color: part.color.index)
         }
         var rects: [PlacedRect] = []
-        var rowTop = top
-        if detail == .verbose, item.kind == .diff {
-            // The opened edit card's header (cc:2419-2538): margin 4 0 8, 32 px, the card fill and ring.
-            rowTop += 4
+        if isCard {
             rects += card(CGRect(x: col.left, y: rowTop, width: col.right - col.left, height: 32), top: true, bottom: false)
         }
         var text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: col.proseLeft + 24, top: rowTop + 6,
-                                           width: col.proseWidth - 24 - (prose ? Self.chevronRoom + ends : 0), lineHeight: .page(20), wrap: prose)
+                                           width: col.proseWidth - 24 - (prose ? Self.chevronRoom + marks.room : 0), lineHeight: .page(20), wrap: prose)
         var icons = [PlacedIcon(rect: CGRect(x: col.proseLeft, y: rowTop + 8, width: 16, height: 16),
                                 name: MacAgentPaneMarks.icon(icon), color: MacColor.activity.index)]
         // A row with output opens and closes on a press (ToolRow.tsx: the row is its disclosure button).
@@ -60,11 +57,6 @@ extension MacAgentPanePresenter {
         if opened(item) { height += Self.foldAir(item, page: page, holds: holds) }
         var imageFrame: CGRect?
         var glyphs: [PlacedGlyph] = []
-        if !time.isEmpty {
-            var words = DisplayBuilder()
-            words.append(time, font: figures, color: MacColor.muted.index)
-            glyphs = TextLayoutEngine.layout(words, fonts: context.fonts, left: col.right - ends + 8, top: rowTop + 6, width: ends, lineHeight: .page(20), wrap: false).glyphs
-        }
         if let shell, opened(item) {
             let card = shellCard(item, command: shell.command, page: page, rowBottom: height, hasOutput: context.itemLength > 0,
                                  col: col, context: context)
@@ -99,18 +91,26 @@ extension MacAgentPanePresenter {
             icons.append(Self.chevron(after: col.proseLeft + 24 + text.maxLineWidth, mid: rowTop + 16, open: open))
             // As far as the column goes, or to its picture's chip, which is not of the line (`.cv-tool-with-visual > .cv-tool`). Its
             // words light under the pointer; its icon, its chevron and what has a colour of its own stay.
-            let end = picture && !opened(item) ? col.right - 42 : col.right, high = max(32, text.bottom - rowTop)
-            controls.append(openingLine(CGRect(x: col.proseLeft, y: rowTop, width: end - col.proseLeft, height: high), label: verb,
+            let high = max(32, text.bottom - rowTop), words = [verb, page?.marks.fresh, page?.marks.approved].compactMap(\.self).filter { !$0.isEmpty }
+            controls.append(openingLine(CGRect(x: col.proseLeft, y: rowTop, width: end - col.proseLeft, height: high), label: words.joined(separator: ", "),
                                         lit: CGRect(x: col.proseLeft + 24, y: rowTop, width: Self.lineWidth(said, face), height: high)))
+        }
+        if let (place, line) = marks.page, let page {
+            // It is on the line, whose words light with it too, and a press on it never opens that.
+            var under = line
+            under.pointed = (.control(controls.count), true)
+            rects.append(under)
+            var opens = PlacedControl(rect: place, action: "press:page", label: page.marks.opens, radius: 4, hoverInk: discloses ? MacColor.text.index : TranscriptPalette.clear)
+            opens.lit = controls.last?.lit
+            controls.append(opens)
         }
         let facts = Self.facts(item.facts, in: text, label: said.utf16.count, color: discloses ? .text : .activity)
         rects += facts.lines
+        text.glyphs += marks.glyphs + glyphs
         // The chip crops to cover at the picture's radius 8; the opened picture keeps its shape at `.cv-thumb`'s 10.
-        let chip = picture && !opened(item)
-        text.glyphs += glyphs
-        return finish(text, height: height, rects: rects, icons: icons, imageFrame: imageFrame, controls: controls,
+        return finish(text, height: height, rects: rects + marks.rects, icons: icons + marks.icons, imageFrame: imageFrame, controls: controls,
                       imageRadius: chip ? 8 : 10, imageFills: chip, imageOutline: chip ? MacColor.mediaOutline.index : TranscriptPalette.clear,
-                      changesAt: page?.nextTick(after: context.now), anchors: facts.anchors)
+                      changesAt: page?.nextTick(after: context.now), tips: marks.tips, anchors: facts.anchors)
     }
 
     /// The parts `ranges` of a line's label (its first `label` UTF-16 units; cut, its end is not drawn) that a card says more of

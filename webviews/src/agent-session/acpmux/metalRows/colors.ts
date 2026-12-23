@@ -169,8 +169,8 @@ export const PAGE_COLOR_ROLES: readonly Role[] = [
     "color-mix(in srgb, var(--agent-text, var(--cmux-text, CanvasText)) var(--ds-glass-ink-secondary), transparent)",
   ],
   ["strongInk", share("var(--agent-text)", 88)],
-  ["_accent", "var(--agent-accent)", "page"],
-  ["pageInk", "var(--agent-on-accent, var(--agent-page-bg, #fff))", "_accent"], // colour-allow: the rule's own fallback
+  ["accent", "var(--agent-accent)", "page"],
+  ["pageInk", "var(--agent-on-accent, var(--agent-page-bg, #fff))", "accent"], // colour-allow: the rule's own fallback
   // A clip's length on its still (conversation.css .cv-user__video-length: the rule's own black and white).
   ["scrim", "rgb(0 0 0 / 0.55)"], // colour-allow: the rule's own, over a picture
   ["scrimInk", "#fff", "scrim"], // colour-allow: the rule's own, over a picture

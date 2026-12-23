@@ -4,6 +4,7 @@ import type { Translate } from "../i18n";
 import type { TranscriptView } from "../conversation/transcriptView";
 import { chooseDisclosure, disclosureOpen, type DisclosureLinks } from "../conversation/transcriptDisclosureModel";
 import type { ReferenceScope } from "../conversation/bareReferences";
+import type { PreviewChips } from "../conversation/previewChipModel";
 import type { WordOptions } from "../conversation/markdownReads";
 import type { RenderPage } from "../conversation/renderCall";
 import type { PromptContent } from "./md/prompt";
@@ -75,6 +76,8 @@ export type MetalEnv = {
   unread: Unread | undefined;
   /** Whether each kind of card wraps: only the open cards are redrawn as it changes. */
   wraps: Wraps;
+  /** The pages the chat's running commands serve, by the call that started each: only those calls are redrawn as they change. */
+  previews: PreviewChips | undefined;
   /** What `turnOpen` reads: another object when a turn's fold may have changed. */
   folds: unknown;
   turnOpen: (rowId: string) => boolean;

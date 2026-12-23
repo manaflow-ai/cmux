@@ -15,13 +15,24 @@ import type { Translate } from "../i18n";
 import { REPLY, replyOf } from "./laid";
 import { detailRows, type CallDetail, outputFold, type OutputText, renderedOutput, resultId } from "./callDetail";
 import type { InputField } from "../conversation/toolInputFields";
-import type { MetalButton, MetalClock, MetalRow } from "./schema";
+import type { MetalButton, MetalClock, MetalFace, MetalRow } from "./schema";
 
 const PRESSABLE = "button, summary, a[href]";
 // The hint to run a command in the background is seen only with the pointer on its line (BackgroundHint.tsx).
 const SKIPPED = "[aria-hidden='true'], [inert], [hidden], svg, .cv-tool-error, .cv-tool-error__inline, .cv-command__bg";
 
 const LOOKS = ["value", "tree", "markdown"] as const;
+
+/** What a line can have that the app has no drawing of its own for: a name's chip, an agent's mark, a card in small, what stands at
+ * a call's end (`MetalMarks`, which the page tells only of the calls it draws without a component). */
+const MARKED =
+  ".cv-agent-tag, .cv-sender-icon, .cv-model-switch__side, .cv-reaction-mark, .cv-command__approved, svg:not([data-icon])";
+
+/** What a message's line opens to, in each of its forms (AgentMessageRow.tsx, IncomingMessageCard.tsx, QueuedMessageCard.tsx). */
+const OPENED = ".cv-agentmsg__open, .cv-received__body, .cv-received__text, .cv-received__details, .cv-message__note";
+
+/** Cards that are drawn as the page lays them out, whatever they hold. */
+const WHOLE = ".acpmux-btw-note, .cv-agent-pair, .cv-forum-call__thread, .cv-forum-call__hits";
 
 /** The lines of an opened server call (McpCallRows.tsx) that are drawn as no other `note` is. */
 const NOTES = {
@@ -44,6 +55,14 @@ export const noteUnder = (row: string, at: number) =>
 const APART =
   ".cv-worked__own, .cv-worked__time, .cv-command__elapsed, .acpmux-sender__host, .cv-message-group__senders";
 const PREVIEW = ".cv-agentmsg__preview:not(:empty), .cv-received__preview, .cv-msgline__preview";
+
+/** What has rows of its own (`Reader.visit`), or cannot be drawn from where its words and boxes are. */
+const KNOWN = [
+  ".cv-turn-error, .cv-turn-note, .acpmux-edited, .cv-received, .cv-agentmsg, .cv-worked, .cv-turn-actions, .cv-tool, .cv-user",
+  ".cv-mcp-call, .cv-tool-detail, .cv-shell, .cv-tool-group:not(.is-flat), .cv-md, pre",
+  ...Object.values(NOTES),
+  "iframe, video, canvas, img, input, textarea",
+].join(", ");
 
 export const pressables = (root: ParentNode): HTMLElement[] => [...root.querySelectorAll<HTMLElement>(PRESSABLE)];
 
@@ -115,6 +134,12 @@ type Reading = {
   t: Translate;
   /** What each `Markdown` in it was drawn from; without it a card's Markdown is its words. */
   markdown?: { get(host: Element): Parameters<TakeMarkdown>[1] | undefined };
+  /** Lays out what `node` draws, without what it opens to (face.ts); undefined where it cannot be. */
+  face?: (
+    node: Element,
+    without: string,
+    press: (node: Element) => string | undefined,
+  ) => { face: MetalFace; above: number } | undefined;
 };
 
 class Reader {
@@ -147,13 +172,44 @@ class Reader {
     if (node.matches(".cv-mcp-call")) return this.call(node);
     if (node.matches(".cv-tool-detail")) return this.detail(node);
     if (node.matches(".cv-shell") && this.shell(node)) return;
+    if (node.matches(WHOLE) && this.whole(node)) return;
     if (node.matches(".cv-tool-group:not(.is-flat)")) return this.group(node);
     if (node.matches(".cv-md") && this.markdown(node, "text")) return;
     if (node.matches("pre")) return this.add({ k: "text", text: `\`\`\`\n${node.textContent ?? ""}\n\`\`\`` });
+    if (!node.matches(Object.values(NOTES).join()) && !node.querySelector(KNOWN) && this.whole(node)) return;
     const own = [...node.childNodes].some((child) => child.nodeType === 3 && child.textContent?.trim());
     if (own || node.matches(`p, output, label, ${PRESSABLE}`) || node.children.length === 0) return this.note(node);
     for (const child of node.children) this.visit(child);
   }
+
+  /** `node` as the page lays it out, in a row of its own; false where that cannot be known. */
+  private whole(node: Element): boolean {
+    const label = words(node);
+    const laid = this.from.face?.(node, "", this.press);
+    if (!laid) return false;
+    // One that shows nothing takes no row.
+    if (!laid.face.at.length) return true;
+    this.add({
+      k: "face",
+      ...(label && { label, ...findIn(node, label) }),
+      face: laid.face,
+      ...(this.rows.length > 0 && { above: laid.above }),
+    });
+    return true;
+  }
+
+  /** What the line `node` draws, without what it opens to. */
+  private face(node: Element, without = "[hidden]"): Pick<MetalRow, "face"> {
+    const face = this.from.face?.(node, without, this.press)?.face;
+    return face ? { face } : {};
+  }
+
+  /** The press of a button, or of a line that toggles as a whole: its toggle's. */
+  private readonly press = (node: Element): string | undefined => {
+    if (node.matches(".cv-received__reply")) return REPLY;
+    if (node.matches(PRESSABLE)) return this.action(node);
+    return this.action(node.querySelector("[aria-expanded]:not([aria-haspopup])"));
+  };
 
   private add(row: Omit<MetalRow, "id" | "v"> & { id?: string }): void {
     const { indent, of } = this;
@@ -243,6 +299,7 @@ class Reader {
       ...(look === "raw" && { icon: icon(node) }),
       ...(press && { toggle: press }),
       ...(press && isOpen(node) && { open: true as const }),
+      ...(!look && node.querySelector(MARKED) && this.face(node)),
     });
   }
 
@@ -266,6 +323,7 @@ class Reader {
       ...(changed.length > 0 && { counts: changed }),
       ...(toggle && { toggle }),
       ...(toggle && pressed && isOpen(pressed) && { open: true as const }),
+      ...(node.querySelector(MARKED) && this.face(node)),
     });
   }
 
@@ -478,6 +536,7 @@ class Reader {
       ...(node.querySelector(".cv-agentmsg__line.is-live") && { state: "running" as const }),
       ...(pressed && { toggle: this.action(pressed) }),
       ...(open && { open }),
+      ...this.face(node, OPENED),
     });
     if (!open) return;
     const of = this.rows.at(-1)!.id;
@@ -563,6 +622,7 @@ class Reader {
       ...(answers && { buttons: [{ id: REPLY, label: this.from.t("message.reply") }] }),
       ...(toggle && { toggle }),
       ...(open && { open }),
+      ...this.face(node, OPENED),
     });
     if (!open) return;
     const of = this.rows.at(-1)!.id;

@@ -121,7 +121,7 @@ await requireBrowserLane("metal-hover.browser.test.ts", async () => {
         const up = await inPage(page, (ink) => ink.card());
         expect(up.words, what).toBe(card.words);
         for (const [side, at] of up.box.entries())
-          expect(Math.abs(at - card.box[side]!), `${what}: ${up.box} for ${card.box}`).toBeLessThan(0.5);
+          expect(Math.abs(at - card.box[side]!), `${what}: ${up.box.join()} for ${card.box.join()}`).toBeLessThan(0.5);
         expect((await inPage(page, (ink) => ink.hovering())).at(-1)).toBe(place.key);
         await says(page, NOWHERE);
         await inPage(page, (ink) => ink.noCard());

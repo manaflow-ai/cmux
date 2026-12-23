@@ -172,6 +172,7 @@ nonisolated struct AgentPaneMetalPageItem {
         page.news = row.since.map { .init(label: $0.label, word: $0.word) }
         page.counts = row.counts ?? []
         page.clock = row.clock.map { .init(before: $0.before, after: $0.after, base: $0.base, from: $0.from ?? 0) }
+        page.marks = row.marks?.drawn ?? .init()
         page.command = row.cmd
         (page.folder, page.took, page.exit) = (row.folder ?? "", row.took ?? "", row.exit ?? "")
         page.toggles = row.toggle != nil

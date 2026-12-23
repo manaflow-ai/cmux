@@ -153,7 +153,13 @@ export function Tooltip({
   };
   return (
     <BaseTooltip.Root disabled={disabled} onOpenChange={setOpen}>
-      <BaseTooltip.Trigger ref={triggerRef} render={children} {...(wraps && { onKeyDown: scrollCard })} />
+      <BaseTooltip.Trigger
+        ref={triggerRef}
+        render={children}
+        // The app's transcript asks for it where the page's own row is not shown (metalRows/face.ts).
+        {...(!disabled && { "data-hover-card": "" })}
+        {...(wraps && { onKeyDown: scrollCard })}
+      />
       {/* Disabled while it shows (the control changed under the pointer), it goes at once. */}
       {!disabled && (
         <BaseTooltip.Portal container={container}>

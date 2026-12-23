@@ -5,7 +5,7 @@
 // one started, `press` is a press in the app, `ink` asks for colours and waits for them, and `drawn` reads the colours the page's
 // own cards have; `math` asks for equations, and `sheet` shows one large, the page's own or as the app draws an answer; `pictures`
 // asks for charts, and `swap` puts one in the place of the page's own; `card` is the hover card that is up, at rest, and
-// `hovering` what the app was told of the page's. At metal-cards/frame.html, where a preview has a frame as in the gallery, there
+// `hovering` what the app was told of the page's; `paints` is what the colours of the rows the page laid out are (metal-face.browser.test.ts). At metal-cards/frame.html, where a preview has a frame as in the gallery, there
 // is a prompt under the transcript: `solo` leaves the transcript to the app alone, `stand` says where it left room for the page's
 // cards, and `moved` is how far the page scrolled it.
 import { useState, useSyncExternalStore } from "react";
@@ -27,6 +27,7 @@ import type {
   MetalBatch,
   MetalInk,
   MetalMath,
+  MetalPaints,
   MetalPic,
   MetalRow,
 } from "../../src/agent-session/acpmux/metalRows/schema";
@@ -84,7 +85,16 @@ const until = (done: () => boolean) =>
     look();
   });
 
-const app = { rows: [] as MetalRow[], held: [] as MetalBatch["ops"], list: -1, open: true, bytes: 0 };
+const app = {
+  rows: [] as MetalRow[],
+  paints: [] as MetalPaints["list"][number][],
+  held: [] as MetalBatch["ops"],
+  list: -1,
+  open: true,
+  bytes: 0,
+  /// How many posts had rows, and how many had colours of the rows the page laid out.
+  posts: { rows: 0, paints: 0 },
+};
 const answers = new Map<string, MetalInk>();
 const placeOf = ({ id, at }: InkAsk) => `${at} ${id}`;
 const equations = new Map<string, MetalMath>();
@@ -115,7 +125,10 @@ setNativeHost((method, params) => {
   }
   if (method !== "pane.metalRows" || typeof params.batch !== "string") return Promise.resolve(undefined);
   const batch = JSON.parse(params.batch) as MetalBatch;
-  if (batch.g !== app.list) Object.assign(app, { rows: [], held: [], list: batch.g });
+  if (batch.g !== app.list) Object.assign(app, { rows: [], held: [], paints: [], list: batch.g });
+  if (batch.paints) app.paints = [...app.paints.slice(0, batch.paints.from), ...batch.paints.list];
+  if (batch.paints) app.posts.paints += 1;
+  if (batch.ops.length) app.posts.rows += 1;
   app.held.push(...batch.ops);
   if (!batch.part) app.rows = applyOps(app.rows, app.held.splice(0));
   app.open = batch.part === true;
@@ -377,6 +390,8 @@ const page = {
   /// The equations the app was sent, asked for or not.
   equations: () => [...equations.values()],
   rows: () => app.rows,
+  paints: () => app.paints,
+  posts: () => ({ ...app.posts }),
   bytes: () => app.bytes,
 };
 export type MetalInkPage = typeof page;

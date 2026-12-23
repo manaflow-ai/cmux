@@ -2,7 +2,7 @@
 // is (asked.ts `{hover}`). The chip's own component stands there, unseen, and hears of the pointer what a browser would tell it, so
 // how long its card waits, where it opens, the way to it and what puts it away are the chip's own. The app hears which card is up
 // (`pane.metalRows {hovering}`), and then says each move of the pointer, which may be on its way to the card.
-import { useContext, useEffect, useLayoutEffect, useMemo, useState, type CSSProperties } from "react";
+import { useContext, useEffect, useLayoutEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { HOVER_INTENT } from "../../../ui/hoverIntent";
 import { scrolledOverPage } from "../../../ui/scrollHover";
@@ -24,6 +24,8 @@ import { useStartedMentions } from "../started/startedSessionCardModel";
 import { useSessionHover } from "../started/useSessionHover";
 import { SubsessionContext } from "../subagents/subsessions";
 import { onMetalHover, type HoverAsk, type HoverPlace } from "./asked";
+import type { Capture } from "./drawn";
+import { rowClass, spotAt, type Stage } from "./face";
 import { useMetalOnly } from "./overTranscript";
 import { SENDER } from "./press";
 import type { RowSource } from "./RowSource";
@@ -32,10 +34,19 @@ import "./AppHover.css";
 
 type At = Pick<HoverAsk, "x" | "y">;
 
+/** What a browser says of a mouse after each of a pointer's events: a tooltip hears these (ui/Tooltip.tsx). */
+const MOUSE: Partial<Record<string, readonly string[]>> = {
+  pointerover: ["mouseover", "mouseenter"],
+  pointermove: ["mousemove"],
+  pointerout: ["mouseout", "mouseleave"],
+};
+
 /** Tells `node` of the app's pointer, whose way on or off it is not from or to anything of the page's. */
 function tell(node: Element, type: string, { x, y }: At, to: Element | null = document.body): void {
-  const init = { bubbles: true, cancelable: true, clientX: x, clientY: y, pointerType: "mouse", relatedTarget: to };
-  node.dispatchEvent(new PointerEvent(type, init));
+  const init = { bubbles: true, cancelable: true, clientX: x, clientY: y, relatedTarget: to };
+  node.dispatchEvent(new PointerEvent(type, { ...init, pointerType: "mouse" }));
+  for (const mouse of MOUSE[type] ?? [])
+    node.dispatchEvent(new MouseEvent(mouse, { ...init, bubbles: !/(?:enter|leave)$/.test(mouse) }));
 }
 
 const same = (a: HoverPlace, b: HoverPlace) =>
@@ -44,7 +55,7 @@ const same = (a: HoverPlace, b: HoverPlace) =>
 /** The app's pointer among the page's chips and their cards. */
 class Pointer {
   /** The chips that stand in the page, and where each one's cards open, by its key. */
-  readonly chips = new Map<string, HTMLElement>();
+  readonly chips = new Map<string, () => Element | null | undefined>();
   readonly cards = new Map<string, HTMLElement>();
   private readonly up = new Set<string>();
   private said: string | undefined;
@@ -107,7 +118,7 @@ class Pointer {
   }
 
   private chip(key: string | undefined): Element | undefined {
-    return (key && this.chips.get(key)?.querySelector("a, button")) || undefined;
+    return (key && this.chips.get(key)?.()) || undefined;
   }
 
   /** The pointer goes from the chip it is on to the one of `key`. */
@@ -137,11 +148,18 @@ class Pointer {
   }
 }
 
-export function AppHover({ source }: { source: RowSource }) {
-  return useMetalOnly() ? <Hovering source={source} /> : null;
+type HoverProps = {
+  source: RowSource;
+  stage: Stage;
+  /** The transcript's own row of `capture`. */
+  row: (capture: Capture) => ReactNode;
+};
+
+export function AppHover(props: HoverProps) {
+  return useMetalOnly() ? <Hovering {...props} /> : null;
 }
 
-function Hovering({ source }: { source: RowSource }) {
+function Hovering(props: HoverProps) {
   const [places, setPlaces] = useState<readonly HoverPlace[]>([]);
   const [pointer] = useState(() => new Pointer(setPlaces));
   useEffect(() => onMetalHover(pointer.hear), [pointer]);
@@ -153,12 +171,13 @@ function Hovering({ source }: { source: RowSource }) {
       pointer.stop();
     };
   }, [pointer]);
-  return places.map((place) => <Chip key={place.key} place={place} pointer={pointer} source={source} />);
+  return places.map((place) => <Chip key={place.key} place={place} pointer={pointer} {...props} />);
 }
 
-type ChipProps = { place: HoverPlace; pointer: Pointer; source: RowSource };
+type ChipProps = HoverProps & { place: HoverPlace; pointer: Pointer };
 
-function Chip({ place: { id, key, press, from, foot }, pointer, source }: ChipProps) {
+function Chip({ place, pointer, source, stage, row }: ChipProps) {
+  const { id, key, press, from, foot } = place;
   const page = usePortalContainer() ?? document.body;
   const ui = { dir: useUiDirection(), overlayPosition: useOverlayPosition(), popupHost: usePopupHost() };
   const [cards, setCards] = useState<HTMLElement | null>(null);
@@ -175,11 +194,23 @@ function Chip({ place: { id, key, press, from, foot }, pointer, source }: ChipPr
     };
   }, [cards, key, pointer]);
   const chip = useMemo(
-    () => (node: HTMLElement | null) => void (node ? pointer.chips.set(key, node) : pointer.chips.delete(key)),
+    () => (node: HTMLElement | null) =>
+      void (node ? pointer.chips.set(key, () => node.querySelector("a, button")) : pointer.chips.delete(key)),
     [key, pointer],
   );
+  const spot = spotAt(press);
   const [x, y, width, height] = from;
   const box = { left: x, top: y, width, height: Math.max(foot - y, height), "--metal-hover-height": `${height}px` };
+  const layer = <div ref={setCards} />;
+  if (spot !== undefined)
+    return (
+      <>
+        <UiProvider container={cards} {...ui}>
+          <Standing place={place} pointer={pointer} source={source} stage={stage} row={row} spot={spot} />
+        </UiProvider>
+        {createPortal(layer, page)}
+      </>
+    );
   return createPortal(
     <>
       {/* The paragraph it is in, from there on down: which side of it a chat's card takes (`hoverCardSide`). */}
@@ -188,9 +219,36 @@ function Chip({ place: { id, key, press, from, foot }, pointer, source }: ChipPr
           <Named id={id} press={press} source={source} />
         </UiProvider>
       </p>
-      <div ref={setCards} />
+      {layer}
     </>,
     page,
+  );
+}
+
+/** The row that `place` is in, by its own component: it stands, unseen, where the app has it, so what is under the pointer is what
+ * the page would have there. */
+function Standing({ place, pointer, source, stage, row, spot }: ChipProps & { spot: number }) {
+  const { id, key, from } = place;
+  const [node, setNode] = useState<HTMLElement | null>(null);
+  const drawn = source.drawn(id);
+  const capture = drawn && source.captureOf(drawn);
+  const at = drawn?.face && stage.spots(drawn.face)[spot]?.at;
+  useLayoutEffect(() => {
+    const own = () => (at === undefined ? undefined : node?.querySelectorAll("*")[at]);
+    pointer.chips.set(key, own);
+    const box = own()?.getClientRects()[0];
+    if (node && box) {
+      const [, dx = "0", dy = "0"] = /^(-?[\d.]+)px(?: (-?[\d.]+)px)?$/.exec(node.style.translate) ?? [];
+      node.style.translate = `${from[0] - box.x + Number(dx)}px ${from[1] - box.y + Number(dy)}px`;
+    }
+    return () => void pointer.chips.delete(key);
+  });
+  if (!capture || !stage.at) return null;
+  return createPortal(
+    <article ref={setNode} className={rowClass(capture.row)} style={{ visibility: "hidden" }}>
+      {row(capture)}
+    </article>,
+    stage.at,
   );
 }
 

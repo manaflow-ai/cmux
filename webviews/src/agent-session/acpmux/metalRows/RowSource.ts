@@ -5,6 +5,7 @@
 import { transcriptGapScale } from "../chatDisplay";
 import { OPEN, type ReferenceScope } from "../conversation/bareReferences";
 import { disclosureRevision, rowsChangedSince } from "../conversation/disclosureStore";
+import type { PreviewChips } from "../conversation/previewChipModel";
 import { DATE, RENDER, WORKED, WORKING } from "../conversation/turns";
 import { isLastFooter, isOverlayFooter, nextDrawnRow, prevDrawnRow, type AcpmuxRow } from "../model";
 import { sameJson } from "../sameJson";
@@ -44,6 +45,7 @@ import type {
   MetalColors,
   MetalLook,
   MetalGo,
+  MetalPaints,
 } from "./schema";
 import { split } from "./split";
 import { Told } from "./told";
@@ -109,6 +111,13 @@ export type Ports = {
   colors?: () => MetalColors | undefined;
   /** The chat's look now (look.ts); undefined until the page knows it. */
   look?: () => MetalLook | undefined;
+  /** The colours of the rows the page laid out (face.ts): what the app has to hear of them, that it did, and that the theme's are
+   * others now, which is false when those rows have to be read again. */
+  faces?: {
+    next: (first: boolean) => MetalPaints | undefined;
+    sent: (paints: MetalPaints) => void;
+    recolor: () => boolean;
+  };
 };
 
 export class RowSource {
@@ -211,6 +220,7 @@ export class RowSource {
     )
       this.calm = false;
     if (this.env?.wraps !== env.wraps) this.rewrap();
+    if (this.env?.previews !== env.previews) this.serve(this.env?.previews, env.previews);
     if (!this.env?.markdown !== !env.markdown) this.forget();
     else if (this.env?.markdown !== env.markdown) this.reword();
     this.env = env;
@@ -283,6 +293,21 @@ export class RowSource {
     this.flushSoon();
   }
 
+  /** The rows the page laid out are not as it would lay them out now, in a column of another width; with `all`, any row that is
+   * read may be one. */
+  relaid(all: boolean): void {
+    if (all) this.forget();
+    else {
+      for (const read of this.read.values()) if (read.rows.some(({ face }) => face)) read.row = undefined;
+      this.pieces.forEach((piece, at) => {
+        if (!piece.rows.some(({ face }) => face)) return;
+        piece.epoch = -1;
+        this.touch(at);
+      });
+    }
+    this.work();
+  }
+
   /** The host or acpmux answered: the Markdown read without that answer is read again, a slice at a time. */
   answered(): void {
     this.unsure = this.replies.waiting();
@@ -350,6 +375,14 @@ export class RowSource {
     return this.list.find(id);
   }
 
+  /** What draws the row that `drawn` is read from; undefined for one that is read from none. */
+  captureOf({ id }: MetalRow): Capture | undefined {
+    for (let at = this.pieces.length - 1; at >= 0; at -= 1)
+      for (const part of this.pieces[at]!.drawn.parts)
+        if (isCapture(part) && this.lastOf(part.capture).some((row) => row.id === id)) return part;
+    return undefined;
+  }
+
   /** The transcript's row that `drawn` is a line of. */
   rowOf({ id, row = id }: MetalRow): AcpmuxRow | undefined {
     return this.byId.get(row)?.row;
@@ -409,6 +442,15 @@ export class RowSource {
     for (const read of this.read.values()) if (read.rows.some((row) => row.wrap !== undefined)) read.row = undefined;
     this.pieces.forEach((piece, at) => {
       if (piece.wraps) this.touch(at);
+    });
+  }
+
+  /** A running command began to serve a page, or stopped. */
+  private serve(...pages: (PreviewChips | undefined)[]): void {
+    this.pieces.forEach((piece, at) => {
+      if (!piece.row.items?.some(({ tool }) => tool && pages.some((page) => page?.byTool.has(tool.id)))) return;
+      piece.epoch = -1;
+      this.touch(at);
     });
   }
 
@@ -826,13 +868,17 @@ export class RowSource {
     // A list's first batch carries them; they alone send a batch only once the app has a list.
     const colors = this.colors.next(this.batch === 0);
     const look = this.looks.next(this.batch === 0);
+    const { faces } = this.ports;
+    if (colors && this.batch > 0 && faces?.recolor() === false) queueMicrotask(() => this.relaid(false));
+    const paints = faces?.next(this.batch === 0);
     const goesOn = this.goesOn !== (this.batch > 0 && this.toldGoesOn) || undefined;
     const news = extra.ink ?? extra.pics ?? extra.find ?? extra.go ?? extra.notes ?? extra.math;
-    const more = news ?? (this.started ? (colors ?? look ?? goesOn) : undefined);
+    const more = news ?? (this.started ? (colors ?? look ?? paints ?? goesOn) : undefined);
     if (!ops.length && !more && !(this.open && this.whole) && !(this.sent && this.started)) return;
     if (extra.go) [this.gone, this.going] = [this.going, undefined];
     if (colors) this.colors.sent(colors);
     if (look) this.looks.sent(look);
+    if (paints) faces?.sent(paints);
     this.toldGoesOn = this.goesOn;
     this.started = true;
     this.busy = true;
@@ -840,6 +886,7 @@ export class RowSource {
     void this.deliver(ops, this.list.length, this.open, extra, {
       ...(colors && { colors }),
       ...(look && { look }),
+      ...(paints && { paints }),
       ...(goesOn && { goesOn: this.goesOn }),
     });
   }
@@ -925,7 +972,7 @@ export class RowSource {
 
 type Extra = Pick<MetalBatch, "ink" | "pics" | "find" | "go" | "notes" | "math" | "fonts">;
 /** What the app is told of the page beside the rows (told.ts), on a batch's first part. */
-type PageNews = Pick<MetalBatch, "colors" | "look" | "goesOn">;
+type PageNews = Pick<MetalBatch, "colors" | "look" | "paints" | "goesOn">;
 const CLOSED: MetalFind = { q: "" };
 const CLOSED_LOOK: Looking = CLOSED;
 

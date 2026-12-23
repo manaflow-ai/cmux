@@ -13,6 +13,7 @@ import type { AcpmuxRow } from "../model";
 import { useStartedMentions } from "../started/startedSessionCardModel";
 import { SubsessionContext } from "../subagents/subsessions";
 import type { MenuAsk } from "./asked";
+import { spotAt, type Stage } from "./face";
 import { blockAt } from "./md/place";
 import { openPicture, readPicture, type ReadPicture } from "./openPicture";
 import type { Pictures } from "./pictures";
@@ -60,7 +61,7 @@ function pictureAt({ src, alt, path }: ReadPicture, open?: () => void): Pointed 
 }
 
 /// Answers each right-click with a report, an empty one where the page would open no menu.
-export function useRightClick(source: RowSource, pictures: Pictures): (asked: MenuAsk) => void {
+export function useRightClick(source: RowSource, pictures: Pictures, stage: Stage): (asked: MenuAsk) => void {
   const subsessions = useContext(SubsessionContext);
   const { mentions } = useStartedMentions();
   const helpers = useHelperLinks();
@@ -74,6 +75,8 @@ export function useRightClick(source: RowSource, pictures: Pictures): (asked: Me
     ...(link && { link }),
   });
   const pressPart = (drawn: MetalRow, press: string): MenuPart | undefined => {
+    const spot = spotAt(press);
+    if (spot !== undefined) return drawn.face && stage.spots(drawn.face)[spot]?.part;
     if (press === SENDER) return drawn.session ? { session: drawn.session, sender: true } : undefined;
     const [, kind = "", rest = ""] = /^(\w+):([\s\S]*)$/.exec(press) ?? [];
     switch (kind) {

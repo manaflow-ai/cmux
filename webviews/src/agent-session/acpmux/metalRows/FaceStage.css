@@ -1,0 +1,32 @@
+/* Where a row the app has no drawing of its own for is laid out, to be measured (face.ts): a column as the transcript's, with
+   its type (conversation.css `.acpmux-scroll`). A row is in it only while it is measured, so nothing here is ever painted. */
+.metal-stage {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  contain: strict;
+  pointer-events: none;
+  --cv-text-scale: var(--cmux-chat-text-scale, var(--cmux-interface-scale, 1));
+  --text-caption: calc(11px * var(--cv-text-scale));
+  --text-caption--line-height: calc(14px * var(--cv-text-scale));
+  --text-detail: calc(12px * var(--cv-text-scale));
+  --text-detail--line-height: calc(16px * var(--cv-text-scale));
+  --text-body: calc(13px * var(--cv-text-scale));
+  --text-body--line-height: calc(18px * var(--cv-text-scale));
+  --text-control: var(--text-body);
+  --text-control--line-height: var(--text-body--line-height);
+  --text-title: calc(15px * var(--cv-text-scale));
+  --text-title--line-height: calc(20px * var(--cv-text-scale));
+  font-family: var(--cv-font);
+  font-size: var(--cv-font-size);
+  letter-spacing: var(--cv-tracking, var(--instrument-type-chat-tracking, 0px));
+  -webkit-font-smoothing: antialiased;
+}
+/* As it is at rest, and at once as it is under the pointer. */
+.metal-stage *,
+.metal-stage *::before,
+.metal-stage *::after {
+  transition: none !important;
+  animation: none !important;
+}

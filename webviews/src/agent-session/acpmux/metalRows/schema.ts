@@ -59,6 +59,7 @@ export type MetalButton = {
  * - `received`: another agent's message line; `body` is its opened words, Markdown as a `text`'s are.
  * - `footer`: a turn's buttons. `quiet`: it has no line, and they come over the gap under the row above it.
  * - `note`: any other row's words.
+ * - `face`: a part of a row that none of these is: it is all its `face`.
  * - `end`: the room under the last row.
  */
 export type MetalRowKind =
@@ -77,6 +78,7 @@ export type MetalRowKind =
   | "body"
   | "footer"
   | "note"
+  | "face"
   | "end";
 
 export type MetalRow = {
@@ -235,11 +237,95 @@ export type MetalRow = {
   /** Of a `line` or a `note`: the part of its `label` that Find reads, from and to. The rest, and any other line, says what is
    * under it in short, which Find leaves out (`data-find-skip`). */
   find?: readonly [from: number, to: number];
+  /** Of a call's `line`: what stands at its end, before its time. */
+  marks?: MetalMarks;
   /** Of a `line`: the parts of its `label` that a hover card says more of (chips/FactsHoverCard.tsx), a file's name its whole path. */
   facts?: MetalFact[];
+  /** What the row draws, as the page laid it out: the app draws this in place of a `line`'s, a `received`'s or a `note`'s own
+   * drawing. Its words are the row's `label` and `word` for a screen reader. */
+  face?: MetalFace;
 };
 
+/** The page a call that still runs serves, by its address `words`: a press on it is the action `page`, `label` what is read out
+ * for it. Then what a dot means that says its result has not been seen, and the words for a call the reader approved. */
+export type MetalMarks = { page?: { label: string; words: string }; fresh?: string; approved?: string };
+
 export type MetalFact = HoverFact & { at: readonly [from: number, to: number] };
+
+/** px from the column's left and from the face's top. */
+export type MetalRect = readonly [x: number, y: number, w: number, h: number];
+
+/**
+ * A row, or a part of one, as the page laid it out in a column `w` wide, `h` tall (face.ts): what it draws, back to front. In
+ * another width it stands as it is, its `cut` words up to the column's end, until the page has laid it out again.
+ */
+export type MetalFace = {
+  w: number;
+  h: number;
+  at: MetalPiece[];
+  /** What the pointer can be on, the last over those before it. */
+  spots?: MetalSpot[];
+  /** A selection takes its words: a press on them outside its spots selects. */
+  select?: true;
+};
+
+/**
+ * One thing it draws, in `r`, the colour of slot `c` of the page's paints (`MetalPaints`). With the pointer on a spot, the slot
+ * `on` has for it, if any. By what it has: words `t`, an `icon`, an outline `d`, or none of these: a box.
+ */
+export type MetalPiece = {
+  r: MetalRect;
+  c: number;
+  on?: (readonly [spot: number, slot: number])[];
+  /** One line of words, in the box of its line of text, at size `px` and weight `wt` (400), in the code face with `mono`; `ls`
+   * more between two letters, digits of one width with `tab`. `cut`: they go on, and end with this at the box's right edge.
+   * `gap`: what is between them and the words before them in a copy. `skip`: Find leaves them out (`data-find-skip`). `still`: a
+   * selection does, in a face it takes others of (`user-select: none`). */
+  t?: string;
+  px?: number;
+  wt?: number;
+  it?: true;
+  mono?: true;
+  tab?: true;
+  ls?: number;
+  cut?: "…" | "";
+  gap?: " " | "\n";
+  skip?: true;
+  still?: true;
+  /** One of the app's icons, by its name: a tool row's cut of it with `row`, a quarter turned to the right with `turned`. */
+  icon?: string;
+  row?: true;
+  turned?: true;
+  /** An svg path, scaled by `sx` and `sy` with its origin at `x`, `y` in `r`: filled, by the even-odd rule with `even`, or
+   * drawn along with `line`, in the path's own units, its ends and corners round with `round`; not in the circle `hole`, whose
+   * middle is in `r` too. */
+  d?: string;
+  o?: readonly [sx: number, sy: number, x: number, y: number];
+  even?: true;
+  hole?: readonly [x: number, y: number, radius: number];
+  /** Of a box: drawn along inside its edges, that wide; its corners' radius. */
+  line?: number;
+  round?: number;
+};
+
+/** A part of a face under the pointer. `press`: a click on it, as a button's. `card`: a hover card says more of it. */
+export type MetalSpot = {
+  /** One for each line it is on. */
+  r: MetalRect[];
+  press?: string;
+  label?: string;
+  tip?: string;
+  card?: true;
+  menu?: true;
+  off?: true;
+};
+
+/** Colours of what faces draw, by their slots: red, green and blue to 255, alpha to 1. They stand from slot `from` on, and with 0
+ * nothing else does any more. Slot 0 is clear. */
+export type MetalPaints = {
+  from: number;
+  list: readonly (readonly [r: number, g: number, b: number, a: number])[];
+};
 
 export type MetalOp =
   | { op: "splice"; at: number; remove: number; rows: MetalRow[] }
@@ -401,6 +487,8 @@ export type MetalBatch = {
   colors?: MetalColors;
   /** The chat's look (look.ts): with a list's first batch once the page knows it, and again only once it changed. */
   look?: MetalLook;
+  /** The colours of the faces in it and before it (paints.ts): new ones, or all of them once the theme changed. */
+  paints?: MetalPaints;
 };
 
 /**

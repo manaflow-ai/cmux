@@ -102,7 +102,7 @@ nonisolated final class AgentPaneMetalRowSnapshots: Sendable {
             return state.disk
         }
         disk?.write(for: session) { [self] in
-            state.withLock { $0.memory.last { $0.session == session }?.rows }.flatMap { Self.encoded($0, session: session, colors: colors, look: look, paints: paints(for: session), equations: equations) }
+            state.withLock { $0.memory.last { $0.session == session }?.rows }.flatMap { Self.encoded($0, session: session, colors: colors, look: look, paints: self.paints(for: session), equations: equations) }
         }
     }
 
