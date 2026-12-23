@@ -22,19 +22,58 @@ export const diffAnnotations = createViewerAnnotationStore<DiffAnnotation, strin
   return raw as DiffAnnotation;
 });
 
-// Each repository's annotations, for the page's life, and the one shown now.
+/** Most repository roots whose pending diff annotations are retained simultaneously (LRU). */
+export const MAX_DIFF_ANNOTATION_ROOTS = 64;
+
+// Each repository's pending annotations in LRU order (oldest first), and the one shown now.
 const kept = new Map<string, DiffAnnotation[]>();
 let shown: string | undefined;
 const publish = () => diffAnnotations.receive({ annotations: shown ? (kept.get(shown) ?? []) : [] }, shown);
+const touchRoot = (root: string) => {
+  const existing = kept.get(root);
+  if (existing === undefined) return;
+  kept.delete(root);
+  kept.set(root, existing);
+};
+const pruneRoots = () => {
+  if (kept.size <= MAX_DIFF_ANNOTATION_ROOTS) return;
+  for (const candidate of kept.keys()) {
+    if (kept.size <= MAX_DIFF_ANNOTATION_ROOTS) break;
+    if (candidate === shown) continue;
+    kept.delete(candidate);
+  }
+};
 const edit = (next: (list: DiffAnnotation[]) => DiffAnnotation[], root = shown) => {
   if (!root) return;
-  kept.set(root, next(kept.get(root) ?? []));
+  const updated = next(kept.get(root) ?? []);
+  if (updated.length === 0) {
+    kept.delete(root);
+  } else {
+    kept.delete(root);
+    kept.set(root, updated);
+    pruneRoots();
+  }
   queueMicrotask(publish);
 };
 
 /** Shows repository `root`'s annotations (null: none). */
 export function showDiffAnnotations(root: string | null) {
   shown = root ?? undefined;
+  if (shown) touchRoot(shown);
+  publish();
+}
+
+/** Current occupancy of the diff annotation store, for tests. */
+export function diffAnnotationStoreStats(): { roots: number; annotations: number } {
+  let annotations = 0;
+  for (const list of kept.values()) annotations += list.length;
+  return { roots: kept.size, annotations };
+}
+
+/** Clears retained diff annotations across all repositories (tests). */
+export function resetDiffAnnotationsForTest(): void {
+  kept.clear();
+  shown = undefined;
   publish();
 }
 

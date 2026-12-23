@@ -384,13 +384,51 @@ export async function readDurableDraft(sessionId: string | undefined): Promise<s
 // `generation` counts the edits and sends, so a write knows whether one came after it was queued.
 // How many of the page's writes acpmux answered, by session (`readDurableDraftState`); one entry per
 // chat the page wrote a draft for.
+/** Most settled per-session draft metadata entries kept in LRU order; sessions with pending,
+ *  queued, or in-flight writes are never evicted. */
+export const MAX_CHAT_DRAFTS = 256;
+
 const draftSettles = new Map<string, number>();
 const chatDrafts = new Map<string, { read: boolean; edited: boolean; sent: boolean; generation: number }>();
 
+function hasLiveDraftState(sessionId: string): boolean {
+  return hasPendingDraftWrite(sessionId) || lastQueuedDraft.has(sessionId) || sentDraftWrites.has(sessionId);
+}
+
+function pruneChatDrafts(keepSessionId?: string): void {
+  if (chatDrafts.size > MAX_CHAT_DRAFTS) {
+    for (const candidate of chatDrafts.keys()) {
+      if (chatDrafts.size <= MAX_CHAT_DRAFTS) break;
+      if (candidate === keepSessionId || hasLiveDraftState(candidate)) continue;
+      chatDrafts.delete(candidate);
+      draftSettles.delete(candidate);
+    }
+  }
+  if (draftSettles.size > MAX_CHAT_DRAFTS) {
+    for (const candidate of draftSettles.keys()) {
+      if (draftSettles.size <= MAX_CHAT_DRAFTS) break;
+      if (candidate === keepSessionId || hasLiveDraftState(candidate) || chatDrafts.has(candidate)) continue;
+      draftSettles.delete(candidate);
+    }
+  }
+}
+
 function chatDraft(sessionId: string) {
   let entry = chatDrafts.get(sessionId);
-  if (!entry) chatDrafts.set(sessionId, (entry = { read: false, edited: false, sent: false, generation: 0 }));
+  if (entry) {
+    chatDrafts.delete(sessionId);
+    chatDrafts.set(sessionId, entry);
+    return entry;
+  }
+  entry = { read: false, edited: false, sent: false, generation: 0 };
+  chatDrafts.set(sessionId, entry);
+  pruneChatDrafts(sessionId);
   return entry;
+}
+
+/** Current occupancy of the per-session draft metadata maps, for tests. */
+export function composerDraftStats(): { chatDrafts: number; draftSettles: number } {
+  return { chatDrafts: chatDrafts.size, draftSettles: draftSettles.size };
 }
 
 /** acpmux answered `write`: when nothing of the page's is still on its way for that chat and no
@@ -400,7 +438,10 @@ function chatDraft(sessionId: string) {
  * read (another pane changed the draft meanwhile) kept this page's older text over the newer draft
  * and wrote it back. */
 function settleDraftWrite(write: DraftWrite): void {
-  draftSettles.set(write.sessionId, (draftSettles.get(write.sessionId) ?? 0) + 1);
+  const nextCount = (draftSettles.get(write.sessionId) ?? 0) + 1;
+  draftSettles.delete(write.sessionId);
+  draftSettles.set(write.sessionId, nextCount);
+  pruneChatDrafts(write.sessionId);
   const entry = chatDrafts.get(write.sessionId);
   if (!entry || !entry.read || entry.generation !== write.generation) return;
   if (hasPendingDraftWrite(write.sessionId)) return;
