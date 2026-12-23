@@ -47,16 +47,16 @@ extension MacAgentPanePresenter {
         let line = words.split(whereSeparator: \.isNewline).lazy.map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty } ?? ""
         let most = max(0, min(TipBoard.widest, context.width - 8))
         let text = ellipsized(line, font: Self.system(12, bold: false), color: MacColor.text.index, left: 8, top: 4, width: max(0, most - 16), line: 16, context: context)
-        return popover(CGSize(width: min(most, text.maxLineWidth + 16), height: 24), hovered: false, text.glyphs, floats: false)
+        return popover(CGSize(width: min(most, text.maxLineWidth + 16), height: 24), hovered: false, text.glyphs, floats: false, border: 1)
     }
 
     /// A popover's surface, or (not `floats`) a tooltip's: the same with a smaller shadow. Light has a line on both sides of its edge and
     /// a wide faint shadow under the near one, dark a line inside it (verify/react-notes.md on 5df53f70, items 2 and 4).
-    private func popover(_ size: CGSize, hovered: Bool, _ glyphs: [PlacedGlyph], floats: Bool) -> NoteCard {
-        let box = CGRect(origin: .zero, size: size)
+    private func popover(_ size: CGSize, hovered: Bool, _ glyphs: [PlacedGlyph], floats: Bool, border: CGFloat = 0) -> NoteCard {
+        let box = CGRect(origin: .zero, size: size), inner = box.insetBy(dx: border, dy: border)
         var rects = [PlacedRect(rect: box, color: MacColor.popover.index, radius: 8)]
         if hovered { rects.append(PlacedRect(rect: box, color: MacColor.popoverHover.index, radius: 8)) }
-        rects.append(PlacedRect(rect: box, color: TranscriptPalette.clear, radius: 8, strokeWidth: 1, strokeColor: MacColor.popoverLine.index))
+        rects.append(PlacedRect(rect: inner, color: TranscriptPalette.clear, radius: Float(8 - border), strokeWidth: 1, strokeColor: MacColor.popoverLine.index))
         rects.append(PlacedRect(rect: box.insetBy(dx: -1, dy: -1), color: TranscriptPalette.clear, radius: 9, strokeWidth: 1, strokeColor: MacColor.popoverRing.index))
         let near = floats ? NoteCard.Shadow(down: 2, blur: 6, radius: 8, color: MacColor.popoverShade.index)
             : NoteCard.Shadow(down: 1, blur: 2, radius: 8, color: MacColor.tooltipShade.index)

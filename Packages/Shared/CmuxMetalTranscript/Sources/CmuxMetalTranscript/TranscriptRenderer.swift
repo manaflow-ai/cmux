@@ -135,6 +135,8 @@ final class TranscriptRenderer {
         /// The control under the pointer, and whether it is held down (its hover or pressed fill).
         var control: TranscriptControlRef?
         var controlPressed = false
+        /// Whether a button of block `block` just did what it says; nil: none did.
+        var isDone: ((_ button: PlacedControl, _ block: Int) -> Bool)?
         /// The link under the pointer.
         var link: TranscriptLinkRef?
         /// What of block `block` the pointer is on: its control first, as a press goes to it.
@@ -514,8 +516,14 @@ final class TranscriptRenderer {
                 }
             }
             let hovered = overlay.control?.block == block.index ? overlay.control?.index : nil
-            for icon in block.block.icons {
-                let shows = icon.ink(card: card, row: row)
+            let done = overlay.isDone.map { isDone in block.block.controls.filter { isDone($0, block.index) } } ?? []
+            for var icon in block.block.icons {
+                var shows = icon.ink(card: card, row: row)
+                // A button that did it: a check for its mark, in full where its own is faint.
+                if let button = done.first(where: { $0.contains(CGPoint(x: icon.rect.midX, y: icon.rect.midY)) }), let mark = document.presenter.doneIcon {
+                    icon.name = mark
+                    if button.doneInk != TranscriptPalette.clear { (icon.color, shows) = (button.doneInk, 1) }
+                }
                 guard shows > 0 else { continue }
                 let ink = block.block.hoverInk(at: CGPoint(x: icon.rect.midX, y: icon.rect.midY), hovered: hovered) ?? icon.color
                 guard let entry = atlas.icon(named: icon.name, size: icon.rect.size, outline: icon.outline) else { continue }

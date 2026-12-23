@@ -67,6 +67,8 @@ public struct PlacedIcon: Sendable {
     public var name: String
     public var color: ColorIndex
     public var revealsOnHover: Bool
+    /// How much of one that reveals on hover shows without the pointer.
+    public var rests: Float = 0
     /// Drawn only while the pointer brings its row out (``TranscriptPresenter/revealed(by:in:)``).
     public var isOffered = false
     /// At half its ink: a button that cannot be pressed now.

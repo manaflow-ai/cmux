@@ -38,6 +38,7 @@ public final class TranscriptSurface {
         hoveredCard = point.flatMap { viewport.card(at: $0) }
         var places = (hoveredItem.map { document.presenter.revealed(by: $0, in: document.items) } ?? []).map { document.place(ofItem: $0) }
         if let hoveredCard { places.append(document.place(ofCard: hoveredCard)) }
+        if let message = point.flatMap({ viewport.messageCard(at: $0) }) { places.append(document.place(ofCard: message)) }
         reveal.point(on: places, elsewhere: hoveredItem != nil, now: now)
         if reveal.isMoving(now) { needsDraw = true }
     }
@@ -237,6 +238,7 @@ public final class TranscriptSurface {
         overlay.hoveredCard = hoveredCard
         overlay.rows = reveal.inks(now, cards: false, document.blocks(of:))
         overlay.cards = reveal.inks(now, cards: true, document.blocks(of:))
+        if viewport.isAnyDone { overlay.isDone = { [viewport] in viewport.done($0, of: $1) != nil } }
         overlay.finder = finder.find == nil ? nil : finder
         overlay.notes = notes
         overlay.tips = tips

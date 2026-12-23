@@ -22,6 +22,8 @@ public struct PlacedControl: Sendable {
     /// The ink of the glyphs and icons inside the control while it is hovered (a button's `:hover { color }`;
     /// `TranscriptPalette.clear`: their own).
     public var hoverInk: ColorIndex
+    /// The ink of its icon once it is done (``TranscriptViewport/did(_:ofItem:saying:)``; `TranscriptPalette.clear`: as it was).
+    public var doneInk = TranscriptPalette.clear
     /// Shown dimmed: under the pointer it says why it cannot be pressed.
     public var isOff = false
     /// It is words of its line (a chip in a sentence), which a selection takes as any others.
@@ -156,6 +158,13 @@ extension TranscriptViewport {
         default: return nil
         }
     }
+
+    /// The first block of the message's card under a viewport point: the button in its corner is faint until the pointer is on the card.
+    public func messageCard(at point: CGPoint) -> Range<Int>? {
+        guard let hit = hit(point), document.cachedBlock(hit.index)?.rects.first?.rect.contains(hit.local) == true else { return nil }
+        let first = document.firstBlock(ofItem: Int(document.blocks[hit.index].item))
+        return document.cachedBlock(first)?.icons.contains { $0.rests > 0 } == true ? first..<(first + 1) : nil
+    }
 }
 
 extension TranscriptDocument {
@@ -169,10 +178,10 @@ extension TranscriptDocument {
 extension PlacedIcon {
     /// Whether the icon draws while the pointer is on its card or not: one that reveals on hover (a Shell card's Wrap
     /// lines, `.cv-shell:hover .cv-shell__wrap`) only then.
-    public func isDrawn(hovered: Bool) -> Bool { !revealsOnHover || hovered }
+    public func isDrawn(hovered: Bool) -> Bool { !revealsOnHover || rests > 0 || hovered }
 
     /// How much of it draws, `card` of what its card's hover brings out and `row` of what its row's does.
-    public func ink(card: Float, row: Float) -> Float { (isOffered ? row : revealsOnHover ? card : 1) * (isDim ? 0.5 : 1) }
+    public func ink(card: Float, row: Float) -> Float { (isOffered ? row : revealsOnHover ? rests + (1 - rests) * card : 1) * (isDim ? 0.5 : 1) }
 }
 
 extension PlacedGlyph {

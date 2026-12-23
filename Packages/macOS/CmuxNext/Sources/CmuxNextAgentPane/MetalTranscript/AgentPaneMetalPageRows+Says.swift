@@ -1,6 +1,7 @@
 import AppKit
 import CmuxMetalTranscript
 import CmuxMetalTranscriptCore
+import CmuxNextDaemon
 #if DEBUG || CMUX_BENCH_HOOKS
 
 /// What the app says to the page about its rows, as the script that says it (webviews metalRows/asked.ts).
@@ -26,6 +27,18 @@ extension AgentPaneMetalPageRows {
     static func press(_ action: String, on id: String, from: [Double]?) -> String {
         guard let from else { return press(action, on: id) }
         return says(Pressed(id: id, action: action, from: from))
+    }
+
+    /// Sends the page the press on the control `action` of row `id`, by its own name for it.
+    func send(_ name: String, for action: String, on id: String, from: [Double]? = nil, to pane: AgentPaneView?) {
+        sent[[id, name]] = action
+        pane?.evaluateScript(Self.press(name, on: id, from: from))
+    }
+
+    /// The page's word that the clipboard took what a press on one of its buttons copies (`{id, action, word}`): the button says so.
+    func copied(_ said: JSONValue) {
+        guard let id = said["id"]?.stringValue, let name = said["action"]?.stringValue, let action = sent[[id, name]] else { return }
+        side?.view.did(action, ofItem: id, saying: said["word"]?.stringValue ?? "Copied")
     }
 
     /// `rect` of the transcript in the pixels of the page under it: x, y, width and height.

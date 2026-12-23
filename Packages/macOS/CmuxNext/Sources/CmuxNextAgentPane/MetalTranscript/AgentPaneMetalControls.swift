@@ -42,19 +42,19 @@ struct AgentPaneMetalControls {
             feed?.toggle("dismissed:" + item)
             clickPage(".cv-turn-error__dismiss", text: nil)
         case "copy-code":
-            if let text = codeText(item: item, offset: Int(argument) ?? 0) { Self.copy(text) }
+            if let text = codeText(item: item, offset: Int(argument) ?? 0) { put(text, for: action, item) }
         case "copy-shell":
-            if let row = view.surface.document.items.first(where: { $0.id == item }) { Self.copy(String(decoding: row.text, as: UTF8.self)) }
+            if let row = view.surface.document.items.first(where: { $0.id == item }) { put(String(decoding: row.text, as: UTF8.self), for: action, item) }
         case "toggle-file": feed?.toggle("file:" + item)
         case "wrap-diff": feed?.toggle("wrapdiff:" + item)
         case "copy-diff":
-            if let card = view.surface.document.items.first(where: { $0.id == item }) { Self.copy(Self.patch(card.text)) }
+            if let card = view.surface.document.items.first(where: { $0.id == item }) { put(Self.patch(card.text), for: action, item) }
         case "open-changes": openChanges(path: argument)
         case "copy-turn": clickPage(".cv-message-footer-row .cv-iconbtn", text: "Copy")
         case "timeline": clickPage(".cv-waterfall-toggle", text: nil)
         case "copy":
             if let reply = view.surface.document.items.first(where: { $0.id == argument }) {
-                Self.copy(String(decoding: reply.text, as: UTF8.self))
+                put(String(decoding: reply.text, as: UTF8.self), for: action, item)
             }
         case "retry":
             pageAction("chat.retryPrompt", argument.isEmpty ? [:] : ["rowId": argument])
@@ -63,7 +63,7 @@ struct AgentPaneMetalControls {
         case "continue": clickPage(".cv-turn-error .cv-turn-auth-action", text: "Continue")
         case "retry-footer": clickPage(".cv-turn-retry .cv-iconbtn", text: "Retry")
         case "copy-message":
-            if let body = view.surface.document.items.first(where: { $0.id == item }) { Self.copy(String(decoding: body.text, as: UTF8.self)) }
+            if let body = view.surface.document.items.first(where: { $0.id == item }) { put(String(decoding: body.text, as: UTF8.self), for: action, item) }
         case "compact":
             pageAction("chat.send", ["text": "/compact"])
         case "sign-in": clickPage(".cv-turn-error .cv-turn-auth-action", text: "Sign in again")
@@ -127,9 +127,15 @@ struct AgentPaneMetalControls {
             """)
     }
 
-    static func copy(_ text: String) {
+    /// Copies `text` for the button `action` of `item`, which says so once the pasteboard took it.
+    private func put(_ text: String, for action: String, _ item: String) {
+        if Self.copy(text) { view.did(action, ofItem: item) }
+    }
+
+    @discardableResult
+    static func copy(_ text: String) -> Bool {
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
+        return NSPasteboard.general.setString(text, forType: .string)
     }
 
     /// One of the page's own actions (`window.cmuxAcpmuxActions`), the press as the person's gesture

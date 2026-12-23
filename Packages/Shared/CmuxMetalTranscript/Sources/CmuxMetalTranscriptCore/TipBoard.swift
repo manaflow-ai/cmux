@@ -98,7 +98,7 @@ public final class TipBoard {
         }
         shown = nil
         guard let target, let due, now >= due else { return }
-        guard let (tip, anchor) = place(of: target, on: screen), let card = viewport.document.presenter.drawn(.tip(tip.words), context: viewport.document.context) else {
+        guard let (tip, anchor, words) = place(of: target, on: screen), let card = viewport.document.presenter.drawn(.tip(words), context: viewport.document.context) else {
             dismiss()
             return
         }
@@ -106,13 +106,15 @@ public final class TipBoard {
         shown = (card, CGRect(origin: Self.origin(card.size, beside: anchor, above: tip.isAbove, in: CGSize(width: width, height: viewport.height)), size: card.size))
     }
 
-    private func place(of target: Target, on screen: [TranscriptViewport.VisibleBlock]) -> (PlacedTip, CGRect)? {
+    private func place(of target: Target, on screen: [TranscriptViewport.VisibleBlock]) -> (PlacedTip, CGRect, String)? {
         let document = viewport.document
         for block in screen {
             let item = Int(document.blocks[block.index].item)
             guard document.items[item].id == target.id, block.index - document.firstBlock(ofItem: item) == target.block, let tip = block.block.tip(target.tip),
                   let anchor = block.shown(tip.rect.offsetBy(dx: 0, dy: CGFloat(block.y))) else { continue }
-            return (tip, anchor)
+            // A button that just did it says so.
+            let controls = block.block.controls, done = controls.indices.contains(target.tip) ? viewport.done(controls[target.tip], of: block.index) : nil
+            return (tip, anchor, done ?? tip.words)
         }
         return nil
     }

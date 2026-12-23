@@ -31,9 +31,14 @@ extension MacAgentPanePresenter {
         if first {
             // `.cv-card-copy`: floated into the card's corner; the button's 22 px box takes the hover.
             let copy = CGRect(x: col.right - 17 - 7, y: cardTop + 17 - 7, width: 14, height: 14)
-            icons.append(PlacedIcon(rect: copy, name: MacAgentPaneMarks.icon("action.copy"), color: MacColor.messageCopy.index))
-            controls.append(PlacedControl(rect: copy.insetBy(dx: -4, dy: -4), action: "copy-message", label: "Copy", radius: 6,
-                                          hover: MacColor.controlHover.index, pressed: MacColor.controlPressed.index).named())
+            // It is faint until the pointer is on the card, and lit under it.
+            var icon = PlacedIcon(rect: copy, name: MacAgentPaneMarks.icon("action.copy"), color: MacColor.muted.index, revealsOnHover: true)
+            icon.rests = 0.45
+            var button = PlacedControl(rect: copy.insetBy(dx: -4, dy: -4), action: "copy-message", label: "Copy", radius: 6, hover: MacColor.controlHover.index,
+                                       pressed: MacColor.controlPressed.index, hoverInk: MacColor.text.index).named()
+            button.doneInk = MacColor.text.index
+            icons.append(icon)
+            controls.append(button)
         }
         return LaidBlock(height: bottom, glyphs: laid.glyphs, rects: slice + laid.rects, icons: icons, lines: laid.lines,
                          text: laid.text, links: laid.links, linkRanges: laid.linkRanges, imageFrame: laid.imageFrame,

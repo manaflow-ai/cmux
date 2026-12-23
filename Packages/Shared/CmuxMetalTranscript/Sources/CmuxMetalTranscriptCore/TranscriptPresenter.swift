@@ -35,6 +35,8 @@ public protocol TranscriptPresenter: AnyObject {
     func isChrome(_ item: TranscriptItem) -> Bool
     /// Whether a reader can comment on words of `item`: a reply, by its leaves (``TranscriptNote``).
     func takesNotes(_ item: TranscriptItem) -> Bool
+    /// The mark of a button that just did what it says (``TranscriptViewport/did(_:ofItem:saying:)``); nil: it keeps its own.
+    var doneIcon: String? { get }
     /// What the transcript draws over the words for their comments; nil: it draws none.
     func drawn(_ part: NotePart, context: BlockLayoutContext) -> NoteCard?
     /// What VoiceOver says before an item's text ("Tool call, Run tests, completed. "); nil for the default. A
@@ -77,6 +79,7 @@ public extension TranscriptPresenter {
     var snapsEdges: Bool { false }
     func isChrome(_ item: TranscriptItem) -> Bool { false }
     func takesNotes(_ item: TranscriptItem) -> Bool { false }
+    var doneIcon: String? { nil }
     func drawn(_ part: NotePart, context: BlockLayoutContext) -> NoteCard? { nil }
     func revealed(by item: Int, in items: [TranscriptItem]) -> [Int] { [] }
     func fades(_ item: TranscriptItem) -> Bool { true }

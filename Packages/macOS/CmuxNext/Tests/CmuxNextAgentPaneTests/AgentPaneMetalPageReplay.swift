@@ -2,6 +2,7 @@ import AppKit
 import CmuxMetalTranscript
 import CmuxMetalTranscriptCore
 @testable import CmuxNextAgentPane
+import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextPages
 import CmuxNextWakeups
@@ -123,6 +124,21 @@ final class AgentPaneMetalPageReplay {
         let answer = try? await pane.pageEvents?.call(AgentPageOps.namespace + "pane.metalRows", params: .object(["batch": .string(batch)]),
                                                       context: Self.context)
         return answer?["resync"]?.boolValue
+    }
+
+    /// Tells the app that the clipboard took what the press `action` on row `id` copies, as the page does.
+    func copied(_ id: String, _ action: String, _ word: String) async {
+        let said: JSONValue = .object(["id": .string(id), "action": .string(action), "word": .string(word)])
+        _ = try? await pane.pageEvents?.call(AgentPageOps.namespace + "pane.metalRows", params: .object(["copied": said]), context: Self.context)
+    }
+
+    /// The buttons that say they did it, as "ROW: WORD".
+    func done() -> [String] {
+        (0..<document.blockCount).flatMap { block in
+            document.laidBlock(block).block.controls.compactMap { control in
+                side.view.surface.viewport.done(control, of: block).map { "\(document.items[Int(document.blocks[block].item)].id): \($0)" }
+            }
+        }
     }
 
     /// Waits for the changes already on their way to the main thread.

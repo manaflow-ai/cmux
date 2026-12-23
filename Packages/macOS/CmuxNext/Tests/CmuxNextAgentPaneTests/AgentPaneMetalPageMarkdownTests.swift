@@ -131,6 +131,21 @@ struct AgentPaneMetalPageMarkdownTests {
         #expect(try await chat.press("Water", "copy-message") == ["id": "message", "action": "copy"])
     }
 
+    /// The page copies: once the clipboard took the words it says so, and the button that asked has a check, in the page's words.
+    /// Nothing does before that, nor for a press on another row's.
+    @Test(.timeLimit(.minutes(1)))
+    func aCopyThatWentThroughIsShownOnItsButton() async throws {
+        let chat = try Replay(nil), table: [String: Any] = ["b": "t", "head": ["Bed"], "rows": [["north"]]]
+        let rows = ["one", "two"].map { Self.reply($0, [Self.paragraph("Beds \($0):"), table]) } + [Reader.end]
+        try await chat.takes(Reader.whole(rows, session: chat.session, list: 1))
+        #expect(try await chat.press("Beds one:", "block:1:copy") == ["id": "one", "action": "block:1:copy"])
+        #expect(chat.done().isEmpty)
+        await chat.copied("two", "block:1:copy", "Copié")
+        #expect(chat.done().isEmpty)
+        await chat.copied("one", "block:1:copy", "Copié")
+        #expect(chat.done() == ["one: Copié"])
+    }
+
     /// The page asks where a file is only for replies the reader comes near: it is told once of each, when it is within a
     /// screen of the view.
     @Test(.timeLimit(.minutes(1)))

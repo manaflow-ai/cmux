@@ -264,6 +264,12 @@ public final class MetalTranscriptNSView: NSView {
         onControl?(itemID, control.action)
     }
 
+    /// The button `action` of item `id` did what it says: a check and `word` for a moment.
+    public func did(_ action: String, ofItem id: String, saying word: String = "Copied") {
+        surface.viewport.did(action, ofItem: id, saying: word)
+        setNeedsRedraw()
+    }
+
     /// Runs `edit`, the reader's press on item `id`'s disclosure, keeping that row or the control where it is on screen
     /// (``TranscriptViewport/keeping(itemID:inRowOf:_:)``). `row`: the first item of the transcript row it is in.
     public func keepingItem(_ id: String?, inRowOf row: String? = nil, _ edit: () -> Void) {
@@ -329,7 +335,7 @@ public final class MetalTranscriptNSView: NSView {
                     let ref = TranscriptControlRef(block: visible.index, index: index)
                     let element = TranscriptControlElement()
                     element.setAccessibilityRole(.button)
-                    element.setAccessibilityLabel(control.label)
+                    element.setAccessibilityLabel(surface.viewport.done(control, of: visible.index) ?? control.label)
                     if !control.help.isEmpty { element.setAccessibilityHelp(control.help) }
                     element.isOff = control.isOff
                     element.setAccessibilityParent(self)

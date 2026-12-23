@@ -286,6 +286,19 @@ struct ReplyNoteTests {
         #expect(near((50...54).map { dark[$0][110] }, [53, 89, 28, 29, 30], 1))
     }
 
+    /// A tooltip's are too (verify/react-tooltips.md, T-copy and TD-copy): its inner line is a pixel in, inside its border.
+    @Test func aTooltipHasThePagesPixels() throws {
+        let light = try pixels(.tip("Copy"), at: CGPoint(x: 24, y: 20))
+        #expect(near((19...26).map { light[32][$0] }, [251, 251, 250, 248, 213, 254, 218, 254], 1))
+        #expect(near((18...22).map { light[$0][48] }, [251, 219, 254, 218, 254], 1))
+        #expect(near((41...50).map { light[$0][48] }, [254, 218, 254, 198, 234, 240, 243, 245, 246, 248], 2))
+        #expect(near((28...33).map { light[19][$0] }, [243, 232, 224, 220, 220, 220], 4))
+        #expect(near((25...31).map { light[21][$0] }, [243, 220, 240, 250, 235, 224, 218], 4))
+        let dark = try pixels(.tip("Copy"), at: CGPoint(x: 24, y: 20), dark: true)
+        #expect(near((22...26).map { dark[32][$0] }, [30, 29, 53, 89, 53], 1))
+        #expect(near((25...31).map { dark[21][$0] }, [30, 30, 43, 57, 72, 83, 89], 4))
+    }
+
     /// A mark's are too (light-M-a-mk): 24 whole pixels and a quarter of one at each side, its lower left corner nearly square, whatever
     /// fraction it stands at.
     @Test(arguments: [CGPoint(x: 24.25, y: 24), CGPoint(x: 24.75, y: 24.9)]) func aMarkHasThePagesPixels(at: CGPoint) throws {

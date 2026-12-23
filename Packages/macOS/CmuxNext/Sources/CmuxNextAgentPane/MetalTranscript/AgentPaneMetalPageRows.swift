@@ -31,6 +31,8 @@ final class AgentPaneMetalPageRows {
     private var pressed: String?
     /// The chat of the page's newest rows that were not the pane's own yet.
     private var early: String?
+    /// What the view calls the buttons the page was told of a press on, by their row and the page's name for them.
+    var sent: [[String]: String] = [:]
     /// The transcript row and record each drawn row stands for, by its id.
     private var made: [String: AgentPaneMetalPlace.Row] = [:]
     /// The rows of the page's list with something it asks for only once the reader is near, and those it was told of.
@@ -89,6 +91,7 @@ final class AgentPaneMetalPageRows {
                 guard let post = params["batch"]?.stringValue else {
                     let says = { (what: String) in params[what]?.boolValue == true }
                     if says("gaveUp") { side?.giveUp() }
+                    if let copied = params["copied"] { side?.rows.copied(copied) }
                     keys?.hear(jump: says("jump"), copy: says("copy"), pressed: says("pressed"))
                     return .null
                 }
@@ -108,6 +111,7 @@ final class AgentPaneMetalPageRows {
     func open(_ session: String, otherwise records: @escaping @MainActor () -> Void) -> Bool {
         drawn = nil
         pressed = nil
+        sent = [:]
         otherwise = nil
         waiting = nil
         waited = nil
@@ -332,13 +336,14 @@ final class AgentPaneMetalPageRows {
         switch verb {
         case "copy-code", "copy-diff": own()
         case "copy-shell":
-            Task { [feed] in if let text = await feed?.output(of: item) { AgentPaneMetalControls.copy(text) } } // task-owner: one press; it ends with its copy
+            // task-owner: one press; it ends with its copy
+            Task { [feed, weak side] in if let text = await feed?.output(of: item), AgentPaneMetalControls.copy(text) { side?.view.did(action, ofItem: item) } }
         // In a message the page read: a chip's own action, given back as the page wrote it, and a table's or a card's.
         case "press" where action.hasPrefix("press:note:"):
             side?.view.scrollToNote(String(action.dropFirst("press:note:".count)), inItem: item)
         case "press", "block":
             AgentPanePersonInput.record(pane.model.transport.gestures, sources: pane.eventSources)
-            pane.evaluateScript(Self.press(verb == "press" ? String(action.dropFirst("press:".count)) : action, on: item))
+            send(verb == "press" ? String(action.dropFirst("press:".count)) : action, for: action, on: item, to: pane)
         case "picture-load":
             guard let side else { return }
             AgentPanePersonInput.record(pane.model.transport.gestures, sources: pane.eventSources)
@@ -348,9 +353,9 @@ final class AgentPaneMetalPageRows {
             guard let feed else { return own() }
             AgentPanePersonInput.record(pane.model.transport.gestures, sources: pane.eventSources)
             // task-owner: one press, the page's when it read the message, else the app's
-            Task { [weak pane] in
+            Task { [weak self, weak pane] in
                 guard let page = await feed.action(verb, on: item) else { return own() }
-                pane?.evaluateScript(Self.press(page, on: item))
+                self?.send(page, for: action, on: item, to: pane)
             }
         default:
             guard let feed else { return }
@@ -362,7 +367,7 @@ final class AgentPaneMetalPageRows {
                 guard let page = await (verb == "unfold" ? feed.unfold(item) : feed.action(verb, on: item)) else { return }
                 let opens = await feed.opens(page, on: item, withOption: option)
                 self?.pressed = item
-                pane?.evaluateScript(Self.press(page, on: item, from: opens ? from : nil))
+                self?.send(page, for: action, on: item, from: opens ? from : nil, to: pane)
                 // Its editor has the page's focus before it shows.
                 if page == "edit" { pane?.focusChat() }
             }

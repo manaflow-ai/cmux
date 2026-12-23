@@ -137,6 +137,8 @@ public final class TranscriptViewport {
 
     /// The control the reader pressed last, which ``keeping(itemID:inRowOf:_:)`` may hold in its place.
     public var pressed: (item: String, action: String)?
+    /// The buttons that say so now (``did(_:ofItem:saying:)``).
+    var done: [DoneControl] = []
     /// What the last press on a control at its item's foot held, and how far under the item's top the view was after it.
     var held: (item: String, foot: Bool, within: Double)?
 
@@ -289,9 +291,9 @@ public final class TranscriptViewport {
     /// The blocks the last frame drew (VoiceOver, hit tests between frames).
     public private(set) var lastFrameVisible: [VisibleBlock] = []
 
-    /// When the words of a block the last frame drew go stale (ms since 1970, ``LaidBlock/changesAt``): the host
+    /// When the words of a block the last frame drew go stale (ms since 1970, ``LaidBlock/changesAt``), or a done button's check: the host
     /// draws again then, as the page's one label clock wakes at the next minute a label's words change.
-    public var nextChange: Double? { lastFrameVisible.compactMap(\.block.changesAt).min() }
+    public var nextChange: Double? { (lastFrameVisible.compactMap(\.block.changesAt) + [doneEnds].compactMap(\.self)).min() }
 
     /// One visible block of a frame: its layout and its top relative to the viewport's top.
     public struct VisibleBlock {
