@@ -13,6 +13,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import plistlib
 import sys
 import tempfile
 import threading
@@ -45,6 +46,7 @@ class FakeAsc:
         self.next_id = 100
         self.bundles: dict[str, dict] = {}
         self.capabilities: dict[str, set[str]] = {}
+        self.groups: dict[str, list[str]] = {}  # App Groups a person assigned, by bundle identifier
         self.certificates = {
             "cert-ci": {"certificateType": "DISTRIBUTION", "certificateContent": base64.b64encode(CERT).decode()},
             "cert-other": {"certificateType": "DISTRIBUTION", "certificateContent": base64.b64encode(OTHER_CERT).decode()},
@@ -65,13 +67,17 @@ class FakeAsc:
 
     def add_profile(self, bundle_pk: str, name: str, state: str = "ACTIVE", certs: tuple[str, ...] = ("cert-ci",)) -> str:
         pk = self.new_id()
+        # As Apple's: a plist in clear inside a binary envelope, the App Groups as assigned at creation.
+        groups = self.groups.get(self.bundles[bundle_pk]["identifier"])
+        entitlements = {"com.apple.security.application-groups": groups} if groups else {}
+        plist = plistlib.dumps({"Name": name, "Entitlements": entitlements})
         self.profiles[pk] = {
             "name": name,
             "profileType": "IOS_APP_STORE",
             "profileState": state,
             "bundle": bundle_pk,
             "certs": list(certs),
-            "profileContent": base64.b64encode(f"profile {pk} {name}".encode()).decode(),
+            "profileContent": base64.b64encode(b"\x30\x82" + f"profile {pk} ".encode() + plist + b"\x00sig").decode(),
         }
         return pk
 
@@ -181,15 +187,21 @@ class EnsureSigningTests(unittest.TestCase):
             else:
                 os.environ[key] = value
 
-    def run_ensure(self) -> int:
+    def run_ensure(self, *extra: str) -> int:
         return self.module.main([
             "--bundle-id", "com.cmux.app",
             "--app-profile", "cmux App Store CI",
             "--content-profile", "cmux App Store CI Notification Content",
             "--service-profile", "cmux App Store CI Notification Service",
             "--certificate-sha1", hashlib.sha1(CERT).hexdigest(),
-            "--out-dir", self.tmp.name,
+            "--out-dir", self.tmp.name, *extra,
         ])
+
+    SHARE = ("--share-profile", "cmux App Store CI Share")
+    GROUP = "group.com.cmux.app"
+
+    def assign_group(self) -> None:
+        self.fake.groups = {"com.cmux.app": [self.GROUP], "com.cmux.app.share": [self.GROUP]}
 
     def written(self, role: str) -> bytes:
         return (Path(self.tmp.name) / f"{role}.mobileprovision").read_bytes()
@@ -234,6 +246,33 @@ class EnsureSigningTests(unittest.TestCase):
         self.assertEqual(self.run_ensure(), 0)
         self.assertNotIn(old, self.fake.profiles)
         self.assertIn("cmux App Store CI", [p["name"] for p in self.fake.profiles.values()])
+
+    def test_the_share_extension_gets_its_bundle_id_and_a_profile_with_the_group(self) -> None:
+        self.assign_group()
+        self.assertEqual(self.run_ensure(*self.SHARE), 0)
+        self.assertIn("com.cmux.app.share", [b["identifier"] for b in self.fake.bundles.values()])
+        for role in ("app", "share"):
+            self.assertEqual(self.module.app_groups(self.written(role)), [self.GROUP])
+        self.assertEqual(self.module.app_groups(self.written("content")), [])
+        writes = len(self.fake.writes)
+        self.assertEqual(self.run_ensure(*self.SHARE), 0)
+        self.assertEqual(len(self.fake.writes), writes)
+
+    def test_a_profile_from_before_the_group_is_remade(self) -> None:
+        self.assertEqual(self.run_ensure(), 0)
+        old = next(pk for pk, p in self.fake.profiles.items() if p["name"] == "cmux App Store CI")
+        self.assign_group()
+        self.assertEqual(self.run_ensure(*self.SHARE), 0)
+        self.assertNotIn(old, self.fake.profiles)
+        self.assertEqual(self.module.app_groups(self.written("app")), [self.GROUP])
+
+    def test_a_group_nobody_assigned_is_an_error(self) -> None:
+        self.assertEqual(self.run_ensure(*self.SHARE), 1)
+
+    def test_without_the_share_profile_the_group_does_not_matter(self) -> None:
+        self.assertEqual(self.run_ensure(), 0)
+        self.assertNotIn("com.cmux.app.share", [b["identifier"] for b in self.fake.bundles.values()])
+        self.assertFalse((Path(self.tmp.name) / "share.mobileprovision").exists())
 
     def test_an_unknown_certificate_fails_before_any_write(self) -> None:
         code = self.module.main([

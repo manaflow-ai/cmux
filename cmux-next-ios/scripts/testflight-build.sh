@@ -85,6 +85,10 @@
 #                       the same for the notification service extension
 #                       (<bundle id>.notification-service; default
 #                       "cmux Internal Distribution Notification Service")
+#   CMUX_MOBILE_SHARE_EXTENSION_PROFILE_PATH, CMUX_MOBILE_SHARE_EXTENSION_PROFILE_NAME
+#                       the same for the Share extension (<bundle id>.share; default
+#                       "<the app's profile name> Share"), read only when the built commit's
+#                       project.yml ships it in this configuration (CMUX_MOBILE_SHARE_EXTENSION)
 #   CMUX_MOBILE_SIGN_IDENTITY   SHA-1 of the distribution identity (default: the first one in
 #                       the keychain that the profile authorizes)
 #   CMUX_MOBILE_BUILDS_ROOT     output root (default ~/cmux-mobile-builds)
@@ -124,6 +128,8 @@ profile_name=${CMUX_MOBILE_PROFILE_NAME:-cmux Internal Distribution}
 # The notification extensions' profiles (verify/rich-push.md "Extensions and signing").
 ext_profile_name=${CMUX_MOBILE_CONTENT_EXTENSION_PROFILE_NAME:-cmux Internal Distribution Notification Content}
 svc_profile_name=${CMUX_MOBILE_SERVICE_EXTENSION_PROFILE_NAME:-cmux Internal Distribution Notification Service}
+# The Share extension's (verify/share-extension.md).
+share_profile_name=${CMUX_MOBILE_SHARE_EXTENSION_PROFILE_NAME:-$profile_name Share}
 prod_stack_project=9790718f-14cd-4f7e-824d-eaf527a82b82
 dev_stack_project=454ecd03-1db2-4050-845e-4ce5b0cd9895
 config=TestFlight what_to_test=""
@@ -190,6 +196,8 @@ if [[ $submittable == 1 && $internal_only == true ]]; then
 fi
 ext_bundle_id=$bundle_id.notification-content
 svc_bundle_id=$bundle_id.notification-service
+share_bundle_id=$bundle_id.share
+share_group=group.$bundle_id
 if [[ $no_asc == 1 && ( $unsigned == 0 || -z "$marketing" || -z "$build_number" || -n "$from_archive" ) ]]; then
   echo "error: --no-asc needs --unsigned, --marketing-version and --build-number, and no --from-archive" >&2
   exit 2
@@ -247,6 +255,15 @@ config_bundle_id=$(config_setting CMUX_MOBILE_APP_BUNDLE_ID)
   || die "$config builds bundle '${config_bundle_id:-none}' (project.yml at $sha), not $bundle_id (--bundle-id)"
 display_name=$(config_setting CMUX_MOBILE_DISPLAY_NAME)
 [[ -n "$display_name" ]] || die "$config sets no CMUX_MOBILE_DISPLAY_NAME in project.yml at $sha"
+# Whether $sha ships the Share extension in this configuration: its own value, else the base one, else NO
+# (a commit older than the extension). The builder branch's copy of this script signs commits of either kind.
+# >>> share extension (tests/test_ios_embedded_extensions.py runs this block)
+share_extension=$(config_setting CMUX_MOBILE_SHARE_EXTENSION | tr -d '"')
+[[ -n "$share_extension" ]] || share_extension=$(awk '/^    CMUX_MOBILE_SHARE_EXTENSION:/{gsub(/"/, ""); print $2; exit}' <<<"$project_yml")
+[[ -n "$share_extension" ]] || share_extension=NO
+signed_appexes=(CmuxMobileNotificationContent CmuxMobileNotificationService)
+[[ "$share_extension" != YES ]] || signed_appexes+=(CmuxMobileShareExtension)
+# <<< share extension
 
 # --- App Store Connect: credentials and the exact app record ----------------
 max_marketing="not checked (--no-asc)" max_build="not checked (--no-asc)" floor_kind="no App Store Connect check for"
@@ -360,7 +377,7 @@ else
 fi
 
 # --- Signing material -------------------------------------------------------
-profile_path="" profile_uuid="" identity="" ext_profile_path="" ext_profile_uuid="" svc_profile_path="" svc_profile_uuid=""
+profile_path="" profile_uuid="" identity="" ext_profile_path="" ext_profile_uuid="" svc_profile_path="" svc_profile_uuid="" share_profile_path="" share_profile_uuid=""
 associated_domains=NO
 if [[ $unsigned == 0 ]]; then
   log "signing: profile \"$profile_name\", distribution identity"
@@ -406,6 +423,18 @@ print(p[0]["id"] if p else "")')
   ext_profile_path="$private/ext-profile.mobileprovision"
   svc_profile_uuid=$(fetch_profile "$svc_bundle_id" "$svc_profile_name" "${CMUX_MOBILE_SERVICE_EXTENSION_PROFILE_PATH:-}" "$private/svc-profile")
   svc_profile_path="$private/svc-profile.mobileprovision"
+  if [[ "$share_extension" == YES ]]; then
+    share_profile_uuid=$(fetch_profile "$share_bundle_id" "$share_profile_name" "${CMUX_MOBILE_SHARE_EXTENSION_PROFILE_PATH:-}" "$private/share-profile")
+    share_profile_path="$private/share-profile.mobileprovision"
+    # Without the App Group in both profiles the extension could not hand anything to the app.
+    for p in profile share-profile; do
+      python3 -I -c '
+import plistlib,sys
+sys.exit(0 if sys.argv[2] in plistlib.load(open(sys.argv[1],"rb"))["Entitlements"].get("com.apple.security.application-groups",[]) else 1)' \
+        "$private/$p.plist" "$share_group" \
+        || die "the $p for $bundle_id lacks the App Group $share_group: assign it to $bundle_id and $share_bundle_id, then regenerate their profiles (verify/share-extension.md)"
+    done
+  fi
   # One identity signs both: the extension's profile must allow it too.
   ext_authorized=$(python3 -I -c '
 import plistlib,hashlib,sys
@@ -415,6 +444,11 @@ print("\n".join(hashlib.sha1(c).hexdigest().upper() for c in p["DeveloperCertifi
 import plistlib,hashlib,sys
 p=plistlib.load(open(sys.argv[1],"rb"))
 print("\n".join(hashlib.sha1(c).hexdigest().upper() for c in p["DeveloperCertificates"]))' "$private/svc-profile.plist")
+  share_authorized=""
+  [[ "$share_extension" != YES ]] || share_authorized=$(python3 -I -c '
+import plistlib,hashlib,sys
+p=plistlib.load(open(sys.argv[1],"rb"))
+print("\n".join(hashlib.sha1(c).hexdigest().upper() for c in p["DeveloperCertificates"]))' "$private/share-profile.plist")
   keychain_ids=$(security find-identity -v -p codesigning | awk '/[0-9A-F]{40}/{print $2}')
   authorized=$(python3 -I -c '
 import plistlib,hashlib,sys
@@ -432,7 +466,9 @@ Import one of their .p12 files into the login keychain (see verify/testflight-re
   fi
   grep -qx "$identity" <<<"$ext_authorized" || die "\"$ext_profile_name\" does not authorize identity $identity (the app's); regenerate it with the same certificates as \"$profile_name\""
   grep -qx "$identity" <<<"$svc_authorized" || die "\"$svc_profile_name\" does not authorize identity $identity (the app's); regenerate it with the same certificates as \"$profile_name\""
-  echo "profile $profile_uuid, extension profiles $ext_profile_uuid $svc_profile_uuid, identity $identity"
+  [[ "$share_extension" != YES ]] || grep -qx "$identity" <<<"$share_authorized" \
+    || die "\"$share_profile_name\" does not authorize identity $identity (the app's); regenerate it with the same certificates as \"$profile_name\""
+  echo "profile $profile_uuid, extension profiles $ext_profile_uuid $svc_profile_uuid${share_profile_uuid:+ $share_profile_uuid}, identity $identity"
   # Entitlements beyond the base set, decided by the app's profile (a key the
   # profile lacks fails signing or the upload). Time Sensitive notifications
   # are required: the TestFlight entitlements files carry the key, asks are
@@ -455,11 +491,13 @@ print(int("com.apple.developer.usernotifications.time-sensitive" in have), int("
     notes+=("Signed without universal links: \"$profile_name\" lacks the Associated Domains capability.")
   fi
   python3 -I - "$script_dir/../App/CmuxMobileApp-TestFlight-Links.entitlements" "$associated_domains" \
-      "$private/optional-ent.plist" <<'PY' || die "could not write the optional entitlements"
+      "$private/optional-ent.plist" "$share_extension" "$share_group" <<'PY' || die "could not write the optional entitlements"
 import plistlib,sys
 out={"com.apple.developer.usernotifications.time-sensitive":True}
 if sys.argv[2]=="YES":
     out["com.apple.developer.associated-domains"]=plistlib.load(open(sys.argv[1],"rb"))["com.apple.developer.associated-domains"]
+if sys.argv[4]=="YES":  # the group the Share extension hands shares to the app through
+    out["com.apple.security.application-groups"]=[sys.argv[5]]
 plistlib.dump(out,open(sys.argv[3],"wb"))
 PY
 fi
@@ -664,6 +702,9 @@ else
          CMUX_MOBILE_APP_PROFILE="$profile_uuid" CMUX_MOBILE_CONTENT_EXTENSION_PROFILE="$ext_profile_uuid"
          CMUX_MOBILE_SERVICE_EXTENSION_PROFILE="$svc_profile_uuid"
          CMUX_MOBILE_ASSOCIATED_DOMAINS="$associated_domains")
+  # This route signs with project.yml's entitlements files, whose App Group choice also covers the
+  # notification content extension; --from-archive signs each bundle with exactly its own set.
+  [[ "$share_extension" != YES ]] || die "$config ships the Share extension: archive with --unsigned, then sign with --from-archive"
 fi
 # Swift packages: resolve on their own, with bounded backoff, then archive with
 # no package fetch. On 11-26 GitHub answered a fleet Mac's clones of
@@ -954,10 +995,43 @@ print("ok: service extension entitlements "+", ".join(sorted(e)))' "$private/svc
     || die "$appex has the wrong entitlements"
 }
 
+# The Share extension: embedded exactly when $sha ships it in this configuration, its own id and
+# version, and only the App Group beyond the profile's basics.
+check_share_extension() {  # <CmuxMobileApp.app> [signed]
+  local appex="$1/PlugIns/CmuxMobileShareExtension.appex" info
+  info="$appex/Info.plist"
+  if [[ "$share_extension" != YES ]]; then
+    [[ ! -e "$appex" ]] || die "$1 embeds the Share extension, but $config leaves it out (CMUX_MOBILE_SHARE_EXTENSION)"
+    return 0
+  fi
+  [[ -d "$appex" ]] || die "$1 has no Share extension"
+  [[ "$(plutil -extract CFBundleIdentifier raw "$info")" == "$share_bundle_id" ]] || die "Share extension bundle id is not $share_bundle_id"
+  [[ "$(plutil -extract NSExtension.NSExtensionPointIdentifier raw "$info")" == com.apple.share-services ]] \
+    || die "the Share extension is not a share extension"
+  [[ "$(plutil -extract CFBundleShortVersionString raw "$info")" == "$marketing" ]] || die "the Share extension's version differs from the app's"
+  [[ "$(plutil -extract CFBundleVersion raw "$info")" == "$build_number" ]] || die "the Share extension's build number differs from the app's"
+  [[ "$(plutil -extract CmuxMobileShareAppGroup raw "$info")" == "$share_group" ]] || die "the Share extension's App Group is not $share_group"
+  [[ "$(plutil -extract CmuxMobileShareAppGroup raw "$1/Info.plist")" == "$share_group" ]] || die "the app's share App Group is not $share_group"
+  [[ "${2:-}" == signed ]] || { echo "ok: Share extension ($share_bundle_id)"; return 0; }
+  codesign -d --entitlements - --xml "$appex" 2>/dev/null > "$private/share-ent-check.plist"
+  python3 -I -c '
+import plistlib,sys
+e=plistlib.load(open(sys.argv[1],"rb")); team,bid,group=sys.argv[2],sys.argv[3],sys.argv[4]
+want={"application-identifier":f"{team}.{bid}","com.apple.developer.team-identifier":team,
+      "get-task-allow":False,"beta-reports-active":True,"com.apple.security.application-groups":[group]}
+bad=[f"{k}: {e.get(k)!r} != {v!r}" for k,v in want.items() if e.get(k)!=v]
+extra=sorted(set(e)-set(want))
+if bad or extra:
+    print("\n".join(["  - "+b for b in bad]+["  - unexpected "+x for x in extra]),file=sys.stderr); sys.exit(1)
+print("ok: Share extension entitlements "+", ".join(sorted(e)))' "$private/share-ent-check.plist" "$team" "$share_bundle_id" "$share_group" \
+    || die "$appex has the wrong entitlements"
+}
+
 log "checks: archived app"
 check_app "$archived_app"
 check_extension "$archived_app"
 check_service_extension "$archived_app"
+check_share_extension "$archived_app"
 
 ipa="" validated="not run" signing="unsigned (--unsigned)"
 if [[ -n "$from_archive" ]]; then
@@ -969,8 +1043,8 @@ if [[ -n "$from_archive" ]]; then
   ditto "$archived_app" "$stage/Payload/CmuxMobileApp.app"
   app="$stage/Payload/CmuxMobileApp.app"
   appexes=$(find "$app/PlugIns" -maxdepth 1 -name '*.appex' 2>/dev/null | sort)
-  [[ "$appexes" == "$app/PlugIns/CmuxMobileNotificationContent.appex"$'\n'"$app/PlugIns/CmuxMobileNotificationService.appex" ]] \
-    || die "unexpected app extensions: $appexes (CmuxMobileNotificationContent.appex and CmuxMobileNotificationService.appex have profiles here)"
+  [[ "$appexes" == "$(printf "$app/PlugIns/%s.appex\n" "${signed_appexes[@]}")" ]] \
+    || die "unexpected app extensions: $appexes (these have profiles here: ${signed_appexes[*]})"
   cp "$profile_path" "$app/embedded.mobileprovision"
   python3 -I - "$private/sign-ent.plist" "$team" "$bundle_id" "$private/optional-ent.plist" <<'PY'
 import plistlib,sys
@@ -996,6 +1070,18 @@ plistlib.dump({"application-identifier":f"{team}.{bid}","com.apple.developer.tea
     "$private/svc-ent.plist" "$team" "$svc_bundle_id" "$bundle_id"
   codesign --force --sign "$identity" --timestamp --generate-entitlement-der \
     --entitlements "$private/svc-ent.plist" "$service_appex"
+  if [[ "$share_extension" == YES ]]; then
+    share_appex="$app/PlugIns/CmuxMobileShareExtension.appex"
+    cp "$share_profile_path" "$share_appex/embedded.mobileprovision"
+    python3 -I -c '
+import plistlib,sys
+team,bid,group=sys.argv[2],sys.argv[3],sys.argv[4]
+plistlib.dump({"application-identifier":f"{team}.{bid}","com.apple.developer.team-identifier":team,
+  "get-task-allow":False,"beta-reports-active":True,"com.apple.security.application-groups":[group]},open(sys.argv[1],"wb"))' \
+      "$private/share-ent.plist" "$team" "$share_bundle_id" "$share_group"
+    codesign --force --sign "$identity" --timestamp --generate-entitlement-der \
+      --entitlements "$private/share-ent.plist" "$share_appex"
+  fi
   if [[ -n "$appexes" ]]; then
     cp "$ext_profile_path" "$content_appex/embedded.mobileprovision"
     python3 -I -c '
@@ -1011,7 +1097,7 @@ plistlib.dump({"application-identifier":f"{team}.{bid}","com.apple.developer.tea
     --entitlements "$private/sign-ent.plist" "$app"
   ipa="$out/CmuxMobileApp.ipa"
   (cd "$stage" && zip -qry "$ipa" Payload)
-  signing="distribution identity $identity, profile \"$profile_name\" ($profile_uuid), extension profiles \"$ext_profile_name\" ($ext_profile_uuid), \"$svc_profile_name\" ($svc_profile_uuid), signed from an unsigned archive"
+  signing="distribution identity $identity, profile \"$profile_name\" ($profile_uuid), extension profiles \"$ext_profile_name\" ($ext_profile_uuid), \"$svc_profile_name\" ($svc_profile_uuid)${share_profile_uuid:+, \"$share_profile_name\" ($share_profile_uuid)}, signed from an unsigned archive"
 elif [[ $unsigned == 0 ]]; then
   check_entitlements "$archived_app"
   check_extension "$archived_app" signed
@@ -1056,6 +1142,7 @@ if [[ $unsigned == 0 ]]; then
   check_entitlements "$work/ipa/Payload/CmuxMobileApp.app"
   check_extension "$work/ipa/Payload/CmuxMobileApp.app" signed
   check_service_extension "$work/ipa/Payload/CmuxMobileApp.app" signed
+  check_share_extension "$work/ipa/Payload/CmuxMobileApp.app" signed
 
   # --- Validate with Apple (no upload) -------------------------------------
   # altool reads the API key from a file: copy it out of the asc keychain item

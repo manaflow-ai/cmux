@@ -22,6 +22,12 @@ public App Store Connect API with the release environment's key:
   4. each profile is written to --out-dir as app.mobileprovision,
      content.mobileprovision and service.mobileprovision.
 
+With --share-profile, the Share extension (<bundle id>.share) too, as
+share.mobileprovision: the app's and its profiles must then carry the App Group
+group.<bundle id>. A profile made before the group was assigned is remade; one that
+still lacks it afterwards is an error, since only a person can assign a group
+(verify/share-extension.md).
+
 Every step reads first and changes only what is missing, so a second run
 changes nothing. What the API cannot do (App Groups, the APNs key, the App
 Store Connect record itself, the key's own role) stays a person's job in the
@@ -40,6 +46,7 @@ import base64
 import hashlib
 import json
 import os
+import plistlib
 import subprocess
 import sys
 import time
@@ -257,8 +264,18 @@ def certificate_id(api: Api, sha1: str) -> str:
     )
 
 
+def app_groups(profile: bytes) -> list[str]:
+    """The App Groups a .mobileprovision grants (its plist sits in clear inside the CMS envelope)."""
+    start, end = profile.find(b"<?xml"), profile.find(b"</plist>")
+    if start < 0 or end < 0:
+        return []
+    entitlements = plistlib.loads(profile[start : end + len(b"</plist>")]).get("Entitlements") or {}
+    return list(entitlements.get("com.apple.security.application-groups") or [])
+
+
 def ensure_profile(
-    api: Api, bundle_pk: str, identifier: str, name: str, cert_pk: str, changes: list[str], *, stale: bool = False
+    api: Api, bundle_pk: str, identifier: str, name: str, cert_pk: str, changes: list[str], *,
+    stale: bool = False, group: str | None = None,
 ) -> bytes:
     """The profile's content. `stale`: a capability changed this run, so a profile
     made before it lacks the new entitlement even if it still reads ACTIVE."""
@@ -274,7 +291,9 @@ def ensure_profile(
             certs = {str(c.get("id")) for c in api.get_all(f"/v1/profiles/{profile['id']}/certificates?limit=200")}
             usable = cert_pk in certs
         if usable and attributes.get("profileContent"):
-            return base64.b64decode(attributes["profileContent"])
+            content = base64.b64decode(attributes["profileContent"])
+            if group is None or group in app_groups(content):
+                return content
         api.request("DELETE", f"/v1/profiles/{profile['id']}")
         changes.append(f"deleted stale profile \"{name}\" ({attributes.get('profileState')})")
     created = api.request(
@@ -295,7 +314,11 @@ def ensure_profile(
     content = (created["data"].get("attributes") or {}).get("profileContent")
     if not content:
         raise EnsureError(f"App Store Connect returned profile \"{name}\" without its content")
-    return base64.b64decode(content)
+    raw = base64.b64decode(content)
+    if group is not None and group not in app_groups(raw):
+        raise EnsureError(f"{identifier} is not assigned the App Group {group}: a person assigns it in the Developer "
+                          "portal (cmux-next-ios/verify/share-extension.md)")
+    return raw
 
 
 def run(args: argparse.Namespace) -> list[str]:
@@ -307,13 +330,17 @@ def run(args: argparse.Namespace) -> list[str]:
         ("content", f"{args.bundle_id}.notification-content", f"{args.bundle_name} Notification Content", args.content_profile, {}),
         ("service", f"{args.bundle_id}.notification-service", f"{args.bundle_name} Notification Service", args.service_profile, {}),
     ]
+    group = f"group.{args.bundle_id}" if args.share_profile else None
+    if args.share_profile:
+        targets.append(("share", f"{args.bundle_id}.share", f"{args.bundle_name} Share", args.share_profile, {}))
     out = Path(args.out_dir)
     out.mkdir(parents=True, exist_ok=True)
     os.chmod(out, 0o700)
     for role, identifier, bundle_name, profile_name, capabilities in targets:
         bundle_pk = ensure_bundle_id(api, identifier, bundle_name, changes)
         changed = ensure_capabilities(api, bundle_pk, identifier, capabilities, changes)
-        content = ensure_profile(api, bundle_pk, identifier, profile_name, cert_pk, changes, stale=changed)
+        content = ensure_profile(api, bundle_pk, identifier, profile_name, cert_pk, changes, stale=changed,
+                                 group=group if role in ("app", "share") else None)
         path = out / f"{role}.mobileprovision"
         path.write_bytes(content)
         os.chmod(path, 0o600)
@@ -328,6 +355,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--app-profile", required=True)
     parser.add_argument("--content-profile", required=True)
     parser.add_argument("--service-profile", required=True)
+    parser.add_argument("--share-profile", help="also the Share extension's profile, with the App Group group.<bundle id>")
     parser.add_argument("--certificate-sha1", required=True, help="SHA-1 of the distribution certificate CI signs with")
     parser.add_argument("--out-dir", required=True)
     args = parser.parse_args(argv)

@@ -2338,7 +2338,7 @@ rule on the Mac.
 | The share URL (`<app>://share?job=UUID`) opened by another app | the URL only names a job; the app sends only a job it finds in its own inbox, so a forged URL sends nothing | none |
 | The directory snapshot (workspace, tab and Mac names) in the App Group | written only by the app, with protection until first unlock so the sheet can list it; it holds names and ids, no content or credentials | names are readable by the team's other apps in that group |
 
-Builds: the App Store and TestFlight configurations build without the extension until
-`group.com.cmux.app` and the extension's profiles exist (`CMUX_MOBILE_SHARE_EXTENSION`,
-`verify/share-extension.md`). A dev device build whose profile lacks the group installs the
+Builds: cmux (`com.cmux.app`, TestFlight and App Store) ships the extension, signed with
+`group.com.cmux.app`; cmux INTERNAL and cmux β build without it until their own groups and profiles
+exist (`CMUX_MOBILE_SHARE_EXTENSION`, `verify/share-extension.md`). A dev device build whose profile lacks the group installs the
 extension, which then says sharing is not available in that build.
