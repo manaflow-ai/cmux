@@ -8,6 +8,7 @@
 // person's alone): it used to open by itself over the chat as soon as acpmux kept a frame, a picture
 // of the cmux window in a turn that customized the app (issue 73995). Off, nothing draws and the chat
 // never asks acpmux for a frame.
+import { startVisibleInterval } from "../../../ui/visibleInterval";
 import {
   useCallback,
   useEffect,
@@ -111,12 +112,10 @@ function FramesDockWindow({ pane, latest, working, onOpen }: FramesDockProps) {
     wasWorking.current = working;
   }, [working, dock.mode]);
   const visible = frame !== undefined && dock.mode !== "hidden";
-  // Live: poll only while a turn runs and the window shows.
+  // Live: poll only while a turn runs, the window shows, and the page is visible.
   useEffect(() => {
     if (!working || !visible) return;
-    const timer = setInterval(() => void pull(), POLL_MS);
-    void pull();
-    return () => clearInterval(timer);
+    return startVisibleInterval(() => void pull(), POLL_MS, { immediate: true });
   }, [working, visible, pull]);
 
   const drag = useRef<{ x: number; y: number; kind: "move" | "resize" }>(null);

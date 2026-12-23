@@ -116,7 +116,7 @@ enum HistoryControl {
     static func json(_ entry: HistoryEntry) -> JSONValue {
         var object: [String: JSONValue] = [
             "id": .string(entry.id), "kind": .string(entry.kind.rawValue),
-            "time": .string(ISO8601DateFormatter().string(from: entry.time)), "title": .string(entry.title),
+            "time": .string(entry.time.formatted(.iso8601)), "title": .string(entry.title),
             "available": .bool(entry.isAvailable),
         ]
         if let detail = entry.detail { object["detail"] = .string(detail) }

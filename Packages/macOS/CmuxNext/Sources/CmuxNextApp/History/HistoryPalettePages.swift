@@ -74,7 +74,7 @@ enum HistoryPalettePages {
     static func item(for entry: HistoryEntry, services: AppServices) -> PaletteItem {
         let restorer = HistoryRestorer(services: services)
         var secondary: [PaletteCommand] = []
-        var accessory = RelativeDateTimeFormatter().localizedString(for: entry.time, relativeTo: Date())
+        var accessory: String?
         let primaryTitle: String
         switch entry.payload {
         case .page(let url, _):
@@ -109,7 +109,7 @@ enum HistoryPalettePages {
                                         effect: .performKeepingOpen { services.history.remove(entry) }))
         let subtitle = [entry.detail, entry.machineName].compactMap { $0 }.joined(separator: " · ")
         return PaletteItem(
-            id: entry.id, title: entry.title, subtitle: subtitle.isEmpty ? nil : subtitle, accessory: accessory,
+            id: entry.id, title: entry.title, subtitle: subtitle.isEmpty ? nil : subtitle, accessory: accessory ?? PaletteItem.relativeDate(entry.time),
             symbol: entry.kind.symbol, brand: entry.agentBrand, keywords: [entry.searchText], isEnabled: entry.isAvailable,
             primary: PaletteCommand(id: "open", title: primaryTitle, symbol: "return", effect: .perform { restorer.open(entry) }),
             secondary: secondary)

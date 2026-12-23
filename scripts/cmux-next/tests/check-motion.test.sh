@@ -82,4 +82,20 @@ pass "an animator change inside a gate group" '        Motion.home.animate(.fade
 pass "the new escape with a reason" '        // motion: allow runs only inside the caller'"'"'s Motion.sidebar.animate group
         view.animator().alphaValue = 1'
 fail "the new escape without a reason" '        view.animator().alphaValue = 1 // motion: allow'
+# Parallel fork-pool (>=128 files) + symlink-to-directory named *.swift must not fail with IsADirectoryError.
+par_dir="$tmp/par_pkg"
+mkdir -p "$par_dir/Sources/ParMod" "$tmp/ext_dir"
+ln -s "$tmp/ext_dir" "$par_dir/Sources/ParMod/DirLink.swift"
+for i in $(seq 1 135); do
+  printf 'struct Clean%d { let x = %d }\n' "$i" "$i" > "$par_dir/Sources/ParMod/Clean${i}.swift"
+done
+printf 'struct Bad { func f() { withAnimation { } } }\n' > "$par_dir/Sources/ParMod/Bad.swift"
+rc=0
+bash "$ROOT_DIR/scripts/cmux-next/check-motion.sh" "$par_dir" > "$tmp/par.out" 2>&1 || rc=$?
+if [[ "$rc" -ne 1 ]] || ! grep -q "Bad.swift:1:" "$tmp/par.out"; then
+  echo "FAIL: parallel fork-pool + symlink-dir check failed (rc=$rc)" >&2
+  cat "$tmp/par.out" >&2
+  exit 1
+fi
+
 echo "check-motion.test: ok"

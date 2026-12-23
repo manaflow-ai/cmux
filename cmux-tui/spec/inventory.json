@@ -66,6 +66,7 @@
     "client.sizing.set",
     "closed.delete",
     "closed.list",
+    "closed.lookup",
     "closed.reopen",
     "cloud.artifacts.read",
     "cloud.machine.chat_access",

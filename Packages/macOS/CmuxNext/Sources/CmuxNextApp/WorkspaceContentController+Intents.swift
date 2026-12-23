@@ -244,7 +244,7 @@ extension WorkspaceContentController {
 }
 
 extension WorkspaceContentController: DividerWorkspace {
-    var dividerFocusedPane: LayoutPaneID? { focusedPane?.layoutPaneID }
+    var dividerFocusedPane: LayoutPaneID? { focusedPane?.layoutPaneID }; var splitHandles: [LayoutSplitID: DaemonSplitID] { handles.splits }; var screenHandles: [LayoutScreenID: DaemonScreenID] { handles.screens }
     func openAtDivider(_ kind: DividerInsertKind, from id: LayoutPaneID, horizontal: Bool, insertion: DividerInsertion, origin: ActionOrigin) -> String? {
         guard let pane = panes[id] else { return RefusalStrings.noDivider }
         switch kind {

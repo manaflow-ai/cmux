@@ -8,6 +8,7 @@
 // the reader scrolled up. By default the output wraps its long lines down under their start, but a
 // table keeps each printed row on its own line, columns aligned, its right edge fading while more
 // lies past (blockWrap.ts `outputWraps`); Wrap lines flips every output block the other way.
+import { observeElementResize } from "../../../ui/sharedResizeObserver";
 import { cornerAction } from "./cornerActions";
 import { memo, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useT } from "../i18n";
@@ -231,23 +232,22 @@ function useWrappedRows(ref: RefObject<HTMLElement | null>, watching: boolean): 
     const view = box.ownerDocument.defaultView;
     if (!view?.ResizeObserver) return;
     // Everything that can throw runs before the observers exist, so the cleanup below always owns them.
-    const first = box.querySelector(".cv-shell__output");
-    const watched = new Set<Element>(first ? [first] : []);
-    const watchOutput = () => {
-      const output = box.querySelector(".cv-shell__output");
-      if (output && !watched.has(output)) {
-        watched.add(output);
-        sized.observe(output);
-      }
-      measure();
+    const stops = new Set<() => void>();
+    const watched = new Set<Element>([box]);
+    stops.add(observeElementResize(box, measure));
+    const watchNode = (node: Element | null) => {
+      if (!node || watched.has(node)) return;
+      watched.add(node);
+      stops.add(observeElementResize(node, measure));
     };
-    const sized = new view.ResizeObserver(measure);
-    const changed = new view.MutationObserver(watchOutput);
-    sized.observe(box);
-    if (first) sized.observe(first);
+    watchNode(box.querySelector(".cv-shell__output"));
+    const changed = new view.MutationObserver(() => {
+      watchNode(box.querySelector(".cv-shell__output"));
+      measure();
+    });
     changed.observe(box, { childList: true });
     return () => {
-      sized.disconnect();
+      for (const stop of stops) stop();
       changed.disconnect();
     };
   }, [ref, watching]);
@@ -263,7 +263,12 @@ function useWrappedRows(ref: RefObject<HTMLElement | null>, watching: boolean): 
 /// one lookup of the output and one assignment.
 function useFollowEnd(ref: RefObject<HTMLElement | null>, content: unknown, following: boolean) {
   const away = useRef(false);
-  const watch = useRef<{ resize: ResizeObserver; output: Element | null } | null>(null);
+  const watch = useRef<{
+    onResize: () => void;
+    stopBox: () => void;
+    output: Element | null;
+    stopOutput: (() => void) | null;
+  } | null>(null);
   useLayoutEffect(() => {
     const box = ref.current;
     if (!box || !following) return;
@@ -273,15 +278,20 @@ function useFollowEnd(ref: RefObject<HTMLElement | null>, content: unknown, foll
     box.addEventListener("scroll", onScroll, { passive: true });
     const view = box.ownerDocument.defaultView;
     if (view?.ResizeObserver) {
-      const resize = new view.ResizeObserver(() => {
+      const onResize = () => {
         if (!away.current) box.scrollTop = box.scrollHeight;
-      });
-      resize.observe(box);
-      watch.current = { resize, output: null };
+      };
+      watch.current = {
+        onResize,
+        stopBox: observeElementResize(box, onResize),
+        output: null,
+        stopOutput: null,
+      };
     }
     return () => {
       box.removeEventListener("scroll", onScroll);
-      watch.current?.resize.disconnect();
+      watch.current?.stopOutput?.();
+      watch.current?.stopBox();
       watch.current = null;
     };
   }, [ref, following]);
@@ -291,8 +301,8 @@ function useFollowEnd(ref: RefObject<HTMLElement | null>, content: unknown, foll
     const current = watch.current;
     const output = box.querySelector(".cv-shell__output");
     if (current && output !== current.output) {
-      if (current.output) current.resize.unobserve(current.output);
-      if (output) current.resize.observe(output);
+      current.stopOutput?.();
+      current.stopOutput = output ? observeElementResize(output, current.onResize) : null;
       current.output = output;
     }
     if (!away.current) box.scrollTop = box.scrollHeight;

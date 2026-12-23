@@ -32,6 +32,7 @@ fn a_frame_only_the_map_names(map: &[u8]) -> String {
 }
 
 #[test]
+#[inline(never)]
 fn the_executable_frames_are_named_from_the_side_map() {
     let dir = scratch("map");
     let out = dir.join(cmux_panic_log::backtrace::SYMBOL_MAP_NAME);
