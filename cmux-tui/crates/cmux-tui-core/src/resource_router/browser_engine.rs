@@ -68,7 +68,6 @@ pub(super) fn route_to_frontend(
         favicon_url: None,
         profile_id: None,
         owner: None,
-        machine: None,
     };
     let fingerprint = json!({
         "operation": "tab.create_browser",

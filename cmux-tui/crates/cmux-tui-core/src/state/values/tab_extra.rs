@@ -49,15 +49,12 @@ impl TabStateRow {
 }
 
 /// What the state tables hold for one tab.
-/// A frontend browser tab's (owner, profile, Cloud machine) columns.
-type FrontendRow = (Option<String>, Option<String>, Option<String>);
-
 struct TabRows {
     pinned: bool,
     group: Option<String>,
     state: Option<TabStateRow>,
     /// The owner and the profile of a frontend-rendered browser.
-    frontend: Option<FrontendRow>,
+    frontend: Option<(Option<String>, Option<String>)>,
     conversation: Option<Value>,
     /// Null for a tab with no keep-layout record.
     relaunch: Value,
@@ -106,13 +103,9 @@ fn fields(rows: TabRows) -> anyhow::Result<Map<String, Value>> {
     }
     // The install id of the app that hosts a frontend-rendered browser, and
     // the browser profile whose store the page uses (absent is `default`).
-    // `frontend-browser-machine-v1`: the Cloud machine the tab shows (RFD 0089).
-    if let Some((owner, profile, machine)) = rows.frontend {
+    if let Some((owner, profile)) = rows.frontend {
         if let Some(owner) = owner {
             fields.insert("owner".into(), json!(owner));
-        }
-        if let Some(machine) = machine {
-            fields.insert("machine".into(), json!(machine));
         }
         let profile =
             profile.unwrap_or_else(|| crate::workspace_registry::DEFAULT_PROFILE_ID.to_string());
@@ -166,11 +159,11 @@ pub(super) fn tab_extra(
     .optional()?;
     let frontend = crate::state::values::query_row_cached(
         connection,
-        "SELECT f.owner, f.profile_id, f.machine FROM resource_tabs AS t
+        "SELECT f.owner, f.profile_id FROM resource_tabs AS t
              JOIN frontend_browser_tabs AS f ON f.browser_id = t.content_id
              WHERE t.public_id = ?1",
         [tab_id],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        |row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, Option<String>>(1)?)),
     )
     .optional()?;
     fields(TabRows {
@@ -193,7 +186,7 @@ pub(super) struct SessionTabExtras {
     pinned: HashSet<String>,
     groups: HashMap<String, String>,
     states: HashMap<String, TabStateRow>,
-    frontends: HashMap<String, FrontendRow>,
+    frontends: HashMap<String, (Option<String>, Option<String>)>,
     conversations: HashMap<String, Value>,
     relaunches: HashMap<String, Value>,
     made_by: HashMap<String, Value>,
@@ -230,12 +223,15 @@ impl SessionTabExtras {
             .collect::<Result<HashMap<_, _>, _>>()?;
         let frontends = connection
             .prepare(
-                "SELECT t.public_id, f.owner, f.profile_id, f.machine FROM resource_tabs AS t
+                "SELECT t.public_id, f.owner, f.profile_id FROM resource_tabs AS t
                  JOIN frontend_browser_tabs AS f ON f.browser_id = t.content_id
                  WHERE t.deleted_revision IS NULL",
             )?
             .query_map([], |row| {
-                Ok((row.get::<_, String>(0)?, (row.get(1)?, row.get(2)?, row.get(3)?)))
+                Ok((
+                    row.get::<_, String>(0)?,
+                    (row.get::<_, Option<String>>(1)?, row.get::<_, Option<String>>(2)?),
+                ))
             })?
             .collect::<Result<HashMap<_, _>, _>>()?;
         Ok(Self {

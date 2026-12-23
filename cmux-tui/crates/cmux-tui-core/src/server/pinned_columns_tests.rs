@@ -46,7 +46,6 @@ impl Wire {
                 favicon_url: None,
                 profile_id: None,
                 owner: None,
-                machine: None,
             };
             wire.mux.new_frontend_browser_tab(Some(left), record, None).unwrap();
             wire.ok(json!({"cmd": "close-surface", "surface": first.id}));
@@ -499,7 +498,6 @@ fn a_browser_tab_made_in_a_lone_pinned_dock_opens_in_a_new_column_beside_it() {
         favicon_url: None,
         profile_id: None,
         owner: None,
-        machine: None,
     };
     let placement = crate::mux::FrontendTabPlacement { activate: false, ..Default::default() };
     let browser =
@@ -529,7 +527,6 @@ fn a_browser_tab_made_in_a_lone_pinned_dock_opens_in_a_new_column_beside_it() {
             favicon_url: None,
             profile_id: None,
             owner: None,
-            machine: None,
         },
         None,
     );
@@ -654,7 +651,6 @@ fn workspace_stash_skips_the_pinned_page() {
         favicon_url: None,
         profile_id: None,
         owner: None,
-        machine: None,
     };
     let page = wire.mux.new_frontend_browser_tab(Some(panes[1]), record, None).unwrap().id;
     let (home_id, page_id) = (wire.tab_id(home), wire.tab_id(page));
