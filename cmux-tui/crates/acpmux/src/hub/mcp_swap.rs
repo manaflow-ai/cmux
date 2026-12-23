@@ -83,10 +83,7 @@ impl Hub {
     pub(super) fn sweep_mcp_swaps(self: &Arc<Self>) {
         let hub = Arc::downgrade(self);
         self.scope.spawn_until_cancelled("mcp-swap-sweep", async move {
-            mcp_swap_loop_with(hub, SWEEP_EVERY, |hub, seen| async move {
-                hub.swap_moved_servers(seen).await
-            })
-            .await;
+            mcp_swap_loop(hub, SWEEP_EVERY, || {}).await;
         });
     }
 
@@ -317,14 +314,11 @@ fn end_shadowed(pid: u32, argvs: &[Vec<String>]) -> usize {
     ended
 }
 
-pub(super) async fn mcp_swap_loop_with<F, Fut>(
+pub(super) async fn mcp_swap_loop(
     weak: std::sync::Weak<Hub>,
     period: std::time::Duration,
-    mut run_pass: F,
-) where
-    F: FnMut(Arc<Hub>, &mut HashMap<String, SwapSeen>) -> Fut,
-    Fut: std::future::Future<Output = SwapPass>,
-{
+    mut on_pass: impl FnMut(),
+) {
     let mut every = tokio::time::interval(period);
     every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut seen = HashMap::new();
@@ -360,7 +354,8 @@ pub(super) async fn mcp_swap_loop_with<F, Fut>(
             seen.clear();
             continue;
         }
-        let pass = run_pass(hub, &mut seen).await;
+        on_pass();
+        let pass = hub.swap_moved_servers(&mut seen).await;
         if pass != SwapPass::default() {
             tracing::info!(
                 swapped = pass.swapped,

@@ -102,12 +102,8 @@ async fn mcp_swap_loop_parks_when_no_live_sessions_exist_and_wakes_on_live_sessi
     let looped = {
         let passes = passes.clone();
         tokio::spawn(async move {
-            mcp_swap_loop_with(weak, SWEEP_EVERY, move |hub, seen| {
-                let passes = passes.clone();
-                async move {
-                    passes.fetch_add(1, Ordering::SeqCst);
-                    hub.swap_moved_servers(seen).await
-                }
+            mcp_swap_loop(weak, SWEEP_EVERY, move || {
+                passes.fetch_add(1, Ordering::SeqCst);
             })
             .await;
         })

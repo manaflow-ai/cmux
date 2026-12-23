@@ -1,4 +1,5 @@
 use super::*;
+use cmux_remote_protocol::REMOTE_PROTOCOL_VERSION;
 
 fn test_peer(
     id: ConnectionId,
