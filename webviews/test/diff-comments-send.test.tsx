@@ -330,3 +330,91 @@ test("pressing Comment twice on the same draft saves it under one opid", async (
     (window as unknown as { webkit: unknown }).webkit = savedWebkit;
   }
 });
+
+test("threaded comment polling only runs while visible and awaiting an open agent thread", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const { useDiffComments } = await import("../src/diff-viewer/useDiffComments");
+  const { initialAppState } = await import("../src/diff-viewer/state");
+
+  let visibility: DocumentVisibilityState = "visible";
+  const origVis = Object.getOwnPropertyDescriptor(document, "visibilityState");
+  Object.defineProperty(document, "visibilityState", {
+    configurable: true,
+    get: () => visibility,
+  });
+
+  const activeIntervals = new Map<number, () => void>();
+  let nextId = 1;
+  const origSetInterval = window.setInterval;
+  const origClearInterval = window.clearInterval;
+  window.setInterval = ((fn: () => void, ms?: number) => {
+    if (ms === 4000) {
+      const id = nextId++;
+      activeIntervals.set(id, fn);
+      return id as unknown as number;
+    }
+    return origSetInterval(fn, ms);
+  }) as typeof window.setInterval;
+  window.clearInterval = ((id?: number) => {
+    if (typeof id === "number" && activeIntervals.delete(id)) return;
+    origClearInterval(id);
+  }) as typeof window.clearInterval;
+
+  const state = {
+    current: { ...initialAppState({ payload: {} } as never, "ready" as never), comments: [] as Comment[] },
+  };
+  let renderedComments: Comment[] = [];
+  function Probe({ comments }: { comments: Comment[] }) {
+    renderedComments = comments;
+    state.current.comments = comments;
+    useDiffComments({
+      bridgeAvailable: true,
+      canSend: true,
+      comments,
+      commentsThreads: true,
+      dispatch: (() => {}) as never,
+      latestState: state as never,
+      repoRoot: "/repo",
+    });
+    return null;
+  }
+
+  const probe = createRoot(document.createElement("div"));
+  try {
+    // Unsent drafts only: zero 4s polling timers.
+    act(() => probe.render(<Probe comments={[comment("c1", "a.ts", 1)]} />));
+    expect(renderedComments).toHaveLength(1);
+    expect(activeIntervals.size).toBe(0);
+
+    // An open comment sent to the agent while visible arms one 4s interval.
+    const sentOpen: Comment = { ...comment("c1", "a.ts", 1), sentIn: "sess-1", resolved: false };
+    act(() => probe.render(<Probe comments={[sentOpen]} />));
+    expect(activeIntervals.size).toBe(1);
+
+    // Hiding the document clears the interval immediately.
+    visibility = "hidden";
+    act(() => {
+      document.dispatchEvent(new window.Event("visibilitychange"));
+    });
+    expect(activeIntervals.size).toBe(0);
+
+    // Returning to visible refreshes and re-arms the interval.
+    const postsBefore = posts.length;
+    visibility = "visible";
+    act(() => {
+      document.dispatchEvent(new window.Event("visibilitychange"));
+    });
+    expect(activeIntervals.size).toBe(1);
+    expect(posts.length).toBeGreaterThan(postsBefore);
+
+    // Resolving the thread clears the interval with no idle timer left behind.
+    act(() => probe.render(<Probe comments={[{ ...sentOpen, resolved: true }]} />));
+    expect(activeIntervals.size).toBe(0);
+  } finally {
+    act(() => probe.unmount());
+    window.setInterval = origSetInterval;
+    window.clearInterval = origClearInterval;
+    if (origVis) Object.defineProperty(document, "visibilityState", origVis);
+    else delete (document as unknown as Record<string, unknown>).visibilityState;
+  }
+});
