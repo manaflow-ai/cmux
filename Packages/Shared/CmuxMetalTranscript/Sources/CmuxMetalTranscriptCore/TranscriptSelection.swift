@@ -10,7 +10,7 @@ public struct TranscriptPosition: Comparable, Sendable {
 }
 
 /// A selection across blocks: what is highlighted, and what copy writes.
-public struct TranscriptSelection: Sendable {
+public struct TranscriptSelection: Equatable, Sendable {
     public var anchor: TranscriptPosition
     public var focus: TranscriptPosition
     public init(anchor: TranscriptPosition, focus: TranscriptPosition) { self.anchor = anchor; self.focus = focus }
