@@ -736,6 +736,9 @@ def move_window(size: bool):
             r = a.raw.ask("set", h=w["h"], name="AXPosition", point=[x + a.shift + 30, y + a.shift + 30])
         if r.get("err") != 0:
             raise Invalid(f"the window did not move: {r}")
+        now, was = a.find_window()["frame"], w["frame"]  # the answer alone does not prove it: the frame has to have changed
+        if now[2 * size:2 * size + 2] == was[2 * size:2 * size + 2]:
+            raise Invalid(f"the window is still at {now}")
     return before
 
 
@@ -768,7 +771,8 @@ def minimize(c, a):
 
 def restore(c, a):
     a.raw.ask("set", h=a.window["h"], name="AXMinimized", value=False)
-    wait(lambda: not a.raw.ask("get", h=a.window["h"], name="AXMinimized").get("value"), 4)
+    if not wait(lambda: not a.raw.ask("get", h=a.window["h"], name="AXMinimized").get("value"), 4):
+        raise RuntimeError("the window did not come back from the Dock")  # the row's `cleanup` says so
     time.sleep(1.0)
 
 
