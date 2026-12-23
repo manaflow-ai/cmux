@@ -215,6 +215,18 @@ export type MetalBatch = {
   pics?: MetalPic[];
   /** Find in Chat from this batch on, when it changed; a new list starts with it closed. */
   find?: MetalFind;
+  /** The theme's colours (colors.ts): with a list's first batch, and again only once they changed. */
+  colors?: MetalColors;
+};
+
+/**
+ * The colours the page's theme resolved to, by what each is for: a name of the app's `MacColor`, `page` (under the
+ * transcript) and `selection` (the theme's own, before the app fits it). Red, green and blue to 255, alpha to 1. A colour
+ * the app draws as opaque is the page's composited over what it is drawn on; a translucent one is as the page has it.
+ */
+export type MetalColors = {
+  dark: boolean;
+  roles: Record<string, readonly [r: number, g: number, b: number, a: number]>;
 };
 
 export type MetalReply = { resync?: boolean };

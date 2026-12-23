@@ -14,8 +14,9 @@ import { Replies, type Words } from "./md/replies";
 import type { Reply } from "./md/reply";
 import { isBubble, projectRow } from "./projectRow";
 import { replace, RowList, type Change } from "./rowList";
-import type { MetalBatch, MetalFind, MetalInk, MetalOp, MetalPic, MetalReply, MetalRow } from "./schema";
+import type { MetalBatch, MetalColors, MetalFind, MetalInk, MetalOp, MetalPic, MetalReply, MetalRow } from "./schema";
 import { split } from "./split";
+import { Told } from "./told";
 import { flipWrap, WRAP, type Wraps } from "./wraps";
 
 /** Work done in one go before the page gets its turn back: a slice also sends, and may be the one a collection falls in. */
@@ -65,6 +66,8 @@ export type Ports = {
   clock: () => number;
   /** The rows to mount and read (CapturedRow.tsx), newest first. */
   capture: (wanted: readonly Capture[]) => void;
+  /** The theme's colours now (colors.ts); undefined while they cannot be read or are still moving. */
+  colors?: () => MetalColors | undefined;
 };
 
 export class RowSource {
@@ -114,6 +117,8 @@ export class RowSource {
   /** What Find looks for, and what the app was told of it. */
   private looking: Looking | undefined;
   private finds: MetalFind = CLOSED;
+  /** The theme's colours (colors.ts). */
+  private readonly colors = new Told(() => this.ports.colors?.());
 
   constructor(
     private readonly session: string,
@@ -159,6 +164,12 @@ export class RowSource {
   /** Find looks for something else, or for nothing. */
   look(looking: Looking | undefined): void {
     this.looking = looking;
+    this.flushSoon();
+  }
+
+  /** The theme may have changed: the app is told its colours if they did. */
+  recolor(): void {
+    this.colors.ask();
     this.flushSoon();
   }
 
@@ -637,12 +648,15 @@ export class RowSource {
       pics: settled ? firstOf(this.pics, ({ data = "" }) => data.length, PICS_AT_ONCE) : undefined,
       find: this.started || ops.length ? this.found() : undefined,
     };
-    const none = !ops.length && !extra.ink && !extra.pics && !extra.find;
+    // A list's first batch carries them; they alone send a batch only once the app has a list.
+    const colors = this.colors.next(this.batch === 0);
+    const none = !ops.length && !extra.ink && !extra.pics && !extra.find && !(colors && this.started);
     if (none && !(this.open && this.whole) && !(this.sent && this.started)) return;
+    if (colors) this.colors.sent(colors);
     this.started = true;
     this.busy = true;
     this.open = !this.whole;
-    void this.deliver(ops, this.list.length, this.open, extra);
+    void this.deliver(ops, this.list.length, this.open, extra, { ...(colors && { colors }) });
   }
 
   /** The list's rows of transcript row `id`, or of the edited-files card that has its id. */
@@ -663,7 +677,7 @@ export class RowSource {
   }
 
   /** `open`: older rows follow (`work`), so the app waits to show these. */
-  private async deliver(ops: MetalOp[], count: number, open: boolean, extra: Extra): Promise<void> {
+  private async deliver(ops: MetalOp[], count: number, open: boolean, extra: Extra, page: PageNews): Promise<void> {
     const parts = split(ops);
     const sent = this.sent || undefined;
     this.sent = false;
@@ -679,6 +693,7 @@ export class RowSource {
           count,
           ops: part,
           ...(sent && at === 0 && { sent }),
+          ...(at === 0 && page),
           ...(at === parts.length - 1 && extra),
         });
       } catch {
@@ -698,11 +713,14 @@ export class RowSource {
     this.batch = 0;
     this.list.restart();
     this.finds = CLOSED;
+    this.colors.forget();
     this.open = false;
   }
 }
 
 type Extra = Pick<MetalBatch, "ink" | "pics" | "find">;
+/** What the app is told of the page beside the rows (told.ts), on a batch's first part. */
+type PageNews = Pick<MetalBatch, "colors">;
 const CLOSED: MetalFind = { q: "" };
 const CLOSED_LOOK: Looking = CLOSED;
 
