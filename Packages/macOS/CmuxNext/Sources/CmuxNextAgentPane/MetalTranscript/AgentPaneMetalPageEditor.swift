@@ -26,8 +26,9 @@ final class AgentPaneMetalPageEditor {
         let was = said
         said = now
         pane.evaluateScript(AgentPaneMetalPageRows.says(["editing": now]))
-        // Its editor closed (a reply's takes its row along): the page had the keyboard only for that.
-        guard now == nil, let was, document.items.first(where: { $0.id == was.id })?.isRoom != true,
+        // Its editor closed (a reply's takes its row along): the page had the keyboard only for that. A turn's Timeline had none: what the
+        // page has it for is the reader's own.
+        guard now == nil, let was, !was.id.hasSuffix(":timeline"), document.items.first(where: { $0.id == was.id })?.isRoom != true,
               let window = view.window, window.firstResponder === pane.focusTarget else { return }
         FocusRoute(.person, "the page's editor in the transcript closed: back to the transcript it was opened from").moveKeyboard(in: window, to: view)
     }

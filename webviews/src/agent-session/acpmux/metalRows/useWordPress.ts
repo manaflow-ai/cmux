@@ -7,6 +7,7 @@ import { callChipHost } from "../chips/host";
 import { pathAnswer } from "../chips/linkStore";
 import { copyTextResult } from "../conversation/clipboard";
 import { ArtifactContext, artifactKind } from "../conversation/artifactPreview";
+import { chartSourceLanguage } from "../conversation/diagramBlockModel";
 import { useHelperLinks } from "../conversation/helperLinks";
 import { ImageViewerContext } from "../conversation/imageViewerContext";
 import { parseMarkdown, type MdBlock } from "../conversation/markdownModel";
@@ -18,6 +19,7 @@ import { openAppLink } from "../links";
 import { openNeedsYou } from "../needsYou/links";
 import { useStartedMentions } from "../started/startedSessionCardModel";
 import { SubsessionContext } from "../subagents/subsessions";
+import type { Charts } from "./charts";
 import type { Clips } from "./clips";
 import type { Copying } from "./drawn";
 import { blockAt } from "./md/place";
@@ -31,7 +33,7 @@ type Fence = Extract<MetalBlock, { b: "c" }>;
 type WordPress = (action: string, reply: Reply | undefined) => boolean | Copying;
 
 /// Runs `action`, of the words `reply`; false when it is no action of a Markdown.
-export function useWordPress(pictures: Pictures, clips: Clips): WordPress {
+export function useWordPress(pictures: Pictures, clips: Clips, charts: Charts): WordPress {
   const subsessions = useContext(SubsessionContext);
   const mentions = useStartedMentions();
   const helpers = useHelperLinks();
@@ -96,6 +98,7 @@ export function useWordPress(pictures: Pictures, clips: Clips): WordPress {
         if (block?.b === "peek" && what === "open") openFile(block.path, block.from);
         if (block?.b === "hits" && what === "open") openFile(block.path, block.lines[Number(index || NaN)]?.n);
         if (block?.b === "c" && what === "panel") openArtifact?.(artifactOf(block));
+        else if (block?.b === "c" && block.chart && what) charts.press(block.chart.pic, what);
         const table = block?.b === "t" && reply ? tableOf(reply, block) : undefined;
         if (table && what === "copy") return copyTable(table, copyTextResult);
         if (table && what === "panel")
@@ -114,7 +117,10 @@ function openFile(path: string, line: number | undefined): void {
   void callChipHost("link.openPath", at);
 }
 
-const artifactOf = ({ lang, code }: Fence) => ({ kind: artifactKind(lang, code)!, lang, code });
+function artifactOf({ lang: tag, code, chart }: Fence) {
+  const lang = chart ? chartSourceLanguage(tag) : tag;
+  return { kind: artifactKind(lang, code)!, lang, code };
+}
 
 const childrenOf = (block: MetalBlock): readonly MetalBlock[] =>
   block.b === "q" ? block.c : block.b === "l" ? block.items.flatMap((item) => item.c ?? []) : [];

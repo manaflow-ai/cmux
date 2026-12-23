@@ -125,5 +125,73 @@ import UIKit
         await chat.rest()
         #expect(chat.source.asks == asked, "the jump asked the Mac for earlier turns")
     }
+
+    /// Turn 80 with its steps `numbers`: a call and a line each, before its answer.
+    static func steps(_ numbers: Range<Int>) -> [AgentSessionEvent] {
+        let turn = SmoothChatTests.turn(80)
+        let work = numbers.flatMap { n -> [AgentSessionEvent] in
+            [.update(.toolCall(ACPToolCall(id: "c\(n)", title: "Read bed\(n).txt", kind: .read, status: .completed))),
+             .update(.agentMessageChunk(text: "Bed \(n) is read.", messageId: "s\(n)"))]
+        }
+        return Array(turn.prefix(2)) + work + Array(turn.dropFirst(2))
+    }
+
+    /// A long older turn comes without its middle, which its opened fold reads once its loading row is drawn. Metal drew no such
+    /// row: the fold looked whole, and the steps never came. They go in under the row, over the lines a reader has below it.
+    @Test func anOpenedTurnReadsTheStepsItIsMissingAboveTheReader() async throws {
+        let chat = try await chat()
+        defer { chat.window.isHidden = true }
+        let document = chat.metal.surface.document
+        func loadingRow() -> Int? { document.items.firstIndex { $0.title.hasPrefix(MissingStepsRow.words) } }
+        func top(_ item: Int) -> Double { document.top(of: document.firstBlock(ofItem: item)) - chat.metal.surface.viewport.offset }
+
+        let first = MissingSteps(after: 1, before: 40), second = MissingSteps(after: 1, before: 20)
+        chat.store.apply(.turnRebuilt(turnId: "t80", events: Self.steps(20 ..< 26), missing: first))
+        await chat.rest()
+        #expect(loadingRow() == nil && chat.source.stepAsks.isEmpty, "a closed fold draws nothing of its work")
+
+        chat.surface.disclosures.set(MacTurnFold.key(turnID: "t80"), true)
+        await chat.until { loadingRow() != nil }
+        let row = try #require(loadingRow())
+        // The row half out at the top, the turn's first steps under it.
+        chat.metal.scrollView.contentOffset.y = document.top(of: document.firstBlock(ofItem: row)) + 12
+        await chat.until { !chat.source.stepAsks.isEmpty }
+        await chat.rest()
+        #expect(chat.source.stepAsks == [first], "asked once while it shows")
+
+        // Half of them, then the rest: the line under the row stays where it is.
+        let line = document.items[row + 1].id, place = top(row + 1)
+        for (events, missing) in [(Self.steps(10 ..< 26), second as MissingSteps?), (Self.steps(0 ..< 26), nil)] {
+            let count = document.items.count
+            chat.store.apply(.turnRebuilt(turnId: "t80", events: events, missing: missing))
+            await chat.until { document.items.count > count }
+            await chat.rest()
+            let now = try #require(document.items.firstIndex { $0.id == line })
+            #expect(abs(top(now) - place) < 0.5, "the line went from \(place) to \(top(now))")
+            #expect((loadingRow() != nil) == (missing != nil))
+        }
+        #expect(chat.source.stepAsks == [first], "the row went up out of sight with the turn's start")
+    }
+
+    /// At the very top too, a reader stays on the turn they read as the one before it comes in.
+    @Test func aReaderAtTheTopStaysOnTheirTurnAsEarlierOnesComeIn() async throws {
+        let chat = try await chat()
+        defer { chat.window.isHidden = true }
+        let document = chat.metal.surface.document
+        chat.metal.scrollView.contentOffset.y = 0
+        await chat.until { chat.surface.showJump }
+        await chat.rest()
+        // The first turn's answer: its prompt gains the space over a turn that is not the first.
+        func answer() throws -> Double {
+            let at = try #require(document.items.firstIndex { String(decoding: $0.text, as: UTF8.self).hasPrefix("Answer **30**") })
+            return document.top(of: document.firstBlock(ofItem: at)) - chat.metal.surface.viewport.offset
+        }
+        let place = try answer(), count = document.items.count
+        chat.store.apply(.earlierPage((0 ..< 30).flatMap { SmoothChatTests.turn($0) }, hasEarlier: false))
+        await chat.until { document.items.count > count }
+        await chat.rest()
+        let now = try answer()
+        #expect(abs(now - place) < 0.5, "the answer went from \(place) to \(now)")
+    }
 }
 #endif

@@ -344,7 +344,18 @@
       "lang": "mermaid",
       "code": "graph LR\n  shed --> beds",
       "label": "mermaid",
-      "as": "chart"
+      "wrap": false,
+      "as": "chart",
+      "chart": {
+       "label": "mermaid",
+       "pic": "chart:code:mermaid:27:5avg0z:1ows787",
+       "tools": [
+        {
+         "id": "code",
+         "label": "Code"
+        }
+       ]
+      }
      }
     ],
     "above": 0
@@ -1400,11 +1411,11 @@
       "i": [
        "Ask ",
        {
-        "t": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+        "t": "Digger",
         "chip": "helper",
         "icon": "agent:claude",
         "press": "helper:3fa85f64-5717-4562-b3fc-2c963f66afa6",
-        "title": "Digger\nDigs the beds"
+        "title": "Digs the beds"
        },
        " about it."
       ]

@@ -51,6 +51,8 @@ final class MetalChatTranscript {
     var asksAhead = false
     /// Jump to top put the reader at the first turn held: the ones before it wait for the reader's own scroll.
     var restsAtTop = false
+    /// The turns whose missing steps were asked for while their loading rows are in view, and the part each lacked.
+    var asked: [String: MissingSteps] = [:]
 
     /// Puts the Metal transcript over `list` (hidden) in `container`, in `area` (the space between the top chrome
     /// and the composer), when the switch is on.
@@ -88,6 +90,8 @@ final class MetalChatTranscript {
                 transcript?.readerMoved()
             }
         }
+        // Its height follows the rows as they change, not a frame later.
+        view.surface.onStale = view.surface.onFrame
         transcript.reload()
         transcript.observe()
         return transcript
@@ -99,9 +103,16 @@ final class MetalChatTranscript {
         self.store = store
         self.surface = surface
         self.context = context
-        builder = ChatTranscriptBuilder(diffs: store.diffs)
+        builder = Self.builder(store)
         view.onOpenLink = { url in UIApplication.shared.open(url) }
         view.onControl = { [weak self] itemID, action in self?.control(itemID, action) }
+    }
+
+    /// The rows of the chat's own UIKit list (`ChatTranscriptList`): no session line while earlier turns are still to come.
+    private static func builder(_ store: AgentChatStore) -> ChatTranscriptBuilder {
+        let builder = ChatTranscriptBuilder(diffs: store.diffs)
+        builder.hidesLineWhileOlder = ChatListEngine.isSteady
+        return builder
     }
 
     private var fit: NSLayoutConstraint?
@@ -141,7 +152,7 @@ final class MetalChatTranscript {
     func show(store: AgentChatStore) {
         guard store !== self.store else { return }
         self.store = store
-        builder = ChatTranscriptBuilder(diffs: store.diffs)
+        builder = Self.builder(store)
         memo = [:]
         shown = []
         imageIDs = [:]
@@ -149,6 +160,7 @@ final class MetalChatTranscript {
         questions = [:]
         images = MetalChatImages()
         restsAtTop = false
+        asked = [:]
         generation += 1
         reload()
         observe()
@@ -233,7 +245,7 @@ final class MetalChatTranscript {
         // were reading (history paged in above, the working line gone at a turn's end), at the bottom only if they
         // were following it.
         guard items.count >= old.count, zip(old, items).allSatisfy({ $0.id == $1.id }) else {
-            view.setItems(items, keepingReader: true)
+            view.setItems(items, keepingReader: true, passing: { [targets] in targets[$0]?.movesUp == true })
             return
         }
         for index in old.indices where !Self.same(old[index], items[index]) {

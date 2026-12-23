@@ -436,7 +436,7 @@ final class TranscriptTextView: UIView, UITextInput, UITextInteractionDelegate, 
     /// A block's layout; laying it out now keeps the reading position (the viewport's anchoring).
     private func laid(_ block: Int) -> LaidBlock {
         if let cached = document.cachedBlock(block) { return cached }
-        let anchor = surface.viewport.anchorBlock
+        let anchor = surface.viewport.standingBlock
         let (laid, delta) = document.laidBlock(block)
         if delta != 0 {
             surface.viewport.applyHeightChange(block: block, delta: delta, anchor: anchor)

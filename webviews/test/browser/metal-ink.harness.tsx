@@ -1,22 +1,38 @@
 // l10n-allow-file: test fixture prompts and replies, not shipped UI.
 // The page's transcript with the app's row source beside it, as App.tsx mounts them, for what the app asks of a real
-// browser (metal-ink.browser.test.ts): `show` draws a chat of some edits and replies, `press` is a press in the app,
-// `ink` asks for colours and waits for them, and `drawn` reads the colours the page's own cards have; `math` asks for
-// equations, and `sheet` shows one large, the page's own or as the app draws an answer.
+// browser (metal-ink.browser.test.ts, metal-charts.browser.test.ts, metal-hover.browser.test.ts): `show` draws a chat of some
+// edits, replies and messages of the chat `SENDER`, in a page that lists it and `CHAT`, which the open one started,
+// `press` is a press in the app, `ink` asks for colours and waits for them, and `drawn` reads the colours the page's own
+// cards have; `math` asks for equations, and `sheet` shows one large, the page's own or as the app draws an answer;
+// `pictures` asks for charts, and `swap` puts one in the place of the page's own; `card` is the hover card that is up, at rest,
+// and `hovering` what the app was told of the page's.
 import { useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { VirtualTranscript } from "../../src/agent-session/acpmux/App";
 import { toggleTurnFold, turnViewFrom } from "../../src/agent-session/acpmux/conversation/turns";
 import { AcpmuxDirectClient } from "../../src/agent-session/acpmux/direct";
+import strings from "../../src/agent-session/acpmux/generated/strings.json";
+import { paneLanguage, setPaneLanguage } from "../../src/agent-session/acpmux/i18n";
 import { METAL_ROWS_EVENT, type InkAsk, type MathAsk } from "../../src/agent-session/acpmux/metalRows/asked";
 import { applyOps } from "../../src/agent-session/acpmux/metalRows/diffRows";
 import { MetalRowSource } from "../../src/agent-session/acpmux/metalRows/MetalRowSource";
-import type { MetalBatch, MetalInk, MetalMath, MetalRow } from "../../src/agent-session/acpmux/metalRows/schema";
+import type {
+  MetalBatch,
+  MetalInk,
+  MetalMath,
+  MetalPic,
+  MetalRow,
+} from "../../src/agent-session/acpmux/metalRows/schema";
 import type { AcpmuxSnapshot } from "../../src/agent-session/acpmux/model";
 import { setNativeHost } from "../../src/agent-session/acpmux/native";
 import { defaultRegistry } from "../../src/agent-session/acpmux/rows/registry";
+import { sessionEntry } from "../../src/agent-session/acpmux/sessionList";
 import { SimBuilder } from "../../src/agent-session/acpmux/sim/script";
-import { call, diff } from "../support/metalCalls";
+import { SessionHoverStore } from "../../src/agent-session/acpmux/started/sessionHover";
+import { SessionHoverContext } from "../../src/agent-session/acpmux/started/sessionHoverCardModel";
+import { StartedMentionsContext } from "../../src/agent-session/acpmux/started/startedSessionCardModel";
+import { SubsessionContext, SubsessionStore } from "../../src/agent-session/acpmux/subagents/subsessions";
+import { call, diff, says } from "../support/metalCalls";
 import { appFont, drawMath } from "../support/drawMath";
 import "../../src/pages/shared/desktop.css";
 import "../../src/agent-session/shared/styles.css";
@@ -24,6 +40,25 @@ import "../../src/agent-session/acpmux/styles.css";
 import "../../src/agent-session/acpmux/conversation/conversation.css";
 
 export type InkEdit = { path: string; from: string | null; to: string };
+/// A reply, a message of the chat `SENDER`, or a file that a call reads.
+export type InkSaid = string | { message: string } | { read: string };
+
+const CHAT = { sessionId: "chat-north-bed", title: "Water the north bed", cwd: "/garden", branch: "north" };
+const SENDER = {
+  sessionId: "sim-0000-0000-0000-0000000000aa",
+  name: "shed-lane",
+  title: "Tidy the shed",
+  cwd: "/shed",
+};
+const listed = [CHAT, SENDER].map((one) => sessionEntry(one));
+const hover = { store: new SessionHoverStore(), open: () => undefined };
+hover.store.set(listed);
+const subsessions = { store: new SubsessionStore(), open: () => undefined };
+subsessions.store.set(listed);
+const started = {
+  mentions: [{ text: CHAT.title, sessionId: CHAT.sessionId, title: CHAT.title, state: "idle" as const }],
+  open: () => undefined,
+};
 
 const listeners = new Set<() => void>();
 const say = () => {
@@ -46,9 +81,19 @@ const answers = new Map<string, MetalInk>();
 const placeOf = ({ id, at }: InkAsk) => `${at} ${id}`;
 const equations = new Map<string, MetalMath>();
 const equationOf = ({ tex, block }: MathAsk) => `${block ? "block " : ""}${tex}`;
+const pictures = new Map<string, MetalPic>();
+/// The files the page had the host save.
+const files: Record<string, unknown>[] = [];
+/// The card the page says is up, each time it says so: its link's key, or that none is.
+const hovering: unknown[] = [];
 /// The fonts the app was sent, once each can draw.
 const fonts = new Map<string, Promise<FontFace>>();
 setNativeHost((method, params) => {
+  if (method === "pane.saveFile") return Promise.resolve(files.push(params) > 0);
+  if (method === "pane.metalRows" && "hovering" in params) {
+    hovering.push(params.hovering);
+    say();
+  }
   if (method !== "pane.metalRows" || typeof params.batch !== "string") return Promise.resolve(undefined);
   const batch = JSON.parse(params.batch) as MetalBatch;
   if (batch.g !== app.list) Object.assign(app, { rows: [], held: [], list: batch.g });
@@ -58,6 +103,7 @@ setNativeHost((method, params) => {
   if (batch.ink) app.bytes += JSON.stringify(batch.ink).length;
   for (const ink of batch.ink ?? []) answers.set(placeOf(ink), ink);
   for (const math of batch.math ?? []) equations.set(equationOf(math), math);
+  for (const pic of batch.pics ?? []) pictures.set(pic.id, pic);
   for (const { name, data } of batch.fonts ?? []) {
     const font = new FontFace(appFont(name), `url(data:font/woff2;base64,${data})`);
     document.fonts.add(font);
@@ -107,14 +153,18 @@ const tell = (detail?: Record<string, unknown>) =>
 
 /// Draws a chat of a turn for each reply, the edits in the first, and has the app ask for its rows. Shown again, it has
 /// the replies it had and more: a row that is new to the page is what draws.
-async function show(edits: InkEdit[], ...replies: string[]): Promise<void> {
+async function show(edits: InkEdit[], ...replies: InkSaid[]): Promise<void> {
   const b = new SimBuilder("ink", "edits and a reply with code").prompt("Plan the beds.");
   edits.forEach(({ path, from, to }, at) =>
     call(b, `edit-${at}`, { title: `Edit ${path}`, kind: "edit" }, { content: [diff(path, from, to)] }),
   );
   replies.forEach((reply, at) => {
-    if (at > 0) b.prompt("And then?");
-    b.say(reply, { chunks: 1 }).turnEnd();
+    if (typeof reply !== "string" && "message" in reply)
+      b.incoming(reply.message, { kind: "agent_message", fromName: SENDER.name });
+    else if (at > 0) b.prompt("And then?");
+    if (typeof reply !== "string" && "read" in reply)
+      call(b, `read-${at}`, { title: "Read", kind: "read", rawInput: { file_path: reply.read } }, says("Oaks."));
+    b.say(typeof reply === "string" ? reply : "Heard.", { chunks: 1 }).turnEnd();
   });
   const { sessionId, events } = b.build();
   const client = AcpmuxDirectClient.replay(sessionId, events, (next) => (snapshot = next));
@@ -123,7 +173,7 @@ async function show(edits: InkEdit[], ...replies: string[]): Promise<void> {
   say();
   document.documentElement.dataset.metalRows = "page md";
   tell();
-  const turns = () => app.rows.filter((row) => row.k === "prompt").length;
+  const turns = () => app.rows.filter((row) => row.k === "prompt" || row.k === "received").length;
   await until(() => turns() === Math.max(1, replies.length) && app.rows.at(-1)!.k === "end" && !app.open);
 }
 
@@ -148,6 +198,33 @@ async function math(asks: MathAsk[]): Promise<MetalMath[]> {
   tell({ math: asks });
   await until(() => asks.every((ask) => equations.has(equationOf(ask))));
   return asks.map((ask) => equations.get(equationOf(ask))!);
+}
+
+/// The app's asks for charts, and the answers once each has come.
+async function chartsOf(pics: string[]): Promise<MetalPic[]> {
+  for (const pic of pics) pictures.delete(pic);
+  tell({ pics });
+  await until(() => pics.every((pic) => pictures.has(pic)));
+  return pics.map((pic) => pictures.get(pic)!);
+}
+
+/// Puts the app's picture of a chart where the page's own card `at` has its drawing, as large; again, puts that back.
+async function swap(at: number, pic?: MetalPic): Promise<void> {
+  const chart = document.querySelectorAll<HTMLElement>(".cv-diagram__chart[data-zoomable]")[at]!;
+  chart.querySelector("img")?.remove();
+  const own = chart.querySelector("svg")!;
+  own.style.display = "";
+  // A picture is drawn from a whole pixel on, and the page's own drawing from wherever it stands.
+  chart.style.translate = "";
+  const { x, y } = own.getBoundingClientRect();
+  chart.style.translate = `${Math.round(x) - x}px ${Math.round(y) - y}px`;
+  if (!pic) return;
+  own.style.display = "none";
+  const image = new Image();
+  image.src = pic.data!;
+  image.style.cssText = `width:${pic.w}px;height:${pic.h}px`;
+  chart.append(image);
+  await image.decode();
 }
 
 /// Shows one equation alone, in text of `size` px in a column of `width`: the page's own, or `answer` as the app draws it.
@@ -190,11 +267,41 @@ function drawn(): string[][] {
   );
 }
 
+/// The hover card that is up, once it stands still: its box and its words.
+async function card(): Promise<{ box: number[]; words: string }> {
+  await until(() => hoverCard() !== null);
+  const up = hoverCard()!;
+  // A wait that never ends (a card that is still loading) is no part of how it comes in.
+  const coming = up
+    .getAnimations({ subtree: true })
+    .filter((one) => one.effect?.getComputedTiming().endTime !== Infinity);
+  await Promise.all(coming.map((one) => one.finished.catch(() => undefined)));
+  await new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn)));
+  const { x, y, width, height } = up.getBoundingClientRect();
+  return { box: [x, y, width, height], words: up.innerText };
+}
+
+/// Resolves once no hover card is up.
+const noCard = () => until(() => hoverCard() === null);
+const hoverCard = () => document.querySelector<HTMLElement>(".ui-tooltip");
+new MutationObserver(say).observe(document.body, { childList: true, subtree: true });
+
+// The words of the pane, as its page has them before it draws: a line is found by what it says.
+globalThis.__cmuxPaneStrings = strings as never;
+setPaneLanguage(paneLanguage());
 const root = document.getElementById("root")!;
 document.documentElement.style.height = document.body.style.height = "100%";
 document.body.style.margin = "0";
 Object.assign(root.style, { height: "100%", display: "flex", flexDirection: "column" });
-createRoot(root).render(<Pane />);
+createRoot(root).render(
+  <SubsessionContext.Provider value={subsessions}>
+    <SessionHoverContext.Provider value={hover}>
+      <StartedMentionsContext.Provider value={started}>
+        <Pane />
+      </StartedMentionsContext.Provider>
+    </SessionHoverContext.Provider>
+  </SubsessionContext.Provider>,
+);
 
 const page = {
   show,
@@ -203,6 +310,13 @@ const page = {
   drawn,
   math,
   sheet,
+  tell,
+  pictures: chartsOf,
+  swap,
+  files: () => files,
+  card,
+  noCard,
+  hovering: () => hovering,
   /// The equations the app was sent, asked for or not.
   equations: () => [...equations.values()],
   rows: () => app.rows,

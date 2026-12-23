@@ -138,10 +138,14 @@ final class AgentPaneMetalSide {
             side.rows.menu(pointed, at: point, pane: pane)
             return true
         }
+        side.view.onPointer = { [weak pane, weak side] pointer in
+            if let pane, let side, side.rows.owns { side.rows.hover.took(pointer, side, pane) }
+        }
         side.keys.watch(side, pane)
         side.view.surface.onPicture = { [weak pane, weak side] src in
             guard let pane, let side else { return }
             if let id = RichPicture.sentID(src) { return side.rows.want(picture: id) }
+            if let id = RichPicture.liveID(src) { return side.rows.live.pictures.give(id, to: side.view) }
             AgentPaneMetalPictures(pane: pane, view: side.view).load(src)
         }
         objc_setAssociatedObject(pane, &key, side, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)

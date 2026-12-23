@@ -21,3 +21,7 @@
 .metal-edit textarea {
   visibility: visible;
 }
+/* With the room its margins take, as under the footer it is of. */
+.metal-edit__content {
+  display: flow-root;
+}

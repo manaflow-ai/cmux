@@ -1,11 +1,13 @@
 // l10n-allow-file: test fixtures.
 import { afterEach, expect, test } from "bun:test";
 import { metalRowsHarness, type MetalRowsHarness } from "../../../../test/support/metalRowsHarness";
-import { call, diff } from "../../../../test/support/metalCalls";
+import { call, diff, says } from "../../../../test/support/metalCalls";
 import { threeFiles } from "../../../../test/support/metalRowsPosts";
 import type { IncomingMessage } from "../conversation/incomingMessage";
 import type { AcpmuxRow } from "../model";
 import { SimBuilder, type SimScenario } from "../sim/script";
+import { SessionCwdContext } from "../turnChanges/sessionRows";
+import type { MetalRow } from "./schema";
 
 let open: MetalRowsHarness | undefined;
 afterEach(async () => {
@@ -33,6 +35,37 @@ test("a closed card of edited files says what a press does in its counts' place,
   const many = (await open.at(last(three))).find(({ k }) => k === "edit")!;
   expect(many).toHaveProperty("view");
   expect(many).not.toHaveProperty("tip");
+});
+
+test("the line of a call that read a file has the whole path of the name it draws", async () => {
+  const sed = "sed -n 1,9p notes/ponds.md";
+  const calls: [first: Record<string, unknown>, label: string, facts?: MetalRow["facts"]][] = [
+    [
+      { title: "Read beds.md", kind: "read", rawInput: { file_path: "/garden/plans/beds.md" } },
+      "Read beds.md",
+      [{ at: [5, 12], value: "/garden/plans/beds.md", code: true }],
+    ],
+    [
+      { title: sed, kind: "execute", rawInput: { command: sed } },
+      "Read ponds.md",
+      [{ at: [5, 13], value: "/garden/notes/ponds.md", code: true }],
+    ],
+    [{ title: "ls", kind: "execute", rawInput: { command: "water beds" } }, "Ran water beds"],
+  ];
+  for (const [first, label, facts] of calls) {
+    const b = new SimBuilder("read", "a call that read a file").prompt("What is planted?");
+    call(b, "read-1", first, says("Oaks."));
+    const scenario = b.build();
+    open = await metalRowsHarness(scenario, {
+      around: (transcript) => <SessionCwdContext.Provider value="/garden">{transcript}</SessionCwdContext.Provider>,
+    });
+    // The call that ended is folded under its running turn.
+    const head = (await open.at(last(scenario))).find(({ k }) => k === "head")!;
+    const line = (await open.press(head.id, head.toggle)).find(({ k }) => k === "line")!;
+    expect(line.label).toBe(label);
+    expect(line.facts).toEqual(facts);
+    await open.close();
+  }
 });
 
 test("the line of a turn whose model cannot be reached says why under the pointer, and no other does", async () => {

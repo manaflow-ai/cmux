@@ -14,6 +14,7 @@ import { PAGE_COLOR_ROLES } from "../src/agent-session/acpmux/metalRows/colors";
 import { fontFamilies } from "../src/agent-session/acpmux/metalRows/look";
 import type { MetalColors } from "../src/agent-session/acpmux/metalRows/schema";
 import { TERMINAL_FONT_FALLBACK_STACK } from "../src/appearance";
+import { parseComputedColor } from "../src/backdrop";
 import { parseGhosttyTheme, type GhosttyTheme } from "../src/gallery/theme/ghostty";
 import { agentPaneTheme, themeTokens, webThemePayload } from "../src/gallery/theme/web";
 import { MOTION_MS } from "../src/motion/scale.generated";
@@ -147,6 +148,30 @@ await requireBrowserLane("metal-colors.browser.test.ts", async () => {
     const light = await colorsIn(LIGHT);
     const own = ["page", "text", "muted", "card", "cardRing", "bubble", "link", "selection"];
     expect(own.filter((name) => near(paper.roles[name] ?? [], light.roles[name] ?? [], 1))).toEqual([]);
+  });
+
+  test("a popover is the page's opaque one where there is no glass, and is told again as that changes", async () => {
+    const page = await open();
+    try {
+      await apply(page, DARK);
+      await inPage(page, (app) => app.show());
+      await inPage(page, () => document.documentElement.toggleAttribute("data-reduce-transparency", true));
+      await inPage(page, (app) => app.colored(2));
+      const popup = await inPage(page, () => {
+        const shown = document.querySelector(".acpmux-shell")!.appendChild(document.createElement("div"));
+        shown.className = "ui-tooltip ui-glass";
+        const { backgroundColor } = getComputedStyle(shown);
+        shown.remove();
+        return backgroundColor;
+      });
+      const sent = await inPage(page, (app) => app.batches().flatMap((batch) => (batch.colors ? [batch.colors] : [])));
+      const [glass, opaque] = sent.map((colors) => colors.roles.popover!);
+      const { r, g, b, a } = parseComputedColor(popup)!;
+      expect(near(opaque!, [r, g, b, a], 0.01), `${popup} ${opaque}`).toBe(true);
+      expect(near(glass!, opaque!, 1), "another fill than the glass's").toBe(false);
+    } finally {
+      await page.close();
+    }
   });
 
   test("a theme change sends its colours once, after its transition, and nothing again while they stand", async () => {

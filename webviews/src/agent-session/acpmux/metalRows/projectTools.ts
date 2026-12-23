@@ -14,7 +14,7 @@ import { cleanText, mcpCall } from "../conversation/mcpCalls";
 import { copyTextResult } from "../conversation/clipboard";
 import { wholeBlocksAfter } from "../conversation/markdownCut";
 import { visibleToolItems } from "../conversation/mcpPresentation";
-import { readPath } from "../conversation/readPath";
+import { readFullPath, readPath } from "../conversation/readPath";
 import { RUNNING_TIME_FROM_MS } from "../conversation/RunningTime";
 import { runScroll } from "../conversation/runScroll.experiment";
 import { tagWord } from "../conversation/tagWord";
@@ -94,6 +94,7 @@ type LineLook = {
   changed?: string[];
   hasDiff?: boolean;
   find?: MetalRow["find"];
+  facts?: MetalRow["facts"];
   closed?: boolean;
 };
 
@@ -263,7 +264,12 @@ class ToolProjection {
     // its card has it (CommandRow.tsx).
     const whole = short === commandFolder(tool.command ?? "").rest.trim();
     const find = !read && !said && whole ? place(label, short) : undefined;
-    this.callLine(tool, `${label}${this.backgroundWord(tool)}`, icon, word, around, card, { find, closed: true });
+    const facts = read ? fileFacts(this.env, tool, read, label) : undefined;
+    this.callLine(tool, `${label}${this.backgroundWord(tool)}`, icon, word, around, card, {
+      find,
+      facts,
+      closed: true,
+    });
   }
 
   private call(item: AcpmuxActivity, around: Around, step: boolean): void {
@@ -310,6 +316,7 @@ class ToolProjection {
         changed: words?.counts,
         hasDiff: !shell && !read && Boolean(tool.diffs?.length),
         find: drawn ? [0, label.length] : undefined,
+        facts: read ? fileFacts(this.env, tool, read, label) : undefined,
         closed: shell,
       },
     );
@@ -323,7 +330,7 @@ class ToolProjection {
     word: string | undefined,
     around: Around,
     card: Card | undefined,
-    { image, changed, hasDiff = false, find, closed = false }: LineLook = {},
+    { image, changed, hasDiff = false, find, facts, closed = false }: LineLook = {},
   ): void {
     const foreground = isRunning(tool);
     const running = foreground || tool.background?.state === "running";
@@ -347,6 +354,7 @@ class ToolProjection {
           },
         }),
       ...(find && { find }),
+      ...(facts && { facts }),
     };
     if (!card && !image && !hasDiff) {
       this.drawn.parts.push(row);
@@ -478,8 +486,14 @@ function shellCard({ t, wraps }: MetalEnv, tool: Tool, failure: ToolFailure | un
   };
 }
 
-const readWords = ({ t }: MetalEnv, path: string) =>
-  t("command.read", { file: path.replace(/\/+$/, "").split("/").pop() || path });
+const readName = (path: string) => path.replace(/\/+$/, "").split("/").pop() || path;
+const readWords = ({ t }: MetalEnv, path: string) => t("command.read", { file: readName(path) });
+
+/** The file's name in `label`, which says that `tool` read `path`: its card has the whole path (ReadLabel.tsx). */
+function fileFacts({ cwd }: MetalEnv, tool: Tool, path: string, label: string): MetalRow["facts"] {
+  const at = place(label, readName(path));
+  return at && [{ at, value: readFullPath(path, tool, cwd), code: true }];
+}
 
 /** WriteLabel's words: "Writing notes.md", then "Wrote notes.md" and its counts. */
 function writeWords({ t }: MetalEnv, tool: Tool): { label: string; counts?: string[] } | undefined {

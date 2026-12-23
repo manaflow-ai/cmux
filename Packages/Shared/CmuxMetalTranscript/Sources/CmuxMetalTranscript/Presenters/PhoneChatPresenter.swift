@@ -872,8 +872,8 @@ public final class PhoneChatPresenter: TranscriptPresenter {
                 let chevron: String? = row.style == .line ? nil : (row.flags.contains("o") ? "chevron.down" : "chevron.right")
                 let asks = row.style == .line && row.flags.contains("c")
                 headerRow(&out, top: top, icon: icon, iconColor: failed ? Color.danger : Color.secondary, verb: verb,
-                          verbFont: subheadline, verbColor: Color.secondary, object: object, trailing: trailing,
-                          chevron: asks ? "chevron.right" : chevron, running: running && !asks)
+                          verbFont: row.style == .line && row.flags.contains("f") ? footnote : subheadline, verbColor: Color.secondary,
+                          object: object, trailing: trailing, chevron: asks ? "chevron.right" : chevron, running: running && !asks)
                 if row.style == .group {
                     out.control(CGRect(x: out.left - 8, y: top - 6, width: out.width + 16, height: 44), "toggle", verb)
                 } else if asks {
@@ -1127,7 +1127,7 @@ public struct PhoneChatRowID: Sendable {
         case group
         /// "Worked for 5s": the fold's line, chevron and hairline (`h` in flags).
         case worked
-        /// A quiet one-line row with an icon: working, stopped, notices, asks (no chevron).
+        /// A quiet one-line row with an icon: stopped, notices, asks (no chevron); `f` in flags: in footnote.
         case line
         /// One edited file's card (title `Edited|Created\tpath\t+N\t−M`, text the snippet's lines).
         case edit

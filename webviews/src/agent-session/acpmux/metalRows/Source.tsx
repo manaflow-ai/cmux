@@ -24,11 +24,16 @@ import { PromptMarksSession } from "../threadMinimap/promptMarks";
 import { drawnNow, drawnPulse, subscribeDrawnNow } from "../transcript/drawnNow";
 import { SessionCwdContext } from "../turnChanges/sessionRows";
 import { useAppKeys } from "./appKeys";
-import { AppEdit } from "./AppEdit";
+import { AppCharts } from "./AppCharts";
+import { AppEdit, AppTimeline, AppReply } from "./AppEdit";
+import { AppHover } from "./AppHover";
+import { AppNotes } from "./AppNotes";
 import { onMetalPress, onMetalInk, onMetalPics, onMetalMath, onMetalMenu } from "./asked";
 import { CapturedRow, type Reads } from "./CapturedRow";
+import { Charts, isChartPic, type ChartView } from "./charts";
 import { Clips, type Playing } from "./clips";
 import { readPageColors, watchPageColors } from "./colors";
+import "./colors.css";
 import type { Capture, MetalEnv, MetalTurnEnv } from "./drawn";
 import { useLooking } from "./find";
 import type { Reveal } from "./go";
@@ -140,10 +145,20 @@ export default function Source(props: SourceProps) {
   );
   const [playing, setPlaying] = useState<Playing>();
   const [clips] = useState(() => new Clips(() => source.answered(), setPlaying));
+  const [chart, setChart] = useState<ChartView>();
+  const [charts] = useState(
+    () =>
+      new Charts(
+        { later: laterPort(), clock: () => performance.now() },
+        (pic) => source.pictured(pic),
+        () => source.answered(),
+        setChart,
+      ),
+  );
   const { promptImage } = useContext(TurnActionsContext);
   useLayoutEffect(() => pictures.readBy(promptImage), [pictures, promptImage]);
-  const { edit, box, editing } = useEditing(rows);
-  const env = useMetalEnv(props, pictures, clips, edit, box);
+  const { lay, box, editing } = useEditing(rows);
+  const env = useMetalEnv(props, pictures, clips, charts, lay, box);
   // The rows as the transcript shows them: it draws a chunk of the running turn that the pane does not.
   const update = useEffectEvent(() =>
     source.update(drawnNow(rows), {
@@ -179,12 +194,19 @@ export default function Source(props: SourceProps) {
       source.stop();
     };
   }, [source]);
-  useEffect(() => watchPageColors(document, () => source.recolor()), [source]);
+  useEffect(
+    () =>
+      watchPageColors(document, () => {
+        source.recolor();
+        charts.recolor();
+      }),
+    [source, charts],
+  );
   useEffect(() => watchLook(window, () => source.relook()), [source]);
   useEffect(() => subscribeChatDisplay(() => source.spread()), [source]);
   const { t } = env;
   const words = env.markdown?.env;
-  const pressWords = useWordPress(pictures, clips);
+  const pressWords = useWordPress(pictures, clips, charts);
   const annotations = useSentAnnotationsVersion();
   useEffect(() => source.answered(), [source, annotations]);
   useEffect(() => (words ? subscribeAnswers(words.sessions, () => source.answered()) : undefined), [source, words]);
@@ -205,9 +227,12 @@ export default function Source(props: SourceProps) {
         const copied = () => void postNative(METAL_ROWS_OP, { copied: { id, action, word: t("code.copied") } });
         const did = (words && pressWords(action, source.words(id))) || source.press(id, action, from);
         if (did instanceof Promise) void did.then((took) => took && copied());
-        else if (did && did !== true) pressCaptured(did, action, hosts.get(did.capture), copied, from);
+        else if (did && did !== true) {
+          const [host, row] = [hosts.get(did.capture), source.drawn(id)];
+          pressCaptured({ capture: did, host, row, action, from, copied, lay });
+        }
       }),
-    [source, hosts, words, pressWords, t],
+    [source, hosts, words, pressWords, lay, t],
   );
   const rightClick = useRightClick(source, pictures);
   useEffect(() => onMetalMenu(rightClick), [rightClick]);
@@ -225,12 +250,16 @@ export default function Source(props: SourceProps) {
     };
   }, [source]);
   useEffect(() => {
-    const quiet = onMetalPics((wanted) => pictures.ask(wanted));
+    const quiet = onMetalPics((wanted) => {
+      pictures.ask(wanted.filter((id) => !isChartPic(id)));
+      charts.ask(wanted.filter(isChartPic));
+    });
     return () => {
       quiet();
       pictures.stop();
+      charts.stop();
     };
-  }, [pictures]);
+  }, [pictures, charts]);
   useEffect(() => onMetalMath((wanted) => source.equations.ask(wanted)), [source]);
   return (
     // A running line read here hears the chunks the transcript's own hears.
@@ -244,6 +273,7 @@ export default function Source(props: SourceProps) {
             capture={capture}
             registry={registry}
             reads={reads}
+            replyIn={editing?.of === capture.row.id ? editing.host : undefined}
             sessionId={sessionId}
             onToggleActivity={onToggleActivity}
             onLoadFold={onLoadFold}
@@ -253,7 +283,12 @@ export default function Source(props: SourceProps) {
           />
         ))}
       </PromptMarksSession.Provider>
-      {editing && <AppEdit key={editing.row.id} {...editing} />}
+      {editing?.kind === "edit" && <AppEdit key={editing.id} {...editing} />}
+      {editing?.kind === "reply" && <AppReply key={editing.id} {...editing} />}
+      {editing?.kind === "timeline" && <AppTimeline key={editing.id} {...editing} />}
+      <AppNotes source={source} sessionId={sessionId} />
+      <AppHover source={source} />
+      <AppCharts charts={charts} view={chart} onClose={() => setChart(undefined)} />
       {playing && (
         <VideoViewer
           src={playing.src}
@@ -279,11 +314,12 @@ function useMetalEnv(
   props: SourceProps,
   pictures: Pictures,
   clips: Clips,
-  edit: MetalEnv["edit"],
+  charts: Charts,
+  lay: MetalEnv["lay"],
   box: EditBox | undefined,
 ): Omit<MetalEnv, "folds" | "turnOpen" | "toggleTurn"> {
   const { sessionId, client } = props;
-  const words = useMetalMarkdown(props, pictures, clips);
+  const words = useMetalMarkdown(props, pictures, clips, charts);
   const t = useT();
   const language = usePaneLanguage();
   const view = useTranscriptView(sessionId);
@@ -337,7 +373,7 @@ function useMetalEnv(
       unread,
       wraps,
       fork,
-      edit,
+      lay,
       recordOf: recordsOf(client),
       now: Date.now,
     }),
@@ -357,7 +393,7 @@ function useMetalEnv(
       unread,
       wraps,
       fork,
-      edit,
+      lay,
       client,
     ],
   );

@@ -2,6 +2,7 @@ import { useLayoutEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { ReferenceScopeContext } from "../conversation/bareReferences";
 import { MarkdownReads, type DrawnMarkdown, type TakeMarkdown } from "../conversation/markdownReads";
+import { ReplyPlaceContext } from "../conversation/replyPlace";
 import { useT } from "../i18n";
 import type { NativeRegistry, RowProps } from "../rows/rowProps";
 import { rowKind } from "../virtualTranscriptModel";
@@ -22,6 +23,7 @@ const WATCHED: MutationObserverInit = {
     "open",
     "disabled",
     "title",
+    "data-open-session",
     "data-undo",
     "data-wrap",
   ],
@@ -42,8 +44,15 @@ export function CapturedRow({
   capture,
   registry,
   reads,
+  replyIn,
   ...props
-}: Omit<RowProps, "row"> & { capture: Capture; registry: NativeRegistry; reads: Reads }) {
+}: Omit<RowProps, "row"> & {
+  capture: Capture;
+  registry: NativeRegistry;
+  reads: Reads;
+  /// Where the editor of an answer to it is, while that is over the app's rows.
+  replyIn: HTMLElement | undefined;
+}) {
   const [host] = useState(() => document.createElement("div"));
   const [drawn] = useState(() => new WeakMap<Element, DrawnMarkdown>());
   const [take] = useState<TakeMarkdown>(() => (at: Element, markdown: DrawnMarkdown) => void drawn.set(at, markdown));
@@ -71,7 +80,9 @@ export function CapturedRow({
   return createPortal(
     <MarkdownReads.Provider value={markdown ? take : undefined}>
       <ReferenceScopeContext.Provider value={capture.scope ?? null}>
-        <Row row={row} {...props} />
+        <ReplyPlaceContext.Provider value={replyIn}>
+          <Row row={row} {...props} />
+        </ReplyPlaceContext.Provider>
       </ReferenceScopeContext.Provider>
     </MarkdownReads.Provider>,
     host,

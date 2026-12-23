@@ -173,6 +173,10 @@ export const workshop = (ends = true): SimScenario => {
 const shut = (rows: readonly MetalRow[]) =>
   rows.find((row) => (row.k === "head" || row.k === "line") && row.toggle && !row.open);
 
+/** The first of any kind that opens and is shut. */
+const closed = (rows: readonly MetalRow[]) =>
+  rows.find((row) => (row.k === "head" || row.k === "line" || row.k === "note") && row.toggle && !row.open);
+
 /** Every kind of call, then each line of it opened, one press after another. */
 const opened = (): [SimScenario, Go[]] => {
   const scenario = workshop();
@@ -196,10 +200,26 @@ const calls = (): [SimScenario, Go[]] => {
   const answer = { calls: 2, call_log: [{ name: "garden_list", ok: true }], logs: ["counting"], result: { beds: 2 } };
   ask("mcp-3", "mcp__cmux__cmux_exec", { script }, JSON.stringify(answer));
   const scenario = b.say("Two beds, one dry.").turnEnd().build();
-  const closed = (rows: readonly MetalRow[]) =>
-    rows.find((row) => (row.k === "head" || row.k === "line" || row.k === "note") && row.toggle && !row.open);
   const presses = Array.from({ length: 12 }, (_, at): Go => ({ label: `opened ${at + 1}`, press: closed }));
   return [scenario, [{ label: "ended", to: last(scenario) }, ...presses]];
+};
+
+/** Three messages to other chats: from a shell, one whose words are in a file, and by the server's tool. */
+export const sentMessages = (): SimScenario => {
+  const b = new SimBuilder("messages", "messages to other chats").prompt("Tell the others.");
+  const run = (id: string, command: string) =>
+    call(b, id, { title: command, kind: "execute", rawInput: { command } }, says("Sent."));
+  run("send-1", "acpmux send shed 'The pump is **off** until noon.'");
+  run("send-2", 'acpmux send gate "$(cat note.md)"');
+  const tool = "mcp__acpmux__send";
+  const rawInput = { to: "pond", text: "The fish are fed.\n\nNothing else today." };
+  call(b, "send-3", { title: tool, kind: "other", rawInput, _meta: { claude: { tool } } }, says("Sent to pond."));
+  return b.build();
+};
+const messages = (): [SimScenario, Go[]] => {
+  const scenario = sentMessages();
+  const presses = Array.from({ length: 12 }, (_, at): Go => ({ label: `opened ${at + 1}`, press: closed }));
+  return [scenario, [{ label: "sent", to: last(scenario) }, ...presses]];
 };
 
 /** A turn that changed three files, its card opened. */
@@ -224,9 +244,9 @@ const files = (): [SimScenario, Go[]] => {
   ];
 };
 
-export const POSTS = { running, "mid-text": midText, stopped, alone, workshop: opened, files, calls };
+export const POSTS = { running, "mid-text": midText, stopped, alone, workshop: opened, files, calls, messages };
 /** Those an app that draws Markdown asks for. */
-const DRAWN: readonly (keyof typeof POSTS)[] = ["calls"];
+const DRAWN: readonly (keyof typeof POSTS)[] = ["calls", "messages"];
 
 /** `posts` of a list as a fixture has them: numbered from 1, and without the theme's colours and the chat's look, which a page
  * with no stylesheet does not know (test/metal-colors.browser.test.ts records those). */

@@ -5,6 +5,7 @@ import type { Translate } from "../../i18n";
 import type { SessionHoverStore } from "../../started/sessionHover";
 import type { Subsessions } from "../../subagents/subsessions";
 import type { FileKindIconArm } from "../../chips/fileKindIconModel";
+import type { Charts } from "../charts";
 import type { Clips } from "../clips";
 import type { Pictures } from "../pictures";
 
@@ -21,6 +22,7 @@ export type MarkdownEnv = {
   /** The pictures and the clips the prompts sent. */
   pictures: Pictures;
   clips: Clips;
+  charts: Charts;
 };
 
 type Answer = { now: () => unknown; was: unknown };

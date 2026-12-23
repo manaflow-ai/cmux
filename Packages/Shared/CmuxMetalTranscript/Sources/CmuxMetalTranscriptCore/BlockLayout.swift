@@ -37,7 +37,7 @@ public struct PlacedRect: Sendable {
     public var strokeColor: ColorIndex
     /// Whether it fades out with the edge of its line's sideways box, though it does not scroll (an edit's line tint).
     public var fades = false
-    /// Drawn only while that link or control is under the pointer, or only while it is not (a link's underline).
+    /// Drawn only while that link, control or word is under the pointer, or only while it is not (a link's underline).
     public var pointed: (on: PointerTarget, shows: Bool)?
     /// A line or a fill of an equation, on whole pixels: as long as its two rounded ends are apart, as thick as rounded down, one
     /// at least, from its top or left; `ending`: from its bottom or right (a box's lower and right border). It scrolls with its words.
@@ -57,8 +57,12 @@ public struct PlacedRect: Sendable {
     }
 }
 
-/// What the pointer can be on in a block: one of its controls, or of its links (``LaidBlock/links``).
-public enum PointerTarget: Sendable, Equatable { case control(Int), link(Int) }
+/// What the pointer can be on in a block: one of its controls, one of its links (``LaidBlock/links``).
+public enum PointerTarget: Sendable, Equatable {
+    case control(Int), link(Int)
+    /// Or words that do nothing of their own, though a card says more of them (``TranscriptItem/facts``). They may be on a control.
+    case words(Int)
+}
 
 /// A one-color icon (an SF Symbol by name, or any name the host's icon source knows), tinted. `revealsOnHover`: drawn
 /// only while the pointer is over its card (a web pane's button shown on its block's `:hover`).

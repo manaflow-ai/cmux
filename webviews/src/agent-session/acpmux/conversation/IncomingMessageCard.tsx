@@ -7,12 +7,14 @@
 // Reply, at the line's end, answers in place via AcpmuxDirectClient.reply in the message's thread; an open reply and its draft last while the page does, and closing keeps the draft.
 // Text cleanup (Leo 2026-10-21: "just... idk make it all look nicer"): signature ("[lane] …") dropped, a PR written twice shows once (messageRefs.ts), commit SHAs in quiet monospace, another machine's files drawn with its name and a lock (chips/messageScope.ts).
 import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { useHoverMarquee } from "../../../ui/hoverMarquee";
 import { useT, type StringKey, usePaneLanguage } from "../i18n";
 import { intl } from "../../../ui/intl";
 import type { PromptImage } from "../model";
 import { messagePreview, unsigned, type IncomingMessage, type IncomingRelation } from "./incomingMessage";
 import { dedupeReferences } from "./messageRefs";
+import { ReplyPlaceContext } from "./replyPlace";
 import { PromptEditor, SentImages, SentVideoTiles } from "./UserBubble";
 import type { SentVideo } from "./sentVideos";
 import { FindReveal, foldFind } from "./chatFind";
@@ -527,6 +529,7 @@ export function IncomingMessageLine({
     setReplyState(next);
   };
   const replyButton = useRef<HTMLButtonElement>(null);
+  const replyPlace = useContext(ReplyPlaceContext);
   // Focus the editor when opened, not on re-render.
   const [focusEditor, setFocusEditor] = useState(false);
   const closeReply = (next: "closed" | "sent") => {
@@ -599,6 +602,35 @@ export function IncomingMessageLine({
       )}
     </>
   );
+  const replyEditor = replies && editing && (
+    <PromptEditor
+      initial={replyDrafts.get(key) ?? ""}
+      canSend
+      label={t("message.replyTo", { name })}
+      // UserBubble's own prop (focuses via ref on mount), not the DOM attribute: the reader clicked to open this editor and types next.
+      // oxlint-disable-next-line jsx-a11y/no-autofocus
+      autoFocus={focusEditor}
+      onChange={(text) => {
+        if (text) replyDrafts.set(key, text);
+        else replyDrafts.delete(key);
+      }}
+      // Cancel drops the draft; closing the message keeps it.
+      onCancel={() => {
+        replyDrafts.delete(key);
+        closeReply("closed");
+      }}
+      onSend={async (text) => {
+        if (!onReply) return;
+        try {
+          await onReply(message, text);
+          replyDrafts.delete(key);
+          closeReply("sent");
+        } catch {
+          setReply("failed");
+        }
+      }}
+    />
+  );
   // Below: the prompt as the agent got it (behind Details), and the reply.
   const below = (
     <>
@@ -625,35 +657,9 @@ export function IncomingMessageLine({
           )}
         </div>
       )}
-      {replies && editing && (
+      {replyEditor && (
         <div className="cv-message__reply">
-          <PromptEditor
-            initial={replyDrafts.get(key) ?? ""}
-            canSend
-            label={t("message.replyTo", { name })}
-            // UserBubble's own prop (focuses via ref on mount), not the DOM attribute: the reader clicked to open this editor and types next.
-            // oxlint-disable-next-line jsx-a11y/no-autofocus
-            autoFocus={focusEditor}
-            onChange={(text) => {
-              if (text) replyDrafts.set(key, text);
-              else replyDrafts.delete(key);
-            }}
-            // Cancel drops the draft; closing the message keeps it.
-            onCancel={() => {
-              replyDrafts.delete(key);
-              closeReply("closed");
-            }}
-            onSend={async (text) => {
-              if (!onReply) return;
-              try {
-                await onReply(message, text);
-                replyDrafts.delete(key);
-                closeReply("sent");
-              } catch {
-                setReply("failed");
-              }
-            }}
-          />
+          {replyPlace ? createPortal(replyEditor, replyPlace) : replyEditor}
           {reply === "failed" && <output className="cv-message__note is-failed">{t("message.replyFailed")}</output>}
         </div>
       )}

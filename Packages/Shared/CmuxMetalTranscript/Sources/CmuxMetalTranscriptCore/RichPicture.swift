@@ -33,6 +33,10 @@ public struct RichPicture: Sendable, Equatable {
     public static func sent(_ id: String) -> String { sentMark + id }
     public static func sentID(_ src: String) -> String? { src.hasPrefix(sentMark) ? String(src.dropFirst(sentMark.count)) : nil }
     private static let sentMark = "sent:"
+    /// The same of a picture its host takes of a card of its own (``RichChart/Live``), by that card's id.
+    public static func live(_ id: String) -> String { liveMark + id }
+    public static func liveID(_ src: String) -> String? { src.hasPrefix(liveMark) ? String(src.dropFirst(liveMark.count)) : nil }
+    private static let liveMark = "live:"
 }
 
 /// The app an attachment came from, by its icon at the attachment's corner; none until its host has the icon.

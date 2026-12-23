@@ -32,6 +32,26 @@ extension MetalChatTranscript {
         if view.scrollView.isTracking { restsAtTop = false }
         onReader?()
         readAhead()
+        readMissingSteps()
+    }
+
+    /// An opened fold's loading row asks for the steps it stands for as it comes into view, and again once a read moved
+    /// their edge, as the UIKit row does (`MissingStepsRow`).
+    private func readMissingSteps() {
+        let document = view.surface.document, shown = view.surface.lastVisible
+        // No frame shows the turns as they are now.
+        guard !shown.isEmpty else { return }
+        var inView: [String: MissingSteps] = [:]
+        for place in shown {
+            guard case .row(let row)? = targets[document.items[Int(document.blocks[place.index].item)].id],
+                  case .missingSteps(let missing) = row.kind else { continue }
+            inView[row.turnID] = missing
+        }
+        let turns = inView.filter { asked[$0.key] != $0.value }.keys
+        asked = inView
+        guard !turns.isEmpty else { return }
+        // Not in the frame being drawn, as `readAhead`.
+        Task { @MainActor [store] in turns.forEach(store.loadMissingSteps) }
     }
 
     /// The turns past either end of those held, asked for well before the reader gets there (`ChatTranscriptList.readAheadIfNear`).

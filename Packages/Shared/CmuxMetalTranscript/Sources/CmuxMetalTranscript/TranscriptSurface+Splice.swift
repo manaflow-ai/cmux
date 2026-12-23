@@ -12,7 +12,7 @@ extension TranscriptSurface {
         document.splice(range, with: items)
         let count = document.blockCount - blocks + (end - start)
         hoveredControl = nil // block indices after the edit moved
-        hoveredLink = nil
+        (hoveredLink, hoveredWords) = (nil, nil)
         controlPressed = false
         selection = selection?.replacingBlocks(start..<end, with: count)
         drag = drag?.replacingBlocks(start..<end, with: count)
@@ -30,7 +30,7 @@ extension TranscriptSurface {
         let anchor = viewport.anchorBlock, before = document.totalHeight
         guard let (old, count) = document.replaceLeaves(ofItem: index, range, with: new) else { return }
         hoveredControl = nil // which of its controls and links is under the pointer is read again
-        hoveredLink = nil
+        (hoveredLink, hoveredWords) = (nil, nil)
         selection = selection?.replacingBlocks(old, with: count)
         drag = drag?.replacingBlocks(old, with: count)
         caret = caret?.replacingBlocks(old, with: count)

@@ -1,0 +1,13 @@
+/* What a popover over the transcript is filled with, where its colours are read (colors.ts): the shared glass, or the opaque
+   popup surface where glass.css has none: Reduce Transparency, or the glass turned off. */
+[data-metal-colors] {
+  --metal-popover: var(--surface-popover-fill);
+}
+@media (prefers-reduced-transparency: reduce) {
+  [data-metal-colors] {
+    --metal-popover: var(--surface-popup);
+  }
+}
+:root:is([data-reduce-transparency], [data-glass="off"]) [data-metal-colors] {
+  --metal-popover: var(--surface-popup);
+}

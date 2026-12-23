@@ -25,6 +25,8 @@ public final class TranscriptSurface {
     public var hoveredControl: TranscriptControlRef? { didSet { if hoveredControl != oldValue { needsDraw = true } } }
     /// The link under the pointer.
     public var hoveredLink: TranscriptLinkRef? { didSet { if hoveredLink != oldValue { needsDraw = true } } }
+    /// The words there that a card says more of.
+    var hoveredWords: TranscriptLinkRef? { didSet { if hoveredWords != oldValue { needsDraw = true } } }
     /// The item under the pointer.
     public var hoveredItem: Int? { didSet { if hoveredItem != oldValue { needsDraw = true } } }
     /// The code card under the pointer (its lines' blocks).
@@ -37,6 +39,7 @@ public final class TranscriptSurface {
     func hover(at point: CGPoint?, now: Double = CACurrentMediaTime()) {
         hoveredItem = point.flatMap { viewport.item(at: $0) }
         hoveredLink = point.flatMap { viewport.linkRef(at: $0) }
+        hoveredWords = point.flatMap { viewport.words(at: $0) }
         hoveredCard = point.flatMap { viewport.card(at: $0) }
         let on = point.flatMap { viewport.control(at: $0) }, button = on.flatMap { document.control($0) }
         let alone = button?.control.isAlone == true ? hoveredItem : nil
@@ -65,6 +68,8 @@ public final class TranscriptSurface {
     public var inMotion = false
     public var stats: FrameStats { renderer.stats }
     public var onFrame: (() -> Void)?
+    /// Runs when the document changed under the last frame (``visibleChanged()``), before the next is drawn.
+    public var onStale: (() -> Void)?
     /// How far past an edge the phone's scroll view is (its rubber band): the frame draws shifted by it.
     public var overscroll: Double = 0 { didSet { if overscroll != oldValue { needsDraw = true } } }
 
@@ -111,10 +116,11 @@ public final class TranscriptSurface {
     }
 
     /// `setItems` for a rebuild of the same transcript: the reader stays on the text they were reading (by item id),
-    /// and stays at the bottom only if they were following it.
-    public func setItems(_ items: [TranscriptItem], keepingReader: Bool) {
+    /// and stays at the bottom only if they were following it. `passing`: the items that do not hold their place
+    /// (``TranscriptViewport/ReadingAnchor/passing(_:)``).
+    public func setItems(_ items: [TranscriptItem], keepingReader: Bool, passing moves: (String) -> Bool = { _ in false }) {
         guard keepingReader else { setItems(items); return }
-        let anchor = viewport.readingAnchor
+        let anchor = viewport.readingAnchor.passing(moves)
         setItems(items)
         viewport.restore(anchor)
     }
@@ -149,7 +155,7 @@ public final class TranscriptSurface {
         let oldBlocks = document.itemRange(ofItem: index)
         document.replaceItem(at: index, with: item)
         hoveredControl = nil // block indices after the edit moved
-        hoveredLink = nil
+        (hoveredLink, hoveredWords) = (nil, nil)
         controlPressed = false
         // Keep a selection on its text: blocks after the edit move by the change in the item's block count.
         if let current = selection {
@@ -163,13 +169,14 @@ public final class TranscriptSurface {
         needsDraw = true
     }
 
-    /// The last frame's blocks no longer match the document (indices moved or went away): accessibility and the
-    /// host's per-frame state are rebuilt from the next frame, not from stale indices.
+    /// The last frame's blocks no longer match the document (indices moved or went away): what was made from them goes,
+    /// and is made again from the next frame. It is no frame: told as one, the page hid the editor it has over the
+    /// transcript at every streamed chunk, for a frame that showed no row.
     func visibleChanged() {
         lastVisible = []
         finder.forget()
         notes.forget()
-        onFrame?()
+        onStale?()
     }
 
     /// Loads picture `src` of a reply, which nears the screen, and gives it to ``setPicture(_:size:for:)``.
@@ -247,7 +254,7 @@ public final class TranscriptSurface {
         var overlay = TranscriptRenderer.Overlay(selection: selection, control: hoveredControl,
                                                  controlPressed: controlPressed, scrollIndicator: nil,
                                                  shift: Float(-overscroll))
-        overlay.link = hoveredLink
+        (overlay.link, overlay.words) = (hoveredLink, hoveredWords)
         overlay.hoveredCard = hoveredCard
         overlay.rows = reveal.inks(now, cards: false, document.blocks(of:))
         overlay.cards = reveal.inks(now, cards: true, document.blocks(of:))

@@ -22,6 +22,7 @@ extension MetalTranscriptNSView {
     /// Whether the host opens its own menu for `event`.
     private func offersMenu(_ event: NSEvent) -> Bool {
         guard let onMenu else { return false }
+        onPointer?(.pressed(inPage(convert(event.locationInWindow, from: nil))))
         let (point, onSelection) = selectForMenu(event)
         return onMenu(surface.viewport.pointed(at: point, selection: onSelection ? surface.selection : nil), convert(event.locationInWindow, from: nil))
     }

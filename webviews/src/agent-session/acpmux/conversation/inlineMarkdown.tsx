@@ -29,7 +29,7 @@ import { HelperLinkChip } from "./HelperLinkChip";
 import { conversationHrefId, helperCodeTarget, type HelperLinkIndex } from "./helperLinks";
 import type { ClaimCheck } from "../model";
 
-const linkIcon = (href: string) => {
+export const linkIcon = (href: string) => {
   const kind = linkKind(href);
   if (kind === "github") return <GitHubMark size={14} className="cv-link__icon cv-link__icon--gh" />;
   if (kind === "citation") return <ArxivMark size={16} className="cv-link__icon" />;

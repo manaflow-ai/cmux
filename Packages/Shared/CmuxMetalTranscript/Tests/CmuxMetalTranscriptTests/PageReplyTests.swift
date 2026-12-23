@@ -179,7 +179,7 @@ struct PageReplyTests {
         #expect(laid.links == ["https://example.com/beds"] && laid.controls.isEmpty)
         let lines = laid.rects.filter { $0.rect.height == 1 }
         #expect(lines.map(\.color) == [MacColor.linkLine.index, MacColor.link.index])
-        #expect(lines.map { $0.isDrawn(pointing: nil) } == [true, false] && lines.map { $0.isDrawn(pointing: .link(0)) } == [false, true])
+        #expect(lines.map { $0.isDrawn(pointing: []) } == [true, false] && lines.map { $0.isDrawn(pointing: [.link(0)]) } == [false, true])
     }
 
     // MARK: Tasks, struck words, notes (K2 to K4)

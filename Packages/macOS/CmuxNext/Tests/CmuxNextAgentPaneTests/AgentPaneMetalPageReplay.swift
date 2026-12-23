@@ -183,9 +183,10 @@ final class AgentPaneMetalPageReplay {
     /// What the page is next told as `key`.
     func said(_ key: String) async throws -> Any? { try await told(key)[key] }
 
-    /// Clicks the button `action` of the row that says `words`, where it is drawn; what the page is told of it.
+    /// Clicks the button `action` of the row that says `words`, or of the first that has one, where it is drawn; what the page is
+    /// told of it.
     func click(_ words: String, _ action: String) async throws -> [String: Any] {
-        let row = try #require(rows.first { $0.text.hasPrefix(words) }, "no row says \(words): \(lines)")
+        let row = try #require(rows.first { $0.text.hasPrefix(words) && $0.controls.contains { $0.action == action } }, "no \(action) at \(words): \(lines)")
         for block in 0..<document.blockCount where document.items[Int(document.blocks[block].item)].id == row.item.id {
             guard let index = document.laidBlock(block).block.controls.firstIndex(where: { $0.action == action }) else { continue }
             side.view.press(TranscriptControlRef(block: block, index: index))

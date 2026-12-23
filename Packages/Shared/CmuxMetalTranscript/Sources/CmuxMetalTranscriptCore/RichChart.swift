@@ -11,6 +11,20 @@ public struct RichChart: Sendable, Equatable {
         public init(id: String, label: String, icon: String? = nil) { self.id = id; self.label = label; self.icon = icon }
     }
 
+    /// The whole card is its host's own, which it shows in the card's place while the transcript rests (a preview of a page, a
+    /// tour). `src` is then the host's picture of it, which goes with the words while they move, and there is no bar here.
+    public struct Live: Sendable, Equatable {
+        /// What its host calls it.
+        public var id: String
+        /// How tall the card is.
+        public var height: CGFloat
+        /// The host's own room over it and under it, beyond what blocks have between them.
+        public var over: CGFloat, under: CGFloat
+        /// The line around the card, outside its height.
+        public static let line: CGFloat = 1
+        public init(id: String, height: CGFloat, over: CGFloat = 0, under: CGFloat = 0) { self.id = id; self.height = height; self.over = over; self.under = under }
+    }
+
     /// The bar's words.
     public var label: String
     /// What its host loads the picture by (``RichPicture/sent(_:)``); another one once its source or the theme is another.
@@ -26,6 +40,7 @@ public struct RichChart: Sendable, Equatable {
     public var place: String
     /// Its fence's tag and what is in it.
     public var tag: String, source: String
+    public var live: Live?
 
     public init(label: String, src: String, tag: String, source: String, place: String = "") {
         self.label = label; self.src = src; self.tag = tag; self.source = source; self.place = place

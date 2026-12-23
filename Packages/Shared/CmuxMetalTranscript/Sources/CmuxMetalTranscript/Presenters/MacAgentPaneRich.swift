@@ -80,12 +80,12 @@ extension MacAgentPanePresenter {
         let style = words.codeStyle, breaks = PageLineBreaks(words.builder.string), text = TypesetText(words.builder, inlineCode: style, breaks: breaks)
         let laid = TextLayoutEngine.layout(text, range: NSRange(location: 0, length: text.length), fonts: context.fonts, left: left, top: y, width: width,
                                            lineHeight: .page(faces.line), inlineCode: style, breaks: breaks, strut: faces.own)
-        var rects: [PlacedRect] = [], controls: [PlacedControl] = []
-        words.decorate(laid.lines, into: &rects, controls: &controls)
+        var rects: [PlacedRect] = [], controls: [PlacedControl] = [], anchors: [PlacedAnchor] = []
+        words.decorate(laid.lines, into: &rects, controls: &controls, anchors: &anchors)
         var equations = words.equations(laid.boxes, right: left + width, fonts: context.fonts)
         let sideways = wide(laid, words.alone, equations.glyphs.count, left: left, width: width)
         if sideways?.shared != nil { equations.glyphs.sort { $0.x < $1.x } }
-        let block = finish(laid, height: laid.bottom, rects: rects, controls: controls, sideways: sideways, plain: true).with(equations)
+        let block = finish(laid, height: laid.bottom, rects: rects, controls: controls, sideways: sideways, plain: true, anchors: anchors).with(equations)
         guard !words.pieces.isEmpty else { return block }
         var drawn = DrawnPieces()
         for (index, rect) in laid.boxes { if let piece = words.pieces[index] { draw(piece, in: rect, context: context, into: &drawn) } }
@@ -222,8 +222,8 @@ extension MacAgentPanePresenter {
         }
         let laid = MacAgentPaneTable(font: faces.table.regular, inlineCode: words.codeStyle, fonts: context.fonts)
             .layout(words.builder, cells: cells, header: table.header, aligns: table.aligns, left: left, width: width, top: top, key: key)
-        var rects = laid.rects, controls: [PlacedControl] = [], icons = laid.icons
-        words.decorate(laid.lines, into: &rects, controls: &controls)
+        var rects = laid.rects, controls: [PlacedControl] = [], anchors: [PlacedAnchor] = [], icons = laid.icons
+        words.decorate(laid.lines, into: &rects, controls: &controls, anchors: &anchors)
         // `.cv-table-tools`: Open table and Copy in its corner, over the first row's room, while the pointer is on it.
         let box = laid.box
         for (index, tool) in [("action.copy", "copy", "Copy table"), ("view.expand", "panel", "Open table")].enumerated() {
@@ -234,7 +234,7 @@ extension MacAgentPanePresenter {
         // First, the table's own box: the pointer is on the table while it is in it (`viewport.card(at:)`).
         return LaidBlock(height: laid.bottom, glyphs: laid.glyphs, rects: [PlacedRect(rect: box, color: TranscriptPalette.clear)] + rects, icons: icons,
                          lines: laid.lines, text: laid.text, links: laid.links, linkRanges: laid.linkRanges, imageFrame: nil, controls: controls,
-                         sideways: laid.sideways).with(words.equations(laid.boxes, right: left + width, fonts: context.fonts))
+                         sideways: laid.sideways, anchors: anchors).with(words.equations(laid.boxes, right: left + width, fonts: context.fonts))
     }
 
     /// A leaf's height before it is laid out.

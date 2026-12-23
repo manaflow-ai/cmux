@@ -142,6 +142,23 @@ test("each row comes with the gap React has over it, and again when a row over i
   await change(rows.slice(2, -1));
 });
 
+test("the empty line at the head of a turn that the agent starts by itself keeps its room, over the line under it", async () => {
+  const head = [prompt("p1"), reply("a1"), footer("f1", buttons), row("typing", "typing")];
+  let rows = head;
+  const scenario = new SimBuilder("starts-alone", "a turn with no prompt").prompt("Water the beds.").build();
+  open = await metalRowsHarness(scenario, { rows: () => rows, markdown: true });
+  for (const under of [undefined, row("live", "thinking", { below: true })]) {
+    rows = under ? [...head, under] : head;
+    const app = await open.at(scenario.steps.length - 1, 12);
+    const { gaps, heights, tailGap } = layoutConversation(rows, 720);
+    const typing = gaps![3]! + heights[3]!;
+    expect(typing).toBeGreaterThan(0);
+    const [last, end] = app.slice(-2);
+    expect(end).toMatchObject({ k: "end", above: under ? tailGap : typing + tailGap! });
+    if (under) expect(last).toMatchObject({ id: "live", above: typing + gaps![4]! });
+  }
+});
+
 test("a row of a chat that streams keeps its gap, and the words that come cost it nothing", async () => {
   const b = new SimBuilder("gaps-stream", "a reply that streams").prompt("Water the beds.");
   const scenario = b.say("One two three four five six seven eight.", { chunks: 4 }).turnEnd().build();

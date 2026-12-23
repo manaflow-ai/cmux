@@ -197,8 +197,10 @@ struct RichWords {
 
     // MARK: Around the words
 
-    /// Draws around the words of `lines` (the string's, in order), into `rects`, and a control for each chip the page acts on.
-    func decorate(_ lines: [LaidLine], into rects: inout [PlacedRect], controls: inout [PlacedControl]) {
+    /// Draws around the words of `lines` (the string's, in order), into `rects`, a control for each chip the page acts on, and where
+    /// each link and each chip on a wash is, which the page has cards for.
+    func decorate(_ lines: [LaidLine], into rects: inout [PlacedRect], controls: inout [PlacedControl], anchors: inout [PlacedAnchor]) {
+        let ascent = CTFontGetAscent(faces.regular).rounded(), descent = CTFontGetDescent(faces.regular).rounded()
         for (range, font) in struck {
             // The line of the `del`, over its words' middle by their own ascent and the paragraph's.
             let up = (2 * CTFontGetAscent(faces.regular) / 3 - CTFontGetAscent(font).rounded()).rounded(.down)
@@ -222,11 +224,17 @@ struct RichWords {
                 control.isWords = true
                 controls.append(control)
             }
-            let ascent = CTFontGetAscent(faces.regular).rounded(), descent = CTFontGetDescent(faces.regular).rounded()
+            // The box of an inline element: its letters' height, a wash a pixel more. One kept whole in its line is as tall as that.
+            let wash: CGFloat = mark.link.look == .badge ? 1 : 0
+            let places = mark.link.look == .reference ? boxes : whole.map {
+                CGRect(x: $0.x, y: $0.line.origin.y - ascent - wash, width: $0.width, height: ascent + descent + 2 * wash)
+            }
+            if let target, let first = places.first, [.link, .reference, .badge].contains(mark.link.look) {
+                anchors.append(PlacedAnchor(on: target, rect: places.dropFirst().reduce(first) { $0.union($1) }))
+            }
             switch mark.link.look {
             case .badge:
-                for piece in whole {
-                    let box = CGRect(x: piece.x, y: piece.line.origin.y - ascent - 1, width: piece.width, height: ascent + descent + 2)
+                for box in places {
                     rects.append(PlacedRect(rect: box, color: MacColor.inlineCodeBackground.index, radius: 4))
                     if let target { rects.append(Self.drawn(box, .badgeHover, radius: 4, on: target, shows: true)) }
                 }

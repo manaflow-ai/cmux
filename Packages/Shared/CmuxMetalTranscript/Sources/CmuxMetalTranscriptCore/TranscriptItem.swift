@@ -43,6 +43,8 @@ public struct TranscriptItem: Sendable {
     public var offer: RowOffer?
     /// What the pointer's rest on its line brings up, which the line does not say.
     public var tip = ""
+    /// The parts of a call's line that its host has a card about, UTF-16: a file's name, whose folder the line leaves out.
+    public var facts: [Range<Int>] = []
     /// How far in from the column's left it stands, with all it draws.
     public var indent = 0.0
 

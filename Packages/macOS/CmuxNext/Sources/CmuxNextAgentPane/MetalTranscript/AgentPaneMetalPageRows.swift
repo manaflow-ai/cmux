@@ -42,6 +42,7 @@ final class AgentPaneMetalPageRows {
     private lazy var ink = AgentPaneMetalPageAsk("agent-pane.metal.page-ink", AgentPaneMetalPageInkless.places) { [weak self] in self?.drew() }
     private lazy var equations = AgentPaneMetalPageAsk("agent-pane.metal.page-equations", AgentPaneMetalPageEquations.wanted) { [weak self] in self?.drew() }
     private let readerRow = AgentPaneMetalReaderRow(), topRow = AgentPaneMetalTopRow(), editor = AgentPaneMetalPageEditor(), unread = AgentPaneMetalPageUnread(), notes = AgentPaneMetalPageNotes()
+    let live = AgentPaneMetalPageLive(), hover = AgentPaneMetalPageHover()
     /// How many of the page's changes the view drew, and what the last ones cost the main thread, ms (the debug state's).
     private(set) var changes = 0
     private(set) var costs: [Double] = []
@@ -73,9 +74,7 @@ final class AgentPaneMetalPageRows {
         let first = asked == nil
         asked = wants
         drawn = nil
-        editor.forget()
-        unread.forget()
-        notes.forget(side?.view)
+        editor.forget(); unread.forget(); notes.forget(side?.view); live.forget(side); hover.forget()
         guard wants || !first else { return }
         if wants, feed == nil {
             AgentPaneTailCache.shared.metalRows.useAppDisk()
@@ -92,6 +91,8 @@ final class AgentPaneMetalPageRows {
                     let says = { (what: String) in params[what]?.boolValue == true }
                     if says("gaveUp") { side?.giveUp() }
                     if let copied = params["copied"] { side?.rows.copied(copied) }
+                    if let drew = params["live"] { side?.rows.live.heard(drew, side) }
+                    if let card = params["hovering"] { side?.rows.hover.heard(card.stringValue) }
                     keys?.hear(jump: says("jump"), copy: says("copy"), pressed: says("pressed"))
                     return .null
                 }
@@ -178,7 +179,7 @@ final class AgentPaneMetalPageRows {
             let document = side.view.surface.document
             let top = place.map { _ in document.items[Int(document.blocks[viewport.anchorBlock].item)].id }
             made = update.rows
-            if drawn != update.number { (told, following, asksPictures) = ([], nil, !wanted.isEmpty); ink.restart(); equations.restart(); readerRow.forget(); topRow.forget(); unread.forget() }
+            if drawn != update.number { (told, following, asksPictures) = ([], nil, !wanted.isEmpty); ink.restart(); equations.restart(); readerRow.forget(); topRow.forget(); unread.forget(); live.forget(side) }
             asking = []
             // The records path's rows give way to the page's: the same chat under other ids.
             let reader = drawn == nil && moves ? AgentPaneMetalPlace.Reader(viewport) : nil
@@ -241,6 +242,8 @@ final class AgentPaneMetalPageRows {
         tell(pane, viewport)
         editor.drew(side, pane)
         notes.drew(side, pane)
+        live.drew(side, pane)
+        hover.drew(side, pane)
         if side.isSolo { unread.drew(side.view, pane) }
         if drawn.map({ $0 != 0 }) == true {
             if let code = ink.next(viewport, changes: changes) { pane.evaluateScript(Self.asks(for: code)) }
@@ -251,8 +254,7 @@ final class AgentPaneMetalPageRows {
             asksPictures = false
             pane.evaluateScript(Self.asks(for: wanted))
         }
-        guard !asking.isEmpty else { return }
-        guard document.blockCount > 0 else { return }
+        guard !asking.isEmpty, document.blockCount > 0 else { return }
         let first = document.heights.block(at: max(0, viewport.offset - viewport.height)).index
         let last = document.heights.block(at: min(max(0, document.totalHeight - 1), viewport.offset + 2 * viewport.height)).index
         let near = (Int(document.blocks[first].item)...Int(document.blocks[last].item)).map { document.items[$0].id }.filter(asking.contains)
@@ -298,16 +300,6 @@ final class AgentPaneMetalPageRows {
         changes += 1
         if costs.count == 512 { costs.removeFirst() }
         costs.append(Double(cost.components.seconds) * 1000 + Double(cost.components.attoseconds) / 1e15)
-    }
-
-    /// Where each live side's rows come from, for `debug.metal_transcript`'s state.
-    static var states: [String] {
-        AgentPaneMetalSide.panes.compactMap { AgentPaneMetalSide.side(of: $0, create: false)?.rows }.map { rows in
-            guard let drawn = rows.drawn else { return "records" }
-            let sorted = rows.costs.sorted(), at = { (part: Double) in sorted.isEmpty ? 0 : sorted[Int(Double(sorted.count - 1) * part)] }
-            return String(format: "page list %d, %d rows, %d changes, ms p50 %.2f p95 %.2f max %.2f", drawn, rows.side?.view.surface.document.items.count ?? 0,
-                          rows.changes, at(0.5), at(0.95), at(1))
-        }
     }
 
     /// The pressed row, when `ops` change it or the row under it: the page's answer to the press.

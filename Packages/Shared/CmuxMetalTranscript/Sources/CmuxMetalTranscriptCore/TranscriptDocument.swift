@@ -345,6 +345,9 @@ public final class TranscriptDocument {
 
     public func isLaidOut(_ index: Int) -> Bool { cache[index] != nil }
 
+    /// The laid-out block, made again if its layout was let go; nil for one never laid out, whose height would change.
+    public func settledBlock(_ index: Int) -> LaidBlock? { cache[index] ?? (exact[index] ? laidBlock(index).block : nil) }
+
     /// The laid-out block, laying it out now when the background has not (counted in `stats.syncLayouts`).
     /// `heightDelta` is how much the block's height changed (its estimate was replaced).
     public func laidBlock(_ index: Int) -> (block: LaidBlock, heightDelta: Double) {

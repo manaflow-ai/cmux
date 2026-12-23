@@ -3,6 +3,18 @@ import { openAnnotationEditor, type ResponseAnnotation } from "./annotationModel
 import { sourceRange } from "./textAnchor";
 import { postNative } from "../native";
 
+/** Brings an annotation's words into view where another view draws them, and marks them for a moment (`flash`); false while it
+ *  has not their row. */
+type Shows = (annotation: ResponseAnnotation, flash: boolean) => boolean;
+let elsewhere: Shows | undefined;
+/** The page's own transcript is not the one the person reads: `shows` is asked instead of it, until the returned call. */
+export function showAnnotationsWith(shows: Shows): () => void {
+  elsewhere = shows;
+  return () => {
+    if (elsewhere === shows) elsewhere = undefined;
+  };
+}
+
 /** Scrolls an annotation's text to the middle of the transcript; false while its row is not drawn.
  *  One made in a file opens the file at its line instead (its viewer shows its marker); false. */
 export function revealAnnotation(annotation: ResponseAnnotation, doc: Document = document): boolean {
@@ -15,6 +27,7 @@ export function revealAnnotation(annotation: ResponseAnnotation, doc: Document =
     void postNative("link.openPath", line ? { path, line } : { path }).catch(() => undefined);
     return false;
   }
+  if (elsewhere) return elsewhere(annotation, false);
   const range = sourceRange(doc, annotation.source);
   const element = range?.startContainer.parentElement;
   if (!range || !element) return false;
@@ -32,6 +45,7 @@ export function editAnnotation(sessionId: string, annotation: ResponseAnnotation
 
 /** Marks a sent annotation's text for a moment after a click goes to it. */
 export function flashAnnotation(annotation: ResponseAnnotation) {
+  if (elsewhere) return void elsewhere(annotation, true);
   const registry = (globalThis.CSS as unknown as { highlights?: Map<string, unknown> } | undefined)?.highlights;
   const Highlight = (globalThis as unknown as { Highlight?: new (...ranges: Range[]) => unknown }).Highlight;
   const range = sourceRange(document, annotation.source);

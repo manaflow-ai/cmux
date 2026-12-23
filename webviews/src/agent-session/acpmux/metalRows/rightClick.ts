@@ -16,15 +16,15 @@ import type { MenuAsk } from "./asked";
 import { blockAt } from "./md/place";
 import { openPicture, readPicture, type ReadPicture } from "./openPicture";
 import type { Pictures } from "./pictures";
+import { SENDER } from "./press";
 import type { RowSource } from "./RowSource";
 import type { MetalRow } from "./schema";
-
-/** The name of the chat a `received` row came from, as a press: it is a part of its line (IncomingMessageCard.tsx). */
-const SENDER = "sender";
 
 /** The card at `at` of what `drawn` draws, or the card it is. */
 function cardPart(row: AcpmuxRow, drawn: MetalRow, at: string | undefined): MenuPart | undefined {
   const block = at ? blockAt(drawn.md, at) : undefined;
+  // A chart is no code while its picture shows (conversation/DiagramBlock.tsx).
+  if (block?.b === "c" && block.chart && !block.chart.code && !block.chart.error) return undefined;
   if (block?.b === "c") return { code: block.code, ...(block.lang && { codeLanguage: block.lang }) };
   if (block?.b === "peek" || block?.b === "hits") return { path: block.path };
   switch (drawn.k) {
@@ -73,11 +73,8 @@ export function useRightClick(source: RowSource, pictures: Pictures): (asked: Me
     ...(subsessions?.openSender && { sender: true as const }),
     ...(link && { link }),
   });
-  const pressPart = (row: AcpmuxRow, press: string): MenuPart | undefined => {
-    if (press === SENDER) {
-      const session = row.incoming?.kind === "message" ? row.incoming.message.sessionId : undefined;
-      return session ? { session, sender: true } : undefined;
-    }
+  const pressPart = (drawn: MetalRow, press: string): MenuPart | undefined => {
+    if (press === SENDER) return drawn.session ? { session: drawn.session, sender: true } : undefined;
     const [, kind = "", rest = ""] = /^(\w+):([\s\S]*)$/.exec(press) ?? [];
     switch (kind) {
       case "path":
@@ -115,7 +112,7 @@ export function useRightClick(source: RowSource, pictures: Pictures): (asked: Me
     const pointed: Pointed = { rowId: row.id, selection: selected?.trim() || undefined };
     if (press && /^pic(ture)?:/.test(press))
       return void picturePart(press, drawn).then((picture) => reportPointed({ ...pointed, ...picture }));
-    const part = (press ? pressPart(row, press) : undefined) ?? cardPart(row, drawn, at);
+    const part = (press ? pressPart(drawn, press) : undefined) ?? cardPart(row, drawn, at);
     reportPointed({ ...pointed, part });
   };
 }

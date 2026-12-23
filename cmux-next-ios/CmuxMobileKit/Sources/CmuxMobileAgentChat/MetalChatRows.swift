@@ -56,6 +56,14 @@ enum MetalChatRows {
         case editFile(ChatRow, fileID: String)
         /// A prompt's attachment (a file chip, an image): every attachment of the message opens, to swipe between.
         case attachment(AgentAttachment, of: [AgentAttachment])
+
+        /// It stands for turns or steps not read yet: what a read brings goes in under it, above the row after it. So it does
+        /// not hold the reader's place (`ChatTranscriptList.steadyAnchorRows`).
+        var movesUp: Bool {
+            guard case .row(let row) = self else { return false }
+            if case .sessionStart = row.kind { return true }
+            return row.isMissingSteps
+        }
     }
 
     struct Entry {
@@ -267,6 +275,9 @@ enum MetalChatRows {
             let chevron = line.empty ? "" : (line.open ? "chevron.down" : "chevron.right")
             let hairline = !line.empty && (line.open || !line.alone)
             return row(r, .worked, line.label, symbol: chevron.isEmpty ? nil : chevron, gap: gap, flags: hairline ? "h" : "")
+        case .missingSteps:
+            // Drawn, it asks for them (`MetalChatTranscript.readMissingSteps`).
+            return row(r, .line, MissingStepsRow.words, symbol: "circle.dotted", gap: gap, flags: "f")
         case .tool(let call), .edit(let call, _):
             return row(r, .tool, toolTitle(call), symbol: wording.symbol(call), gap: gap, status: status(call))
         case .toolGroup(let calls, let running):

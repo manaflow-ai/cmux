@@ -1,0 +1,21 @@
+/* A link or a chip of the app's transcript, where the app has it (AppHover.tsx): its card stands by its box, and it is never seen. */
+.metal-hover {
+  position: fixed;
+  margin: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+.metal-hover.metal-hover :is(a, button) {
+  position: absolute;
+  inset: 0 0 auto;
+  display: block;
+  box-sizing: border-box;
+  width: auto;
+  min-width: 0;
+  max-width: none;
+  height: var(--metal-hover-height);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+}

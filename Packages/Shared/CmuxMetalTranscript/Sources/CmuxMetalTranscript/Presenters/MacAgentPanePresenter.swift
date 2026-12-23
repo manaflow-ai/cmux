@@ -337,12 +337,13 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
     func finish(_ text: TextLayout, height: CGFloat, rects: [PlacedRect] = [], icons: [PlacedIcon] = [],
                 imageFrame: CGRect? = nil, controls: [PlacedControl] = [], imageRadius: CGFloat = 8,
                 imageFills: Bool = false, imageOutline: ColorIndex = TranscriptPalette.clear,
-                changesAt: Double? = nil, sideways: SidewaysBox? = nil, plain: Bool = false, tips: [PlacedTip] = []) -> LaidBlock {
+                changesAt: Double? = nil, sideways: SidewaysBox? = nil, plain: Bool = false, tips: [PlacedTip] = [],
+                anchors: [PlacedAnchor] = []) -> LaidBlock {
         LaidBlock(height: height, glyphs: text.glyphs, rects: rects + text.rects + (plain ? [] : underlines(text.linkRanges, text.lines)),
                   icons: text.icons + icons,
                   lines: text.lines, text: text.string.string, links: text.links, linkRanges: text.linkRanges,
                   imageFrame: imageFrame, controls: controls, imageRadius: imageRadius, imageFills: imageFills,
-                  imageOutline: imageOutline, changesAt: changesAt, sideways: sideways, tips: tips)
+                  imageOutline: imageOutline, changesAt: changesAt, sideways: sideways, tips: tips, anchors: anchors)
     }
 
     /// A link's underline (`.is-web`): 1 px, 3 under the baseline, at 40 % of its colour until the pointer is on the link.

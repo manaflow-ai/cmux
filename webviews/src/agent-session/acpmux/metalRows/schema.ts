@@ -3,6 +3,7 @@
 // transcript's. The app keeps the same ordered list, so an op is a place in it. Its Swift reader is
 // CmuxNextAgentPane `MetalTranscript/AgentPaneMetalPageRow.swift`.
 
+import type { HoverFact } from "../chips/FactsHoverCard";
 import type { MetalBand, MetalBlock } from "./md/schema";
 
 /** The page's one call of the native host for these rows (`postNative`): a `batch` of them, or one of what the page tells the
@@ -101,6 +102,8 @@ export type MetalRow = {
   follows?: true;
   /** In an opened edits group: 16 px in, a hairline at its left (conversation.css `.cv-tool-group`). */
   inset?: true;
+  /** How far in from the column's left it stands, with all it draws; its right edge stays. */
+  indent?: number;
   text?: string;
   /** What it draws, in place of `text`: the Markdown of a `text` or a `body`, a `prompt` with more than plain words, a `found`.
    * Beside its `text`: of an output with a `raw`. */
@@ -164,9 +167,24 @@ export type MetalRow = {
    * Of a `note` at an opened server call's cards: `name` is the call's own over them, `raw` the line under them that opens
    * the call as it came, a `result` for each of its parts. Of one under a prompt: `send` is its Send now, whatever it says, at the bubble's edge.
    * `new` is the line over what came since the reader looked, a rule in the accent with `label` at its end, or `word` where that
-   * has no room.
+   * has no room. Under an opened message's `body`: `details` is the link to how a received one came, its `text` once it is open,
+   * or to the call that sent one, whose rows follow with an `indent`; `aside` says where it was sent from, or what came of an
+   * answer, in quiet words.
    */
-  look?: "prose" | "value" | "tree" | "markdown" | "json" | "code" | "lines" | "name" | "raw" | "send" | "new";
+  look?:
+    | "prose"
+    | "value"
+    | "tree"
+    | "markdown"
+    | "json"
+    | "code"
+    | "lines"
+    | "name"
+    | "raw"
+    | "send"
+    | "new"
+    | "details"
+    | "aside";
   /**
    * Of a `result`: it is a part of an opened server call as it came, or of a script, whose heading is small and close over it.
    * `raw`: of the call that Raw opened, which Find leaves out.
@@ -191,7 +209,9 @@ export type MetalRow = {
   date?: string;
   /** Of a `head`: what came since the reader looked begins with it. Its rule is in the accent, and this is at its end. */
   news?: MetalNews;
-  /** A `prompt` is open for typing: in its bubble's place is an empty box `h` tall, which the page's own editor stands over. */
+  /** An empty box `h` tall, which the page lays something of its own over: of a `prompt`, in its bubble's place, the editor of its
+   * words; of a `note` under a footer, the turn's Timeline, and under an opened message, the editor of an answer. There is one at
+   * a time. */
   editing?: { h: number };
   /** A `note` or an `error` under a prompt's bubble, at its right edge: how it was sent, its Send now, or why it was not. */
   trailing?: true;
@@ -206,12 +226,20 @@ export type MetalRow = {
   alone?: true;
   shown?: true;
   tone?: number;
+  /** Of a `received` whose name opens its chat (action `sender`): what is read out for the name. */
+  sender?: string;
+  /** That chat, once the page knows which it is: what a right-click or a hover card on the name is of. */
+  session?: string;
   /** When a `received` came, a `prompt` was sent or a turn ended, in epoch ms: its age is said by its buttons. */
   at?: number;
   /** Of a `line` or a `note`: the part of its `label` that Find reads, from and to. The rest, and any other line, says what is
    * under it in short, which Find leaves out (`data-find-skip`). */
   find?: readonly [from: number, to: number];
+  /** Of a `line`: the parts of its `label` that a hover card says more of (chips/FactsHoverCard.tsx), a file's name its whole path. */
+  facts?: MetalFact[];
 };
+
+export type MetalFact = HoverFact & { at: readonly [from: number, to: number] };
 
 export type MetalOp =
   | { op: "splice"; at: number; remove: number; rows: MetalRow[] }
@@ -254,12 +282,34 @@ export type MetalPic = {
  * row `row`. In view whole it stays where it is, else it goes a third of the way down and the view leaves the chat's end. `land`:
  * the chat was opened with news, for a reader who is at its end only. `under`: its top goes that many px below the view's
  * wherever it was, over a glide with a `ride` when it is near, and with `flash` its bubble lights up for a moment (a jump of the
- * prompt rail or of its keys). `by`: nothing is brought into view, the reader scrolls so far, eased with `glide`.
+ * prompt rail or of its keys). `by`: nothing is brought into view, the reader scrolls so far, eased with `glide`. `from`, `to`:
+ * words of `row`, by their places in its Markdown (md/offsets.ts), go to the middle of the view, marked for a moment with `flash`.
  */
 export type MetalGo =
   | { row: string; land?: true }
   | { row: string; under: number; ride?: "step" | "jump"; flash?: true }
-  | { by: number; glide?: true };
+  | { by: number; glide?: true }
+  | { row: string; from: number; to: number; flash?: true };
+
+/**
+ * The comments on the replies' words, and what the bar over selected words says (`add`); "": the words take none. The whole
+ * list each time, in the draft's order, without those whose words the app has not.
+ */
+export type MetalNotes = { add: string; list: MetalNote[] };
+export type MetalNote = {
+  id: string;
+  /** What its mark says, and what is read out for it. */
+  n: string;
+  label: string;
+  /** Its reply, and its words by their places in the row's Markdown (md/offsets.ts). */
+  row: string;
+  from: number;
+  to: number;
+  /** What was written, for the pointer over the mark. */
+  text?: string;
+  /** Its editor is open. */
+  open?: true;
+};
 
 /** What Find in Chat looks for. The app marks it in every row it draws, and goes to the current match at each new `step`. */
 export type MetalFind = {
@@ -343,6 +393,8 @@ export type MetalBatch = {
   find?: MetalFind;
   /** Said once; a batch may have nothing else. */
   go?: MetalGo;
+  /** The comments, in Metal only (AppNotes.tsx): once a list has them, and again whenever they changed. */
+  notes?: MetalNotes;
   math?: MetalMath[];
   fonts?: MetalFont[];
   /** The theme's colours (colors.ts): with a list's first batch, and again only once they changed. */
