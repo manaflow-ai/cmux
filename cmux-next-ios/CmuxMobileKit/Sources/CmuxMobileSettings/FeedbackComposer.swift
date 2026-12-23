@@ -220,7 +220,12 @@ struct FeedbackComposer: View {
                     .onTapGesture { if !sending { focused = true } }
                     .accessibilityHidden(true)
             }
+            // Keep a one-point breathing room inside the List row. iOS 26's glass renderer
+            // rasterizes the edge outside the host view's bounds, so a shape that touches the
+            // row edge loses its anti-aliased side pixels and looks clipped. The row itself
+            // remains full-width and aligned with the neighboring Settings cards.
             .cmuxMobileGlassEffect(.regular, in: RoundedRectangle(cornerRadius: FeedbackMetrics.cardRadius, style: .continuous))
+            .padding(.horizontal, FeedbackMetrics.edgeBuffer)
 
             status
                 .padding(.horizontal, FeedbackMetrics.textInset)
@@ -228,9 +233,13 @@ struct FeedbackComposer: View {
             metadataDisclosure
                 .padding(.horizontal, FeedbackMetrics.textInset)
         }
-        .lazyPhotosPicker(isPresented: $showPhotos, selection: $photoItems,
-                          maxSelectionCount: max(1, FeedbackClient.maxAttachmentCount - attachments.count),
-                          matching: .any(of: [.images, .videos]), preferredItemEncoding: .current)
+        // Keep the picker presentation attached to the composer itself. The lazy background
+        // modifier is safe for the workspace composers, but a Settings List can recycle that
+        // background while the system Photos sheet is being presented, which leaves PhotosUI
+        // holding a dead presentation host on iOS 27.2. The native modifier keeps a stable host.
+        .photosPicker(isPresented: $showPhotos, selection: $photoItems,
+                      maxSelectionCount: max(1, FeedbackClient.maxAttachmentCount - attachments.count),
+                      matching: .any(of: [.images, .videos]), preferredItemEncoding: .current)
         .fileImporter(isPresented: $showFiles, allowedContentTypes: [.image, .movie], allowsMultipleSelection: true) { result in
             guard case .success(let urls) = result else { return }
             importSelection(urls) { url in try await FeedbackMedia.file(url) }
@@ -495,6 +504,7 @@ private struct FeedbackAttachmentChip: View {
 private enum FeedbackMetrics {
     static let target: CGFloat = 44
     static let edge: CGFloat = 1
+    static let edgeBuffer: CGFloat = 1
     static let draftHeight: CGFloat = 92
     static let cardRadius: CGFloat = 20
     static let textInset: CGFloat = 16
