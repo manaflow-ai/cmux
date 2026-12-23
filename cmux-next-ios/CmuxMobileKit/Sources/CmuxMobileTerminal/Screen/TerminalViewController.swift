@@ -2029,6 +2029,13 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                 if replayHold.arrived(event, isTUI: model.isTUI, heldRows: tuiGridHold.heldRows, pageRows: tuiRows).takeHeldFrame {
                     freezeLastFrame()
                 }
+                if stillBefore, heldRows?.placedAt != nil {
+                    // Placed by the reset before this one: where the reader is now goes by its numbers.
+                    let row = readingAnchor()?.row
+                    heldRows = row == nil ? nil : heldRows
+                    heldRows?.readerRow = row ?? 0
+                    heldRows?.placedAt = nil
+                }
                 probeNote(String(format: "reset: %@%@ state=%@ off=%.0f of %.0f, %d rows; mark %@; still %@",
                                  scrollView.isTracking ? "finger down" : "no finger", scrollView.isDecelerating ? ", decelerating" : "",
                                  String(describing: scroll.state), scrollView.contentOffset.y, maxOffsetY, scrollbar.total,
@@ -2558,6 +2565,10 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         }
         scroll.shiftRows(by: -rows)
         presentedTop -= rows
+        heldRows?.shift(by: -rows)
+        #if DEBUG
+        probeHeldRows?.rows.top -= rows
+        #endif
         viewportTop = max(0, viewportTop - rows)
         viewportTracker.shiftRows(by: -rows)
         endHold.pruned(rows)
@@ -3545,10 +3556,14 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // first show, a source frame of 5 ms).
         measured("hold-frame-flush") { CATransaction.flush() }
         freezeView = snapshot
-        // A reader's rows are the same rows after the rebuild (the newest ones are not).
-        let readerRow = model.isTUI ? nil : readingAnchor()?.row
-        heldRows = readerRow.flatMap { row in presentedRows.map { (TerminalHeldRows(rows: $0, top: presentedTop), row) } }
-        heldRowsPlaced = false
+        // A reader's rows are the same rows after the rebuild (the newest screen of them can be
+        // drawn over). A place still waited for is not the one on screen.
+        heldRows = nil
+        if !model.isTUI, pendingRestore == nil, let reader = readingAnchor(), let shown = presentedRows {
+            let settled = scrollbar.total - surface.grid.rows - presentedTop
+            heldRows = HeldRows(rows: TerminalHeldRows(rows: Array(shown.prefix(max(0, settled))), top: presentedTop),
+                                readerRow: reader.row, columns: surface.grid.columns)
+        }
         #if DEBUG
         freezeCount &+= 1
         // The rows the area shows as the still is taken (the Mac's new grid
@@ -3655,6 +3670,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         stillScrolls = false
         freezeBatches = 0
         holdAwaitsReset = false
+        heldRows = nil
     }
 
     /// The app left (false) or is coming back to (true) the foreground.
@@ -4217,18 +4233,32 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         readerHoldMayEnd()
     }
 
-    /// The rows the held still shows, and whether they have their numbers in the new mirror
-    /// (`heldRowsMoved`): the reader's rows, which the first frame after the still has to show.
-    /// (`readerRow`: the row at the top of the page, in the same numbering.)
-    private var heldRows: (rows: TerminalHeldRows, readerRow: Int)?
-    private var heldRowsPlaced = false
+    /// The rows the held still shows: a reader's, which the first frame after the still has to show.
+    private struct HeldRows {
+        var rows: TerminalHeldRows
+        /// The row at the top of the page, in the same numbering.
+        var readerRow: Int
+        let columns: Int
+        /// When the rows got their numbers in the rebuilt mirror (nil: not yet).
+        var placedAt: CFTimeInterval?
+
+        mutating func shift(by count: Int) {
+            rows.top += count
+            readerRow += count
+        }
+    }
+    private var heldRows: HeldRows?
 
     /// A rebuild put the reader's rows `shift` further down.
     private func heldRowsMoved(by shift: Int) {
-        guard freezeView != nil, heldRows != nil else { return }
-        heldRows?.rows.top += shift
-        heldRows?.readerRow += shift
-        heldRowsPlaced = true
+        guard freezeView != nil, heldRows != nil, heldRows?.placedAt == nil else { return }
+        // (Another width wraps them into other rows.)
+        guard heldRows?.columns == surface.grid.columns else {
+            heldRows = nil
+            return
+        }
+        heldRows?.shift(by: shift)
+        heldRows?.placedAt = CACurrentMediaTime()
         #if DEBUG
         probeHeldRows = heldRows.map { ($0.rows, CACurrentMediaTime() + 1) }
         benchReportsFirst()
