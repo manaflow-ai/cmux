@@ -733,11 +733,12 @@ public final class TerminalScrollProbe {
         if sample.blank, sample.bandAtEnd { bucket.bandAtEnd += 1 }
         if (sample.blank && !sample.bandAtEnd) || strayed {
             bucket.blank += 1
-            if blankLog.count < 24 {
+            if blankLog.count < 12 {
                 // Rows of background above the frame (+) or below it (-) inside the band a person reads.
                 let above = (sample.surfaceMinY - sample.legibleTop) / sample.cellHeight
-                blankLog.append(String(format: "%@ [%@] off=%.0f bottom=%.0f frameTop=%.0f top=%d rowsAbove=%.1f", key, step,
-                                       sample.offsetY, sample.bottomY, sample.surfaceMinY, sample.presentedTop, above))
+                blankLog.append(String(format: "%.3f %@ [%@] off=%.0f bottom=%.0f frameTop=%.0f top=%d rowsAbove=%.1f %@ after: %@", CACurrentMediaTime() - startedAt, key, step,
+                                       sample.offsetY, sample.bottomY, sample.surfaceMinY, sample.presentedTop, above, sample.note,
+                                       recentTexts.joined(separator: " / ")))
             }
         }
         if sample.phase == .following {
@@ -777,7 +778,7 @@ public final class TerminalScrollProbe {
         lastTopRow = topRow
         lastFrame = frameText
         recentTexts.append(frameText)
-        if recentTexts.count > 4 { recentTexts.removeFirst() }
+        if recentTexts.count > 6 { recentTexts.removeFirst() }
         if let lastOffsetY { bucket.pageRowsPerFrameMax = max(bucket.pageRowsPerFrameMax, Double(abs(sample.offsetY - lastOffsetY) / sample.cellHeight)) }
         lastOffsetY = sample.offsetY
         // Rows that have been above the Mac's screen for a while: a frame rendered a moment
