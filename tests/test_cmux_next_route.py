@@ -184,6 +184,9 @@ NOT_A_BUILD_INPUT = {
     # cmux_next_cas_bound (scripts/cmux-next/lib/compilation-cache.sh, sourced by reload.sh) runs this advisory
     # post-build pruner to keep dead Xcode CAS generations under the disk cap; it never affects what the build makes.
     "scripts/ci/prune-xcode-compilation-cache.py",
+    # embed-cef.sh tries apfs_clone.py (clonefile(2)) as a fast-copy optimization before falling back to
+    # /bin/cp -cR and ditto; it never changes what the build makes.
+    "scripts/ci/apfs_clone.py",
 }
 
 
@@ -516,9 +519,9 @@ class PullRequestTiers(unittest.TestCase):
         result = tiers([path])
         selected = result["swift_targets"].split()
         self.assertEqual(selected, sorted(graph_dependents({"CmuxNextSidebar"}) | graph_readers(path)))
-        # CmuxNextChiefViewsTests (#22683) reaches the sidebar through CmuxNextChiefViews.
         # CmuxNextDesignTests (#39966) reads every app Swift source (the SF Symbol scan), not the sidebar's module.
-        for name in ("CmuxNextAppTests", "CmuxNextChiefViewsTests", "CmuxNextDesignTests", "CmuxNextKeepAwakeTests",
+        # CmuxNextAppTests, CmuxNextBridgeTests, CmuxNextSidebarTests and CmuxNextWorkspaceNamingTests depend on CmuxNextSidebar.
+        for name in ("CmuxNextAppTests", "CmuxNextBridgeTests", "CmuxNextDesignTests", "CmuxNextSidebarTests",
                      "CmuxNextWorkspaceNamingTests"):
             self.assertIn(name, selected)
         self.assertNotIn("CmuxNextDaemonTests", selected)
