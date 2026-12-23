@@ -3,7 +3,8 @@ import Security
 
 /// Read only the GUI session of an identified local process. An audit ID on its
 /// own cannot distinguish an old graphical login from a live SSH login.
-package nonisolated enum DaemonLoginSession {
+package nonisolated struct DaemonLoginSession {
+    package nonisolated init() {}
     static func graphics(_ requested: UInt32) -> UInt32? {
         var id = SecuritySessionId()
         var attributes = SessionAttributeBits()
