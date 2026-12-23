@@ -636,6 +636,7 @@ if [[ "$mode" == test && $# -gt 1 ]]; then
       video) ui_video=1 ;;
       slim) ui_slim=1 ;;
       profile) ui_profile=1 ;;
+      iter=[2-9]) kit_iter=${sel#iter=} ;;  # bench only: each selected kit test N times
       *) echo "cmux-next-ios-sim.sh: test takes only=LIST, ui=LIST, duress=SPEC, coldruns=N, net=PROFILE, config=debug|demo, products=JOB, video, slim and profile, got '$sel'" >&2; exit 2 ;;
     esac
   done
@@ -2028,7 +2029,7 @@ if [[ ( "$mode" == test || "$mode" == all ) && $run_kit -eq 1 ]]; then
     kit_env+=("TEST_RUNNER_SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=${SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH:-$(sysctl -n hw.physicalcpu 2>/dev/null || echo 4)}")
     rm -rf "$work/kit.xcresult"
     (cd cmux-next-ios/CmuxMobileKit && env ${kit_env[@]+"${kit_env[@]}"} xcodebuild test-without-building "${kit_xcb[@]}" \
-      -resultBundlePath "$work/kit.xcresult") >>"$work/test.log" 2>&1 || test_status=$?
+      ${kit_iter:+-test-iterations "$kit_iter"} -resultBundlePath "$work/kit.xcresult") >>"$work/test.log" 2>&1 || test_status=$?
     kit_test_s=$((SECONDS - kit_test_t0))
     # The tests that read the main thread's CPU time (CMUX_KIT_MEASURED_ALONE) run after the rest, alone, when the
     # filter selects them: beside the other @MainActor suites their frames measured those suites' work too (T43).
