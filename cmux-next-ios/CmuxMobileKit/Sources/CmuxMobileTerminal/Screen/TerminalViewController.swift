@@ -2017,6 +2017,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                     readerHolding = false
                     probeCount("reader-hold-ended")
                 }
+                if readerDraining { probeCount("reader-drain-rebuilt") }
                 readerDraining = false
                 readerDrainEnds = nil
                 pruneWitnesses = []
@@ -2362,7 +2363,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     private var prunePageLeast: Int { max(128, prunePage?.least ?? 1024) }
     /// Notes of a hold's start and end left for the probe's timeline (a reader who scrolls down
     /// through held output starts and ends one per page of rows).
-    private var readerHoldNotes = 6
+    private var readerHoldNotes = 12
     /// The held output went over `readerHoldLimit`: it is fed until the queue is empty.
     private var readerHoldSpent = false
     /// Output waits for the reader (the display link is stopped; `readerHoldMayEnd` starts it).
@@ -2457,6 +2458,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         readerHolding = true
         readerDrainEnds = nil
         probeCount("reader-hold")
+        if readerDraining { probeCount("reader-drain-held-again") }
         guard readerHoldNotes > 0 else { return }
         readerHoldNotes -= 1
         probeNote("output is held for a reader on the mirror's oldest rows (within \(readerHoldRows) of the first, \(scrollbar.total) rows); \(probeTopRow)")
