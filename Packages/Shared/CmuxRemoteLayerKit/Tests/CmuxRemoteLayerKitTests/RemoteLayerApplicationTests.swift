@@ -34,6 +34,7 @@ struct RemoteLayerApplicationTests {
     func hostingViewFirst() {
         let view = NSHostingView(rootView: Text("Made first"))
         _ = RemoteLayerHelper(name: "Test", view: view)
+        print("NSAPP before the check: \(NSStringFromClass(object_getClass(NSApp)!)) observed \(NSApp.observationInfo != nil)")
         #expect(NSApp is RemoteLayerApplication)
     }
 }
