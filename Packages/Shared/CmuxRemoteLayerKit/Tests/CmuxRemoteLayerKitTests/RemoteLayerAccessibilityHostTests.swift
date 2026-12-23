@@ -63,7 +63,7 @@ struct RemoteLayerAccessibilityHostTests {
     }
 
     /// An assistive app's request to set `attribute`, as AppKit carries it out.
-    private func set(_ attribute: String, _ setter: Selector, to value: Any, on element: NSObject) throws {
+    static func set(_ attribute: String, _ setter: Selector, to value: Any, on element: NSObject) throws {
         let kind = try #require(NSClassFromString("NSAccessibilityAttributeAccessorInfo") as? NSObject.Type)
         let accessor = kind.init()
         accessor.perform(NSSelectorFromString("setAttribute:"), with: attribute)
@@ -224,18 +224,18 @@ struct RemoteLayerAccessibilityHostTests {
         try await pane.until { pane.surface != nil }
         let cell = try #require(field.cell), setter = #selector(NSAccessibilityProtocol.setAccessibilityFocused(_:))
         // Before cmux shows the helper's elements, nothing reaches it from here: cmux's copy asks for itself.
-        try set("AXFocused", setter, to: true, on: cell)
+        try Self.set("AXFocused", setter, to: true, on: cell)
         try pane.offer()
         try await pane.until { !pane.elements.isEmpty }
         #expect(pane.focusAsked == 0)
-        try set("AXFocused", setter, to: true, on: cell)
+        try Self.set("AXFocused", setter, to: true, on: cell)
         try await pane.until { pane.focusAsked > 0 }
         #expect(pane.focusAsked == 1)
         // The pane has the keyboard: there is nothing to ask for.
         pane.host?.send(.surface(id: "a", message: .focus(.init(focused: true))))
         try await pane.until { pane.surface?.window.hostFocused == true }
-        try set("AXFocused", setter, to: true, on: cell)
-        try set("AXFocused", setter, to: false, on: cell)
+        try Self.set("AXFocused", setter, to: true, on: cell)
+        try Self.set("AXFocused", setter, to: false, on: cell)
         pane.host?.send(.surface(id: "a", message: .ping(.init(seq: 9))))
         try await pane.until { pane.messages.contains(.surface(id: "a", message: .ack(.init(seq: 9)))) }
         #expect(pane.focusAsked == 1)
@@ -268,16 +268,16 @@ struct RemoteLayerAccessibilityHostTests {
         try pane.offer()
         try await pane.until { !pane.elements.isEmpty }
         var passed = 0
-        element.pass = { [self] inner in
+        element.pass = { inner in
             passed += 1
-            #expect(throws: Never.self) { try set("AXFocused", setter, to: true, on: inner) }
+            #expect(throws: Never.self) { try Self.set("AXFocused", setter, to: true, on: inner) }
         }
-        try set("AXFocused", setter, to: true, on: element)  // cmux does not answer here: the whole wait
+        try Self.set("AXFocused", setter, to: true, on: element)  // cmux does not answer here: the whole wait
         pane.host?.send(.surface(id: "a", message: .ping(.init(seq: 7))))
         try await pane.until { pane.messages.contains(.surface(id: "a", message: .ack(.init(seq: 7)))) }
         #expect(passed == 1 && pane.focusAsked == 1)
         // The next request is one of its own.
-        try set("AXFocused", setter, to: true, on: element)
+        try Self.set("AXFocused", setter, to: true, on: element)
         try await pane.until { pane.focusAsked == 2 }
     }
 
@@ -289,7 +289,7 @@ struct RemoteLayerAccessibilityHostTests {
         try await pane.until { pane.surface != nil }
         try pane.offer()
         try await pane.until { !pane.elements.isEmpty }
-        try set("AXFocused", #selector(NSAccessibilityProtocol.setAccessibilityFocused(_:)), to: true, on: element)
+        try Self.set("AXFocused", #selector(NSAccessibilityProtocol.setAccessibilityFocused(_:)), to: true, on: element)
         try await pane.until { pane.focusAsked == 1 }
     }
 
@@ -303,7 +303,7 @@ struct RemoteLayerAccessibilityHostTests {
         try await pane.until { pane.surface != nil }
         try pane.offer()
         try await pane.until { !pane.elements.isEmpty }
-        try set("AXValue", #selector(NSAccessibilityProtocol.setAccessibilityValue(_:)), to: "from outside", on: try #require(field.cell))
+        try Self.set("AXValue", #selector(NSAccessibilityProtocol.setAccessibilityValue(_:)), to: "from outside", on: try #require(field.cell))
         #expect(field.stringValue == "from outside")
         #expect(typed.texts == ["from outside"])
         #expect(field.currentEditor() == nil && pane.focusAsked == 0, "no focus moves, as in an app of its own")
@@ -318,7 +318,7 @@ struct RemoteLayerAccessibilityHostTests {
         try await pane.until { !pane.elements.isEmpty }
         func field(_ view: NSView) -> NSTextField? { (view as? NSTextField) ?? view.subviews.lazy.compactMap(field).first }
         let shown = try #require(pane.surface.flatMap { field($0.view) })
-        try set("AXValue", #selector(NSAccessibilityProtocol.setAccessibilityValue(_:)), to: "from outside", on: try #require(shown.cell))
+        try Self.set("AXValue", #selector(NSAccessibilityProtocol.setAccessibilityValue(_:)), to: "from outside", on: try #require(shown.cell))
         try await pane.until { model.text == "from outside" }
         #expect(shown.currentEditor() == nil && pane.focusAsked == 0)
     }
