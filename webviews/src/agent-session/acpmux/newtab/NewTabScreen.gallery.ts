@@ -67,6 +67,20 @@ const MARK_OMNIBAR = {
   history: [],
 };
 
+/// The typed-url variants: a pasted pull request URL, and two browser profiles so Open in Profile… shows.
+const PASTED_PR_URL = "https://github.com/manaflow-ai/cmux/pull/153";
+const EMPTY_PROFILES_OMNIBAR = {
+  tabs: [],
+  workspaces: [],
+  folders: [CWD],
+  commands: [],
+  history: [],
+  profiles: [
+    { id: "default", name: "Default" },
+    { id: "p-work", name: "Work" },
+  ],
+};
+
 /// The typed-tab-match variants' omnibar: open tabs, a workspace and visited pages that match "release".
 const RELEASE_OMNIBAR = {
   tabs: [
@@ -1142,6 +1156,32 @@ export default agentPaneEntry({
       play: async (ctx) => {
         await typePrompt(ctx, "fix the flaky upload test");
         await ctx.waitFor(() => ctx.document.querySelector('.nt-popover .nt-row[data-type="search"]'));
+        const problem = askRowProblem(ctx.document);
+        if (problem) throw new Error(problem);
+      },
+    },
+    "typed-url": {
+      note: "A pasted pull request URL with Open Typed Addresses on (the default): its Open row leads, then Open in Profile… and Open in New Profile.",
+      ready: newTab({ projects: [CWD], omnibar: { ...EMPTY_PROFILES_OMNIBAR } }),
+      snapshot: noChat(manySessions(3)),
+      play: async (ctx) => {
+        await typePrompt(ctx, PASTED_PR_URL);
+        await ctx.waitFor(() => ctx.document.querySelector('.nt-popover .nt-row[data-type="newProfile"]'));
+      },
+    },
+    "typed-url-addresses-off": {
+      note: "The same URL with Open Typed Addresses off (tabs.newTabOpensAddresses): no Open or profile rows; the Ask row leads, so Return sends the URL to the agent.",
+      ready: newTab({ projects: [CWD], omnibar: { ...EMPTY_PROFILES_OMNIBAR }, addresses: false }),
+      snapshot: noChat(manySessions(3)),
+      play: async (ctx) => {
+        await typePrompt(ctx, PASTED_PR_URL);
+        await ctx.waitFor(() => ctx.document.querySelector('.nt-popover .nt-row[data-type="search"]'));
+        if (
+          ctx.document.querySelector(
+            '.nt-popover .nt-row[data-type="open"], .nt-popover .nt-row[data-type="newProfile"]',
+          )
+        )
+          throw new Error("an address row shows with Open Typed Addresses off");
         const problem = askRowProblem(ctx.document);
         if (problem) throw new Error(problem);
       },
