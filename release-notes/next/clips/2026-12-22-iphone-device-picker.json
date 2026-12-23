@@ -1,0 +1,10 @@
+{
+  "app": "iphone",
+  "caption": "On iPhone, the composer in Workspaces shows the Mac a new task will run on, beside its folder.",
+  "launch_args": ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore", "-cmux-mobile-fresh-task-setup", "-cmux-mobile-mock-second-mac", "-cmux-mobile-inline-composer", "open"],
+  "steps": [
+    {"title": "The Workspaces list with the composer bar", "wait": 1},
+    {"title": "The composer opens with the Mac and the folder above it", "wait": 4, "clip": true}
+  ],
+  "crop": [0, 0.3, 1, 0.7]
+}
