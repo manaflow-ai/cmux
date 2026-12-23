@@ -1904,7 +1904,9 @@ jobs:
 
       - name: Validate the iPhone app embeds only the extensions its archives sign
         if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_ios_embedded_extensions.py
+        run: |
+          python3 tests/test_ios_embedded_extensions.py
+          python3 tests/test_ios_share_extension_signing.py
 
       - name: Validate cmux's (com.cmux.app) TestFlight lane version, build number and hand-off
         if: ${{ !cancelled() && matrix.group == 'ci' }}
