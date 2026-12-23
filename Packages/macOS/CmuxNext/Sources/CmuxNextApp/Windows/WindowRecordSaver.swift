@@ -226,11 +226,10 @@ final class WindowRecordSaver {
     func currentRecords() -> [WindowRecord] {
         guard let manager = owner else { return [] }
         let value = manager.registry.value
-        if !selectedTabsCache.isEmpty {
-            let live = Set(value.windows.map(\.id))
-            selectedTabsCache = selectedTabsCache.filter { live.contains($0.key) }
-        }
         let states = manager.states
+        if !selectedTabsCache.isEmpty {
+            selectedTabsCache = selectedTabsCache.filter { states[$0.key] != nil }
+        }
         let order = Dictionary(value.recency.enumerated().map { ($1, $0) }, uniquingKeysWith: min)
         return value.windows.compactMap { window in
             let controller = manager.controller(for: window.id)

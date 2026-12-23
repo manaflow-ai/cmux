@@ -12,7 +12,7 @@ enum WorkspaceUnreadMark {
 
     /// The value last sent per workspace id.
     private(set) static var sent: [String: Sent] = [:]
-    static let maxSentEntries = 256
+    private static var owners: [String: ObjectIdentifier] = [:]
 
     /// How long a throttled send counts as in flight. Typing asks for a clear
     /// on every keystroke until the echo lands; this sends one.
@@ -43,19 +43,22 @@ enum WorkspaceUnreadMark {
         for workspace in workspaces {
             guard let key = workspace.key, needsSend(marked, workspace.markedUnread, last: sent[workspace.id], throttled: throttled, now: now) else { continue }
             sent[workspace.id] = (marked, now)
+            owners[workspace.id] = ObjectIdentifier(daemon)
             daemon.send("set-workspace-metadata") { _ = try await $0.setWorkspaceMetadata(key, markedUnread: marked) }
         }
-        pruneSent(now: now)
+        pruneConfirmed(in: daemon, now: now)
     }
 
-    static func pruneSent(now: ContinuousClock.Instant) {
-        guard sent.count > maxSentEntries else { return }
-        sent = sent.filter { now - $0.value.at < echoWindow }
-        if sent.count > maxSentEntries {
-            let overflow = sent.count - maxSentEntries
-            for key in sent.sorted(by: { $0.value.at < $1.value.at }).prefix(overflow).map(\.key) {
-                sent[key] = nil
-            }
+    /// Drops entries for `daemon` whose write has already echoed back (past `echoWindow`) or whose
+    /// workspace no longer exists, without ever dropping an un-echoed pending write.
+    static func pruneConfirmed(in daemon: DaemonService, now: ContinuousClock.Instant) {
+        guard !sent.isEmpty else { return }
+        let owner = ObjectIdentifier(daemon)
+        let live = Dictionary(daemon.store.workspaces.map { ($0.id, $0.markedUnread) }, uniquingKeysWith: { _, latest in latest })
+        for (id, entry) in sent where owners[id] == owner && now - entry.at >= echoWindow {
+            if let current = live[id], current != entry.marked { continue }
+            sent[id] = nil
+            owners[id] = nil
         }
     }
 

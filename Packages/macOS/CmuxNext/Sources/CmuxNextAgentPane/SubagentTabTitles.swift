@@ -20,6 +20,8 @@ public final class SubagentTabTitles {
     @ObservationIgnored private var marks: [String: String] = [:]
     @ObservationIgnored private var metadataOrder: [String] = []
     @ObservationIgnored private var metadataHead = 0
+    /// Maps each currently bound tab id to its `(session, agent)` metadata key so live tabs never lose their tone.
+    @ObservationIgnored private var tabKeys: [String: String] = [:]
     // Keyed by tab, observed one tab at a time (`ObservedMap`): every agent chat tab's title and every sidebar chat
     // row reads its own tab's entry, so a subagent pane's page sending `chat.subagentShown` re-runs that tab's
     // readers only, and a write of the same value none. As plain dictionaries each such write woke every chat
@@ -57,9 +59,18 @@ public final class SubagentTabTitles {
     }
 
     private func evictMetadataIfNeeded() {
-        while metadataOrder.count - metadataHead > Self.maxMetadataEntries {
+        let count = metadataOrder.count - metadataHead
+        guard count > Self.maxMetadataEntries else { return }
+        let live = Set(tabKeys.values)
+        var scanned = 0
+        while metadataOrder.count - metadataHead > Self.maxMetadataEntries, scanned < count {
             let old = metadataOrder[metadataHead]
             metadataHead += 1
+            scanned += 1
+            if live.contains(old) {
+                metadataOrder.append(old)
+                continue
+            }
             names[old] = nil
             tones[old] = nil
             marks[old] = nil
@@ -74,9 +85,11 @@ public final class SubagentTabTitles {
     /// was recorded. `isOpen` drops the names of tabs that closed.
     public func bind(_ agent: String, of session: String, toTab tab: String, isOpen: (String) -> Bool = { _ in true }) {
         compact(keeping: isOpen)
-        tabs[tab] = names[Self.key(session, agent)]
-        tabTones[tab] = tones[Self.key(session, agent)]
-        tabMarks[tab] = marks[Self.key(session, agent)]
+        let key = Self.key(session, agent)
+        tabKeys[tab] = key
+        tabs[tab] = names[key]
+        tabTones[tab] = tones[key]
+        tabMarks[tab] = marks[key]
     }
 
     /// Drops bound entries for closed tabs without overwriting live tab state.
@@ -85,6 +98,7 @@ public final class SubagentTabTitles {
         tabTones.compact(keeping: isOpen)
         tabFacts.compact(keeping: isOpen)
         tabMarks.compact(keeping: isOpen)
+        tabKeys = tabKeys.filter { isOpen($0.key) }
     }
 
     /// Binds a subagent reveal (`subagent:<id>`) on a provisional tab before `store.intend`, so frame 0
@@ -124,6 +138,7 @@ public final class SubagentTabTitles {
             tabFacts[key] = nil
             if tabFacts[real] == nil { tabFacts[real] = facts }
         }
+        if let meta = tabKeys.removeValue(forKey: key), tabKeys[real] == nil { tabKeys[real] = meta }
     }
 
     /// Drops any bound state for tab `tab` (a closed tab or a refused provisional tab).
@@ -132,6 +147,7 @@ public final class SubagentTabTitles {
         tabTones[tab] = nil
         tabMarks[tab] = nil
         tabFacts[tab] = nil
+        tabKeys[tab] = nil
     }
 
     /// The parent-assigned tone recorded for subagent `agent` of session `session`, if any.
