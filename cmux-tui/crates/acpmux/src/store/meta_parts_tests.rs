@@ -403,8 +403,7 @@ fn parts_memo_bounds_entries_and_evicts_cold_before_hot() {
     let dir = tempfile::tempdir().unwrap();
     let memo = PartsMemo::with_cap(4);
     let make_meta = |id: &str| {
-        let mut m =
-            SessionMeta::new(id.into(), id.into(), "claude".into(), "/tmp".into(), "s".into(), 1);
+        let mut m = meta(id);
         m.available_commands = Some(json!({"unique": id}).into());
         m
     };
@@ -475,7 +474,13 @@ fn delete_and_evict_release_pinned_parts_handles_on_local_and_journal_stores() {
     // without re-pinning handles in PartsMemo.
     let home = tempfile::tempdir().unwrap();
     let storage = cmux_journal::SimStorage::new(73);
-    let jstore = journal(home.path(), &storage);
+    let jstore = crate::store::journal_store::JournalStore::open(
+        &crate::config::StoreConfig::default(),
+        home.path(),
+        std::sync::Arc::new(storage.clone()),
+        cmux_journal::Config::default(),
+    )
+    .unwrap();
     let id = "journal-evict-pending";
     let m = unique_god(id);
     let cmds_weak = m.available_commands.as_ref().unwrap().downgrade();
@@ -486,6 +491,10 @@ fn delete_and_evict_release_pinned_parts_handles_on_local_and_journal_stores() {
     jstore.flush().unwrap();
     assert_eq!(cmds_weak.strong_count(), 0, "journal evict + flush must release commands Arc");
     assert_eq!(rows_weak.strong_count(), 0, "journal evict + flush must release tool rows Arc");
+    assert!(
+        !jstore.has_cached_image(id),
+        "pending eviction must drop order.images once its checkpoint finishes"
+    );
     let reloaded = jstore.load(id).unwrap().expect("evicted chat reloads cleanly");
     assert_eq!(reloaded.tools.rows[0].name, format!("tool-{id}"));
 
@@ -501,4 +510,34 @@ fn delete_and_evict_release_pinned_parts_handles_on_local_and_journal_stores() {
     jstore.forget_evicted(id2);
     assert_eq!(cmds_weak2.strong_count(), 0, "evict after flush drops commands Arc immediately");
     assert_eq!(rows_weak2.strong_count(), 0, "evict after flush drops tool rows Arc immediately");
+}
+
+/// Greptile P1 regression: an older checkpoint snapshot reaching `ensure` after cache pressure
+/// evicted the chat from `PartsMemo` must never overwrite a newer `session.parts.json` on disk.
+#[cfg(unix)]
+#[test]
+fn ensure_does_not_overwrite_newer_parts_after_cache_eviction() {
+    let dir = tempfile::tempdir().unwrap();
+    let chat_dir = dir.path().join("race-chat");
+    std::fs::create_dir_all(&chat_dir).unwrap();
+    let memo = PartsMemo::with_cap(4);
+
+    let mut older = meta("race-chat");
+    older.available_commands = Some(json!({"version": "A"}).into());
+    let mut newer = meta("race-chat");
+    newer.available_commands = Some(json!({"version": "B"}).into());
+
+    let fp_b = memo.write(&chat_dir, &newer).unwrap();
+    // Simulate cache eviction before an older checkpoint snapshot calls `ensure`.
+    memo.forget("race-chat");
+
+    let ensured = memo.ensure(&chat_dir, &older).unwrap();
+    assert_eq!(ensured, fp_b, "ensure must preserve newer on-disk parts fingerprint");
+
+    let on_disk: Value =
+        serde_json::from_slice(&std::fs::read(chat_dir.join(PARTS_FILE)).unwrap()).unwrap();
+    assert_eq!(
+        on_disk["availableCommands"]["version"], "B",
+        "older checkpoint must not overwrite newer session.parts.json"
+    );
 }

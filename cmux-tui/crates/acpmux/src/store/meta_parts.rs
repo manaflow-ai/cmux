@@ -177,6 +177,14 @@ struct Stamp {
     modified_ns: u128,
 }
 
+fn read_fingerprint_on_disk(dir: &Path) -> Option<String> {
+    let mut file = crate::config::private_state_file(&dir.join(PARTS_FILE)).ok()?;
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(&mut file, &mut bytes).ok()?;
+    let parts: PartsIn = serde_json::from_slice(&bytes).ok()?;
+    Some(parts.fingerprint)
+}
+
 fn stamp(path: &Path) -> Option<Stamp> {
     Some(stamp_metadata(&crate::home_fs::symlink_metadata(path).ok()?))
 }
@@ -382,10 +390,15 @@ impl PartsMemo {
     /// an older build's journal holds its parts inline): writes the parts file unless this run
     /// wrote or read this chat's already, which a newer save then owns. The mark's fingerprint.
     pub fn ensure(&self, dir: &Path, meta: &SessionMeta) -> Result<String> {
-        match self.get(&meta.id) {
-            Some(seen) => Ok(seen.fingerprint),
-            None => self.write_inner(dir, meta, false),
+        if let Some(seen) = self.get(&meta.id) {
+            return Ok(seen.fingerprint);
         }
+        // A cache eviction or `forget_evicted` must never let an older checkpoint snapshot
+        // overwrite a newer `session.parts.json` already on disk.
+        if let Some(fp) = read_fingerprint_on_disk(dir) {
+            return Ok(fp);
+        }
+        self.write_inner(dir, meta, false)
     }
 
     /// `meta` as read from `text` (a `session.json` or journal image) in `dir`: a split one gets

@@ -1337,15 +1337,17 @@ impl Store for JournalStore {
         Store::on_log_grown(&self.inner.local, hook)
     }
     fn forget_evicted(&self, id: &str) {
-        let pending = {
+        let keep_fp = {
             let mut order = self.inner.order.lock_or_recover();
-            let pending = order.metas.contains_key(id);
-            if !pending {
+            if let Some(pending) = order.metas.get_mut(id) {
+                pending.evicted = true;
+                pending.parts.is_none()
+            } else {
                 order.images.remove(id);
+                false
             }
-            pending
         };
-        if pending {
+        if keep_fp {
             self.inner.local.parts.release_handles(id);
         } else {
             self.inner.local.parts.forget(id);

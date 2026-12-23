@@ -480,9 +480,10 @@ async fn evicting_a_session_releases_store_parts_memo_handles() {
     m.tools.rows = vec![crate::store::ToolRow {
         id: format!("tool-{id}"),
         name: format!("tool-name-{id}"),
+        kind: "mcp".into(),
         source: "mcp".into(),
-        description: None,
         enabled: true,
+        can_toggle: true,
         status: None,
     }]
     .into();
