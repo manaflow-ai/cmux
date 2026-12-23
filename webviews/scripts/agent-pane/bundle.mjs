@@ -48,6 +48,12 @@ if (classic && !split) {
   console.error("--classic needs --split");
   process.exit(2);
 }
+// --classic-lazy (or CMUX_AGENT_PANE_CLASSIC_LAZY=1): opt-in emission of chunks/c/ classic copies for benchmarks.
+const classicLazy = rest.includes("--classic-lazy") || process.env.CMUX_AGENT_PANE_CLASSIC_LAZY === "1";
+if (classicLazy && !classic) {
+  console.error("--classic-lazy needs --classic");
+  process.exit(2);
+}
 const cssInputsIndex = rest.indexOf("--css-inputs");
 const cssInputsFile = cssInputsIndex >= 0 ? rest[cssInputsIndex + 1] : undefined;
 const cssInputsOnly = rest.includes("--css-inputs-only");
@@ -147,6 +153,7 @@ if (classic && !cssInputsOnly) {
     staticOut: staticChunks(result.metafile.outputs, entryOut),
     entryOut,
     maps: Boolean(frameSitesFile),
+    emitClassicLazy: classicLazy,
   });
 }
 if (frameSitesFile && !cssInputsOnly) {
