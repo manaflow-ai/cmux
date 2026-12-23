@@ -85,6 +85,8 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
   const { resetPageSpaces } = await import("../../src/agent-session/acpmux/conversation/disclosureStore");
   const { resetTranscriptDisclosure } =
     await import("../../src/agent-session/acpmux/conversation/transcriptDisclosureModel");
+  const { TranscriptDisclosureProvider } =
+    await import("../../src/agent-session/acpmux/conversation/transcriptDisclosure");
   const { SubagentClockContext } = await import("../../src/agent-session/acpmux/subagents/subagentGroupModel");
   const { MetalRowSource } = await import("../../src/agent-session/acpmux/metalRows/MetalRowSource");
   await import("../../src/agent-session/acpmux/metalRows/Source");
@@ -257,21 +259,23 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
       await act(async () =>
         shown.render(
           <SubagentClockContext.Provider value={snapshot?.clockOffsetMs ?? 0}>
-            {rows.map((row) => {
-              const Row = defaultRegistry[rowKind(row)];
-              return (
-                <article key={row.id} data-id={row.id}>
-                  {Row && (
-                    <Row
-                      row={row}
-                      sessionId={scenario.sessionId}
-                      expanded={row.foldOpen ?? folds.has(row.id)}
-                      onToggleActivity={toggle}
-                    />
-                  )}
-                </article>
-              );
-            })}
+            <TranscriptDisclosureProvider sessionId={scenario.sessionId}>
+              {rows.map((row) => {
+                const Row = defaultRegistry[rowKind(row)];
+                return (
+                  <article key={row.id} data-id={row.id}>
+                    {Row && (
+                      <Row
+                        row={row}
+                        sessionId={scenario.sessionId}
+                        expanded={row.foldOpen ?? folds.has(row.id)}
+                        onToggleActivity={toggle}
+                      />
+                    )}
+                  </article>
+                );
+              })}
+            </TranscriptDisclosureProvider>
           </SubagentClockContext.Provider>,
         ),
       );

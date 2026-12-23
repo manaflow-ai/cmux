@@ -362,7 +362,10 @@ test("an opened card of edited files has them in one box right under it", async 
 test("a thought's line says it is a title, that a blank line parts it from its text, and how long it took", async () => {
   const b = new SimBuilder("thoughts", "a titled thought and a plain one").prompt("Plan the beds.");
   b.think("**Weigh the soil**\n\nHeavy beds drain late.", { chunks: 4, chunkMs: 1_500 }).tool("cat soil.txt");
-  b.think("Sand drains.\nClay holds.", { chunks: 2, chunkMs: 2_000 }).tool("cat beds.txt").say("Two beds, both raised.").turnEnd();
+  b.think("Sand drains.\nClay holds.", { chunks: 2, chunkMs: 2_000 })
+    .tool("cat beds.txt")
+    .say("Two beds, both raised.")
+    .turnEnd();
   const scenario = b.build();
   const pane = await chat(scenario);
   await pane.at(lastStep(scenario));
@@ -565,8 +568,11 @@ test("a long prompt folds as the transcript folds it, and opens from the app", a
   ]);
   // Only the start of the longest is sent, as the page draws it.
   expect(prompts()[2]!.text!.length).toBeLessThan(5_000);
-  const said = () => drawnWords(pane.app.rows).filter((line) => line.startsWith("prompt"));
-  const onPage = async () => (await pane.drawn()).filter((line) => line.startsWith("prompt"));
+  // One of 9,000 lines as its ends and its length.
+  const ends = (line: string) => (line.length < 1_000 ? line : [line.slice(0, 60), line.length, line.slice(-60)]);
+  const ofPrompts = (lines: string[]) => lines.filter((line) => line.startsWith("prompt")).map(ends);
+  const said = () => ofPrompts(drawnWords(pane.app.rows));
+  const onPage = async () => ofPrompts(await pane.drawn());
   expect(said()).toEqual(await onPage());
 
   for (const { id, toggle } of prompts().slice(1)) await pane.press(id, toggle);
