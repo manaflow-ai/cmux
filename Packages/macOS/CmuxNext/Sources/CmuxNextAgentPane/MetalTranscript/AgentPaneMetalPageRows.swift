@@ -123,7 +123,7 @@ final class AgentPaneMetalPageRows {
             Task { await feed.show(ready.rows, of: session) } // task-owner: the feed's copy of what the view draws now
             let kept = AgentPaneTailCache.shared.metalRows
             draw(.init(session: session, number: 0, change: .reset(ready.items, images: ready.images),
-                        rows: AgentPaneMetalPageFeed.made(ready.rows), colors: kept.colors, look: kept.look, equations: kept.equations.layouts), how: "launch")
+                        rows: AgentPaneMetalPageFeed.made(ready.rows), colors: kept.colors, look: kept.look, paints: kept.paints(for: session), equations: kept.equations.layouts), how: "launch")
             return true
         }
         // Known to hold nothing: the records path draws the chat in this turn.
@@ -185,6 +185,7 @@ final class AgentPaneMetalPageRows {
             let reader = drawn == nil && moves ? AgentPaneMetalPlace.Reader(viewport) : nil
             if drawn != update.number { side.step("rows \(how)") }
             drawn = update.number
+            if let paints = update.paints { side.paint(paints) }
             side.apply(change, newest: side.newestSeq, made: update.made)
             if reader?.restore(among: items, rows: made, in: viewport) != true, let place, let found, !items.contains(where: { $0.id == top }) {
                 switch found {
@@ -198,6 +199,7 @@ final class AgentPaneMetalPageRows {
                 if update.sent, waiting == update.number { side.followEnd(); takeAsItIs() }
                 return
             }
+            if let paints = update.paints { side.paint(paints) }
             made.merge(update.rows) { $1 }
             side.apply(.ops(ops, kept: kept ?? taken(by: ops) ?? editor.taken(by: ops)), newest: side.newestSeq, made: update.made)
         }
@@ -338,7 +340,11 @@ final class AgentPaneMetalPageRows {
             side?.view.scrollToNote(String(action.dropFirst("press:note:".count)), inItem: item)
         case "press", "block":
             AgentPanePersonInput.record(pane.model.transport.gestures, sources: pane.eventSources)
+            if action.hasPrefix("press:b"), Int(action.dropFirst("press:b".count)) != nil { pressed = item } // the row's own button may change it
             send(verb == "press" ? String(action.dropFirst("press:".count)) : action, for: action, on: item, to: pane)
+        case "menu":
+            AgentPanePersonInput.record(pane.model.transport.gestures, sources: pane.eventSources)
+            send(String(action.dropFirst("menu:".count)), for: action, on: item, from: controlOnPage(pane), to: pane)
         case "picture-load":
             guard let side else { return }
             AgentPanePersonInput.record(pane.model.transport.gestures, sources: pane.eventSources)
@@ -356,7 +362,7 @@ final class AgentPaneMetalPageRows {
             guard let feed else { return }
             // The press is the person's now; the page runs it a moment later.
             AgentPanePersonInput.record(pane.model.transport.gestures, sources: pane.eventSources)
-            let option = NSEvent.modifierFlags.contains(.option), from = side.flatMap { side in side.view.controlFrame.map { Self.onPage($0, of: side.view, in: pane) } }
+            let option = NSEvent.modifierFlags.contains(.option), from = controlOnPage(pane)
             // task-owner: one press, sent to the page once its row's action is read
             Task { [weak self, weak pane] in
                 guard let page = await (verb == "unfold" ? feed.unfold(item) : feed.action(verb, on: item)) else { return }

@@ -35,6 +35,8 @@ public final class LaidBlock {
     /// A reply's pictures.
     public let pictures: [PlacedPicture]
     public let equations: LaidEquations
+    /// The colours of a row its page laid out (``RowFace``).
+    public let face: LaidFace?
     /// Where past its end the pointer is still on it: its buttons in the gap under it, and the way to them.
     public let reach: [CGRect]
     /// What more it says where the pointer rests, beside what its controls do (``PlacedControl/tip``).
@@ -47,7 +49,8 @@ public final class LaidBlock {
                 controls: [PlacedControl] = [], imageRadius: CGFloat = 8, imageFills: Bool = false,
                 imageOutline: ColorIndex = TranscriptPalette.clear, changesAt: Double? = nil,
                 sideways: SidewaysBox? = nil, pictures: [PlacedPicture] = [], equations: LaidEquations = LaidEquations(),
-                reach: [CGRect] = [], tips: [PlacedTip] = [], anchors: [PlacedAnchor] = []) {
+                reach: [CGRect] = [], tips: [PlacedTip] = [], anchors: [PlacedAnchor] = [], face: LaidFace? = nil) {
+        self.face = face
         self.reach = reach; self.tips = tips; self.anchors = anchors
         self.sideways = sideways; self.pictures = pictures; self.equations = equations
         self.controls = controls; self.changesAt = changesAt
@@ -157,7 +160,7 @@ public final class LaidBlock {
         }
         return LaidBlock(height: height, glyphs: glyphs, rects: rects, icons: icons, lines: lines, text: text, links: links, linkRanges: linkRanges,
                          imageFrame: imageFrame, controls: controls, imageRadius: imageRadius, imageFills: imageFills, imageOutline: imageOutline,
-                         changesAt: changesAt, sideways: sideways, pictures: pictures, equations: equations, reach: reach, tips: tips, anchors: anchors)
+                         changesAt: changesAt, sideways: sideways, pictures: pictures, equations: equations, reach: reach, tips: tips, anchors: anchors, face: face)
     }
 
     /// The same block `height` tall, over `under` and with more over it.
@@ -168,6 +171,7 @@ public final class LaidBlock {
         LaidBlock(height: height, glyphs: glyphs + more, rects: under + rects, icons: icons + moreIcons, lines: lines, text: text, links: links,
                   linkRanges: linkRanges, imageFrame: imageFrame, controls: controls + moreControls, imageRadius: imageRadius,
                   imageFills: imageFills, imageOutline: imageOutline, changesAt: [changesAt, changes].compactMap(\.self).min(), sideways: sideways,
-                  pictures: pictures + morePictures, equations: drawn ?? equations, reach: reach + moreReach, tips: tips + moreTips, anchors: anchors)
+                  pictures: pictures + morePictures, equations: drawn ?? equations, reach: reach + moreReach, tips: tips + moreTips, anchors: anchors,
+                  face: face)
     }
 }

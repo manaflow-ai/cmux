@@ -8,7 +8,7 @@ import Foundation
 /// shortened, its folds are applied, and the order is the transcript's.
 nonisolated struct AgentPaneMetalPageRow: Codable, Equatable, Sendable {
     enum Kind: String, Codable, Sendable {
-        case prompt, text, line, diff, field, result, found, head, live, edit, error, received, body, footer, note, end
+        case prompt, text, line, diff, field, result, found, head, live, edit, error, received, body, footer, note, face, end
     }
 
     struct Clock: Codable, Equatable, Sendable {
@@ -138,6 +138,9 @@ nonisolated struct AgentPaneMetalPageRow: Codable, Equatable, Sendable {
     /// Of a call's line: the part of its `label` that Find reads, from and to (UTF-16). The rest, and any other line, is a
     /// summary of what the call holds, which Find leaves out.
     var find: [Int]?
+    /// The row as the page laid it out, or its line without what that opens to: drawn in place of the app's own drawing of it. Its
+    /// other fields say what it is all the same.
+    var face: RowFace?
     /// The words of its `label` that the page has a hover card about.
     var facts: [Fact]?
     struct Fact: Decodable, Encodable, Equatable, Sendable { var at: [Int] }
@@ -228,6 +231,9 @@ nonisolated struct AgentPaneMetalPageBatch: Decodable, Sendable {
     var colors: MacPageColors?
     /// What of the page's look the app draws in, told as its colours are.
     var look: MacPageLook?
+    /// The colours of its rows' faces from place `from` on, each as red, green and blue of 255 and how much of it shows.
+    var paints: Paints?
+    struct Paints: Decodable, Sendable { var from: Int, list: [[Double]] }
     /// The comments on its replies' words, with a list's first post and whenever they change.
     var notes: Notes?
     /// What to bring into view once its rows are in.

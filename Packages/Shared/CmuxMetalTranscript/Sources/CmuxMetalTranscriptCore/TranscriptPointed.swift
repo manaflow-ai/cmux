@@ -9,6 +9,8 @@ public struct TranscriptPointed: Equatable, Sendable {
     public var place: String?
     /// The action of the control it is on (a chip, a picture, a fold).
     public var action: String?
+    /// Which of the row's own spots it is on, in one its page laid out (``PlacedControl/spot``).
+    public var spot: Int?
     /// The address of the link it is on.
     public var link: String?
     /// The selected text, when it was selected before the click and that is on it.
@@ -32,7 +34,7 @@ public enum TranscriptMenuSelection: Equatable, Sendable {
 extension TranscriptViewport {
     /// What a right click at `point` does to `selection`: a link's words are selected whole, of any others the word under it.
     public func menuSelection(at point: CGPoint, now selection: TranscriptSelection?) -> TranscriptMenuSelection {
-        if let control = control(at: point), document.control(control)?.control.isWords != true { return .stays(onIt: false) }
+        if let on = control(at: point), let control = document.control(on)?.control, !control.isWords, !control.isStill || document.isButton(block: on.block) { return .stays(onIt: false) }
         let position = position(at: point)
         if let position, selection?.contains(position) == true { return .stays(onIt: true) }
         guard isText(at: point), let position else { return .clears(item(at: point) == nil ? nil : position) }
@@ -52,7 +54,8 @@ extension TranscriptViewport {
         // A button in the gap under a row is that row's, whatever block the point is over.
         if Int(block.item) == index { pointed.place = item.leaf(of: block)?.code?.place }
         let control = control(at: point).flatMap { document.control($0)?.control }
-        pointed.action = control?.action
+        pointed.action = control.flatMap { $0.isStill ? nil : $0.action }
+        pointed.spot = control?.spot
         pointed.link = link(at: point)
         if let text = selection?.text(in: document), !text.isEmpty { pointed.selected = text }
         return pointed

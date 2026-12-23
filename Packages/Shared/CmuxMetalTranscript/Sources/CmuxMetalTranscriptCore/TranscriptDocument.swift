@@ -558,6 +558,7 @@ public final class TranscriptDocument {
     /// "more" row, a file or a line a search found.
     public func isButton(block index: Int) -> Bool {
         let block = blocks[index], item = items[Int(block.item)]
+        if block.kind == .toolHeader, let face = item.face { return face.select != true }
         if block.kind == .toolHeader || block.kind == .toolMore || presenter.isChrome(item) { return true }
         if case .hit = item.leaf(of: block)?.kind { return true }
         return false
@@ -573,9 +574,12 @@ public final class TranscriptDocument {
     }
 
     /// A block's display text without keeping its layout (copy over blocks never shown).
-    public func displayText(_ index: Int) -> String {
-        if let laid = cache[index] { return laid.text }
+    public func displayText(_ index: Int) -> String { displayed(index).text }
+
+    /// Block `index` as it is drawn, which changes no height.
+    func displayed(_ index: Int) -> LaidBlock {
+        if let laid = cache[index] { return laid }
         let (block, item) = snapshot(index)
-        return presenter.layout(block, item: item, context: context(of: index, now: clock())).text
+        return presenter.layout(block, item: item, context: context(of: index, now: clock()))
     }
 }

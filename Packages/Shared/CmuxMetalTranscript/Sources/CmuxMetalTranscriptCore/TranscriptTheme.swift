@@ -13,6 +13,11 @@ public struct RGBA: Equatable, Sendable {
         self.init(Float((hex >> 16) & 0xFF) / 255, Float((hex >> 8) & 0xFF) / 255, Float(hex & 0xFF) / 255, alpha)
     }
 
+    /// One a page wrote: red, green and blue of 255, and how much of it shows; clear for anything else.
+    public init(page: [Double]) {
+        self = page.count == 4 ? RGBA(Float(page[0] / 255), Float(page[1] / 255), Float(page[2] / 255), Float(page[3])) : RGBA(0, 0, 0, 0)
+    }
+
     public var cgColor: CGColor { CGColor(srgbRed: CGFloat(r), green: CGFloat(g), blue: CGFloat(b), alpha: CGFloat(a)) }
 }
 
@@ -31,6 +36,8 @@ public enum ColorRole: UInt8, CaseIterable, Sendable {
 public struct TranscriptPalette: Sendable {
     public var colors: [RGBA]
     public var background: RGBA
+    /// The colours of the rows a page laid out itself (``RowFace``), in the page's own order.
+    public var paints: [RGBA] = []
     public static let clear: ColorIndex = 255
 
     public subscript(role: ColorRole) -> RGBA { colors[Int(role.rawValue)] }

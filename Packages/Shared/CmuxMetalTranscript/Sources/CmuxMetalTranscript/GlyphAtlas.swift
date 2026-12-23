@@ -106,10 +106,21 @@ final class GlyphAtlas {
     static func draw(_ outline: IconOutline, _ size: CGSize, _ scale: CGFloat) -> CGImage? {
         guard let context = canvas(size, scale) else { return nil }
         context.scaleBy(x: scale, y: -scale)
+        if let hole = outline.hole {
+            context.addRect(CGRect(origin: .zero, size: size))
+            context.addEllipse(in: hole)
+            context.clip(using: .evenOdd)
+        }
         context.translateBy(x: outline.origin.x, y: outline.origin.y)
         context.scaleBy(x: outline.scale.width, y: outline.scale.height)
         context.addPath(SVGPath.path(outline.path))
-        context.fillPath()
+        if outline.line > 0 {
+            context.setLineWidth(outline.line)
+            context.setLineCap(outline.round ? .round : .butt)
+            context.setLineJoin(outline.round ? .round : .miter)
+            context.replacePathWithStrokedPath()
+        }
+        context.fillPath(using: outline.evenOdd ? .evenOdd : .winding)
         return context.makeImage()
     }
 

@@ -88,7 +88,7 @@ final class AgentPaneMetalPageHover {
         case .control(let index): (press, which) = (AgentPaneMetalPageRows.AskedMenu(anchor.pointed).press ?? "", "c\(index)")
         case .link(let index): (press, which) = (AgentPaneMetalPageRows.AskedMenu(anchor.pointed).press ?? "", "l\(index)")
         }
-        guard press == "sender" || ["link:", "session:", "facts:"].contains(where: press.hasPrefix) else { return nil }
+        guard press == "sender" || ["link:", "session:", "facts:", "spot:"].contains(where: press.hasPrefix) else { return nil }
         let at = { (rect: CGRect) in AgentPaneMetalPageRows.onPage(rect, of: view, in: pane) }
         let said = Place(id: anchor.id.item, key: "\(anchor.id.item) \(anchor.id.block) \(which)", press: press, from: at(anchor.rect),
                          foot: at(CGRect(x: 0, y: anchor.foot, width: 0, height: 0))[1])

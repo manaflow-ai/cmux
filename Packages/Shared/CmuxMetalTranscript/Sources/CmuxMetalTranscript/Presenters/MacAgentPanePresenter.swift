@@ -98,7 +98,22 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
     }
 
     public func palette(dark: Bool) -> TranscriptPalette {
-        MacAgentPanePalette.palette(dark: dark, selection: dark ? selectionBase.dark : selectionBase.light, theme: themes.withLock { $0[dark] })
+        var palette = MacAgentPanePalette.palette(dark: dark, selection: dark ? selectionBase.dark : selectionBase.light, theme: themes.withLock { $0[dark] })
+        palette.paints = paints.withLock { $0 }
+        return palette
+    }
+
+    /// The colours of the rows the page laid out (``RowFace``), as it numbers them.
+    private let paints = OSAllocatedUnfairLock<[RGBA]>(initialState: [])
+
+    /// Whether they changed (the host then refreshes the palette).
+    @discardableResult
+    public func setPaints(_ new: [RGBA]) -> Bool {
+        paints.withLock { paints in
+            guard paints != new else { return false }
+            paints = new
+            return true
+        }
     }
 
     /// The colours of the theme the pane's page has, one set for light and one for dark, once it told them.
@@ -226,6 +241,7 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         let top = first ? room(over: item, title, context) : 0
         let col = column(item, context)
         if item.role == .user { return prompt(block, item: item, top: top, col: col, context: context) }
+        if let face = item.face, block.kind == .toolHeader { return faceRow(face, top: top, context: context) }
         if item.isRoom { return Self.room(CGRect(x: col.left, y: top, width: col.right - col.left, height: item.imageSize.height)) }
         switch block.kind {
         case .toolHeader where MacAgentPaneMarks.isHidden(item): return Self.empty
@@ -268,6 +284,7 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
     public func estimate(_ block: Block, item: TranscriptItem, context: BlockLayoutContext) -> Double {
         if item.kind == .thought && detail == .normal || MacAgentPaneMarks.isHidden(item) { return 0 }
         let first = block.flags.contains(.firstInItem) ? 24.0 : 0
+        if let face = item.face, block.kind == .toolHeader { return first + face.h }
         if item.isRoom { return first + Double(item.imageSize.height) }
         if item.kind == .tool, let page = MacAgentPanePageRow(item), page.kind == .field || page.kind == .result || page.kind == .found {
             if page.kind == .found { return estimateFound(block, item: item, page: page, context: context) }

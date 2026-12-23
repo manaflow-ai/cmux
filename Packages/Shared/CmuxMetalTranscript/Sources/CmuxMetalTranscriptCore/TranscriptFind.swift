@@ -106,6 +106,9 @@ public final class TranscriptFinder {
         var part = 0..<Int.max
         switch block.kind {
         // A row's own words are a summary of what it holds, but for the part its host names.
+        case .toolHeader where item.face != nil:
+            let laid = document.displayed(index), text = Self.folded(laid.text)
+            return (laid.face?.searched ?? []).flatMap { Self.find(needle, in: text, $0.clamped(to: 0..<text.count)) }
         case .toolHeader:
             guard let searched = item.searched else { return [] }
             part = searched

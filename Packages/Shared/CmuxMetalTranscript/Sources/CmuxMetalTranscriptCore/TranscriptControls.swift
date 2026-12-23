@@ -39,6 +39,10 @@ public struct PlacedControl: Sendable {
     public var tip = ""
     /// What VoiceOver says of it when asked for more.
     public var help = ""
+    /// Which of its row's spots it is (``RowFace/spots``): what the page knows what the pointer is on by.
+    public var spot: Int?
+    /// A press on it does nothing: the row only looks otherwise there, or says more.
+    public var isStill: Bool { action.isEmpty }
 
     public init(rect: CGRect, action: String, label: String, radius: Float = 6,
                 hover: ColorIndex = TranscriptPalette.clear, pressed: ColorIndex = TranscriptPalette.clear,

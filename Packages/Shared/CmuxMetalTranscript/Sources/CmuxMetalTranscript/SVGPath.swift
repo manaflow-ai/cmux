@@ -1,6 +1,6 @@
 import CoreGraphics
 
-/// SVG path data as a path, y down. Every command but an arc, which ends it (KaTeX's outlines have none).
+/// SVG path data as a path, y down.
 enum SVGPath {
     static func path(_ data: String) -> CGPath {
         let path = CGMutablePath(), bytes = Array(data.utf8)
@@ -29,6 +29,14 @@ enum SVGPath {
             var out: [CGFloat] = []
             for _ in 0..<count { guard let next = number() else { return nil }; out.append(next) }
             return out
+        }
+
+        /// One digit, which the next number may touch (`a1 1 0 012 2`).
+        func flag() -> Bool? {
+            skip()
+            guard at < bytes.count, bytes[at] == 48 || bytes[at] == 49 else { return nil }
+            at += 1
+            return bytes[at - 1] == 49
         }
 
         while true {
@@ -72,6 +80,11 @@ enum SVGPath {
                 control = to.count == 4 ? place(to[0], to[1]) : mirrored(["q", "t"])
                 point = to.count == 4 ? place(to[2], to[3]) : place(to[0], to[1])
                 path.addQuadCurve(to: point, control: control)
+            case "a":
+                guard let oval = numbers(3), let large = flag(), let sweeps = flag(), let to = numbers(2) else { return path }
+                let from = point
+                point = place(to[0], to[1])
+                arc(path, from: from, to: point, radii: CGSize(width: abs(oval[0]), height: abs(oval[1])), turned: oval[2] * .pi / 180, large: large, sweeps: sweeps)
             case "z":
                 path.closeSubpath()
                 point = start
@@ -79,5 +92,22 @@ enum SVGPath {
             }
             last = kind
         }
+    }
+
+    /// The part of an oval between two points on it (SVG 2, B.2.4): of the two ovals and the two ways round each the one the flags name.
+    /// One too small to reach both is as large as it has to be.
+    private static func arc(_ path: CGMutablePath, from: CGPoint, to: CGPoint, radii: CGSize, turned: CGFloat, large: Bool, sweeps: Bool) {
+        guard from != to else { return }
+        guard radii.width > 0, radii.height > 0 else { return path.addLine(to: to) }
+        let half = CGPoint(x: (from.x - to.x) / 2, y: (from.y - to.y) / 2).applying(CGAffineTransform(rotationAngle: -turned))
+        // In a space where the oval is a circle of 1.
+        let grow = max(1, hypot(half.x / radii.width, half.y / radii.height))
+        let (width, height) = (radii.width * grow, radii.height * grow)
+        let (x, y) = (half.x / width, half.y / height), far = hypot(x, y)
+        let off = max(0, 1 - far * far).squareRoot() / far * (large == sweeps ? -1 : 1)
+        let middle = CGPoint(x: y * off, y: -x * off)
+        let space = CGAffineTransform(translationX: (from.x + to.x) / 2, y: (from.y + to.y) / 2).rotated(by: turned).scaledBy(x: width, y: height)
+        path.addArc(center: middle, radius: 1, startAngle: atan2(y - middle.y, x - middle.x), endAngle: atan2(-y - middle.y, -x - middle.x),
+                    clockwise: !sweeps, transform: space)
     }
 }

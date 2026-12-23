@@ -91,7 +91,8 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
         pressedInsideSelection = false
         surface.selectionRests = false
         // Every one of a few quick clicks on a button is a click on it, as in a browser; words that are one select on the second.
-        if let control = surface.viewport.control(at: point), event.clickCount == 1 || surface.document.control(control)?.control.isWords == false {
+        if let control = surface.viewport.control(at: point), let button = surface.document.control(control)?.control, !button.isStill,
+           event.clickCount == 1 || !button.isWords {
             // A press on a button collapses the page's selection, as a browser's does: a selection left over the line
             // a disclosure opens would otherwise cover the rows it shows (verify ea00197c agentmsg-open).
             surface.selection = nil
@@ -288,7 +289,7 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
         let control = surface.hoveredControl.flatMap { surface.document.control($0)?.control }
         if control?.isOff == true {
             NSCursor.arrow.set()
-        } else if control != nil || surface.link(at: point) != nil {
+        } else if control?.isStill == false || surface.link(at: point) != nil {
             NSCursor.pointingHand.set()
         } else if surface.viewport.isText(at: point) {
             NSCursor.iBeam.set()

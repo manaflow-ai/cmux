@@ -10,7 +10,7 @@ import Foundation
 /// | row | item |
 /// | --- | --- |
 /// | `prompt`, `text`, `body` | `.text`: the bubble (its `date` over it), a reply's Markdown, an opened message's words |
-/// | `line`, `head`, `live`, `note` | `.tool` titled ``MacAgentPanePageRow``; an opened line's text is its output |
+/// | `line`, `head`, `live`, `note`, `face` | `.tool` titled ``MacAgentPanePageRow``; an opened line's text is its output |
 /// | `field`, `result` | `.tool` titled ``MacAgentPanePageRow``: one argument of an opened call, what it returned |
 /// | `found` | `.tool` titled ``MacAgentPanePageRow``, a leaf for each file and line; a read's lines a `.diff` that changes none |
 /// | `diff`, `edit` | `.diff`: one file's patch in a card, an edited-files card's head |
@@ -46,7 +46,7 @@ nonisolated struct AgentPaneMetalPageItem {
             // Its card has 7 under it; the line alone, 6, or 2 over the rows it opened.
             case .note where row.look == "details": self = .details(row.open != true ? 6 : row.text?.isEmpty == false ? 7 : 2)
             case .note where row.look != nil: self = .detail(raw: false)
-            case .line, .live, .received, .body, .note: self = .line
+            case .line, .live, .received, .body, .note, .face: self = .line
             case .diff: self = row.joins == true ? .card(file: true) : .file
             case .edit: self = .card(file: false)
             case .field, .result, .found: self = .detail(raw: row.part == "raw")
@@ -76,7 +76,20 @@ nonisolated struct AgentPaneMetalPageItem {
         var item = made
         if row.k != .edit { item.tip = row.tip ?? "" } // an edit's is on its card (``edits``)
         item.indent = row.indent ?? 0
+        item.face = face
         return item
+    }
+
+    /// The row as the page laid it out, each press by the name this side has for it: a disclosure keeps its row in place, a menu opens
+    /// where its button is (``AgentPaneMetalPageRows/run(_:item:pane:)``).
+    private var face: RowFace? {
+        guard var face = row.face else { return nil }
+        for index in (face.spots ?? []).indices {
+            guard let press = face.spots?[index].press else { continue }
+            let named = press == row.toggle ? "toggle" : face.spots?[index].menu == true ? "menu:" + press : row.buttons?.contains { $0.id == press } == true ? press : "press:" + press
+            face.spots?[index].press = named
+        }
+        return face
     }
 
     private var made: TranscriptItem {
@@ -89,7 +102,7 @@ nonisolated struct AgentPaneMetalPageItem {
             return tool(card(["received-details", row.label ?? ""]), text: row.open == true ? row.text ?? "" : "")
         case .note where row.look == "aside": return tool(card(["aside", row.label ?? "", row.state == "failed" ? "1" : ""]))
         case .note where row.editing != nil: return text(role: .assistant, title: "")
-        case .line, .head, .live, .note: return words
+        case .line, .head, .live, .note, .face: return words
         case .field, .result: return detail
         case .found: return found
         case .diff: return file

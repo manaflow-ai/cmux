@@ -309,8 +309,10 @@ final class TranscriptRenderer {
 
     func color(_ role: ColorRole) -> SIMD4<Float> { color(role.rawValue) }
 
-    /// The colour `number` of `block`'s equations (``LaidEquations/tints``); nil: none of its own.
-    private func tint(_ number: UInt8, in block: LaidBlock) -> SIMD4<Float>? {
+    /// The colour `number` of `block`'s equations (``LaidEquations/tints``), or of the row its page laid out, whose control `hovered`
+    /// the pointer is on; nil: none of its own.
+    private func tint(_ number: UInt8, in block: LaidBlock, hovered: Int? = nil) -> SIMD4<Float>? {
+        if let face = block.face { return face.color(number, hovered: hovered, of: palette).map { SIMD4($0.r, $0.g, $0.b, $0.a) } }
         guard number > 0, number <= block.equations.tints.count else { return nil }
         let c = block.equations.tints[Int(number) - 1]
         return SIMD4(c.r, c.g, c.b, c.a)
@@ -472,6 +474,7 @@ final class TranscriptRenderer {
             let pointing = overlay.pointing(at: block.index)
             // A card cut short by its box ends at the box's foot, not where its last line would close it.
             let cutShort = block.bands.contains { $0.card != nil }
+            let hovered = overlay.control?.block == block.index ? overlay.control?.index : nil
             for rect in block.block.rects where rect.isDrawn(pointing: pointing) {
                 if let rule = rect.rule {
                     let kind = 2 | (rect.fades ? faded : cut), ink = tint(rect.tint, in: block.block) ?? color(rect.color)
@@ -482,14 +485,17 @@ final class TranscriptRenderer {
                     }
                     continue
                 }
-                let joins = step != 0 && abs(step) <= 1 && rect.rect.maxY >= block.block.height - 0.001
+                let own = block.block.face == nil ? nil : tint(rect.tint, in: block.block, hovered: hovered), isLine = rect.strokeWidth > 0
+                if own?.w == 0 { continue }
+                let joins = step != 0 && abs(step) <= 1 && block.block.face == nil && rect.rect.maxY >= block.block.height - 0.001
                     && (rect.corners & 12 == 0 || rect.radius == 0)
                 let across = Self.pixels(Float(rect.rect.minX) * scale - slide.by, Float(rect.rect.maxX) * scale - slide.by, snaps: snaps)
                 let down = Self.pixels((top + Float(rect.rect.minY)) * scale, (top + Float(rect.rect.maxY) + (joins ? step : 0)) * scale, snaps: snaps)
                 instances.append(QuadInstance(
                     origin: SIMD2(across.at, down.at), size: SIMD2(across.length, down.length),
-                    uv: .zero, color: color(rect.color), radius: rect.radius * scale, corners: cutShort && rect.corners == 12 ? 0 : UInt32(rect.corners),
-                    kind: 2 | (rect.fades ? faded : cut), stroke: rect.strokeWidth > 0 ? max(1, rect.strokeWidth * scale) : 0, strokeColor: color(rect.strokeColor),
+                    uv: .zero, color: isLine ? color(rect.color) : own ?? color(rect.color), radius: rect.radius * scale,
+                    corners: cutShort && rect.corners == 12 ? 0 : UInt32(rect.corners), kind: 2 | (rect.fades ? faded : cut),
+                    stroke: isLine ? max(1, rect.strokeWidth * scale) : 0, strokeColor: isLine ? own ?? color(rect.strokeColor) : color(rect.strokeColor),
                     clip: rect.fades ? mask : slide.clip))
                 if let lit = overlay.lit, rect.color == MacColor.bubble.index, lit.blocks.contains(block.index), var wash = instances.last {
                     wash.color = color(MacColor.text.index)
@@ -543,8 +549,9 @@ final class TranscriptRenderer {
                 guard let entry = atlas.icon(named: icon.name, size: icon.rect.size, outline: icon.outline) else { continue }
                 // An equation's part goes with its words.
                 let slide = icon.outline == nil ? Slide() : scrolled(block, scale: scale, veiled: false)
-                var paint = tint(icon.tint, in: block.block) ?? color(ink)
+                var paint = tint(icon.tint, in: block.block, hovered: hovered) ?? color(ink)
                 paint.w *= shows
+                if paint.w <= 0 { continue }
                 instances.append(QuadInstance(
                     origin: SIMD2(Self.whole(Float(icon.rect.minX) * scale - slide.by), Self.whole((top + Float(icon.rect.minY)) * scale)),
                     size: SIMD2(Float(entry.width), Float(entry.height)),
@@ -630,7 +637,8 @@ final class TranscriptRenderer {
                     let subpixel = min(GlyphAtlas.subpixelSteps - 1, Int(((penX - whole) * steps).rounded(.down)))
                     guard let entry = atlas.entry(font: glyph.font, glyph: glyph.glyph, subpixel: subpixel) else { continue }
                     let baseline = Self.whole((top + glyph.y) * scale)
-                    let own = match?.holds(glyph) == true ? match?.ink : tint(glyph.tint, in: block.block)
+                    let own = match?.holds(glyph) == true ? match?.ink : tint(glyph.tint, in: block.block, hovered: hovered)
+                    if own?.w == 0 { continue }
                     var paint = entry.color ? SIMD4(1, 1, 1, 1) : own ?? roleColors[Int(ink ?? glyph.color)]
                     paint.w *= shows
                     instances.append(QuadInstance(

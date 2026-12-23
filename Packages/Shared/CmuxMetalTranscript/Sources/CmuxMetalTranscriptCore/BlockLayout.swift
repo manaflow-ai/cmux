@@ -84,6 +84,10 @@ public struct PlacedIcon: Sendable {
     public init(rect: CGRect, name: String, color: ColorIndex, revealsOnHover: Bool = false) {
         self.rect = rect; self.name = name; self.color = color; self.revealsOnHover = revealsOnHover
     }
+    public init(rect: CGRect, outline: IconOutline, color: ColorIndex) {
+        self.init(rect: rect, name: outline.name, color: color)
+        self.outline = outline
+    }
 }
 
 /// A laid-out line: where it sits, and its CoreText line for hit testing and selection.

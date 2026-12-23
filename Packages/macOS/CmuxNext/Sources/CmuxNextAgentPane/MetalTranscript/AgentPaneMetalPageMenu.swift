@@ -24,6 +24,8 @@ extension AgentPaneMetalPageRows {
             default: press = pointed.link.map { "link:" + $0 }
             }
             at = at ?? pointed.place
+            // The page knows what of a row it laid out itself that is.
+            if let spot = pointed.spot { press = "spot:\(spot)" }
         }
     }
 

@@ -72,6 +72,11 @@ extension AgentPaneMetalSide {
         cover.match()
     }
 
+    /// The colours of the rows the page laid out itself (``RowFace``).
+    func paint(_ paints: [RGBA]) {
+        if presenter.setPaints(paints) { view.refreshPalette() }
+    }
+
     /// The first item of the transcript row item `id` is in, as the page has it.
     private func firstOfRow(_ id: String) -> String? {
         let made = rows.drawnRows, items = view.surface.document.items

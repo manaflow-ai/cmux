@@ -47,6 +47,8 @@ public struct TranscriptItem: Sendable {
     public var facts: [Range<Int>] = []
     /// How far in from the column's left it stands, with all it draws.
     public var indent = 0.0
+    /// Its first line, or all of it, as its page laid it out: what is drawn in place of the presenter's own drawing of it.
+    public var face: RowFace?
 
     /// It is only room, `imageSize.height` tall, for a view its host lays over it: the editor of a prompt's words, in its bubble's
     /// place, or of a reply to an agent's message, across the column.

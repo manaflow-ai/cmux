@@ -32,6 +32,8 @@ actor AgentPaneMetalPageFeed {
         var colors: [MacPageColors] = []
         /// The page's look, told as its colours are.
         var look: MacPageLook?
+        /// The colours of the rows the page laid out itself, all of them, when there are more or others; with every whole list.
+        var paints: [RGBA]?
         /// The comments on replies' words, told as Find is.
         var notes: AgentPaneMetalPageBatch.Notes?
         /// What the page brings into view, by the rows of this change.
@@ -61,6 +63,8 @@ actor AgentPaneMetalPageFeed {
     private var colors: [MacPageColors] = []
     /// Its look, when the view was not told of it yet.
     private var look: MacPageLook?
+    /// The colours of the faces in ``list``, by the page's numbers for them, and whether the view was not told of them yet.
+    private var paints: [RGBA] = [], repaints = false
     /// The comments in ``list``, and whether the view was not told of them yet.
     private var notes = AgentPaneMetalPageBatch.Notes.none, comments = false
     /// What the page brings into view, when the view was not told of it yet.
@@ -90,6 +94,7 @@ actor AgentPaneMetalPageFeed {
         if let new = batch.goesOn { goesOn = new }
         if let new = batch.find { (find, finds) = (new, true) }
         if let new = batch.notes { (notes, comments) = (new, true) }
+        if let new = batch.paints { (paints, repaints) = (Array(paints.prefix(max(0, new.from))) + new.list.map { RGBA(page: $0) }, true) }
         if let new = batch.go { go = new }
         if let new = batch.colors { colors.append(new); snapshots.wear(new) }
         if let new = batch.look { look = new; snapshots.wear(new) }
@@ -101,13 +106,13 @@ actor AgentPaneMetalPageFeed {
         case .waits: return false
         case .ops(let ops, let rows):
             if given {
-                if !ops.isEmpty || sent || goesOn != toldGoesOn || finds || comments || go != nil || !colors.isEmpty || look != nil || !equations.isEmpty { send(.ops(ops), rows: rows) }
+                if !ops.isEmpty || sent || goesOn != toldGoesOn || finds || comments || repaints || go != nil || !colors.isEmpty || look != nil || !equations.isEmpty { send(.ops(ops), rows: rows) }
             } else if list.draws, reaches {
                 // A page that just loaded has no rows yet: what the view shows of the chat stays until it has.
                 giveWhole()
             }
             // Nor are the first rows of a chat still loading kept over the whole of it.
-            if keeps, given, list.draws { snapshots.keep(list.rows, for: list.session, streaming: ops.allSatisfy(\.isText)) }
+            if keeps, given, list.draws { snapshots.keep(list.rows, for: list.session, paints: paints, streaming: ops.allSatisfy(\.isText)) }
             return false
         }
     }
@@ -132,6 +137,7 @@ actor AgentPaneMetalPageFeed {
         let wrapped = list.wrapped
         list = AgentPaneMetalPageList(session: session, rows: rows, inks: snapshots.inks)
         list.wrapped = wrapped
+        paints = snapshots.paints(for: session)
         (given, find, notes, go, goesOn) = (true, .closed, .none, nil, false)
     }
 
@@ -158,7 +164,7 @@ actor AgentPaneMetalPageFeed {
     private func giveWhole() {
         given = true
         wanted = nil
-        (finds, comments) = (true, true)
+        (finds, comments, repaints) = (true, true, true)
         equations = snapshots.equations.layouts
         let whole = list.whole
         send(.reset(whole.items, images: whole.images), rows: list.rows)
@@ -167,8 +173,8 @@ actor AgentPaneMetalPageFeed {
     private func send(_ change: AgentPaneMetalFeed.Change, rows: [AgentPaneMetalPageRow]) {
         apply(Update(session: list.session, number: list.number, change: change,
                      asks: Set(rows.lazy.filter { $0.asks == true }.map(\.id)), rows: Self.made(rows), since: list.rows.last { $0.since != nil }?.id, sent: sent, goesOn: goesOn, find: finds ? find : nil, colors: colors, look: look,
-                     notes: comments ? notes : nil, go: go, equations: equations))
-        (sent, finds, comments, go, colors, look, equations) = (false, false, false, nil, [], nil, [:])
+                     paints: repaints ? paints : nil, notes: comments ? notes : nil, go: go, equations: equations))
+        (sent, finds, comments, repaints, go, colors, look, equations) = (false, false, false, false, nil, [], nil, [:])
         toldGoesOn = goesOn
     }
 

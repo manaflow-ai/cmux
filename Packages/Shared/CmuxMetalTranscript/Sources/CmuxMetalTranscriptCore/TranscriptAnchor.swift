@@ -52,7 +52,7 @@ extension TranscriptViewport {
         let item = Int(document.blocks[index].item), top = CGFloat(document.top(of: index) - offset)
         var pointed = TranscriptPointed(item: document.items[item].id)
         switch target {
-        case .control(let control): pointed.action = laid.controls[control].action
+        case .control(let control): (pointed.action, pointed.spot) = (laid.controls[control].action, laid.controls[control].spot)
         case .link(let link): pointed.link = laid.links[link]
         case .words: break
         }

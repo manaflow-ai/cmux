@@ -44,6 +44,11 @@ extension AgentPaneMetalPageRows {
         side?.view.did(action, ofItem: id, saying: said["word"]?.stringValue ?? "Copied")
     }
 
+    /// Where the control pressed last is, for a menu to open there.
+    func controlOnPage(_ pane: AgentPaneView) -> [Double]? {
+        side.flatMap { side in side.view.controlFrame.map { Self.onPage($0, of: side.view, in: pane) } }
+    }
+
     /// `rect` of the transcript in the pixels of the page under it: x, y, width and height.
     static func onPage(_ rect: CGRect, of view: MetalTranscriptNSView, in pane: AgentPaneView) -> [Double] {
         let page = pane.page?.frame ?? pane.webView.frame

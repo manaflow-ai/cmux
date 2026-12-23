@@ -139,9 +139,20 @@ public struct DrawnEquations {
 public struct IconOutline: Sendable, Equatable {
     /// SVG path data; how large a step of it is and where its (0, 0) is in the icon's box, in points.
     public var path: String, scale: CGSize, origin: CGPoint
+    /// Filled by the even-odd rule.
+    public var evenOdd = false
+    /// Drawn as a line along it, this many of its steps wide, not filled; `round`: with round ends and corners.
+    public var line: CGFloat = 0, round = false
+    /// The box of a disc that is left out of it, in points of the icon's.
+    public var hole: CGRect?
+
+    public init(path: String, scale: CGSize, origin: CGPoint) { self.path = path; self.scale = scale; self.origin = origin }
 
     /// What the glyph atlas keeps it by.
-    var name: String { "outline:\(scale.width),\(scale.height),\(origin.x),\(origin.y):\(path)" }
+    var name: String {
+        let cut = hole.map { "\($0.minX),\($0.minY),\($0.width)" } ?? ""
+        return "outline:\(scale.width),\(scale.height),\(origin.x),\(origin.y):\(evenOdd ? "e" : "")\(line)\(round ? "r" : ""):\(cut):\(path)"
+    }
 }
 
 extension TranscriptDocument {

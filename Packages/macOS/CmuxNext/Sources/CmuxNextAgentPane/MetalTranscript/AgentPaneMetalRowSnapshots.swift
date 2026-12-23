@@ -26,6 +26,8 @@ nonisolated final class AgentPaneMetalRowSnapshots: Sendable {
         /// The equations in the rows, typeset, and their fonts.
         var math: [MacPageEquation]?
         var fonts: [MacPageFont]?
+        /// The colours of the rows' faces (``RowFace``): each with its place, then red, green, blue and how much of it shows, of 1.
+        var paints: [[Double]]?
     }
 
     /// A chat's rows as a launch read them, already made into items.
@@ -46,6 +48,8 @@ nonisolated final class AgentPaneMetalRowSnapshots: Sendable {
         var colors: [Bool: MacPageColors] = [:]
         /// The look they told of last.
         var look: MacPageLook?
+        /// The colours of the faces in each chat's kept rows.
+        var paints: [String: [RGBA]] = [:]
     }
 
     // concurrency-allow: the kept rows by chat; no I/O under it.
@@ -79,38 +83,46 @@ nonisolated final class AgentPaneMetalRowSnapshots: Sendable {
 
     func wear(_ look: MacPageLook) { state.withLock { $0.look = look } }
 
+    /// The colours of the faces in the rows kept for chat `session`, once those were read.
+    func paints(for session: String) -> [RGBA] { state.withLock { $0.paints[session] ?? [] } }
+
     // MARK: Keeping
 
-    /// Keeps the newest of `rows` for chat `session`. `streaming`: only text was added, kept at most once a second.
-    func keep(_ rows: [Row], for session: String, streaming: Bool) {
+    /// Keeps the newest of `rows` for chat `session`, whose faces have the colours `paints`. `streaming`: only text was added, kept at
+    /// most once a second.
+    func keep(_ rows: [Row], for session: String, paints: [RGBA] = [], streaming: Bool) {
         let now = Date()
         let disk = state.withLock { state -> AgentPaneTailDisk? in
             if streaming, let last = state.memory.last, last.session == session, now.timeIntervalSince(last.kept) < 1 { return nil }
             state.memory.removeAll { $0.session == session }
             state.memory.append((session, Array(rows.suffix(Self.rows)), now))
-            if state.memory.count > Self.chats { state.memory.removeFirst() }
+            state.paints[session] = paints
+            if state.memory.count > Self.chats { state.paints[state.memory.removeFirst().session] = nil }
             if let disk = state.disk { state.files.insert(disk.url(for: session).lastPathComponent) }
             return state.disk
         }
         disk?.write(for: session) { [self] in
-            state.withLock { $0.memory.last { $0.session == session }?.rows }.flatMap { Self.encoded($0, session: session, colors: colors, look: look, equations: equations) }
+            state.withLock { $0.memory.last { $0.session == session }?.rows }.flatMap { Self.encoded($0, session: session, colors: colors, look: look, paints: paints(for: session), equations: equations) }
         }
     }
 
     /// `rows` as a file, as many of the newest as fit, with their clocks stopped: a time counted from an old start would
     /// read as hours.
-    static func encoded(_ rows: [Row], session: String, colors: [MacPageColors] = [], look: MacPageLook? = nil,
+    static func encoded(_ rows: [Row], session: String, colors: [MacPageColors] = [], look: MacPageLook? = nil, paints: [RGBA] = [],
                         equations: AgentPaneMetalPageEquations? = nil, now: Double = Date().timeIntervalSince1970 * 1000) -> Data? {
         let encoder = JSONEncoder()
-        var kept: [Row] = [], size = (try? encoder.encode(colors).count) ?? 0
+        var kept: [Row] = [], size = (try? encoder.encode(colors).count) ?? 0, slots: Set<Int> = []
         for row in rows.reversed() {
             let row = row.stopped(at: now)
             guard let bytes = try? encoder.encode(row).count, size + bytes < Self.bytes - 1024 else { break }
-            size += bytes + 1
+            let more = (row.face?.slots ?? []).subtracting(slots)
+            size += bytes + 1 + more.count * 64
+            slots.formUnion(more)
             kept.append(row)
         }
         guard !kept.isEmpty else { return nil }
         var file = File(v: version, session: session, rows: kept.reversed(), colors: colors, look: look)
+        if !slots.isEmpty { file.paints = slots.sorted().compactMap { paints.indices.contains($0) ? written(paints[$0], at: $0) : nil } }
         if let (math, fonts) = equations?.kept(for: kept), !math.isEmpty {
             (file.math, file.fonts) = (math, fonts)
             if let whole = try? encoder.encode(file), whole.count < Self.bytes { return whole }
@@ -122,7 +134,7 @@ nonisolated final class AgentPaneMetalRowSnapshots: Sendable {
     /// Forgets every chat's (sign-out).
     func clear() {
         let disk = state.withLock { state -> AgentPaneTailDisk? in
-            state.memory = []
+            (state.memory, state.paints) = ([], [:])
             state.ready = [:]
             state.files = []
             return state.disk
@@ -152,7 +164,20 @@ nonisolated final class AgentPaneMetalRowSnapshots: Sendable {
         // task-owner: one read of one file, awaited by the chat opening that asked for it.
         guard let kept = await Task.detached(priority: .userInitiated, operation: { Self.read(file) }).value, kept.session == session else { return nil }
         equations.take(kept.math ?? [], fonts: kept.fonts ?? [])
+        state.withLock { if $0.paints[session] == nil { $0.paints[session] = Self.painted(kept) } }
         return kept.rows
+    }
+
+    private static func written(_ color: RGBA, at place: Int) -> [Double] {
+        [Double(place)] + [color.r, color.g, color.b, color.a].map { (Double($0) * 10_000).rounded() / 10_000 }
+    }
+
+    /// The colours of `file`'s faces, each in its place.
+    private static func painted(_ file: File) -> [RGBA] {
+        let known = (file.paints ?? []).filter { $0.count == 5 && (0..<100_000).contains($0[0]) }
+        var paints = [RGBA](repeating: RGBA(0, 0, 0, 0), count: Int(known.map { $0[0] }.max() ?? -1) + 1)
+        for one in known { paints[Int(one[0])] = RGBA(Float(one[1]), Float(one[2]), Float(one[3]), Float(one[4])) }
+        return paints
     }
 
     private static func read(_ file: URL) -> File? {
@@ -175,6 +200,7 @@ nonisolated final class AgentPaneMetalRowSnapshots: Sendable {
                 let ready = Ready(rows: kept.rows, items: whole.items, images: whole.images)
                 state.withLock { state in
                     state.ready[kept.session] = ready
+                    if state.paints[kept.session] == nil { state.paints[kept.session] = Self.painted(kept) }
                     // The newest file's, which is read first; a page that runs already knows better.
                     for colors in kept.colors ?? [] where state.colors[colors.dark] == nil { state.colors[colors.dark] = colors }
                     state.look = state.look ?? kept.look
