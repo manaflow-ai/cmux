@@ -2432,7 +2432,7 @@ function hasEndedBeforePendingFollowUp(rows: readonly AcpmuxRow[], start: number
       }
     }
     if (row.kind === "turnSummary") {
-      if (row.continued && hidesContinuedSummary(rows.slice(start + 1, end), at - (start + 1), true)) continue;
+      if (row.continued && hidesContinuedSummary(rows.slice(start + 1, end), at - (start + 1), true)) return false;
       return true;
     }
     if (row.kind === "assistant") sawSettledReply = true;

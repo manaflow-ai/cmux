@@ -192,3 +192,22 @@ test("brand-new chat first pending prompt, in-flight steer, and running compacti
   const compactView = turnView(compactingTurn, new Set(), { working: true, turnStartedAtMs: 1_000 });
   expect(compactView.some((entry) => entry.liveState === "compacting")).toBe(true);
 });
+
+test("a continuing turn with a hidden continued turnSummary stays live even with an earlier assistant message", () => {
+  const continuing: AcpmuxRow[] = [
+    row("u1", "user", 1_000, { text: "Do both parts" }),
+    row("r1", "assistant", 2_000, { text: "Working on part 1" }),
+    row("s1", "turnSummary", 3_000, { status: "stopped", continued: true }),
+    row("local-p2", "user", 4_000, {
+      text: "Also check part 2",
+      pending: true,
+      delivery: { state: "sending", promptId: "p2", sessionId: "s1", sentAt: 4_000 },
+    }),
+  ];
+  const view = turnView(continuing, new Set(), { working: true, turnStartedAtMs: 1_000 });
+  // Because s1 is a hidden continued summary, the turn is still live (not frozen by r1) so
+  // LIVE_THINKING belongs to the running u1 turn rather than treating u1 as ended.
+  expect(view.some((entry) => entry.id === "s1")).toBe(false);
+  expect(view.at(-1)?.id).toBe(LIVE_THINKING);
+  expect(view.at(-1)?.verbKey).toBe("u1");
+});

@@ -131,12 +131,13 @@ import {
   type SendTopState,
   StackRoomTracker,
   TailRoomTracker,
-  clampScrollTopToMax,
   computeFootRoom,
   computeLiveTailRoom,
   computeSendTopPlan,
   didTakeSession,
   geometryFromMeasurements,
+  isSameSendTopPrompt,
+  reconcileClampedScrollTop,
   snapshotGeometryFromMeasurements,
 } from "./tanStackRooms";
 import { TRANSCRIPT_ROW } from "../transcriptSelectors";
@@ -2506,19 +2507,22 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     if (released || pendingScroll || pendingRailJumpRef.current !== null || activeGlideRef.current || holdOffset !== 0)
       return;
     if (!following || !followingRef.current) {
-      // When `paddingEnd` shrinks while scrolled up, the browser clamps `scrollTop` to the new
-      // `maxTop` before its async `scroll` event fires. Sync `lastScrollTopRef` immediately so
-      // `stackTracker`, `tailTracker`, and `reservePlanner` never read a stale pre-clamp `viewTop`.
-      if (rows.length > 0 && box.height > 0) {
-        const viewH = lastClientSizeRef.current.h > 0 ? lastClientSizeRef.current.h : box.height;
-        const clamped = clampScrollTopToMax(
-          lastScrollTopRef.current,
-          Math.max(totalSize, placedLayoutRef.current.totalHeight),
-          viewH,
-        );
+      // When `paddingEnd` shrinks while scrolled up, the browser may clamp `el.scrollTop` to the
+      // new real DOM `maxTop` before its async `scroll` event fires. Verify against real DOM
+      // `el.scrollHeight` and `el.scrollTop` so a temporarily underestimated `totalSize` never
+      // corrupts `lastScrollTopRef` or records a phantom programmatic write.
+      const el = scroller.current;
+      if (el && el.clientHeight > 0 && rows.length > 0) {
+        const clamped = reconcileClampedScrollTop({
+          lastScrollTop: lastScrollTopRef.current,
+          domScrollTop: el.scrollTop,
+          domScrollHeight: el.scrollHeight,
+          totalSize,
+          placedTotalHeight: placedLayoutRef.current.totalHeight,
+          viewHeight: el.clientHeight,
+        });
         if (clamped !== undefined) {
           lastScrollTopRef.current = clamped;
-          noteProgrammaticWrite(clamped);
           virtualApi.syncOffset(clamped);
           minimapPlaced.current?.(clamped);
         }
@@ -2664,7 +2668,14 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       disclosureAnchorRef.current = null;
       clearLiveTailSettle();
       setSendTopState((prev) =>
-        prev.released ? { session: prev.session, promptId: prev.promptId, room: prev.room } : prev,
+        prev.released
+          ? {
+              session: prev.session,
+              promptId: prev.promptId,
+              ...(prev.canonicalPromptId !== undefined ? { canonicalPromptId: prev.canonicalPromptId } : {}),
+              room: prev.room,
+            }
+          : prev,
       );
       setLiveTailState((prev) =>
         prev.floor === 0 && prev.room === 0 && !prev.settling
@@ -3032,6 +3043,16 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       ) {
         upwardWheelPxRef.current = 0;
         upwardScrollPxRef.current = 0;
+        setSendTopState((prev) =>
+          prev.released
+            ? {
+                session: prev.session,
+                promptId: prev.promptId,
+                ...(prev.canonicalPromptId !== undefined ? { canonicalPromptId: prev.canonicalPromptId } : {}),
+                room: prev.room,
+              }
+            : prev,
+        );
         updateFollowing(true, true);
       } else if (readerMoved && followingRef.current && delta < -0.5 && pulledUpByReader) {
         upwardScrollPxRef.current = 0;
@@ -3781,7 +3802,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   const retryTarget = useRetryTarget(rows);
   const finalFooter = useMemo(() => finalFooterId(rows), [rows]);
   const [rowFrameCache] = useState(() => new RowFrameCache());
-  const sessionAdopted = tookSession || (arrivals.switched && shownSession.adopted === true);
+  const sessionAdopted = tookSession || (!switched && arrivals.switched && shownSession.adopted === true);
   const sentPromptIds = useSentPrompts(rows, sends, arrivals.switched && !sessionAdopted);
   const sendScrollsToTop = useSendScrollsToTop();
 
@@ -3807,17 +3828,18 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   if (
     sendTopState.session !== sendTopPlan.session ||
     sendTopState.promptId !== sendTopPlan.promptId ||
+    sendTopState.canonicalPromptId !== sendTopPlan.canonicalPromptId ||
     sendTopState.room !== sendTopPlan.room
   ) {
+    const samePrompt =
+      sendTopState.session === sendTopPlan.session &&
+      isSameSendTopPrompt(sendTopState, sendTopPlan.promptId, sendTopPlan.canonicalPromptId);
     setSendTopState({
       session: sendTopPlan.session,
       promptId: sendTopPlan.promptId,
+      ...(sendTopPlan.canonicalPromptId !== undefined ? { canonicalPromptId: sendTopPlan.canonicalPromptId } : {}),
       room: sendTopPlan.room,
-      ...(sendTopState.session === sendTopPlan.session &&
-      sendTopState.promptId === sendTopPlan.promptId &&
-      sendTopState.released
-        ? { released: true }
-        : {}),
+      ...(samePrompt && sendTopState.released ? { released: true } : {}),
     });
   }
   if (liveTailFloor > 0 && rows.length > 0) {
@@ -3938,7 +3960,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       const mark = all[all.length - 1];
       const before = mark ? mark.getBoundingClientRect().top : 0;
       const changedTail = tailTracker.drop();
-      const changedBlank = stackTracker.giveBlank();
+      const changedBlank = stackTracker.giveBlank(workingRef.current);
       if (!changedTail && !changedBlank) return;
       flushSync(() => {
         if (changedTail) setTailRoomState((prev) => (prev.hold === 0 ? prev : { session: prev.session, hold: 0 }));

@@ -7,14 +7,15 @@ import {
   SCROLL_PREVIOUS_ITEM_PEEK,
   StackRoomTracker,
   TailRoomTracker,
-  clampScrollTopToMax,
   computeFootRoom,
   computeLiveTailRoom,
   computeSendTopPlan,
   didTakeSession,
   geometryFromMeasurements,
   isLiveLineRow,
+  isSameSendTopPrompt,
   promptLandedInRows,
+  reconcileClampedScrollTop,
   snapshotGeometryFromMeasurements,
 } from "./tanStackRooms";
 import { initialSentPromptsState, reconcileSentPrompts } from "./useSentPrompts";
@@ -871,6 +872,65 @@ describe("send-top, footRoom, liveTailFloor, scrollTop clamp, session adoption, 
     });
     expect(whileReleased.room).toBe(544);
 
+    // Part A: When the reader scrolls back down to bottom and re-engages follow (clearing released),
+    // computeSendTopPlan immediately recomputes the updated room (244 instead of frozen 544) so
+    // stale dead space is not kept forever and followOnAppend can re-enable once the turn fills the view.
+    const refollowed = computeSendTopPlan({
+      ...baseInput,
+      measurements: expandedMeasurements,
+      prevState: { session: "s1", promptId: "u2", room: initial.room },
+    });
+    expect(refollowed.room).toBe(244);
+
+    // Part B: Optimistic local-<promptId> -> canonical user-<seq> settlement while scrolled up
+    // preserves released: true and keeps room frozen via canonicalPromptId matching.
+    const optimisticRows = [
+      row("u1", "user"),
+      row("a1", "assistant"),
+      row("local-p42", "user", {
+        pending: true,
+        delivery: { state: "sending", promptId: "p42", sessionId: "s1", sentAt: 1000 },
+      }),
+      row("t1", "activity"),
+    ];
+    const optInitial = computeSendTopPlan({
+      ...baseInput,
+      rows: optimisticRows,
+      sentPromptIds: new Set(["local-p42"]),
+      measurements: initialMeasurements,
+      prevState: { session: "s1", promptId: undefined, room: 0 },
+    });
+    expect(optInitial.promptId).toBe("local-p42");
+    expect(optInitial.canonicalPromptId).toBe("p42");
+    expect(optInitial.room).toBe(544);
+
+    const settledRows = [
+      row("u1", "user"),
+      row("a1", "assistant"),
+      row("user-7", "user", { promptId: "p42" }),
+      row("t1", "activity"),
+    ];
+    const releasedPrev = {
+      session: "s1",
+      promptId: optInitial.promptId,
+      canonicalPromptId: optInitial.canonicalPromptId,
+      room: optInitial.room,
+      released: true,
+    };
+    const settledWhileReleased = computeSendTopPlan({
+      ...baseInput,
+      rows: settledRows,
+      sentPromptIds: new Set(["local-p42", "user-7"]),
+      measurements: expandedMeasurements,
+      prevState: releasedPrev,
+    });
+    expect(settledWhileReleased.promptId).toBe("user-7");
+    expect(settledWhileReleased.canonicalPromptId).toBe("p42");
+    expect(settledWhileReleased.room).toBe(544);
+    expect(
+      isSameSendTopPrompt(releasedPrev, settledWhileReleased.promptId, settledWhileReleased.canonicalPromptId),
+    ).toBe(true);
+
     // A new prompt starts fresh even if the previous prompt was released.
     const nextRows = [...rows, row("u3", "user"), row(LIVE_THINKING, "thinking")];
     const nextPlan = computeSendTopPlan({
@@ -999,13 +1059,54 @@ describe("send-top, footRoom, liveTailFloor, scrollTop clamp, session adoption, 
     ).toBe(0);
   });
 
-  test("clampScrollTopToMax clamps stale pre-clamp scrollTop when paddingEnd shrinks while not following", () => {
-    // Before shrink, scrollTop was 1400; after paddingEnd shrank, totalHeight is 1900, viewHeight is 800 -> maxTop = 1100.
-    expect(clampScrollTopToMax(1400, 1900, 800)).toBe(1100);
-    // Within tolerance -> no clamp needed.
-    expect(clampScrollTopToMax(1100.4, 1900, 800)).toBeUndefined();
-    expect(clampScrollTopToMax(900, 1900, 800)).toBeUndefined();
-    // Content shorter than viewport clamps to 0.
-    expect(clampScrollTopToMax(200, 500, 800)).toBe(0);
+  test("reconcileClampedScrollTop syncs to real DOM scrollTop on shrink clamp without false-clamping when totalSize underestimates scrollHeight", () => {
+    // Real clamp: paddingEnd shrank so domScrollHeight = 1900 (domMaxTop = 1100), browser clamped domScrollTop to 1100.
+    expect(
+      reconcileClampedScrollTop({
+        lastScrollTop: 1400,
+        domScrollTop: 1100,
+        domScrollHeight: 1900,
+        totalSize: 1900,
+        placedTotalHeight: 1900,
+        viewHeight: 800,
+      }),
+    ).toBe(1100);
+
+    // Temporary underestimate: totalSize/placedTotalHeight dipped to 1900 while real DOM scrollHeight is still 2300
+    // and domScrollTop is still 1400 -> must NOT overwrite lastScrollTopRef or desync virtualizer.
+    expect(
+      reconcileClampedScrollTop({
+        lastScrollTop: 1400,
+        domScrollTop: 1400,
+        domScrollHeight: 2300,
+        totalSize: 1900,
+        placedTotalHeight: 1900,
+        viewHeight: 800,
+      }),
+    ).toBeUndefined();
+
+    // User scrolled up to 1200 while realMaxTop is 1500 (not a bottom clamp) -> do not intercept.
+    expect(
+      reconcileClampedScrollTop({
+        lastScrollTop: 1400,
+        domScrollTop: 1200,
+        domScrollHeight: 2300,
+        totalSize: 2300,
+        placedTotalHeight: 2300,
+        viewHeight: 800,
+      }),
+    ).toBeUndefined();
+
+    // Content shorter than viewport clamped domScrollTop to 0 -> syncs to 0.
+    expect(
+      reconcileClampedScrollTop({
+        lastScrollTop: 200,
+        domScrollTop: 0,
+        domScrollHeight: 500,
+        totalSize: 500,
+        placedTotalHeight: 500,
+        viewHeight: 800,
+      }),
+    ).toBe(0);
   });
 });

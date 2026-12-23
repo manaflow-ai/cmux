@@ -286,8 +286,13 @@ export function stackRoomFor(base: StackBase | undefined, parts: StackParts, pas
   // A stack in the page's flow, or none: nothing reaches over the view.
   if (!(parts.space > 0)) return queued.length === 0 && sends === 0 ? NONE : same(base, { ...NONE, queued, sends });
   const from = base ?? NONE;
+  const now = pass.now ?? 0;
   const rooms = sendRoomsFor(base, parts, queued, pass);
-  const until = rooms.sent > 0 ? rooms.sentUntil : undefined;
+  const clearedQuiet = !pass.running && rooms.cleared > 0 && now >= rooms.sendUntil;
+  const clearedWake = !pass.running && rooms.cleared > 0 && now < rooms.sendUntil ? rooms.sendUntil : undefined;
+  const sentWake = rooms.sent > 0 ? rooms.sentUntil : undefined;
+  const until =
+    sentWake !== undefined && clearedWake !== undefined ? Math.min(sentWake, clearedWake) : (sentWake ?? clearedWake);
   const taken = { space: parts.space, queued, card: parts.card ?? 0, ...rooms };
   if (!pass.follows) {
     const noticeHold = Math.min(parts.notice - from.notice, parts.space);
@@ -345,7 +350,7 @@ export function stackRoomFor(base: StackBase | undefined, parts: StackParts, pas
     kept: reach - own,
     over: parts.space - reach,
     opened: Math.max(0, holds.trayHold),
-    blank: heldBlank({ tailHold: 0, ...holds }),
+    blank: heldBlank({ tailHold: 0, ...holds }) + (clearedQuiet ? rooms.cleared : 0),
     until,
   });
 }
@@ -388,11 +393,22 @@ export function stackTaken(base: StackBase, parts: StackParts): StackBase {
 }
 
 /// What the room has taken once the blank room held goes (the still view's timer): the part of the tray
-/// and of the notices that left. What lies over the rows' foot stays, and so does what is kept for a
-/// send and for the reader. `base` itself with none held.
-export function stackBlankGiven(base: StackBase, parts: StackParts): StackBase {
-  if (base.tray <= parts.tray && base.notice <= parts.notice) return base;
-  return based(base, { tray: Math.min(base.tray, parts.tray), notice: Math.min(base.notice, parts.notice) });
+/// and of the notices that left, plus leftover `cleared` room once idle past `sendUntil` (so a short reply,
+/// stopped turn, or failed send never leaves dead bottom padding indefinitely). What lies over the rows'
+/// foot stays, and so does what is kept for an active send and for the reader. `base` itself with none held.
+export function stackBlankGiven(
+  base: StackBase,
+  parts: StackParts,
+  options?: { now?: number; running?: boolean },
+): StackBase {
+  const dropCleared =
+    base.cleared > 0 && options?.running !== true && (options?.now === undefined || options.now >= base.sendUntil);
+  if (base.tray <= parts.tray && base.notice <= parts.notice && !dropCleared) return base;
+  return based(base, {
+    tray: Math.min(base.tray, parts.tray),
+    notice: Math.min(base.notice, parts.notice),
+    ...(dropCleared ? { cleared: 0 } : {}),
+  });
 }
 
 /// What the room has taken once it takes the tray as it is under a view that stops following (the

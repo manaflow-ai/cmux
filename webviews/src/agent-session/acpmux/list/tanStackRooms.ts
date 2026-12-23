@@ -24,6 +24,7 @@ import {
   stackTrayGiven,
 } from "./listStackRoom";
 import { type TailRoom, type TailRows, tailRoomFor } from "./listTailRoom";
+import { canonicalPromptId } from "./useSentPrompts";
 
 /// Whether `row` is the running turn's live line at the transcript's end (listEngine.ts `isLiveLine`).
 export function isLiveLineRow(row: AcpmuxRow): boolean {
@@ -240,9 +241,9 @@ export class StackRoomTracker {
     return true;
   }
 
-  giveBlank(): boolean {
+  giveBlank(running = false): boolean {
     if (!this.base || !this.parts) return false;
-    const next = stackBlankGiven(this.base, this.parts);
+    const next = stackBlankGiven(this.base, this.parts, { now: this.clock(), running });
     if (next === this.base) return false;
     this.base = next;
     return true;
@@ -477,6 +478,7 @@ export function findActiveTurnPromptIndex(rows: readonly AcpmuxRow[]): number {
 export type SendTopState = {
   session: string | undefined;
   promptId: string | undefined;
+  canonicalPromptId?: string;
   room: number;
   released?: boolean;
 };
@@ -484,10 +486,27 @@ export type SendTopState = {
 export type SendTopPlan = {
   session: string | undefined;
   promptId: string | undefined;
+  canonicalPromptId?: string;
   room: number;
   anchored: boolean;
   anchorToRemember?: string;
 };
+
+/// Whether a prompt row matches the previously tracked `SendTopState` prompt, including across
+/// optimistic `local-<promptId>` -> canonical `user-<seq>` settlement.
+export function isSameSendTopPrompt(
+  prevState: Pick<SendTopState, "promptId" | "canonicalPromptId">,
+  promptId: string | undefined,
+  promptCanonicalId: string | undefined,
+): boolean {
+  if (!promptId) return false;
+  if (prevState.promptId === promptId) return true;
+  return (
+    promptCanonicalId !== undefined &&
+    prevState.canonicalPromptId !== undefined &&
+    prevState.canonicalPromptId === promptCanonicalId
+  );
+}
 
 /// Pure synchronous last-turn viewport floor computed directly from `measurementsCache` during render
 /// so collapsing or expanding a tool call inside an anchored turn adjusts `paddingEnd` in the exact
@@ -529,23 +548,27 @@ export function computeSendTopPlan(input: {
     return { session: sessionId, promptId: undefined, room: 0, anchored: false };
   }
   const promptIdx = findActiveTurnPromptIndex(rows);
-  const promptId = promptIdx > 0 ? rows[promptIdx]!.id : undefined;
-  if (!promptId) {
+  const promptRow = promptIdx > 0 ? rows[promptIdx] : undefined;
+  const promptId = promptRow?.id;
+  if (!promptId || !promptRow) {
     return { session: sessionId, promptId: undefined, room: 0, anchored: false };
   }
+  const promptCanonicalId = canonicalPromptId(promptRow);
   const sentHere = sentPromptIds.has(promptId);
   const anchored = sentHere || (rememberedAnchor !== undefined && rememberedAnchor === promptId);
   if (!anchored) {
     return { session: sessionId, promptId: undefined, room: 0, anchored: false };
   }
   // Once the reader scrolls up out of an anchored send (`released`), freeze `sendTopRoom` for this
-  // prompt so streaming growth or tool-call expansion does not shrink `paddingEnd` and clamp `scrollTop`.
+  // prompt (including across optimistic `local-<promptId>` -> canonical `user-<seq>` settlement) so
+  // streaming growth or tool-call expansion does not shrink `paddingEnd` and clamp `scrollTop`.
   const prevSession = prevState.session ?? "";
   const curSession = sessionId ?? "";
-  if (prevState.released && prevSession === curSession && prevState.promptId === promptId) {
+  if (prevState.released && prevSession === curSession && isSameSendTopPrompt(prevState, promptId, promptCanonicalId)) {
     return {
       session: sessionId,
       promptId,
+      ...(promptCanonicalId !== undefined ? { canonicalPromptId: promptCanonicalId } : {}),
       room: prevState.room,
       anchored: true,
       anchorToRemember: sentHere ? promptId : undefined,
@@ -557,6 +580,9 @@ export function computeSendTopPlan(input: {
     return {
       session: sessionId,
       promptId: prevSession === curSession ? prevState.promptId : undefined,
+      ...(prevSession === curSession && prevState.canonicalPromptId !== undefined
+        ? { canonicalPromptId: prevState.canonicalPromptId }
+        : {}),
       room: prevSession === curSession ? prevState.room : 0,
       anchored: true,
       anchorToRemember: sentHere ? promptId : undefined,
@@ -580,6 +606,7 @@ export function computeSendTopPlan(input: {
   return {
     session: sessionId,
     promptId,
+    ...(promptCanonicalId !== undefined ? { canonicalPromptId: promptCanonicalId } : {}),
     room: needed,
     anchored: true,
     anchorToRemember: sentHere ? promptId : undefined,
@@ -617,16 +644,26 @@ export function computeLiveTailRoom(input: {
   return Math.max(0, Math.ceil(liveTailFloor - naturalEnd));
 }
 
-/// Clamps a tracked `scrollTop` to the current layout `maxTop` when `paddingEnd` shrinks while
-/// `!following`, returning the new clamped offset or `undefined` when already within bounds.
-export function clampScrollTopToMax(
-  lastScrollTop: number,
-  totalHeight: number,
-  viewHeight: number,
-): number | undefined {
+/// Reconciles a tracked `lastScrollTop` against real DOM scroll geometry when `paddingEnd` shrinks
+/// while `!following`. Only returns `domScrollTop` when the browser actually clamped `domScrollTop`
+/// below `lastScrollTop` against the real `maxTop` (including `domScrollHeight`), so a temporarily
+/// underestimated `totalSize` never overwrites `lastScrollTop` or desyncs the virtualizer.
+export function reconcileClampedScrollTop(input: {
+  lastScrollTop: number;
+  domScrollTop: number;
+  domScrollHeight: number;
+  totalSize: number;
+  placedTotalHeight: number;
+  viewHeight: number;
+}): number | undefined {
+  const { lastScrollTop, domScrollTop, domScrollHeight, totalSize, placedTotalHeight, viewHeight } = input;
   if (viewHeight <= 0) return undefined;
-  const maxTop = Math.max(0, totalHeight - viewHeight);
-  return lastScrollTop > maxTop + 0.5 ? maxTop : undefined;
+  const domMaxTop = Math.max(0, domScrollHeight - viewHeight);
+  const realMaxTop = Math.max(0, Math.max(domScrollHeight, totalSize, placedTotalHeight) - viewHeight);
+  if (lastScrollTop > realMaxTop + 0.5 && domScrollTop < lastScrollTop - 0.5 && domScrollTop <= domMaxTop + 1) {
+    return domScrollTop;
+  }
+  return undefined;
 }
 
 /// Whether `sessionKey` adoption from an empty/sessionless new chat (`shownSession.key === ""`)
