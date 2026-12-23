@@ -24,10 +24,6 @@ package import UserNotifications
 /// automation mode.
 @MainActor
 package final class DesktopNotifier: NSObject {
-    /// A banner this notifier did not post: true when its owner took the click and calls the completion itself
-    /// (cmux Classic's, whose windows run in this process and share its notification center).
-    package static var otherOwner: ((UNNotificationResponse, @escaping () -> Void) -> Bool)?
-
     /// A banner the app asked for (for `debug.notifications`).
     package struct Posted: Hashable {
         package var id: String
@@ -458,11 +454,6 @@ extension DesktopNotifier: UNUserNotificationCenterDelegate {
 
     package nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                             withCompletionHandler completionHandler: @escaping () -> Void) {
-        if Thread.isMainThread {
-            nonisolated(unsafe) let response = response, completionHandler = completionHandler // stays on this thread
-            let taken = MainActor.assumeIsolated { Self.otherOwner?(response, completionHandler) ?? false } // main-proof: checked Thread.isMainThread just above
-            if taken { return }
-        }
         let info = response.notification.request.content.userInfo
         let id = info["notification"] as? String ?? response.notification.request.identifier
         let surface = (info["surface"] as? NSNumber)?.uint64Value

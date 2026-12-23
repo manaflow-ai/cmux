@@ -23,21 +23,23 @@ macOS runs one app per bundle id, so Classic runs inside this app's process, as 
 
 | Thing | Owner |
 | --- | --- |
-| App delegate, updates, crash reports, Dock icon, notification delegate, links, file types, Services | cmux. Classic's own are off. |
+| App delegate, updates, crash reports, Dock icon and badge, links, file types, Services | cmux. Classic's own are off. |
 | Events | A Classic window's events go straight to AppKit; cmux's shortcuts do not see them (`CmuxApplication.isClassicWindow`). |
 | Menu bar | Classic's while a Classic window is key, else cmux's. |
-| Quit | cmux asks first, then Classic asks about its busy terminals and saves. A Cancel in either keeps both open. |
+| Quit | cmux asks first, then Classic asks about its busy terminals and saves. A Cancel in either keeps both open. Restart to Update asks too, and Update When Idle waits while a Classic terminal is busy. |
 | Dock click | The window that was in front, from either side. |
-| Notification click | The side that posted it, by category. |
+| Notification click | The side that posted it, by category: Classic takes the notification center's delegate and passes on what is not its own. |
+| Process environment | Nobody writes it after launch: cmux's libghostty holds it (`ProcessEnvironmentGuard`). |
 | Sign-in | Shared: one Keychain item, as cmux already did on purpose. Signing out in one signs out the other. |
 | Preferences | One domain. The keys both use are the sign-in's, the update settings', telemetry and language, and they mean the same. |
-| Control socket | Classic's stays Classic's, so its CLI and hooks work in its terminals; cmux's is `~/.local/state/cmux-next/cmux.sock`. |
+| Control socket | Classic's stays Classic's, so its CLI and hooks work in its terminals; cmux's is `~/.local/state/cmux-next/cmux.sock`. In a build with another id both would be one path, so Classic adds `-classic`. |
 | Settings file | Classic reads `~/.config/cmux/cmux.json`; cmux reads `~/.config/cmux-next/`. |
 
 ## What Classic does not do here
 
 - Updates, the menu bar icon, the system-wide shortcut, the Dock icon choice, Computer Use's helper app and the Cloud
   tunnel extension: cmux has its own, or they need an app of their own.
+- The Dock badge, and its own usage statistics and crash reports.
 - Pairing with an iPhone: the Mac's pairing is cmux's.
 - On macOS 14.0 to 14.3 the menu bar stays cmux's while a Classic window is key. Classic's shortcuts still work.
 
@@ -45,6 +47,7 @@ macOS runs one app per bundle id, so Classic runs inside this app's process, as 
 
 - One process: a crash in Classic closes cmux too. cmux's terminals run in its daemon and survive; Classic's end, as
   they did when Classic crashed.
+- Classic does not open while another copy of cmux runs under the same id: both would save one session file.
 - cmux brought Classic's workspaces over at the first launch. The same agent chat resumed on both sides has two
   writers, so use it on one.
 

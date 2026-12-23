@@ -55,9 +55,7 @@ enum WindowHandlers {
         registry.debugActions = DebugActionGate(isOn: { [weak services = context.services] in
             services?.settings.map { InternalDeveloperModeSetting().value(in: $0.snapshot.root) } ?? false
         })
-        let classic = context.services.classic
-        ClassicWindowHandlers.bind(into: registry, classic: classic)
-        DesktopNotifier.otherOwner = { classic.takes($0, completion: $1) }
+        ClassicWindowHandlers.bind(into: registry, classic: context.services.classic)
         registry.bind("about", run: { _ in
             context.activateApp()
             context.services.updater.showAboutPanel()

@@ -176,7 +176,7 @@ index d39f2e17d4d7..0a88418cef37 100644
  /// ```
  public struct GhosttyThemeDirectories {
 diff --git a/Packages/macOS/CmuxNotifications/Sources/CmuxNotifications/NotificationDeliveryCoordinator.swift b/Packages/macOS/CmuxNotifications/Sources/CmuxNotifications/NotificationDeliveryCoordinator.swift
-index 13d6139aac8c..e690f9138f87 100644
+index 13d6139aac8c..0c7ee86725a4 100644
 --- a/Packages/macOS/CmuxNotifications/Sources/CmuxNotifications/NotificationDeliveryCoordinator.swift
 +++ b/Packages/macOS/CmuxNotifications/Sources/CmuxNotifications/NotificationDeliveryCoordinator.swift
 @@ -55,7 +55,7 @@ public final class NotificationDeliveryCoordinator {
@@ -184,7 +184,7 @@ index 13d6139aac8c..e690f9138f87 100644
      /// degrade to missing categories rather than a blocked main actor.
      public func configureUserNotifications(delegate: any UNUserNotificationCenterDelegate) {
 -        center.setDelegate(delegate)
-+        // The host app is the notification center's delegate and hands Classic its own responses.
++        // The delegate is `ClassicNotificationRouter`, which also serves the host app.
          let categories = notificationCategories()
          categoryInstallationTask?.cancel()
          categoryInstallationTask = Task { [center] in
@@ -210,6 +210,23 @@ index 13d6139aac8c..e690f9138f87 100644
      /// Presentation options for a notification delivered while the app is in
      /// the foreground. `keepsSoundQuiet` drops the sound for a banner whose
      /// target pane became focused after the banner was scheduled.
+diff --git a/Packages/macOS/CmuxSettings/Sources/CmuxSettings/SocketControl/SocketControlSettings.swift b/Packages/macOS/CmuxSettings/Sources/CmuxSettings/SocketControl/SocketControlSettings.swift
+index 24b01a70e590..3ca2cd09122f 100644
+--- a/Packages/macOS/CmuxSettings/Sources/CmuxSettings/SocketControl/SocketControlSettings.swift
++++ b/Packages/macOS/CmuxSettings/Sources/CmuxSettings/SocketControl/SocketControlSettings.swift
+@@ -176,6 +176,12 @@ public struct SocketControlSettings {
+             probeStableDefaultPathEntry: probeStableDefaultPathEntry
+         )
+ 
++        // The host app listens on the path a test build's id names (and `CMUX_SOCKET_PATH`), so Classic in such a
++        // build takes the one beside it. A release's paths differ on their own.
++        if case .stable = SocketPathMarkerFiles.variant(bundleIdentifier: bundleIdentifier, environment: environment) {} else {
++            return fallback.replacingOccurrences(of: ".sock", with: "-classic.sock", options: [.anchored, .backwards])
++        }
++
+         guard let override = environment["CMUX_SOCKET_PATH"], !override.isEmpty else {
+             return fallback
+         }
 diff --git a/Packages/macOS/CmuxSidebarInterpreterService/Sources/CmuxSidebarInterpreterClient/ClassicWorkerExecutable.swift b/Packages/macOS/CmuxSidebarInterpreterService/Sources/CmuxSidebarInterpreterClient/ClassicWorkerExecutable.swift
 new file mode 100644
 index 000000000000..eed748abd29c
@@ -271,6 +288,19 @@ index 841a1e5c2ed3..982e394fcdfc 100644
              ?? URL(fileURLWithPath: CommandLine.arguments[0])
          self.locationOwnershipScope = locationOwnershipScope
          self.cameraCleanupOwnershipScope = cameraCleanupOwnershipScope
+diff --git a/Packages/macOS/CmuxTerminal/Sources/CmuxTerminal/Spawn/TerminalSurface+StartupEnvironment.swift b/Packages/macOS/CmuxTerminal/Sources/CmuxTerminal/Spawn/TerminalSurface+StartupEnvironment.swift
+index 853222b1b806..038f975aa721 100644
+--- a/Packages/macOS/CmuxTerminal/Sources/CmuxTerminal/Spawn/TerminalSurface+StartupEnvironment.swift
++++ b/Packages/macOS/CmuxTerminal/Sources/CmuxTerminal/Spawn/TerminalSurface+StartupEnvironment.swift
+@@ -62,6 +62,8 @@ extension TerminalSurface {
+         to environment: inout [String: String],
+         protectedKeys: inout Set<String>
+     ) {
++        // Colors in terminal programs even when the launcher's environment has NO_COLOR (empty counts as unset).
++        if getenv("NO_COLOR") != nil { environment["NO_COLOR"] = "" }
+         environment["TERM"] = managedTerminalType
+         protectedKeys.insert("TERM")
+         environment["COLORTERM"] = managedColorTerm
 diff --git a/Packages/macOS/CmuxTerminal/Sources/CmuxTerminal/Surface/TerminalSurface+AgentCommandShimLifecycle.swift b/Packages/macOS/CmuxTerminal/Sources/CmuxTerminal/Surface/TerminalSurface+AgentCommandShimLifecycle.swift
 index c22a51476040..5b98645080f3 100644
 --- a/Packages/macOS/CmuxTerminal/Sources/CmuxTerminal/Surface/TerminalSurface+AgentCommandShimLifecycle.swift
@@ -369,6 +399,21 @@ index 6c914a1c4307..e8ecea3b5ece 100644
          )
      }
  
+diff --git a/Packages/macOS/CmuxTerminalCore/Sources/CmuxTerminalCore/Interop/GhosttyRuntimeCInterop.swift b/Packages/macOS/CmuxTerminalCore/Sources/CmuxTerminalCore/Interop/GhosttyRuntimeCInterop.swift
+index 459b7aa4b33f..88831dc9bb8d 100644
+--- a/Packages/macOS/CmuxTerminalCore/Sources/CmuxTerminalCore/Interop/GhosttyRuntimeCInterop.swift
++++ b/Packages/macOS/CmuxTerminalCore/Sources/CmuxTerminalCore/Interop/GhosttyRuntimeCInterop.swift
+@@ -33,10 +33,6 @@ public struct GhosttyRuntimeCInterop {
+             return initializationResult
+         }
+ 
+-        if getenv("NO_COLOR") != nil {
+-            unsetenv("NO_COLOR")
+-        }
+-
+         let result = ghostty_init(UInt(CommandLine.argc), CommandLine.unsafeArgv)
+         // ghostty_init applies the user's locale. Config parsing can now be the
+         // first caller, before GhosttyApp's own re-pin, so restore the
 diff --git a/Sources/AgentExecutableResolver.swift b/Sources/AgentExecutableResolver.swift
 index 6001d9453573..2ecc5f34342c 100644
 --- a/Sources/AgentExecutableResolver.swift
@@ -796,20 +841,27 @@ index f85e4b0f816f..9b951f6360f3 100644
                  errorAlert.alertStyle = .warning
                  errorAlert.messageText = String(
 diff --git a/Sources/AppDelegate.swift b/Sources/AppDelegate.swift
-index a71fcac0125f..847152a5f1a2 100644
+index a71fcac0125f..16db23358c95 100644
 --- a/Sources/AppDelegate.swift
 +++ b/Sources/AppDelegate.swift
-@@ -1400,6 +1400,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+@@ -1400,6 +1400,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
      private var preconfirmedMainWindowCloses: Set<ObjectIdentifier> = []
      // Avoid showing the quit warning twice after confirmation.
      private var isQuitWarningConfirmed = false
 +
 +    /// The host decided this quit already (an update's relaunch, a signal, a script).
-+    func quitsWithoutAsking() { isQuitWarningConfirmed = true }
++    func quitsWithoutAsking() {
++        // A question Cmd-Q left open would refuse this quit.
++        if !activeQuitConfirmationOwnsTerminateRequest { activeQuitConfirmationAlertPresenter?.dismiss() }
++        isQuitWarningConfirmed = true
++    }
++
++    /// The host did not quit after all: the next quit asks again.
++    func quitWasRefused() { isQuitWarningConfirmed = false }
      /// Set when Sparkle is about to relaunch to finish an update, so the terminate it
      /// requests next skips the quit confirmation the user already gave by installing.
      private var isRelaunchingForUpdate = false
-@@ -1500,7 +1503,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+@@ -1500,7 +1510,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 for: .applicationSupportDirectory,
                 in: .userDomainMask
             ).first,
@@ -818,7 +870,7 @@ index a71fcac0125f..847152a5f1a2 100644
                 .appendingPathComponent("bin/cmux", isDirectory: false),
             fileManager.isExecutableFile(atPath: runnerExecutableURL.path) {
              let broker = SudoBroker(
-@@ -1536,10 +1539,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+@@ -1536,10 +1546,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
              executableURL: URL(fileURLWithPath: "/usr/bin/sample")
          )
          let processIdentifier = ProcessInfo.processInfo.processIdentifier
@@ -831,7 +883,7 @@ index a71fcac0125f..847152a5f1a2 100644
              forInfoDictionaryKey: "CFBundleVersion"
          ) as? String ?? "unknown"
          mainThreadHangWatchdog = MainThreadHangWatchdog(
-@@ -1574,7 +1577,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+@@ -1574,7 +1584,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
          // delegate lifecycles that bypass the normal SwiftUI path.
          captureSessionLaunchStateIfNeeded()
          Self.shared = self
@@ -839,7 +891,7 @@ index a71fcac0125f..847152a5f1a2 100644
          AgentChatThemeSync.start()
          // Inverts the surface registry's legacy AppDelegate.shared reach-up:
          // the registry asks this delegate (via MainWindowRouteRetiring) to
-@@ -1712,14 +1714,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+@@ -1712,14 +1721,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
          CmuxTuiSurfaceProviderRegistry.shared.start(catalog: .shared)
          let env = ProcessInfo.processInfo.environment
          let telemetryEnabled = TelemetrySettings.enabledForCurrentLaunch
@@ -858,7 +910,7 @@ index a71fcac0125f..847152a5f1a2 100644
          StartupBreadcrumbLog.append(
              "appDelegate.didFinish.begin",
              fields: [
-@@ -1732,13 +1730,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+@@ -1732,13 +1737,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
          systemAppearanceObserver.startObserving()
          accentColorObserver.startObserving()
          BrowserSystemProxyWatcher.shared.startObserving()
@@ -872,7 +924,7 @@ index a71fcac0125f..847152a5f1a2 100644
          if !isRunningUnderXCTest {
              startSudoApprovalCoordinator()
          }
-@@ -1750,9 +1741,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+@@ -1750,9 +1748,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
              AgentMessageCenter.warmStoreOffMain()
          }
  
@@ -882,7 +934,7 @@ index a71fcac0125f..847152a5f1a2 100644
          // Install the Feed (workstream) store. Separate from the transport
          // wiring: the store is a plain singleton here, and the socket
          // `feed.*` V2 verbs in `TerminalController` push into it directly
-@@ -1835,87 +1823,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+@@ -1835,87 +1830,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
          }
  #endif
  
@@ -970,7 +1022,7 @@ index a71fcac0125f..847152a5f1a2 100644
          // `DisableTelemetry` (MDM) also stops the remote feature-flag fetch: it
          // carries the same anonymous install id, and flags then use their
          // built-in defaults.
-@@ -1923,39 +1830,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+@@ -1923,39 +1837,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
              CmuxFeatureFlags.shared.start()
          }
  
@@ -1010,7 +1062,7 @@ index a71fcac0125f..847152a5f1a2 100644
          }
          titlebarAccessoryController.start()
          windowDecorationsController.start()
-@@ -1974,10 +1852,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+@@ -1974,10 +1859,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
              GlobalSearchCoordinator.shared.start()
              sentryStartMemoryContextRefresh()
          }
@@ -1021,7 +1073,7 @@ index a71fcac0125f..847152a5f1a2 100644
  
          StartupBreadcrumbLog.append("appDelegate.didFinish.bootstrap.begin")
          // Cover delegate lifecycles where SwiftUI has not called configure yet;
-@@ -1998,8 +1874,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+@@ -1998,8 +1881,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
              updateLog.append("ui test trigger update check detected")
              DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
                  guard let self else { return }
@@ -1032,7 +1084,7 @@ index a71fcac0125f..847152a5f1a2 100644
                  if UpdateTestSupport(model: self.updateController.model, log: updateLog).performMockFeedCheckIfNeeded() {
                      return
                  }
-@@ -2039,7 +1915,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+@@ -2039,7 +1922,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                      self.openNewMainWindow(nil)
                  }
                  self.moveUITestWindowToTargetDisplayIfNeeded()
@@ -1041,7 +1093,18 @@ index a71fcac0125f..847152a5f1a2 100644
                  // On headless CI runners, activate() silently fails (no GUI session).
                  // Force windows visible so the terminal surface starts rendering.
                  for window in self.mainWindowsForVisibilityController() {
-@@ -2201,7 +2077,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+@@ -2165,10 +2048,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+         sentryBreadcrumb("app.didBecomeActive", category: "lifecycle", data: [
+             "tabCount": tabManager?.tabs.count ?? 0
+         ])
+-        if TelemetrySettings.enabledForCurrentLaunch && !isRunningUnderXCTestCached {
+-            refreshProductAnalyticsActivityContext()
+-            PostHogAnalytics.shared.trackActive(reason: "didBecomeActive")
+-        }
+         // A Mac that slept through the reply nudge picks parked replies up here.
+         PhoneReplyInboxCoordinator.shared.sweepSoon(reason: "app-activation")
+         // Reconcile pairing on wake so an opted-in Mac resumes and an opted-out
+@@ -2201,7 +2080,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
      private func replyToTerminateOnce(_ shouldTerminate: Bool) {
          guard !didReplyToTerminate else { return }
          didReplyToTerminate = true
@@ -1050,7 +1113,7 @@ index a71fcac0125f..847152a5f1a2 100644
          terminateCleanupWatchdogTask?.cancel()
          terminateCleanupWatchdogTask = nil
          terminateOwnedCleanupTask = nil
-@@ -2304,7 +2180,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+@@ -2304,7 +2183,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                  }
                  guard !Task.isCancelled else { return }
                  await CloudNotificationSyncHub.shared.persistenceStore.drain()
@@ -1058,7 +1121,7 @@ index a71fcac0125f..847152a5f1a2 100644
                  self.replyToTerminateOnce(true)
              }
              terminateOwnedCleanupTask = cleanupTask
-@@ -2333,7 +2208,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+@@ -2333,7 +2211,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                  try? await ContinuousClock().sleep(for: cleanupDeadline)
                  guard !Task.isCancelled else { return }
                  if self.terminateCleanupPhase == .agentTermination {
@@ -1066,7 +1129,7 @@ index a71fcac0125f..847152a5f1a2 100644
                      await cleanupTask.value
                      return
                  }
-@@ -2350,7 +2224,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+@@ -2350,7 +2227,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                          )
                          ClosedItemHistoryStore.shared.flushPendingSaves()
                      }
@@ -1074,7 +1137,7 @@ index a71fcac0125f..847152a5f1a2 100644
                      self.replyToTerminateOnce(true)
                      return
                  }
-@@ -2451,9 +2324,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+@@ -2451,9 +2327,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
              clearMarkedRemoteTmuxKills()
              StartupBreadcrumbLog.append("appDelegate.shouldTerminate.reply", fields: ["shouldQuit": "0"])
          }
@@ -1084,7 +1147,7 @@ index a71fcac0125f..847152a5f1a2 100644
          replyToTerminateOnce(shouldQuit)
      }
  
-@@ -2517,7 +2387,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+@@ -2517,7 +2390,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
              if deferTerminateForOwnedCleanupAndFreshSnapshot(reason: reason) {
                  return .terminateLater
              }
@@ -1092,7 +1155,7 @@ index a71fcac0125f..847152a5f1a2 100644
              StartupBreadcrumbLog.append("appDelegate.shouldTerminate.terminateNow", fields: ["reason": reason])
              return .terminateNow
          }
-@@ -2556,7 +2425,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+@@ -2556,7 +2428,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
  
      @discardableResult
      private func closeAllWebInspectorsBeforeAppTeardown() -> Int {
@@ -1101,7 +1164,7 @@ index a71fcac0125f..847152a5f1a2 100644
      }
      func applicationWillTerminate(_ notification: Notification) {
          cloudWorkspaceOperationController?.cancelAll()
-@@ -2578,7 +2447,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+@@ -2578,7 +2450,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
              _ = saveSessionSnapshotIncludingProcessDetectedIndexes(includeScrollback: true, removeWhenEmpty: false)
          }
          ClosedItemHistoryStore.shared.flushPendingSaves()
@@ -1109,7 +1172,19 @@ index a71fcac0125f..847152a5f1a2 100644
          sentryStopMemoryContextRefresh()
          // Plain quit detaches local ssh clients; explicit close already killed marked sessions.
          remoteTmuxController.detachAll()
-@@ -6724,7 +6592,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+@@ -2843,11 +2714,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+         }
+         let task = Task {
+             let pendingCrash = await GhosttyCrashBreadcrumb.pendingCrashFromDefaultStorage()
+-            if let pendingCrash {
+-                // Mirror the previous run's crash into PostHog Error Tracking
+-                // so crash rate is comparable by app version (#12717).
+-                PostHogAnalytics.shared.captureCrashException(pendingCrash: pendingCrash)
+-            }
+             return pendingCrash
+         }
+         pendingCrashScanTask = task
+@@ -6724,7 +6590,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                    // windowless owner collides with an unrelated live window
                    // carrying the same identifier, closing by UUID must fail
                    // closed rather than finalizing the owner's manager.
@@ -1118,7 +1193,7 @@ index a71fcac0125f..847152a5f1a2 100644
                        mainWindowId(from: $0) == windowId
                    }) else {
                  return false
-@@ -7258,7 +7126,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+@@ -7258,7 +7124,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
          }
  #endif
          guard let workspace = tabManager?.selectedWorkspace,
@@ -1127,7 +1202,7 @@ index a71fcac0125f..847152a5f1a2 100644
                FileManager.default.isExecutableFile(atPath: cliURL.path) else {
              return false
          }
-@@ -8178,7 +8046,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+@@ -8178,7 +8044,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
          if let window {
              if !window.isKeyWindow {
                  if !NSApp.isActive {
@@ -1136,7 +1211,7 @@ index a71fcac0125f..847152a5f1a2 100644
                  }
                  window.makeKeyAndOrderFront(nil)
              }
-@@ -12403,7 +12271,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+@@ -12403,7 +12269,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
              return
          }
  
@@ -1145,7 +1220,7 @@ index a71fcac0125f..847152a5f1a2 100644
              window.contentView?.layoutSubtreeIfNeeded()
              if windowIndex == 0 {
                  window.contentView?.displayIfNeeded()
-@@ -12657,7 +12525,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+@@ -12657,7 +12523,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
          // few seconds; keep the deadline generous so the test doesn't flake.
          let deadline = Date().addingTimeInterval(20.0)
          func hasMainTerminalWindow() -> Bool {
@@ -1154,7 +1229,7 @@ index a71fcac0125f..847152a5f1a2 100644
                  guard let raw = window.identifier?.rawValue else { return false }
                  return raw == "cmux.main" || raw.hasPrefix("cmux.main.")
              }
-@@ -12735,7 +12603,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+@@ -12735,7 +12601,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
  
          let deadline = Date().addingTimeInterval(20.0)
          func mainWindowContextForUITest() -> (window: NSWindow, context: MainWindowContext)? {
@@ -1163,7 +1238,7 @@ index a71fcac0125f..847152a5f1a2 100644
                  guard let raw = window.identifier?.rawValue else { continue }
                  guard raw == "cmux.main" || raw.hasPrefix("cmux.main.") else { continue }
                  guard let context = self.contextForMainTerminalWindow(window),
-@@ -14302,7 +14170,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+@@ -14302,7 +14168,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
              "windowRouteFailure": "",
          ], at: path)
  
@@ -1172,7 +1247,7 @@ index a71fcac0125f..847152a5f1a2 100644
                FileManager.default.isExecutableFile(atPath: cliURL.path) else {
              writeMultiWindowNotificationTestData([
                  "windowRouteStatus": "0",
-@@ -14635,7 +14503,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+@@ -14635,7 +14501,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
      /// Installs event routing and stale SwiftUI proxy guards once during application setup.
      private func installWindowResponderSwizzles() {
          TextViewUndoRegistrationLifetime.install()
@@ -1180,7 +1255,7 @@ index a71fcac0125f..847152a5f1a2 100644
          _ = Self.didInstallApplicationSendActionSwizzle
          _ = Self.didInstallApplicationSendEventSwizzle
          _ = Self.didInstallWindowKeyEquivalentSwizzle
-@@ -14646,7 +14513,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+@@ -14646,7 +14511,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
  
      private func installShortcutMonitor() {
          // Local monitor only receives events when app is active (not global)
@@ -1189,7 +1264,7 @@ index a71fcac0125f..847152a5f1a2 100644
              matching: [.keyDown, .keyUp, .flagsChanged, .systemDefined]
          ) { [weak self] event in
              guard let self else { return event }
-@@ -14879,7 +14746,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+@@ -14879,7 +14744,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
      }
  
      func installReloadConfigurationMenuItemAction() {
@@ -1198,7 +1273,7 @@ index a71fcac0125f..847152a5f1a2 100644
          appMenu.delegate = self
          configureReloadConfigurationMenuItem(in: appMenu)
      }
-@@ -14895,7 +14762,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+@@ -14895,7 +14760,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
      }
  
      func menuNeedsUpdate(_ menu: NSMenu) {
@@ -1207,7 +1282,7 @@ index a71fcac0125f..847152a5f1a2 100644
          configureReloadConfigurationMenuItem(in: menu)
      }
  
-@@ -15127,7 +14994,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+@@ -15127,7 +14992,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
              String(localized: "dialog.closePane.title", defaultValue: "Close pane?"),
              String(localized: "dialog.closeWindow.title", defaultValue: "Close window?"),
          ]
@@ -1216,7 +1291,7 @@ index a71fcac0125f..847152a5f1a2 100644
              .compactMap { $0 as? NSPanel }
              .first { panel in
                  guard panel.isVisible, let root = panel.contentView else { return false }
-@@ -18580,7 +18447,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+@@ -18580,7 +18445,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
      }
  
      private func disableNativeTabbingShortcut() {
@@ -1225,7 +1300,7 @@ index a71fcac0125f..847152a5f1a2 100644
          disableMenuItemShortcut(in: menu, action: #selector(NSWindow.toggleTabBar(_:)))
      }
  
-@@ -18784,7 +18651,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+@@ -18784,7 +18649,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
              if !app.isTerminated {
                  _ = app.forceTerminate()
              }
@@ -1234,7 +1309,7 @@ index a71fcac0125f..847152a5f1a2 100644
          }
      }
  
-@@ -19139,7 +19006,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+@@ -19139,7 +19004,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
          guard let windowId = mainWindowId(from: window),
                let route = recoverableMainWindowRoute(windowId: windowId),
                route.window === window,
@@ -1243,7 +1318,7 @@ index a71fcac0125f..847152a5f1a2 100644
                let manager = route.tabManager else {
              return false
          }
-@@ -19487,7 +19354,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+@@ -19487,7 +19352,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                  closedWindowHistorySuppressedWindowIds.insert(windowId)
              }
              if let exactWindow,
@@ -1252,7 +1327,7 @@ index a71fcac0125f..847152a5f1a2 100644
                  var vetoed = false
                  withPreconfirmedMainWindowClose(closeAlreadyConfirmed ? exactWindow : nil) {
                      if let onCancelled,
-@@ -19659,6 +19526,7 @@ private extension NSApplication {
+@@ -19659,6 +19524,7 @@ private extension NSApplication {
      }
  
      @objc func cmux_applicationSendEvent(_ event: NSEvent) {
@@ -1260,7 +1335,7 @@ index a71fcac0125f..847152a5f1a2 100644
          // WebKit sends a key no page handled back through here, to the key
          // window. For a key browser automation typed into a tab that is the
          // user's window: its terminal would get the text and its menus the
-@@ -19733,6 +19601,7 @@ private extension NSApplication {
+@@ -19733,6 +19599,7 @@ private extension NSApplication {
      }
  
      @objc func cmux_sendAction(_ action: Selector, to target: Any?, from sender: Any?) -> Bool {
@@ -1268,7 +1343,7 @@ index a71fcac0125f..847152a5f1a2 100644
          if AppDelegate.shared?.handleDetachedInspectorWindowCloseAction(
              action: action,
              target: target,
-@@ -19846,6 +19715,7 @@ private extension NSWindow {
+@@ -19846,6 +19713,7 @@ private extension NSWindow {
      }
  
      @objc func cmux_makeFirstResponder(_ responder: NSResponder?) -> Bool {
@@ -1276,7 +1351,7 @@ index a71fcac0125f..847152a5f1a2 100644
          if AppDelegate.shared?.browserFirstResponderBypass.isActive == true {
  #if DEBUG
              cmuxDebugLog(
-@@ -19987,6 +19857,7 @@ private extension NSWindow {
+@@ -19987,6 +19855,7 @@ private extension NSWindow {
      }
  
      @objc func cmux_sendEvent(_ event: NSEvent) {
@@ -1284,7 +1359,7 @@ index a71fcac0125f..847152a5f1a2 100644
          let cloudMountKeyEventForwarded =
              AppDelegate.shared?.forwardCloudMountKeyEvent(window: self, event: event) == true
          if cloudMountKeyEventForwarded {
-@@ -20151,6 +20022,7 @@ private extension NSWindow {
+@@ -20151,6 +20020,7 @@ private extension NSWindow {
      }
  
      @objc func cmux_performKeyEquivalent(with event: NSEvent) -> Bool {
@@ -1292,7 +1367,7 @@ index a71fcac0125f..847152a5f1a2 100644
  #if DEBUG
          let typingTimingStart = CmuxTypingTiming.start()
          defer {
-@@ -20569,7 +20441,7 @@ private extension NSWindow {
+@@ -20569,7 +20439,7 @@ private extension NSWindow {
  #endif
                  return true
              }
@@ -1301,7 +1376,7 @@ index a71fcac0125f..847152a5f1a2 100644
              let consumedByMenu = mainMenu.performKeyEquivalent(with: event)
  #if DEBUG
              if browserZoomShortcutTraceCandidate(
-@@ -20909,7 +20781,7 @@ extension AppDelegate: UpdateActionDelegate, UpdateActionsHost {
+@@ -20909,7 +20779,7 @@ extension AppDelegate: UpdateActionDelegate, UpdateActionsHost {
          isRelaunchingForUpdate = true
          persistSessionForUpdateRelaunch()
          NSApp.invalidateRestorableState()
@@ -1429,11 +1504,36 @@ index 968299938a47..f47b7b9d6599 100644
          guard let cliURL,
                FileManager.default.isExecutableFile(atPath: cliURL.path) else {
              if presentsFailureAlert {
+diff --git a/Sources/CmuxLifecycleEventPublishing.swift b/Sources/CmuxLifecycleEventPublishing.swift
+index 72962fa1b17c..7a25f613ad55 100644
+--- a/Sources/CmuxLifecycleEventPublishing.swift
++++ b/Sources/CmuxLifecycleEventPublishing.swift
+@@ -1,3 +1,4 @@
++import CmuxFoundation
+ import Foundation
+ import AppKit
+ import Bonsplit
+@@ -273,6 +274,7 @@ extension AppDelegate {
+     func handleCmuxWindowBecameKey(_ note: Notification) {
+         guard let window = note.object as? NSWindow else { return }
+         MainActor.assumeIsolated {
++            guard ClassicHost.owns(window) else { return }
+             let context = senderRelativeMainWindowContext(for: window)
+             setActiveMainWindow(window)
+             if let windowId = mainWindowId(from: window) {
+@@ -293,6 +295,7 @@ extension AppDelegate {
+     func handleCmuxWindowResignedKey(_ note: Notification) {
+         guard let window = note.object as? NSWindow else { return }
+         MainActor.assumeIsolated {
++            guard ClassicHost.owns(window) else { return }
+             if let windowId = mainWindowId(from: window) {
+                 publishCmuxWindowLifecycle(
+                     name: "window.unkeyed",
 diff --git a/Sources/CmuxMain.swift b/Sources/CmuxMain.swift
-index b2b59ec9fade..4e3f61f37f91 100644
+index b2b59ec9fade..336f9d52016d 100644
 --- a/Sources/CmuxMain.swift
 +++ b/Sources/CmuxMain.swift
-@@ -1,73 +1,266 @@
+@@ -1,73 +1,326 @@
 -import Bonsplit
 +import AppKit
 +import CmuxAuthRuntime
@@ -1462,6 +1562,26 @@ index b2b59ec9fade..4e3f61f37f91 100644
 -        // switches to its own domain.
 -        TestProcessDefaults.installIfHostingTests()
 -        runStartup()
+-    }
+-
+-    /// Runs the ordered startup steps shared by the process entry point and its
+-    /// startup-order regression test.
+-    static func runStartup(
+-        defaults: UserDefaults = .standard,
+-        raiseFileDescriptorLimit: () -> Void = {
+-            FileDescriptorLimitController().raiseSoftLimitIfNeeded()
+-        },
+-        writeAppHostReceipt: () -> Void = {
+-            AppHostProcessReceipt.writeIfRequired()
+-        },
+-        routeWorkers: () -> Void = {
+-            CmuxWorkerEntrypoint(arguments: CommandLine.arguments).runIfRequested()
+-        },
+-        preloadSigningSecret: () -> Void = {
+-            SurfaceResumeApprovalStore.preloadSigningSecret()
+-        },
+-        launchApp: () -> Void = {
+-            cmuxApp.main()
 +/// Runs one of Classic's own worker processes (paste preparation, sidebar rendering, Simulator).
 +///
 +/// `cmux-classic-worker` loads this bundle and calls it, so a crash or hang there ends only the worker.
@@ -1482,14 +1602,14 @@ index b2b59ec9fade..4e3f61f37f91 100644
 +    func prepareToQuit(asking: Bool, reply: @escaping (Bool) -> Void)
 +    func willTerminate()
 +    func open(_ url: URL) -> Bool
-+    func ownsNotification(category: String) -> Bool
-+    func receive(_ response: UNNotificationResponse, completion: @escaping () -> Void)
++    var windowsChanged: (() -> Void)? { get set }
++    var hasBusyTerminals: Bool { get }
++    func quitWasRefused()
 +}
 +
 +/// What the host app calls: Classic as windows of the running cmux.
 +///
-+/// The host keeps the process: `NSApp.delegate`, the menu bar, updates, crash reports and the notification
-+/// delegate. It loads the bundle the first time someone opens a Classic window, makes one of these
++/// The host keeps the process: `NSApp.delegate`, the menu bar, updates, crash reports and the Dock icon. It loads the bundle the first time someone opens a Classic window, makes one of these
 +/// (`NSPrincipalClass`) and calls the methods below, all on the main thread.
 +@MainActor
 +@objc(CmuxClassicEntry)
@@ -1499,6 +1619,10 @@ index b2b59ec9fade..4e3f61f37f91 100644
 +    private var app: cmuxApp?
 +    private var quitReply: ((Bool) -> Void)?
 +    private var appearance: NSAppearance?
++    private var notifications: ClassicNotificationRouter?
++
++    /// Called when a window became key or closed, Classic's or the host's.
++    var windowsChanged: (() -> Void)?
 +
 +    /// Opens a Classic window: the first call starts Classic and reopens the windows it last had.
 +    func openWindow() {
@@ -1512,6 +1636,8 @@ index b2b59ec9fade..4e3f61f37f91 100644
 +        self.app = app
 +        observeActivation()
 +        app.appDelegate.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
++        notifications = ClassicNotificationRouter(classic: app.appDelegate, host: UNUserNotificationCenter.current().delegate)
++        UNUserNotificationCenter.current().delegate = notifications
 +        app.bootstrapMainWindowScene()
 +    }
 +
@@ -1534,26 +1660,8 @@ index b2b59ec9fade..4e3f61f37f91 100644
 +    func menuBar(titles: [String: String], appItems: [NSMenuItem], editMenu: NSMenu, windowItems: [NSMenuItem]) -> NSMenu? {
 +        guard let app, #available(macOS 14.4, *) else { return nil }
 +        return ClassicMenuBar.make(app: app, titles: titles, appItems: appItems, editMenu: editMenu, windowItems: windowItems)
-     }
- 
--    /// Runs the ordered startup steps shared by the process entry point and its
--    /// startup-order regression test.
--    static func runStartup(
--        defaults: UserDefaults = .standard,
--        raiseFileDescriptorLimit: () -> Void = {
--            FileDescriptorLimitController().raiseSoftLimitIfNeeded()
--        },
--        writeAppHostReceipt: () -> Void = {
--            AppHostProcessReceipt.writeIfRequired()
--        },
--        routeWorkers: () -> Void = {
--            CmuxWorkerEntrypoint(arguments: CommandLine.arguments).runIfRequested()
--        },
--        preloadSigningSecret: () -> Void = {
--            SurfaceResumeApprovalStore.preloadSigningSecret()
--        },
--        launchApp: () -> Void = {
--            cmuxApp.main()
++    }
++
 +    /// Asks Classic to finish: its quit question when `asking` and a terminal is busy, then its last session save.
 +    /// `reply` gets false when the person cancels.
 +    func prepareToQuit(asking: Bool, reply: @escaping (Bool) -> Void) {
@@ -1565,32 +1673,8 @@ index b2b59ec9fade..4e3f61f37f91 100644
 +        case .terminateCancel: replyToQuit(false)
 +        default: break
          }
--    ) {
--        installCrashOnExceptionsPolicy(defaults: defaults)
--        raiseFileDescriptorLimit()
--        writeAppHostReceipt()
--#if DEBUG
--        // Bonsplit's `dlog` and the app's `cmuxDebugLog` resolve the same
--        // debug log file. Route bonsplit through the shared writer so the
--        // file has exactly one serialized append path (single O_APPEND
--        // handle, monotonic #<seq> line prefixes); with two independent
--        // appenders, concurrent lines interleaved and landed out of order.
--        Bonsplit.DebugEventLog.setExternalSink { cmuxDebugLog($0) }
--#endif
--        routeWorkers()
--        preloadSigningSecret()
--        launchApp()
-     }
- 
--    /// Installs the AppKit policy that makes exceptions escaping the run loop fatal.
--    static func installCrashOnExceptionsPolicy(defaults: UserDefaults = .standard) {
--        // AppKit catches exceptions at the run-loop boundary by default. If one
--        // unwinds through a Swift concurrency job, that leaves the runtime's
--        // thread-local executor tracking pointing at the dead job's stack frame.
--        // The next main-actor check then crashes far from the original throw.
--        // Registering the default makes AppKit terminate at the throw instead.
--        // `register(defaults:)` preserves an explicit user or test override.
--        defaults.register(defaults: ["NSApplicationCrashOnExceptions": true])
++    }
++
 +    func replyToQuit(_ quits: Bool) {
 +        let reply = quitReply
 +        quitReply = nil
@@ -1609,15 +1693,13 @@ index b2b59ec9fade..4e3f61f37f91 100644
 +        return true
 +    }
 +
-+    /// Whether Classic posted this notification, by its category.
-+    func ownsNotification(category: String) -> Bool {
-+        app?.appDelegate.notificationDelivery.ownsCategory(category) ?? false
-+    }
++    /// Whether a Classic terminal runs something a quit would end.
++    var hasBusyTerminals: Bool { app?.appDelegate.hasQuitConfirmationDirtyWorkspaces() ?? false }
 +
-+    func receive(_ response: UNNotificationResponse, completion: @escaping () -> Void) {
-+        guard let delegate = app?.appDelegate else { return completion() }
-+        delegate.userNotificationCenter(.current(), didReceive: response, withCompletionHandler: completion)
-+    }
++    /// The host stayed open after `prepareToQuit` or without calling it.
++    func quitWasRefused() { app?.appDelegate.quitWasRefused() }
++
++    @objc func showTaskManager(_ sender: Any?) { TaskManagerWindowController.shared.show() }
 +
 +    /// Classic's light or dark setting, on its own windows only.
 +    func apply(_ appearance: NSAppearance?) {
@@ -1642,8 +1724,84 @@ index b2b59ec9fade..4e3f61f37f91 100644
 +        center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main) { [weak self] note in
 +            nonisolated(unsafe) let note = note
 +            MainActor.assumeIsolated {
-+                guard let self, let window = note.object as? NSWindow, ClassicHost.owns(window) else { return }
-+                if window.appearance != self.appearance { window.appearance = self.appearance }
++                guard let self, let window = note.object as? NSWindow else { return }
++                if ClassicHost.owns(window), window.appearance != self.appearance { window.appearance = self.appearance }
++                self.windowsChanged?()
++            }
++        }
++        center.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { [weak self] _ in
++            // The next main turn: the window still counts while this is posted.
++            Task { @MainActor in self?.windowsChanged?() }
++        }
++    }
++}
++
++/// Hands each notification to the side that posted it, by its category.
++///
++/// The notification center has one delegate. The host set its own at launch; this takes its place from Classic's
++/// first window on and passes everything that is not Classic's back to it.
++final class ClassicNotificationRouter: NSObject, UNUserNotificationCenterDelegate, @unchecked Sendable {
++    private let classic: AppDelegate
++    private let host: (any UNUserNotificationCenterDelegate)?
++
++    init(classic: AppDelegate, host: (any UNUserNotificationCenterDelegate)?) {
++        self.classic = classic
++        self.host = host
++    }
++
++    @MainActor private func owns(_ notification: UNNotification) -> Bool {
++        classic.notificationDelivery.ownsCategory(notification.request.content.categoryIdentifier)
++    }
++
++    func userNotificationCenter(
++        _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
++        withCompletionHandler completionHandler: @escaping () -> Void
+     ) {
+-        installCrashOnExceptionsPolicy(defaults: defaults)
+-        raiseFileDescriptorLimit()
+-        writeAppHostReceipt()
+-#if DEBUG
+-        // Bonsplit's `dlog` and the app's `cmuxDebugLog` resolve the same
+-        // debug log file. Route bonsplit through the shared writer so the
+-        // file has exactly one serialized append path (single O_APPEND
+-        // handle, monotonic #<seq> line prefixes); with two independent
+-        // appenders, concurrent lines interleaved and landed out of order.
+-        Bonsplit.DebugEventLog.setExternalSink { cmuxDebugLog($0) }
+-#endif
+-        routeWorkers()
+-        preloadSigningSecret()
+-        launchApp()
+-    }
+-
+-    /// Installs the AppKit policy that makes exceptions escaping the run loop fatal.
+-    static func installCrashOnExceptionsPolicy(defaults: UserDefaults = .standard) {
+-        // AppKit catches exceptions at the run-loop boundary by default. If one
+-        // unwinds through a Swift concurrency job, that leaves the runtime's
+-        // thread-local executor tracking pointing at the dead job's stack frame.
+-        // The next main-actor check then crashes far from the original throw.
+-        // Registering the default makes AppKit terminate at the throw instead.
+-        // `register(defaults:)` preserves an explicit user or test override.
+-        defaults.register(defaults: ["NSApplicationCrashOnExceptions": true])
++        nonisolated(unsafe) let center = center, response = response, completionHandler = completionHandler
++        Task { @MainActor in
++            if self.owns(response.notification) {
++                self.classic.userNotificationCenter(center, didReceive: response, withCompletionHandler: completionHandler)
++            } else if self.host?.userNotificationCenter?(center, didReceive: response, withCompletionHandler: completionHandler) == nil {
++                completionHandler()
++            }
++        }
++    }
++
++    func userNotificationCenter(
++        _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
++        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
++    ) {
++        nonisolated(unsafe) let center = center, notification = notification, completionHandler = completionHandler
++        Task { @MainActor in
++            if self.owns(notification) {
++                self.classic.userNotificationCenter(center, willPresent: notification, withCompletionHandler: completionHandler)
++            } else if self.host?.userNotificationCenter?(center, willPresent: notification, withCompletionHandler: completionHandler) == nil {
++                completionHandler([])
 +            }
 +        }
 +    }
@@ -1700,11 +1858,16 @@ index b2b59ec9fade..4e3f61f37f91 100644
 +        if CloudMenuModel.shared.isFeatureEnabled {
 +            add(String(localized: "menu.cloud.title", defaultValue: "Cloud"), rows { app.classicCloudItems })
 +        }
-+        add(titles["window"] ?? "", rows {
-+            HostRows(items: windowItems)
-+            Divider()
-+            app.classicWindowItems
-+        })
++        // Not a hosting menu: macOS adds its own rows and the open windows to this one, and a hosting menu
++        // rebuilt after that would show them twice.
++        let window = NSMenu()
++        let tasks = NSMenuItem(
++            title: String(localized: "menu.window.taskManager", defaultValue: "Task Manager..."),
++            action: #selector(ClassicEntry.showTaskManager(_:)), keyEquivalent: ""
++        )
++        tasks.target = ClassicEntry.shared
++        for item in windowItems + [.separator(), tasks] { window.addItem(item) }
++        add(titles["window"] ?? "", window)
 +        add(titles["help"] ?? "", rows { app.classicHelpItems })
 +
 +        if tracking == nil {
@@ -1878,10 +2041,33 @@ index 242a20495b10..bd16fa494c2c 100644
                        manager?.isFinalizedForWindowClose == false else { return }
                  _ = app.closeWindowWithConfirmation(window)
 diff --git a/Sources/GhosttyTerminalView.swift b/Sources/GhosttyTerminalView.swift
-index 5aacc8882cec..d373dcd9d2f4 100644
+index 5aacc8882cec..069a8205e6dd 100644
 --- a/Sources/GhosttyTerminalView.swift
 +++ b/Sources/GhosttyTerminalView.swift
-@@ -3742,7 +3742,7 @@ class GhosttyApp {
+@@ -780,11 +780,6 @@ class GhosttyApp {
+     }
+ 
+     private func initializeGhostty() {
+-        // Ensure TUI apps can use colors even if NO_COLOR is set in the launcher env.
+-        if getenv("NO_COLOR") != nil {
+-            unsetenv("NO_COLOR")
+-        }
+-
+         let numericLocaleController = GhosttyNumericLocaleController()
+         defer {
+             // Ghostty may apply the user's locale during initialization. Restore
+@@ -806,10 +801,6 @@ class GhosttyApp {
+         numericLocaleController.pinProcessNumericLocale()
+ 
+         resolvedUserShell = TerminalShellResolver.resolveCurrentUserShell()
+-        if let resolvedUserShell {
+-            setenv("SHELL", resolvedUserShell, 1)
+-        }
+-
+         guard let primaryConfig = ghostty_config_new() else {
+             #if DEBUG
+             cmuxDebugLog("ghostty.initialize.config.failed")
+@@ -3742,7 +3733,7 @@ class GhosttyApp {
             raw == "cmux.main" || raw.hasPrefix("cmux.main.") {
              return keyWindow
          }
@@ -1890,7 +2076,7 @@ index 5aacc8882cec..d373dcd9d2f4 100644
              guard let raw = window.identifier?.rawValue else { return false }
              return raw == "cmux.main" || raw.hasPrefix("cmux.main.")
          })
-@@ -4746,7 +4746,7 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
+@@ -4746,7 +4737,7 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
  
      private func installEventMonitor() {
          guard eventMonitor == nil else { return }
@@ -1899,7 +2085,7 @@ index 5aacc8882cec..d373dcd9d2f4 100644
              matching: [.scrollWheel]
          ) { [weak self] event in
              return self?.localEventHandler(event) ?? event
-@@ -4755,7 +4755,7 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
+@@ -4755,7 +4746,7 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
  
      private func installMouseUpEventMonitorIfNeeded() {
          guard mouseUpEventMonitor == nil else { return }
@@ -1908,7 +2094,7 @@ index 5aacc8882cec..d373dcd9d2f4 100644
              matching: [.leftMouseUp, .rightMouseUp, .otherMouseUp]
          ) { [weak self] event in
              guard let self,
-@@ -7181,7 +7181,7 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
+@@ -7181,7 +7172,7 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
              // firing the clipboard request through both interpretKeyEvents and
              // ghostty_surface_key.
              if shouldRetryMainMenu && isConsumed && !isAll && keySequence.isEmpty && keyTables.isEmpty {
@@ -2206,6 +2392,24 @@ index 5a11ccf39a6a..fc967a6c0c83 100644
          let os = ProcessInfo.processInfo.operatingSystemVersion
          return ProductAnalytics(
              isEnabled: posthog.isCaptureEnabled,
+diff --git a/Sources/QuitConfirmationAlertPresenter.swift b/Sources/QuitConfirmationAlertPresenter.swift
+index 621618a622d3..418751790995 100644
+--- a/Sources/QuitConfirmationAlertPresenter.swift
++++ b/Sources/QuitConfirmationAlertPresenter.swift
+@@ -31,6 +31,13 @@ final class QuitConfirmationAlertPresenter: NSObject, NSWindowDelegate {
+         joinedCancellationAction = action
+     }
+ 
++    /// Closes the question as Cancel, for a quit that does not ask.
++    func dismiss() {
++        let window = alert.window
++        window.sheetParent?.endSheet(window, returnCode: .alertSecondButtonReturn)
++        finish(.alertSecondButtonReturn)
++    }
++
+     private static func makeAlert() -> NSAlert {
+         let alert = NSAlert()
+         alert.alertStyle = .warning
 diff --git a/Sources/RemoteInteractiveShellBootstrapBuilder.swift b/Sources/RemoteInteractiveShellBootstrapBuilder.swift
 index 997814ebd854..27b87a4ed6a2 100644
 --- a/Sources/RemoteInteractiveShellBootstrapBuilder.swift
@@ -2315,6 +2519,25 @@ index 552a1d80acb5..e7a691915f4f 100644
                  matching: [.leftMouseUp, .otherMouseUp, .keyDown]
              ) { [weak self] event in
                  guard let coordinator = self?.dragCoordinator,
+diff --git a/Sources/SessionPersistence.swift b/Sources/SessionPersistence.swift
+index 5b26ba64c2d6..ff93b8489e89 100644
+--- a/Sources/SessionPersistence.swift
++++ b/Sources/SessionPersistence.swift
+@@ -253,12 +253,8 @@ enum SessionRestorePolicy {
+             return false
+         }
+ 
+-        let extraArgs = arguments
+-            .dropFirst()
+-            .filter { !$0.hasPrefix("-psn_") }
+-
+-        // Any explicit launch argument is treated as an explicit open intent.
+-        return extraArgs.isEmpty
++        // The launch arguments are the host's (an update's reopen has one), not a request to open something here.
++        return true
+     }
+ }
+ 
 diff --git a/Sources/Sidebar/SidebarDividerTrackingView.swift b/Sources/Sidebar/SidebarDividerTrackingView.swift
 index 90f9d175a4d0..eb021d758c27 100644
 --- a/Sources/Sidebar/SidebarDividerTrackingView.swift
@@ -2557,7 +2780,7 @@ index 4838ad5f8e01..a31ad9a75e41 100644
                      return raw == "cmux.main" || raw.hasPrefix("cmux.main.")
                  }),
 diff --git a/Sources/TerminalNotificationStore.swift b/Sources/TerminalNotificationStore.swift
-index 86d1407cab4b..3ca2df9859fd 100644
+index 86d1407cab4b..3352f61456f2 100644
 --- a/Sources/TerminalNotificationStore.swift
 +++ b/Sources/TerminalNotificationStore.swift
 @@ -2489,8 +2489,8 @@ final class TerminalNotificationStore: ObservableObject {
@@ -2571,6 +2794,19 @@ index 86d1407cab4b..3ca2df9859fd 100644
              ?? "cmux"
          return notification.title.isEmpty ? appName : notification.title
      }
+@@ -3089,11 +3089,6 @@ final class TerminalNotificationStore: ObservableObject {
+ #endif
+ 
+     private func refreshDockBadge() {
+-        let label = Self.dockBadgeLabel(
+-            unreadCount: unreadCount,
+-            isEnabled: NotificationBadgeSettings.isDockBadgeEnabled(),
+-            runTag: TaggedRunBadgeSettings.normalizedTag()
+-        )
+-        NSApp?.dockTile.badgeLabel = label
++        // The Dock badge is the host's.
+     }
+ }
 diff --git a/Sources/TerminalPastePreparationWorkerClient.swift b/Sources/TerminalPastePreparationWorkerClient.swift
 index f4a720bf8514..56ab1db41c9a 100644
 --- a/Sources/TerminalPastePreparationWorkerClient.swift
@@ -2793,10 +3029,19 @@ index 79f235d8e057..1950ccfb97e1 100644
  
      override func viewWillMove(toWindow newWindow: NSWindow?) {
 diff --git a/Sources/WindowDecorationsController.swift b/Sources/WindowDecorationsController.swift
-index 6fd8528569bd..feae2046802a 100644
+index 6fd8528569bd..9ea394ae4fe1 100644
 --- a/Sources/WindowDecorationsController.swift
 +++ b/Sources/WindowDecorationsController.swift
-@@ -76,7 +76,7 @@ final class WindowDecorationsController {
+@@ -38,6 +38,8 @@ final class WindowDecorationsController {
+     }
+ 
+     func apply(to window: NSWindow) {
++        // The observers below hear about the host's windows too.
++        guard ClassicHost.owns(window) else { return }
+         if isMainWorkspaceWindow(window), WorkspacePresentationModeSettings.isMinimal() {
+             WindowMouseMovedEventsCoordinator.enable(for: window, owner: self)
+         } else {
+@@ -76,7 +78,7 @@ final class WindowDecorationsController {
  
      private func installMinimalModeSidebarChromeHoverMonitor() {
          guard minimalModeSidebarChromeHoverMonitor == nil else { return }
@@ -2805,7 +3050,7 @@ index 6fd8528569bd..feae2046802a 100644
              matching: [.mouseMoved, .mouseEntered, .mouseExited, .leftMouseDown, .leftMouseDragged]
          ) { [weak self] event in
              guard let self else { return event }
-@@ -264,7 +264,7 @@ final class WindowDecorationsController {
+@@ -264,7 +266,7 @@ final class WindowDecorationsController {
          }
  
          let screenPoint = NSEvent.mouseLocation
@@ -2814,7 +3059,7 @@ index 6fd8528569bd..feae2046802a 100644
              guard isMainWorkspaceWindow(window),
                    window.isVisible,
                    !window.isMiniaturized,
-@@ -337,7 +337,7 @@ final class WindowDecorationsController {
+@@ -337,7 +339,7 @@ final class WindowDecorationsController {
  
          let windowIdentifier = ObjectIdentifier(window)
          Task { @MainActor in
@@ -2823,7 +3068,7 @@ index 6fd8528569bd..feae2046802a 100644
                    let appDelegate = AppDelegate.shared,
                    let context = appDelegate.prepareSenderRelativeMainWindowAction(in: window) else {
                  return
-@@ -383,7 +383,7 @@ final class WindowDecorationsController {
+@@ -383,7 +385,7 @@ final class WindowDecorationsController {
      }
  
      private func attachToExistingWindows() {
@@ -2832,7 +3077,7 @@ index 6fd8528569bd..feae2046802a 100644
              apply(to: window)
          }
      }
-@@ -427,7 +427,7 @@ final class WindowDecorationsController {
+@@ -427,7 +429,7 @@ final class WindowDecorationsController {
          target.onAction = { [weak self, weak target] slot, _, locationInWindow in
              let anchorView = target
              guard let self,
@@ -3183,7 +3428,7 @@ index 9abb3c2e9e41..4e941622a61f 100644
                      movement,
                      tabManager: manager,
 diff --git a/Sources/cmuxApp.swift b/Sources/cmuxApp.swift
-index 6becaeafaafa..585f74ba668e 100644
+index 6becaeafaafa..c2faa160bc0d 100644
 --- a/Sources/cmuxApp.swift
 +++ b/Sources/cmuxApp.swift
 @@ -16,7 +16,10 @@ import Darwin
@@ -3231,7 +3476,7 @@ index 6becaeafaafa..585f74ba668e 100644
      private var browserToolbarAccessorySpacing: Int {
          BrowserToolbarAccessorySpacingDebugSettings.resolved(browserToolbarAccessorySpacingRaw)
      }
-@@ -123,19 +125,10 @@ struct cmuxApp: App {
+@@ -123,69 +125,15 @@ struct cmuxApp: App {
          // re-exec preserves argv and re-enters this initializer, so forwarding
          // proceeds normally in the native process. No-op on Intel and on native
          // launches. See https://github.com/manaflow-ai/cmux/issues/753.
@@ -3240,18 +3485,60 @@ index 6becaeafaafa..585f74ba668e 100644
 -        CLIForwardingLaunchRouter.forwardToBundledCLIIfNeeded()
 -
          StartupBreadcrumbLog.append("app.init.begin")
-         UITestLaunchManifest.applyIfPresent()
-         StartupBreadcrumbLog.append("app.init.uiTestManifest.applied")
- 
+-        UITestLaunchManifest.applyIfPresent()
+-        StartupBreadcrumbLog.append("app.init.uiTestManifest.applied")
+-
 -        if SocketControlSettings.shouldBlockUntaggedDebugLaunch() {
 -            StartupBreadcrumbLog.append("app.init.blockUntaggedDebugLaunch")
 -            Self.terminateForMissingLaunchTag()
 -        }
 -
-         Self.configureGhosttyEnvironment()
-         StartupBreadcrumbLog.append("app.init.ghosttyEnvironment.configured")
+-        Self.configureGhosttyEnvironment()
+-        StartupBreadcrumbLog.append("app.init.ghosttyEnvironment.configured")
++        // The host's libghostty holds this process's environment from launch, so nothing here may write it. The host
++        // already names its Ghostty resources there, and each terminal gets its own values when it starts.
          let computerUsePaths = ComputerUseRuntimePaths()
-@@ -183,9 +176,6 @@ struct cmuxApp: App {
+-        setenv(
+-            ComputerUseRuntimePaths.daemonSocketEnvironmentKey,
+-            computerUsePaths.daemonSocketURL.path,
+-            1
+-        )
+-        setenv(
+-            ComputerUseRuntimePaths.codexDaemonSocketEnvironmentKey,
+-            computerUsePaths.codexDaemonSocketURL.path,
+-            1
+-        )
+-        setenv(
+-            ComputerUseRuntimePaths.stateDirectoryEnvironmentKey,
+-            computerUsePaths.stateDirectoryURL.path,
+-            1
+-        )
+-        setenv(
+-            ComputerUseRuntimePaths.runtimeScopeEnvironmentKey,
+-            computerUsePaths.scope,
+-            1
+-        )
+-        // Codex app approval authenticates the MCP broker as the exact
+-        // executable already serving this cmux-owned helper generation.
+-        // Both agent wrappers use this installed helper as their MCP client;
+-        // the app ships no other cmux-cua copy, and the wrappers validate the
+-        // path before use.
+-        setenv(
+-            ComputerUseRuntimePaths.clientExecutableEnvironmentKey,
+-            computerUsePaths.installedHelperExecutableURL.path,
+-            1
+-        )
+-        // The helper bearer token is written to a private per-user runtime file
+-        // and read only by the agent wrappers. Never place the capability in the
+-        // app environment inherited by every terminal child.
+-        unsetenv(ComputerUseRuntimePaths.authenticationTokenEnvironmentKey)
+-        setenv(
+-            ComputerUseRuntimePaths.authenticationTokenFileEnvironmentKey,
+-            computerUsePaths.authenticationTokenFileURL.path,
+-            1
+-        )
+         let computerUseRuntimeService = ComputerUseRuntimeService(paths: computerUsePaths)
+         self.computerUseRuntimeService = computerUseRuntimeService
          _ = KeyboardShortcutSettings.settingsFileStore
          StartupBreadcrumbLog.append("app.init.keyboardShortcuts.loaded")
  
@@ -3261,7 +3548,7 @@ index 6becaeafaafa..585f74ba668e 100644
          let devices = MacDevicesComposition(defaults: .standard, catalog: settingsCatalog)
          let devicesRegistry = devices.registry
          let computersService = devices.computers
-@@ -241,7 +231,7 @@ struct cmuxApp: App {
+@@ -241,7 +189,7 @@ struct cmuxApp: App {
                      preferredWindow: NSApp.keyWindow ?? NSApp.mainWindow
                  ) ?? tabManager
              },
@@ -3270,7 +3557,7 @@ index 6becaeafaafa..585f74ba668e 100644
              actions: HistoryMenuActions(
                  reopenMostRecentlyClosedWorkspace: { manager in
                      AppDelegate.shared?.reopenMostRecentlyClosedWorkspace(preferredTabManager: manager) == true
-@@ -257,10 +247,10 @@ struct cmuxApp: App {
+@@ -257,10 +205,10 @@ struct cmuxApp: App {
                  }
              )
          )
@@ -3285,7 +3572,7 @@ index 6becaeafaafa..585f74ba668e 100644
          let automationEngine = AutomationEngine(
              workspaceTagsResolver: { workspaceID in
                  // Resolve through the app delegate's live window-context index;
-@@ -276,7 +266,7 @@ struct cmuxApp: App {
+@@ -276,7 +224,7 @@ struct cmuxApp: App {
              }
          )
          self.automationEngine = automationEngine
@@ -3294,7 +3581,7 @@ index 6becaeafaafa..585f74ba668e 100644
          StartupBreadcrumbLog.append("app.init.tabManager.complete")
          // Migrate legacy and old-format socket mode values to the new enum.
          if let stored = defaults.string(forKey: SocketControlSettings.appStorageKey) {
-@@ -345,27 +335,19 @@ struct cmuxApp: App {
+@@ -345,58 +293,6 @@ struct cmuxApp: App {
          }
      }
  
@@ -3306,25 +3593,74 @@ index 6becaeafaafa..585f74ba668e 100644
 -        Darwin.exit(64)
 -    }
 -
-     private static func configureGhosttyEnvironment() {
-         let fileManager = FileManager.default
-         let currentResourcesDir = getenv("GHOSTTY_RESOURCES_DIR").flatMap { String(cString: $0) }
-         if let resolvedResourcesDir = resolvedGhosttyResourcesDirectory(
-             currentValue: currentResourcesDir,
+-    private static func configureGhosttyEnvironment() {
+-        let fileManager = FileManager.default
+-        let currentResourcesDir = getenv("GHOSTTY_RESOURCES_DIR").flatMap { String(cString: $0) }
+-        if let resolvedResourcesDir = resolvedGhosttyResourcesDirectory(
+-            currentValue: currentResourcesDir,
 -            bundleResourceURL: Bundle.main.resourceURL,
-+            bundleResourceURL: Bundle.classic.resourceURL,
-             fileManager: fileManager
-         ) {
-             setenv("GHOSTTY_RESOURCES_DIR", resolvedResourcesDir, 1)
-         }
- 
-         if getenv("TERMINFO") == nil,
+-            fileManager: fileManager
+-        ) {
+-            setenv("GHOSTTY_RESOURCES_DIR", resolvedResourcesDir, 1)
+-        }
+-
+-        if getenv("TERMINFO") == nil,
 -           let terminfoURL = Bundle.main.resourceURL?.appendingPathComponent("terminfo"),
-+           let terminfoURL = Bundle.classic.resourceURL?.appendingPathComponent("terminfo"),
-            fileManager.fileExists(atPath: terminfoURL.path) {
-             setenv("TERMINFO", terminfoURL.path, 1)
-         }
-@@ -491,838 +473,508 @@ struct cmuxApp: App {
+-           fileManager.fileExists(atPath: terminfoURL.path) {
+-            setenv("TERMINFO", terminfoURL.path, 1)
+-        }
+-
+-        if getenv("TERM") == nil {
+-            setenv("TERM", TerminalSurface.managedTerminalType, 1)
+-        }
+-
+-        if getenv("COLORTERM") == nil {
+-            setenv("COLORTERM", TerminalSurface.managedColorTerm, 1)
+-        }
+-
+-        if getenv("TERM_PROGRAM") == nil {
+-            setenv("TERM_PROGRAM", TerminalSurface.managedTerminalProgram, 1)
+-        }
+-
+-        if let resourcesDir = getenv("GHOSTTY_RESOURCES_DIR").flatMap({ String(cString: $0) }) {
+-            let resourcesURL = URL(fileURLWithPath: resourcesDir)
+-            let resourcesParent = resourcesURL.deletingLastPathComponent()
+-            let dataDir = resourcesParent.path
+-            let manDir = resourcesParent.appendingPathComponent("man").path
+-
+-            prependEnvPathIfMissing(
+-                "XDG_DATA_DIRS",
+-                path: dataDir,
+-                defaultValue: "/usr/local/share:/usr/share"
+-            )
+-            prependEnvPathIfMissing("MANPATH", path: manDir)
+-        }
+-    }
+-
+     static func resolvedGhosttyResourcesDirectory(
+         currentValue: String?,
+         bundleResourceURL: URL?,
+@@ -430,19 +326,6 @@ struct cmuxApp: App {
+         return nil
+     }
+ 
+-    private static func prependEnvPathIfMissing(_ key: String, path: String, defaultValue: String? = nil) {
+-        if path.isEmpty { return }
+-        var current = getenv(key).flatMap { String(cString: $0) } ?? ""
+-        if current.isEmpty, let defaultValue {
+-            current = defaultValue
+-        }
+-        if current.split(separator: ":").contains(Substring(path)) {
+-            return
+-        }
+-        let updated = current.isEmpty ? path : "\(path):\(current)"
+-        setenv(key, updated, 1)
+-    }
+-
+     private func migrateSidebarAppearanceDefaultsIfNeeded(defaults: UserDefaults) {
+         let migrationKey = "sidebarAppearanceDefaultsVersion"
+         let targetVersion = 1
+@@ -491,838 +374,502 @@ struct cmuxApp: App {
          defaults.set(targetVersion, forKey: migrationKey)
      }
  
@@ -3391,11 +3727,7 @@ index 6becaeafaafa..585f74ba668e 100644
 -                    )
 -                )
 -            }
-+    // MARK: Menus
-+    //
-+    // Classic has no SwiftUI scene here: the host app owns the menu bar and swaps in these items while a
-+    // Classic window is key (ClassicMenuBar).
- 
+-
 -            CommandGroup(replacing: .appInfo) {
 -                Button(String(localized: "menu.app.about", defaultValue: "About cmux")) {
 -                    showAboutPanel()
@@ -3411,7 +3743,11 @@ index 6becaeafaafa..585f74ba668e 100644
 -                    AppDelegate.requestApplicationTermination()
 -                }
 -            }
--
++    // MARK: Menus
++    //
++    // Classic has no SwiftUI scene here: the host app owns the menu bar and swaps in these items while a
++    // Classic window is key (ClassicMenuBar).
+ 
 -#if DEBUG
 -            CommandMenu("Update Pill") {
 -                Button("Show Update Pill") {
@@ -4040,52 +4376,34 @@ index 6becaeafaafa..585f74ba668e 100644
 -                            )
 -                        }
 -                    }
-+            if !self.performFocusedBrowserAction(.startFind) {
-+                _ = AppDelegate.shared?.performFindShortcutInActiveMainWindow(
-+                    preferredWindow: NSApp.keyWindow ?? NSApp.mainWindow
-+                )
-+            }
-+        }
- 
+-
 -                    splitCommandButton(title: String(localized: "menu.find.findInDirectory", defaultValue: "Find in Directory…"), shortcut: menuShortcut(for: .findInDirectory)) {
 -                        _ = AppDelegate.shared?.focusFileSearchInActiveMainWindow(
 -                            preferredWindow: NSApp.keyWindow ?? NSApp.mainWindow
 -                        )
 -                    }
-+        splitCommandButton(title: String(localized: "menu.find.findInDirectory", defaultValue: "Find in Directory…"), shortcut: menuShortcut(for: .findInDirectory)) {
-+            _ = AppDelegate.shared?.focusFileSearchInActiveMainWindow(
-+                preferredWindow: NSApp.keyWindow ?? NSApp.mainWindow
-+            )
-+        }
- 
+-
 -                    splitCommandButton(title: String(localized: "menu.find.findNext", defaultValue: "Find Next"), shortcut: menuShortcut(for: .findNext)) {
 -                        if !performFocusedBrowserAction(.findNext) {
 -                            restoreFindTargetFocus()
 -                            activeTabManager.findNext()
 -                        }
 -                    }
-+        splitCommandButton(title: String(localized: "menu.find.findNext", defaultValue: "Find Next"), shortcut: menuShortcut(for: .findNext)) {
-+            if !self.performFocusedBrowserAction(.findNext) {
-+                restoreFindTargetFocus()
-+                self.activeTabManager.findNext()
-+            }
-+        }
- 
+-
 -                    splitCommandButton(title: String(localized: "menu.find.findPrevious", defaultValue: "Find Previous"), shortcut: menuShortcut(for: .findPrevious)) {
 -                        if !performFocusedBrowserAction(.findPrevious) {
 -                            restoreFindTargetFocus()
 -                            activeTabManager.findPrevious()
 -                        }
 -                    }
-+        splitCommandButton(title: String(localized: "menu.find.findPrevious", defaultValue: "Find Previous"), shortcut: menuShortcut(for: .findPrevious)) {
-+            if !self.performFocusedBrowserAction(.findPrevious) {
-+                restoreFindTargetFocus()
-+                self.activeTabManager.findPrevious()
+-
+-                    Divider()
++            if !self.performFocusedBrowserAction(.startFind) {
++                _ = AppDelegate.shared?.performFindShortcutInActiveMainWindow(
++                    preferredWindow: NSApp.keyWindow ?? NSApp.mainWindow
++                )
 +            }
 +        }
- 
--                    Divider()
-+        Divider()
  
 -                    splitCommandButton(title: String(localized: "menu.find.hideFindBar", defaultValue: "Hide Find Bar"), shortcut: menuShortcut(for: .hideFind)) {
 -                        if !performFocusedBrowserAction(.hideFind) {
@@ -4094,27 +4412,31 @@ index 6becaeafaafa..585f74ba668e 100644
 -                        }
 -                    }
 -                    .disabled(!activeFindIsVisible)
-+        splitCommandButton(title: String(localized: "menu.find.hideFindBar", defaultValue: "Hide Find Bar"), shortcut: menuShortcut(for: .hideFind)) {
-+            if !self.performFocusedBrowserAction(.hideFind) {
-+                restoreFindTargetFocus()
-+                self.activeTabManager.hideFind()
-+            }
++        splitCommandButton(title: String(localized: "menu.find.findInDirectory", defaultValue: "Find in Directory…"), shortcut: menuShortcut(for: .findInDirectory)) {
++            _ = AppDelegate.shared?.focusFileSearchInActiveMainWindow(
++                preferredWindow: NSApp.keyWindow ?? NSApp.mainWindow
++            )
 +        }
-+        .disabled(!activeFindIsVisible)
  
 -                    Divider()
-+        Divider()
++        splitCommandButton(title: String(localized: "menu.find.findNext", defaultValue: "Find Next"), shortcut: menuShortcut(for: .findNext)) {
++            if !self.performFocusedBrowserAction(.findNext) {
++                restoreFindTargetFocus()
++                self.activeTabManager.findNext()
++            }
++        }
  
 -                    splitCommandButton(title: String(localized: "menu.find.useSelectionForFind", defaultValue: "Use Selection for Find"), shortcut: menuShortcut(for: .useSelectionForFind)) {
 -                        restoreFindTargetFocus()
 -                        activeTabManager.searchSelection()
 -                    }
 -                    .disabled(!(activeTabManager.canUseSelectionForFind))
-+        splitCommandButton(title: String(localized: "menu.find.useSelectionForFind", defaultValue: "Use Selection for Find"), shortcut: menuShortcut(for: .useSelectionForFind)) {
-+            restoreFindTargetFocus()
-+            self.activeTabManager.searchSelection()
++        splitCommandButton(title: String(localized: "menu.find.findPrevious", defaultValue: "Find Previous"), shortcut: menuShortcut(for: .findPrevious)) {
++            if !self.performFocusedBrowserAction(.findPrevious) {
++                restoreFindTargetFocus()
++                self.activeTabManager.findPrevious()
++            }
 +        }
-+        .disabled(!(activeTabManager.canUseSelectionForFind))
  
 -                    Divider()
 +        Divider()
@@ -4129,33 +4451,43 @@ index 6becaeafaafa..585f74ba668e 100644
 -                    }
 -                    .disabled(activeTabManager.selectedTerminalPanel == nil)
 -                }
++        splitCommandButton(title: String(localized: "menu.find.hideFindBar", defaultValue: "Hide Find Bar"), shortcut: menuShortcut(for: .hideFind)) {
++            if !self.performFocusedBrowserAction(.hideFind) {
++                restoreFindTargetFocus()
++                self.activeTabManager.hideFind()
+             }
++        }
++        .disabled(!activeFindIsVisible)
++
++        Divider()
+ 
+-            windowAndViewCommands
++        splitCommandButton(title: String(localized: "menu.find.useSelectionForFind", defaultValue: "Use Selection for Find"), shortcut: menuShortcut(for: .useSelectionForFind)) {
++            restoreFindTargetFocus()
++            self.activeTabManager.searchSelection()
+         }
++        .disabled(!(activeTabManager.canUseSelectionForFind))
+ 
+-        // Settings is an AppKit-owned window (SettingsWindowPresenter /
+-        // SettingsWindowFactory), not a SwiftUI Window scene: openWindow(id:)
+-        // could silently no-op and leave menu/⌘,/CLI opens dead until app
+-        // restart (https://github.com/manaflow-ai/cmux/issues/7777).
++        Divider()
+ 
+-        Window(String(localized: "settings.config.windowTitle", defaultValue: "Config"), id: ConfigSettingsView.windowID) {
+-            ConfigSettingsView()
+-                .settingsRuntime(settingsRuntime)
+-                .cmuxFontMagnificationEnvironment()
+-                .cmuxAppearanceColorScheme(appearanceMode)
 +        splitCommandButton(title: String(localized: "menu.find.sendCtrlFToTerminal", defaultValue: "Send Ctrl-F to Terminal"), shortcut: menuShortcut(for: .sendCtrlFToTerminal)) {
 +            // Restore focus to the terminal if the right sidebar grabbed it, then
 +            // forward a faithfully-encoded Ctrl-F (e.g. Claude Code force-stop).
 +            restoreFindTargetFocus()
 +            if !self.activeTabManager.sendCtrlFToFocusedTerminal() {
 +                NSSound.beep()
-             }
--
--            windowAndViewCommands
++            }
          }
 +        .disabled(activeTabManager.selectedTerminalPanel == nil)
-+    }
- 
--        // Settings is an AppKit-owned window (SettingsWindowPresenter /
--        // SettingsWindowFactory), not a SwiftUI Window scene: openWindow(id:)
--        // could silently no-op and leave menu/⌘,/CLI opens dead until app
--        // restart (https://github.com/manaflow-ai/cmux/issues/7777).
--
--        Window(String(localized: "settings.config.windowTitle", defaultValue: "Config"), id: ConfigSettingsView.windowID) {
--            ConfigSettingsView()
--                .settingsRuntime(settingsRuntime)
--                .cmuxFontMagnificationEnvironment()
--                .cmuxAppearanceColorScheme(appearanceMode)
-+    @ViewBuilder var classicWindowItems: some View {
-+        Button(String(localized: "menu.window.taskManager", defaultValue: "Task Manager...")) {
-+            TaskManagerWindowController.shared.show()
-         }
      }
 -    /// Presents window navigation and stateful View commands for the focused content.
 -    @CommandsBuilder
@@ -4564,7 +4896,7 @@ index 6becaeafaafa..585f74ba668e 100644
      private func showAboutPanel() {
          if aboutWindowController == nil {
              aboutWindowController = AboutWindowController(
-@@ -1361,7 +1013,7 @@ struct cmuxApp: App {
+@@ -1361,7 +908,7 @@ struct cmuxApp: App {
          )
      }
  
@@ -4573,7 +4905,7 @@ index 6becaeafaafa..585f74ba668e 100644
          appDelegate.adoptInitialMainWindowBootstrapManager(tabManager)
          appDelegate.scheduleInitialMainWindowBootstrap(debugSource: "swiftUIBootstrap")
          appDelegate.installReloadConfigurationMenuItemAction()
-@@ -1386,14 +1038,12 @@ struct cmuxApp: App {
+@@ -1386,14 +933,12 @@ struct cmuxApp: App {
      /// open, and so do the zoom commands, which fall back to zooming a focused
      /// text file preview when no browser is focused (#10866).
      private var offersBrowserMenuItems: Bool {
@@ -4588,7 +4920,7 @@ index 6becaeafaafa..585f74ba668e 100644
          let panel = activeBrowserPanel
          return (
              title: panel?.isBrowserFocusModeActive == true
-@@ -1571,7 +1221,7 @@ struct cmuxApp: App {
+@@ -1571,7 +1116,7 @@ struct cmuxApp: App {
          let pinState = WorkspacePinCommands.selectedWorkspacePinState(in: manager)
  
          Button(WorkspacePinCommands.selectedWorkspaceMenuLabel(in: manager, pinState: pinState)) {
@@ -4597,7 +4929,7 @@ index 6becaeafaafa..585f74ba668e 100644
          }
          .disabled(pinState == nil)
  
-@@ -1587,7 +1237,7 @@ struct cmuxApp: App {
+@@ -1587,7 +1132,7 @@ struct cmuxApp: App {
  
          if workspace?.hasCustomTitle == true {
              Button(String(localized: "contextMenu.removeCustomWorkspaceName", defaultValue: "Remove Custom Workspace Name")) {
@@ -4606,7 +4938,7 @@ index 6becaeafaafa..585f74ba668e 100644
              }
          }
  
-@@ -1604,13 +1254,13 @@ struct cmuxApp: App {
+@@ -1604,13 +1149,13 @@ struct cmuxApp: App {
          .disabled(workspaceIndex == nil || workspaceIndex == manager.tabs.count - 1)
  
          Button(String(localized: "contextMenu.moveToTop", defaultValue: "Move to Top")) {
@@ -4622,7 +4954,7 @@ index 6becaeafaafa..585f74ba668e 100644
              }
              .disabled(workspace == nil)
  
-@@ -1620,7 +1270,7 @@ struct cmuxApp: App {
+@@ -1620,7 +1165,7 @@ struct cmuxApp: App {
  
              ForEach(windowMoveTargets) { target in
                  Button(target.label) {
@@ -4631,7 +4963,7 @@ index 6becaeafaafa..585f74ba668e 100644
                  }
                  .disabled(target.isCurrentWindow || workspace == nil)
              }
-@@ -1635,29 +1285,29 @@ struct cmuxApp: App {
+@@ -1635,29 +1180,29 @@ struct cmuxApp: App {
          .disabled(workspace == nil)
  
          Button(String(localized: "contextMenu.closeOtherWorkspaces", defaultValue: "Close Other Workspaces")) {
@@ -4666,7 +4998,7 @@ index 6becaeafaafa..585f74ba668e 100644
          }
          .disabled(!selectedWorkspaceCanMarkUnread(in: manager))
      }
-@@ -1727,25 +1377,6 @@ struct cmuxApp: App {
+@@ -1727,25 +1272,6 @@ struct cmuxApp: App {
  #endif
  }
  
@@ -4692,7 +5024,7 @@ index 6becaeafaafa..585f74ba668e 100644
  private let cmuxAuxiliaryWindowIdentifiers: Set<String> = [
      "cmux.newMachine",
      "cmux.settings",
-@@ -4609,7 +4240,7 @@ private struct BackgroundDebugView: View {
+@@ -4609,7 +4135,7 @@ private struct BackgroundDebugView: View {
                 raw == "cmux.main" || raw.hasPrefix("cmux.main.") {
                  return key
              }
@@ -4701,7 +5033,7 @@ index 6becaeafaafa..585f74ba668e 100644
                  guard let raw = $0.identifier?.rawValue else { return false }
                  return raw == "cmux.main" || raw.hasPrefix("cmux.main.")
              })
-@@ -5054,7 +4685,8 @@ enum AppIconSettings {
+@@ -5054,7 +4580,8 @@ enum AppIconSettings {
      }
  
      static func applyIcon(_ mode: AppIconMode, environment: Environment? = nil) {

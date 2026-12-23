@@ -262,6 +262,137 @@
           }
         }
       }
+    },
+    "classic.failed.otherCopy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Another copy of cmux is open. Quit it, then open cmux Classic here."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "別の cmux が開いています。終了してから、ここで cmux Classic を開いてください。"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "هناك نسخة أخرى من cmux مفتوحة. أنهِها ثم افتح cmux Classic هنا."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Otvorena je druga kopija cmuxa. Zatvorite je, pa otvorite cmux Classic ovdje."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "En anden kopi af cmux er åben. Slut den, og åbn derefter cmux Classic her."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Eine andere Kopie von cmux ist geöffnet. Beende sie und öffne cmux Classic dann hier."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Hay otra copia de cmux abierta. Ciérrala y luego abre cmux Classic aquí."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Une autre copie de cmux est ouverte. Quittez-la, puis ouvrez cmux Classic ici."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "È aperta un’altra copia di cmux. Chiudila, poi apri cmux Classic qui."
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "មានច្បាប់ចម្លង cmux ផ្សេងទៀតកំពុងបើក។ សូមបិទវា រួចបើក cmux Classic នៅទីនេះ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "다른 cmux가 열려 있습니다. 종료한 다음 여기에서 cmux Classic을 여세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "En annen kopi av cmux er åpen. Avslutt den, og åpne deretter cmux Classic her."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Otwarta jest inna kopia cmux. Zakończ ją, a potem otwórz cmux Classic tutaj."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Outra cópia do cmux está aberta. Encerre-a e depois abra o cmux Classic aqui."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Открыта другая копия cmux. Завершите её, затем откройте cmux Classic здесь."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "มี cmux อีกชุดเปิดอยู่ ออกจากชุดนั้นก่อน แล้วเปิด cmux Classic ที่นี่"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Başka bir cmux kopyası açık. Ondan çıkın, sonra cmux Classic'i burada açın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Відкрито іншу копію cmux. Завершіть її, а потім відкрийте cmux Classic тут."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Một bản cmux khác đang mở. Hãy thoát bản đó rồi mở cmux Classic tại đây."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "另一个 cmux 正在运行。请先退出它，再在此处打开 cmux Classic。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "另一個 cmux 正在執行。請先結束它，再在此處打開 cmux Classic。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

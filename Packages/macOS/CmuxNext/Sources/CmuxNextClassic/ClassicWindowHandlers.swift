@@ -21,5 +21,6 @@ package enum ClassicWindowHandlers {
 
 enum ClassicStrings {
     static var notBundled: String { String(localized: "classic.failed.notBundled", defaultValue: "This build of cmux does not include cmux Classic.", bundle: .localizedModule) }
+    static var otherCopy: String { String(localized: "classic.failed.otherCopy", defaultValue: "Another copy of cmux is open. Quit it, then open cmux Classic here.", bundle: .localizedModule) }
     static var didNotOpen: String { String(localized: "classic.failed.didNotOpen", defaultValue: "cmux Classic could not open. Quit cmux and try again.", bundle: .localizedModule) }
 }

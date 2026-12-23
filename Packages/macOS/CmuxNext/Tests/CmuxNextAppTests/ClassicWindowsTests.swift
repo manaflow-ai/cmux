@@ -3,7 +3,6 @@ import CmuxNextActions
 @testable import CmuxNextApp
 import CmuxNextClassic
 import Testing
-import UserNotifications
 
 /// cmux Classic's windows in this process (`ClassicWindows`), with a stand-in for Classic's bundle.
 @MainActor @Suite(.serialized) struct ClassicWindowsTests {
@@ -26,10 +25,20 @@ import UserNotifications
             return bar
         }
         func prepareToQuit(asking: Bool, reply: @escaping (Bool) -> Void) { asked.append(asking); reply(quits) }
-        func willTerminate() {}
+        var windowsChanged: (() -> Void)?
+        var hasBusyTerminals = false
+        var refusals = 0, terminations = 0
+        func quitWasRefused() { refusals += 1 }
+        func willTerminate() { terminations += 1 }
         func open(_ url: URL) -> Bool { false }
-        func ownsNotification(category: String) -> Bool { false }
-        func receive(_ response: UNNotificationResponse, completion: @escaping () -> Void) { completion() }
+    }
+
+    /// The key window as `ClassicWindows` reads it, and Classic's report that it changed.
+    @MainActor final class Keys {
+        var window: NSWindow?
+        func classic() -> ClassicWindows {
+            ClassicWindows(plugIns: nil, menuTitles: { [:] }, keyWindow: { [self] in window }, otherCopyIsOpen: { false })
+        }
     }
 
     static func window(_ type: NSWindow.Type) -> NSWindow {
@@ -38,52 +47,54 @@ import UserNotifications
         return window
     }
 
-    static func becomesKey(_ window: NSWindow) {
-        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
-    }
-
     /// The menu bar is Classic's exactly while a Classic window is key, with this app's Quit, Edit and Minimize in it.
     @Test func theMenuBarFollowsTheKeyWindow() throws {
+        let keys = Keys()
         let app = NSApplication.shared
         let saved = (app.mainMenu, app.windowsMenu, app.helpMenu)
         defer { (app.mainMenu, app.windowsMenu, app.helpMenu) = saved }
         let host = MainMenu.make(registry: .standard())
         app.mainMenu = host
-        let entry = Entry(), classic = ClassicWindows(plugIns: nil, menuTitles: { [:] })
+        let entry = Entry(), classic = keys.classic()
         classic.begin(entry)
         let old = Self.window(ClassicWindow.self), new = Self.window(NSWindow.self)
         entry.windows = [old]
 
-        Self.becomesKey(old)
+        keys.window = old
+        entry.windowsChanged?()
         #expect(app.mainMenu === entry.bar)
         let parts = try #require(entry.parts)
         #expect(parts.app.last?.keyEquivalent == "q")
         #expect(parts.app.contains { $0.action == #selector(NSApplication.hide(_:)) })
         #expect(parts.edit.items.contains { $0.action == #selector(NSText.paste(_:)) })
-        #expect(parts.window.first?.action == #selector(NSWindow.performMiniaturize(_:)))
+        #expect(parts.window.map(\.action) == [#selector(NSWindow.performMiniaturize(_:)), #selector(NSWindow.performZoom(_:))])
 
-        Self.becomesKey(new)
+        keys.window = new
+        entry.windowsChanged?()
         #expect(app.mainMenu === host)
-        Self.becomesKey(old)
+        keys.window = old
+        entry.windowsChanged?()
         #expect(app.mainMenu === entry.bar)
     }
 
     /// Closing the last Classic window gives this app its menu bar back though no window became key.
-    @Test func closingTheLastClassicWindowBringsTheMenusBack() async throws {
+    @Test func closingTheLastClassicWindowBringsTheMenusBack() {
+        let keys = Keys()
         let app = NSApplication.shared
         let saved = (app.mainMenu, app.windowsMenu, app.helpMenu)
         defer { (app.mainMenu, app.windowsMenu, app.helpMenu) = saved }
         let host = MainMenu.make(registry: .standard())
         app.mainMenu = host
-        let entry = Entry(), classic = ClassicWindows(plugIns: nil, menuTitles: { [:] })
+        let entry = Entry(), classic = keys.classic()
         classic.begin(entry)
         let old = Self.window(ClassicWindow.self)
         entry.windows = [old]
-        Self.becomesKey(old)
+        keys.window = old
+        entry.windowsChanged?()
         #expect(app.mainMenu === entry.bar)
         entry.windows = []
-        NotificationCenter.default.post(name: NSWindow.willCloseNotification, object: old)
-        for _ in 0..<50 where app.mainMenu !== host { await Task.yield() }
+        keys.window = nil
+        entry.windowsChanged?()
         #expect(app.mainMenu === host)
         #expect(classic.reopen(hostHasWindow: false) == false)
     }
@@ -98,17 +109,41 @@ import UserNotifications
         entry.quits = true
         #expect(await classic.readyToQuit(asking: false))
         #expect(entry.asked == [true, false])
+        // Whoever refused the quit, Classic forgets its own Yes; its cleanup runs once, whichever quit step comes first.
+        classic.quitWasRefused()
+        #expect(entry.refusals == 1)
+        classic.willTerminate()
+        classic.willTerminate()
+        #expect(entry.terminations == 1)
+    }
+
+    /// Two copies of cmux would save over each other's Classic session, so the second does not start it.
+    @Test func anotherOpenCopyKeepsClassicClosed() async throws {
+        let plugIns = FileManager.default.temporaryDirectory.appending(path: "classic-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: plugIns.appending(path: "CmuxClassic.bundle"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: plugIns) }
+        var otherCopy = true
+        let classic = ClassicWindows(plugIns: plugIns, menuTitles: { [:] }, otherCopyIsOpen: { otherCopy })
+        #expect(classic.unavailableReason == nil)
+        let refused = await classic.openWindow()
+        otherCopy = false
+        // Past the check, an empty bundle fails to load: another reason.
+        let failed = await classic.openWindow()
+        #expect(refused != nil && failed != nil && refused != failed)
     }
 
     /// A Dock click brings back the window that was in front, whichever app version it belongs to.
     @Test func aDockClickReturnsToTheFrontWindow() {
-        let entry = Entry(), classic = ClassicWindows(plugIns: nil, menuTitles: { [:] })
+        let keys = Keys()
+        let entry = Entry(), classic = keys.classic()
         classic.begin(entry)
         let old = Self.window(ClassicWindow.self), new = Self.window(NSWindow.self)
         entry.windows = [old]
-        Self.becomesKey(old)
+        keys.window = old
+        entry.windowsChanged?()
         #expect(classic.reopen(hostHasWindow: true))
-        Self.becomesKey(new)
+        keys.window = new
+        entry.windowsChanged?()
         #expect(!classic.reopen(hostHasWindow: true))
         #expect(classic.reopen(hostHasWindow: false))
         #expect(entry.broughtForward == 2)
