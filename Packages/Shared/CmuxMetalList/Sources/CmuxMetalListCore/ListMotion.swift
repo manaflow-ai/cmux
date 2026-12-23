@@ -107,6 +107,14 @@ public struct ListMotion: Hashable, Sendable {
     public var liftShadow = ListLiftShadow()
     /// Programmatic scrolls (scroll to a row) and the Mac's rubber band settling.
     public var scroll: ListSpring = .smooth
+    /// A tag's own curve over `primitive` (a status mark on a quicker curve than the row's other parts).
+    public var primitiveCurves: [ListTag: ListCurve] = [:]
+    /// Tags whose primitive scales from this as it fades in, and to it as it fades out (SwiftUI's
+    /// `.opacity.combined(with: .scale(scale:))` transition: a pin glyph). Symbols scale about their centre.
+    public var appearScales: [ListTag: CGFloat] = [:]
+    /// Tags whose primitive cross-fades when its content changes (SwiftUI's `.contentTransition(.opacity)`: a
+    /// status line): the old fades out where it was as the new fades in.
+    public var crossfades: Set<ListTag> = []
     /// Reduce Motion: movement becomes a cross-fade, springs become short fades.
     public var reduced = false
 
