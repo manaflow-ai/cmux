@@ -19,11 +19,16 @@ public struct RemoteLayerControlMethods {
     /// (``RemoteLayerApprovalPrompt/lifetime``), so the caller always hears its answer.
     public static let personWait: Duration = .seconds(200)
 
+    /// Opens an admitted helper that fills a row of its own: its source, whether to show it, and the person's word.
+    public typealias OpenWindow = @MainActor @Sendable (RemoteLayerHelperSource, Bool, RemoteLayerHelperSigner?) async -> [String: Any]
+
     /// `caller`: the process on a call's connection. `hasPane`: whether a workspace has the `pane` an open
-    /// names. `open`: opens an admitted helper's tab where the App puts tabs.
+    /// names. `open`: opens an admitted helper's tab where the App puts tabs. `openWindow`: opens one as a row of its
+    /// own that it fills (`fullWindow`), shown when the flag says so.
     /// `helpersFolder`: the folder whose helpers are listed and opened by name (``RemoteLayerPanes/helpersFolder(build:applicationSupport:)``).
     public static func make(_ panes: RemoteLayerPanes, appBundle: URL, helpersFolder: URL? = nil, caller: @escaping @Sendable (ControlCall) async -> ControlCallerProcess?,
                             hasPane: @escaping @MainActor @Sendable (String) -> Bool = { _ in true },
+                            openWindow: @escaping OpenWindow = { _, _, _ in ["error": "this cmux has no windows", "code": "unsupported"] },
                             open: @escaping @MainActor @Sendable ([String: Any], RemoteLayerHelperSource?) -> [String: Any]) -> [ControlMethod] {
         var methods: [ControlMethod] = [
             .async("remoteLayer.open") { call in
@@ -40,6 +45,8 @@ public struct RemoteLayerControlMethods {
                 } else {
                     do { source = try RemoteLayerPanes.source(params, appBundle: appBundle) } catch { return try answer(["error": "\(error)"]) }
                 }
+                let fullWindow = call.params["fullWindow"]?.boolValue == true
+                if fullWindow, let refusal = windowRefusal(call, source) { return try answer(refusal) }
                 // Before the card: the person is not asked about a tab with no place now (a `pane` no workspace has).
                 try await placed(hasPane, call)
                 var admitted = Admission()
@@ -48,6 +55,7 @@ public struct RemoteLayerControlMethods {
                 // The person's word on the card, for one start of an added helper whose code is not sealed: the tab
                 // this call opens carries it, no other.
                 let once = admitted.once
+                if fullWindow, let source { return try await openedWindow(openWindow, call, source, once) }
                 return try await opened({ params, source in panes.opening(once: once) { open(params, source) } }, call, source)
             }.withDeadline(.fixed(personWait)),
             .async("remoteLayer.helpers.add") { call in
@@ -282,6 +290,18 @@ public struct RemoteLayerControlMethods {
     private static func opened(_ open: @MainActor @Sendable ([String: Any], RemoteLayerHelperSource?) -> [String: Any], _ call: ControlCall,
                                _ source: RemoteLayerHelperSource?) throws -> JSONValue {
         try answer(open(call.params.mapValues(\.foundationObject), source))
+    }
+
+    /// Why an open cannot fill a window: it names a pane, which a row of its own does not go in, or no helper.
+    nonisolated static func windowRefusal(_ call: ControlCall, _ source: RemoteLayerHelperSource?) -> [String: Any]? {
+        if call.params["pane"]?.stringValue != nil { return ["error": "a full-window helper takes no pane", "code": "invalid_params"] }
+        return source == nil ? ["error": "a full window needs a helper", "code": "invalid_params"] : nil
+    }
+
+    /// The admitted helper's row, opened on the main actor.
+    private static func openedWindow(_ open: OpenWindow, _ call: ControlCall, _ source: RemoteLayerHelperSource,
+                                     _ once: RemoteLayerHelperSigner?) async throws -> JSONValue {
+        try answer(await open(source, call.params["focus"]?.boolValue == true, once))
     }
 
     private static func tab(_ call: ControlCall, _ body: @MainActor (String) -> [String: Any]) -> [String: Any] {

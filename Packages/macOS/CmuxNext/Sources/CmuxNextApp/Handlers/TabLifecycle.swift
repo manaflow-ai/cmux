@@ -431,7 +431,9 @@ enum TabLifecycle {
                 switch pane.stripModel.keyboardClose(id) {
                 case .close: break
                 case .select(let next): return pane.select(next)
-                // Cmd-W in the Home Chief pane: nothing to close there, so no notice either.
+                // A helper alone in the window it fills: its last tab, so its workspace closes as any other's does.
+                case .ignore where pane.isLoneWindowHelper: break
+                // Cmd-W in the Home Chief pane, or a full-window helper with panes beside it: nothing to close there, so no notice either.
                 case .ignore: return
                 }
             }

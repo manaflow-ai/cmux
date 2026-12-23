@@ -219,7 +219,7 @@ public final class WorkspaceAutoNamer {
         let rule = names.rule
         guard rule.enabled, rule.variant == .persist else { return nil }
         let workspace = target.workspace
-        guard target.supportsNameSource, !workspace.isAnyHome, workspace.app == nil,
+        guard target.supportsNameSource, !workspace.isAnyHome, workspace.app == nil, workspace.windowHelperTab == nil,
               !Self.isUserNamed(target),
               rule.confirmsRename(currentName: workspace.name, currentTitle: workspace.title,
                                   nameSource: target.nameSource, nameRevision: target.nameRevision),
@@ -281,7 +281,7 @@ public final class WorkspaceAutoNamer {
               target.workspace.key != nil, target.daemonGeneration == candidate.daemonGeneration,
               target.nameRevision == candidate.nameRevision,
               !Self.isUserNamed(target), target.supportsNameSource,
-              !target.workspace.isAnyHome, target.workspace.app == nil,
+              !target.workspace.isAnyHome, target.workspace.app == nil, target.workspace.windowHelperTab == nil,
               rule.confirmsRename(currentName: target.workspace.name, currentTitle: target.workspace.title,
                                   nameSource: target.nameSource, nameRevision: target.nameRevision),
               let front = focusedFront(target.workspace), front.id == candidate.frontTabID,

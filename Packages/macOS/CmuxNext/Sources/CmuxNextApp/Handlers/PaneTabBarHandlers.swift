@@ -58,7 +58,7 @@ enum PaneTabBarHandlers {
     }
 
     private static func tabBar(_ controller: PaneController) -> WindowRules.TabBar? {
-        WindowRules().tabBar(appPane: controller.isAppPane, pinnedDock: controller.isPinnedDockPane,
+        WindowRules().tabBar(appPane: controller.isAppPane || controller.isWindowHelperPane, pinnedDock: controller.isPinnedDockPane,
                              pinnedDockHidesTabBar: controller.pinnedDockHidesTabBar)
     }
 
@@ -70,6 +70,10 @@ enum PaneTabBarHandlers {
 extension PaneController {
     /// An app workspace's pane: it never shows a tab bar.
     var isAppPane: Bool { daemon.store.workspace(containing: pane.handle)?.app != nil }
+
+    /// The pane of a helper that fills its workspace (`HelperWindows`), and whether nothing is open beside it.
+    var isWindowHelperPane: Bool { pinnedDock != nil && daemon.store.workspace(containing: pane.handle)?.windowHelperTab.map { $0 === pane.firstTab } == true }
+    var isLoneWindowHelper: Bool { isWindowHelperPane && daemon.store.workspace(containing: pane.handle).map { $0.screens.flatMap(\.panes).count == 1 } == true }
 
     /// A pane of a pinned dock (the Home Chief pane, `pinned-dock-v1`): it takes no new tab (what Home
     /// opens goes beside it) and never closes; it shows no tab bar while it holds only Home.

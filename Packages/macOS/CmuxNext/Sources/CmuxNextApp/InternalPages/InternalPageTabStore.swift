@@ -371,6 +371,9 @@ final class InternalPageTabStore {
         forgetUnusedStores()
     }
 
+    /// Store page tab `id`, made for provider key `key` with no stand-in, shows that key's page.
+    func adopt(_ id: String, key: String, in store: DaemonStore) { track(id, key: key, in: store, window: nil) }
+
     private func track(_ id: String, key: String, in store: DaemonStore, window: WindowController?) {
         setKey(id, key)
         storeTabStores[id] = store

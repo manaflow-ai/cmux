@@ -161,7 +161,8 @@ extension SidebarMapping {
         // goes back to a chat or terminal beside it. `focused` is the window's own focus (`focusedPane`), so a
         // page opened in a split no longer keeps the mark after a click back into the work (Leo, 2026-10-21:
         // "why did this turn into the githb favicon?" came from the daemon's stale focus stamp).
-        let iconTab = focused ?? face
+        // A helper that fills the workspace is what the row is, whatever is focused beside it.
+        let iconTab = workspace.windowHelperTab ?? focused ?? face
         let iconPage = iconTab?.id == face?.id ? page : iconTab.flatMap { browserFaces[$0.id] ?? options.pageFace(workspace, $0, nil) }
         let entries = workspace.status?.entries ?? []
         func entry(_ index: Int?) -> String? { index.flatMap { entries.indices.contains($0) ? entries[$0].text : nil } }

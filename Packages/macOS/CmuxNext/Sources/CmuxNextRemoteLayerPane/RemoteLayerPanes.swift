@@ -18,8 +18,9 @@ public final class RemoteLayerPanes {
     /// this runtime instead of launching a helper for every tab.
     var runtimes: [String: RemoteLayerHelperRuntime] = [:]
     /// Tabs about to be made, with their helper: restored ones wait for the person. `once`: the person's word, on the
-    /// card `remoteLayer.open` showed, for the first start of an added helper whose code is not sealed.
-    private var pending: [String: (source: RemoteLayerHelperSource?, restored: Bool, once: RemoteLayerHelperSigner?)] = [:]
+    /// card `remoteLayer.open` showed, for the first start of an added helper whose code is not sealed. `itself`: a
+    /// restored one that starts with no click (``startItself(_:)``).
+    private var pending: [String: (source: RemoteLayerHelperSource?, restored: Bool, once: RemoteLayerHelperSigner?, itself: Bool)] = [:]
     /// The person's word for one start of the helper of the tab `remoteLayer.open` opens now (``opening(once:_:)``).
     private var openingOnce: RemoteLayerHelperSigner?
     /// A tab's title, icon or badge changed (by its key).
@@ -112,9 +113,10 @@ public final class RemoteLayerPanes {
         return made
     }
 
-    /// Tab `key`, about to open, shows `source` (nil: the empty pane).
-    public func prepare(_ key: String, source: RemoteLayerHelperSource?) {
-        pending[key] = (source, false, openingOnce)
+    /// Tab `key`, about to open, shows `source` (nil: the empty pane). `once`: the person's word on the card for its
+    /// first start, from an open that takes longer than one turn (``opening(once:_:)`` holds it for one).
+    public func prepare(_ key: String, source: RemoteLayerHelperSource?, once: RemoteLayerHelperSigner? = nil) {
+        pending[key] = (source, false, once ?? openingOnce, false)
         openingOnce = nil
         readIcon(key, source: source)
         // A requested tab may be unselected. Register its surface immediately,
@@ -157,8 +159,18 @@ public final class RemoteLayerPanes {
 
     /// A store tab came back with `route`: its helper waits for the person (a route never starts a program by itself).
     public func restore(_ route: String, for key: String) {
-        pending[key] = (RemoteLayerHelperSource(route: route), true, nil)
+        pending[key] = (RemoteLayerHelperSource(route: route), true, nil, false)
         readIcon(key, source: pending[key]?.source)
+    }
+
+    /// The restored tab `key` starts its helper with no click once its session is made (``startItself(_:)``).
+    func startsWhenMade(_ key: String) {
+        if pending[key]?.restored == true { pending[key]?.itself = true }
+    }
+
+    /// Whether tab `key` came back from a relaunch or a reopen and its helper has not started since.
+    public func waitsForPerson(_ key: String) -> Bool {
+        sessions[key].map { $0.phase == .paused && $0.starts == 0 } ?? (pending[key]?.restored == true)
     }
 
     /// The tab's session, made on its first show.
@@ -192,6 +204,7 @@ public final class RemoteLayerPanes {
             useBuild(build, event: event, session: session)
         }
         sessions[key] = session
+        if start?.itself == true { session.startItself(self) }
         return session
     }
 

@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextActions
 import CmuxNextAgentPane
+import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextIcons
@@ -20,6 +21,11 @@ final class RemoteLayerPageService: InternalPageProvider {
     private weak var services: AppServices?
     private let tabImages = TabImageCache()
     let panes: RemoteLayerPanes
+    /// Counts each tab's changes of title, icon and badge, for a full-window helper's row, which shows its icon.
+    private let looks = ObservedMap<String, Int>(sparse: true)
+    /// Full-window helpers (`HelperWindows`): the one pass at launch, and the restored tabs that may come to fill a window.
+    var launchPass: Task<Void, Never>?
+    var fillWaits: [String: Task<Void, Never>] = [:]
 
     init(services: AppServices) {
         self.services = services
@@ -29,7 +35,7 @@ final class RemoteLayerPageService: InternalPageProvider {
             guard let self, let services else { return }
             _ = self.open(["focus": false], source: source, services: services)
         }
-        panes.onTabChange = { [weak self] key in self?.services?.paneController(showingTab: key).map { $0.apply($0.snapshot()) } }
+        panes.onTabChange = { [weak self] key in self?.looks[key, default: 0] += 1; self?.services?.paneController(showingTab: key).map { $0.apply($0.snapshot()) } }
         panes.tabLink = { [weak services] in services?.linkText(DeepLink(.tab($0))) }
         panes.storageBackend = .daemon(link: services.daemon.cloudAPILink)
         // A helper's notification goes as `cmux notify`'s, on its tab (PROTOCOL.md, "Notifications and badges").
@@ -49,10 +55,16 @@ final class RemoteLayerPageService: InternalPageProvider {
     func route(for key: String) -> String? { panes.route(for: key) }
     func title(forRoute route: String) -> String? { panes.title(forRoute: route) }
     func restore(_ route: String, for key: String) { panes.restore(route, for: key) }
-    func tab(_ key: String, is id: String, in store: DaemonStore) { panes.place(key, as: id, in: store, own: services?.daemon.store) }
-    func tabClosed(_ key: String) { panes.close(key); tabImages.remove(key) }
+    func tab(_ key: String, is id: String, in store: DaemonStore) {
+        panes.place(key, as: id, in: store, own: services?.daemon.store)
+        // Only this Mac's own daemon names a program that starts here with no click.
+        if store === services?.daemon.store, !ProvisionalTab.isProvisional(id) { startOnceFilling(key, tab: id, in: store) }
+    }
+    func tabClosed(_ key: String) { fillWaits.removeValue(forKey: key)?.cancel(); panes.close(key); tabImages.remove(key); looks[key] = nil }
     func badgeCount(for key: String) -> Int? { panes.badge(for: key) }
     func tabImage(for key: String) -> TabImage? { tabImages.image(key, panes.icon(for: key)) }
+    /// ``tabImage(for:)`` for a sidebar row: read again when tab `key` changes.
+    func rowImage(for key: String) -> TabImage? { _ = looks[key]; return tabImage(for: key) }
 
     /// The pane `remoteLayer.open`'s `pane` names (its id or its resource id), where a window shows it now. One of a workspace no window shows
     /// (`workspace create` makes one in the background) has none: the one daemon that holds it has its model (``DaemonService/uniquePane(_:)``).

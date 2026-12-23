@@ -25,10 +25,18 @@ extension AppServices {
     /// A page beside `work` (an agent's PR in a split) keeps the name `work` gives.
     /// Every read is this row's own (its workspace's incognito answer, its tab's page): no other row's change maps it (F6).
     func sidebarPageFace(_ workspace: WorkspaceModel, tab: TabModel, work: TabModel?) -> SidebarMapping.PageFace {
+        // A full-window helper's row reads as Chief's does: its own name and icon, not those of what is open beside it.
+        if let helper = workspace.windowHelperTab { return helperFace(helper, tab: tab) }
         let names = WorkspaceAutoNameWiring(services: self, workspace: workspace).reader
         let audio = tab.kind != .browser ? nil : BrowserTabAudio.rowAudio(cache.existingBrowser(tab.id)?.tab.state), icon = tab.kind != .browser ? nil : BrowserTabIconState.pageIcon(tab.url.flatMap { URL(string: $0) })
         return .init(title: names.label(workspace, front: tab, work: work), favicon: sidebarPageFavicon(workspace, tab: tab), audio: audio,
                      icon: icon) // no cloud on a sidebar row: only a Cloud chat's tab wears it (cmux#55668)
+    }
+
+    private func helperFace(_ helper: TabModel, tab: TabModel) -> SidebarMapping.PageFace {
+        guard tab === helper else { return .init(favicon: nil) }
+        let image = pages.shownKey(helper).flatMap { (pages.provider(.remoteLayer) as? RemoteLayerPageService)?.rowImage(for: $0) }
+        return image.map { .init(favicon: SidebarFavicon($0.cgImage)) } ?? .init(icon: .appGeneric)
     }
 
     /// The favicon `tab` shows in `workspace`'s sidebar row and band item; nil for a tab that is not a page, and while
