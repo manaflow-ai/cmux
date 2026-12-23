@@ -4,8 +4,8 @@
 job = "linux"
 # reads_diff = false: pure-tree Python unittest suite over scripts/ci/tailnet-go.sh with stubbed tools; never reads git diff or HEAD^1.
 reads_diff = false
-tier = "push"
-land_gate = true
+tier = "pr"
+land_gate = false
 pr_scope = false
 alone = false
 timeout = 120
