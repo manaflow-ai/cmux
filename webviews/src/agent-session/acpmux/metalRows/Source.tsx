@@ -26,6 +26,7 @@ import { SessionCwdContext } from "../turnChanges/sessionRows";
 import { useAppKeys } from "./appKeys";
 import { AppCharts } from "./AppCharts";
 import { AppEdit } from "./AppEdit";
+import { AppNotes } from "./AppNotes";
 import { onMetalPress, onMetalInk, onMetalPics, onMetalMath, onMetalMenu } from "./asked";
 import { CapturedRow, type Reads } from "./CapturedRow";
 import { Charts, isChartPic, type ChartView } from "./charts";
@@ -277,6 +278,7 @@ export default function Source(props: SourceProps) {
         ))}
       </PromptMarksSession.Provider>
       {editing && <AppEdit key={editing.row.id} {...editing} />}
+      <AppNotes source={source} sessionId={sessionId} />
       <AppCharts charts={charts} view={chart} onClose={() => setChart(undefined)} />
       {playing && (
         <VideoViewer

@@ -254,12 +254,34 @@ export type MetalPic = {
  * row `row`. In view whole it stays where it is, else it goes a third of the way down and the view leaves the chat's end. `land`:
  * the chat was opened with news, for a reader who is at its end only. `under`: its top goes that many px below the view's
  * wherever it was, over a glide with a `ride` when it is near, and with `flash` its bubble lights up for a moment (a jump of the
- * prompt rail or of its keys). `by`: nothing is brought into view, the reader scrolls so far, eased with `glide`.
+ * prompt rail or of its keys). `by`: nothing is brought into view, the reader scrolls so far, eased with `glide`. `from`, `to`:
+ * words of `row`, by their places in its Markdown (md/offsets.ts), go to the middle of the view, marked for a moment with `flash`.
  */
 export type MetalGo =
   | { row: string; land?: true }
   | { row: string; under: number; ride?: "step" | "jump"; flash?: true }
-  | { by: number; glide?: true };
+  | { by: number; glide?: true }
+  | { row: string; from: number; to: number; flash?: true };
+
+/**
+ * The comments on the replies' words, and what the bar over selected words says (`add`); "": the words take none. The whole
+ * list each time, in the draft's order, without those whose words the app has not.
+ */
+export type MetalNotes = { add: string; list: MetalNote[] };
+export type MetalNote = {
+  id: string;
+  /** What its mark says, and what is read out for it. */
+  n: string;
+  label: string;
+  /** Its reply, and its words by their places in the row's Markdown (md/offsets.ts). */
+  row: string;
+  from: number;
+  to: number;
+  /** What was written, for the pointer over the mark. */
+  text?: string;
+  /** Its editor is open. */
+  open?: true;
+};
 
 /** What Find in Chat looks for. The app marks it in every row it draws, and goes to the current match at each new `step`. */
 export type MetalFind = {
@@ -343,6 +365,8 @@ export type MetalBatch = {
   find?: MetalFind;
   /** Said once; a batch may have nothing else. */
   go?: MetalGo;
+  /** The comments, in Metal only (AppNotes.tsx): once a list has them, and again whenever they changed. */
+  notes?: MetalNotes;
   math?: MetalMath[];
   fonts?: MetalFont[];
   /** The theme's colours (colors.ts): with a list's first batch, and again only once they changed. */

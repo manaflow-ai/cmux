@@ -25,6 +25,7 @@ import type { Looking } from "./find";
 import { goNow, withMove, type Reveal } from "./go";
 import type { AppMove } from "./moveApp";
 import { Equations } from "./equations";
+import { Notes, type Noted, type ShownNote } from "./notes";
 import { spaced, under, type Older, type Spaced } from "./gaps";
 import { Replies, type Words } from "./md/replies";
 import type { Reply } from "./md/reply";
@@ -41,6 +42,7 @@ import type {
   MetalRow,
   MetalColors,
   MetalLook,
+  MetalGo,
 } from "./schema";
 import { split } from "./split";
 import { Told } from "./told";
@@ -162,8 +164,10 @@ export class RowSource {
   private looking: Looking | undefined;
   private finds: MetalFind = CLOSED;
   /** The row to bring into view, until the app is told, and the one it was told of last. */
-  private going: Reveal | AppMove | undefined;
-  private gone: Reveal | AppMove | undefined;
+  private going: Reveal | AppMove | ShownNote | undefined;
+  private gone: Reveal | AppMove | ShownNote | undefined;
+  /** The comments on its replies' words. */
+  private readonly notes = new Notes((id) => this.reply(id));
   private room = transcriptGapScale();
   /** The equations its rows have. */
   readonly equations: Equations;
@@ -245,6 +249,25 @@ export class RowSource {
   move(move: AppMove): void {
     this.going = withMove(this.going, move);
     this.flushSoon();
+  }
+
+  /** The comments, or what they say, are others; undefined: the app shows none. */
+  note(noted: Noted | undefined): void {
+    if (this.notes.set(noted)) this.flushSoon();
+  }
+
+  /** The page brings a comment's words into view; false when the list has not their reply. */
+  show(shown: ShownNote): boolean {
+    if (!this.reply(shown.source.messageId)) return false;
+    this.going = shown;
+    this.flushSoon();
+    return true;
+  }
+
+  /** The list's row with the words of message `id`, or of its copy in an open fold. */
+  reply(id: string): MetalRow | undefined {
+    const piece = this.byId.get(id) ?? this.byId.get(`${id}:fold`);
+    return piece?.laid?.find(({ k, md }) => k === "text" && md);
   }
 
   /** The theme may have changed: the app is told its colours if they did. */
@@ -784,14 +807,15 @@ export class RowSource {
       ink: firstOf(this.ink, ({ runs }) => runs.length, INK_AT_ONCE),
       pics: settled ? firstOf(this.pics, ({ data = "" }) => data.length, PICS_AT_ONCE) : undefined,
       find: this.started || ops.length ? this.found() : undefined,
-      go: this.going && this.whole ? goNow(this.going, this.rows, (at) => this.pieces[at]?.laid) : undefined,
+      go: this.goes(),
+      notes: this.started || ops.length ? this.notes.next() : undefined,
       ...this.equations.take(ops, this.list.length, this.generation),
     };
     // A list's first batch carries them; they alone send a batch only once the app has a list.
     const colors = this.colors.next(this.batch === 0);
     const look = this.looks.next(this.batch === 0);
     const goesOn = this.goesOn !== (this.batch > 0 && this.toldGoesOn) || undefined;
-    const news = extra.ink ?? extra.pics ?? extra.find ?? extra.go ?? extra.math;
+    const news = extra.ink ?? extra.pics ?? extra.find ?? extra.go ?? extra.notes ?? extra.math;
     const more = news ?? (this.started ? (colors ?? look ?? goesOn) : undefined);
     if (!ops.length && !more && !(this.open && this.whole) && !(this.sent && this.started)) return;
     if (extra.go) [this.gone, this.going] = [this.going, undefined];
@@ -806,6 +830,12 @@ export class RowSource {
       ...(look && { look }),
       ...(goesOn && { goesOn: this.goesOn }),
     });
+  }
+
+  private goes(): MetalGo | undefined {
+    const { going } = this;
+    if (!going || !this.whole) return undefined;
+    return "source" in going ? this.notes.go(going) : goNow(going, this.rows, (at) => this.pieces[at]?.laid);
   }
 
   /** The list's rows of transcript row `id`, or of the edited-files card that has its id. */
@@ -873,6 +903,7 @@ export class RowSource {
     this.batch = 0;
     this.list.restart();
     this.finds = CLOSED;
+    this.notes.forget();
     this.colors.forget();
     this.looks.forget();
     this.open = false;
@@ -880,7 +911,7 @@ export class RowSource {
   }
 }
 
-type Extra = Pick<MetalBatch, "ink" | "pics" | "find" | "go" | "math" | "fonts">;
+type Extra = Pick<MetalBatch, "ink" | "pics" | "find" | "go" | "notes" | "math" | "fonts">;
 /** What the app is told of the page beside the rows (told.ts), on a batch's first part. */
 type PageNews = Pick<MetalBatch, "colors" | "look" | "goesOn">;
 const CLOSED: MetalFind = { q: "" };

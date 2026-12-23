@@ -24,6 +24,8 @@ const DOM_GLOBALS = [
   "Node",
   "HTMLElement",
   "HTMLAnchorElement",
+  "DOMParser",
+  "NodeFilter",
   "Element",
   "SVGElement",
   "Event",
@@ -33,6 +35,7 @@ const DOM_GLOBALS = [
   "customElements",
   "DocumentFragment",
   "Range",
+  "DOMRect",
   "localStorage",
   "getComputedStyle",
   "requestAnimationFrame",
@@ -93,6 +96,7 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
   const { setNativeHost } = await import("../../src/agent-session/acpmux/native");
   const { defaultRegistry } = await import("../../src/agent-session/acpmux/rows/registry");
   const { turnViewFrom, toggleTurnFold } = await import("../../src/agent-session/acpmux/conversation/turns");
+  const { resetAnnotationStore } = await import("../../src/agent-session/acpmux/annotations/annotationModel");
   const { resetPageSpaces } = await import("../../src/agent-session/acpmux/conversation/disclosureStore");
   const { resetTranscriptDisclosure } =
     await import("../../src/agent-session/acpmux/conversation/transcriptDisclosureModel");
@@ -426,6 +430,7 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
     async close() {
       await act(async () => root?.unmount());
       setNativeHost(undefined);
+      resetAnnotationStore();
       resetPageSpaces();
       resetTranscriptDisclosure();
       performance.now = now;
