@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "accountSwitch.keeps" : {
+      "comment" : "Agent pane: account switch alert, what the chat keeps",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تحتفظ هذه المحادثة بسجلها ونموذجها ومستوى جهدها. تعمل رسالتك التالية على الحساب الجديد."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ovaj razgovor zadržava historiju, model i nivo truda. Vaša sljedeća poruka koristi novi račun."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chatten beholder sin historik, model og indsats. Din næste besked kører på den nye konto."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieser Chat behält Verlauf, Modell und Aufwand. Deine nächste Nachricht läuft über das neue Konto."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This chat keeps its history, model and effort. Your next message runs on the new account."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este chat conserva su historial, modelo y esfuerzo. Tu próximo mensaje usará la cuenta nueva."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce chat garde son historique, son modèle et son effort. Votre prochain message utilisera le nouveau compte."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questa chat mantiene cronologia, modello e impegno. Il prossimo messaggio userà il nuovo account."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このチャットの履歴、モデル、推論レベルはそのままです。次のメッセージから新しいアカウントで実行されます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ការជជែកនេះរក្សាប្រវត្តិ ម៉ូដែល និងកម្រិតខិតខំរបស់វា។ សារបន្ទាប់របស់អ្នកដំណើរការលើគណនីថ្មី។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 채팅의 기록, 모델, 추론 수준은 그대로 유지됩니다. 다음 메시지부터 새 계정으로 실행됩니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chatten beholder historikk, modell og innsats. Den neste meldingen kjører på den nye kontoen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ten czat zachowuje historię, model i poziom wysiłku. Następna wiadomość użyje nowego konta."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este chat mantém o histórico, o modelo e o esforço. Sua próxima mensagem usará a nova conta."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Чат сохранит историю, модель и уровень усилий. Следующее сообщение пойдёт через новый аккаунт."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "แชทนี้ยังคงประวัติ โมเดล และระดับความพยายามไว้ ข้อความถัดไปจะทำงานบนบัญชีใหม่"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu sohbet geçmişini, modelini ve çaba düzeyini korur. Sonraki mesajınız yeni hesapta çalışır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Чат збереже історію, модель і рівень зусиль. Наступне повідомлення піде через новий обліковий запис."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cuộc trò chuyện này giữ nguyên lịch sử, mô hình và mức nỗ lực. Tin nhắn tiếp theo sẽ chạy trên tài khoản mới."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此聊天会保留历史记录、模型和推理强度。你的下一条消息将使用新账户运行。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此聊天會保留歷史記錄、模型和推理強度。你的下一則訊息將使用新帳號執行。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

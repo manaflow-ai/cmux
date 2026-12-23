@@ -5,6 +5,7 @@ import {
   type MergedAccountGroup,
 } from "../../pages/shared/dedupeAccountsByEmail";
 import type { AccountSignInTransport } from "../../pages/shared/signIn/useAccountSignIn";
+import type { AccountSwitchNames } from "./accountSwitch";
 import { isModelRouterKind } from "./routerKinds";
 
 /// Metadata acpmux can report for a harness family's built-in CLI login.
@@ -67,7 +68,12 @@ export type ChatAccounts = {
   add?(account: NewChatAccount): Promise<void>;
   /// `routeId` null puts the chat back on its default (workspace, family or global binding, else
   /// the harness login). acpmux restarts the harness on it and resumes the same session.
-  set(sessionId: string, routeId: string | null): Promise<void>;
+  /// `stopWork`: the person confirmed a mid-session switch, so the running turn stops and what runs
+  /// below the chat ends; without it both are waited for.
+  set(sessionId: string, routeId: string | null, stopWork?: boolean): Promise<void>;
+  /// Asks before a started chat moves to another account (accountSwitch.ts): the person's answer, or
+  /// undefined when the chat has nothing to lose and switches at once.
+  confirmSwitch?(sessionId: string, names: AccountSwitchNames): Promise<boolean> | undefined;
   /// Makes `routeId` the account every new chat of `family` starts on (acpmux's family binding),
   /// or clears `family`'s default binding when `routeId` is null (returning to built-in CLI login).
   setDefault?(family: string, routeId: string | null): Promise<void>;

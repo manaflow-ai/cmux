@@ -159,6 +159,8 @@ import {
   useCloudInference,
   useCloudInferenceKnown,
 } from "./cloudV2Inference";
+import { AccountSwitchDialog } from "./AccountSwitchDialog";
+import { useAccountSwitchAsk } from "./accountSwitch";
 import { InferenceConsentHost } from "./InferenceConsentHost";
 import { watchCloudV2Setup } from "./cloudV2SetupWatch";
 import {
@@ -2392,16 +2394,18 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     [notices],
   );
   // A page without a session checks its own selected target (NewTabScreen), never a guessed one.
-  const setChatRoute = useCallback(async (sessionId: string, routeId: string | null) => {
+  const setChatRoute = useCallback(async (sessionId: string, routeId: string | null, stopWork?: boolean) => {
     const client = directClient.current;
     if (!client) throw new Error("acpmux.notConnected");
     try {
-      await client.setChatRoute(sessionId, routeId);
+      await client.setChatRoute(sessionId, routeId, stopWork);
     } catch (error) {
       const candidate =
         error && typeof error === "object" ? (error as { reason?: unknown; data?: { reason?: unknown } }) : undefined;
       const reason = typeof candidate?.reason === "string" ? candidate.reason : candidate?.data?.reason;
       if (reason !== "route.account_home_mismatch") throw error;
+      // The chat goes on in a fork on the other account; its own turn would keep running behind it.
+      if (stopWork && client.turnRunning()) await client.cancel();
       await client.forkToAccount(sessionId, routeId);
     }
   }, []);
@@ -2545,6 +2549,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       openLogIn,
     ],
   );
+  const { ask: accountSwitchAsk, confirmSwitch } = useAccountSwitchAsk(snapshot);
   // The composer's Account menu: this Mac's acpmux routes for the chat (refused to Web and peer
   // connections), read when the menu opens.
   const chatAccounts = useMemo<ChatAccounts | undefined>(
@@ -2562,6 +2567,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
               return readChatAccounts(await client.routes(), family);
             },
             set: switchRoute,
+            confirmSwitch,
             setDefault: async (family, routeId) => {
               const client = directClient.current;
               if (!client) throw new Error("acpmux.notConnected");
@@ -2599,7 +2605,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
             },
           }
         : undefined,
-    [connected, healthLocal, switchRoute, recheckAuth, followLogin],
+    [connected, healthLocal, switchRoute, confirmSwitch, recheckAuth, followLogin],
   );
   const loginCommand = chatLoginCommand(catalog, snapshot.summary?.harness, harnessHealth);
   // A new chat centers its composer under the hero.
@@ -13614,6 +13620,13 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                     </ModelSwitchCatalog.Provider>
                     {/* The shared-data consent sheet, whoever asked for it (cloudV2Inference.ts). */}
                     <InferenceConsentHost />
+                    {accountSwitchAsk && (
+                      <AccountSwitchDialog
+                        ask={accountSwitchAsk}
+                        turn={snapshot.isWorking}
+                        tasks={chatAgents.filter(running).length + runningCommandList.length}
+                      />
+                    )}
                   </TranscriptRowsContext.Provider>
                 </ClaudeConnectContext.Provider>
               </OpenBackgroundTasks.Provider>

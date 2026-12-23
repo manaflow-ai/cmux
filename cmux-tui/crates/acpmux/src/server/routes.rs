@@ -440,7 +440,14 @@ pub(super) async fn handle(
                     ))));
                 }
             };
-            hub.set_chat_route(&s, text("routeId").map(str::to_owned), now).await
+            let route = text("routeId").map(str::to_owned);
+            match (&params["stopWork"], now) {
+                (Value::Null | Value::Bool(false), _) => hub.set_chat_route(&s, route, now).await,
+                (Value::Bool(true), true) => hub.set_chat_route_stopping_work(&s, route).await,
+                _ => Err(route_error(&RouteError::BadParams(
+                    "stopWork is true or false, and true needs when: now".into(),
+                ))),
+            }
         }
         _ => Err(RpcError::method_not_found(m)),
     }

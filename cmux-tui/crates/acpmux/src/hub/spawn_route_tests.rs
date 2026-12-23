@@ -426,6 +426,50 @@ async fn switching_local_chatgpt_plans_waits_for_background_work() {
 }
 
 #[tokio::test]
+async fn a_confirmed_switch_stops_background_work_and_moves_the_next_turn() {
+    let root = tempfile::tempdir().unwrap();
+    let (hub, _) = fixture(root.path());
+    save_chatgpt(root.path(), "fixture-first-plan");
+    let second = "chatgpt-second";
+    let (dir, _) = routes::places(&*hub.config.read().await);
+    let route = routes::find(dir.as_deref(), ROUTE).unwrap();
+    routes::add(dir.as_deref(), second, &route.file, false).unwrap();
+    let mut record = chatgpt::store::read(root.path(), ROUTE).unwrap().unwrap();
+    record.sub = "fixture-second-account".into();
+    record.access_token = "fixture-second-plan".into();
+    chatgpt::store::write(root.path(), second, &record).unwrap();
+
+    let session = hub
+        .new_session(NewRequest { cwd: Some(root.path().to_owned()), ..NewRequest::default() })
+        .await
+        .unwrap();
+    let prompt = || vec![json!({"type": "text", "text": "hello"})];
+    hub.prompt(&session, prompt(), "test", false).await.unwrap();
+    let child = hub.child_for(&session).await.unwrap();
+    let before = session.meta();
+    let update = json!({"params": {"update": {"sessionUpdate": "background_task_update",
+        "toolCallId": "worker", "taskId": "worker", "state": "running", "command": "serve"}}});
+    let event = hub.append(&session, "in", "background_task_update", update);
+    hub.note_process(&session, &event, None);
+    assert!(hub.holds_work_below(&session));
+
+    let reply = hub.set_chat_route_stopping_work(&session, Some(second.into())).await.unwrap();
+    assert_eq!(reply["applied"], "now", "background work does not hold a confirmed switch");
+    assert!(!Arc::ptr_eq(&child, &hub.child_for(&session).await.unwrap()));
+    hub.prompt(&session, prompt(), "test", false).await.unwrap();
+    assert_eq!(
+        session.launch_env.lock().unwrap().as_ref().unwrap()[CHATGPT_TOKEN],
+        "fixture-second-plan"
+    );
+    // The same conversation, model and effort.
+    let after = session.meta();
+    assert_eq!(after.agent_session_id, before.agent_session_id);
+    assert_eq!(after.model_request, before.model_request);
+    assert!(!session.route_switch_stops_work.load(Ordering::SeqCst), "asked once, for one switch");
+    hub.shutdown_all().await;
+}
+
+#[tokio::test]
 async fn a_local_chatgpt_plan_does_not_auto_fall_back_to_a_signed_in_codex_cli() {
     let root = tempfile::tempdir().unwrap();
     let (hub, _) = fixture(root.path());

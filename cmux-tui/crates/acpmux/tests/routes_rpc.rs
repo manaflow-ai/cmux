@@ -380,6 +380,23 @@ notes = "The work account"
     let info = local.ok("_acpmux/info", json!({"sessionId": id})).await;
     assert_eq!(info["agentSessionId"], agent_session, "still the same agent session: {info}");
 
+    // A confirmed switch (the pane's alert) stops the turn and what runs below the chat. Only
+    // with "now": a switch that waits for the turn has nothing to stop.
+    local.start_prompt(&id, "slow").await;
+    let set =
+        json!({"sessionId": id, "routeId": "proxy-a", "when": "after-turn", "stopWork": true});
+    assert_eq!(reason(&local.err("_acpmux/chat/route.set", set).await), "route.invalid");
+    let set = json!({"sessionId": id, "routeId": "proxy-a", "when": "now", "stopWork": true});
+    let confirmed = local.ok("_acpmux/chat/route.set", set).await;
+    assert_eq!(confirmed["applied"], "after-cancel", "{confirmed}");
+    assert_eq!(
+        local.env_of(&id, "ANTHROPIC_BASE_URL").await,
+        "ANTHROPIC_BASE_URL=http://127.0.0.1:9/a"
+    );
+    let info = local.ok("_acpmux/info", json!({"sessionId": id})).await;
+    assert_eq!(info["agentSessionId"], agent_session, "the confirmed switch resumed it: {info}");
+    local.ok("_acpmux/chat/route.set", json!({"sessionId": id, "routeId": "proxy-b"})).await;
+
     // A failed turn names its route and the fallback to offer; with
     // autoFallback the chat moves onto it by itself.
     local.ok("_acpmux/route/edit", json!({"id": "proxy-b", "fallback": ["proxy-a"]})).await;

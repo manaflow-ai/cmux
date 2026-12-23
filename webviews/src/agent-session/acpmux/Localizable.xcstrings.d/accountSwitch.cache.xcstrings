@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "accountSwitch.cache" : {
+      "comment" : "Agent pane: account switch alert, the prompt cache does not move between accounts",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تُفقد ذاكرة التخزين المؤقت للموجّهات، لذا يكون الدور التالي أبطأ وأعلى تكلفة."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keš upita se gubi, pa je sljedeći potez sporiji i skuplji."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Promptcachen går tabt, så næste tur er langsommere og koster mere."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Prompt-Cache geht verloren, daher ist der nächste Durchgang langsamer und teurer."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The prompt cache is lost, so the next turn is slower and costs more."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se pierde la caché de prompts, así que el próximo turno será más lento y costará más."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le cache de prompts est perdu : le prochain tour sera plus lent et coûtera plus cher."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La cache dei prompt va persa, quindi il prossimo turno sarà più lento e costerà di più."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プロンプトキャッシュが失われるため、次のターンは遅くなり、コストも上がります。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ឃ្លាំងសម្ងាត់ប្រអប់បញ្ចូលត្រូវបាត់បង់ ដូច្នេះវេនបន្ទាប់យឺតជាង និងចំណាយច្រើនជាង។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "프롬프트 캐시가 사라져 다음 턴이 더 느리고 비용이 더 듭니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Promptbufferen går tapt, så neste tur er tregere og koster mer."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pamięć podręczna promptów przepadnie, więc następna tura będzie wolniejsza i droższa."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O cache de prompts é perdido, então o próximo turno será mais lento e custará mais."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Кэш промптов будет потерян, поэтому следующий ход будет медленнее и дороже."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "แคชพรอมต์จะหายไป เทิร์นถัดไปจึงช้าลงและมีค่าใช้จ่ายมากขึ้น"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İstem önbelleği kaybolur; sonraki tur daha yavaş ve daha pahalı olur."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Кеш промптів буде втрачено, тож наступний хід буде повільнішим і дорожчим."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bộ nhớ đệm prompt bị mất, nên lượt tiếp theo chậm hơn và tốn kém hơn."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "提示词缓存会丢失，因此下一轮会更慢、费用更高。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "提示詞快取會遺失，因此下一回合會較慢、費用較高。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

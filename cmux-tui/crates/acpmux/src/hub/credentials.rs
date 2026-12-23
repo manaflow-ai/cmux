@@ -313,6 +313,7 @@ impl Hub {
             return Err(claude_login_busy());
         }
         session.route_switch.store(false, Ordering::SeqCst);
+        session.route_switch_stops_work.store(false, Ordering::SeqCst);
         let Some(child) = &child else { return Ok(false) };
         // The old host's incarnation, read before it ends: its end is proven by its own live lock.
         let old_host = child.host_record();

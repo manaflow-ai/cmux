@@ -366,6 +366,26 @@ test("a fork answered after the page reselected opens its own tab, or is taken b
   }
 });
 
+test("a confirmed account switch stops the turn and the work below; an idle one waits for both", async () => {
+  const { client, sent } = await forkingClient();
+  try {
+    await client.setChatRoute("chat-1", "work");
+    await client.setChatRoute("chat-1", null, true);
+    expect(sent).toEqual([
+      {
+        method: "_acpmux/chat/route.set",
+        params: { sessionId: "chat-1", routeId: "work", when: "after-turn" },
+      },
+      {
+        method: "_acpmux/chat/route.set",
+        params: { sessionId: "chat-1", routeId: null, when: "now", stopWork: true },
+      },
+    ]);
+  } finally {
+    client.close();
+  }
+});
+
 test("forkToAccount forks live onto an isolated routeId (or null for built-in login) and opens it here", async () => {
   const { client, shown, answers, sent } = await forkingClient();
   const opened: string[] = [];

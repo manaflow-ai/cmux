@@ -15416,8 +15416,10 @@ export class AcpmuxDirectClient {
   }
   /// Binds chat `sessionId` to route `routeId` (null: default) via `_acpmux/chat/route.set`.
   /// acpmux restarts the harness and resumes the same agent session: now if idle, else after the turn.
-  async setChatRoute(sessionId: string, routeId: string | null): Promise<unknown> {
-    return this.request("_acpmux/chat/route.set", { sessionId, routeId, when: "after-turn" });
+  /// `stopWork` (a confirmed mid-session switch): the turn is cancelled and work below the chat ends.
+  async setChatRoute(sessionId: string, routeId: string | null, stopWork = false): Promise<unknown> {
+    const when = stopWork ? { when: "now", stopWork: true } : { when: "after-turn" };
+    return this.request("_acpmux/chat/route.set", { sessionId, routeId, ...when });
   }
   /// Forks an active chat live onto another account route when its conversation lives in a
   /// separate account home (e.g. Antigravity or Claude isolated homes) and cannot resume in place.

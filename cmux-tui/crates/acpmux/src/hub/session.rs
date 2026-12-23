@@ -271,6 +271,9 @@ pub struct Session {
     /// The chat's route changed during a turn: restart the harness on it when
     /// the turn ends (`route_switch.rs`).
     pub(super) route_switch: AtomicBool,
+    /// That switch also ends the work below the chat (background subagents, shells) instead of
+    /// waiting for it: the person confirmed it (`route_switch.rs` `set_chat_route_stopping_work`).
+    pub(super) route_switch_stops_work: AtomicBool,
     /// Its harness profile's launch changed since its agent started: the agent restarts on the
     /// new one when the turn ends (`profile_respawn.rs`). Lists say `respawn pending: profile
     /// changed` until a start runs the new profile.
