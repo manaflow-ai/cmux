@@ -25,8 +25,14 @@ public struct ImportCardsHost {
     /// The app's bundled `cmux` (`BundledExecutable.cli`), which runs `cmux import` (another cmux
     /// install's settings and setup: `ImportSuggestionsCenter+Installs`); nil when this build has none.
     public var cli: () async -> URL?
+    /// Outcome of requesting browser folder access and resolving the browser's live source.
+    public enum BrowserSourcePreparation: Sendable {
+        case ready(BrowserSource)
+        case failed(ImportJob.Failure)
+    }
+
     /// Requests folder access if needed and resolves `browser`'s live source for a browser import job.
-    public var prepareBrowserSource: (ImportBrowser) async -> Result<BrowserSource, ImportJob.Failure>
+    public var prepareBrowserSource: (ImportBrowser) async -> BrowserSourcePreparation
 
     public init(runImport: @escaping (ImportPlan, any SafeStorageKeyProviding, @escaping @MainActor (ImportProgress) -> Void) async throws -> ImportSummary,
                 importedProfiles: @escaping () async -> Set<String>,
@@ -34,7 +40,7 @@ public struct ImportCardsHost {
                 importClassic: @escaping (@escaping @MainActor (Double) -> Void) async throws -> Int?,
                 classicAvailability: @escaping () async -> ClassicImportAvailability,
                 cli: @escaping () async -> URL? = ImportCardsHost.noCLI,
-                prepareBrowserSource: @escaping (ImportBrowser) async -> Result<BrowserSource, ImportJob.Failure> = ImportCardsHost.noBrowserSource) {
+                prepareBrowserSource: @escaping (ImportBrowser) async -> BrowserSourcePreparation = ImportCardsHost.noBrowserSource) {
         self.runImport = runImport
         self.importedProfiles = importedProfiles
         self.openSettings = openSettings
@@ -49,5 +55,5 @@ public struct ImportCardsHost {
     @Sendable public static func noCLI() async -> URL? { nil }
 
     /// No live browser folder access (tests). Named function (never an async closure literal default).
-    @Sendable public static func noBrowserSource(_ browser: ImportBrowser) async -> Result<BrowserSource, ImportJob.Failure> { .failure(.sourceGone) }
+    @Sendable public static func noBrowserSource(_ browser: ImportBrowser) async -> BrowserSourcePreparation { .failed(.sourceGone) }
 }

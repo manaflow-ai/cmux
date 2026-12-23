@@ -50,8 +50,8 @@ extension ImportSuggestionsCenter {
     func runSteps(_ id: String, browser: ImportBrowser, host: ImportCardsHost) async {
         let source: BrowserSource
         switch await host.prepareBrowserSource(browser) {
-        case .success(let found): source = found
-        case .failure(let reason): return fail(id, reason)
+        case .ready(let found): source = found
+        case .failed(let reason): return fail(id, reason)
         }
         // One job's Keychain reads, shared by its plans: macOS asks once for the browser's key, not
         // once per profile, and a Deny is not asked again. Dropped (and zeroed) when the job's run ends.
