@@ -13,8 +13,9 @@ import { subscribeCmuxLinks } from "../chips/cmuxLinkResolve";
 import { FileKindIconArmContext } from "../chips/fileKindIconModel";
 import { subscribeLinkStore } from "../chips/linkStore";
 import { fileKindIcon } from "../chips/fileKindIcon.experiment";
+import { useExperimentSwitch } from "../../../experiments/switches";
 import { useExperimentArm } from "../../../experiments/useExperimentArm";
-import { useT } from "../i18n";
+import { usePaneLanguage, useT } from "../i18n";
 import type { AcpmuxRow } from "../model";
 import { useComposerSettings } from "../composerSettings";
 import { NO_MENTIONS, useStartedMentions, type StartedMentions } from "../started/startedSessionCardModel";
@@ -23,6 +24,7 @@ import { SubsessionContext } from "../subagents/subsessions";
 import { drawnReferences } from "../transcript/drawnReferences";
 import { metalMarkdownAsked, subscribeMetalRows } from "./asked";
 import type { MetalEnv, MetalMarkdown } from "./drawn";
+import type { Clips } from "./clips";
 import type { Pictures } from "./pictures";
 import { promptWords } from "./promptWords";
 
@@ -55,6 +57,7 @@ const helpersKey = (helpers: HelperLinkIndex) =>
 export function useMetalMarkdown(
   props: Props,
   pictures: Pictures,
+  clips: Clips,
 ): Pick<MetalEnv, "markdown" | "scopeAt" | "references" | "repositoryAt"> {
   const { rows, sessionId, githubRepository, fallbackRepository } = props;
   const asked = useSyncExternalStore(subscribeMetalRows, metalMarkdownAsked, () => false);
@@ -69,6 +72,8 @@ export function useMetalMarkdown(
   const fileIcon = useContext(FileKindIconArmContext) ?? iconArm;
   const skills = useContext(SkillWordsContext);
   const view = useComposerSettings().attachmentView;
+  const language = usePaneLanguage();
+  const added = useExperimentSwitch("transcriptWorkLog") ? t("worklog.addedToContext") : undefined;
   const mentions = useStartedMentions();
   const links = useHelperLinks();
   const [kept] = useState(() => ({ started: new Kept<StartedMentions>(), helpers: new Kept<HelperLinkIndex>() }));
@@ -88,11 +93,27 @@ export function useMetalMarkdown(
       helpers: helpers === NO_HELPER_LINKS ? undefined : helpers,
     };
     return {
-      env: { t, readOnly, subsessions, sessions, opensPanel, fileIcon, pictures },
+      env: { t, readOnly, subsessions, sessions, opensPanel, fileIcon, pictures, clips },
       reply,
-      prompt: (row) => promptWords(row, { t, skills, links: reply, view }),
+      prompt: (row) => promptWords(row, { t, language, added, skills, links: reply, view }),
     };
-  }, [asked, t, readOnly, subsessions, sessions, opensPanel, fileIcon, pictures, started, helpers, skills, view]);
+  }, [
+    asked,
+    t,
+    language,
+    added,
+    readOnly,
+    subsessions,
+    sessions,
+    opensPanel,
+    fileIcon,
+    pictures,
+    clips,
+    started,
+    helpers,
+    skills,
+    view,
+  ]);
   const repositories = useRowRepositories(rows, githubRepository, fallbackRepository);
   return useMemo(
     () => ({

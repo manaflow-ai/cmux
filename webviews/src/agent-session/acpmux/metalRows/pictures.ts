@@ -16,6 +16,7 @@ import {
   type ImageEntry,
   type ImageSize,
 } from "../conversation/imageEntries";
+import { posterRetry } from "../conversation/videoReads";
 import type { Translate } from "../i18n";
 import { imageLabel } from "../imageLabel";
 import type { PromptImage } from "../model";
@@ -23,8 +24,8 @@ import type { ContextType } from "react";
 import { Asks, STOPPED, type AskPorts } from "./asks";
 import type { MetalPic } from "./schema";
 
-/** A picture a prompt sent; `path`: it went as its file's link, which the host reads. */
-export type SentPicture = { image: PromptImage; path?: string };
+/** A picture a prompt sent; `path`: it went as its file's link, which the host reads. `poster`: it is a clip's frame. */
+export type SentPicture = { image: PromptImage; path?: string; poster?: true };
 
 /** How the last read of one ended: acpmux has none; it can be tried again; its bytes are no picture. */
 type End = "missing" | "failed" | "broken";
@@ -46,6 +47,8 @@ export class Pictures {
   private readonly sent = new Map<string, SentPicture>();
   private readonly ends = new Map<string, End>();
   private readonly asks: Asks<string>;
+  /** The frames to be read again: how often each was, and when it is next. */
+  private readonly again = new Map<string, { tries: number; timer: ReturnType<typeof setTimeout> }>();
   /** Reads a picture acpmux keeps (`TurnActions.promptImage`). */
   private reader: Read | undefined;
 
@@ -75,6 +78,8 @@ export class Pictures {
 
   stop(): void {
     this.asks.stop();
+    for (const { timer } of this.again.values()) clearTimeout(timer);
+    this.again.clear();
   }
 
   /** What `picture` is drawn by, as one value: how its read ended, and its natural size. */
@@ -133,6 +138,7 @@ export class Pictures {
     const size = this.sizeOf(picture) ?? entry.size ?? copy ?? knownImageSize(src);
     if (size) rememberImageSize(picture.image.src ? { src } : { id: entryId(picture) }, size);
     this.ends.delete(id);
+    this.again.delete(id);
     // First the box it is drawn in, then what is drawn in it.
     this.changed();
     this.send({ id, w: size?.width ?? 0, h: size?.height ?? 0, data: copy?.url ?? src });
@@ -157,6 +163,16 @@ export class Pictures {
       this.changed();
     }
     this.send({ id, w: 0, h: 0 });
+    if (end === "failed" && this.sent.get(id)?.poster) this.readLater(id);
+  }
+
+  /** A clip has no Retry: its frame is read again by itself, as its tile on the page does (SentVideoTile.tsx). */
+  private readLater(id: string): void {
+    const { delaysMs } = posterRetry;
+    const { tries = 0, timer } = this.again.get(id) ?? {};
+    clearTimeout(timer);
+    const wait = delaysMs[Math.min(tries, delaysMs.length - 1)];
+    this.again.set(id, { tries: tries + 1, timer: setTimeout(() => this.retry(id), wait) });
   }
 }
 

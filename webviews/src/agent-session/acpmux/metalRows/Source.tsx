@@ -6,6 +6,7 @@ import { PresentationContext } from "../conversation/presentationContextModel";
 import { subscribeDisclosure } from "../conversation/disclosureStore";
 import { LiveLinePulseContext } from "../conversation/liveLinePulse";
 import { useTranscriptReadOnly } from "../conversation/readOnly";
+import { VideoViewer } from "../chips/ReplyMedia";
 import { LiveReconnectingContext } from "../conversation/reconnectingLine";
 import { KeepThoughtsContext } from "../conversation/transcriptDisclosureModel";
 import { useTranscriptView } from "../conversation/transcriptView";
@@ -23,6 +24,7 @@ import { SessionCwdContext } from "../turnChanges/sessionRows";
 import { useAppKeys } from "./appKeys";
 import { onMetalPress, onMetalInk, onMetalPics } from "./asked";
 import { CapturedRow, type Reads } from "./CapturedRow";
+import { Clips, type Playing } from "./clips";
 import type { Capture, MetalEnv, MetalTurnEnv } from "./drawn";
 import { Ink } from "./ink";
 import { RowSource } from "./RowSource";
@@ -100,9 +102,11 @@ export default function Source(props: SourceProps) {
         () => source.answered(),
       ),
   );
+  const [playing, setPlaying] = useState<Playing>();
+  const [clips] = useState(() => new Clips(() => source.answered(), setPlaying));
   const { promptImage } = useContext(TurnActionsContext);
   useLayoutEffect(() => pictures.readBy(promptImage), [pictures, promptImage]);
-  const env = useMetalEnv(props, pictures);
+  const env = useMetalEnv(props, pictures, clips);
   // The rows as the transcript shows them: it draws a chunk of the running turn that the pane does not.
   const update = useEffectEvent(() =>
     source.update(drawnNow(rows), {
@@ -131,7 +135,7 @@ export default function Source(props: SourceProps) {
     };
   }, [source]);
   const words = env.markdown?.env;
-  const pressWords = useWordPress(pictures);
+  const pressWords = useWordPress(pictures, clips);
   const annotations = useSentAnnotationsVersion();
   useEffect(() => source.answered(), [source, annotations]);
   useEffect(() => (words ? subscribeAnswers(words.sessions, () => source.answered()) : undefined), [source, words]);
@@ -192,6 +196,18 @@ export default function Source(props: SourceProps) {
           githubRepository={githubRepository}
         />
       ))}
+      {playing && (
+        <VideoViewer
+          src={playing.src}
+          name={playing.name}
+          autoPlay
+          onError={() => {
+            setPlaying(undefined);
+            void clips.quickLook(playing.path);
+          }}
+          onClose={() => setPlaying(undefined)}
+        />
+      )}
     </LiveLinePulseContext.Provider>
   );
 }
@@ -201,9 +217,13 @@ export default function Source(props: SourceProps) {
 const recordsOf = (client: SourceProps["client"]) => (id: string) => client?.current?.rowSeq(id);
 
 /// What the rows' components read around them, for the rows drawn without one (projectRow.ts).
-function useMetalEnv(props: SourceProps, pictures: Pictures): Omit<MetalEnv, "folds" | "turnOpen" | "toggleTurn"> {
+function useMetalEnv(
+  props: SourceProps,
+  pictures: Pictures,
+  clips: Clips,
+): Omit<MetalEnv, "folds" | "turnOpen" | "toggleTurn"> {
   const { sessionId, client } = props;
-  const words = useMetalMarkdown(props, pictures);
+  const words = useMetalMarkdown(props, pictures, clips);
   const t = useT();
   const language = usePaneLanguage();
   const view = useTranscriptView(sessionId);

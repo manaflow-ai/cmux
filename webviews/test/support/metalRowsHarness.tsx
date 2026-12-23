@@ -307,7 +307,7 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
           return isBubble(rows[at + 1]) ? [] : [{ id: "", v: 0, k: "note", date: node.textContent ?? "" }];
         const read = readRow(node, { row, id: row.id, last: new Map(), now: Date.now() }).rows;
         const date = rows[at - 1]?.kind === "date" ? page.children[at - 1]!.textContent : undefined;
-        const text = node.querySelector(".cv-reply, .cv-user__text")?.textContent ?? "";
+        const text = shownWords(node.querySelector(".cv-reply, .cv-user__text"));
         const open = node.querySelector(".cv-user__more")?.getAttribute("aria-expanded") === "true";
         if (isBubble(row))
           return [{ id: "", v: 0, k: "prompt", ...(date && { date }), text, ...(open && { open }) }, ...read];
@@ -359,6 +359,13 @@ export type MetalRowsHarness = Awaited<ReturnType<typeof metalRowsHarness>>;
 export async function openAll(pane: MetalRowsHarness): Promise<void> {
   const shut = () => pane.app.rows.find((row) => (row.k === "head" || row.k === "line") && row.toggle && !row.open);
   for (let row = shut(); row; row = shut()) await pane.press(row.id, row.toggle);
+}
+
+/** The words of `node`; those of a chip's shut panel do not show. */
+function shownWords(node: Element | null): string {
+  const shown = node?.cloneNode(true) as Element | undefined;
+  for (const shut of shown?.querySelectorAll("[inert]") ?? []) shut.remove();
+  return shown?.textContent ?? "";
 }
 
 /** What the page's card of a read or a search says, a line each: `> ` before one that opens its file. */

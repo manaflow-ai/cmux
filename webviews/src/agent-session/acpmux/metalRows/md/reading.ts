@@ -5,6 +5,7 @@ import type { Translate } from "../../i18n";
 import type { SessionHoverStore } from "../../started/sessionHover";
 import type { Subsessions } from "../../subagents/subsessions";
 import type { FileKindIconArm } from "../../chips/fileKindIconModel";
+import type { Clips } from "../clips";
 import type { Pictures } from "../pictures";
 
 /** The pane's state every chip reads: what their components take from context. */
@@ -17,8 +18,9 @@ export type MarkdownEnv = {
   /** A document opens in the side panel. */
   opensPanel: boolean;
   fileIcon: FileKindIconArm;
-  /** The pictures the prompts sent. */
+  /** The pictures and the clips the prompts sent. */
   pictures: Pictures;
+  clips: Clips;
 };
 
 type Answer = { now: () => unknown; was: unknown };

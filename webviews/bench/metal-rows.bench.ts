@@ -6,6 +6,7 @@ import { turnViewFrom } from "../src/agent-session/acpmux/conversation/turns";
 import { skillWords } from "../src/agent-session/acpmux/conversation/skillWords";
 import { translatorFor } from "../src/agent-session/acpmux/i18n";
 import type { Capture, MetalEnv } from "../src/agent-session/acpmux/metalRows/drawn";
+import { Clips } from "../src/agent-session/acpmux/metalRows/clips";
 import { Pictures } from "../src/agent-session/acpmux/metalRows/pictures";
 import { promptWords } from "../src/agent-session/acpmux/metalRows/promptWords";
 import { RowSource } from "../src/agent-session/acpmux/metalRows/RowSource";
@@ -57,9 +58,21 @@ const markdown: MetalEnv["markdown"] = {
       () => {},
       () => {},
     ),
+    clips: new Clips(
+      () => {},
+      () => {},
+    ),
   },
   reply: {},
-  prompt: (row) => promptWords(row, { t: base.t, skills: skillWords(undefined), links: {}, view: "inline" }),
+  prompt: (row) =>
+    promptWords(row, {
+      t: base.t,
+      language: base.language,
+      added: undefined,
+      skills: skillWords(undefined),
+      links: {},
+      view: "inline",
+    }),
 };
 
 async function run(turns: number, open: boolean, blocks: boolean) {

@@ -211,7 +211,7 @@ export class Reply {
   }
 }
 
-const PARTS: ReadonlySet<string> = new Set(["line", "band", "peek", "hits"]);
+const PARTS: ReadonlySet<string> = new Set(["line", "band", "ready", "peek", "hits"]);
 const isPart = (block: Placed["block"]): block is PromptPart | FoundPart => PARTS.has(block.type);
 
 function readPart(part: PromptPart | FoundPart, at: At): MetalBlock[] {
@@ -220,6 +220,8 @@ function readPart(part: PromptPart | FoundPart, at: At): MetalBlock[] {
       return [readLine(part, at)];
     case "band":
       return readBand(part, at);
+    case "ready":
+      return [part.block];
     default:
       return [readFound(part, at)];
   }

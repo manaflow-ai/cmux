@@ -32,19 +32,21 @@ export type MetalTurnEnv = {
 export type MetalMarkdown = {
   env: MarkdownEnv;
   reply: WordOptions;
-  /** What a prompt draws; undefined for one with something the rows have no shape for: only its words are sent. */
-  prompt: (row: AcpmuxRow) => PromptWords | undefined;
+  prompt: (row: AcpmuxRow) => PromptWords;
 };
 
 export type PromptWords = {
   /** What a copy writes. */
   text: string;
   options: WordOptions;
-  /** `folded`: as it is while the prompt is folded. */
-  content: (folded: boolean) => PromptContent;
-  /** How it folds: not at all, when it is taller than a folded prompt, or whatever it measures: it is so long that only its
-   * start is drawn then. */
-  folds: "never" | "tall" | "always";
+  /** What it draws, its chips open as `opens` says of each by its name. */
+  drawn: (opens: (part: string) => boolean) => {
+    /** How it folds: not at all, when it is taller than a folded prompt, or whatever it measures: it is so long that only
+     * its start is drawn then. */
+    folds: "never" | "tall" | "always";
+    /** `folded`: as it is while the prompt is folded. */
+    content: (folded: boolean) => PromptContent;
+  };
 };
 
 /** The page state every row's words and open lines are read from, the same the components read. */
