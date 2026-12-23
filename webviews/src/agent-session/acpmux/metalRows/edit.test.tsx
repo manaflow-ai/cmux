@@ -111,6 +111,9 @@ test("a prompt opened for typing in the app leaves a box that the page's editor 
   expect(place()).toBeUndefined();
   await open!.say({ editing: { id, x: 300, y: 400, w: 420 } });
   expect(place()).toEqual({ left: "280px", top: "390px", width: "420px", height: "60px", marginTop: "0px" });
+  // The app is told where it stands, to leave it that place.
+  boxed(editor()!, () => ({ left: 300, top: 400, width: 420, height: 60 }));
+  expect(await open!.over(1)).toMatchObject([{ left: 300, top: 400, right: 720, bottom: 460 }]);
 
   // The box follows its height, and what is over or under the transcript is cut off.
   await type("Water the moss.\nAnd the stones.\nTwice.");
@@ -123,6 +126,7 @@ test("a prompt opened for typing in the app leaves a box that the page's editor 
   // Scrolled far away: out of sight, its words and the keyboard kept.
   await open!.say({ editing: null });
   expect(place()).toBeUndefined();
+  expect(await open!.over(0)).toEqual([]);
   expect(document.activeElement).toBe(field()!);
 
   await press("Enter");
