@@ -540,18 +540,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         }
         // By the order of the draws, whatever its rows look like: a frame from before the viewport it is placed at.
         sample.olderFrame = !model.isTUI && freezeView == nil && surface.frameOrder.shows(viewportAt: presentedTop) == .no
-        // The pixels on screen now against the ones the frame was placed by.
-        sample.drawsSinceShown = surface.drawsSinceShown
-        if let placedRows = presentedRows, let now = sample.signatures {
-            var compared = 0, differs = 0, one = Set<UInt64>()
-            for row in now.indices where row < placedRows.count && now[row] != TerminalPresentMatch.unread && placedRows[row] != TerminalPresentMatch.unread {
-                compared += 1
-                one.insert(now[row])
-                if now[row] != placedRows[row] { differs += 1 }
-            }
-            sample.pictureChanged = compared >= 4 && differs * 10 > compared * 3
-            sample.pictureCleared = sample.pictureChanged && one.count == 1
-        }
         sample.contentHeight = scrollView.contentSize.height
         let displacement = surface.frame.minY - CGFloat(presentedTop - originRow) * cell.height
         sample.displaced = abs(displacement) > 0.5
@@ -3372,6 +3360,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             // The Mac's grid is parsed: the area takes the page's rows now,
             // behind the held frame, which the next present lets go (or the
             // replay's rows, while the page's own answer is still coming).
+            surface.replayParsed()
             gridReplayed()
             model.mirrorPlaced()
             if let started = replayStartedAt {
@@ -4257,12 +4246,18 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         #if DEBUG
         if TerminalScrollProbe.shared != nil, placeDebug.count < 200 { placeDebug += " \(presentedTop)>\(placesFromReport ? scrollbar.offset : top)\(presentDebug.isEmpty ? "" : "(\(presentDebug))")" }
         #endif
-        // One of other rows than the still's stays where it was, and the still over it.
-        let older = !placesFromReport && frameIsOlder(thanPlaceAt: top, rows: presentedRows)
-        if older {
-            top = presentedTop
-            presentedRows = nil
-            steadyViewport = nil
+        // Under a still a frame goes to the rows it was drawn for. One drawn before those were asked
+        // for stays where it was, and the still over it.
+        var older = false
+        if !placesFromReport, freezeView != nil {
+            if let own = placeUnderStill(reported: top, rows: presentedRows) {
+                top = own
+            } else {
+                older = true
+                top = presentedTop
+                presentedRows = nil
+                steadyViewport = nil
+            }
         }
         place(atRow: placesFromReport ? scrollbar.offset : top)
         // Jump to bottom from far up waits for this frame: the page moves to it in the same
@@ -4328,24 +4323,31 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// How long a still waits for the next frame after one of those, seconds.
     private static let olderFrameWait: CFTimeInterval = 0.15
 
-    /// The frame on screen is about to be placed at `top` under a still, and does not show those rows.
-    /// Ghostty reports a viewport as it draws it, so a frame drawn before the move to the reader's
-    /// rows, still in the GPU then, is presented behind the report of that move and was taken for
-    /// theirs: a reader 12,500 rows up saw the newest rows for a frame, and their Jump to bottom
-    /// went with it. Told by the order of the draws, not by the report (`TerminalFrameOrder`); the
-    /// first frame drawn after the request can be of either, and is told by the still's rows.
-    private func frameIsOlder(thanPlaceAt top: Int, rows: [UInt64]?) -> Bool {
-        guard freezeView != nil, olderFrames != .waited else { return false }
-        let sameRows = heldRows?.placedAt == nil ? nil : rows.flatMap { heldRows?.rows.shown(by: $0, top: top) }
-        let older = switch surface.frameOrder.shows(viewportAt: top) {
-        case .yes: false
-        case .no: true
-        case .unsure: sameRows != true
-        case nil: sameRows == false
+    /// Where the frame just presented goes under a still; nil: it was drawn before the page's rows
+    /// were asked for, and the still waits for the next one. Ghostty reports a viewport as it draws
+    /// it, so a frame drawn before the move to the reader's rows, still in the GPU then, is presented
+    /// behind the report of that move and was taken for theirs: a reader 12,500 rows up saw the
+    /// newest rows for a frame, and their Jump to bottom went with it. Told by the order of the draws,
+    /// not by the report (`TerminalFrameOrder`): a page in motion asks for a viewport every few
+    /// frames, and each frame is of its own. The first frame drawn after a request can be of the
+    /// viewport before it too, and is told by the still's rows.
+    private func placeUnderStill(reported top: Int, rows: [UInt64]?) -> Int? {
+        guard olderFrames != .waited, let viewports = surface.frameOrder.viewports else { return top }
+        var own = viewports.known
+        if !viewports.possible.isEmpty {
+            let held = heldRows?.placedAt == nil ? nil : heldRows?.rows
+            let candidates = (own.map { [$0] } ?? []) + viewports.possible
+            // Nothing to tell them by: of two requests for the page's rows the later one, all but
+            // always; for the first one the frame can be of any rows, and the next is a draw away.
+            own = candidates.first { row in rows.flatMap { held?.shown(by: $0, top: row) } == true }
+                ?? (own == nil ? nil : viewports.possible.last)
         }
-        guard older else {
+        // At the newest rows the viewport moves on by itself, and the report has its row, unless the
+        // report is of a request made since.
+        if let row = own, row >= scrollbar.total - surfaceRows { own = row != top && surface.frameOrder.wasAsked(for: top) ? nil : top }
+        if let own {
             olderFrames = .none
-            return false
+            return own
         }
         probeCount("held-frame-older")
         if olderFrames == .none {
@@ -4357,7 +4359,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             }
         }
         surface.setNeedsTerminalDraw()
-        return true
+        return nil
     }
 
     /// No frame of the still's rows in time (Ghostty had nothing new to draw): the still goes by the report.

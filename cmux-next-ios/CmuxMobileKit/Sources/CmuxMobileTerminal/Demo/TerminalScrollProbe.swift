@@ -106,11 +106,6 @@ public final class TerminalScrollProbe {
         public var decelerating = false
         /// A finger is on the page (it holds the page where it caught it, a bounce past the top too).
         public var fingerDown = false
-        /// Draws since the frame on screen (three: its buffer is drawn into again), and whether the
-        /// pixels on screen are other rows than the ones the frame was placed by (cleared: one colour).
-        public var drawsSinceShown = 0
-        public var pictureChanged = false
-        public var pictureCleared = false
         /// A rebuild's still is gone and the page shows other rows than it did.
         public var otherRows = false
         /// The frame on screen was drawn before the viewport it is placed at was asked for.
@@ -205,22 +200,8 @@ public final class TerminalScrollProbe {
     private var jumpRowMissing = (frames: 0, run: 0)
     /// Frames that took the row away and have it again (a hide and a show in one step), and the hides heard of.
     private var jumpRowBlinks = (frames: 0, hides: 0)
-    /// Frames that left the screen, by how many draws came since theirs (`bufferReplaced`), the same at each
-    /// commit, and the commits whose pixels changed after the frame was placed.
-    private var replacedAges: [String: Int] = [:]
-    private var commitAges: [String: Int] = [:]
-    private var pictures: [String: Int] = [:]
-    private var pictureLog: [String] = []
-    private var phaseNow = "following"
-
-    /// The frame on screen is replaced; `drawsSince` draws came since its own.
-    public func bufferReplaced(drawsSince: Int) {
-        replacedAges["\(phaseNow)\(flooding ? "+flood" : "") \(min(drawsSince, 9))", default: 0] += 1
-    }
-
-    private func trackBuffers(_ sample: Sample) {
-        phaseNow = sample.phase.rawValue
-        let key = "\(phaseNow)\(flooding ? "+flood" : "")"
+    private func trackRows(_ sample: Sample) {
+        let key = "\(sample.phase.rawValue)\(flooding ? "+flood" : "")"
         if sample.olderFrame {
             olderFrames += 1
             if olderFramesLog.count < 24 {
@@ -234,13 +215,6 @@ public final class TerminalScrollProbe {
                 otherRowsLog.append(String(format: "%.3f %@ [%@] off=%.1f top=%d %@", CACurrentMediaTime() - startedAt, key, step,
                                            sample.offsetY, sample.presentedTop, sample.note))
             }
-        }
-        commitAges["\(key) \(min(sample.drawsSinceShown, 9))", default: 0] += 1
-        guard sample.pictureChanged else { return }
-        pictures[key + (sample.pictureCleared ? " cleared" : " other rows"), default: 0] += 1
-        if pictureLog.count < 40 {
-            pictureLog.append(String(format: "%.3f %@ [%@] draws since shown %d%@ %@", CACurrentMediaTime() - startedAt, key, step,
-                                     sample.drawsSinceShown, sample.pictureCleared ? " cleared" : "", sample.note))
         }
     }
     private var timeline: [String] = []
@@ -624,7 +598,7 @@ public final class TerminalScrollProbe {
         let began = CACurrentMediaTime()
         defer { worked("probe-sample", start: began, end: CACurrentMediaTime(), cpuMs: 0, at: 0) }
         let sample = self.sample?()
-        if let sample { trackBuffers(sample) }
+        if let sample { trackRows(sample) }
         if sample?.phase != .interacting, !settleWaiters.isEmpty {
             let waiters = settleWaiters
             settleWaiters.removeAll()
@@ -1143,7 +1117,6 @@ public final class TerminalScrollProbe {
                 "jumpRowMissingFrames": jumpRowMissing.frames, "jumpRowBlinks": jumpRowBlinks.frames,
                 "otherRowsAfterRebuild": otherRows, "otherRows": otherRowsLog,
                 "olderFramesShown": olderFrames, "olderFrames": olderFramesLog,
-                "buffers": ["replaced": replacedAges, "commit": commitAges, "pictures": pictures, "log": pictureLog] as [String: Any],
                 "hitched": hitchLog, "trace": traceLog, "followBack": followBackLog, "readerMoved": readerMovedLog, "topGap": topGapLog,
                 "followLag": followLagLog]
     }

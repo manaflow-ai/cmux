@@ -195,7 +195,9 @@ final class TerminalSurfaceView: UIView {
             nonisolated(unsafe) let pointer = userdata
             MainActor.assumeIsolated {
                 guard let view = Unmanaged<InputBox>.fromOpaque(pointer).takeUnretainedValue().view else { return }
-                view.frameOrder.presented(sequence: sequence, drawn: view.renderedFrames)
+                // (Counted before the commit, `observeCommits`: nothing calls Ghostty from here.)
+                if sequence > 0 { view.newFrames.sequence = sequence } else { view.newFrames.onMain += 1 }
+                view.newFrames.lastOnMain = sequence == 0
             }
         }, Unmanaged.passUnretained(box).toOpaque())
     }
@@ -203,15 +205,11 @@ final class TerminalSurfaceView: UIView {
     /// Which viewport the frame on screen shows (`TerminalFrameOrder`), counted as frames are
     /// presented and viewports asked for.
     var frameOrder = TerminalFrameOrder()
+    /// The frames presented since the last commit: the last number, and those drawn on the main thread.
+    private var newFrames: (sequence: UInt64, onMain: Int, lastOnMain: Bool) = (0, 0, false)
 
-    #if DEBUG
-    /// Ghostty draws into three buffers in turn and takes one as free once the GPU is done with
-    /// it, on screen or not: three draws after the frame on screen its buffer is drawn into again.
-    /// Draws since the one on screen, now.
-    var drawsSinceShown: Int {
-        frameOrder.shown == 0 ? 0 : max(0, Int(renderedFrames) - frameOrder.shown)
-    }
-    #endif
+    /// A rebuilt mirror's replay is in: the frames drawn until now show it half read.
+    func replayParsed() { frameOrder.replayParsed(drawn: renderedFrames) }
 
     // MARK: Occlusion
 
@@ -249,6 +247,7 @@ final class TerminalSurfaceView: UIView {
         drawsFrames = visible
         ghostty_surface_set_occlusion(surface, visible)
         ghostty_surface_set_focus(surface, visible)
+        if visible { frameOrder.forgetCount() }
         // Seen again: a frame of what was parsed while hidden (no batch asks
         // for one then, `setNeedsTerminalDraw`).
         if visible { ghostty_surface_refresh(surface) }
@@ -717,14 +716,16 @@ final class TerminalSurfaceView: UIView {
         #if DEBUG
         if lateScroll != nil {
             lateScroll?.row = row
-            frameOrder.asked(row: named ?? row, drawn: .max)
+            frameOrder.asked(row: named ?? row, before: .max, after: .max)
             lateScroll?.asked(row)
             return
         }
         #endif
         pinnedRow = row
-        frameOrder.asked(row: named ?? row, drawn: renderedFrames)
+        // (The request waits for the terminal's lock: draws can be made meanwhile.)
+        let before = renderedFrames
         scrollViewport(row)
+        frameOrder.asked(row: named ?? row, before: before, after: renderedFrames, corrected: named != nil)
         ghostty_surface_refresh(surface)
     }
 
@@ -759,9 +760,10 @@ final class TerminalSurfaceView: UIView {
     func scrollToActiveArea() {
         guard let surface else { return }
         viewportEpoch += 1
-        frameOrder.asked(row: TerminalFrameOrder.newestRows, drawn: renderedFrames)
+        let before = renderedFrames
         let action = "scroll_to_bottom"
         _ = action.withCString { ghostty_surface_binding_action(surface, $0, UInt(strlen($0))) }
+        frameOrder.asked(row: TerminalFrameOrder.newestRows, before: before, after: renderedFrames)
         ghostty_surface_refresh(surface)
     }
 
@@ -938,9 +940,6 @@ final class TerminalSurfaceView: UIView {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.presents += 1
-                #if DEBUG
-                TerminalScrollProbe.shared?.bufferReplaced(drawsSince: self.drawsSinceShown)
-                #endif
                 self.presentPending = true
                 self.observeCommits()
             }
@@ -964,6 +963,11 @@ final class TerminalSurfaceView: UIView {
             MainActor.assumeIsolated {
                 guard let self, self.presentPending else { return }
                 self.presentPending = false
+                if self.newFrames.sequence > 0 || self.newFrames.onMain > 0 {
+                    self.frameOrder.presented(sequence: self.newFrames.sequence, onMain: self.newFrames.onMain,
+                                              lastOnMain: self.newFrames.lastOnMain, drawn: self.renderedFrames)
+                    self.newFrames = (0, 0, false)
+                }
                 self.prediction?.presented()
                 self.onPresent?()
             }
