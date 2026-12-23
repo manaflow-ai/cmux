@@ -20,6 +20,7 @@ import { artifactRuntimePlugin } from "./artifactRuntimePlugin.mjs";
 // esbuild bundles and minifies as before. Components the compiler skips or bails out on are
 // listed on stderr, and as JSON with --report, so a bailout is visible in review.
 import { build } from "esbuild";
+import { realpathSync } from "node:fs";
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -243,8 +244,12 @@ function cssInImportOrder(inputs, entry) {
     }
     if (file.endsWith(".css")) order.push(file);
   };
-  const root = Object.keys(inputs).find((input) => path.resolve(input) === path.resolve(entry));
-  if (root) visit(root);
+  // esbuild names a module by its real path: a checkout reached through a symlink has another.
+  const real = realpathSync(entry);
+  const root = Object.keys(inputs).find((input) => path.resolve(input) === real);
+  // Without it the sheets would be in path order, where a component's base rules undo its own.
+  if (!root) throw new Error(`the bundle has no ${real}: the order its stylesheets apply in is not known`);
+  visit(root);
   while (later.length) visit(later.shift());
   for (const input of Object.keys(inputs).sort()) if (input.endsWith(".css")) visit(input);
   return order;
