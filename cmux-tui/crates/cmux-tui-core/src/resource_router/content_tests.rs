@@ -1355,9 +1355,12 @@ fn terminal_mouse_input_bytes(mode_sequence: &[u8], key: &str, fields: Value) ->
 }
 
 // Any-event tracking (1003) so press, release, motion and wheel all report,
-// plus the coordinate wire format under test: SGR-pixels (1016) or SGR (1006).
+// plus the coordinate wire format under test: SGR-pixels (1016), or the
+// cell-based formats SGR (1006), UTF-8 (1005) and URXVT (1015).
 const SGR_PIXEL_MODES: &[u8] = b"\x1b[?1003h\x1b[?1016h";
 const SGR_CELL_MODES: &[u8] = b"\x1b[?1003h\x1b[?1006h";
+const UTF8_CELL_MODES: &[u8] = b"\x1b[?1003h\x1b[?1005h";
+const URXVT_CELL_MODES: &[u8] = b"\x1b[?1003h\x1b[?1015h";
 
 // On the 12x4 fixture with 7x13 pixel cells, column 2 row 1 (zero based)
 // centers on pixel (17.5, 19.5) of an 84x52 pixel screen. SGR-pixels reports
@@ -1507,4 +1510,47 @@ fn terminal_mouse_sgr_pixel_coordinates_accepts_just_below_encoder_limit() {
     );
     assert!(result.is_ok(), "{result:?}");
     assert_eq!(written, b"\x1b[<0;2147418112;32768m");
+}
+
+#[test]
+fn terminal_mouse_sgr_pixel_coordinates_gate_preserves_cell_based_formats() {
+    // The same large geometry that SgrPixels rejects (position past 2^31) must
+    // keep encoding for the cell-based wire formats: they report clamped cell
+    // coordinates and never round the raw pixel position into an i32.
+    for (modes, key) in [
+        (SGR_CELL_MODES, "terminal-mouse-large-sgr"),
+        (UTF8_CELL_MODES, "terminal-mouse-large-utf8"),
+        (URXVT_CELL_MODES, "terminal-mouse-large-urxvt"),
+    ] {
+        let (result, written) = terminal_mouse_input_attempt(
+            (65535, 65535),
+            modes,
+            key,
+            json!({"kind":"down","button":"left","column":65535,"row":65535}),
+        );
+        assert!(result.is_ok(), "{key}: {result:?}");
+        assert!(!written.is_empty(), "{key}: no report encoded");
+    }
+}
+
+#[test]
+fn terminal_mouse_sgr_pixel_coordinates_gate_preserves_sgr_cell_reports() {
+    // SGR reports the clamped cell (column 12, row 4 of the 12x4 grid) rather
+    // than the out-of-range pixel position, exactly as before the range gate.
+    let (down_result, down_written) = terminal_mouse_input_attempt(
+        (65535, 65535),
+        SGR_CELL_MODES,
+        "terminal-mouse-large-sgr-down",
+        json!({"kind":"down","button":"left","column":65535,"row":65535}),
+    );
+    assert!(down_result.is_ok(), "{down_result:?}");
+    assert_eq!(down_written, b"\x1b[<0;12;4M");
+    let (up_result, up_written) = terminal_mouse_input_attempt(
+        (65535, 65535),
+        SGR_CELL_MODES,
+        "terminal-mouse-large-sgr-up",
+        json!({"kind":"up","button":"left","column":65535,"row":65535}),
+    );
+    assert!(up_result.is_ok(), "{up_result:?}");
+    assert_eq!(up_written, b"\x1b[<0;12;4m");
 }

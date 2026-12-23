@@ -4,8 +4,8 @@ use std::time::{Duration, Instant};
 use base64::Engine;
 use cmux_json::JsonSet as _;
 use ghostty_vt::{
-    KeyEncoder, Mods, MouseAction, MouseButton, MouseInput, StyledRun, UnderlineStyle,
-    key_input_from_chord, rows_to_runs,
+    KeyEncoder, Mods, MouseAction, MouseButton, MouseInput, MouseWireFormat, StyledRun,
+    UnderlineStyle, key_input_from_chord, rows_to_runs,
 };
 use regex::Regex;
 use serde_json::{Map, Value, json};
@@ -945,6 +945,18 @@ fn encoder_pixel_coordinate_in_range(value: f32) -> bool {
         && value < ENCODER_PIXEL_COORDINATE_LIMIT
 }
 
+/// Whether the terminal's active mouse wire format reports raw pixel
+/// positions (SgrPixels 1016), the only format that rounds the position into
+/// an i32. Reads the cached last-set-wins classification the terminal keeps
+/// from its own encoder probe; it neither runs the probe nor touches the
+/// real encoder.
+fn terminal_mouse_reports_raw_pixels(surface: &Surface) -> Result<bool, ActionFailure> {
+    let active_format = surface
+        .try_with_terminal(|terminal| terminal.active_mouse_format())
+        .map_err(|error| ActionFailure::Known(resource_operation_error(error)))?;
+    Ok(active_format == MouseWireFormat::SgrPixels)
+}
+
 fn terminal_mouse(surface: &Surface, fields: &Map<String, Value>) -> Result<(), ActionFailure> {
     let kind = required_intent_string(fields, "kind", "terminal.input.mouse")?;
     let row = required_u64_action(fields, "row")? as u16;
@@ -966,8 +978,15 @@ fn terminal_mouse(surface: &Surface, fields: &Map<String, Value>) -> Result<(), 
     );
     let screen_size =
         (u32::from(cols).saturating_mul(cell_size.0), u32::from(rows).saturating_mul(cell_size.1));
-    if !encoder_pixel_coordinate_in_range(position.0)
-        || !encoder_pixel_coordinate_in_range(position.1)
+    // Only SgrPixels rounds the raw pixel position into an i32. The
+    // cell-based wire formats (X10, UTF-8, SGR, URXVT) report clamped cell
+    // coordinates, which stay in range for any position this router can
+    // construct, so they keep their previous behavior at any geometry. The
+    // format is read only for an out-of-range position, keeping the common
+    // case free of the terminal lock.
+    if (!encoder_pixel_coordinate_in_range(position.0)
+        || !encoder_pixel_coordinate_in_range(position.1))
+        && terminal_mouse_reports_raw_pixels(surface)?
     {
         return Err(ActionFailure::Known(validation_error(
             &format!(
