@@ -75,41 +75,45 @@ enum MacAgentPanePalette {
         colors[Int(ColorRole.scrollIndicator.rawValue)] = dark ? RGBA(1, 1, 1, 0.38) : RGBA(0, 0, 0, 0.38)
         let table: [MacColor: UInt32] = dark ? [
             .text: 0xFFFFFF, .muted: 0xAAAAAA, .activity: 0xA1A1A1, .inlineCodeBackground: 0x303030, .card: 0x272727,
-            .cardRing: 0x3D3D3D, .codeText: 0xE9E9E9, .codeActions: 0xCECECE, .bubble: 0x3E3E3E, .link: 0x53A0FF,
-            .rule: 0x303030, .strongRule: 0x424242, .tableRule: 0x323232, .diffDeleteGap: 0x563D3B,
+            .cardRing: 0x3D3D3D, .codeText: 0xE9E9E9, .codeActions: 0xCFCFCF, .bubble: 0x3E3E3E, .link: 0x53A0FF,
+            .rule: 0x303030, .strongRule: 0x424242, .tableRule: 0x323232, .diffDeleteGap: 0x573D3C,
             .diffAddText: 0x33A945, .diffDeleteText: 0xDD7B75, .diffAddCount: 0x47DB5D, .diffDeleteCount: 0xFF6F67,
             .failure: 0xFF5F56, .comment: 0x979797, .string: 0x33A945, .constant: 0xCDAC08, .keyword: 0xB882D3,
-            .function: 0x5799DC, .type: 0x479EC2, .tag: 0xDD7B75, .imageOutline: 0x3A3A3A,
+            .function: 0x5799DC, .type: 0x479EC2, .tag: 0xDD7B75, .imageOutline: 0x3D3D3D,
             .editCard: 0x272727, .editBox: 0x383838, .editAdd: 0x47B258, .editDelete: 0xE08882,
-            .controlHover: 0x2F2F2F, .controlPressed: 0x3A3A3A,
-            .actionFill: 0xFFFFFF, .actionFillHover: 0xFFFFFF, .actionInk: 0x1E1E1E, .controlLine: 0x424242, .listMark: 0xFF5F56,
+            .controlHover: 0x343434, .controlPressed: 0x343434,
+            .actionFill: 0xFFFFFF, .actionFillHover: 0xFFFFFF, .actionInk: 0x1E1E1E, .controlLine: 0x4A4A4A, .listMark: 0xFF5F56,
             .messageRing: 0x414141, .messageCopy: 0x626262,
             .inkRaw: 0x32D74B, .inkStrong: 0xFFD60A, .inkHeading: 0x3198FF, .inkSlant: 0xC76EF4, .inkLink: 0x76D6FF,
             .chipLine: 0x505050, .pageInk: 0x1E1E1E, .notesFill: 0x323232, .scrimInk: 0xFFFFFF,
         ] : [
             .text: 0x000000, .muted: 0x616161, .activity: 0x6B6B6B, .inlineCodeBackground: 0xEAEBEB, .card: 0xF4F5F5,
-            .cardRing: 0xDBDCDC, .codeText: 0x191A1A, .codeActions: 0x383838, .bubble: 0xDADBDB, .link: 0x0A66D7,
-            .rule: 0xEAEBEB, .strongRule: 0xD5D6D6, .tableRule: 0xE7E8E8, .diffDeleteGap: 0xECD1D0,
+            .cardRing: 0xDBDCDC, .codeText: 0x181818, .codeActions: 0x363636, .bubble: 0xDADBDB, .link: 0x0A66D7,
+            .rule: 0xEAEBEB, .strongRule: 0xD5D6D6, .tableRule: 0xE7E8E8, .diffDeleteGap: 0xECD1CF,
             .diffAddText: 0x1E832E, .diffDeleteText: 0xCC372E, .diffAddCount: 0x1B7429, .diffDeleteCount: 0xBC332B,
             .failure: 0xD13930, .comment: 0x464646, .string: 0x1E832E, .constant: 0x877205, .keyword: 0x9647BF,
-            .function: 0x0869CB, .type: 0x377B97, .tag: 0xCC372E, .imageOutline: 0xE0E1E1,
+            .function: 0x0869CB, .type: 0x377B97, .tag: 0xCC372E, .imageOutline: 0xDBDCDC,
             .editCard: 0xF4F5F5, .editBox: 0xE0E1E1, .editAdd: 0x1B752A, .editDelete: 0xB83129,
-            .controlHover: 0xEFF0F0, .controlPressed: 0xE0E1E1,
-            .actionFill: 0x000000, .actionFillHover: 0x000000, .actionInk: 0xFFFFFF, .controlLine: 0xD5D6D6, .listMark: 0xD13930,
+            .controlHover: 0xE5E6E6, .controlPressed: 0xE5E6E6,
+            .actionFill: 0x000000, .actionFillHover: 0x000000, .actionInk: 0xFFFFFF, .controlLine: 0xCDCECE, .listMark: 0xD13930,
             .messageRing: 0xD7D8D8, .messageCopy: 0xB2B3B3,
             .inkRaw: 0x1E812D, .inkStrong: 0x897100, .inkHeading: 0x0972DB, .inkSlant: 0xA04CCB, .inkLink: 0x3F7991,
             .chipLine: 0xC6C7C7, .pageInk: 0xFEFFFF, .notesFill: 0xE7E8E8, .scrimInk: 0xFFFFFF,
         ]
         for (color, hex) in table { colors[Int(color.rawValue)] = RGBA(hex: hex) }
-        // Solved from the page's pixels over the card and over its ring (verify on 26550e7).
+        // Translucent, as the page has them (MetalTranscript/page-colors.json): a diff's lines and numbers are its add and
+        // delete inks (diffTheme.ts diffColors) at 14% and 8%; the rest solved from the page's pixels (verify on 26550e7).
         let tints: [(MacColor, UInt32, Float)] = dark
-            ? [(.diffAddLine, 0x32AF4B, 0.14), (.diffDeleteLine, 0xE17D76, 0.14), (.diffAddGutter, 0x33B04C, 0.08),
-               (.diffDeleteGutter, 0xE27E72, 0.08), (.diffSeparator, 0xFFFFFF, 0.022), (.editCardEdge, 0xFFFFFF, 0.102),
+            ? [(.diffAddLine, 0x33A945, 0.14), (.diffDeleteLine, 0xDD7B75, 0.14), (.diffAddGutter, 0x33A945, 0.08),
+               (.diffDeleteGutter, 0xDD7B75, 0.08), (.diffSeparator, 0xFFFFFF, 0.022), (.editCardEdge, 0xFFFFFF, 0.102),
                (.outputThumb, 0xAAAAAA, 0.38), (.overlayThumb, 0xFFFFFF, 0.5)]
-            : [(.diffAddLine, 0x177C26, 0.14), (.diffDeleteLine, 0xC93426, 0.14), (.diffAddGutter, 0x1F8439, 0.08),
-               (.diffDeleteGutter, 0xCE3939, 0.08), (.diffSeparator, 0x000000, 0.0165), (.editCardEdge, 0x000000, 0.1006),
+            : [(.diffAddLine, 0x1E832E, 0.14), (.diffDeleteLine, 0xCC372E, 0.14), (.diffAddGutter, 0x1E832E, 0.08),
+               (.diffDeleteGutter, 0xCC372E, 0.08), (.diffSeparator, 0x000000, 0.0165), (.editCardEdge, 0x000000, 0.1006),
                (.outputThumb, 0x616161, 0.38), (.overlayThumb, 0x000000, 0.5)]
-        let around = dark ? words(text: 0xFFFFFF, muted: 0xAAAAAA, link: 0x53A0FF) : words(text: 0x000000, muted: 0x616161, link: 0x0A66D7)
+        // A prompt piece's hover: what, laid over the chip's plate (chipFill), makes the page's `--agent-control-hover`.
+        let around = dark
+            ? words(text: 0xFFFFFF, muted: 0xAAAAAA, link: 0x53A0FF, pieceHover: (0x585858, 0.0593))
+            : words(text: 0x000000, muted: 0x616161, link: 0x0A66D7, pieceHover: (0xA4A4A4, 0.0635))
         for (color, hex, alpha) in tints + around { colors[Int(color.rawValue)] = RGBA(hex: hex, alpha: alpha) }
         // `--cv-chip-bg`: the text at 7% over the page; `--cv-chip-ink`: 53% text, 47% muted. A tone's ink: the
         // pane's terminal colour (`--agent-ansi-N`, lifted to read on the code card: slots 2, 5, 3, 6 are the syntax
@@ -147,11 +151,12 @@ enum MacAgentPanePalette {
     }
 
     /// What a reply's words have around them, each a share of an ink (chips.css, startedSessions.css, conversation.css).
-    private static func words(text: UInt32, muted: UInt32, link: UInt32) -> [(MacColor, UInt32, Float)] {
+    private static func words(text: UInt32, muted: UInt32, link: UInt32, pieceHover: (UInt32, Float)) -> [(MacColor, UInt32, Float)] {
         [(.linkLine, link, 0.4), (.dots, text, 0.55), (.halo, text, 0.14), (.mutedDots, muted, 0.55), (.mutedHalo, muted, 0.14),
          (.badgeHover, text, 0.087), (.quietInk, text, 0.78), (.noteInk, text, 0.79), (.notesRule, text, 0.045), (.taskFill, muted, 0.1),
          (.taskLine, muted, 0.45), (.askedBar, muted, 0.58), (.pieceBack, text, 0.08), (.pieceOutline, text, 0.16),
-         (.chipFill, text, 0.02), (.pieceHover, 0x828282, 0.08), (.softInk, text, 0.68), (.strongInk, text, 0.88), (.scrim, 0x000000, 0.55)]
+         (.chipFill, text, 0.02), (.pieceHover, pieceHover.0, pieceHover.1), (.softInk, text, 0.68), (.strongInk, text, 0.88),
+         (.scrim, 0x000000, 0.55)]
     }
 
     /// The palette entry of the selection fill over surface set `set` (bit 0 page, 1 bubble, 2 card).

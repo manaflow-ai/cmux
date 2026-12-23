@@ -29,22 +29,13 @@ struct PageColorsTests {
         #expect(presenter.palette(dark: false).background == MacAgentPanePresenter().palette(dark: false).background)
     }
 
-    /// The colours the default tables draw apart from the page's, by more than 1/255 (both values in the Metal transcript's
-    /// page colours report): code ink and a card's controls the page lays over the card where the tables have them over the
-    /// page or fitted them from pixels; the diff's line and number tints, which the page takes from the diff's own
-    /// (diffTheme.ts) where the tables were fitted; a press, which the page draws as the hover; a prompt piece's hover, which
-    /// the page lays over the chip's plate.
-    static let apart: [Bool: Set<String>] = [
-        false: ["codeText", "codeActions", "diffAddLine", "diffDeleteLine", "diffAddGutter", "diffDeleteGutter", "diffDeleteGap",
-                "imageOutline", "controlHover", "controlPressed", "controlLine", "pieceHover"],
-        true: ["codeActions", "diffAddLine", "diffDeleteLine", "diffAddGutter", "diffDeleteGutter", "diffDeleteGap",
-               "imageOutline", "controlHover", "controlPressed", "controlLine", "pieceHover"],
-    ]
+    /// What the page tells that the app has no colour of its own for yet (it keeps them aside): a table's tools and inline
+    /// code in a bubble, which it draws in `codeActions` and `inlineCodeBackground`.
+    static let pageOnly: Set<String> = ["page", "selection", "tableTools", "bubbleCodeBackground"]
 
     /// The default themes' colours as the page resolves them (`Packages/macOS/CmuxNext/Tests/Fixtures/MetalTranscript/page-colors.json`,
-    /// which webviews `test/metal-colors.browser.test.ts` records in WebKit): the tables here draw each within 1/255 of it,
-    /// but the ones `apart`. A table brought to the page's, or a page colour that moved, changes that list. The selection is
-    /// the theme's own there, which the tables fit, so it is left out.
+    /// which webviews `test/metal-colors.browser.test.ts` records in WebKit): the tables here draw each within 1/255 of it.
+    /// The selection is the theme's own there, which the tables fit, so it is left out.
     @Test(arguments: [false, true]) func theDefaultTablesAreThePagesColours(dark: Bool) throws {
         let packages = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -55,7 +46,7 @@ struct PageColorsTests {
         var off: [String: String] = [:]
         for (name, color) in page where name != "selection" {
             let role = names[name]
-            #expect(role != nil || name == "page", "\(name) is no colour")
+            #expect(role != nil || Self.pageOnly.contains(name), "\(name) is no colour")
             guard let drawn = name == "page" ? palette.background : role.map({ palette[$0.index] }) else { continue }
             let channels = [drawn.r, drawn.g, drawn.b, drawn.a].map { Double($0) * 255 }
             let wanted = [color[0], color[1], color[2], color[3] * 255]
@@ -63,7 +54,7 @@ struct PageColorsTests {
             off[name] = "page \(wanted.map { ($0 * 10).rounded() / 10 }), table \(channels.map { ($0 * 10).rounded() / 10 })"
         }
         let told = off.sorted(by: { $0.key < $1.key }).map { "\($0.key): \($0.value)" }.joined(separator: "\n")
-        #expect(Set(off.keys) == Self.apart[dark], "\(off.count) colours more than 1/255 off the page's:\n\(told)")
+        #expect(off.isEmpty, "\(off.count) colours more than 1/255 off the page's:\n\(told)")
     }
 
     /// A view that is on screen draws in them after a refresh, its rows laid out as they were.

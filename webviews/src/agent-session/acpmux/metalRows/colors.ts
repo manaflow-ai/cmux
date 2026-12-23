@@ -9,13 +9,14 @@ import { diffColors } from "../diffTheme";
 import type { MetalColors } from "./schema";
 
 /**
- * A colour: its name, the CSS colour it is, and the colour it is drawn over when the app draws it opaque (an earlier
- * name). Without `over` it is sent as the page has it, translucent or not. With `from`, the page paints it in place of
- * that one (a hover's wash where the chip's own was) while the app lays it over it: it is sent as what, over `from`, makes
- * the page's. The page's own variables where the rule has one; a rule's inline mix is repeated here with the file and
- * selector it is from. A name with `_` is only what another is drawn over, and is not sent.
+ * A colour: its name, the CSS colour it is (or the first of several that resolves), and the colour it is drawn over when
+ * the app draws it opaque (an earlier name). Without `over` it is sent as the page has it, translucent or not. With
+ * `from`, the page paints it in place of that one (a hover's wash where the chip's own was) while the app lays it over
+ * it: it is sent as what, over `from`, makes the page's. The page's own variables where the rule has one; a rule's inline
+ * mix is repeated here with the file and selector it is from. A name with `_` is only what another is drawn over, and is
+ * not sent.
  */
-type Role = readonly [name: string, css: string, over?: string, from?: string];
+type Role = readonly [name: string, css: string | readonly string[], over?: string, from?: string];
 
 /** `color-mix(in srgb, ink share%, transparent)`: a share of an ink over nothing, as the stylesheets mix their washes. */
 const share = (ink: string, percent: number) => `color-mix(in srgb, ${ink} ${percent}%, transparent)`;
@@ -51,12 +52,17 @@ export const PAGE_COLOR_ROLES: readonly Role[] = [
   ["inlineCodeBackground", "var(--cv-code-bg)", "page"],
   ["codeText", "var(--cv-codeblock-text)", "card"],
   ["codeActions", "var(--cv-codeblock-actions)", "card"],
+  // A table's Open and Copy (conversation.css .cv-iconbtn in .cv-table-tools: the muted ink), over the page.
+  ["tableTools", MUTED, "page"],
   // A prompt's bubble: its glass tint (conversation.css `.acpmux-shell .cv-user__bubble` --glass-tint).
   [
     "bubble",
     "var(--cv-user-bubble-tint, color-mix(in srgb, var(--agent-text) var(--cv-user-bubble-fill, 14%), transparent))",
     "page",
   ],
+  // Inline code in a prompt's bubble (conversation.css `.cv-user__bubble .cv-code`): a look's bubble ink at 10%
+  // (`--cv-bubble-ink-wash`), else the chat's code wash, over the bubble.
+  ["bubbleCodeBackground", [share("var(--cv-user-bubble-text)", 10), "var(--cv-code-bg)"], "bubble"],
   // A link, and its underline at rest (conversation.css .cv-link: its colour at 40%).
   ["link", "var(--agent-link)", "page"],
   ["linkLine", share("var(--agent-link)", 40)],
@@ -207,6 +213,15 @@ function resolve(probe: HTMLElement, css: string): RGBA | null {
   return color;
 }
 
+/** The first of `css` that resolves (`resolve`). */
+function firstOf(probe: HTMLElement, css: readonly string[]): RGBA | null {
+  for (const one of css) {
+    const color = resolve(probe, one);
+    if (color) return color;
+  }
+  return null;
+}
+
 /** Whether the host's theme is still moving to its new colours (WebTheme.swift's transition on the root). */
 function settling(doc: Document): boolean {
   return (
@@ -224,7 +239,7 @@ export function readPageColors(probe: HTMLElement): MetalColors | undefined {
   probe.style.color = UNSET;
   const clamp = (value: number) => Math.min(255, Math.max(0, value));
   for (const [name, css, on, instead] of PAGE_COLOR_ROLES) {
-    const own = resolve(probe, css);
+    const own = typeof css === "string" ? resolve(probe, css) : firstOf(probe, css);
     const base = on === undefined ? undefined : resolved.get(on);
     const replaced = instead === undefined ? undefined : resolved.get(instead);
     if (!own || (on !== undefined && !base) || (instead !== undefined && !replaced)) continue;
