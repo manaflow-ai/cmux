@@ -126,6 +126,8 @@ final class SidebarMetalList {
         view.surface.rendersOffMain = Self.rendersOffMain
         view.surface.presentsWithTransaction = !Self.rendersOffMain
         view.drawsAtTurnEnd = !Self.rendersOffMain
+        self.presenter = presenter
+        presenter.owner = self
         let commitDraw = Self.rendersOffMain ? 0 : Self.commitDraw
         view.displayDraws = commitDraw & 1 != 0
         view.onDisplay = { [weak self] in self?.drawInCycle(flushes: false) }
@@ -135,8 +137,6 @@ final class SidebarMetalList {
                 FrameScheduler.forView(list).afterNextFrame(for: self) { [weak self] in self?.drawInCycle(flushes: true) }
             }
         }
-        self.presenter = presenter
-        presenter.owner = self
         images.onNew = { [weak view] key, image in view?.setImage(image, forKey: key) }
         view.surface.imageCacheLimits = SidebarMetalImages.viewLimits
         view.surface.imageProvider = { [weak self] key in self?.images.image(for: key) }
