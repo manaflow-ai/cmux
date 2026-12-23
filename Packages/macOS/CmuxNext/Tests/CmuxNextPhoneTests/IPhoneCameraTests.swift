@@ -209,4 +209,21 @@ import Testing
         socket.viaControlSocket = true
         #expect(!IPhoneCameraActions.isPersonsPress(socket))
     }
+
+    /// A pane opened before Camera was allowed had its live screen refused and kept stills until it was reopened
+    /// (2026-12-22, iPhone 16 Plus): the tab asks the helper again once the grant changed, never under the same one.
+    @Test func aRefusedLiveScreenIsAskedAgainOnceCameraChanges() {
+        let unasked = IPhoneCameraStatus(access: .notDetermined, asking: false)
+        let allowed = IPhoneCameraStatus(access: .granted, asking: false)
+        let slot = IPhoneStreamSlot(id: PhoneDeviceID(mode: .device, raw: "u"), camera: unasked)
+        #expect(!slot.mayRetry(camera: unasked))
+        #expect(!slot.mayRetry(camera: allowed))
+        slot.refused = true
+        #expect(!slot.mayRetry(camera: unasked))
+        #expect(slot.mayRetry(camera: allowed))
+        // Asked before the grant was read at all: the first read is a change.
+        let early = IPhoneStreamSlot(id: PhoneDeviceID(mode: .device, raw: "u"), camera: nil)
+        early.refused = true
+        #expect(early.mayRetry(camera: unasked))
+    }
 }
