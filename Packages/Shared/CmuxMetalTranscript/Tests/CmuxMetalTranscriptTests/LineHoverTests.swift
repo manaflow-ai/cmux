@@ -152,6 +152,10 @@ struct LineHoverTests {
         surface.swapped = "card"
         surface.hover(at: tile, now: 14)
         #expect(shown(15) == [1, 0])
+        // Undo is on the head: by way of it the pointer has not left.
+        surface.hover(at: button, now: 15.2)
+        surface.hover(at: tile, now: 15.4)
+        #expect(shown(15.9) == [1, 0])
         surface.hover(at: nil, now: 16)
         surface.hover(at: tile, now: 17)
         #expect(shown(18) == [0, 1])

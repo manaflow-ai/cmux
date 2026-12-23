@@ -42,7 +42,8 @@ public final class TranscriptSurface {
         let on = point.flatMap { viewport.control(at: $0) }, button = on.flatMap { document.control($0) }
         if let on, let button, button.control.swaps {
             if swapped != button.itemID { places.append(document.place(ofSwapIn: on.block)) }
-        } else {
+        } else if on.map({ document.laidBlock($0.block).block.controls.contains(where: \.swaps) }) != true {
+            // A button over that one (a card's Undo) is on it still.
             swapped = nil
         }
         reveal.point(on: places, elsewhere: hoveredItem != nil, now: now)
