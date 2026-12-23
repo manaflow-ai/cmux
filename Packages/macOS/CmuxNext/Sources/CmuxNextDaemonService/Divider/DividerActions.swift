@@ -21,14 +21,14 @@ public enum DividerInsertKind: String, Sendable {
 @MainActor
 public protocol DividerWorkspace: AnyObject {
     var layoutModel: LayoutModel { get }
-    var splitHandles: [LayoutSplitID: DaemonSplitID] { get }
-    var screenHandles: [LayoutScreenID: DaemonScreenID] { get }
+    var splitHandles: [CmuxNextLayout.SplitID: CmuxNextDaemon.SplitID] { get }
+    var screenHandles: [CmuxNextLayout.ScreenID: CmuxNextDaemon.ScreenID] { get }
     var daemon: DaemonService { get }
     /// The focused pane: without a `split`, the actions act on the divider beside it.
-    var dividerFocusedPane: LayoutPaneID? { get }
+    var dividerFocusedPane: CmuxNextLayout.PaneID? { get }
     /// Opens `kind` in a new pane split from `pane`, right of it (`horizontal`) or below it, through the same path
     /// as Split Right or Split Down, with `insertion`'s `around` and sizing. Returns why it cannot, or nil.
-    func openAtDivider(_ kind: DividerInsertKind, from pane: LayoutPaneID, horizontal: Bool, insertion: DividerInsertion,
+    func openAtDivider(_ kind: DividerInsertKind, from pane: CmuxNextLayout.PaneID, horizontal: Bool, insertion: DividerInsertion,
                        origin: ActionOrigin) -> String?
 }
 
@@ -68,13 +68,13 @@ public struct DividerActions {
 
     /// The workspace and the divider's split (layout id) `invocation` names: its `split` argument (the layout's id,
     /// the daemon's public id or its handle), else the divider beside the focused pane.
-    static func divider(_ invocation: ActionInvocation, _ host: any DividerActionHost) -> (any DividerWorkspace, LayoutSplitID)? {
+    static func divider(_ invocation: ActionInvocation, _ host: any DividerActionHost) -> (any DividerWorkspace, CmuxNextLayout.SplitID)? {
         guard let workspace = host.dividerWorkspace(invocation) else { return nil }
         let splits = workspace.splitHandles
         guard let name = invocation["split"]?.stringValue?.trimmingCharacters(in: .whitespaces), !name.isEmpty else {
             return workspace.dividerFocusedPane.flatMap(workspace.layoutModel.divider(beside:)).map { (workspace, $0) }
         }
-        let split = [LayoutSplitID(name), LayoutSplitID("split:\(name)")].first { splits[$0] != nil }
+        let split = [CmuxNextLayout.SplitID(name), CmuxNextLayout.SplitID("split:\(name)")].first { splits[$0] != nil }
             ?? splits.first { "\($0.value.rawValue)" == name }?.key
         return split.map { (workspace, $0) }
     }

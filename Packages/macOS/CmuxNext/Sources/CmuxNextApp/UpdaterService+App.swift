@@ -2,6 +2,7 @@ import AppKit
 import CmuxNextActions
 import CmuxNextBridge
 import CmuxNextCompat
+import CmuxNextDaemonService
 import CmuxNextPages
 import CmuxNextDesign
 import CmuxNextSettings
@@ -41,9 +42,7 @@ extension UpdaterService {
         openChangelogSpan = { [weak services] from, to, target in services.map { ChangelogPageTab.open($0, from: from, to: to, at: target) } ?? false }
         openReleaseNotesURL = { [weak services] url in
             guard let services, url.scheme == "https" else { return false }
-            SidebarCardFeed.openUpdateLink(url, services: services)
-            return true
-        }
+            SidebarCardFeed.openUpdateLink(url, services: services); return true }
         // What's New shows after every update unless `updates.showWhatsNew` is turned off (user 13935: no Labs gate).
         whatsNew.isItemEnabled = services.settings?.snapshot.updates.showWhatsNew != false
         // What's New after an update: bundled documents and this feed's digests.
