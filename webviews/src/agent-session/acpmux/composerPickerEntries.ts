@@ -73,6 +73,7 @@ export function composerPickerEntries(
               // The picker lists it anyway, with its Install… row (Leo 2026-10-26: "show all harnesses").
               ...(missing ? { notInstalled: true as const } : {}),
               ...(entry.topModels ? { top: entry.topModels } : {}),
+              ...(entry.group ? { group: entry.group } : {}),
             };
           }),
         // The chat folder's own profiles are acpmux's alone; the model catalog never lists them.

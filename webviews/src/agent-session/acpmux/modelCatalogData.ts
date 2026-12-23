@@ -176,6 +176,8 @@ export type PickerHarness = {
   /** The catalog harness whose releases a profile the catalog does not map runs ("claude-sr2" runs
    *  Claude Code's): its curated top models apply, and its releases name the profile's models. */
   kin?: string;
+  /** The picker heading this profile shares with others (`agentPane.models.harnesses.<id>.group`). */
+  group?: string;
   models: PickerModel[];
 };
 
@@ -808,7 +810,14 @@ export function buildPickerCatalog({
     if (!covered.has(entry.id) && !hidden.has(entry.id)) harnesses.push(uncataloguedHarness(entry, join));
   }
   const searchWords = pickerSearchWords(catalog);
-  return { harnesses, provisional, ...(searchWords ? { searchWords } : {}) };
+  const groups = harnessGroups(user);
+  const grouped = groups.size
+    ? harnesses.map((entry) => {
+        const group = groups.get(entry.acpmuxHarness ?? entry.id);
+        return group ? { ...entry, group } : entry;
+      })
+    : harnesses;
+  return { harnesses: grouped, provisional, ...(searchWords ? { searchWords } : {}) };
 }
 
 type Join = {
@@ -899,6 +908,17 @@ function userOverrides(user: unknown): Join["overrides"] {
   return Object.fromEntries(
     Object.entries(overrides).filter((entry): entry is [string, Record<string, unknown>] => isRecord(entry[1])),
   );
+}
+
+/** Each profile's shared picker heading: `agentPane.models.harnesses.<id>.group`, a non-empty name. */
+function harnessGroups(user: unknown): Map<string, string> {
+  const config = isRecord(user) && isRecord(user.harnesses) ? user.harnesses : {};
+  const groups = new Map<string, string>();
+  for (const [id, value] of Object.entries(config)) {
+    const group = isRecord(value) && typeof value.group === "string" ? value.group.trim() : "";
+    if (group) groups.set(id, group);
+  }
+  return groups;
 }
 
 function hiddenHarnesses(user: unknown): Set<string> {

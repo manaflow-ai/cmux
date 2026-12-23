@@ -107,6 +107,8 @@ import { intl } from "../../ui/intl";
 import { Button } from "../../ui/Button";
 type ModelChoice = {
   id: string;
+  /** The profile the row starts when its heading is shared by several (`HarnessChoice` models' `harness`). */
+  harness?: string;
   name: string;
   family?: string;
   unavailable?: string;
@@ -217,6 +219,7 @@ function sectionsFor(
     return [
       {
         id: model.id,
+        ...(model.harness ? { harness: model.harness } : {}),
         name,
         ...(defaultChoice ? { defaultChoice: true } : {}),
         ...(model.family ? { family: model.family } : {}),
@@ -1448,7 +1451,9 @@ export function ModelPicker(given: ModelPickerProps) {
     // A typed effort/fast mode, or a model of another harness, lands as one combo. A plain pick of another
     // model keeps the chat's nearest level and its Fast where supported (#48444: model, reasoning and Fast
     // are independent; Codex resets its level on a switch).
-    const carries = !searching && !(model.id === props.model && owner.ids.includes(harness ?? ""));
+    const harnessId = model.harness ?? owner.acpmuxHarness ?? owner.id;
+    const sameHarness = model.harness ? model.harness === harness : owner.ids.includes(harness ?? "");
+    const carries = !searching && !(model.id === props.model && sameHarness);
     const effort = searching
       ? landedEffort(model, parsed, harnessModes(owner).includes(parsed.mode ?? ""))
       : carries
@@ -1466,16 +1471,15 @@ export function ModelPicker(given: ModelPickerProps) {
       return;
     }
     toPrompt.current = true;
-    const harnessId = owner.acpmuxHarness ?? owner.id;
-    if (onCombo && (effort || fast || !owner.ids.includes(harness ?? ""))) {
+    if (onCombo && (effort || fast || !sameHarness)) {
       onCombo({ harness: harnessId, model: model.id, effort, fast });
       close();
       return;
     }
-    if (!owner.ids.includes(harness ?? "")) {
+    if (!sameHarness) {
       // A started chat that can fork holds the harness for its next message; it never switches.
       if (forkHarnesses) fork?.hold(harnessId);
-      else if (owner.acpmuxHarness) onHarness?.(owner.acpmuxHarness);
+      else if (owner.acpmuxHarness) onHarness?.(harnessId);
       close();
       return;
     }

@@ -22,6 +22,8 @@ export type ModelPickerProps = {
     mark?: string;
     /// What the entry's models run on when that is no login of the harness's ("Included with your plan").
     accountName?: string;
+    /// The heading this profile shares with other profiles of the same group (modelCatalogData `group`).
+    group?: string;
   })[];
   harness?: string;
   model?: string;

@@ -14,6 +14,8 @@ export type HarnessChoice = {
   family?: string;
   models: {
     id: string;
+    /** The profile this row starts, in a heading several profiles share (`group`). */
+    harness?: string;
     name?: string;
     shortName?: string;
     family?: string;
@@ -89,18 +91,22 @@ export function uniqueHarnesses(catalog: ModelPickerProps["catalog"]): HarnessCh
   const ordered = [...catalog.filter((entry) => !entry.notInstalled), ...catalog.filter((entry) => entry.notInstalled)];
   for (const entry of ordered) {
     if (entry.folder || (entry.pickable === false && !entry.notInstalled)) continue;
-    const name = agentName(entry.id, entry.name);
+    const group = entry.endpoint ? undefined : entry.group;
+    const name = group ?? agentName(entry.id, entry.name);
     // Distinct agent families that share a display name (e.g. legacy `gemini` and `antigravity`,
     // both named "Antigravity") must stay separate routes for `familyTabs` / `leadRoute`, never
     // collapse into one entry where Gemini CLI's effort-less catalog models or failed probe poison
     // Antigravity's probed list.
     const family = entry.family ?? agentKey(entry.id) ?? entry.id;
-    const key = entry.endpoint ? `endpoint:${entry.id}` : `name:${name}\u0000${family}`;
+    const key = entry.endpoint ? `endpoint:${entry.id}` : group ? `group:${group}` : `name:${name}\u0000${family}`;
     const existing = byName.get(key);
     // An installed harness of the same name already stands for it.
     if (existing && entry.notInstalled) continue;
     if (!existing) {
       const sources = [entry];
+      // A shared heading's rows each name the profile they start.
+      const rows = (source: (typeof sources)[number]): HarnessChoice["models"] =>
+        group ? source.models.map((model) => ({ ...model, harness: source.id })) : source.models;
       let models: HarnessChoice["models"] | undefined;
       const next: HarnessChoice = {
         id: entry.id,
@@ -109,10 +115,10 @@ export function uniqueHarnesses(catalog: ModelPickerProps["catalog"]): HarnessCh
         ...(entry.family ? { family: entry.family } : {}),
         get models() {
           if (!models) {
-            models = [...sources[0]!.models];
+            models = [...rows(sources[0]!)];
             for (const source of sources.slice(1)) {
               const byId = new Map(models.map((model, index) => [model.id, index] as const));
-              for (const model of source.models) {
+              for (const model of rows(source)) {
                 const index = byId.get(model.id);
                 if (index === undefined) {
                   byId.set(model.id, models.length);
@@ -154,7 +160,10 @@ export function uniqueHarnesses(catalog: ModelPickerProps["catalog"]): HarnessCh
       existing.choice.unavailable = undefined;
       delete existing.choice.signInRefusal;
     }
-    existing.choice.top ??= entry.top;
+    existing.choice.top =
+      group && existing.choice.top && entry.top
+        ? [...new Set([...existing.choice.top, ...entry.top])]
+        : (existing.choice.top ?? entry.top);
   }
   return [...result, ...profiles];
 }
