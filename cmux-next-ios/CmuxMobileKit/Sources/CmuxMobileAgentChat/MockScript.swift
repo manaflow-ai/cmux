@@ -288,6 +288,15 @@ struct MockScript {
 
     static let tourShortAnswer = "The switch holds up: 14 dialer tests and 31 link tests pass."
 
+    static let tourTable = """
+    The transport switch holds up:
+
+    | Area | Result |
+    | --- | --- |
+    | WireGuard | Handshake retries bounded |
+    | Tests | 14 dialer tests, 31 link tests pass |
+    """
+
     static let tourAnswer = """
     The transport switch holds up:
 

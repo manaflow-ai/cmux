@@ -39,7 +39,7 @@ final class OnboardingTourShotsUITests: UIStateCaptureCase {
                     if orientation != .portrait, window.width <= window.height { return }
                     let miss = settle(page, app)
                     let id = "\(page)-\(Int(window.width))x\(Int(window.height))"
-                    let shot = XCTAttachment(screenshot: Self.display(of: app))
+                    let shot = XCTAttachment(screenshot: page == "browser" ? still(app) : Self.display(of: app))
                     shot.lifetime = .keepAlways
                     shot.name = (miss == nil ? "uistate" : "uimiss") + "~~tour~~\(id)~~\(look.rawValue)" + (miss.map { "~~\($0)" } ?? "")
                     add(shot)
@@ -57,7 +57,7 @@ final class OnboardingTourShotsUITests: UIStateCaptureCase {
         let short = min(screen.width, screen.height)
         // A phone's screen under 600 pt keeps the app upright (`IntroDisplay`).
         let height = sideways && short >= 600 ? short : max(screen.width, screen.height)
-        app.launchEnvironment["CMUX_MOBILE_DEMO_TOUR"] = height < 760 ? "compact" : height < 1000 ? "regular" : "tall"
+        app.launchEnvironment["CMUX_MOBILE_DEMO_TOUR"] = "\(Int(height))"
         let demo = ["terminal": "ws-terminal-idle", "agent": "ws-agent-idle", "browser": "ws-browser-idle"][page] ?? "chief-open"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmuxMobile.settings.appearance", look.rawValue,
                                 "-cmux-mobile-demo", demo]
@@ -95,6 +95,20 @@ final class OnboardingTourShotsUITests: UIStateCaptureCase {
             add(tree)
         }
         return found
+    }
+
+    /// A picture of the page between two changes of cmux.com's headline, whose words fade into each other:
+    /// the first that is the same as the one before it.
+    @MainActor
+    private func still(_ app: XCUIApplication) -> XCUIScreenshot {
+        var last = Self.display(of: app)
+        for _ in 0..<15 {
+            Self.pause(0.4)
+            let next = Self.display(of: app)
+            if next.pngRepresentation == last.pngRepresentation { return next }
+            last = next
+        }
+        return last
     }
 
     /// Nil once `page` is drawn, else why not.
