@@ -5,7 +5,8 @@
   visibility: hidden;
   pointer-events: none;
 }
-.metal-hover.metal-hover :is(a, button) {
+.metal-hover.metal-hover :is(a, button):not(.cv-tool-visual *),
+.metal-hover.metal-hover .cv-tool-visual {
   position: absolute;
   inset: 0 0 auto;
   display: block;

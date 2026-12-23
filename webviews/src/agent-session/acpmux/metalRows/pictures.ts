@@ -102,6 +102,11 @@ export class Pictures {
     return id;
   }
 
+  /** The bytes of `id`, where the page has them. */
+  bytes(id: string): string | undefined {
+    return this.sent.get(id)?.image.src;
+  }
+
   sizeOf({ image, path }: SentPicture): ImageSize | undefined {
     if (image.src) return stableImageSize({ src: image.src }, image);
     const id = entryId({ image, path });

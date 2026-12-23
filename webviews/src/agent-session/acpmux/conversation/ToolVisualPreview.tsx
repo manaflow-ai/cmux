@@ -39,7 +39,8 @@ export function ToolVisualRow({
   );
 }
 
-function ToolVisualPreview({ source, label }: { source: string; label: string }) {
+/** The small picture at a call's edge and the card it has under the pointer. */
+export function ToolVisualPreview({ source, label }: { source: string; label: string }) {
   const hover = useHoverCard();
   const [anchor, setAnchor] = useState<HTMLSpanElement | null>(null);
   // ReplyImage shares the host load with the existing output strip and preserves its path,

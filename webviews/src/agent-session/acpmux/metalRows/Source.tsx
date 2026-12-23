@@ -306,7 +306,7 @@ export default function Source(props: SourceProps) {
             {...own(capture)}
           />
         ))}
-        <AppHover source={source} stage={stage} row={(capture) => <OwnRow {...own(capture)} />} />
+        <AppHover source={source} stage={stage} pictures={pictures} row={(capture) => <OwnRow {...own(capture)} />} />
       </PromptMarksSession.Provider>
       <AppCards cards={cards} />
       {editing?.kind === "edit" && <AppEdit key={editing.id} {...editing} />}

@@ -7,11 +7,14 @@ import Foundation
 struct DrawnPieces {
     var glyphs: [PlacedGlyph] = [], rects: [PlacedRect] = [], icons: [PlacedIcon] = [], controls: [PlacedControl] = []
     var pictures: [PlacedPicture] = []
+    /// Those of its controls that the host has a card for under the pointer.
+    var cards: [Int] = []
 }
 
 extension LaidBlock {
     func with(_ pieces: DrawnPieces) -> LaidBlock {
-        with(height: height, under: pieces.rects, glyphs: pieces.glyphs, icons: pieces.icons, controls: pieces.controls, pictures: pieces.pictures)
+        with(height: height, under: pieces.rects, glyphs: pieces.glyphs, icons: pieces.icons, controls: pieces.controls, pictures: pieces.pictures,
+             anchors: pieces.cards.map { PlacedAnchor(on: .control(controls.count + $0), rect: pieces.controls[$0].rect) })
     }
 
     func with(_ equations: DrawnEquations) -> LaidBlock {

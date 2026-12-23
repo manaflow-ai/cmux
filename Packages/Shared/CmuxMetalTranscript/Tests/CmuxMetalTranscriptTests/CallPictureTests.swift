@@ -36,6 +36,9 @@ struct CallPictureTests {
         #expect(chip.frame == CGRect(x: column.right - 34, y: top + 4, width: 34, height: 24) && block.height == top + 32)
         #expect(Self.press(block) == ["toggle", "press:pic:a"] && block.controls[0].rect.maxX == column.right - 42)
         #expect(block.controls[1].rect == chip.frame && block.controls[1].label == "North bed")
+        // The host has a larger one for the pointer on it, and none for those under an open line.
+        #expect(block.anchors == [PlacedAnchor(on: .control(1), rect: chip.frame)])
+        #expect(try Self.block(Self.item([Self.shown("a", 880, 520)], open: true)).block.anchors.isEmpty)
     }
 
     /// The page keeps the room of one that is not there. One it cannot show has a frame, and no press of its own.
