@@ -33,6 +33,7 @@ struct SidebarMetalLiveFoldTests {
             if SidebarMetalFoldCurveTests.displayRequired { Issue.record("the display step's list cannot animate") }
             return
         }
+        guard Self.windowShows(subject, "LIVEFOLD") else { return }
         SidebarMetalList.force(subject.list, true)
         let metal = try #require(subject.list.metal, "the Metal list did not attach")
         subject.load(try #require(ListFixture.named("n50"), "no n50 fixture"))
@@ -96,6 +97,7 @@ struct SidebarMetalLiveFoldTests {
             if SidebarMetalFoldCurveTests.displayRequired { Issue.record("the display step's list cannot animate") }
             return
         }
+        guard Self.windowShows(subject, "LIVELOOK") else { return }
         SidebarMetalList.force(subject.list, true)
         let metal = try #require(subject.list.metal, "the Metal list did not attach")
         let fixture = try #require(ListFixture.named("n50"), "no n50 fixture")
@@ -152,6 +154,17 @@ struct SidebarMetalLiveFoldTests {
             + "anims=\(layer.animationKeys() ?? []) clips=\(view.clipsToBounds) indicators=\(indicators.count) "
             + "running=\(indicators.map { "\(String(describing: $0.indicator.runningAnimation))" })"
         return look
+    }
+
+    /// Whether the bench window shows by its occlusion state. A status indicator starts its spinner only on a window
+    /// that does, in today's list as in the Metal one; the fleet's display workers report the bench window not visible
+    /// (occlusion without `.visible`, `isVisible` true), so no spinner turns there and these tests would read a still
+    /// spinner as a lost row. They say so instead, and fail on a display step, which should show the window.
+    static func windowShows(_ subject: SidebarListBenchSubject, _ tag: String) -> Bool {
+        guard let window = subject.hostView.window, !window.occlusionState.contains(.visible) else { return true }
+        print("\(tag) skipped: the bench window is not visible here (occlusion \(window.occlusionState.rawValue), isVisible \(window.isVisible))")
+        if SidebarMetalFoldCurveTests.displayRequired { Issue.record("the bench window is not visible here: no spinner turns") }
+        return false
     }
 
     static func indicators(in view: NSView) -> [StatusIndicatorView] {

@@ -36,6 +36,7 @@ struct SidebarMetalSpinnerTests {
             if SidebarMetalFoldCurveTests.displayRequired { Issue.record("the display step's list cannot animate") }
             return
         }
+        guard SidebarMetalLiveFoldTests.windowShows(subject, "METALSPINNER") else { return }
         SidebarMetalList.force(subject.list, true)
         let metal = try #require(subject.list.metal, "the Metal list did not attach")
         subject.load(try #require(ListFixture.named("n500"), "no n500 fixture"))
