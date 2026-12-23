@@ -933,6 +933,18 @@ fn terminal_keys(surface: &Surface, fields: &Map<String, Value>) -> Result<(), A
     confirmed_terminal_write(surface, &encoded, "terminal.input.keys")
 }
 
+/// The ghostty encoder rounds pixel positions into an i32 (`@intFromFloat`
+/// traps outside that range), and releases bypass its viewport rejection.
+/// f32 rounds `i32::MAX` up to 2^31, which still overflows that i32, so the
+/// upper bound is strict at 2^31; 2^31 and -2^31 are both exact in f32.
+const ENCODER_PIXEL_COORDINATE_LIMIT: f32 = 2147483648.0;
+
+fn encoder_pixel_coordinate_in_range(value: f32) -> bool {
+    value.is_finite()
+        && value >= -ENCODER_PIXEL_COORDINATE_LIMIT
+        && value < ENCODER_PIXEL_COORDINATE_LIMIT
+}
+
 fn terminal_mouse(surface: &Surface, fields: &Map<String, Value>) -> Result<(), ActionFailure> {
     let kind = required_intent_string(fields, "kind", "terminal.input.mouse")?;
     let row = required_u64_action(fields, "row")? as u16;
@@ -954,6 +966,17 @@ fn terminal_mouse(surface: &Surface, fields: &Map<String, Value>) -> Result<(), 
     );
     let screen_size =
         (u32::from(cols).saturating_mul(cell_size.0), u32::from(rows).saturating_mul(cell_size.1));
+    if !encoder_pixel_coordinate_in_range(position.0)
+        || !encoder_pixel_coordinate_in_range(position.1)
+    {
+        return Err(ActionFailure::Known(validation_error(
+            &format!(
+                "terminal mouse position ({}, {}) exceeds the encodable pixel coordinate range",
+                position.0, position.1
+            ),
+            json!({}),
+        )));
+    }
     let button =
         fields.get("button").and_then(Value::as_str).map(terminal_mouse_button).transpose()?;
     let mut output = Vec::new();

@@ -1326,18 +1326,32 @@ impl std::io::Write for InputCapture {
     }
 }
 
-/// The bytes one `terminal.input.mouse` dispatch writes to the terminal. The
-/// fixture is a fresh 12x4 grid with 7x13 pixel cells, and `mode_sequence`
-/// is terminal output that enables mouse tracking and the wire format under
-/// test before the input is dispatched.
-fn terminal_mouse_input_bytes(mode_sequence: &[u8], key: &str, fields: Value) -> Vec<u8> {
+/// One `terminal.input.mouse` dispatch on a fresh 12x4 fixture with the
+/// given cell metrics: the dispatch result and the bytes written to the
+/// terminal. `mode_sequence` is terminal output that enables mouse tracking
+/// and the wire format under test before the input is dispatched.
+fn terminal_mouse_input_attempt(
+    cell: (u16, u16),
+    mode_sequence: &[u8],
+    key: &str,
+    fields: Value,
+) -> (Result<Value, ResourceError>, Vec<u8>) {
     let (mux, surface, selectors) = terminal_fixture(None);
-    surface.set_cell_pixel_size(7, 13).unwrap();
+    surface.set_cell_pixel_size(cell.0, cell.1).unwrap();
     let capture = InputCapture::default();
     surface.replace_input_writer_for_test(Box::new(capture.clone()));
     surface.apply_stream_output_for_test(mode_sequence).unwrap();
-    dispatch(&mux, parsed_request("terminal.input.mouse", &selectors, fields, Some(key))).unwrap();
-    capture.0.lock().unwrap().clone()
+    let result =
+        dispatch(&mux, parsed_request("terminal.input.mouse", &selectors, fields, Some(key)));
+    (result, capture.0.lock().unwrap().clone())
+}
+
+/// The bytes one `terminal.input.mouse` dispatch writes to the terminal on
+/// the default 7x13 cell fixture, panicking unless the dispatch succeeds.
+fn terminal_mouse_input_bytes(mode_sequence: &[u8], key: &str, fields: Value) -> Vec<u8> {
+    let (result, written) = terminal_mouse_input_attempt((7, 13), mode_sequence, key, fields);
+    result.unwrap();
+    written
 }
 
 // Any-event tracking (1003) so press, release, motion and wheel all report,
@@ -1439,4 +1453,58 @@ fn terminal_mouse_geometry_snapshot_reads_one_consistent_generation() {
     surface.resize(20, 10).unwrap();
     surface.set_cell_pixel_size(9, 17).unwrap();
     assert_eq!(surface.geometry_snapshot(), ((20, 10), (9, 17)));
+}
+
+#[test]
+fn terminal_mouse_sgr_pixel_coordinates_rejects_beyond_encoder_range() {
+    // 65535px cells put column 65535 row 65535 at ~4.29e9 px, past the
+    // encoder's i32 coordinate range. A release bypasses the encoder's
+    // viewport rejection, so the router must refuse the position before
+    // encoding rather than let the encoder trap on it.
+    for (fields, key) in [
+        (
+            json!({"kind":"down","button":"left","column":65535,"row":65535}),
+            "terminal-mouse-range-down",
+        ),
+        (
+            json!({"kind":"up","button":"left","column":65535,"row":65535}),
+            "terminal-mouse-range-up",
+        ),
+    ] {
+        let (result, written) =
+            terminal_mouse_input_attempt((65535, 65535), SGR_PIXEL_MODES, key, fields);
+        let error = result.unwrap_err();
+        assert_eq!(error.code, "validation.invalid", "{error:?}");
+        assert!(written.is_empty(), "no report may reach the terminal: {written:?}");
+    }
+}
+
+#[test]
+fn terminal_mouse_sgr_pixel_coordinates_rejects_f32_rounded_encoder_limit() {
+    // (32768 + 0.5) * 65535 = 2147483647.5, which f32 rounds up to exactly
+    // 2^31. `i32::MAX as f32` is also 2^31, so a non-strict upper bound
+    // would admit a position the encoder's i32 round cannot hold.
+    let (result, written) = terminal_mouse_input_attempt(
+        (65535, 65535),
+        SGR_PIXEL_MODES,
+        "terminal-mouse-f32-limit",
+        json!({"kind":"up","button":"left","column":32768,"row":0}),
+    );
+    let error = result.unwrap_err();
+    assert_eq!(error.code, "validation.invalid", "{error:?}");
+    assert!(written.is_empty(), "no report may reach the terminal: {written:?}");
+}
+
+#[test]
+fn terminal_mouse_sgr_pixel_coordinates_accepts_just_below_encoder_limit() {
+    // (32767 + 0.5) * 65535 rounds in f32 to 2147418112, below 2^31: still
+    // encodable, and a release reports the rounded pixel position.
+    let (result, written) = terminal_mouse_input_attempt(
+        (65535, 65535),
+        SGR_PIXEL_MODES,
+        "terminal-mouse-below-limit",
+        json!({"kind":"up","button":"left","column":32767,"row":0}),
+    );
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(written, b"\x1b[<0;2147418112;32768m");
 }
