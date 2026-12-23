@@ -549,6 +549,8 @@ import UIKit
         }
         let budgetMs = 1000.0 / 60, step: CGFloat = 40
         let burst = 24, pauses = 8, restLimit = 2.0
+        // The limit is this many frames too: a starved host can draw 4 frames in 2 s, and the bodies fill a few a frame.
+        let restFrames = 120
         var phase = 0, inPhase = 0
         var restStarted: Date?
         var steady = 0
@@ -586,7 +588,7 @@ import UIKit
             steady = heights == lastHeights && holders == lastHolders && shown.allSatisfy(\.isPainted) ? steady + 1 : 0
             lastHeights = heights
             lastHolders = holders
-            let timedOut = Date().timeIntervalSince(restStarted ?? Date()) > restLimit
+            let timedOut = inPhase >= restFrames && Date().timeIntervalSince(restStarted ?? Date()) > restLimit
             guard steady >= 10 || timedOut else { return 0 }
             let census = WebMarkdownRenderer.shared.census
             let onScreen = Self.mathOnScreen(rig)
@@ -606,7 +608,10 @@ import UIKit
         let still = frames.filter { !$0.moving }
         // The case the bound is for: every web view the renderer may have is alive and bodies on screen wait.
         let pressed = moving.filter { $0.live >= cap && $0.waitingOnScreen > 0 }
-        let takingMoving = moving.filter { $0.took > 0 }
+        // A frame after a stall longer than the settle time (`WebMarkdownPlaces.rest`) follows a rest by the rule, so a
+        // body may take a web view in it; its work still counts against the budget.
+        let stalls = moving.filter { $0.intervalMs > ChatMathShim.rest * 1000 }
+        let takingMoving = moving.filter { $0.took > 0 && $0.intervalMs <= ChatMathShim.rest * 1000 }
         let overBudgetMoving = moving.filter { $0.workMs > budgetMs }
         let overBudgetStill = still.filter { $0.workMs > budgetMs }
         // The frames that fill the waiting bodies once the transcript rests (`settle`, a few a frame).
@@ -621,6 +626,7 @@ import UIKit
             + "stallTwin=\(Self.stallTwin) hogTwin=\(Self.hogTwin) settleWork mean=\(String(format: "%.2f", settleWork.reduce(0, +) / Double(max(settleWork.count, 1)))) "
             + "max=\(String(format: "%.2f", settleWork.max() ?? 0)) frames=\(frames.count) moving=\(moving.count) pressed=\(pressed.count) rests=\(rests.count) "
             + "restLive=\(rests.map(\.live)) restDrawnOnScreen=\(rests.map(\.drawnOnScreen)) restWaiting=\(rests.map(\.waiting)) restFrames=\(rests.map(\.frames)) "
+            + "stalls=\(stalls.count) tookInStalls=\(stalls.map(\.took).reduce(0, +)) "
             + "tookMoving=\(moving.map(\.took).reduce(0, +)) gaveMoving=\(moving.map(\.gave).reduce(0, +)) "
             + "tookStill=\(still.map(\.took).reduce(0, +)) gaveStill=\(still.map(\.gave).reduce(0, +)) "
             + "movingCPU p50=\(String(format: "%.2f", Self.percentile(movingCPU, 0.5))) p99=\(String(format: "%.2f", Self.percentile(movingCPU, 0.99))) max=\(String(format: "%.2f", movingCPU.max() ?? 0)) "
