@@ -49,11 +49,12 @@ if (classic && !split) {
   process.exit(2);
 }
 // --classic-lazy (or CMUX_AGENT_PANE_CLASSIC_LAZY=1): opt-in emission of chunks/c/ classic copies for benchmarks.
-const classicLazy = rest.includes("--classic-lazy") || process.env.CMUX_AGENT_PANE_CLASSIC_LAZY === "1";
-if (classicLazy && !classic) {
+const classicLazyFlag = rest.includes("--classic-lazy");
+if (classicLazyFlag && !classic) {
   console.error("--classic-lazy needs --classic");
   process.exit(2);
 }
+const classicLazy = classic && (classicLazyFlag || process.env.CMUX_AGENT_PANE_CLASSIC_LAZY === "1");
 const cssInputsIndex = rest.indexOf("--css-inputs");
 const cssInputsFile = cssInputsIndex >= 0 ? rest[cssInputsIndex + 1] : undefined;
 const cssInputsOnly = rest.includes("--css-inputs-only");
