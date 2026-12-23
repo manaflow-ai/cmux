@@ -95,7 +95,7 @@ struct AgentPaneMetalEditCardTests {
         // drawn, no syntax colours): the path comes from the card's title, what a line is from its block.
         let actions = Set(blocks.flatMap { $0.controls.map(\.action) })
         #expect(actions.isSuperset(of: ["toggle-file", "wrap-diff", "copy-diff", "open-changes:src/layout.rs"]))
-        #expect(blocks.contains { $0.controls.contains { $0.action == "toggle-file" && $0.label == "src/layout.rs" } })
+        #expect(blocks.contains { $0.controls.contains { $0.action == "toggle-file" && $0.label.hasPrefix("src/layout.rs +") } })
         let added = try #require(blocks.first { $0.text.contains("if lines.is_empty() {") })
         #expect(Set(added.glyphs.map(\.color)).count > 1)
         _ = records.toggle("file:edit-cedit-1")

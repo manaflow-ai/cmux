@@ -16,9 +16,9 @@ public final class TranscriptViewport {
     public var prefetchScreens: Double = 2
     /// The distance from the bottom within which a reader counts as at the bottom.
     public var bottomSlack: Double = 4
-    /// Device pixels per point: a frame's blocks start on whole pixels, so a card drawn in slices meets on a pixel
-    /// edge and its 1 px ring lands crisp at any offset (verify 558bb23 7c: a seam under a heading in an opened
-    /// message's card, the Details card's top edge soft over two rows).
+    /// Device pixels per point. Where the renderer snaps each edge and line itself (``TranscriptPresenter/snapsEdges``, as a
+    /// browser does) a frame scrolls by whole pixels and its blocks keep their parts of one. Elsewhere its blocks start on
+    /// whole pixels, so a card drawn in slices meets on a pixel edge at any offset.
     public var scale: Double = 1
 
     /// Called when background layout changed heights (the host redraws, and on the phone sets content size and
@@ -327,14 +327,18 @@ public final class TranscriptViewport {
             if !changed { break }
             pieces = document.pieces(in: offset, height: height)
         }
+        // Each block on a whole pixel of its own drew a line under one 42.75 tall a pixel from where the page has it (verify on
+        // 768eb1fe, M1: 0 and -1 by turns down one reply).
+        let snaps = document.presenter.snapsEdges, start = snaps ? snapped(offset) : offset
+        let place = { (y: Double) in snaps ? y - start : self.snapped(y - start) }
         var visible = pieces.map { piece -> VisibleBlock in
             let laid = document.laidBlock(piece.index).block
-            return VisibleBlock(index: piece.index, block: laid, y: snapped(piece.top - offset),
+            return VisibleBlock(index: piece.index, block: laid, y: place(piece.top),
                                 sideways: box(piece.index, laid).flatMap { sideways.look(sidewaysKey(piece.index, $0), $0) },
                                 bands: piece.bands.map { band in
                                     var band = band
-                                    band.top = snapped(band.top - offset)
-                                    band.bottom = snapped(band.bottom - offset)
+                                    band.top = place(band.top)
+                                    band.bottom = place(band.bottom)
                                     return band
                                 })
         }

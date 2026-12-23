@@ -31,5 +31,98 @@ struct PageLineTests {
         let under = try #require(block.rects.first { $0.color == MacColor.link.index }).rect
         #expect(under.minY == line.origin.y + 3 && under.height == 1)
     }
+
+    /// A line of the page's own, opened or closed.
+    static func line(_ id: String, _ label: String, kind: MacAgentPanePageRow.Kind = .line, open: Bool = false, runs: [String] = [], text: String = "",
+                     _ change: (inout MacAgentPanePageRow) -> Void = { _ in }) -> TranscriptItem {
+        var row = MacAgentPanePageRow(kind: kind)
+        (row.label, row.icon, row.toggles, row.step) = (label, "tool.read", true, !runs.isEmpty)
+        change(&row)
+        return TranscriptItem(id: id, role: .assistant, kind: .tool, title: MacAgentPaneMarks.roomed(row.title, 0, runs: runs) + (open ? MacAgentPaneMarks.open : ""),
+                              string: text)
+    }
+
+    static func view(_ items: [TranscriptItem]) throws -> MetalTranscriptNSView {
+        let view = try #require(MetalTranscriptNSView(presenter: MacAgentPanePresenter()))
+        view.setFrameSize(NSSize(width: 800, height: 400))
+        view.setItems(items)
+        for block in 0..<view.surface.document.blockCount { _ = view.surface.document.laidBlock(block) }
+        return view
+    }
+
+    /// Down a turn, every line draws on the pixel row the page draws it on, however far the chat is scrolled: a prompt's bubble
+    /// is 42.75 tall, so what follows starts between pixels, and the page rounds each line where it ends up. 768eb1fe put each
+    /// block on a pixel of its own, and lines stood 0 or 1 px high by turns.
+    @Test(arguments: [0, 10.4, 10.5, 33.25], [1.0, 2.0])
+    func everyLineOfATurnDrawsOnThePagesRow(scrolled: Double, scale: Double) throws {
+        // The page's baselines: the bubble's line, "Worked for", then five paragraphs 34.75 apart.
+        let page: [Double] = [58, 127.75, 162.75, 197.5, 232.25, 267, 301.75]
+        // Letters that end on the baseline, so a glyph's foot is its line's.
+        let view = try Self.view([TranscriptItem(id: "u", role: .user, kind: .text, string: "Hill"), Self.line("w", "Hill", kind: .head),
+                                  TranscriptItem(id: "a", role: .assistant, kind: .text, string: Array(repeating: "Hill", count: 5).joined(separator: "\n\n")),
+                                  TranscriptItem(id: "u2", role: .user, kind: .text, string: String(repeating: "elm\n", count: 40))])
+        let surface = view.surface
+        surface.viewport.scale = scale
+        surface.viewport.setOffset(scrolled, byReader: true)
+        let visible = surface.viewport.frame().blocks.filter { surface.document.blocks[$0.index].item < 3 }
+        surface.renderer.build(visible, document: surface.document, overlay: .init(), scale: Float(scale), width: 800)
+        let feet = Set(surface.renderer.instances.filter { $0.kind & 0xFF == 0 }.map { Double($0.origin.y + $0.size.y) }).sorted()
+        let start = (scrolled * scale + 0.5).rounded(.down)
+        let rows = page.map { ($0 * scale - start + 0.5).rounded(.down) }
+        // A glyph's quad runs a fixed part past its foot.
+        let past = try #require(feet.first) - rows[0]
+        #expect(feet.map { $0 - past } == rows && (0...2).contains(past), "\(feet) for \(rows)")
+    }
+
+    /// "Worked for" has its rule 33 down its row and its chevron on its line, and what it opens starts 40 down.
+    @Test(arguments: [false, true])
+    func aTurnsLineStandsInItsRowAsThePagesDoes(open: Bool) throws {
+        let view = try Self.view([TranscriptItem(id: "u", role: .user, kind: .text, string: "Hill"), Self.line("w", "Hill", kind: .head, open: open),
+                                  Self.line("r", "Read hill.txt")])
+        // The row starts 32 under the bubble.
+        let document = view.surface.document, head = document.laidBlock(1).block, top = document.top(of: 1) + 32
+        #expect(top == 106.75)
+        let rule = head.rects.first { $0.rect.height == 1 }.map { Double($0.rect.minY) }, chevron = head.icons.first.map { Double($0.rect.midY) }
+        #expect(rule == 65.0 && chevron == 48.0, "\(rule ?? 0), \(chevron ?? 0)")
+        let line = try #require(head.lines.first).origin.y
+        #expect(Double(line) == 53.0)
+        if open { #expect(document.top(of: 2) - top == 40.0) }
+    }
+
+    /// The page keeps 4 between a line and what it opens, but not under a step of an opened run (`.cv-tools > * + .cv-fold`):
+    /// 768eb1fe drew a run's steps, and all under them, 4 px high, and a card a step opens 4 px low.
+    @Test func whatALineOpensStandsAsFarUnderItAsOnThePage() throws {
+        let shell = { (id: String, runs: [String]) in
+            Self.line(id, "Counted", open: true, runs: runs, text: "4") { ($0.command, $0.wraps) = ("wc hill.txt", true) }
+        }
+        let document = try Self.view([Self.line("run", "Read a file", open: true), Self.line("step", "Read hill.txt", runs: ["run"]),
+                                      shell("inner", ["run"]), shell("alone", [])]).surface.document
+        let first = (0..<4).map { document.firstBlock(ofItem: $0) }
+        let run = document.top(of: first[1]) - document.top(of: first[0]), step = document.top(of: first[2]) - document.top(of: first[1])
+        // The first row stands 32 down the chat.
+        #expect(run == 68.0 && step == 32.0, "\(run), \(step)")
+        let card = { (item: Int) in document.laidBlock(first[item]).block.rects.first { $0.color == MacColor.cardRing.index }.map { Double($0.rect.minY) } }
+        let inner = card(2), alone = card(3)
+        #expect(inner == 36.0 && alone == 40.0, "\(inner ?? 0), \(alone ?? 0)")
+    }
+
+    /// An opened thought reads on from its line as one text: whole, in the text's tone, 20 apart, a blank line where it has one.
+    @Test func anOpenedThoughtReadsOnFromItsLine() throws {
+        let long = String(repeating: "hill oak elm ", count: 20)
+        func thought(_ label: String, gap: Bool = false, runs: [String] = []) throws -> (lines: [Double], tones: Set<ColorIndex>, end: Double) {
+            let document = try Self.view([Self.line("t", label, open: true, runs: runs, text: "oak\nelm") { ($0.thought, $0.gap) = (true, gap) },
+                                          Self.line("r", "Read hill.txt")]).surface.document
+            let blocks = (0..<document.firstBlock(ofItem: 1)).map { (top: document.top(of: $0), block: document.laidBlock($0).block) }
+            return (blocks.flatMap { at in at.block.lines.map { at.top + Double($0.origin.y) } }, Set(blocks.flatMap { $0.block.glyphs.map(\.color) }),
+                    document.top(of: document.firstBlock(ofItem: 1)))
+        }
+        let short = try thought("hill"), first = try #require(short.lines.first)
+        #expect(short.tones == [MacColor.text.index])
+        // What follows starts where the last line ends: a line is 20 tall, and the first one's top is 38 down the chat.
+        #expect(short.lines.map { $0 - first } == [0.0, 24.0, 44.0] && short.end - first == 64.0 - (first - 38.0), "\(short)")
+        let parted = try thought("hill", gap: true).lines.map { $0 - first }, step = try thought("hill", runs: ["run"]).lines.map { $0 - first }
+        #expect(parted == [0.0, 44.0, 64.0] && step == [0.0, 20.0, 40.0], "\(parted), \(step)")
+        #expect(try thought(long).lines.count > 3)
+    }
 }
 #endif

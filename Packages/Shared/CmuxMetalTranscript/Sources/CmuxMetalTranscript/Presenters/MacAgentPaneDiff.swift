@@ -69,7 +69,7 @@ extension MacAgentPanePresenter {
         ]
         var controls = plain ? [] : [
             PlacedControl(rect: CGRect(x: frame.left + 8, y: top + head + 2, width: text.maxLineWidth + 24, height: 28),
-                          action: "toggle-file", label: name, radius: 6),
+                          action: "toggle-file", label: Self.counted([name] + parts.dropFirst().map(String.init)), radius: 6),
         ]
         // `cornerAction()` buttons, 26 px around each glyph: Wrap lines (on: the glyph at full ink), Copy diff, Open in
         // Changes (`link.external` at 14).

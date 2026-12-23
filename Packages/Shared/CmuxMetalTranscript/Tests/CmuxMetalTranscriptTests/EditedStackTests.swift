@@ -68,6 +68,19 @@ struct EditedStackTests {
         }
     }
 
+    /// A card with no counts to say (its files' old text was never read) has its title 9 lower, in the head's middle.
+    @Test func aCardWithNoCountsHasItsTitleInTheHeadsMiddle() throws {
+        func line(_ counts: String) throws -> Double {
+            let words = [counts.isEmpty ? "Edited 1 file" : "Edited beds.txt", counts, "", "", "", "", "-", ""].joined(separator: MacAgentPaneMarks.field)
+            let view = try #require(MetalTranscriptNSView(presenter: MacAgentPanePresenter()))
+            view.setFrameSize(NSSize(width: 800, height: 300))
+            view.setItems([TranscriptItem(id: "card", role: .assistant, kind: .diff, title: MacAgentPaneMarks.edit + words, string: "")])
+            return Double(try #require(view.surface.document.laidBlock(0).block.lines.first).origin.y)
+        }
+        let plain = try line(""), counted = try line("+30")
+        #expect(plain - counted == 9.0)
+    }
+
     /// The stack is 60% of the page tall however many files are in it, and as tall as its files while they fit.
     @Test func theStackIsAPartOfThePage() throws {
         let three = try Self.view(), one = try Self.view(files: 1, lines: 8), ten = try Self.view(files: 10)

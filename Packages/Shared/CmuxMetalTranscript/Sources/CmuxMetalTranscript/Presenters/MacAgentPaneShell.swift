@@ -13,7 +13,7 @@ import Foundation
 /// (`.cv-shell:hover .cv-shell__wrap`). Unwrapped, lines longer than the card scroll sideways in it, fading out over the
 /// last 32 px (`.cv-shell__body[data-more-right]`'s mask).
 ///
-/// Any other call's output (ToolOutputBody.tsx, `.cv-tool-output`) is a card of its own 8 under its row, its lines 8 and 12
+/// Any other call's output (ToolOutputBody.tsx, `.cv-tool-output`) is a card of its own 4 under its row, its lines 8 and 12
 /// in (``outputTop(_:page:rowBottom:col:)``); where it has a Wrap lines button, its text ends short of it.
 extension MacAgentPanePresenter {
     /// The card's top part under a row ending at `rowBottom`: the header block's height and its drawing.
@@ -21,7 +21,7 @@ extension MacAgentPanePresenter {
     func shellCard(_ item: TranscriptItem, command: String, page: MacAgentPanePageRow?, rowBottom: CGFloat, hasOutput: Bool, col: Column,
                    context: BlockLayoutContext)
         -> (height: CGFloat, glyphs: [PlacedGlyph], rects: [PlacedRect], icons: [PlacedIcon], controls: [PlacedControl]) {
-        let cardTop = rowBottom + 8, left = col.left + 12, width = col.right - col.left - 24
+        let cardTop = rowBottom + 4, left = col.left + 12, width = col.right - col.left - 24
         var header = DisplayBuilder()
         header.append("Shell", font: row, color: MacColor.muted.index)
         let title = TextLayoutEngine.layout(header, fonts: context.fonts, left: left, top: cardTop + 12, width: width,
@@ -96,7 +96,7 @@ extension MacAgentPanePresenter {
     /// The top of the card a call's output that is not a shell's stands in, under a row ending at `rowBottom`: down to its first
     /// line, its corner Wrap lines over the lines that scroll under it (`.cv-tool-output__actions`).
     func outputTop(_ item: TranscriptItem, rowBottom: CGFloat, col: Column) -> (height: CGFloat, rects: [PlacedRect], button: (icon: PlacedIcon, control: PlacedControl)?) {
-        let top = rowBottom + 8
+        let top = rowBottom + 4
         // Deep enough for its round corners: the lines' own slices go on over it.
         let rects = card(CGRect(x: col.left, y: top, width: col.right - col.left, height: 24), top: true, bottom: false)
         return (top + 8, rects, MacAgentPaneMarks.output(item).wraps.map { wrapButton(at: CGPoint(x: col.right - 51, y: top + 17), wraps: $0) })

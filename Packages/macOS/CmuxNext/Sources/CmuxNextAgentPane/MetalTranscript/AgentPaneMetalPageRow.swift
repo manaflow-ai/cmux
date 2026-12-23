@@ -34,6 +34,9 @@ nonisolated struct AgentPaneMetalPageRow: Codable, Equatable, Sendable {
     var seq: Int?
     /// The opened runs of calls whose scroll boxes it is in, by their lines' ids, the outermost first.
     var run: [String]?
+    /// Of a thought's line: it is a heading, and a blank line parts it from its text.
+    var heading: Bool?
+    var gap: Bool?
     /// The line over a run, while one of the run's calls still runs.
     var follows: Bool?
     var text: String?

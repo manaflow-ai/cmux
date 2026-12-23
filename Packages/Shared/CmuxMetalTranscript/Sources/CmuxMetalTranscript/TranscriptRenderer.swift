@@ -306,13 +306,13 @@ final class TranscriptRenderer {
         guard let inner = boxes.first else { return kind }
         func edges(_ band: PageHeights.Band) -> SIMD4<Float> {
             let faded: Float = fades || band.fadesAll ? scale : 0
-            return SIMD4(((Float(band.top - (fades ? band.over : 0)) + shift) * scale).rounded(), ((Float(band.bottom) + shift) * scale).rounded(),
+            return SIMD4(Self.whole((Float(band.top - (fades ? band.over : 0)) + shift) * scale), Self.whole((Float(band.bottom) + shift) * scale),
                          Float(band.fadeTop) * faded, Float(band.fadeBottom) * faded)
         }
         var band = QuadBand(inner: edges(inner), outer: boxes.dropFirst().first.map(edges) ?? QuadBand.open)
         if let box = boxes.prefix(2).first(where: { $0.card != nil }), let card = box.card {
             let across = Self.pixels(Float(card.left) * scale, Float(card.right) * scale, snaps: true)
-            band.card = SIMD4(across.at, across.at + across.length, Float(card.radius) * scale, ((Float(box.bottom) + shift) * scale).rounded())
+            band.card = SIMD4(across.at, across.at + across.length, Float(card.radius) * scale, Self.whole((Float(box.bottom) + shift) * scale))
         }
         // A box's blocks come one after another, each with quads that fade and quads that do not.
         for index in stride(from: bands.count - 1, through: max(1, bands.count - 4), by: -1) where bands[index] == band {
@@ -347,12 +347,16 @@ final class TranscriptRenderer {
         return low
     }
 
+    /// The nearest whole pixel, a half up on both sides of the view's top, as a browser rounds. A sum of heights can come out a
+    /// hair under its half: that counts as one, so the line and the edge that meet there still do.
+    private static func whole(_ at: Float) -> Float { (at + 0.5 + 1 / 256).rounded(.down) }
+
     /// The pixels a rectangle runs over from `from` to `to`: where edges snap, from the nearest whole one to the nearest, and
     /// never none (Chromium's `ToPixelSnappedRect`).
     private static func pixels(_ from: Float, _ to: Float, snaps: Bool) -> (at: Float, length: Float) {
         guard snaps, to > from else { return (from, to - from) }
-        let at = (from + 0.5).rounded(.down)
-        return (at, max(1, (to + 0.5).rounded(.down) - at))
+        let at = whole(from)
+        return (at, max(1, whole(to) - at))
     }
 
     func build(_ visible: [TranscriptViewport.VisibleBlock], document: TranscriptDocument, overlay: Overlay,
@@ -364,7 +368,7 @@ final class TranscriptRenderer {
         let shift = overlay.shift, snaps = document.presenter.snapsEdges
         for (position, block) in visible.enumerated() {
             let top = Float(block.y) + shift
-            // Blocks start on whole pixels (TranscriptViewport.frame), so a block's height and the step to the next
+            // Blocks that start on whole pixels (TranscriptViewport.frame): a block's height and the step to the next
             // block's top can differ by a pixel's part. A slice that runs on into the next block (a card's middle,
             // square at its foot) meets that top exactly; it showed the page as a 1 px line through a code card
             // (verify 627660d 3-code-stray-line).
@@ -393,7 +397,7 @@ final class TranscriptRenderer {
             }
             // Its ring there, around the corners.
             for foot in block.feet {
-                let card = foot.card, radius = Float(card.radius) * scale, bottom = ((Float(foot.bottom) + shift) * scale).rounded()
+                let card = foot.card, radius = Float(card.radius) * scale, bottom = Self.whole((Float(foot.bottom) + shift) * scale)
                 let across = Self.pixels(Float(card.left) * scale, Float(card.right) * scale, snaps: true)
                 let rows = PageHeights.Band(top: foot.bottom - card.radius * 0.8, bottom: foot.bottom)
                 instances.append(QuadInstance(
@@ -413,10 +417,11 @@ final class TranscriptRenderer {
                 let fill = overlay.controlPressed ? control.pressed : control.hover
                 if fill != TranscriptPalette.clear {
                     for rect in control.rects {
+                        let across = Self.pixels(Float(rect.minX) * scale, Float(rect.maxX) * scale, snaps: snaps)
+                        let down = Self.pixels((top + Float(rect.minY)) * scale, (top + Float(rect.maxY)) * scale, snaps: snaps)
                         instances.append(QuadInstance(
-                            origin: SIMD2(Float(rect.minX) * scale, (top + Float(rect.minY)) * scale),
-                            size: SIMD2(Float(rect.width) * scale, Float(rect.height) * scale),
-                            uv: .zero, color: color(fill), radius: control.radius * scale, corners: 15, kind: 2 | cut))
+                            origin: SIMD2(across.at, down.at), size: SIMD2(across.length, down.length), uv: .zero,
+                            color: color(fill), radius: control.radius * scale, corners: 15, kind: 2 | cut))
                     }
                 }
             }
@@ -426,7 +431,7 @@ final class TranscriptRenderer {
                 let ink = block.block.hoverInk(at: CGPoint(x: icon.rect.midX, y: icon.rect.midY), hovered: hovered) ?? icon.color
                 guard let entry = atlas.icon(named: icon.name, size: icon.rect.size) else { continue }
                 instances.append(QuadInstance(
-                    origin: SIMD2((Float(icon.rect.minX) * scale).rounded(), ((top + Float(icon.rect.minY)) * scale).rounded()),
+                    origin: SIMD2(Self.whole(Float(icon.rect.minX) * scale), Self.whole((top + Float(icon.rect.minY)) * scale)),
                     size: SIMD2(Float(entry.width), Float(entry.height)),
                     uv: SIMD4(Float(entry.x), Float(entry.y), Float(entry.width), Float(entry.height)),
                     color: color(ink), radius: 0, corners: 0, kind: 4 | cut))
@@ -434,8 +439,8 @@ final class TranscriptRenderer {
             /// On whole pixels, as a browser places an image: a fractional edge would lose a column (verifier on 215a408: the 34 pt
             /// chip drew 33 px wide). Its outline goes over it, on the same pixels (a browser paints an outline above the image).
             func place(_ texture: MTLTexture, in frame: CGRect, fills: Bool, radius: CGFloat, outline: ColorIndex) {
-                let left = (Float(frame.minX) * scale).rounded(), right = (Float(frame.maxX) * scale).rounded()
-                let upper = ((top + Float(frame.minY)) * scale).rounded(), lower = ((top + Float(frame.maxY)) * scale).rounded()
+                let left = Self.whole(Float(frame.minX) * scale), right = Self.whole(Float(frame.maxX) * scale)
+                let upper = Self.whole((top + Float(frame.minY)) * scale), lower = Self.whole((top + Float(frame.maxY)) * scale)
                 imageQuads.append((QuadInstance(
                     origin: SIMD2(left, upper), size: SIMD2(right - left, lower - upper),
                     uv: fills ? Self.coverCrop(texture: texture, frame: frame) : .zero,
@@ -471,10 +476,12 @@ final class TranscriptRenderer {
                 let slide = block.block.sideways?.shared?.isEmpty == true ? Slide()
                     : scrolled(block, scale: scale, veiled: overlay.hoveredCard?.contains(block.index) == true)
                 let fill = held(2, in: block, fades: true, shift: shift, scale: scale)
+                let top = Float(block.y) + shift
                 for rect in block.block.selectionRects(lower, upper, contentWidth: CGFloat(width)) {
+                    let across = Self.pixels(Float(rect.minX) * scale - slide.by, Float(rect.maxX) * scale - slide.by, snaps: snaps)
+                    let down = Self.pixels((top + Float(rect.minY)) * scale, (top + Float(rect.maxY)) * scale, snaps: snaps)
                     instances.append(QuadInstance(
-                        origin: SIMD2(Float(rect.minX) * scale - slide.by, (Float(block.y) + shift + Float(rect.minY)) * scale),
-                        size: SIMD2(Float(rect.width) * scale, Float(rect.height) * scale),
+                        origin: SIMD2(across.at, down.at), size: SIMD2(across.length, down.length),
                         uv: .zero, color: selectionColor, radius: 0, corners: 0, kind: fill, // square, as a web page's
                         clip: slide.clip))
                 }
@@ -502,7 +509,7 @@ final class TranscriptRenderer {
                     let whole = penX.rounded(.down)
                     let subpixel = min(GlyphAtlas.subpixelSteps - 1, Int(((penX - whole) * steps).rounded(.down)))
                     guard let entry = atlas.entry(font: glyph.font, glyph: glyph.glyph, subpixel: subpixel) else { continue }
-                    let baseline = ((top + glyph.y) * scale).rounded()
+                    let baseline = Self.whole((top + glyph.y) * scale)
                     instances.append(QuadInstance(
                         origin: SIMD2(whole + Float(entry.left), baseline - Float(entry.top)),
                         size: SIMD2(Float(entry.width), Float(entry.height)),
@@ -517,9 +524,9 @@ final class TranscriptRenderer {
                 box.x -= Float(block.block.sideways?.gutter ?? 0) * scale
                 var ink = color(block.block.sideways?.thumb?.color ?? ColorRole.scrollIndicator.rawValue)
                 ink.w *= Float(look.ink)
+                let down = Self.pixels((top + Float(look.thumb.minY)) * scale, (top + Float(look.thumb.maxY)) * scale, snaps: snaps)
                 instances.append(QuadInstance(
-                    origin: SIMD2(Float(look.thumb.minX) * scale, (top + Float(look.thumb.minY)) * scale),
-                    size: SIMD2(Float(look.thumb.width) * scale, Float(look.thumb.height) * scale),
+                    origin: SIMD2(Float(look.thumb.minX) * scale, down.at), size: SIMD2(Float(look.thumb.width) * scale, down.length),
                     uv: .zero, color: ink, radius: Float(look.thumb.height) * scale / 2, corners: 15,
                     kind: held(2, in: block, fades: false, shift: shift, scale: scale), clip: box))
             }
@@ -527,9 +534,9 @@ final class TranscriptRenderer {
             for thumb in block.thumbs {
                 var ink = color(thumb.color)
                 ink.w *= Float(thumb.ink)
+                let down = Self.pixels((Float(thumb.rect.minY) + shift) * scale, (Float(thumb.rect.maxY) + shift) * scale, snaps: snaps)
                 instances.append(QuadInstance(
-                    origin: SIMD2(Float(thumb.rect.minX) * scale, (Float(thumb.rect.minY) + shift) * scale),
-                    size: SIMD2(Float(thumb.rect.width) * scale, Float(thumb.rect.height) * scale),
+                    origin: SIMD2(Float(thumb.rect.minX) * scale, down.at), size: SIMD2(Float(thumb.rect.width) * scale, down.length),
                     uv: .zero, color: ink, radius: Float(thumb.rect.width) * scale / 2, corners: 15,
                     kind: held(2, in: thumb.bands[...], fades: true, shift: shift, scale: scale)))
             }

@@ -101,7 +101,7 @@ struct AgentPaneMetalParityTests {
         let viewport = TranscriptViewport(document: document)
         viewport.setHeight(600)
         let lines = viewport.frame().blocks.suffix(2)
-        #expect(lines.last?.block.height == 18 + 8 + 12 + 8)
+        #expect(try #require(lines.last).block.height == CGFloat(46))
         for line in lines {
             #expect(line.block.sideways?.rect.minX == 30 + 12 && line.block.sideways?.rect.maxX == 700 - 16 - 12)
             #expect(line.sideways?.right == 32 && line.sideways?.left == 0 && line.sideways?.evenly == true)

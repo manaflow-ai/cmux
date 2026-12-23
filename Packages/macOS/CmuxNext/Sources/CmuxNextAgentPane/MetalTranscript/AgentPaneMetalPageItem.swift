@@ -104,6 +104,8 @@ nonisolated struct AgentPaneMetalPageItem {
         page.thought = row.icon == "tool.thought"
         page.trailing = row.trailing == true
         page.follows = row.follows == true
+        page.step = row.run?.isEmpty == false
+        (page.heading, page.gap) = (row.heading == true, row.gap == true)
         let output = row.open == true ? row.text ?? "" : ""
         page.wraps = row.wrap
         let status: TranscriptItem.Status = row.state == "running" ? .running : row.word == nil || row.k == .head ? .completed : .failed
@@ -194,7 +196,7 @@ nonisolated struct AgentPaneMetalPageItem {
         case (.live, .trailing): -3
         case (_, .trailing): 13
         // Under a turn's closed line the first row of its work clears the line's rule.
-        case (.line, .head(open: false)), (.live, .head(open: false)), (.received, .head(open: false)), (.note, .head(open: false)): 17
+        case (.line, .head(open: false)), (.live, .head(open: false)), (.received, .head(open: false)), (.note, .head(open: false)): 16
         case (.line, .footer), (.received, .footer), (.note, .footer), (.live, .footer): 16
         case (.received, .prompt): 32
         case (.received, .text), (.received, .card), (.line, .card), (.note, .card): 16

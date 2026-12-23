@@ -49,11 +49,16 @@ public struct MacAgentPanePageRow: Equatable, Sendable {
     public var trailing = false
     /// A line over an opened run of calls one of which still runs: the run's box stays at its newest line.
     public var follows = false
+    /// A step of an opened run: what it opens starts right under it (``MacAgentPanePresenter/foldAir(_:page:)``).
+    public var step = false
+    /// Of a thought: its line is a heading, and a blank line parts it from the rest.
+    public var heading = false, gap = false
 
     public init(kind: Kind) { self.kind = kind }
 
     private static let flags: [(Character, WritableKeyPath<MacAgentPanePageRow, Bool>)] = [
-        ("t", \.toggles), ("a", \.alone), ("h", \.thought), ("e", \.trailing), ("l", \.follows),
+        ("t", \.toggles), ("a", \.alone), ("h", \.thought), ("e", \.trailing), ("l", \.follows), ("s", \.step), ("d", \.heading),
+        ("g", \.gap),
     ]
 
     /// The item's title, without the open mark.

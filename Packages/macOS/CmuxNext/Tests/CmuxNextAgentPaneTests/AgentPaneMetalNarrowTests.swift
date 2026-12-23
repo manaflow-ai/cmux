@@ -56,7 +56,7 @@ struct AgentPaneMetalNarrowTests {
     @Test func aCutPathEndsInAnEllipsis() throws {
         let head = try #require(Self.laid(try Self.card(opened: true), width: 330).first)
         let row = try #require(head.controls.first { $0.action == "toggle-file" })
-        #expect(row.label == Self.longPath)
+        #expect(row.label.hasPrefix(Self.longPath))
         let wrap = try #require(head.controls.first { $0.action == "wrap-diff" })
         let pathEnd = row.rect.maxX - 4
         #expect(pathEnd < wrap.rect.minX - 8)

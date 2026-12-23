@@ -439,9 +439,9 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
                                        top: top / 2 - 10, width: width + 1, lineHeight: .page(20), wrap: false).glyphs
     }
 
-    /// A finished turn's fold (the Mac mapping's `Worked for Ns` row, `.acpmux-turnSummary`): 14 px muted text at the
-    /// prose edge, a chevron when it hides tool work, and a 1 px rule 28.5 px below the line's top across the column
-    /// (measured off the React pane at 2x). Its height stops at 19 so the reply below lands 35 px under it.
+    /// A finished turn's fold (the Mac mapping's `Worked for Ns` row, `.cv-worked.has-divider`): 14/20 muted at the prose
+    /// edge, centred in 32 px, a chevron when it hides tool work, and a 1 px rule across the column 33 down; what follows
+    /// starts 40 under the row's top. `top` below is 4 down in it.
     /// `page`: the same line as the page drew it, whose time ticks while its turn runs (``MacAgentPanePageRow``).
     func foldRow(_ item: TranscriptItem, page: MacAgentPanePageRow?, top: CGFloat, col: Column, context: BlockLayoutContext) -> LaidBlock {
         let words = page?.words(at: context.now) ?? MacAgentPaneMarks.title(item)
@@ -453,18 +453,18 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         // (React 57 from the footer's buttons to the fold's line, against 28; verify ea00197c agentmsg-4).
         let top = top + (context.previous?.role == .user ? 4 : 0)
             + (MacAgentPaneMarks.isUnprompted(item) && context.previous != nil ? 29 : 0)
-        let text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: col.proseLeft, top: top,
-                                           width: col.proseWidth, lineHeight: prose, wrap: false)
+        let text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: col.proseLeft, top: top + 2,
+                                           width: col.proseWidth, lineHeight: .page(20), wrap: false)
         // The fold opens when it hides work (`foldEmpty` draws no chevron and no button: TurnRows.tsx WorkedFor).
         let folds = page?.toggles ?? (item.status == .completed)
         let open = MacAgentPaneMarks.isOpen(item)
         let icons = folds
-            ? [PlacedIcon(rect: CGRect(x: col.proseLeft + text.maxLineWidth + 5, y: top + 6.5, width: 10, height: 10),
+            ? [PlacedIcon(rect: CGRect(x: col.proseLeft + text.maxLineWidth + 5, y: top + 7, width: 10, height: 10),
                           name: MacAgentPaneMarks.icon(open ? "disclosure.expanded" : "disclosure.collapsed"),
                           color: MacColor.muted.index)]
             : []
         let controls = folds
-            ? [PlacedControl(rect: CGRect(x: col.proseLeft, y: top, width: text.maxLineWidth + 15, height: 22.75),
+            ? [PlacedControl(rect: CGRect(x: col.proseLeft, y: top + 1, width: text.maxLineWidth + 15, height: 22),
                              action: "toggle", label: words, radius: 4)]
             : []
         // A failed turn's fold has no rule under it while its error card follows it (measured off the pane), only
@@ -472,11 +472,11 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         let failed = page == nil && words.hasPrefix("Failed after ")
         let ruled = failed ? folds && open : open || !(page?.alone ?? MacAgentPaneMarks.isAlone(item))
         let rules = !ruled ? [] : [
-            PlacedRect(rect: CGRect(x: col.proseLeft, y: top + 28.5, width: col.right - col.proseLeft, height: 1),
+            PlacedRect(rect: CGRect(x: col.proseLeft, y: top + 29, width: col.right - col.proseLeft, height: 1),
                        color: MacColor.rule.index),
         ]
-        // Opened, its first row's line sits 40 under the fold's (measured off the pane at 1x), 17 more than closed.
-        return finish(text, height: top + 19 + (folds && open ? 17 : 0), rects: rules, icons: icons, controls: controls,
+        // 16 of the 40 are the gap a reply has over it; the work an opened one shows has none.
+        return finish(text, height: top + 20 + (folds && open ? 16 : 0), rects: rules, icons: icons, controls: controls,
                       changesAt: page?.nextTick(after: context.now))
     }
 

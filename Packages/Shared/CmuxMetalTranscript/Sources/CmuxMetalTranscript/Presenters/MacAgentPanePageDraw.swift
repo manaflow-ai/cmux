@@ -73,20 +73,20 @@ extension MacAgentPanePresenter {
                          text: "", links: [], linkRanges: [], imageFrame: nil, controls: laid.controls)
     }
 
-    /// One line of an opened thought (ThoughtRow.tsx): the row's 13/20 muted prose in the label's column, no card.
+    /// One line of an opened thought (ThoughtRow.tsx): the row's 13/20 prose in the label's column, no card; muted while it
+    /// streams, then in the text's tone.
     func thoughtLine(_ block: Block, item: TranscriptItem, col: Column, context: BlockLayoutContext) -> LaidBlock {
-        let last = block.flags.contains(.lastInItem)
+        let last = block.flags.contains(.lastInItem), tone = (item.status == .running ? MacColor.muted : .text).index
         var builder = DisplayBuilder()
         item.text.withUnsafeBufferPointer { bytes in
             let range = Int(block.start)..<min(Int(block.end), bytes.count)
             let style = MarkdownTextStyle(body: row, bold: Self.system(13, bold: true), italic: row, boldItalic: row, code: code,
-                                          text: MacColor.muted.index, secondary: MacColor.muted.index, link: MacColor.muted.index,
-                                          codeText: MacColor.muted.index)
-            InlineMarkdown.append(bytes, range, style: style, color: MacColor.muted.index, into: &builder)
+                                          text: tone, secondary: tone, link: tone, codeText: tone)
+            InlineMarkdown.append(bytes, range, style: style, color: tone, into: &builder)
         }
         let text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: col.proseLeft + 24, top: 0,
                                            width: col.proseWidth - 24, lineHeight: .page(20))
-        return finish(text, height: max(text.bottom, 10) + (last ? 8 : 0))
+        return finish(text, height: max(text.bottom, 10) + (last && item.status == .running ? 8 : 0))
     }
 
     /// One file of an opened edit (EditDiff.tsx): its header and lines in a card of their own, 4 under its line, or one more
