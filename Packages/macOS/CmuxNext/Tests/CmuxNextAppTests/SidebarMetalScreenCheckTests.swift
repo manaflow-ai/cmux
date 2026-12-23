@@ -132,6 +132,42 @@ struct SidebarMetalScreenCheckTests {
         #expect(metal.counters.framesInCycle > inCycle)
     }
 
+    /// A scroll that no frame loop makes (a trackpad's scroll event) draws its frame in AppKit's display pass, after the
+    /// cycle's layout has placed the list's views and before the cycle flushes them.
+    ///
+    /// Regression: the Metal view's redraw policy was `.never`, so its display pass never ran (r22 on cmux19, display
+    /// pass only: 0 of 2,060 ticks drew in the cycle, and 482 of 585 recorded frames showed rows and views apart).
+    @Test func aScrollDrawsItsFrameInTheDisplayPass() throws {
+        let host = SidebarListBenchHost()
+        let subject = host.current().subject
+        defer {
+            subject.hostView.window?.close()
+            SidebarMetalList.force(subject.list, false)
+        }
+        _ = ListBenchAppearance.settle("light", view: subject.hostView)
+        try SidebarMetalStuckFoldTests.settleHost(subject)
+        SidebarMetalList.force(subject.list, true)
+        let metal = try #require(subject.list.metal, "the Metal list did not attach")
+        subject.load(try #require(ListFixture.named("n500"), "no n500 fixture"))
+        SidebarMetalPinTests.show(subject)
+        try SidebarMetalStuckFoldTests.settleHost(subject)
+        settle(metal, subject)
+        #expect(SidebarMetalList.commitDraw & 1 != 0, "the display pass draws the Metal list's due frame")
+        #expect(metal.view.layerContentsRedrawPolicy == .onSetNeedsDisplay, "AppKit skips the display pass of the Metal view")
+        let surface = metal.view.surface
+        let clip = try #require(subject.list.enclosingScrollView?.contentView)
+        Thread.sleep(forTimeInterval: 0.15)
+        let before = surface.frameSerial, inCycle = metal.counters.framesInCycle
+        subject.scrollOffset = 240
+        #expect(metal.view.needsDisplay, "the scroll did not mark the Metal view for the display pass")
+        subject.hostView.window?.displayIfNeeded()
+        let offset = SidebarMetalList.shownOffset(clip.bounds.minY, scale: clip.window?.backingScaleFactor ?? 2)
+        print("DISPLAYPASS serial \(before)->\(surface.frameSerial) offset \(metal.view.engine.lastFrame.offset) clip \(offset) inCycle \(metal.counters.framesInCycle - inCycle)")
+        #expect(surface.frameSerial > before, "the frame the scroll made due did not draw in the display pass")
+        #expect(abs(metal.view.engine.lastFrame.offset - offset) < 0.01, "the frame drawn is not at the clip's offset")
+        #expect(metal.counters.framesInCycle > inCycle)
+    }
+
     private func settle(_ metal: SidebarMetalList, _ subject: SidebarListBenchSubject) {
         SidebarMetalPinTests.show(subject)
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))

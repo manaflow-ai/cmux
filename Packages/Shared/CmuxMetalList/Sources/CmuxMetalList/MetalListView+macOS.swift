@@ -54,8 +54,13 @@ public final class MetalListView: NSView {
     /// A tick in this turn left a frame due (motion) for the turn's draw.
     public var hasDueTick: Bool { dueTickTime != nil }
     /// Draws in AppKit's display pass too (`onDisplay`, from `updateLayer`): each frame made due marks the view for
-    /// display, so the owner can draw it inside the update cycle, before the cycle flushes the transaction.
-    public var displayDraws = false
+    /// display, so the owner can draw it inside the update cycle, after its layout and before it flushes the
+    /// transaction. AppKit runs the pass only for a view whose redraw policy asks for it: with `.never` (the policy
+    /// otherwise, as AppKit never draws the Metal layer) `needsDisplay` called nothing (r22 on cmux19, display pass
+    /// only: 0 frames drawn in the cycle of 2,060 ticks).
+    public var displayDraws = false {
+        didSet { layerContentsRedrawPolicy = displayDraws ? .onSetNeedsDisplay : .never }
+    }
     /// From AppKit's display pass while `displayDraws` (the owner draws its due frame).
     public var onDisplay: (() -> Void)?
     /// Each time a frame is made due (a change, a scroll, a tick in motion): the owner may arrange to draw it in the
@@ -175,6 +180,13 @@ public final class MetalListView: NSView {
     }
 
     func startLink() {
+        resumeLink()
+        frameMadeDue()
+    }
+
+    /// Keeps the frame loop running without making a frame due: a frame just drawn (from the display pass, which must
+    /// not mark the view for display again inside itself).
+    private func resumeLink() {
         if link == nil, window != nil {
             let link = displayLink(target: self, selector: #selector(tick(_:)))
             link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
@@ -183,7 +195,6 @@ public final class MetalListView: NSView {
         }
         link?.isPaused = false
         idleTicks = 0
-        frameMadeDue()
     }
 
     private func frameMadeDue() {
@@ -229,7 +240,10 @@ public final class MetalListView: NSView {
     public func drawDueFrame(waitsForDrawable: Bool) -> Bool {
         let now = dueTickTime ?? max(engine.now, CACurrentMediaTime())
         dueTickTime = nil
-        startLink()
+        resumeLink()
+        // The next frame's hook stays armed whichever display link fires first in a cycle; the display pass is not
+        // marked again from inside itself.
+        onFrameMadeDue?()
         return surface.drawIfNeeded(layer: metalLayer, now: now, waitsForDrawable: waitsForDrawable)
     }
 
