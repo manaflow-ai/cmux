@@ -27,12 +27,16 @@ import {
   type Phase1CustomRowKey,
 } from "./phase1Overhaul";
 import { ROW_LEVELS } from "./rowLevelsData";
-import { english, locale, t, text } from "./strings";
+import { english, locale, stringsTable, t, text } from "./strings";
 import { releaseFlagOn } from "../../experiments/releaseFlags";
 import { releaseGated } from "./labsGates";
 
+const QUERY_WS_RE = /\s+/;
+const CAMEL_BOUNDARY_RE = /([a-z])([A-Z])/g;
+const TOKEN_SEP_RE = /[^a-z0-9\p{L}\p{N}]+/u;
+
 export function queryTerms(query: string): string[] {
-  return query.toLowerCase().split(/\s+/).filter(Boolean);
+  return query.toLowerCase().split(QUERY_WS_RE).filter(Boolean);
 }
 
 /** Semantic shorthand aliases expanded at match time. */
@@ -173,11 +177,7 @@ function visibilityBoost(row: SchemaRow): number {
 /** Splits a string into lowercase word tokens, breaking camelCase and punctuation boundaries. */
 function tokenize(value: string): string[] {
   if (!value) return [];
-  return value
-    .replace(/([a-z])([A-Z])/g, "$1 $2")
-    .toLowerCase()
-    .split(/[^a-z0-9\p{L}\p{N}]+/u)
-    .filter(Boolean);
+  return value.replace(CAMEL_BOUNDARY_RE, "$1 $2").toLowerCase().split(TOKEN_SEP_RE).filter(Boolean);
 }
 
 /** True when `word` and `term` are within 1 Damerau-Levenshtein edit (substitution, insertion,
@@ -187,21 +187,19 @@ export function fuzzyWordMatch(word: string, term: string): boolean {
   if (m < 4) return false;
   const n = word.length;
   if (n < m - 1) return false;
-  if (n === m) return damerauAtMost1(word, term);
-  if (n === m - 1) return damerauAtMost1(word, term);
+  if (n <= m) return damerauAtMost1Prefix(word, n, term, m);
   // Longer word (e.g. "shortcuts" or "notifications" for "shrotcut" / "notificaton"): allow 1 edit
-  // against either the exact-length prefix or the +1 prefix.
-  return damerauAtMost1(word.slice(0, m), term) || damerauAtMost1(word.slice(0, m + 1), term);
+  // against either the exact-length prefix or the +1 prefix without allocating prefix slices.
+  return damerauAtMost1Prefix(word, m, term, m) || damerauAtMost1Prefix(word, m + 1, term, m);
 }
 
-function damerauAtMost1(a: string, b: string): boolean {
-  const la = a.length;
-  const lb = b.length;
+function damerauAtMost1Prefix(a: string, la: number, b: string, lb: number): boolean {
   if (Math.abs(la - lb) > 1) return false;
-  if (a === b) return true;
   let i = 0;
-  while (i < la && i < lb && a.charCodeAt(i) === b.charCodeAt(i)) i += 1;
+  const minLen = la < lb ? la : lb;
+  while (i < minLen && a.charCodeAt(i) === b.charCodeAt(i)) i += 1;
   if (la === lb) {
+    if (i === la) return true;
     // Single substitution
     let j = i + 1;
     while (j < la && a.charCodeAt(j) === b.charCodeAt(j)) j += 1;
@@ -217,9 +215,10 @@ function damerauAtMost1(a: string, b: string): boolean {
   // Single insertion / deletion
   const longer = la > lb ? a : b;
   const shorter = la > lb ? b : a;
+  const shortLen = la > lb ? lb : la;
   let k = i;
-  while (k < shorter.length && longer.charCodeAt(k + 1) === shorter.charCodeAt(k)) k += 1;
-  return k === shorter.length;
+  while (k < shortLen && longer.charCodeAt(k + 1) === shorter.charCodeAt(k)) k += 1;
+  return k === shortLen;
 }
 
 type SearchTextContext = { scope: string; revision: number };
@@ -512,10 +511,28 @@ function categoryMatchBonus(category: Category, terms: string[], phrase: string,
   if (display === phrase) return 520;
   if (display.startsWith(phrase)) return 320;
   let bonus = 0;
-  for (const term of terms) {
-    if (words.some((w) => w === term)) bonus += 240;
-    else if (words.some((w) => w.startsWith(term))) bonus += 160;
-    else if (allowFuzzy && term.length >= 4 && words.some((w) => fuzzyWordMatch(w, term))) bonus += 200;
+  for (let tIdx = 0; tIdx < terms.length; tIdx += 1) {
+    const term = terms[tIdx]!;
+    let exact = false;
+    let prefix = false;
+    for (let i = 0; i < words.length; i += 1) {
+      const w = words[i]!;
+      if (w === term) {
+        exact = true;
+        break;
+      }
+      if (!prefix && w.startsWith(term)) prefix = true;
+    }
+    if (exact) bonus += 240;
+    else if (prefix) bonus += 160;
+    else if (allowFuzzy && term.length >= 4) {
+      for (let i = 0; i < words.length; i += 1) {
+        if (fuzzyWordMatch(words[i]!, term)) {
+          bonus += 200;
+          break;
+        }
+      }
+    }
   }
   return bonus;
 }
@@ -776,6 +793,90 @@ const PAGE_WORDS: Readonly<Record<string, string>> = {
   devices: "settingsPage.search.devicesWords",
 };
 
+type PageSearchEntry = {
+  locale: string;
+  strings: object;
+  englishStrings: Record<string, string> | undefined;
+  display: string;
+  raw: string;
+  displayNormalized: string;
+  rawNormalized: string;
+  tokens: string[];
+};
+
+const pageSearchCache = new WeakMap<Category, PageSearchEntry>();
+
+function pageSearchEntry(category: Category): PageSearchEntry {
+  const activeLocale = locale();
+  const activeStrings = stringsTable();
+  const activeEnglish = globalThis.__cmuxStrings?.en;
+  const cached = pageSearchCache.get(category);
+  if (
+    cached &&
+    cached.locale === activeLocale &&
+    cached.strings === activeStrings &&
+    cached.englishStrings === activeEnglish
+  ) {
+    return cached;
+  }
+  const wordsKey = PAGE_WORDS[category.id];
+  const localized = text(category.title);
+  const display = localized.toLowerCase();
+  const raw = category.title.text.toLowerCase();
+  const haystack = wordsKey
+    ? `${display}\n${raw}\n${t(wordsKey)}\n${english(wordsKey)}`.toLowerCase()
+    : `${display}\n${raw}`;
+  const entry: PageSearchEntry = {
+    locale: activeLocale,
+    strings: activeStrings,
+    englishStrings: activeEnglish,
+    display,
+    raw,
+    displayNormalized: queryTerms(localized).join(" "),
+    rawNormalized: queryTerms(category.title.text).join(" "),
+    tokens: tokenize(haystack),
+  };
+  pageSearchCache.set(category, entry);
+  return entry;
+}
+
+function hasPrefix(tokens: readonly string[], needle: string): boolean {
+  for (let i = 0; i < tokens.length; i += 1) {
+    if (tokens[i]!.startsWith(needle)) return true;
+  }
+  return false;
+}
+
+function scorePageEntry(entry: PageSearchEntry, terms: readonly string[], phrase: string, allowFuzzy: boolean): number {
+  const { tokens } = entry;
+  for (let i = 0; i < terms.length; i += 1) {
+    const term = terms[i]!;
+    if (hasPrefix(tokens, term)) continue;
+    const alts = Object.hasOwn(SYNONYMS, term) ? SYNONYMS[term] : undefined;
+    let matched = false;
+    if (alts) {
+      for (let j = 0; j < alts.length; j += 1) {
+        if (hasPrefix(tokens, alts[j]!)) {
+          matched = true;
+          break;
+        }
+      }
+    }
+    if (!matched && allowFuzzy && term.length >= 4) {
+      for (let j = 0; j < tokens.length; j += 1) {
+        if (fuzzyWordMatch(tokens[j]!, term)) {
+          matched = true;
+          break;
+        }
+      }
+    }
+    if (!matched) return 0;
+  }
+  if (entry.display === phrase || entry.raw === phrase) return 300;
+  if (entry.display.startsWith(phrase) || entry.raw.startsWith(phrase)) return 200;
+  return 100;
+}
+
 /** Categories whose title or page words hold every term, ranked with exact/prefix titles first;
  * falls back to 1-edit typo matching when no category matches literally. */
 export function filterPages({ query, devBuild = false }: Pick<ListFilter, "query" | "devBuild">): Category[] {
@@ -783,41 +884,72 @@ export function filterPages({ query, devBuild = false }: Pick<ListFilter, "query
   if (terms.length === 0) return [];
   const phrase = terms.join(" ");
   const all = visibleSearchCategories(devBuild);
-  const scoreCategory = (category: Category, allowFuzzy: boolean): number => {
-    const wordsKey = PAGE_WORDS[category.id];
-    const display = text(category.title).toLowerCase();
-    const raw = category.title.text.toLowerCase();
-    const haystack = [display, raw, wordsKey ? t(wordsKey) : "", wordsKey ? english(wordsKey) : ""]
-      .join("\n")
-      .toLowerCase();
-    const tokens = tokenize(haystack);
-    const matched = terms.every((term) => {
-      if (tokens.some((word) => word.startsWith(term))) return true;
-      const alts = SYNONYMS[term];
-      if (alts && alts.some((alt) => tokens.some((word) => word.startsWith(alt)))) return true;
-      if (allowFuzzy && term.length >= 4) return tokens.some((word) => fuzzyWordMatch(word, term));
-      return false;
-    });
-    if (!matched) return 0;
-    if (display === phrase || raw === phrase) return 300;
-    if (display.startsWith(phrase) || raw.startsWith(phrase)) return 200;
-    return 100;
-  };
-  const scored = all
-    .map((category, index) => ({ category, score: scoreCategory(category, false), index }))
-    .filter((entry) => entry.score > 0);
+  const scored: Array<{ category: Category; score: number; index: number }> = [];
+  for (let index = 0; index < all.length; index += 1) {
+    const category = all[index]!;
+    const score = scorePageEntry(pageSearchEntry(category), terms, phrase, false);
+    if (score > 0) scored.push({ category, score, index });
+  }
   if (scored.length > 0) {
-    scored.sort((a, b) => b.score - a.score || a.index - b.index);
+    if (scored.length > 1) scored.sort((a, b) => b.score - a.score || a.index - b.index);
     return scored.map((entry) => entry.category);
   }
-  if (terms.some((term) => term.length >= 4)) {
-    const fuzzy = all
-      .map((category, index) => ({ category, score: scoreCategory(category, true), index }))
-      .filter((entry) => entry.score > 0);
-    fuzzy.sort((a, b) => b.score - a.score || a.index - b.index);
+  let hasLongTerm = false;
+  for (let i = 0; i < terms.length; i += 1) {
+    if (terms[i]!.length >= 4) {
+      hasLongTerm = true;
+      break;
+    }
+  }
+  if (hasLongTerm) {
+    const fuzzy: Array<{ category: Category; score: number; index: number }> = [];
+    for (let index = 0; index < all.length; index += 1) {
+      const category = all[index]!;
+      const score = scorePageEntry(pageSearchEntry(category), terms, phrase, true);
+      if (score > 0) fuzzy.push({ category, score, index });
+    }
+    if (fuzzy.length > 1) fuzzy.sort((a, b) => b.score - a.score || a.index - b.index);
     return fuzzy.map((entry) => entry.category);
   }
   return [];
+}
+
+let exactDestCache:
+  | {
+      locale: string;
+      strings: object;
+      englishStrings: Record<string, string> | undefined;
+      cloud: string;
+      cloudEn: string;
+      models: string;
+      modelsEn: string;
+    }
+  | undefined;
+
+function exactDestTitles() {
+  const activeLocale = locale();
+  const activeStrings = stringsTable();
+  const activeEnglish = globalThis.__cmuxStrings?.en;
+  if (
+    exactDestCache &&
+    exactDestCache.locale === activeLocale &&
+    exactDestCache.strings === activeStrings &&
+    exactDestCache.englishStrings === activeEnglish
+  ) {
+    return exactDestCache;
+  }
+  const cloudKey = "settingsWindow.cloud.models.title";
+  const modelsKey = "settingsWindow.models.personal.title";
+  exactDestCache = {
+    locale: activeLocale,
+    strings: activeStrings,
+    englishStrings: activeEnglish,
+    cloud: queryTerms(t(cloudKey)).join(" "),
+    cloudEn: queryTerms(english(cloudKey)).join(" "),
+    models: queryTerms(t(modelsKey)).join(" "),
+    modelsEn: queryTerms(english(modelsKey)).join(" "),
+  };
+  return exactDestCache;
 }
 
 export function exactSettingsDestination(
@@ -826,38 +958,85 @@ export function exactSettingsDestination(
 ): { section: string; card?: string } | undefined {
   const normalized = queryTerms(query).join(" ");
   if (!normalized) return undefined;
-  const exact = (title: string) => queryTerms(title).join(" ") === normalized;
-  const page = visibleSearchCategories(devBuild).find(({ title }) => exact(text(title)) || exact(title.text));
-  if (page) return { section: page.id };
-  const cloud = "settingsWindow.cloud.models.title";
-  if (exact(t(cloud)) || exact(english(cloud))) return { section: "cloud", card: CLOUD_MODELS_FOCUS };
-  const models = "settingsWindow.models.personal.title";
-  if (exact(t(models)) || exact(english(models))) return { section: "models" };
+  const all = visibleSearchCategories(devBuild);
+  for (let i = 0; i < all.length; i += 1) {
+    const category = all[i]!;
+    const entry = pageSearchEntry(category);
+    if (entry.displayNormalized === normalized || entry.rawNormalized === normalized) {
+      return { section: category.id };
+    }
+  }
+  const titles = exactDestTitles();
+  if (titles.cloud === normalized || titles.cloudEn === normalized)
+    return { section: "cloud", card: CLOUD_MODELS_FOCUS };
+  if (titles.models === normalized || titles.modelsEn === normalized) return { section: "models" };
 }
 
-export function modelSettingsMatches(query: string): { models: boolean; cloud: boolean } {
-  const terms = queryTerms(query);
-  if (!terms.length) return { models: false, cloud: false };
+type ModelSettingsIndex = {
+  locale: string;
+  strings: object;
+  englishStrings: Record<string, string> | undefined;
+  modelTokens: string[];
+  cloudTokens: string[];
+  cloudTitleTerms: Set<string>;
+  modelTerms: Set<string>;
+};
+
+let modelSettingsCache: ModelSettingsIndex | undefined;
+
+function modelSettingsIndex(): ModelSettingsIndex {
+  const activeLocale = locale();
+  const activeStrings = stringsTable();
+  const activeEnglish = globalThis.__cmuxStrings?.en;
+  if (
+    modelSettingsCache &&
+    modelSettingsCache.locale === activeLocale &&
+    modelSettingsCache.strings === activeStrings &&
+    modelSettingsCache.englishStrings === activeEnglish
+  ) {
+    return modelSettingsCache;
+  }
   const title = categoryById("models").title;
-  const shared = [
+  const shared: string[] = [
     text(title),
     title.text,
     t("settingsWindow.models.personal.title"),
     t("settingsWindow.models.key.field"),
     t("settingsWindow.models.endpoint.title"),
-    ...providerCatalog.filter((provider) => !provider.detectedOnly).map(providerName),
   ];
+  for (let i = 0; i < providerCatalog.length; i += 1) {
+    const provider = providerCatalog[i]!;
+    if (!provider.detectedOnly) shared.push(providerName(provider));
+  }
   const modelsText = shared.join(" ").toLowerCase();
-  const modelTokens = tokenize(modelsText);
   const cloudTitle = t("settingsWindow.cloud.models.title");
-  const cloudTokens = tokenize(`${modelsText} ${cloudTitle}`);
-  const cloudTitleTerms = new Set(queryTerms(cloudTitle));
-  const modelTerms = new Set(queryTerms(modelsText));
-  const matchesTokenPrefix = (tokens: readonly string[], term: string) => tokens.some((word) => word.startsWith(term));
-  return {
-    models: terms.every(
-      (term) => matchesTokenPrefix(modelTokens, term) && (!cloudTitleTerms.has(term) || modelTerms.has(term)),
-    ),
-    cloud: terms.every((term) => matchesTokenPrefix(cloudTokens, term)),
+  modelSettingsCache = {
+    locale: activeLocale,
+    strings: activeStrings,
+    englishStrings: activeEnglish,
+    modelTokens: tokenize(modelsText),
+    cloudTokens: tokenize(`${modelsText} ${cloudTitle}`),
+    cloudTitleTerms: new Set(queryTerms(cloudTitle)),
+    modelTerms: new Set(queryTerms(modelsText)),
   };
+  return modelSettingsCache;
+}
+
+export function modelSettingsMatches(query: string): { models: boolean; cloud: boolean } {
+  const terms = queryTerms(query);
+  if (!terms.length) return { models: false, cloud: false };
+  const idx = modelSettingsIndex();
+  let models = true;
+  let cloud = true;
+  for (let i = 0; i < terms.length; i += 1) {
+    const term = terms[i]!;
+    if (models && (!hasPrefix(idx.modelTokens, term) || (idx.cloudTitleTerms.has(term) && !idx.modelTerms.has(term)))) {
+      models = false;
+    }
+    if (cloud && !hasPrefix(idx.cloudTokens, term)) {
+      cloud = false;
+    }
+    if (!models && !cloud) break;
+  }
+  return { models, cloud };
 }

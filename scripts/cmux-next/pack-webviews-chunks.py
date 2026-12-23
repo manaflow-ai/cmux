@@ -28,7 +28,9 @@ from pathlib import Path
 SUFFIX = ".deflate"
 # The file types the page handler serves from chunks/ (CEFShim cmux_page_path.h PageMimeType).
 PACKED_EXTENSIONS = (".mjs", ".js", ".css", ".json", ".wasm")
-ROOT_ASSETS = ("pane.js", "pane.css")
+ROOT_ASSETS = ("pane.js", "pane.css", "pane-copy.css", "highlight-worker.js", "main.mjs")
+PACKED_DIRS = ("chunks", "assets", "locales", "pane-locales")
+NESTED_LOCALE_DIRS = ("locales", "pane-locales")
 BLOCK = 4096
 
 
@@ -95,8 +97,18 @@ def pack_path(path: Path, app: Path, cache: Path | None = None) -> tuple[str, in
     return (str(path.relative_to(app)), len(raw), len(packed))
 
 
+def _collect_dir(directory: Path, candidates: list[Path]) -> None:
+    if directory.is_symlink() or not directory.is_dir():
+        return
+    for path in sorted(directory.rglob("*")):
+        if path.suffix not in PACKED_EXTENSIONS:
+            continue
+        if not path.is_symlink() and path.is_file():
+            candidates.append(path)
+
+
 def pack_folder(app: Path, cache: Path | None = None) -> list[tuple[str, int, int]]:
-    """Packs root pane assets and raw chunks that pack into fewer blocks.
+    """Packs eligible root assets, chunks/assets/locales dirs, and page locale dirs that pack into fewer blocks.
 
     Returns (path relative to `app`, raw bytes, packed bytes) for each packed file."""
     candidates: list[Path] = []
@@ -104,13 +116,14 @@ def pack_folder(app: Path, cache: Path | None = None) -> list[tuple[str, int, in
         p = app / name
         if not p.is_symlink() and p.is_file():
             candidates.append(p)
-    chunks = app / "chunks"
-    if chunks.is_dir():
-        for path in sorted(chunks.rglob("*")):
-            if path.suffix not in PACKED_EXTENSIONS:
-                continue
-            if not path.is_symlink() and path.is_file():
-                candidates.append(path)
+    for subdir in PACKED_DIRS:
+        _collect_dir(app / subdir, candidates)
+    # Pages bundle layout: pages/<page>/{locales,pane-locales}/*.js.
+    for child in sorted(app.iterdir()):
+        if child.is_symlink() or not child.is_dir() or child.name in PACKED_DIRS:
+            continue
+        for locale_dir in NESTED_LOCALE_DIRS:
+            _collect_dir(child / locale_dir, candidates)
     if not candidates:
         return []
     if cache is not None:
