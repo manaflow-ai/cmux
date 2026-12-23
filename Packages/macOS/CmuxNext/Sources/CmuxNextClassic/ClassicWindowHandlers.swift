@@ -2,7 +2,8 @@ package import CmuxNextActions
 import Foundation
 
 /// File > New Classic Window (`newClassicWindow`).
-package enum ClassicWindowHandlers {
+package struct ClassicWindowHandlers {
+    package init() {}
     package static func bind(into registry: ActionRegistry, classic: ClassicWindows) {
         registry.bindEffect("newClassicWindow", unavailable: { classic.unavailableReason }, effect: { _ in
             if classic.openAnotherWindow() { return .done }
