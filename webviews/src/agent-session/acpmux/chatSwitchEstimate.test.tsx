@@ -169,6 +169,19 @@ describe("TanStackTranscript chat-switch batch measurement & spacer sync", () =>
       virtualConsole: new VirtualConsole(),
     });
     const scope = globalThis as Record<string, unknown>;
+    let rafSeq = 0;
+    const rafQueue = new Map<number, FrameRequestCallback>();
+    const flushFrames = async () => {
+      for (let pass = 0; pass < 6; pass += 1) {
+        const batch = [...rafQueue.entries()];
+        rafQueue.clear();
+        if (batch.length === 0) break;
+        await act(async () => {
+          for (const [, cb] of batch) cb(performance.now());
+          await Promise.resolve();
+        });
+      }
+    };
     const replacements: Record<string, unknown> = {
       window: dom.window,
       document: dom.window.document,
@@ -190,8 +203,14 @@ describe("TanStackTranscript chat-switch batch measurement & spacer sync", () =>
         disconnect() {}
       },
       getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
-      requestAnimationFrame: (cb: FrameRequestCallback) => setTimeout(() => cb(performance.now()), 0),
-      cancelAnimationFrame: (id: number) => clearTimeout(id),
+      requestAnimationFrame: (cb: FrameRequestCallback) => {
+        const id = ++rafSeq;
+        rafQueue.set(id, cb);
+        return id;
+      },
+      cancelAnimationFrame: (id: number) => {
+        rafQueue.delete(id);
+      },
       IS_REACT_ACT_ENVIRONMENT: true,
     };
     for (const key of Object.getOwnPropertyNames(dom.window)) {
@@ -249,7 +268,7 @@ describe("TanStackTranscript chat-switch batch measurement & spacer sync", () =>
           </KeepThoughtsContext.Provider>,
         );
       });
-      await act(async () => new Promise((r) => setTimeout(r, 20)));
+      await flushFrames();
 
       const scroller = stage.querySelector<HTMLElement>(".acpmux-scroll")!;
       const spacer = stage.querySelector<HTMLElement>(".acpmux-spacer")!;
@@ -271,7 +290,7 @@ describe("TanStackTranscript chat-switch batch measurement & spacer sync", () =>
           </KeepThoughtsContext.Provider>,
         );
       });
-      await act(async () => new Promise((r) => setTimeout(r, 20)));
+      await flushFrames();
       expect(scroller.scrollTop).toBeGreaterThan(parseFloat(spacer.style.height) - VIEWPORT - 2);
 
       // Switch back to chat A (warm return): must reuse cached measurements with zero row getBoundingClientRect() calls.
