@@ -114,7 +114,7 @@ extension GridCardContext {
 
     func cardMenuPreview(_ tab: TabsKitTab, card r: CGRect, scale: CGFloat) -> AnyView {
         AnyView(CardMenuPreview(scale: scale, card: r.size, radius: layout.cardRadius,
-                                page: layout.wholePageCards ? layout.size : nil,
+                                page: layout.size,
                                 shownMinX: layout.shownMinX, shownWidth: layout.shownWidth) {
             source.card(for: tab)
                 .offset(y: -source.cardContentOffset(for: tab.id, visibleHeight: layout.cardPageHeight))

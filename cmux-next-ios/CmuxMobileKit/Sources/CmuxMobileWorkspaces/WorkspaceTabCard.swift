@@ -76,8 +76,8 @@ struct WorkspaceTabCard: View {
                     .padding(.leading, 16).padding(.top, 14)
                 }
                 // The page size the kit lays the grid's cards out at (the full page, scaled down):
-                // a grid shown before any page, or rotated with the grid up, gives it. Never the
-                // card's own size, which its long-press and drag previews lay it out at (nil there).
+                // a grid shown before any page, or rotated with the grid up, gives it. Its long-press
+                // and drag previews give the same size; never the card's own (nil where none is known).
                 .onChange(of: kitPageSize, initial: true) { _, size in if let size { source.rememberPageSize(size) } }
     }
 

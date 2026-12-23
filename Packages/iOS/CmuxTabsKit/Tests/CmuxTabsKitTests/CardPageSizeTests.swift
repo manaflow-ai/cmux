@@ -4,9 +4,9 @@ import SwiftUI
 import Testing
 import UIKit
 
-/// A grid card's content is told the page size the kit lays it out at (`tabsKitCardPageSize`);
-/// the card's long-press preview, which lays the card out at its own size, tells it nothing, so a
-/// host never takes a card's size for the page's.
+/// A grid card's content is told the page size the kit lays it out at (`tabsKitCardPageSize`), and
+/// so is the card's long-press preview, which lays it out the same way: a host never takes a card's
+/// size for the page's.
 @MainActor @Suite(.serialized) struct CardPageSizeTests {
     @MainActor final class Seen {
         var sizes: [CGSize?] = []
@@ -41,12 +41,13 @@ import UIKit
         #expect(seen.sizes.last == page, "seen \(seen.sizes)")
     }
 
-    @Test func aCardsMenuPreviewIsToldNothing() async {
+    @Test func aCardsMenuPreviewIsToldThePageSize() async {
         let seen = Seen()
-        let window = await host(CardMenuPreview(scale: 1, card: CGSize(width: 177, height: 249), radius: 12) { Probe(seen: seen) },
+        let page = CGSize(width: 402, height: 874)
+        let window = await host(CardMenuPreview(scale: 1, card: CGSize(width: 177, height: 249), radius: 12, page: page) { Probe(seen: seen) },
                                 size: CGSize(width: 402, height: 874))
         defer { window.isHidden = true }
-        #expect(!seen.sizes.isEmpty && seen.sizes.allSatisfy { $0 == nil }, "seen \(seen.sizes)")
+        #expect(!seen.sizes.isEmpty && seen.sizes.allSatisfy { $0 == page }, "seen \(seen.sizes)")
     }
 }
 #endif
