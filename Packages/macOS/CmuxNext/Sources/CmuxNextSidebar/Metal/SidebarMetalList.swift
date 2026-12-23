@@ -274,6 +274,10 @@ final class SidebarMetalList {
             defer { movingWindow = false }
             counters.windowMoves += 1
             layoutDirty = true
+            // Not a change to the list: the rows new to the held ones take their places at once, as the list's views
+            // do, rather than enter (and the ones left behind fade out where they were drawn). An apply's own motion,
+            // when one is pending, stays.
+            if pendingAnimated == nil { pendingAnimated = false }
             flush()
             return
         }
