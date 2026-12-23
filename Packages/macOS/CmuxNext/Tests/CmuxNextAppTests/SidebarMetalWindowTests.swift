@@ -74,6 +74,66 @@ struct SidebarMetalWindowTests {
         #expect(kept.count < 40, "\(kept.count) rows keep a view mid-list")
     }
 
+    /// A scroll that moves the held rows is not a change to the list: with motion on, every row of every frame of a
+    /// fling stands at the y the layout gives it, fully shown, and each live row's own view stands in its slot.
+    ///
+    /// Regression: a move of the held rows applied its snapshot as an animated change (`pendingAnimated` unset reads
+    /// true), so rows new to the held ones entered and rows that left faded where they were drawn. The n5000
+    /// over-list fling showed blank slots and two rows' text in one slot (r22f on cmux19: 91 of 583 frames, old 0).
+    @Test func aFlingThatMovesTheHeldRowsMovesNoRow() throws {
+        Motion.reduceMotionOverride = false
+        defer { Motion.reduceMotionOverride = true }
+        let run = Run(metal: true, height: 520, nodes: Run.fixture(loose: 2_000))
+        defer { run.close() }
+        let metal = try #require(run.list.metal, "the Metal list did not attach")
+        let layout = run.list.displayed
+        let workspaces = layout.rows.map(\.key).filter { if case .workspace = $0 { true } else { false } }
+        // Every third row spins, as the bench fixture's do: their own views draw them over the Metal list's holes.
+        metal.liveRows = Set(workspaces.enumerated().filter { $0.offset % 3 == 0 }.map(\.element))
+        _ = run.metalRows()
+        let yByID = Dictionary(layout.rows.map { (SidebarMetalRow.id($0.key), $0.y) }, uniquingKeysWith: { first, _ in first })
+        // Fling ticks: most a few rows, some past the held rows' margin (half a viewport) in one tick.
+        let steps: [CGFloat] = [60, 140, 90, 300, 120, 420, 80, 200]
+        var y: CGFloat = 0, moves = 0, misplaced = 0, faded = 0, ghosts = 0, viewsOff = 0
+        for tick in 0..<120 {
+            y += steps[tick % steps.count]
+            let before = metal.counters.windowMoves
+            run.scroll(toY: y)
+            metal.flush()
+            _ = metal.view.surface.renderImage()
+            if metal.counters.windowMoves > before { moves += 1 }
+            let frame = metal.view.engine.lastFrame
+            let clip = run.scroll.contentView.bounds
+            for placed in frame.rows {
+                guard placed.index != nil else {
+                    ghosts += 1
+                    Issue.record("tick \(tick): \(placed.id) fades out at \(placed.origin.y) (a ghost) after a scroll")
+                    continue
+                }
+                guard let rowY = yByID[placed.id] else { continue }
+                let laidOut = Double(rowY - clip.minY)
+                if abs(Double(placed.origin.y) - laidOut) >= 1 {
+                    misplaced += 1
+                    Issue.record("tick \(tick): \(placed.id) drawn at \(placed.origin.y), laid out at \(laidOut)")
+                }
+                if placed.opacity < 0.99 {
+                    faded += 1
+                    Issue.record("tick \(tick): \(placed.id) drawn at opacity \(placed.opacity)")
+                }
+            }
+            for key in metal.liveRows {
+                guard let row = layout.row(for: key), row.y + row.height > clip.minY, row.y < clip.maxY,
+                      let view = run.list.rowViews[key], !view.isHidden else { continue }
+                if abs(view.frame.minY - row.y) >= 1 {
+                    viewsOff += 1
+                    Issue.record("tick \(tick): live \(key)'s view at \(view.frame.minY), laid out at \(row.y)")
+                }
+            }
+        }
+        print("METALWINDOWFLING moves=\(moves) misplaced=\(misplaced) faded=\(faded) ghosts=\(ghosts) viewsOff=\(viewsOff) end=\(y)")
+        #expect(moves > 3, "a fling of \(y) pt moved the held rows \(moves) times")
+    }
+
     /// The Metal list holds the layout's rows near the visible ones, at their own y, and draws every visible row.
     private func expectHeld(_ run: Run, _ metal: SidebarMetalList, _ moment: String) throws {
         let ids = try #require(run.metalRows())
