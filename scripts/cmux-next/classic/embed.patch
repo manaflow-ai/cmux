@@ -1570,10 +1570,10 @@ index 72962fa1b17c..7a25f613ad55 100644
                  publishCmuxWindowLifecycle(
                      name: "window.unkeyed",
 diff --git a/Sources/CmuxMain.swift b/Sources/CmuxMain.swift
-index b2b59ec9fade..8687e46d7ee6 100644
+index b2b59ec9fade..9730dab53961 100644
 --- a/Sources/CmuxMain.swift
 +++ b/Sources/CmuxMain.swift
-@@ -1,73 +1,330 @@
+@@ -1,73 +1,345 @@
 -import Bonsplit
 +import AppKit
 +import CmuxAuthRuntime
@@ -1628,6 +1628,21 @@ index b2b59ec9fade..8687e46d7ee6 100644
 +@_cdecl("cmux_classic_worker_main")
 +public func cmuxClassicWorkerMain() {
 +    CmuxWorkerEntrypoint(arguments: CommandLine.arguments).runIfRequested()
++}
++
++/// Gives the classes Classic's libghostty makes at run time names of their own.
++///
++/// Objective-C has one set of class names per process. cmux and Classic each carry a libghostty, both make a layer class
++/// called `IOSurfaceLayer`, and the one that comes second gets no class, so its terminals draw nothing. The linker takes
++/// this function before the system's, for this program only.
++@_cdecl("objc_allocateClassPair")
++public func classicAllocateClassPair(
++    _ superclass: UnsafeRawPointer?, _ name: UnsafePointer<CChar>, _ extraBytes: Int
++) -> UnsafeMutableRawPointer? {
++    typealias Allocate = @convention(c) (UnsafeRawPointer?, UnsafePointer<CChar>, Int) -> UnsafeMutableRawPointer?
++    guard let library = dlopen("/usr/lib/libobjc.A.dylib", RTLD_LAZY),
++          let system = dlsym(library, "objc_allocateClassPair") else { return nil }
++    return unsafeBitCast(system, to: Allocate.self)(superclass, "CmuxClassic_" + String(cString: name), extraBytes)
 +}
 +
 +/// The host's view of ``ClassicEntry`` (its ClassicEntryPoint.swift, under the same Objective-C name).
@@ -1776,7 +1791,7 @@ index b2b59ec9fade..8687e46d7ee6 100644
 +        center.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { [weak self] _ in
 +            // The next main turn: the window still counts while this is posted.
 +            Task { @MainActor in self?.windowsChanged?() }
-+        }
+         }
 +    }
 +}
 +
@@ -1808,7 +1823,7 @@ index b2b59ec9fade..8687e46d7ee6 100644
 +            } else if self.host?.userNotificationCenter?(center, didReceive: response, withCompletionHandler: completionHandler) == nil {
 +                completionHandler()
 +            }
-         }
++        }
 +    }
 +
 +    func userNotificationCenter(

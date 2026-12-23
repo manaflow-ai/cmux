@@ -117,6 +117,9 @@ SH
     cp "$lproj/"* "$b/Contents/Resources/$(basename "$lproj")/"
   done
   xcrun strip -x -o "$b/Contents/MacOS/CmuxClassic" "$built/MacOS/cmux"
+  # Both libghosttys name a class IOSurfaceLayer; with the system's function the second one's terminals stay blank.
+  ! xcrun nm -u "$b/Contents/MacOS/CmuxClassic" | grep '_objc_allocateClassPair$' >/dev/null ||
+    die "Classic makes its classes under cmux's names (classicAllocateClassPair is not linked)"
   for a in $archs; do flag+=(-arch "$a"); done
   xcrun --sdk macosx clang -O2 -Wall -Wextra -Werror -mmacosx-version-min=14.0 "${flag[@]}" \
     -sectcreate __TEXT __info_plist "$b/Contents/Info.plist" "$here/worker.c" -o "$b/Contents/MacOS/cmux-classic-worker"
