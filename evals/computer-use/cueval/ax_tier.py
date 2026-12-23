@@ -726,19 +726,18 @@ def scroll_at(speed):
 
 
 def move_window(size: bool):
+    """Another place or size than the window has now, and back the next time. It goes by where the window is, not by a count of
+    calls: a count shared by the two tasks came out the same each time when a client ran alone, and nothing changed (2026-12-23)."""
     def before(c, a):
-        w = a.window
-        x, y, width, height = a.home
-        a.shift = -getattr(a, "shift", -30)
-        if size:
-            r = a.raw.ask("set", h=w["h"], name="AXSize", size=[width + (40 if a.shift > 0 else 0), height + (30 if a.shift > 0 else 0)])
-        else:
-            r = a.raw.ask("set", h=w["h"], name="AXPosition", point=[x + a.shift + 30, y + a.shift + 30])
-        if r.get("err") != 0:
-            raise Invalid(f"the window did not move: {r}")
-        now, was = a.find_window()["frame"], w["frame"]  # the answer alone does not prove it: the frame has to have changed
-        if now[2 * size:2 * size + 2] == was[2 * size:2 * size + 2]:
-            raise Invalid(f"the window is still at {now}")
+        w = a.find_window()
+        home, was = a.home[2:] if size else a.home[:2], w["frame"][2:] if size else w["frame"][:2]
+        away = max(abs(p - q) for p, q in zip(home, was)) > 3
+        want = list(home) if away else [home[0] + (40 if size else 60), home[1] + (30 if size else 60)]
+        r = a.raw.ask("set", h=w["h"], **({"name": "AXSize", "size": want} if size else {"name": "AXPosition", "point": want}))
+        now = a.find_window()["frame"]
+        a.window_change = [was, now[2:] if size else now[:2]]
+        if r.get("err") != 0 or max(abs(p - q) for p, q in zip(*a.window_change)) < 10:
+            raise Invalid(f"the window did not change: {r}, {a.window_change}")
     return before
 
 
@@ -898,6 +897,8 @@ def trial(task: Task, client, app: App, round_: int, session: int) -> dict:
         verdict = judge(task, app, want, app.state(), reply, leaks)
         if app.tabs() != tabs:
             verdict.update(ok=False, wrong={**verdict["wrong"], "cmux tab": 1})
+        if "right after a" in task.name:
+            row["window_change"] = app.window_change
         row.update(verdict, want=want, reply=reply, by=client.by, locate_ms=client.locate_ms,
                    look=client.last, scrolled=client.scrolled,
                    values=app.state()["values"])
