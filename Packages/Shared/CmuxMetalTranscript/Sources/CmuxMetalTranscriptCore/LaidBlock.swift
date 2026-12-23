@@ -34,13 +34,14 @@ public final class LaidBlock {
     public let sideways: SidewaysBox?
     /// A reply's pictures.
     public let pictures: [PlacedPicture]
+    public let equations: LaidEquations
 
     public init(height: CGFloat, glyphs: [PlacedGlyph], rects: [PlacedRect], icons: [PlacedIcon] = [],
                 lines: [LaidLine], text: String, links: [String], linkRanges: [(NSRange, Int)], imageFrame: CGRect?,
                 controls: [PlacedControl] = [], imageRadius: CGFloat = 8, imageFills: Bool = false,
                 imageOutline: ColorIndex = TranscriptPalette.clear, changesAt: Double? = nil,
-                sideways: SidewaysBox? = nil, pictures: [PlacedPicture] = []) {
-        self.sideways = sideways; self.pictures = pictures
+                sideways: SidewaysBox? = nil, pictures: [PlacedPicture] = [], equations: LaidEquations = LaidEquations()) {
+        self.sideways = sideways; self.pictures = pictures; self.equations = equations
         self.controls = controls; self.changesAt = changesAt
         self.imageRadius = imageRadius; self.imageFills = imageFills; self.imageOutline = imageOutline
         self.height = height; self.glyphs = glyphs; self.rects = rects; self.icons = icons; self.lines = lines
@@ -70,6 +71,8 @@ public final class LaidBlock {
         guard let line = line(near: point) else { return 0 }
         let index = CTLineGetStringIndexForPosition(line.line, CGPoint(x: point.x - line.origin.x, y: 0))
         if index == kCFNotFound { return line.range.location }
+        // Past the middle of an equation: inside it, so whatever starts or ends there has all of it.
+        if let whole = equations.inside(index) { return NSMaxRange(whole) - 1 }
         return max(line.range.location, min(index, line.range.location + line.range.length))
     }
 
@@ -96,7 +99,8 @@ public final class LaidBlock {
     }
 
     /// Selection rectangles for the UTF-16 range `lower..<upper`, block coordinates.
-    public func selectionRects(_ lower: Int, _ upper: Int, contentWidth: CGFloat) -> [CGRect] {
+    public func selectionRects(_ first: Int, _ last: Int, contentWidth: CGFloat) -> [CGRect] {
+        let (lower, upper) = equations.whole(first, last)
         // An icon, or the room beside inline code, is no text to highlight: a page paints its letters alone.
         let words = text as NSString
         let rooms = words.range(of: InlineRoom.character).location != NSNotFound
@@ -139,14 +143,16 @@ public final class LaidBlock {
         }
         return LaidBlock(height: height, glyphs: glyphs, rects: rects, icons: icons, lines: lines, text: text, links: links, linkRanges: linkRanges,
                          imageFrame: imageFrame, controls: controls, imageRadius: imageRadius, imageFills: imageFills, imageOutline: imageOutline,
-                         changesAt: changesAt, sideways: sideways, pictures: pictures)
+                         changesAt: changesAt, sideways: sideways, pictures: pictures, equations: equations)
     }
 
     /// The same block `height` tall, over `under` and with more over it.
     public func with(height: CGFloat, under: [PlacedRect] = [], glyphs more: [PlacedGlyph] = [], icons moreIcons: [PlacedIcon] = [],
-                     controls moreControls: [PlacedControl] = [], pictures morePictures: [PlacedPicture] = []) -> LaidBlock {
+                     controls moreControls: [PlacedControl] = [], pictures morePictures: [PlacedPicture] = [],
+                     equations drawn: LaidEquations? = nil) -> LaidBlock {
         LaidBlock(height: height, glyphs: glyphs + more, rects: under + rects, icons: icons + moreIcons, lines: lines, text: text, links: links,
                   linkRanges: linkRanges, imageFrame: imageFrame, controls: controls + moreControls, imageRadius: imageRadius,
-                  imageFills: imageFills, imageOutline: imageOutline, changesAt: changesAt, sideways: sideways, pictures: pictures + morePictures)
+                  imageFills: imageFills, imageOutline: imageOutline, changesAt: changesAt, sideways: sideways, pictures: pictures + morePictures,
+                  equations: drawn ?? equations)
     }
 }

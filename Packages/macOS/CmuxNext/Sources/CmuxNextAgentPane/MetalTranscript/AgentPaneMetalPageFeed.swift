@@ -28,6 +28,8 @@ actor AgentPaneMetalPageFeed {
         var colors: [MacPageColors] = []
         /// The page's look, told as its colours are.
         var look: MacPageLook?
+        /// The equations typeset since the last change; with a whole list, all there are.
+        var equations: [Equation: EquationLayout] = [:]
         /// When it was made, off the main thread.
         var made = Date()
     }
@@ -49,6 +51,8 @@ actor AgentPaneMetalPageFeed {
     private var colors: [MacPageColors] = []
     /// Its look, when the view was not told of it yet.
     private var look: MacPageLook?
+    /// The equations it was not given yet.
+    private var equations: [Equation: EquationLayout] = [:]
 
     /// `pictures`: takes the ones the page was asked for, whatever list the view draws.
     init(snapshots: AgentPaneMetalRowSnapshots, apply: @escaping @Sendable (Update) -> Void,
@@ -72,6 +76,7 @@ actor AgentPaneMetalPageFeed {
         if let new = batch.find { (find, finds) = (new, true) }
         if let new = batch.colors { colors.append(new); snapshots.wear(new) }
         if let new = batch.look { look = new; snapshots.wear(new) }
+        if batch.math != nil || batch.fonts != nil { equations.merge(snapshots.equations.take(batch.math ?? [], fonts: batch.fonts ?? [])) { $1 } }
         if batch.s != list.session { wanted = nil; sent = false }
         if batch.sent == true { sent = true; wanted = nil }
         switch list.take(batch) {
@@ -79,7 +84,7 @@ actor AgentPaneMetalPageFeed {
         case .waits: return false
         case .ops(let ops, let rows):
             if given {
-                if !ops.isEmpty || sent || finds || !colors.isEmpty || look != nil { send(.ops(ops), rows: rows) }
+                if !ops.isEmpty || sent || finds || !colors.isEmpty || look != nil || !equations.isEmpty { send(.ops(ops), rows: rows) }
             } else if list.draws, reaches {
                 // A page that just loaded has no rows yet: what the view shows of the chat stays until it has.
                 giveWhole()
@@ -137,14 +142,16 @@ actor AgentPaneMetalPageFeed {
         given = true
         wanted = nil
         finds = true
+        equations = snapshots.equations.layouts
         let whole = list.whole
         send(.reset(whole.items, images: whole.images), rows: list.rows)
     }
 
     private func send(_ change: AgentPaneMetalFeed.Change, rows: [AgentPaneMetalPageRow]) {
         apply(Update(session: list.session, number: list.number, change: change,
-                     asks: Set(rows.lazy.filter { $0.asks == true }.map(\.id)), rows: Self.made(rows), sent: sent, find: finds ? find : nil, colors: colors, look: look))
-        (sent, finds, colors, look) = (false, false, [], nil)
+                     asks: Set(rows.lazy.filter { $0.asks == true }.map(\.id)), rows: Self.made(rows), sent: sent, find: finds ? find : nil, colors: colors, look: look,
+                     equations: equations))
+        (sent, finds, colors, look, equations) = (false, false, [], nil, [:])
     }
 
     static func made(_ rows: [AgentPaneMetalPageRow]) -> [String: AgentPaneMetalPlace.Row] {

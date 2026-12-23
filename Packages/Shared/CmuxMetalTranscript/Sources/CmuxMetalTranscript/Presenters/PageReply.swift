@@ -238,7 +238,8 @@ private struct PageLeaves {
         case .math(let tex):
             emit(.paragraph, left: left) { leaf, text in
                 text += Array(tex.utf8)
-                leaf.runs = [RichRun(length: tex.utf8.count, style: .math, link: RichLink(look: .words, copy: "$$\(tex)$$"))]
+                leaf.runs = [RichRun(Equation(tex, block: true), length: tex.utf8.count)]
+                leaf.isEquation = true
             }
         case .pictures(let items, _):
             let pictures = items.map(RichPicture.init)
@@ -406,7 +407,7 @@ private struct PageLeaves {
             guard !words.isEmpty else { return }
             let bytes = Array(words.utf8)
             text += bytes
-            if let last = runs.last, last.piece == nil, last.style == style, last.link == link { runs[runs.count - 1].length += bytes.count }
+            if let last = runs.last, last.piece == nil, last.equation == nil, last.style == style, last.link == link { runs[runs.count - 1].length += bytes.count }
             else { runs.append(RichRun(length: bytes.count, style: style, link: link)) }
         }
         for span in words.spans {
@@ -418,8 +419,9 @@ private struct PageLeaves {
                 add(name.t, style.subtracting([.bold, .code]).union(.regular), PageChip.link(name))
             } else if let tex = span.tex {
                 // A copy writes an equation by its TeX, however it was marked.
-                let mark = span.block == true ? "$$" : "$"
-                add(span.t, .math, RichLink(look: .words, copy: mark + tex + mark))
+                guard !span.t.isEmpty else { continue }
+                text += Array(span.t.utf8)
+                runs.append(RichRun(Equation(tex, block: span.block == true), length: span.t.utf8.count))
             } else if let link = PageChip.link(span) {
                 for (words, style) in PageChip.words(span, style) { add(words, style, link) }
                 if let after = span.after { add(after, .quiet, link) }

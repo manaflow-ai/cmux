@@ -13,8 +13,9 @@ public struct PlacedGlyph: Sendable {
     public var glyph: UInt16
     public var font: UInt16
     public var color: ColorIndex
-    public var pad: UInt8 = 0
-    public var pad2: UInt16 = 0
+    /// Its own colour in place of that one, by its number among its block's (``LaidEquations/tints``); 0: none.
+    public var tint: UInt8 = 0
+    public var pad: UInt16 = 0
 
     public init(x: Float, y: Float, glyph: UInt16, font: UInt16, color: ColorIndex) {
         self.x = x; self.y = y; self.glyph = glyph; self.font = font; self.color = color
@@ -36,6 +37,12 @@ public struct PlacedRect: Sendable {
     public var fades = false
     /// Drawn only while that link or control is under the pointer, or only while it is not (a link's underline).
     public var pointed: (on: PointerTarget, shows: Bool)?
+    /// A line or a fill of an equation, on whole pixels: as long as its two rounded ends are apart, as thick as rounded down, one
+    /// at least, from its top or left; `ending`: from its bottom or right (a box's lower and right border). It scrolls with its words.
+    public enum Rule: Sendable { case solid, dashed, ending }
+    public var rule: Rule?
+    /// As ``PlacedGlyph/tint``.
+    public var tint: UInt8 = 0
 
     public init(rect: CGRect, color: ColorIndex, radius: Float = 0, corners: UInt8 = 15, strokeWidth: Float = 0,
                 strokeColor: ColorIndex = 0) {
@@ -58,6 +65,10 @@ public struct PlacedIcon: Sendable {
     public var name: String
     public var color: ColorIndex
     public var revealsOnHover: Bool
+    /// The path it is, when it is one of its own: a part of an equation, which scrolls with its words.
+    public var outline: IconOutline?
+    /// As ``PlacedGlyph/tint``.
+    public var tint: UInt8 = 0
     public init(rect: CGRect, name: String, color: ColorIndex, revealsOnHover: Bool = false) {
         self.rect = rect; self.name = name; self.color = color; self.revealsOnHover = revealsOnHover
     }
@@ -107,6 +118,8 @@ public struct BlockLayoutContext {
     public var pageHeight: CGFloat = 0
     /// How large the pictures loaded so far are, by their source (``TranscriptDocument/setPicture(_:size:)``).
     public var pictures: [String: CGSize] = [:]
+    /// The equations typeset so far (``TranscriptDocument/setEquations(_:)``).
+    public var equations: [Equation: EquationLayout] = [:]
     /// The time the block is laid out at (ms since 1970, the document's ``TranscriptDocument/clock``): words that
     /// read the time (a message's age) read this one.
     public var now: Double = 0
@@ -466,7 +479,7 @@ enum BlockLayout {
                   let box = room.box else { return nil }
             var at = CGPoint.zero
             CTRunGetPositions(run, CFRange(location: 0, length: 1), &at)
-            let top = box.hangs ? line.top + box.margin.height : line.origin.y - PageLineBox.lift(font) - box.size.height / 2
+            let top = box.up.map { line.origin.y - $0 } ?? (box.hangs ? line.top + box.margin.height : line.origin.y - PageLineBox.lift(font) - box.size.height / 2)
             return (index: CTRunGetStringRange(run).location, rect: CGRect(x: line.origin.x + at.x + box.margin.width, y: top, width: box.size.width, height: box.size.height))
         }
     }

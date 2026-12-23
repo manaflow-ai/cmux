@@ -163,6 +163,11 @@ public final class TranscriptSurface {
         needsDraw = true
     }
 
+    /// Equations typeset, drawn from now on wherever their source stands (``TranscriptDocument/setEquations(_:)``).
+    public func setEquations(_ layouts: [Equation: EquationLayout]) {
+        if document.setEquations(layouts) { needsDraw = true }
+    }
+
     public func setImage(_ image: TranscriptPixels?, forItemID id: String) {
         renderer.setImage(image, for: id)
         needsDraw = true

@@ -93,13 +93,28 @@ final class GlyphAtlas {
         }
     }
 
+    private static func canvas(_ size: CGSize, _ scale: CGFloat) -> CGContext? {
+        let width = max(1, Int((size.width * scale).rounded(.up))), height = max(1, Int((size.height * scale).rounded(.up)))
+        let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: sRGB,
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        // Down is up in a page's box.
+        context?.translateBy(x: 0, y: CGFloat(height))
+        return context
+    }
+
+    /// What of `outline` is in a box `size` large.
+    static func draw(_ outline: IconOutline, _ size: CGSize, _ scale: CGFloat) -> CGImage? {
+        guard let context = canvas(size, scale) else { return nil }
+        context.scaleBy(x: scale, y: -scale)
+        context.translateBy(x: outline.origin.x, y: outline.origin.y)
+        context.scaleBy(x: outline.scale.width, y: outline.scale.height)
+        context.addPath(SVGPath.path(outline.path))
+        context.fillPath()
+        return context.makeImage()
+    }
+
     private static func draw(_ mark: String, _ size: CGSize, _ scale: CGFloat) -> CGImage? {
-        guard let (box, line, path) = Self.path(of: mark) else { return nil }
-        let width = Int((size.width * scale).rounded(.up)), height = Int((size.height * scale).rounded(.up))
-        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: sRGB,
-                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        // Down is up in the path's box.
-        context.translateBy(x: 0, y: CGFloat(height))
+        guard let (box, line, path) = Self.path(of: mark), let context = canvas(size, scale) else { return nil }
         context.scaleBy(x: size.width * scale / box, y: -size.height * scale / box)
         context.addPath(path)
         context.setLineWidth(line)
@@ -109,10 +124,12 @@ final class GlyphAtlas {
         return context.makeImage()
     }
 
-    func icon(named name: String, size: CGSize) -> Entry? {
+    /// `outline`: what it is, when its shape is its own and not one by name.
+    func icon(named name: String, size: CGSize, outline: IconOutline? = nil) -> Entry? {
         let key = "\(name)@\(Int(size.width * 4))x\(Int(size.height * 4))"
         if let entry = icons[key] { return entry.width == 0 ? nil : entry }
-        guard let image = Self.draw(name, size, scale) ?? iconSource?(name, size, scale) else {
+        guard let image = outline.flatMap({ Self.draw($0, size, scale) }) ?? Self.draw(name, size, scale) ?? iconSource?(name, size, scale),
+              image.width <= color.width, image.height <= color.height else {
             icons[key] = Entry(x: 0, y: 0, width: 0, height: 0, left: 0, top: 0, color: true)
             return nil
         }

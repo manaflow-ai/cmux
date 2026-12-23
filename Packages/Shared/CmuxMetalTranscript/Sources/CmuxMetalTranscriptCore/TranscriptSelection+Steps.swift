@@ -19,8 +19,8 @@ extension TranscriptDocument {
         let at = TranscriptPosition(block: block, index: min(max(0, position.index), text.length))
         if step != .line { x = nil }
         switch step {
-        case .character: return character(from: at, in: text, forward: forward)
-        case .word: return word(from: at, in: text, forward: forward)
+        case .character: return pastEquation(character(from: at, in: text, forward: forward), forward: forward)
+        case .word: return pastEquation(word(from: at, in: text, forward: forward), forward: forward)
         case .lineEdge: return lineEdge(from: at, in: text, forward: forward)
         case .line: return line(from: at, forward: forward, x: &x)
         case .paragraph:

@@ -29,6 +29,8 @@ struct MacAgentPaneTable {
         var links: [String] = []
         var linkRanges: [(NSRange, Int)] = []
         var bottom: CGFloat
+        /// Where the equations among its words are (``TextLayout/boxes``).
+        var boxes: [(index: Int, rect: CGRect)] = []
         /// Where it shows: as wide as it is, or the column it scrolls in.
         var box = CGRect.zero
         /// The box it scrolls in, when it is wider than the column.
@@ -108,6 +110,7 @@ struct MacAgentPaneTable {
                     result.glyphs += laid.glyphs
                     result.rects += laid.rects
                     result.icons += laid.icons
+                    result.boxes += laid.boxes
                     result.lines += laid.lines
                     result.linkRanges += laid.linkRanges
                     bottom = max(bottom, laid.bottom)

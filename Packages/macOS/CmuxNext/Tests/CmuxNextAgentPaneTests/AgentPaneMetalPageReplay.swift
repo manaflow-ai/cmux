@@ -142,9 +142,8 @@ final class AgentPaneMetalPageReplay {
                 let detail = line[start.upperBound..<end.lowerBound]
                 // Whether the reader is at the chat's end is no press, nor what code to colour or which pictures to send.
                 guard !detail.hasPrefix("{ following:") else { following.append(detail.contains("true")); continue }
-                guard !detail.hasPrefix("{ ink:"), !detail.hasPrefix("{ pics:") else { continue }
-                let press = try #require(try JSONSerialization.jsonObject(with: Data(detail.utf8)) as? [String: String])
-                guard press["reader"] == nil else { continue }
+                let said = try #require(try JSONSerialization.jsonObject(with: Data(detail.utf8)) as? [String: Any])
+                guard let press = said as? [String: String], press["reader"] == nil else { continue }
                 guard press["action"] == "near" else { return press }
                 near.append(press["id"] ?? "")
             }
@@ -152,37 +151,37 @@ final class AgentPaneMetalPageReplay {
         return [:]
     }
 
+    /// What the page is next told as `key`.
+    private func said(_ key: String) async throws -> Any? {
+        for await script in scripts {
+            guard let start = script.range(of: "{ detail: {\"\(key)\""), let end = script.range(of: " }));", options: .backwards) else { continue }
+            let detail = script[start.lowerBound..<end.lowerBound].dropFirst("{ detail: ".count)
+            return try #require(try JSONSerialization.jsonObject(with: Data(detail.utf8)) as? [String: Any])[key]
+        }
+        return nil
+    }
+
     /// The code the page is next asked the colours of: each card's or patch's row and its place in it.
     func inkAsk() async throws -> [String] {
-        for await script in scripts {
-            guard let start = script.range(of: "{ ink: "), let end = script.range(of: " } }));", options: .backwards) else { continue }
-            let list = try JSONSerialization.jsonObject(with: Data(script[start.upperBound..<end.lowerBound].utf8))
-            return try #require(list as? [[String: String]]).map { "\($0["id"] ?? "") \($0["at"] ?? "")" }
+        try #require(try await said("ink") as? [[String: String]]).map { "\($0["id"] ?? "") \($0["at"] ?? "")" }
+    }
+
+    /// The equations the page is next asked to typeset, those with a line of their own between two dollars each.
+    func equationAsk() async throws -> [String] {
+        try #require(try await said("math") as? [[String: Any]]).map { asked in
+            let mark = asked["block"] as? Bool == true ? "$$" : "$"
+            return mark + (asked["tex"] as? String ?? "") + mark
         }
-        return []
     }
 
     /// The pictures of prompts the page is next asked for, by id.
-    func pictureAsk() async throws -> [String] {
-        for await script in scripts {
-            guard let start = script.range(of: "{ pics: "), let end = script.range(of: " } }));", options: .backwards) else { continue }
-            return try #require(try JSONSerialization.jsonObject(with: Data(script[start.upperBound..<end.lowerBound].utf8)) as? [String])
-        }
-        return []
-    }
+    func pictureAsk() async throws -> [String] { try #require(try await said("pics") as? [String]) }
 
     /// Draws the frame the display's next refresh would, as far as a view in no window can.
     func frame() { side.view.surface.drawIfNeeded(layer: CAMetalLayer(), showsIndicator: false) }
 
     /// The row the page is next told the reader is on.
-    func readerRow() async throws -> String {
-        for await script in scripts {
-            guard let start = script.range(of: #"{ detail: {"reader""#), let end = script.range(of: " }));", options: .backwards) else { continue }
-            let detail = script[start.lowerBound..<end.lowerBound].dropFirst("{ detail: ".count)
-            return try #require(try JSONSerialization.jsonObject(with: Data(detail.utf8)) as? [String: String])["reader"] ?? ""
-        }
-        return ""
-    }
+    func readerRow() async throws -> String { try #require(try await said("reader") as? String) }
 
     /// The rows the page was told the reader is near, and whether they are at the chat's end, up to the last press.
     private(set) var near: [String] = [], following: [Bool] = []

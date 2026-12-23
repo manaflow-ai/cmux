@@ -172,8 +172,9 @@ extension LaidBlock {
     /// The boxes a page fills behind words it marks (CSS custom highlights): on each line `range` (UTF-16) runs over, as tall as
     /// the letters' font, not as the line.
     public func markRects(_ range: Range<Int>) -> [CGRect] {
-        lines.compactMap { line in
-            let from = max(range.lowerBound, line.range.location), to = min(range.upperBound, NSMaxRange(line.range))
+        let marked = equations.whole(range.lowerBound, range.upperBound)
+        return lines.compactMap { line in
+            let from = max(marked.0, line.range.location), to = min(marked.1, NSMaxRange(line.range))
             guard from < to else { return nil }
             let run = ((CTLineGetGlyphRuns(line.line) as? [CTRun]) ?? []).first { run in
                 let own = CTRunGetStringRange(run)

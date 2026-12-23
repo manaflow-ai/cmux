@@ -62,6 +62,8 @@ public struct DisplayBuilder {
         case plain
         /// Nowhere (a reference: its icon and its words).
         case never
+        /// Nowhere, however narrow the line (an equation).
+        case whole
     }
 
     /// Marks the characters from `start` on: how far they are raised, whether a line runs through them, where they break.
@@ -84,6 +86,26 @@ public struct DisplayBuilder {
         }
         hasRooms = true
     }
+
+    /// Adds `text`, no character of which is drawn: `box` stands in its place, one piece of the line it is on. The words stay
+    /// what a search and a selection read.
+    public mutating func addWhole(_ text: String, as box: InlineRoom.Box, font: CTFont, color: ColorIndex) {
+        let start = length
+        // A line would end at a newline.
+        append(String(String.UnicodeScalarView(text.unicodeScalars.map { CharacterSet.newlines.contains($0) ? " " : $0 })), font: font, color: color)
+        guard length > start else { return }
+        let first = string.mutableString.rangeOfComposedCharacterSequence(at: start), rest = NSRange(location: NSMaxRange(first), length: length - NSMaxRange(first))
+        for (range, room) in [(first, InlineRoom(box)), (rest, InlineRoom(width: 0, keeps: .neither))] where range.length > 0 {
+            string.addAttribute(TranscriptAttribute.room, value: room, range: range)
+            if let delegate = room.delegate { string.addAttribute(NSAttributedString.Key(kCTRunDelegateAttributeName as String), value: delegate, range: range) }
+        }
+        mark(from: start, breaks: .whole)
+        if box.alone != nil { alone.append((NSRange(location: start, length: length - start), box)) }
+        hasRooms = true
+    }
+
+    /// The boxes that have a line of their own (``InlineRoom/Box/alone``), in order.
+    private(set) var alone: [(range: NSRange, box: InlineRoom.Box)] = []
 
     /// Whether some of its characters stand for room (``InlineRoom``).
     public private(set) var hasRooms = false

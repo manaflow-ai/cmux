@@ -23,6 +23,9 @@ nonisolated final class AgentPaneMetalRowSnapshots: Sendable {
         var rows: [Row]
         var colors: [MacPageColors]?
         var look: MacPageLook?
+        /// The equations in the rows, typeset, and their fonts.
+        var math: [MacPageEquation]?
+        var fonts: [MacPageFont]?
     }
 
     /// A chat's rows as a launch read them, already made into items.
@@ -49,6 +52,8 @@ nonisolated final class AgentPaneMetalRowSnapshots: Sendable {
     private let state = Mutex(State())
     /// The colours read for the rows' code while the app runs.
     let inks = AgentPaneMetalPageInks()
+    /// The equations typeset for them.
+    let equations = AgentPaneMetalPageEquations()
 
     init() {}
 
@@ -88,14 +93,14 @@ nonisolated final class AgentPaneMetalRowSnapshots: Sendable {
             return state.disk
         }
         disk?.write(for: session) { [self] in
-            state.withLock { $0.memory.last { $0.session == session }?.rows }.flatMap { Self.encoded($0, session: session, colors: colors, look: look) }
+            state.withLock { $0.memory.last { $0.session == session }?.rows }.flatMap { Self.encoded($0, session: session, colors: colors, look: look, equations: equations) }
         }
     }
 
     /// `rows` as a file, as many of the newest as fit, with their clocks stopped: a time counted from an old start would
     /// read as hours.
     static func encoded(_ rows: [Row], session: String, colors: [MacPageColors] = [], look: MacPageLook? = nil,
-                        now: Double = Date().timeIntervalSince1970 * 1000) -> Data? {
+                        equations: AgentPaneMetalPageEquations? = nil, now: Double = Date().timeIntervalSince1970 * 1000) -> Data? {
         let encoder = JSONEncoder()
         var kept: [Row] = [], size = (try? encoder.encode(colors).count) ?? 0
         for row in rows.reversed() {
@@ -104,7 +109,14 @@ nonisolated final class AgentPaneMetalRowSnapshots: Sendable {
             size += bytes + 1
             kept.append(row)
         }
-        return kept.isEmpty ? nil : try? encoder.encode(File(v: version, session: session, rows: kept.reversed(), colors: colors, look: look))
+        guard !kept.isEmpty else { return nil }
+        var file = File(v: version, session: session, rows: kept.reversed(), colors: colors, look: look)
+        if let (math, fonts) = equations?.kept(for: kept), !math.isEmpty {
+            (file.math, file.fonts) = (math, fonts)
+            if let whole = try? encoder.encode(file), whole.count < Self.bytes { return whole }
+            (file.math, file.fonts) = (nil, nil)
+        }
+        return try? encoder.encode(file)
     }
 
     /// Forgets every chat's (sign-out).
@@ -116,6 +128,7 @@ nonisolated final class AgentPaneMetalRowSnapshots: Sendable {
             return state.disk
         }
         inks.clear()
+        equations.clear()
         disk?.clear()
     }
 
@@ -137,7 +150,9 @@ nonisolated final class AgentPaneMetalRowSnapshots: Sendable {
         if let held { return held }
         guard let file = disk?.url(for: session) else { return nil }
         // task-owner: one read of one file, awaited by the chat opening that asked for it.
-        return await Task.detached(priority: .userInitiated) { Self.read(file) }.value.flatMap { $0.session == session ? $0.rows : nil }
+        guard let kept = await Task.detached(priority: .userInitiated, operation: { Self.read(file) }).value, kept.session == session else { return nil }
+        equations.take(kept.math ?? [], fonts: kept.fonts ?? [])
+        return kept.rows
     }
 
     private static func read(_ file: URL) -> File? {
@@ -155,6 +170,7 @@ nonisolated final class AgentPaneMetalRowSnapshots: Sendable {
             let files = (try? FileManager.checked.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
             for file in AgentPaneMetalLaunchTails.newest(in: directory) {
                 guard let kept = Self.read(file) else { continue }
+                equations.take(kept.math ?? [], fonts: kept.fonts ?? [])
                 let whole = AgentPaneMetalPageList(session: kept.session, rows: kept.rows).whole
                 let ready = Ready(rows: kept.rows, items: whole.items, images: whole.images)
                 state.withLock { state in

@@ -37,7 +37,8 @@ final class AgentPaneMetalPageRows {
     private var asking: Set<String> = [], told: Set<String> = []
     /// What the page was last told of whether the reader is at the chat's end, since its newest list.
     private var following: Bool?
-    private lazy var ink = AgentPaneMetalPageInkAsk { [weak self] in self?.drew() }
+    private lazy var ink = AgentPaneMetalPageAsk("agent-pane.metal.page-ink", AgentPaneMetalPageInkless.places) { [weak self] in self?.drew() }
+    private lazy var equations = AgentPaneMetalPageAsk("agent-pane.metal.page-equations", AgentPaneMetalPageEquations.wanted) { [weak self] in self?.drew() }
     private let readerRow = AgentPaneMetalReaderRow()
     /// How many of the page's changes the view drew, and what the last ones cost the main thread, ms (the debug state's).
     private(set) var changes = 0
@@ -112,7 +113,7 @@ final class AgentPaneMetalPageRows {
             Task { await feed.show(ready.rows, of: session) } // task-owner: the feed's copy of what the view draws now
             let kept = AgentPaneTailCache.shared.metalRows
             draw(.init(session: session, number: 0, change: .reset(ready.items, images: ready.images),
-                        rows: AgentPaneMetalPageFeed.made(ready.rows), colors: kept.colors, look: kept.look), how: "launch")
+                        rows: AgentPaneMetalPageFeed.made(ready.rows), colors: kept.colors, look: kept.look, equations: kept.equations.layouts), how: "launch")
             return true
         }
         // Known to hold nothing: the records path draws the chat in this turn.
@@ -154,6 +155,7 @@ final class AgentPaneMetalPageRows {
         let began = ContinuousClock.now
         defer { note(ContinuousClock.now - began) }
         side.wear(update.colors, look: update.look)
+        if !update.equations.isEmpty { side.view.surface.setEquations(update.equations) }
         switch change {
         case .reset(let items, _):
             let viewport = side.view.surface.viewport
@@ -167,7 +169,7 @@ final class AgentPaneMetalPageRows {
             let document = side.view.surface.document
             let top = place.map { _ in document.items[Int(document.blocks[viewport.anchorBlock].item)].id }
             made = update.rows
-            if drawn != update.number { (told, following, asksPictures) = ([], nil, !wanted.isEmpty); ink.restart(); readerRow.forget() }
+            if drawn != update.number { (told, following, asksPictures) = ([], nil, !wanted.isEmpty); ink.restart(); equations.restart(); readerRow.forget() }
             asking = []
             // The records path's rows give way to the page's: the same chat under other ids.
             let reader = drawn == nil && moves ? AgentPaneMetalPlace.Reader(viewport) : nil
@@ -224,7 +226,10 @@ final class AgentPaneMetalPageRows {
         guard let side, let pane = side.pane else { return }
         let viewport = side.view.surface.viewport, document = side.view.surface.document
         tell(pane, viewport)
-        if drawn.map({ $0 != 0 }) == true, let code = ink.next(viewport, changes: changes) { pane.evaluateScript(Self.asks(for: code)) }
+        if drawn.map({ $0 != 0 }) == true {
+            if let code = ink.next(viewport, changes: changes) { pane.evaluateScript(Self.asks(for: code)) }
+            if let math = equations.next(viewport, changes: changes) { pane.evaluateScript(Self.asks(for: math)) }
+        }
         // Rows kept from the last opening are drawn before the page has any: it is asked once it draws its own.
         if asksPictures, let drawn, drawn != 0 {
             asksPictures = false
@@ -347,30 +352,6 @@ final class AgentPaneMetalPageRows {
                 pane.evaluateScript(Self.press(page, on: item))
             }
         }
-    }
-
-    /// Asks the page for the colours of `code` (webviews metalRows/ink.ts).
-    static func asks(for code: [AgentPaneMetalPageInkAsk.Place]) -> String {
-        let list = (try? JSONEncoder().encode(code.map { ["id": $0.id, "at": $0.at] })).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
-        return "window.dispatchEvent(new CustomEvent('\(event)', { detail: { ink: \(list) } }));"
-    }
-
-    /// Asks the page for the pictures `ids` that prompts were sent with.
-    static func asks(for ids: [String]) -> String {
-        let list = (try? JSONEncoder().encode(ids)).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
-        return "window.dispatchEvent(new CustomEvent('\(event)', { detail: { pics: \(list) } }));"
-    }
-
-    /// The reader is on the transcript's row `id`: Find starts there (metalRows/asked.ts `appFindAnchor`).
-    static func at(_ id: String) -> String {
-        let detail = (try? JSONEncoder().encode(["reader": id])).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
-        return "window.dispatchEvent(new CustomEvent('\(event)', { detail: \(detail) }));"
-    }
-
-    /// A press in the page on row `id`'s `action` (metalRows/asked.ts `onMetalPress`).
-    static func press(_ action: String, on id: String) -> String {
-        let detail = (try? JSONEncoder().encode(["id": id, "action": action])).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
-        return "window.dispatchEvent(new CustomEvent('\(event)', { detail: \(detail) }));"
     }
 
     // MARK: The pick

@@ -21,7 +21,17 @@ public final class InlineRoom: Sendable {
         /// It hangs from its line's top (CSS `vertical-align: top`); else its middle is half an x-height over the baseline
         /// (`middle`).
         public var hangs: Bool
+        /// It stands on the baseline, this much of it over that.
+        public var up: CGFloat?
+        /// Not nil: it has a line of its own, in the middle of it, with that much room over and under it (`display: block`).
+        public var alone: CGFloat?
         public init(_ size: CGSize, margin: CGSize, hangs: Bool = false) { self.size = size; self.margin = margin; self.hangs = hangs }
+        init(standing size: CGSize, up: CGFloat, alone: CGFloat?) {
+            self.init(size, margin: CGSize(width: 0, height: alone == nil ? 0 : Self.pad))
+            (self.up, self.alone) = (up, alone)
+        }
+        /// The room in the box of one with a line of its own, over and under it (conversation.css `.cv-math-display`).
+        public static let pad: CGFloat = 2
         /// With its room.
         public var width: CGFloat { size.width + 2 * margin.width }
         public var height: CGFloat { size.height + 2 * margin.height }
@@ -78,6 +88,11 @@ public struct PageLineBox: Sendable {
     /// `box` on the line, among words of the block's own `font`. One that hangs only makes the line longer, under its words.
     mutating func add(_ box: InlineRoom.Box, in font: CTFont) {
         if box.hangs { hanging = max(hanging, box.height); return }
+        if let over = box.up {
+            above = max(above, over)
+            below = max(below, box.size.height - over)
+            return
+        }
         let up = Self.lift(font)
         above = max(above, box.height / 2 + up)
         below = max(below, box.height / 2 - up)

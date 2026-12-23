@@ -185,12 +185,33 @@ public enum TextLayoutEngine {
         guard range.location < end, let typesetter = text.typesetter else { return result }
         var start = range.location
         var cursorY = top
+        // The boxes in it with a line of their own, the next one first, and whether the last line was one's.
+        var alone = wrap && strut != nil ? builder.alone.filter { $0.range.location >= start && NSMaxRange($0.range) <= end }[...] : [], afterAlone = false
         while start < end {
+            let words = builder.string.string as NSString
+            if let next = alone.first, words.isBlank(start..<next.range.location) {
+                alone.removeFirst()
+                // The spaces around it are on its line, and take no room there.
+                var stop = NSMaxRange(next.range)
+                while stop < end, words.isBlank(stop..<stop + 1) { stop += 1 }
+                let line = CTTypesetterCreateLine(typesetter, CFRange(location: start, length: stop - start))
+                let margin = next.box.alone ?? 0, over = (afterAlone ? 0 : margin) + next.box.margin.height
+                let baseline = cursorY + over + (next.box.up ?? 0), bottom = baseline + next.box.size.height - (next.box.up ?? 0) + next.box.margin.height
+                let x = left + max(0, (width - next.box.width) / 2) - CTLineGetOffsetForStringIndex(line, next.range.location, nil)
+                let laid = LaidLine(origin: CGPoint(x: x, y: baseline), ascent: next.box.up ?? 0, descent: next.box.size.height - (next.box.up ?? 0),
+                                    top: cursorY + over - next.box.margin.height, bottom: bottom, line: line, range: NSRange(location: start, length: stop - start))
+                result.lines.append(laid)
+                result.maxLineWidth = max(result.maxLineWidth, next.box.width)
+                if let strut { result.boxes += BlockLayout.boxes(of: laid, font: strut) }
+                (cursorY, start, afterAlone) = (bottom + margin, stop, true)
+                continue
+            }
+            afterAlone = false
             let indent = result.lines.isEmpty ? 0 : hanging
             let room = Double(max(20, width - indent))
-            let suggested = !wrap ? BlockLayout.forcedBreak(builder.string.string as NSString, from: start)
+            let suggested = !wrap ? BlockLayout.forcedBreak(words, from: start)
                 : breaks?.count(typesetter, from: start, to: end, width: room) ?? CTTypesetterSuggestLineBreak(typesetter, start, room)
-            let count = max(1, min(suggested, end - start))
+            let count = max(1, min(suggested, (alone.first?.range.location ?? end) - start))
             let line = CTTypesetterCreateLine(typesetter, CFRange(location: start, length: count))
             var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
             let lineWidth = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
@@ -268,6 +289,11 @@ public final class DefaultTranscriptPresenter: TranscriptPresenter {
     }
 
     public func palette(dark: Bool) -> TranscriptPalette { dark ? .dark : .light }
+}
+
+private extension NSString {
+    /// Whether every character of `range` is a space or a line end.
+    func isBlank(_ range: Range<Int>) -> Bool { range.allSatisfy { [0x20, 0x09, 0x0A, 0x0D].contains(character(at: $0)) } }
 }
 
 /// A display string typeset once (inline code's room included), for laying out several pieces of it at their own

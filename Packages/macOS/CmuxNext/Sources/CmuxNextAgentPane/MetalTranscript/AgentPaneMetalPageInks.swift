@@ -114,26 +114,31 @@ nonisolated final class AgentPaneMetalPageInks: Sendable {
     }
 }
 
-/// Asks the page for the colours of the code within a screen of the reader that has none yet, the nearest first (webviews
-/// metalRows, `{ink}`). Each ask takes the place of the last one, which the page drops what it had not begun of, so code
-/// scrolled past quickly is not read.
+/// What the page reads for the rows within a screen of the reader, asked for the nearest first: the colours of code (webviews
+/// metalRows, `{ink}`), equations (`{math}`). Each ask takes the place of the last one, which the page drops what it had not
+/// begun of, so what is scrolled past quickly is not read.
 @MainActor
-final class AgentPaneMetalPageInkAsk {
-    /// A card (its place in its message) or a patch (""), and how long it is.
-    struct Place: Hashable { var id: String, at: String, length: Int }
-
+final class AgentPaneMetalPageAsk<Place: Hashable> {
     /// What the last ask had. Code whose answer came for words it no longer has waits for its next change, by its length.
     private var asked: Set<Place> = []
     /// Where the reader was, and how many of the page's changes were drawn, when it was last looked for.
     private var looked: (offset: Double, height: Double, changes: Int)?
     private var time = -Double.infinity
     /// The least time between two looks while the reader scrolls, seconds.
-    static let every = 0.08
-    private let again = DemandTimer(owner: "agent-pane.metal.page-ink")
+    private let every = 0.08
+    private let again: DemandTimer
+    /// What is wanted near the reader, by the distance of its block from the middle of the view.
+    private let wanted: @MainActor (TranscriptViewport, ClosedRange<Int>, _ middle: Int) -> [Place]
     private let look: () -> Void
 
     /// `look`: looks again (``next(_:changes:)``), after a frame that came too soon and may be the scroll's last.
-    init(_ look: @escaping () -> Void) { self.look = look }
+    init(_ owner: String, _ wanted: @escaping @MainActor (TranscriptViewport, ClosedRange<Int>, Int) -> [Place], look: @escaping () -> Void) {
+        again = DemandTimer(owner: owner)
+        self.wanted = wanted
+        self.look = look
+    }
+
+    nonisolated deinit {}
 
     /// Another list of the page's: what it was asked for in the last one is not coming.
     func restart() { (asked, looked) = ([], nil) }
@@ -143,26 +148,33 @@ final class AgentPaneMetalPageInkAsk {
         let place = (offset: viewport.offset, height: viewport.document.totalHeight, changes: changes)
         guard looked.map({ $0 != place }) ?? true else { return nil }
         let now = ProcessInfo.processInfo.systemUptime
-        guard now - time >= Self.every else {
+        guard now - time >= every else {
             again.scheduleIfIdle(after: .milliseconds(80)) { @MainActor [weak self] in self?.look() }
             return nil
         }
         (looked, time) = (place, now)
-        let wanted = Self.wanted(viewport)
-        guard !wanted.allSatisfy(asked.contains) else { return nil }
-        asked = Set(wanted)
-        return wanted
-    }
-
-    /// The code near the reader with no colours, the nearest first.
-    private static func wanted(_ viewport: TranscriptViewport) -> [Place] {
         let document = viewport.document
-        guard document.blockCount > 0 else { return [] }
+        guard document.blockCount > 0 else { return nil }
         func block(_ offset: Double) -> Int { document.heights.block(at: min(max(0, offset), max(0, document.totalHeight - 1))).index }
         let first = block(viewport.offset - viewport.height), last = block(viewport.offset + 2 * viewport.height)
-        let middle = block(viewport.offset + viewport.height / 2)
+        let found = wanted(viewport, first ... max(first, last), block(viewport.offset + viewport.height / 2))
+        guard !found.allSatisfy(asked.contains) else { return nil }
+        asked = Set(found)
+        return found
+    }
+}
+
+/// Code of the page's rows with no colours yet.
+@MainActor
+enum AgentPaneMetalPageInkless {
+    /// A card (its place in its message) or a patch (""), and how long it is.
+    struct Place: Hashable { var id: String, at: String, length: Int }
+
+    /// What of it is in blocks `near`, the nearest to `middle` first.
+    static func places(_ viewport: TranscriptViewport, _ near: ClosedRange<Int>, _ middle: Int) -> [Place] {
+        let document = viewport.document
         var out: [(place: Place, away: Int)] = [], card: (item: Int32, leaf: Int32) = (-1, -1), wants = false
-        for index in first ... max(first, last) {
+        for index in near {
             let line = document.blocks[index]
             guard line.kind == .codeLine || line.kind == .diffLine else { continue }
             let leaf = line.kind == .codeLine ? line.extra : 0

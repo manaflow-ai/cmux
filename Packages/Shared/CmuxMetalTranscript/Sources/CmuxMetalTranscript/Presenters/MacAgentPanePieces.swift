@@ -13,6 +13,10 @@ extension LaidBlock {
     func with(_ pieces: DrawnPieces) -> LaidBlock {
         with(height: height, under: pieces.rects, glyphs: pieces.glyphs, icons: pieces.icons, controls: pieces.controls, pictures: pieces.pictures)
     }
+
+    func with(_ equations: DrawnEquations) -> LaidBlock {
+        with(height: height, under: equations.rects, glyphs: equations.glyphs, icons: equations.icons, equations: equations.laid)
+    }
 }
 
 /// The boxes among a message's words (``RichPiece``): a reply's picture in a sentence (chips.css `.cv-thumb`), and what a prompt

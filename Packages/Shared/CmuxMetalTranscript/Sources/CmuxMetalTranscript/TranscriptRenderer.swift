@@ -279,6 +279,34 @@ final class TranscriptRenderer {
 
     func color(_ role: ColorRole) -> SIMD4<Float> { color(role.rawValue) }
 
+    /// The colour `number` of `block`'s equations (``LaidEquations/tints``); nil: none of its own.
+    private func tint(_ number: UInt8, in block: LaidBlock) -> SIMD4<Float>? {
+        guard number > 0, number <= block.equations.tints.count else { return nil }
+        let c = block.equations.tints[Int(number) - 1]
+        return SIMD4(c.r, c.g, c.b, c.a)
+    }
+
+    /// The pixels an equation's line at `from`, `size` large, is drawn on (webviews metalRows/md/schema.ts `MetalMathInk.r`).
+    static func rule(_ rule: PlacedRect.Rule, _ from: SIMD2<Float>, _ size: SIMD2<Float>) -> [(at: SIMD2<Float>, size: SIMD2<Float>)] {
+        func side(_ from: Float, _ size: Float, long: Bool) -> (at: Float, length: Float) {
+            let start = whole(from), end = whole(from + size), length = max(1, long ? end - start : (size + 1 / 256).rounded(.down))
+            return (!long && rule == .ending ? end - length : start, length)
+        }
+        let across = side(from.x, size.x, long: size.x >= size.y), down = side(from.y, size.y, long: size.y >= size.x)
+        guard rule == .dashed else { return [(SIMD2(across.at, down.at), SIMD2(across.length, down.length))] }
+        // Chromium's dashes: three times as long as the line is thick (two, from 3 px), two of it apart (one), the gaps then as wide
+        // as lets one end at the line's end.
+        let flat = across.length >= down.length, length = flat ? across.length : down.length, thick = flat ? down.length : across.length
+        let dash = thick * (thick >= 3 ? 2 : 3), room = thick * (thick >= 3 ? 1 : 2)
+        let fewest = max(1, ((length + room) / (dash + room)).rounded(.down))
+        let wide = fewest > 1 ? (length - fewest * dash) / (fewest - 1) : room, tight = (length - (fewest + 1) * dash) / fewest
+        let gap = tight <= 0 || abs(wide - room) < abs(tight - room) ? wide : tight
+        return stride(from: 0, to: length, by: max(1, dash + gap)).map { at in
+            let run = min(dash, length - at)
+            return flat ? (SIMD2(across.at + at, down.at), SIMD2(run, thick)) : (SIMD2(across.at, down.at + at), SIMD2(thick, run))
+        }
+    }
+
     /// How far left a block's sideways content draws, in pixels, and its box: the left and right edges and each one's
     /// fade (below 0: an even one). On whole pixels, as a browser scrolls, so text keeps its shapes at every offset.
     struct Slide {
@@ -414,6 +442,15 @@ final class TranscriptRenderer {
             // A card cut short by its box ends at the box's foot, not where its last line would close it.
             let cutShort = block.bands.contains { $0.card != nil }
             for rect in block.block.rects where rect.isDrawn(pointing: pointing) {
+                if let rule = rect.rule {
+                    let kind = 2 | (rect.fades ? faded : cut), ink = tint(rect.tint, in: block.block) ?? color(rect.color)
+                    let from = SIMD2<Float>(Float(rect.rect.minX) * scale - box.by, (top + Float(rect.rect.minY)) * scale)
+                    let size = SIMD2<Float>(Float(rect.rect.width) * scale, Float(rect.rect.height) * scale)
+                    for line in Self.rule(rule, from, size) {
+                        instances.append(QuadInstance(origin: line.at, size: line.size, uv: .zero, color: ink, radius: 0, corners: 0, kind: kind, clip: box.clip))
+                    }
+                    continue
+                }
                 let joins = step != 0 && abs(step) <= 1 && rect.rect.maxY >= block.block.height - 0.001
                     && (rect.corners & 12 == 0 || rect.radius == 0)
                 let across = Self.pixels(Float(rect.rect.minX) * scale - slide.by, Float(rect.rect.maxX) * scale - slide.by, snaps: snaps)
@@ -458,12 +495,14 @@ final class TranscriptRenderer {
             for icon in block.block.icons {
                 if !icon.isDrawn(hovered: over) { continue }
                 let ink = block.block.hoverInk(at: CGPoint(x: icon.rect.midX, y: icon.rect.midY), hovered: hovered) ?? icon.color
-                guard let entry = atlas.icon(named: icon.name, size: icon.rect.size) else { continue }
+                guard let entry = atlas.icon(named: icon.name, size: icon.rect.size, outline: icon.outline) else { continue }
+                // An equation's part goes with its words.
+                let slide = icon.outline == nil ? Slide() : scrolled(block, scale: scale, veiled: false)
                 instances.append(QuadInstance(
-                    origin: SIMD2(Self.whole(Float(icon.rect.minX) * scale), Self.whole((top + Float(icon.rect.minY)) * scale)),
+                    origin: SIMD2(Self.whole(Float(icon.rect.minX) * scale - slide.by), Self.whole((top + Float(icon.rect.minY)) * scale)),
                     size: SIMD2(Float(entry.width), Float(entry.height)),
                     uv: SIMD4(Float(entry.x), Float(entry.y), Float(entry.width), Float(entry.height)),
-                    color: color(ink), radius: 0, corners: 0, kind: 4 | cut))
+                    color: tint(icon.tint, in: block.block) ?? color(ink), radius: 0, corners: 0, kind: 4 | (icon.outline == nil ? cut : faded), clip: slide.clip))
             }
             /// On whole pixels, as a browser places an image: a fractional edge would lose a column (verifier on 215a408: the 34 pt
             /// chip drew 33 px wide). Its outline goes over it, on the same pixels (a browser paints an outline above the image).
@@ -544,12 +583,12 @@ final class TranscriptRenderer {
                     let subpixel = min(GlyphAtlas.subpixelSteps - 1, Int(((penX - whole) * steps).rounded(.down)))
                     guard let entry = atlas.entry(font: glyph.font, glyph: glyph.glyph, subpixel: subpixel) else { continue }
                     let baseline = Self.whole((top + glyph.y) * scale)
-                    let tint = match?.holds(glyph) == true ? match?.ink : nil
+                    let own = match?.holds(glyph) == true ? match?.ink : tint(glyph.tint, in: block.block)
                     instances.append(QuadInstance(
                         origin: SIMD2(whole + Float(entry.left), baseline - Float(entry.top)),
                         size: SIMD2(Float(entry.width), Float(entry.height)),
                         uv: SIMD4(Float(entry.x), Float(entry.y), Float(entry.width), Float(entry.height)),
-                        color: entry.color ? SIMD4(1, 1, 1, 1) : tint ?? roleColors[Int(ink ?? glyph.color)],
+                        color: entry.color ? SIMD4(1, 1, 1, 1) : own ?? roleColors[Int(ink ?? glyph.color)],
                         radius: 0, corners: 0, kind: (entry.color ? 1 : 0) | faded, clip: box))
                 }
             }

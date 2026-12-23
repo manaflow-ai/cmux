@@ -177,6 +177,9 @@ nonisolated struct AgentPaneMetalPageBatch: Decodable, Sendable {
     var sent: Bool?
     var ink: [Ink]?
     var pics: [Picture]?
+    /// Equations asked for, or beside the rows they are in, and the fonts they draw with (``AgentPaneMetalPageEquations``).
+    var math: [MacPageEquation]?
+    var fonts: [MacPageFont]?
     /// Find in Chat as it is from this post on; none: as it was.
     var find: Find?
     /// The colours of the page's theme, with a list's first post and whenever they change.

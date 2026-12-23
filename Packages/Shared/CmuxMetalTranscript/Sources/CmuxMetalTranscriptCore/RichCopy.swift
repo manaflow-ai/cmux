@@ -145,7 +145,7 @@ struct RichCopy {
             if run.style.contains(.math) { hasMath = true }
             // Its words are one: a run each for the parts of a chip's label.
             var last = index
-            if let link = run.link, link.copy != nil { while last + 1 < runs.count, runs[last + 1].link == link { last += 1 } }
+            if let link = run.link, link.copy != nil, run.equation == nil { while last + 1 < runs.count, runs[last + 1].link == link { last += 1 } }
             let length = runs[index...last].reduce(0) { $0 + $1.length }
             let text = String(decoding: item.text[byte..<min(byte + length, item.text.count)], as: UTF8.self), count = text.unicodeScalars.count
             let low = max(0, from - scalar), high = min(count, (to ?? .max) - scalar)

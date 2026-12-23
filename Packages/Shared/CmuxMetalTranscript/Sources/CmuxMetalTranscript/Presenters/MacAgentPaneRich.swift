@@ -68,17 +68,36 @@ extension MacAgentPanePresenter {
         let faces = asked && !leaf.bars.isEmpty && leaf.kind == .paragraph ? self.faces.quiet : richFaces(leaf)
         // Typed, an empty line is one.
         guard leaf.end > leaf.start || !leaf.pieces.isEmpty else { return Self.empty.with(height: y + (leaf.typed == nil ? 0 : faces.line)) }
-        var words = RichWords(faces) { self.pieceBox($0, width: width, context: context) }
+        var words = RichWords(faces, equations: context.equations) { self.pieceBox($0, width: width, context: context) }
+        // Between the leaves around it their gaps are its room.
+        if leaf.isEquation { words.margin = 0 }
         words.append(leaf.runs[...], bytes, from: start, heavy: faces.heavy)
         let style = words.codeStyle, text = TypesetText(words.builder, inlineCode: style)
         let laid = TextLayoutEngine.layout(text, range: NSRange(location: 0, length: text.length), fonts: context.fonts, left: left, top: y, width: width,
                                            lineHeight: .page(faces.line), inlineCode: style, breaks: PageLineBreaks(words.builder.string), strut: faces.own)
         var rects: [PlacedRect] = [], controls: [PlacedControl] = []
         words.decorate(laid.lines, into: &rects, controls: &controls)
-        guard !words.pieces.isEmpty else { return finish(laid, height: laid.bottom, rects: rects, controls: controls, plain: true) }
+        var equations = words.equations(laid.boxes, right: left + width, fonts: context.fonts)
+        let sideways = wide(laid, words.alone, equations.glyphs.count, left: left, width: width)
+        if sideways?.shared != nil { equations.glyphs.sort { $0.x < $1.x } }
+        let block = finish(laid, height: laid.bottom, rects: rects, controls: controls, sideways: sideways, plain: true).with(equations)
+        guard !words.pieces.isEmpty else { return block }
         var drawn = DrawnPieces()
         for (index, rect) in laid.boxes { if let piece = words.pieces[index] { draw(piece, in: rect, context: context, into: &drawn) } }
-        return finish(laid, height: laid.bottom, rects: rects, controls: controls, plain: true).with(drawn)
+        return block.with(drawn)
+    }
+
+    /// The box an equation with a line of its own scrolls in when it is wider than `width` (`overflow-x: auto`); its scrollbar is
+    /// the system's, over its foot.
+    private func wide(_ laid: TextLayout, _ alone: Set<Int>, _ glyphs: Int, left: CGFloat, width: CGFloat) -> SidewaysBox? {
+        guard !alone.isEmpty, let widest = laid.boxes.filter({ alone.contains($0.index) }).max(by: { $0.rect.width < $1.rect.width }), widest.rect.width > width + 0.5 else { return nil }
+        let pad = InlineRoom.Box.pad
+        var thumb = SidewaysBox.Thumb(lane: 13, border: 3, least: 26, timing: .overlay)
+        thumb.color = MacColor.overlayThumb.index
+        // Beside words of its own block it alone scrolls: they are drawn first, and nothing of them is in the box.
+        let shared = laid.glyphs.isEmpty ? nil : laid.glyphs.count..<laid.glyphs.count + glyphs
+        return SidewaysBox(rect: CGRect(x: left, y: widest.rect.minY - pad, width: width, height: widest.rect.height + 2 * pad), content: widest.rect.width,
+                           key: Int32(clamping: widest.index), edges: .cut, thumb: thumb, shared: shared)
     }
 
     /// How wide `leaves` run unwrapped, up to `most`: a prompt's bubble is as wide as its longest line (CSS shrink-to-fit).
@@ -98,7 +117,7 @@ extension MacAgentPanePresenter {
                     }
                 case .paragraph, .heading, .note:
                     let faces = richFaces(leaf)
-                    var words = RichWords(faces) { self.pieceBox($0, width: most - leaf.left, context: context) }
+                    var words = RichWords(faces, equations: context.equations) { self.pieceBox($0, width: most - leaf.left, context: context) }
                     words.append(leaf.runs[...], bytes, from: leaf.start, heavy: faces.heavy)
                     let laid = TextLayoutEngine.layout(words.builder, fonts: context.fonts, left: 0, top: 0, width: most, lineHeight: .page(faces.line), wrap: false,
                                                        inlineCode: words.codeStyle)
@@ -184,7 +203,7 @@ extension MacAgentPanePresenter {
 
     private func richTable(_ table: RichTable, _ bytes: UnsafeBufferPointer<UInt8>, from start: Int, key: Int32, top: CGFloat, left: CGFloat, width: CGFloat,
                            context: BlockLayoutContext) -> LaidBlock {
-        var words = RichWords(faces.table), cells: [[NSRange]] = [], at = start
+        var words = RichWords(faces.table, equations: context.equations), cells: [[NSRange]] = [], at = start
         for (r, row) in table.rows.enumerated() {
             if r > 0 { words.plain("\n"); at += 1 }
             cells.append(row.enumerated().map { c, runs in
@@ -210,7 +229,7 @@ extension MacAgentPanePresenter {
         // First, the table's own box: the pointer is on the table while it is in it (`viewport.card(at:)`).
         return LaidBlock(height: laid.bottom, glyphs: laid.glyphs, rects: [PlacedRect(rect: box, color: TranscriptPalette.clear)] + rects, icons: icons,
                          lines: laid.lines, text: laid.text, links: laid.links, linkRanges: laid.linkRanges, imageFrame: nil, controls: controls,
-                         sideways: laid.sideways)
+                         sideways: laid.sideways).with(words.equations(laid.boxes, right: left + width, fonts: context.fonts))
     }
 
     /// A leaf's height before it is laid out.
@@ -231,6 +250,9 @@ extension MacAgentPanePresenter {
             // As if they stood together, on lines of their own.
             let boxes = pieces.isEmpty ? 0 : Double(pieces.map(\.height).max() ?? 0) * Double(max(1, (pieces.map(\.width).reduce(0, +) / max(1, width - leaf.left)).rounded(.up)))
             guard leaf.end > leaf.start else { return room + max(boxes, leaf.typed == nil ? 0 : Double(faces.line)) }
+            if leaf.isEquation, let equation = leaf.runs[0].equation, let known = context.equations[equation] {
+                return room + Double((known.up + known.down) * faces.size + 2 * InlineRoom.Box.pad)
+            }
             // An average letter of the reading face at its size (7.4 px at 14).
             let columns = Int(max(8, Double(width - leaf.left) / (0.529 * Double(faces.size))))
             return room + boxes + Double(TextLayoutEngine.estimatedLines(bytes: Int(block.end - block.start), newlines: TextLayoutEngine.newlines(in: block, item: item),

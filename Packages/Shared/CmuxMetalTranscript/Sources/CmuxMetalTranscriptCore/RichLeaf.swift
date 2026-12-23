@@ -89,6 +89,8 @@ public struct RichLeaf: Sendable, Equatable {
     /// The last words of its message's bubble, with things it was sent with under them (``isUnder``): a long prompt's fold ends
     /// here.
     public var endsWords = false
+    /// Its one run is an equation with a line of its own, between the leaves around it.
+    public var isEquation = false
     /// Words exactly as they were typed, their spaces and line ends too. `goesOn`: they go on from the typed ones before, a line
     /// down. Long text is in several leaves so that what is out of sight is not laid out.
     public enum Typed: Sendable, Equatable { case starts, goesOn }
@@ -108,7 +110,7 @@ public struct RichLeaf: Sendable, Equatable {
     func frames(as other: RichLeaf) -> Bool {
         kind == other.kind && left == other.left && above == other.above && tail == other.tail
             && bars == other.bars && marks == other.marks && runs == other.runs && within == other.within && own == other.own && flat == other.flat
-            && opens == other.opens && endsWords == other.endsWords && typed == other.typed
+            && isEquation == other.isEquation && opens == other.opens && endsWords == other.endsWords && typed == other.typed
     }
 }
 
@@ -136,10 +138,18 @@ public struct RichRun: Sendable, Equatable {
     public var link: RichLink?
     /// In place of words: the run has no length then.
     public var piece: RichPiece?
+    /// The equation its words are the source of.
+    public var equation: Equation?
 
     public init(length: Int, style: Style = [], link: RichLink? = nil) { self.length = length; self.style = style; self.link = link }
 
     public init(_ piece: RichPiece) { length = 0; style = []; self.piece = piece }
+
+    /// `equation`, whose source is `length` long in the item's text.
+    public init(_ equation: Equation, length: Int) {
+        self.init(length: length, style: .math, link: RichLink(look: .words, copy: equation.source))
+        self.equation = equation
+    }
 }
 
 /// Where words lead, and how a chip is drawn.

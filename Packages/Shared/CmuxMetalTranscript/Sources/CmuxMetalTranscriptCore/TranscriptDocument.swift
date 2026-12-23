@@ -420,8 +420,9 @@ public final class TranscriptDocument {
                     guard index < self.blocks.count, self.cache[index] == nil,
                           Self.same(self.blocks[index], originals[offset]),
                           (self.revisions[self.blocks[index].item] ?? 0) == revisionsAtStart[offset],
-                          // A picture's size came while it was laid out without it.
-                          !laid.pictures.contains(where: { !$0.sized && self.context.pictures[$0.src] != nil }) else { continue }
+                          // A picture's size, or an equation, came while it was laid out without it.
+                          !laid.pictures.contains(where: { !$0.sized && self.context.pictures[$0.src] != nil }),
+                          !laid.equations.waits.contains(where: { self.context.equations[$0] != nil }) else { continue }
                     self.cache[index] = laid
                     self.noteFit(laid)
                     self.exact[index] = true

@@ -16,10 +16,13 @@ public struct PageLineBreaks {
     private let may: [Bool]
     /// The chips that are one box, and where a line may end inside one that has to.
     private let boxes: [NSRange], within: Set<Int>
+    /// The equations, which run past their line's end when they are wider than it.
+    private let wholes: [NSRange]
     private let text: NSString
 
     public init(_ string: NSAttributedString) {
         text = string.string as NSString
+        wholes = Self.ranges(string, .whole)
         // Room that belongs to a letter is no character to break at: the places are those of the text without it, and none
         // lies between the two.
         var held: [(index: Int, keeps: InlineRoom.Keeps)] = []
@@ -69,21 +72,33 @@ public struct PageLineBreaks {
             guard attributes[TranscriptAttribute.breaks] == nil else { return }
             words(text, range) { breakWord(text, $0, code: attributes[TranscriptAttribute.inlineCode] != nil, into: &may) }
         }
-        string.enumerateAttribute(TranscriptAttribute.breaks, in: NSRange(location: 0, length: length)) { value, range, _ in
-            guard (value as? NSNumber)?.intValue == DisplayBuilder.Breaks.never.rawValue else { return }
-            boxes.append(range)
+        for (range, breaks) in ranges(string, .never).map({ ($0, true) }) + ranges(string, .whole).map({ ($0, false) }) {
+            if breaks { boxes.append(range) }
             for index in stride(from: range.location + 1, to: NSMaxRange(range), by: 1) where may[index] {
-                within.insert(index)
+                if breaks { within.insert(index) }
                 may[index] = false
             }
             // Beside a box a line ends as beside a picture: before it always, after it but for a closing mark or a quote.
             may[range.location] = range.location > 0
             let end = NSMaxRange(range)
-            guard end < length else { return }
+            guard end < length else { continue }
             let next = text.character(at: end)
             if !isSpace(next) { may[end] = !staysWithLast.contains(next) && next != 0x22 && next != 0x27 }
         }
         return (may, boxes, within)
+    }
+
+    private static func ranges(_ string: NSAttributedString, _ breaks: DisplayBuilder.Breaks) -> [NSRange] {
+        var ranges: [NSRange] = []
+        string.enumerateAttribute(TranscriptAttribute.breaks, in: NSRange(location: 0, length: string.length)) { value, range, _ in
+            guard (value as? NSNumber)?.intValue == breaks.rawValue else { return }
+            guard breaks == .whole else { ranges.append(range); return }
+            // One after another: each starts at the character its box is on.
+            string.enumerateAttribute(TranscriptAttribute.room, in: range) { room, part, _ in
+                if (room as? InlineRoom)?.box != nil || ranges.isEmpty { ranges.append(part) } else { ranges[ranges.count - 1].length += part.length }
+            }
+        }
+        return ranges
     }
 
     private static func isPrintable(_ c: unichar) -> Bool { c > 0x20 && c < 0x7F }
@@ -192,6 +207,9 @@ public struct PageLineBreaks {
             if let after = (NSMaxRange(box)...end).first(where: { $0 == end || may[$0] }), after <= fit { return after - start }
         }
         for index in stride(from: fit, to: start, by: -1) where may[index] { return index - start }
+        if let whole = wholes.first(where: { $0.location == start && NSMaxRange($0) > fit }) {
+            return ((NSMaxRange(whole)...end).first { $0 == end || may[$0] } ?? end) - start
+        }
         if !within.isEmpty { for index in stride(from: fit, to: start, by: -1) where within.contains(index) { return index - start } }
         return fit - start
     }

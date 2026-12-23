@@ -107,7 +107,7 @@ extension TranscriptDocument {
             if paragraph.length > 0, text.character(at: NSMaxRange(paragraph) - 1) == 0x0A { paragraph.length -= 1 }
             range = paragraph
         case .word:
-            range = Self.wordRange(in: text, at: index)
+            range = cachedBlock(position.block)?.equations.ranges.first { NSLocationInRange(index, $0) } ?? Self.wordRange(in: text, at: index)
         }
         return (TranscriptPosition(block: position.block, index: range.location),
                 TranscriptPosition(block: position.block, index: NSMaxRange(range)))

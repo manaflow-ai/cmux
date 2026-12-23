@@ -59,8 +59,18 @@ struct RichWords {
     /// What has a box of its own among them, by its place in the string, and how large it is.
     private(set) var pieces: [Int: RichPiece] = [:]
     private let box: (RichPiece) -> InlineRoom.Box
+    /// The equations typeset so far, those among the words by their place, and what is left of them in the block.
+    private let known: [Equation: EquationLayout]
+    private var typeset: [Int: EquationLayout] = [:]
+    private var laid = LaidEquations()
+    /// Those with a line of their own.
+    private(set) var alone: Set<Int> = []
+    /// How far one with a line of its own is from the words around it (conversation.css `.cv-math--display`).
+    var margin: CGFloat = 6
 
-    init(_ faces: MacFaces, box: @escaping (RichPiece) -> InlineRoom.Box = { _ in InlineRoom.Box(.zero, margin: .zero) }) { self.faces = faces; self.box = box }
+    init(_ faces: MacFaces, equations: [Equation: EquationLayout] = [:], box: @escaping (RichPiece) -> InlineRoom.Box = { _ in InlineRoom.Box(.zero, margin: .zero) }) {
+        self.faces = faces; known = equations; self.box = box
+    }
 
     var codeStyle: InlineCodeStyle {
         let table = faces.line == MacAgentPaneTable.line
@@ -84,6 +94,18 @@ struct RichWords {
                 builder.addRoom(InlineRoom(box(piece)), font: faces.regular, color: faces.ink.index)
                 index += 1
                 continue
+            }
+            if let equation = runs[index].equation {
+                if let layout = known[equation] {
+                    let start = builder.utf16Length
+                    typeset[start] = layout
+                    if equation.block { alone.insert(start) }
+                    builder.addWhole(take(runs[index]), as: layout.box(at: faces.size, alone: equation.block ? margin : nil), font: faces.own, color: faces.ink.index)
+                    laid.ranges.append(NSRange(location: start, length: builder.utf16Length - start))
+                    index += 1
+                    continue
+                }
+                laid.waits.append(equation)
             }
             guard let link = runs[index].link else {
                 add(take(runs[index]), runs[index].style, color: faces.ink, heavy: heavy)
@@ -152,6 +174,23 @@ struct RichWords {
         case .note: .noteInk
         case .words: ink
         }
+    }
+
+    // MARK: Equations
+
+    /// The equations of the words, whose boxes `boxes` are, in a block whose right edge is at `right`.
+    func equations(_ boxes: [(index: Int, rect: CGRect)], right: CGFloat, fonts: TranscriptFonts) -> DrawnEquations {
+        var drawn = DrawnEquations()
+        drawn.laid = laid
+        for (index, rect) in boxes {
+            guard let layout = typeset[index] else { continue }
+            let baseline = rect.minY + layout.up * faces.size
+            drawn.draw(layout.ink, at: CGPoint(x: rect.minX, y: baseline), size: faces.size, color: faces.ink.index, fonts: fonts)
+            if let tag = layout.tag {
+                drawn.draw(tag.ink, at: CGPoint(x: right - tag.width * faces.size, y: baseline), size: faces.size, color: faces.ink.index, fonts: fonts)
+            }
+        }
+        return drawn
     }
 
     // MARK: Around the words
