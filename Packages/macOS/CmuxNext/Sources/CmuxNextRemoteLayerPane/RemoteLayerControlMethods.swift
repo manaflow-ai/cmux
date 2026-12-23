@@ -46,7 +46,7 @@ public struct RemoteLayerControlMethods {
                     do { source = try RemoteLayerPanes.source(params, appBundle: appBundle) } catch { return try answer(["error": "\(error)"]) }
                 }
                 let fullWindow = call.params["fullWindow"]?.boolValue == true
-                if fullWindow, let refusal = windowRefusal(call, source) { return try answer(refusal) }
+                if fullWindow, let refusal = windowRefusal(pane: call.params["pane"]?.stringValue, source) { return try answer(refusal) }
                 // Before the card: the person is not asked about a tab with no place now (a `pane` no workspace has).
                 try await placed(hasPane, call)
                 var admitted = Admission()
@@ -293,8 +293,8 @@ public struct RemoteLayerControlMethods {
     }
 
     /// Why an open cannot fill a window: it names a pane, which a row of its own does not go in, or no helper.
-    nonisolated static func windowRefusal(_ call: ControlCall, _ source: RemoteLayerHelperSource?) -> [String: Any]? {
-        if call.params["pane"]?.stringValue != nil { return ["error": "a full-window helper takes no pane", "code": "invalid_params"] }
+    nonisolated static func windowRefusal(pane: String?, _ source: RemoteLayerHelperSource?) -> [String: Any]? {
+        if pane != nil { return ["error": "a full-window helper takes no pane", "code": "invalid_params"] }
         return source == nil ? ["error": "a full window needs a helper", "code": "invalid_params"] : nil
     }
 
