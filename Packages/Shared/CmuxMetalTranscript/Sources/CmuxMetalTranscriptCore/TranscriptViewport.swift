@@ -519,6 +519,7 @@ public struct TranscriptAccessibilityItem {
             // A long box's first and last line can show in two parts.
             if visible.index == lastBlock { continue }
             lastBlock = visible.index
+            if case .chart(let chart)? = document.items[item].leaf(of: document.blocks[visible.index])?.kind { current?.text.append(chart.label) }
             current?.text.append(InlineRoom.words(visible.block.text))
             current?.links.append(contentsOf: visible.block.links)
         }

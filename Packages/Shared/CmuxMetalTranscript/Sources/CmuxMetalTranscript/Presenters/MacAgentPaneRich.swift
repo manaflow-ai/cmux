@@ -11,6 +11,8 @@ extension MacAgentPanePresenter {
         let prose: MacFaces, table: MacFaces, notes: MacFaces, headings: [MacFaces]
         /// A picture's caption and the words in its frame (`--text-detail`).
         let captions: MacFaces
+        /// A chart's bar.
+        let bar: MacFaces
         /// A quote's words in a prompt.
         let quiet: MacFaces
 
@@ -20,6 +22,7 @@ extension MacAgentPanePresenter {
             notes = MacFaces(12.5, line: 19, code: 13, in: families, ink: .muted)
             headings = [(21, 28), (17.5, 24), (15.75, 22), (14, 22.75)].map { MacFaces($0.0, line: $0.1, code: 13, in: families, heavy: true) }
             captions = MacFaces(12, line: 16, code: 11, in: families)
+            bar = MacFaces(11, line: 22.75, code: 11, in: families)
             quiet = MacFaces(14, line: 22.75, code: 13, in: families, ink: .muted)
         }
     }
@@ -41,6 +44,7 @@ extension MacAgentPanePresenter {
                 richTable(table, bytes, from: Int(block.start), key: block.extra, top: y, left: left, width: width, asked: item.role == .user, context: context)
             }
         case .pictures(let pictures): laid = richPictures(pictures, y: y, left: left, width: width, context: context)
+        case .chart(let chart): laid = self.chart(chart, Self.words(of: block, in: item), y: y, left: left, width: width, context: context)
         case .strip(let strip): laid = self.strip(strip, top: y, left: left, width: width, context: context)
         // A search's row draws its own (``foundLine(_:item:col:context:)``).
         case .hit: laid = Self.empty
@@ -110,7 +114,7 @@ extension MacAgentPanePresenter {
                 switch leaf.kind {
                 case .rule: break
                 // A table, a code card and pictures take the room there is.
-                case .table, .pictures, .hit: return most
+                case .table, .pictures, .chart, .hit: return most
                 case .strip(let strip): if !strip.over { widest = max(widest, leaf.left + stripWidth(strip, width: most - leaf.left, context: context)) }
                 case .code:
                     for line in bytes[leaf.start..<min(leaf.end, bytes.count)].split(separator: 10) {
@@ -142,7 +146,7 @@ extension MacAgentPanePresenter {
                 let more = item.text[leaf.start..<min(leaf.end, item.text.count)].reduce(0) { $0 + ($1 == 10 ? 1 : 0) }
                 (block.kind, block.flags) = (.codeLine, [.firstInGroup, .lastInGroup])
                 height += CGFloat(more) * 20 + CGFloat(estimate(leaf, block, item: one, width: col.right - col.left, context: context))
-            case .rule, .table, .pictures, .strip, .hit: height += CGFloat(estimate(leaf, block, item: one, width: col.right - col.left, context: context))
+            case .rule, .table, .pictures, .chart, .strip, .hit: height += CGFloat(estimate(leaf, block, item: one, width: col.right - col.left, context: context))
             }
         }
         return height
@@ -153,7 +157,7 @@ extension MacAgentPanePresenter {
         case .heading(let level): faces.headings[leaf.flat ? 3 : max(1, min(4, level)) - 1]
         case .note: faces.notes
         case .table: faces.table
-        case .paragraph, .rule, .code, .pictures, .strip, .hit: faces.prose
+        case .paragraph, .rule, .code, .pictures, .chart, .strip, .hit: faces.prose
         }
     }
 
@@ -244,6 +248,7 @@ extension MacAgentPanePresenter {
                 + (block.flags.contains(.lastInGroup) ? Double(leaf.tail) + 13 : 0)
         case .rule: return room + 1
         case .pictures(let pictures): return room + Double(picturesHeight(pictures, width: max(20, width - leaf.left), context: context).height)
+        case .chart(let chart): return room + Double(chartBox(chart, Self.words(of: block, in: item), width: max(20, width - leaf.left), context: context).height)
         case .hit(let hit): return room + Double(Found.height(hit))
         case .strip(let strip): return room + Double(stripRows(strip, width: max(20, width - leaf.left), context: context).size.height)
         case .table(let table): return room + Double(table.rows.count) * 41 - (table.header ? 4.25 : 0)

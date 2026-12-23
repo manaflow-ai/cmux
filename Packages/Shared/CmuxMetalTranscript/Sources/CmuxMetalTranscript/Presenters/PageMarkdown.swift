@@ -110,6 +110,24 @@ public struct PageCode: Codable, Equatable, Sendable {
     public var panel: Bool?
     /// How it is drawn when not as coloured code: `plain`, `tree`, `chart`, `preview`, `render`, `tour`.
     public var `as`: String?
+    /// Of a chart: its card. `label` and `wrap` are then its source's.
+    public var chart: PageChart?
+}
+
+/// A chart's card (webviews DiagramBlock.tsx). The page draws the picture and sends it when it is asked for by `pic`.
+public struct PageChart: Codable, Equatable, Sendable {
+    public struct Tool: Codable, Equatable, Sendable {
+        public var id: String, label: String
+        public var icon: String?
+    }
+
+    public var label: String, pic: String
+    /// The picture's size, once it is known.
+    public var w: Double?, h: Double?
+    /// The reader has the source open.
+    public var code: Bool?
+    public var error: String?
+    public var tools: [Tool]?
 }
 
 public struct PageNote: Codable, Equatable, Sendable {

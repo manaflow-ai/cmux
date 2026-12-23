@@ -48,6 +48,8 @@ enum MacColor: UInt8, CaseIterable {
     case softInk, strongInk, pageInk, notesFill, scrim, scrimInk
     /// The buttons in a table's corner, and inline code in a prompt's bubble (`--cv-bubble-ink-wash`).
     case tableTools, bubbleCodeBackground
+    /// What a chart's bar says it is (`.cv-diagram__lang`: 70 % of the text).
+    case chartInk
     /// The rule over what came since the reader looked (unread.css `--unread-accent`: the theme's accent).
     case unread
 
@@ -161,7 +163,7 @@ enum MacAgentPanePalette {
         [(.linkLine, link, 0.4), (.dots, text, 0.55), (.halo, text, 0.14), (.mutedDots, muted, 0.55), (.mutedHalo, muted, 0.14),
          (.badgeHover, text, 0.087), (.quietInk, text, 0.78), (.noteInk, text, 0.79), (.notesRule, text, 0.045), (.taskFill, muted, 0.1),
          (.taskLine, muted, 0.45), (.askedBar, muted, 0.58), (.pieceBack, text, 0.08), (.pieceOutline, text, 0.16),
-         (.chipFill, text, 0.02), (.pieceHover, pieceHover.0, pieceHover.1), (.softInk, text, 0.68), (.strongInk, text, 0.88),
+         (.chipFill, text, 0.02), (.pieceHover, pieceHover.0, pieceHover.1), (.softInk, text, 0.68), (.chartInk, text, 0.7), (.strongInk, text, 0.88),
          (.scrim, 0x000000, 0.55)]
     }
 

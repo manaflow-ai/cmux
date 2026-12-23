@@ -4,7 +4,7 @@ import Foundation
 
 /// A message's blocks (``PageBlock``) and the leaves they are drawn from, kept together so that an edit costs the blocks it
 /// touches. Each leaf's place comes from the page's own rules (`conversation.css` from `.cv-md` on): the message is a column
-/// with 12 between its blocks, whose margins count only for a card or a table with a block on both sides; a list is such a
+/// with 12 between its blocks, whose margins count only for a card, a table or a chart with a block on both sides; a list is such a
 /// column too; in a list item or a quote blocks flow and their margins collapse. In an opened call's argument words keep 4
 /// under them wherever they are, and a heading is no larger than they are (`.cv-tool-detail__value.is-markdown`).
 public struct PageReply: Sendable {
@@ -41,7 +41,7 @@ public struct PageReply: Sendable {
     public mutating func replace(_ range: Range<Int>, with new: [PageBlock]) -> Change {
         // The room over a block depends on the one before it and on whether either ends the message; a block's place, which
         // its buttons name, on how many are before it.
-        let old = range.lowerBound > 0 && blocks[range.lowerBound - 1].isTable ? range.lowerBound - 1 : range.lowerBound
+        let old = range.lowerBound > 0 && (blocks[range.lowerBound - 1].isTable || blocks[range.lowerBound - 1].isChart) ? range.lowerBound - 1 : range.lowerBound
         let end = new.count != range.count ? blocks.count : min(range.upperBound + 1, blocks.count)
         let kept = end - range.upperBound
         blocks.replaceSubrange(range, with: new)
@@ -76,13 +76,13 @@ public struct PageReply: Sendable {
         return replace(last..<(last + 1), with: [.code(code)])
     }
 
-    /// The room over block `index`: the column's gap and the margins of a card or a table (0 for the first and the last block).
+    /// The room over block `index`: the column's gap and the margins of a card, a table or a chart (0 for the first and the last block).
     /// What was typed and what was pasted follow each other as lines do.
     private func gap(over index: Int) -> CGFloat {
         guard index > 0, !blocks[index - 1].isLiteral, !blocks[index].isLiteral else { return 0 }
         var room: CGFloat = 12
-        if index > 1 { room += blocks[index - 1].isTable ? 14 : blocks[index - 1].isCard ? 19 : 0 }
-        if index < blocks.count - 1, blocks[index].isTable { room += 6.5 }
+        if index > 1 { room += blocks[index - 1].isTable ? 14 : blocks[index - 1].isCard ? 19 : blocks[index - 1].isChart ? 8 : 0 }
+        if index < blocks.count - 1 { room += blocks[index].isTable ? 6.5 : blocks[index].isChart ? 8 : 0 }
         return isField ? room + blocks[index - 1].fieldMargins.under + blocks[index].fieldMargins.over : room
     }
 
@@ -117,7 +117,8 @@ extension PageReply: Codable {
 
 private extension PageBlock {
     var isTable: Bool { if case .table = self { true } else { false } }
-    var isCard: Bool { if case .code = self { true } else { false } }
+    var isCard: Bool { if case .code(let code) = self { code.chart == nil } else { false } }
+    var isChart: Bool { if case .code(let code) = self { code.chart != nil } else { false } }
     var isList: Bool { if case .list = self { true } else { false } }
     var isMath: Bool { if case .math = self { true } else { false } }
     /// Words of a prompt as typed or pasted, in no Markdown, or what stands under them; and what a search or a read found.
@@ -211,7 +212,7 @@ private struct PageLeaves {
         // A list in a list has none (`.cv-list .cv-list`), one under a paragraph of a quote 3.5.
         case .list: (over, under) = depth > 0 ? (0, 0) : (last?.isParagraph == true ? 3.5 : 0, next?.isList == true ? 0 : 6.5)
         case .table: (over, under) = (6.5, 14)
-        case .code: (over, under) = (0, 19)
+        case .code: (over, under) = block.isChart ? (8, 8) : (0, 19)
         case .math: (over, under) = (last?.isParagraph == true ? 12 : last?.isMath == true ? -1 : 0, 13.5)
         case .notes, .typed, .paste, .strip, .hits, .peek: (over, under) = (0, 0)
         }
@@ -241,6 +242,7 @@ private struct PageLeaves {
         case .list(let first, let items): list(first, items, at: place, left: left, depth: depth)
         case .table(let table): self.table(table, at: place, left: left)
         case .code(let code):
+            if let chart = code.chart { self.chart(chart, code, at: place, left: left); break }
             let card = RichCode(tag: code.lang, label: code.label, plain: code.open == true || code.as == "plain", diagram: code.as == "tree",
                                 wraps: code.wrap, panel: code.panel == true, place: place)
             emit(.code(card), left: left) { $1 += Array(code.code.utf8) }
@@ -272,6 +274,20 @@ private struct PageLeaves {
         case .peek(let peek): emit(.code(RichCode(tag: "", label: nil, plain: true, place: place)), left: left) { $1 += Array(peek.code.utf8) }
         }
         margin(margins.under)
+    }
+
+    /// A chart's card, and its source while that shows: the leaf after it.
+    private mutating func chart(_ chart: PageChart, _ code: PageCode, at place: String, left: CGFloat) {
+        var card = RichChart(label: chart.label, src: RichPicture.sent(chart.pic), tag: code.lang, source: code.code, place: place)
+        if let width = chart.w, let height = chart.h, width > 0, height > 0 { card.size = CGSize(width: width, height: height) }
+        card.showsSource = chart.code == true || chart.error != nil
+        card.failed = chart.error != nil
+        card.tools = (chart.tools ?? []).map { RichChart.Tool(id: $0.id, label: $0.label, icon: $0.icon.map(MacAgentPaneMarks.icon)) }
+        emit(.chart(card), left: left) { $1 += Self.oneLine(chart.error ?? "") }
+        guard card.showsSource else { return }
+        var source = RichCode(tag: code.lang, label: code.label, wraps: code.wrap, place: place)
+        source.hangs = true
+        emit(.code(source), left: left) { $1 += Array(code.code.utf8) }
     }
 
     /// A file of a search, 2 under what is over it, and its lines, each a leaf.

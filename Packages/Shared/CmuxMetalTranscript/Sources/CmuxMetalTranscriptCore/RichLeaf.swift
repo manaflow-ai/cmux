@@ -16,6 +16,8 @@ public struct RichLeaf: Sendable, Equatable {
         case table(RichTable)
         /// A picture, or some in a row; the leaf's text is their captions, one a line.
         case pictures([RichPicture])
+        /// A chart's card, but for its source. Its text is why there is no picture.
+        case chart(RichChart)
         /// What a prompt was sent with, apart from its words. It has no text.
         case strip(RichStrip)
         /// One row of what a search found.
@@ -205,6 +207,8 @@ public struct RichCode: Sendable, Equatable {
     public var place: String
     /// Its colours, once its host read them; the presenter reads it itself until then.
     public var ink: CodeInk?
+    /// It is the lower part of a chart's card (``RichChart``): square over there, and as round as that card at its foot.
+    public var hangs = false
     public init(tag: String, label: String? = nil, plain: Bool = false, diagram: Bool = false, wraps: Bool? = nil, panel: Bool = false, place: String = "") {
         self.tag = tag; self.label = label; self.plain = plain; self.diagram = diagram; self.wraps = wraps; self.panel = panel; self.place = place
     }
@@ -294,7 +298,7 @@ extension BlockScanner {
             case .note: add(.listItem, flags: .ordered)
             case .heading(let level): add(.heading, meta: level)
             case .rule: add(.rule)
-            case .pictures, .strip, .hit: add(.paragraph)
+            case .pictures, .chart, .strip, .hit: add(.paragraph)
             case .table: add(.table)
             case .code(let code):
                 let language = CodeLanguage(tag: ArraySlice(Array(code.tag.utf8))).rawValue

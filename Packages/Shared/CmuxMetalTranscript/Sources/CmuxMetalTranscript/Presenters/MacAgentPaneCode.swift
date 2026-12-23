@@ -20,11 +20,14 @@ extension MacAgentPanePresenter {
         let plain: Bool
         /// Whether it has a header, its words, and whether it has Wrap lines and Open preview.
         let headed: Bool, label: String, wraps: Bool, opens: Bool
+        /// The source under a chart's bar.
+        let hangs: Bool
 
         init(_ block: Block, _ fence: CodeFence?) {
             language = CodeLanguage(rawValue: block.meta) ?? .plain
             tag = fence?.tag ?? MacAgentPanePresenter.languageName(language)
             diagram = block.flags.contains(.diagram)
+            hangs = fence?.rich?.hangs == true
             plain = diagram || fence?.rich?.plain == true || fence.map { $0.lines > 2_000 || $0.bytes > 200_000 } == true
             if let rich = fence?.rich {
                 headed = rich.label != nil
@@ -80,7 +83,7 @@ extension MacAgentPanePresenter {
         let cardBottom = text.bottom + (last ? 13 : 0)
         let height = cardBottom + (last ? after ?? 19 + (block.flags.contains(.lastInItem) ? 0 : 12) : 0)
         let rects = card(CGRect(x: col.left, y: top, width: col.right - col.left, height: cardBottom - top),
-                         top: first, bottom: last)
+                         top: first, bottom: last, hangs: shape.hangs)
         var icons: [PlacedIcon] = [], controls: [PlacedControl] = []
         if first {
             if shape.headed {
