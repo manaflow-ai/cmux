@@ -2,6 +2,7 @@
 // bridge or locally, and posting a review worktree's drafts to its pull request.
 import type { SelectedLineRange } from "@pierre/diffs";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../ui/visibleInterval";
 import { lineTextFor, type CommentFileDiff } from "../comments/anchor";
 import {
   DiffCommentsBridgeError,
@@ -134,7 +135,7 @@ export function useDiffComments({
     // Only a thread sent to the agent and still open can gain an answer the page has not written.
     const awaitingAgent = () =>
       latestState.current.comments.some((comment) => comment.sentIn != null && comment.resolved !== true);
-    const shouldPoll = () => document.visibilityState === "visible" && (hasAwaiting ?? awaitingAgent());
+    const shouldPoll = () => !isPageHidden() && (hasAwaiting ?? awaitingAgent());
     let interval: number | undefined;
     const syncPolling = () => {
       window.clearInterval(interval);
@@ -156,13 +157,12 @@ export function useDiffComments({
       }
     };
     const onFocus = () => refresh();
-    const onVisibilityChange = () => refresh();
     window.addEventListener("focus", onFocus);
-    document.addEventListener("visibilitychange", onVisibilityChange);
+    const stopVisibility = onPageVisibilityChange(() => refresh());
     syncPolling();
     return () => {
       window.removeEventListener("focus", onFocus);
-      document.removeEventListener("visibilitychange", onVisibilityChange);
+      stopVisibility();
       window.clearInterval(interval);
     };
   }, [bridgeAvailable, commentsThreads, hasAwaiting, latestState, refreshComments, repoRoot]);
