@@ -1,4 +1,5 @@
 // l10n-allow-file: test fixtures.
+import { act } from "react";
 import { afterEach, expect, test } from "bun:test";
 import {
   drawnShape,
@@ -12,6 +13,7 @@ import { RunInBackgroundContext } from "../conversation/runInBackground";
 import type { MetalRow } from "./schema";
 import { SCENARIOS } from "../sim/scenarios";
 import { SimBuilder, type SimScenario } from "../sim/script";
+import { JUMP_LATEST, JUMP_LATEST_SHOWN } from "../transcriptSelectors";
 
 let open: MetalRowsHarness | undefined;
 afterEach(async () => {
@@ -532,6 +534,36 @@ test("a prompt the reader sends takes the app to the chat's end at once, and onl
   expect(pane.app.batches.slice(before).map(({ sent, ops }) => ({ sent, ops }))).toEqual([{ sent: true, ops: [] }]);
   await pane.press(pane.app.rows[1]!.id);
   expect(pane.app.batches.slice(before + 1).some((batch) => batch.sent)).toBe(false);
+});
+
+test("Jump to latest shows by where the app's reader is while the app draws the transcript, and a press goes to it", async () => {
+  const { AppJump } = await import("./AppJump");
+  const { JumpToLatest } = await import("../transcript/JumpButtons");
+  const scenario = busyTurn().build();
+  let own = 0;
+  const pane = await chat(scenario, {
+    around: (transcript) => (
+      <>
+        <AppJump button={JumpToLatest} shown={false} working={false} lift={0} onJump={() => (own += 1)} />
+        {transcript}
+      </>
+    ),
+  });
+  await pane.at(lastStep(scenario));
+  const { document: page } = pane.dom.window;
+  const shown = () => page.querySelector<HTMLElement>(JUMP_LATEST_SHOWN);
+  // Side by side, the page's own transcript is there, and its own place.
+  await pane.following(false);
+  expect(shown()).toBeNull();
+  expect(page.querySelector(JUMP_LATEST)).not.toBeNull();
+
+  await act(async () => void (page.documentElement.dataset.metalTranscript = "solo"));
+  await pane.settle();
+  expect(shown()).not.toBeNull();
+  await act(async () => shown()!.click());
+  expect([pane.app.jumps, own]).toEqual([1, 1]);
+  await pane.following(true);
+  expect(shown()).toBeNull();
 });
 
 test("while the app draws over the transcript, it is told where the page's find bar and menus are", async () => {

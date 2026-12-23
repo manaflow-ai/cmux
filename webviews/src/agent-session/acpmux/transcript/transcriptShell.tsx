@@ -20,6 +20,7 @@ import { standInElements } from "./rowFrames";
 import { rowInsetPxOn } from "./RowInsetPx";
 import { JumpUp } from "./JumpButtons";
 import { LIVE_STEP_VARS } from "./liveStepVars";
+import { AppJump } from "../metalRows/AppJump";
 import {
   ChatMinimapMemo,
   JumpToLatestMemo,
@@ -380,7 +381,8 @@ export function drawTranscriptShell({
           )}
           {jumpUp && <JumpUp shown={upShown} back={jumpBackHeld} onJump={() => pressUp()} lift={dockSpace} />}
           {jumpButton && (
-            <JumpToLatestMemo
+            <AppJump
+              button={JumpToLatestMemo}
               // The pill also shows at the latest message while the chats this chat started wait: it cycles to them.
               shown={behind || (needsYou?.elsewhere ?? 0) > 0}
               working={working}
