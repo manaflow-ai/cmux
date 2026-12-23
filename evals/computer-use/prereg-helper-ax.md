@@ -260,3 +260,7 @@ Tryout, 2026-12-23 05:42, 11 requests on the base with the script above, kept in
 every request returned no error, and the focus never moved to either field. So the runs that count hold a helper open only on 5ab04db5, where the
 author needs it. The script marked requests that began with neither field focused as not counting; the rule above excludes only those that
 ask for the field that has the focus already, and the script now does the same. No request on 5ab04db5 had been seen.
+
+Changed 2026-12-23 05:52, after the tryouts and before any run that counts: the two bare and the two named AppKit fields keep 10 trials per cell. The four pairs in
+the reminders app and the `mixed` view get 4 per cell, which is 16 per pair in the pane and 8 in the own window, to fit the lease. In the menu check the letter is one that
+moves the menu's choice ("g" to Gamma, "m" to Mark), so the choice shows whether it arrived. "AXFocused said success, focus didn't move" gets its own column.
