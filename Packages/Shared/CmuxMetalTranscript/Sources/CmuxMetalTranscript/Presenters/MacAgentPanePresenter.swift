@@ -41,6 +41,8 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
     let caption = MacAgentPanePresenter.system(12, bold: false)
     /// A received line's age: React's `--text-caption` (11 px at the chat's default text scale).
     let ageFont = MacAgentPanePresenter.system(11, bold: false)
+    /// When a message was sent: figures of one width (conversation.css `.cv-user__time`, `.cv-turn-time`).
+    let timeFont = MacAgentPanePresenter.tabular(11, bold: false)
     /// A call's machine name, in the page's own mono face (`--font-mono`).
     let callFace = MacAgentPanePresenter.systemMono(11)
 

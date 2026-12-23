@@ -307,15 +307,16 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
     }
 
     private func hover(at point: CGPoint?) {
-        let (item, card, link, revealed) = (surface.hoveredItem, surface.hoveredCard, surface.hoveredLink, surface.revealed)
+        surface.reveal.still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         surface.hover(at: point)
-        if surface.hoveredItem != item || surface.hoveredCard != card || surface.hoveredLink != link || surface.revealed != revealed {
-            setNeedsRedraw()
-        }
+        if surface.needsDraw { startLink() }
     }
 
     private func updateCursor(at point: CGPoint) {
-        if surface.hoveredControl != nil || surface.link(at: point) != nil {
+        let control = surface.hoveredControl.flatMap { surface.document.control($0)?.control }
+        if control?.isOff == true {
+            NSCursor.arrow.set()
+        } else if control != nil || surface.link(at: point) != nil {
             NSCursor.pointingHand.set()
         } else if surface.viewport.isText(at: point) {
             NSCursor.iBeam.set()

@@ -59,12 +59,16 @@ public struct PlacedRect: Sendable {
 public enum PointerTarget: Sendable, Equatable { case control(Int), link(Int) }
 
 /// A one-color icon (an SF Symbol by name, or any name the host's icon source knows), tinted. `revealsOnHover`: drawn
-/// only while the pointer is over its item (a web pane's button shown on its block's `:hover`).
+/// only while the pointer is over its card (a web pane's button shown on its block's `:hover`).
 public struct PlacedIcon: Sendable {
     public var rect: CGRect
     public var name: String
     public var color: ColorIndex
     public var revealsOnHover: Bool
+    /// Drawn only while the pointer brings its row out (``TranscriptPresenter/revealed(by:in:)``).
+    public var isOffered = false
+    /// At half its ink: a button that cannot be pressed now.
+    public var isDim = false
     /// The path it is, when it is one of its own: a part of an equation, which scrolls with its words.
     public var outline: IconOutline?
     /// As ``PlacedGlyph/tint``.

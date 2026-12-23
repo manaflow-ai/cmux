@@ -81,29 +81,36 @@ struct PaneRowTests {
         let block = try Self.block(Self.card("e", ["error", "Busy.", "again=Try again=1", "529", "", "", "Failed again"]))
         let button = try #require(block.controls.first { $0.action == "again" }).rect
         let note = try #require(block.glyphs.first { $0.color == MacColor.muted.index })
-        #expect(note.x >= button.maxX + 7.9 && note.x < button.maxX + 10 && note.y > button.minY && note.y < button.maxY)
+        let at = CGPoint(x: CGFloat(note.x) - button.maxX, y: CGFloat(note.y))
+        #expect(at.x >= 7.9 && at.x < 10)
+        #expect(at.y > button.minY && at.y < button.maxY)
     }
 
-    /// Pointing at any row of a turn shows that turn's buttons, not another's, and pointing at its prompt shows none.
+    /// Pointing at any row of a turn shows that turn's buttons, not another's, and pointing at a prompt shows its own.
     @Test func pointingAtATurnShowsItsButtons() throws {
         func text(_ id: String, _ role: TranscriptItem.Role) -> TranscriptItem { TranscriptItem(id: id, role: role, kind: .text, string: id) }
         let view = try Line.view([text("oak", .user), text("ash", .assistant), Self.card("f1", ["footer-rest", "pad", "copy=action.copy=Copy"]),
                                   text("elm", .user), text("yew", .assistant), Self.card("f2", ["footer-rest", "pad", "copy=action.copy=Copy"])])
         let surface = view.surface, document = surface.document
+        var now = 0.0
         func shown(_ item: Int) -> Range<Int>? {
             let block = document.firstBlock(ofItem: item), laid = document.laidBlock(block).block
-            surface.hover(at: CGPoint(x: 400, y: document.top(of: block) + Double(laid.height) - 2 - surface.viewport.offset))
-            return surface.revealed
+            surface.hover(at: nil, now: now)
+            now += 1
+            surface.hover(at: CGPoint(x: 400, y: document.top(of: block) + Double(laid.height) - 2 - surface.viewport.offset), now: now)
+            now += 1
+            return OfferTests.rows(surface, now).first?.blocks
         }
         let first = document.itemRange(ofItem: 2), second = document.itemRange(ofItem: 5)
         #expect(shown(1) == first && shown(2) == first && shown(4) == second)
-        #expect(shown(0) == nil && shown(3) == nil)
+        #expect(shown(0) == document.itemRange(ofItem: 0) && shown(3) == document.itemRange(ofItem: 3))
         // And they draw only then.
         func icons() -> Int {
-            surface.renderer.build(surface.viewport.frame().blocks, document: document, overlay: .init(revealed: surface.revealed), scale: 1, width: 800)
+            surface.renderer.build(surface.viewport.frame().blocks, document: document, overlay: .init(rows: OfferTests.rows(surface, now)), scale: 1, width: 800)
             return surface.renderer.instances.filter { $0.kind & 0xFF == 4 }.count
         }
-        surface.hover(at: nil)
+        surface.hover(at: nil, now: now)
+        now += 1
         let rest = icons()
         _ = shown(1)
         #expect(rest == 0 && icons() == 1)

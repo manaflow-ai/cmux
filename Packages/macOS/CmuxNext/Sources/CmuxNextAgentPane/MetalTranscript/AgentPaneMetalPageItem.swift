@@ -63,6 +63,8 @@ nonisolated struct AgentPaneMetalPageItem {
     var unfolded = false
     /// The reader has its output shown as it came, not as the Markdown it is.
     var asCame = false
+    /// What its buttons stand over, and how far before a bubble's edge words in its buttons' line end.
+    var below = AgentPaneMetalPageBelow(), edge: Double?
 
     var item: TranscriptItem {
         switch row.k {
@@ -79,9 +81,13 @@ nonisolated struct AgentPaneMetalPageItem {
             return tool(card(["error", row.label ?? "", actions, row.text ?? "", row.above == nil && Self.isWork(above) ? "row" : "", row.toggle == nil ? "plain" : "", row.word ?? ""]))
         case .received:
             return tool(card(["received", row.label ?? "", row.word ?? "", String(row.tone ?? 0), row.at.map { String($0) } ?? ""]))
-        case .footer where row.takesNoLine:
+        case .footer where row.takesNoLine && !row.offersBelow:
             return TranscriptItem(id: row.id, role: .assistant, kind: .tool, title: MacAgentPaneMarks.hidden, text: [])
-        case .footer: return tool(card([row.shown == true || row.alone == true ? "footer" : "footer-rest", footerRoom] + footerButtons + (row.word.map { ["say:" + $0] } ?? [])))
+        case .footer:
+            let fields = [row.quiet != true && (row.shown == true || row.alone == true) ? "footer" : "footer-rest", footerRoom] + (row.word.map { ["say:" + $0] } ?? [])
+            var item = tool(card(fields))
+            item.offer = row.offer(over: below)
+            return item
         case .end: return tool(card(["end"]))
         }
     }
@@ -91,9 +97,12 @@ nonisolated struct AgentPaneMetalPageItem {
         if let rich = row.rich {
             var item = TranscriptItem(id: row.id, role: role, kind: .text, title: title, rich: rich)
             item.fold = row.fold.map { RichFold(more: $0.more, less: $0.less, open: row.open == true, cut: $0.head == true && row.open != true) }
+            item.offer = row.offer(over: below)
             return item
         }
-        return TranscriptItem(id: row.id, role: role, kind: .text, title: title, string: row.text ?? "")
+        var item = TranscriptItem(id: row.id, role: role, kind: .text, title: title, string: row.text ?? "")
+        item.offer = row.offer(over: below)
+        return item
     }
 
     private func tool(_ title: String, status: TranscriptItem.Status = .completed, text: String = "", image: CGSize = .zero) -> TranscriptItem {
@@ -129,7 +138,7 @@ nonisolated struct AgentPaneMetalPageItem {
         page.toggles = row.toggle != nil
         page.alone = row.alone == true
         page.thought = row.icon == "tool.thought"
-        page.trailing = row.trailing == true
+        (page.trailing, page.past) = (row.trailing == true, edge)
         page.follows = row.follows == true
         page.step = row.run?.isEmpty == false
         (page.heading, page.gap) = (row.heading == true, row.gap == true)
@@ -271,10 +280,6 @@ nonisolated struct AgentPaneMetalPageItem {
             .map { [$0.id, Self.unmarked($0.label), $0.primary == true ? "1" : "0"].joined(separator: "=") }.joined(separator: "\t")
     }
 
-    private var footerButtons: [String] {
-        (row.buttons ?? []).compactMap { button in button.icon.map { [button.id, $0, Self.unmarked(button.label)].joined(separator: "=") } }
-    }
-
     private static func unmarked(_ label: String) -> String {
         label.replacingOccurrences(of: "=", with: " ").replacingOccurrences(of: "\t", with: " ")
     }
@@ -285,7 +290,7 @@ nonisolated struct AgentPaneMetalPageItem {
 
     /// What a footer stands under, for its room (`MacAgentPaneCards` `footer`).
     private var footerRoom: String {
-        guard row.above == nil else { return "" }
+        guard row.above == nil, row.quiet != true else { return "" }
         return switch above {
         case .text(let fenced): fenced ? "" : "pad"
         case .head(open: false), .prompt: "fold"
@@ -299,6 +304,7 @@ nonisolated struct AgentPaneMetalPageItem {
     /// an older build, which sent none, what the presenter's gap falls short of it.
     private func roomed(_ title: String) -> String {
         let runs = (row.run ?? []).map(Self.plain)
+        if row.k == .footer, row.quiet == true { return MacAgentPaneMarks.roomed(title, 0, whole: true, runs: runs) }
         guard let gap = row.above else { return MacAgentPaneMarks.roomed(title, between + (past ? passed : 0), runs: runs) }
         return MacAgentPaneMarks.roomed(title, gap + under + inside, whole: true, runs: runs)
     }

@@ -78,7 +78,7 @@ nonisolated struct AgentPaneMetalPageList {
         case .splice:
             let end = op.at + (op.remove ?? 0), new = op.rows ?? []
             guard op.at >= 0, end <= rows.count, end >= op.at else { return false }
-            let next = drawn(from: end), stood = next.map(under)
+            let next = drawn(from: end), stood = next.map(under), over = offering(over: op.at)
             // Closed and opened again, a search shows its first rows again and an output its end, or its Markdown, as in the page.
             if !unfolded.isEmpty || !asCame.isEmpty {
                 let gone = Set(rows[op.at..<end].lazy.map(\.id)).subtracting(new.lazy.filter(\.isOpened).map(\.id))
@@ -91,6 +91,8 @@ nonisolated struct AgentPaneMetalPageList {
             let more = below.map { under($0) != stood ? $0 + 1 - last : 0 } ?? 0
             ops.append(.splice(op.at..<(end + more), (op.at..<(last + more)).map(item)))
             for index in op.at..<last { if let picture = picture(index) { ops.append(picture) } }
+            // So is the one whose buttons stand in the gap over the edit, when that gap changed.
+            if let over, below(over.at) != over.below { ops.append(.splice(over.at..<(over.at + 1), [item(over.at)])) }
         case .text:
             guard rows.indices.contains(op.at), rows[op.at].id == op.id, let add = op.add else { return false }
             let next = drawn(from: op.at + 1), stood = next.map(under)
@@ -153,7 +155,7 @@ nonisolated struct AgentPaneMetalPageList {
     private func item(_ index: Int) -> TranscriptItem {
         let row = rows[index], under = under(index)
         return inks.coloured(AgentPaneMetalPageItem(row: row, above: under.above, past: under.past, wrapped: wrapped[row.id] ?? [],
-                                                   unfolded: unfolded.contains(row.id), asCame: asCame.contains(row.id)).item)
+                                                   unfolded: unfolded.contains(row.id), asCame: asCame.contains(row.id), below: below(index), edge: past(index)).item)
     }
 
     /// Every row's item, and the pictures in them.

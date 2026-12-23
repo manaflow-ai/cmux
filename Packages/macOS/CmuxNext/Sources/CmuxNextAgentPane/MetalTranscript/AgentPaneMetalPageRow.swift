@@ -24,6 +24,10 @@ nonisolated struct AgentPaneMetalPageRow: Codable, Equatable, Sendable {
         var icon: String?
         var primary: Bool?
         var disabled: Bool?
+        /// Its tooltip, when `label` is not all of it, and whether it is set now or opens a menu.
+        var tip: String?
+        var on: Bool?
+        var menu: Bool?
     }
 
     /// Of a prompt that may be too long to show whole, which the view measures: the words of the line under it. `head`: its
@@ -116,7 +120,7 @@ nonisolated struct AgentPaneMetalPageRow: Codable, Equatable, Sendable {
     var isOpened: Bool { k != .line || open == true }
 
     /// A footer with nothing in it is only where React's buttons come under the pointer.
-    var takesNoLine: Bool { k == .footer && (buttons ?? []).isEmpty && (word ?? "").isEmpty }
+    var takesNoLine: Bool { k == .footer && (quiet == true || (buttons ?? []).isEmpty && (word ?? "").isEmpty) }
 
     /// The transcript row it draws; nil for the room under the last one.
     var made: AgentPaneMetalPlace.Row? { k == .end ? nil : .init(row: row ?? id, seq: seq) }

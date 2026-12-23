@@ -22,6 +22,8 @@ public struct PlacedControl: Sendable {
     /// The ink of the glyphs and icons inside the control while it is hovered (a button's `:hover { color }`;
     /// `TranscriptPalette.clear`: their own).
     public var hoverInk: ColorIndex
+    /// Shown dimmed: under the pointer it says why it cannot be pressed.
+    public var isOff = false
 
     public init(rect: CGRect, action: String, label: String, radius: Float = 6,
                 hover: ColorIndex = TranscriptPalette.clear, pressed: ColorIndex = TranscriptPalette.clear,
@@ -75,6 +77,9 @@ extension LaidBlock {
 extension TranscriptViewport {
     /// The control under a viewport point (only in blocks already laid out: a control is drawn, so its block is).
     public func control(at point: CGPoint) -> TranscriptControlRef? {
+        if let over = overhang(at: point), let index = document.cachedBlock(over.index)?.controlIndex(at: over.local) {
+            return TranscriptControlRef(block: over.index, index: index)
+        }
         guard let hit = hit(point) else { return nil }
         // An output's corner button hangs from its row's block, over the lines that scroll under it.
         if document.blocks[hit.index].kind == .toolLine {
@@ -93,9 +98,28 @@ extension TranscriptViewport {
         return on.shows ? laid.linkIndex(at: on.point).map { TranscriptLinkRef(block: hit.index, index: $0) } : nil
     }
 
-    /// The index of the item under a viewport point (its icons that reveal on hover show).
+    /// The index of the item under a viewport point (its icons that reveal on hover show). The room between two rows is neither's,
+    /// but for what the one over it has there.
     public func item(at point: CGPoint) -> Int? {
-        hit(point).map { Int(document.blocks[$0.index].item) }
+        if let over = overhang(at: point) { return Int(document.blocks[over.index].item) }
+        guard document.presenter.reach(width: document.width).contains(point.x), let hit = hit(point) else { return nil }
+        let item = Int(document.blocks[hit.index].item)
+        return hit.index == document.firstBlock(ofItem: item) && offset + Double(point.y) < document.head(ofItem: item) ? nil : item
+    }
+
+    /// Where block `index` ends in the page. A folded prompt's last one starts somewhere in the box that cuts it short.
+    func end(of index: Int) -> Double { index + 1 < document.blockCount ? document.top(of: index + 1) : document.totalHeight }
+
+    /// The block whose place in the gap under it (``LaidBlock/reach``) a viewport point is in: one of the last few over the
+    /// block there, as what stands in the gap between two rows takes no room.
+    private func overhang(at point: CGPoint) -> (index: Int, local: CGPoint)? {
+        guard let hit = hit(point) else { return nil }
+        for index in stride(from: min(hit.index + 1, document.blockCount - 1), through: max(0, hit.index - 3), by: -1) {
+            guard let laid = document.cachedBlock(index), !laid.reach.isEmpty else { continue }
+            let local = CGPoint(x: point.x, y: CGFloat(offset + Double(point.y) - end(of: index)) + laid.height)
+            if laid.reach.contains(where: { $0.contains(local) }) { return (index, local) }
+        }
+        return nil
     }
 
     /// The card under a viewport point: the blocks of a code card's lines, or of an opened call (what shows only while the
@@ -124,15 +148,16 @@ extension PlacedIcon {
     /// Whether the icon draws while the pointer is on its card or not: one that reveals on hover (a Shell card's Wrap
     /// lines, `.cv-shell:hover .cv-shell__wrap`) only then.
     public func isDrawn(hovered: Bool) -> Bool { !revealsOnHover || hovered }
+
+    /// How much of it draws, `card` of what its card's hover brings out and `row` of what its row's does.
+    public func ink(card: Float, row: Float) -> Float { (isOffered ? row : revealsOnHover ? card : 1) * (isDim ? 0.5 : 1) }
 }
 
 extension PlacedGlyph {
-    /// Drawn only while the pointer is over its item: a row's hover-only words (a received message's age,
-    /// `.cv-received__hover`). Not in the block's text, so never selected or copied.
+    /// Drawn only while the pointer brings its row out: a row's hover-only words (a message's age, `.cv-received__hover`). Not
+    /// in the block's text, so never selected or copied.
     public var revealsOnHover: Bool {
         get { pad & 1 != 0 }
         set { pad = newValue ? pad | 1 : pad & ~1 }
     }
-
-    public func isDrawn(item: Int, hovered: Int?) -> Bool { !revealsOnHover || hovered == item }
 }

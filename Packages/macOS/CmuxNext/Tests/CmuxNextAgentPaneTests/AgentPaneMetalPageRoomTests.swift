@@ -10,9 +10,9 @@ import Testing
 /// it took a line and the room under a turn's line was a guess: failed turns stood 78 apart where the page has them 40.
 @MainActor @Suite("Metal transcript, the page's room between rows")
 struct AgentPaneMetalPageRoomTests {
-    private typealias Json = [String: Any]
+    typealias Json = [String: Any]
 
-    private static func row(_ id: String, _ kind: String, _ fields: Json = [:]) -> Json {
+    static func row(_ id: String, _ kind: String, _ fields: Json = [:]) -> Json {
         (["id": id, "v": 1, "k": kind] as Json).merging(fields) { $1 }
     }
 
@@ -20,14 +20,14 @@ struct AgentPaneMetalPageRoomTests {
         row(id, "head", ["label": "Failed after 1s", "toggle": "toggle", "open": open, "alone": true])
     }
 
-    private static let copy: Json = ["id": "copy", "label": "Copy", "icon": "action.copy"]
+    static let copy: Json = ["id": "copy", "label": "Copy", "icon": "action.copy"]
 
-    private static func batch(_ ops: [Json], n: Int, count: Int) throws -> AgentPaneMetalPageBatch {
+    static func batch(_ ops: [Json], n: Int, count: Int) throws -> AgentPaneMetalPageBatch {
         let post: Json = ["s": "rooms", "g": 1, "n": n, "count": count, "ops": ops]
         return try JSONDecoder().decode(AgentPaneMetalPageBatch.self, from: Data(try AgentPaneMetalStreamReplay.frame(post).utf8))
     }
 
-    private static func list(_ rows: [Json]) throws -> AgentPaneMetalPageList {
+    static func list(_ rows: [Json]) throws -> AgentPaneMetalPageList {
         var list = AgentPaneMetalPageList()
         guard case .ops = list.take(try batch([["op": "splice", "at": 0, "remove": 0, "rows": rows]], n: 0, count: rows.count)) else {
             throw CocoaError(.coderInvalidValue)
@@ -36,7 +36,7 @@ struct AgentPaneMetalPageRoomTests {
     }
 
     /// Where each item's first line stands, or its first icon's middle when it has no line, by its id.
-    private static func places(_ items: [TranscriptItem]) throws -> [String: Double] {
+    static func places(_ items: [TranscriptItem]) throws -> [String: Double] {
         let view = try #require(MetalTranscriptNSView(presenter: MacAgentPanePresenter()))
         view.setFrameSize(NSSize(width: 800, height: 600))
         view.setItems(items)

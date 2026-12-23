@@ -305,7 +305,6 @@ struct AgentPaneMetalAgentTurnsTests {
         #expect(line.text == "cli Second note")
         let age = line.glyphs.filter(\.revealsOnHover)
         #expect(!age.isEmpty && line.glyphs.contains { !$0.revealsOnHover })
-        #expect(age.allSatisfy { $0.isDrawn(item: 0, hovered: 0) && !$0.isDrawn(item: 0, hovered: nil) })
         // Its end 16 in from the column's (the opened card's right edge).
         let right: CGFloat = try #require(laid("u1-body").rects.first).rect.maxX
         let end: CGFloat = try #require(age.map { CGFloat($0.x) }.max())

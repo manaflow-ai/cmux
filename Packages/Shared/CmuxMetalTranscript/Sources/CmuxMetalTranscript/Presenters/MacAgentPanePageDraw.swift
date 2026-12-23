@@ -40,9 +40,26 @@ extension MacAgentPanePresenter {
         return finish(text, height: text.bottom + 6, icons: icons, controls: controls, changesAt: page.nextTick(after: context.now))
     }
 
-    /// Words under a bubble (conversation.css `.cv-user__pending`, `.cv-user__send-now`): 12/16 muted, ending at the bubble's
-    /// right edge; its press, when it has one, is the page's.
+    /// Words in the line of a waiting prompt's buttons, over the middle of the gap: after a clock where the prompt's time is once
+    /// it got there (PromptDelivery.tsx), or Send now, whose words end on the bubble's edge (PendingSteer.tsx).
+    private func waitingRow(_ page: MacAgentPanePageRow, past: Double, top: CGFloat, col: Column, context: BlockLayoutContext) -> LaidBlock {
+        let sends = past == 0, font = sends ? ageFont : timeFont, width = Self.lineWidth(page.label, font), left = max(col.left, col.right - CGFloat(past) - width)
+        var builder = DisplayBuilder()
+        builder.append(page.label, font: font, color: MacColor.muted.index)
+        let text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: left, top: top, width: 100_000, lineHeight: .page(16), wrap: false)
+        guard sends else {
+            let clock = PlacedIcon(rect: CGRect(x: left - 20, y: top + 2, width: 12, height: 12), name: MacAgentPaneMarks.icon("time.waiting"), color: MacColor.muted.index)
+            return finish(text, height: text.bottom, icons: [clock])
+        }
+        let press = PlacedControl(rect: CGRect(x: left - 4, y: top - 6, width: width + 8, height: Self.offerLine), action: "toggle", label: page.label,
+                                  hoverInk: MacColor.text.index)
+        return finish(text, height: text.bottom, controls: page.toggles ? [press] : []).with(height: text.bottom, reach: [press.rect])
+    }
+
+    /// Words under a bubble (conversation.css `.cv-user__status`): 12/16 muted, ending 4 before the bubble's right edge; its press,
+    /// when it has one, is the page's.
     private func trailingRow(_ page: MacAgentPanePageRow, top: CGFloat, col: Column, context: BlockLayoutContext) -> LaidBlock {
+        if let past = page.past { return waitingRow(page, past: past, top: top, col: col, context: context) }
         let small = Self.system(12, bold: false)
         let width = Self.lineWidth(page.label, small).rounded(.up), left = max(col.left, col.right - width - 4)
         var builder = DisplayBuilder()
@@ -66,7 +83,7 @@ extension MacAgentPanePresenter {
 
     /// A footer with a word of its own beside its buttons ("Stopped", its field `say:<word>`), at the buttons' end.
     func footerWords(_ laid: LaidBlock, _ item: TranscriptItem, col: Column, context: BlockLayoutContext) -> LaidBlock {
-        guard let words = MacAgentPaneMarks.fields(item).last, words.hasPrefix("say:") else { return laid }
+        guard item.offer == nil, let words = MacAgentPaneMarks.fields(item).last, words.hasPrefix("say:") else { return laid }
         let last = laid.controls.last?.rect ?? CGRect(x: col.left - 2, y: laid.height - 26, width: 0, height: 20)
         var builder = DisplayBuilder()
         builder.append(String(words.dropFirst(4)), font: body, color: MacColor.muted.index)

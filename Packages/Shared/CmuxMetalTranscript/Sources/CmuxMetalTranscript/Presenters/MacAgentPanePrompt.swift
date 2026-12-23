@@ -17,7 +17,10 @@ extension MacAgentPanePresenter {
         let leaf = item.leaf(of: block), date = block.flags.contains(.firstInItem) ? dateLine(item, top: top, col: col, context: context) : []
         if let leaf, case .strip(let strip) = leaf.kind, strip.over {
             let laid = band(strip, top: top, col: col, context: context)
-            return laid.with(height: laid.height + leaf.tail, glyphs: date)
+            let whole = laid.with(height: laid.height + leaf.tail, glyphs: date)
+            // Sent with no words, it has no bubble.
+            guard block.flags.contains(.lastInItem) else { return whole }
+            return offering(whole, item, bubble: CGRect(x: col.right, y: top, width: 0, height: whole.height - top), context: context)
         }
         let first = block.flags.contains(.firstInItem) || leaf?.opens == true, last = block.flags.contains(.lastInItem)
         let maxText = Self.mostWords(col)
@@ -40,11 +43,12 @@ extension MacAgentPanePresenter {
             return PlacedRect(rect: CGRect(x: left, y: top, width: textWidth + 2 * Bubble.pad.width, height: bottom - top), color: MacColor.bubble.index,
                               radius: corners == 0 ? 0 : 12, corners: corners)
         }
+        func offers(_ laid: LaidBlock) -> LaidBlock { last ? offering(laid, item, bubble: bubble(to: laid.height).rect, context: context) : laid }
         if let leaf {
             // Read by the page already (`cv-user__markdown`, or words as typed): its own blocks in the bubble.
             var laid = rich(block, leaf, item: item, top: top + over, col: Column(left: words, right: words + textWidth + 1), context: context)
             guard let fold = item.fold, context.boxed, !leaf.isUnder else {
-                return laid.with(height: laid.height + under, under: [bubble(to: laid.height + under)], glyphs: date)
+                return offers(laid.with(height: laid.height + under, under: [bubble(to: laid.height + under)], glyphs: date))
             }
             if !fold.open { laid = laid.fading() }
             guard last || leaf.endsWords && (block.kind != .codeLine || block.flags.contains(.lastInGroup)) else {
@@ -54,7 +58,7 @@ extension MacAgentPanePresenter {
             let row = moreRow(fold, action: "toggle", in: CGRect(x: left, y: laid.height, width: textWidth + 2 * Bubble.pad.width, height: Bubble.more + under),
                               left: words, line: 20, context: context)
             let bottom = laid.height + Bubble.more + under
-            return laid.with(height: bottom, under: [bubble(to: bottom)], glyphs: date + row.glyphs, controls: row.controls)
+            return offers(laid.with(height: bottom, under: [bubble(to: bottom)], glyphs: date + row.glyphs, controls: row.controls))
         }
         var builder = DisplayBuilder()
         item.text.withUnsafeBufferPointer { bytes in
@@ -72,7 +76,7 @@ extension MacAgentPanePresenter {
         let joined = block.kind == .codeLine || block.kind == .listItem || block.kind == .table
         let bottom = text.bottom + (last ? under : (joined ? 0 : 22.75))
         text.glyphs += date
-        return finish(text, height: bottom, rects: [bubble(to: bottom)])
+        return offers(finish(text, height: bottom, rects: [bubble(to: bottom)]))
     }
 
     private static func mostWords(_ col: Column) -> CGFloat { (col.right - col.left) * Bubble.share - 2 * Bubble.pad.width }

@@ -361,6 +361,12 @@ public final class TranscriptViewport {
             if !changed { break }
             pieces = document.pieces(in: offset, height: height)
         }
+        // What hangs from a block just over the top shows there still.
+        for index in stride(from: (pieces.first?.index ?? 0) - 1, through: max(0, (pieces.first?.index ?? 0) - 3), by: -1) {
+            guard let laid = document.cachedBlock(index), let foot = laid.reach.map(\.maxY).max() else { continue }
+            let top = end(of: index) - Double(laid.height)
+            if top + Double(foot) > offset { pieces.insert(.init(index: index, top: top, bands: []), at: 0) }
+        }
         // Each block on a whole pixel of its own drew a line under one 42.75 tall a pixel from where the page has it (verify on
         // 768eb1fe, M1: 0 and -1 by turns down one reply).
         let snaps = document.presenter.snapsEdges, start = snaps ? snapped(offset) : offset

@@ -140,12 +140,15 @@ final class TranscriptRenderer {
             if let control, control.block == block { return .control(control.index) }
             return link.flatMap { $0.block == block ? .link($0.index) : nil }
         }
-        /// The item under the pointer: its icons that reveal on hover draw.
-        var hoveredItem: Int?
-        /// The code card under the pointer (its lines' blocks): its corner buttons draw.
+        /// The code card under the pointer (its lines' blocks): the text under its corner buttons goes.
         var hoveredCard: Range<Int>?
-        /// The blocks of the item the pointer's own brings out: its buttons draw.
-        var revealed: Range<Int>?
+        /// The rows whose buttons and time show, and the cards whose corner buttons do, each by its blocks, and how much of them.
+        var rows: [(blocks: Range<Int>, ink: Float)] = []
+        var cards: [(blocks: Range<Int>, ink: Float)] = []
+
+        static func ink(_ shown: [(blocks: Range<Int>, ink: Float)], _ block: Int) -> Float {
+            shown.reduce(0) { $1.blocks.contains(block) ? max($0, $1.ink) : $0 }
+        }
         var scrollIndicator: CGRect?
         /// Find's matches, while it is open.
         var finder: TranscriptFinder?
@@ -477,7 +480,7 @@ final class TranscriptRenderer {
             let top = Float(block.y) + shift
             let cut = held(0, in: block, fades: false, shift: shift, scale: scale)
             let faded = held(0, in: block, fades: true, shift: shift, scale: scale)
-            let over = overlay.hoveredCard?.contains(block.index) == true || overlay.revealed?.contains(block.index) == true
+            let card = Overlay.ink(overlay.cards, block.index), row = Overlay.ink(overlay.rows, block.index)
             if let active = overlay.control, active.block == block.index, active.index < block.block.controls.count {
                 let control = block.block.controls[active.index]
                 let fill = overlay.controlPressed ? control.pressed : control.hover
@@ -485,24 +488,29 @@ final class TranscriptRenderer {
                     for rect in control.filled {
                         let across = Self.pixels(Float(rect.minX) * scale, Float(rect.maxX) * scale, snaps: snaps)
                         let down = Self.pixels((top + Float(rect.minY)) * scale, (top + Float(rect.maxY)) * scale, snaps: snaps)
+                        var ink = color(fill)
+                        if control.isOff { ink.w *= 0.5 }
                         instances.append(QuadInstance(
                             origin: SIMD2(across.at, down.at), size: SIMD2(across.length, down.length), uv: .zero,
-                            color: color(fill), radius: control.radius * scale, corners: 15, kind: 2 | cut))
+                            color: ink, radius: control.radius * scale, corners: 15, kind: 2 | cut))
                     }
                 }
             }
             let hovered = overlay.control?.block == block.index ? overlay.control?.index : nil
             for icon in block.block.icons {
-                if !icon.isDrawn(hovered: over) { continue }
+                let shows = icon.ink(card: card, row: row)
+                guard shows > 0 else { continue }
                 let ink = block.block.hoverInk(at: CGPoint(x: icon.rect.midX, y: icon.rect.midY), hovered: hovered) ?? icon.color
                 guard let entry = atlas.icon(named: icon.name, size: icon.rect.size, outline: icon.outline) else { continue }
                 // An equation's part goes with its words.
                 let slide = icon.outline == nil ? Slide() : scrolled(block, scale: scale, veiled: false)
+                var paint = tint(icon.tint, in: block.block) ?? color(ink)
+                paint.w *= shows
                 instances.append(QuadInstance(
                     origin: SIMD2(Self.whole(Float(icon.rect.minX) * scale - slide.by), Self.whole((top + Float(icon.rect.minY)) * scale)),
                     size: SIMD2(Float(entry.width), Float(entry.height)),
                     uv: SIMD4(Float(entry.x), Float(entry.y), Float(entry.width), Float(entry.height)),
-                    color: tint(icon.tint, in: block.block) ?? color(ink), radius: 0, corners: 0, kind: 4 | (icon.outline == nil ? cut : faded), clip: slide.clip))
+                    color: paint, radius: 0, corners: 0, kind: 4 | (icon.outline == nil ? cut : faded), clip: slide.clip))
             }
             /// On whole pixels, as a browser places an image: a fractional edge would lose a column (verifier on 215a408: the 34 pt
             /// chip drew 33 px wide). Its outline goes over it, on the same pixels (a browser paints an outline above the image).
@@ -563,8 +571,7 @@ final class TranscriptRenderer {
         var roleColors: [SIMD4<Float>] = (0..<256).map { color(ColorIndex($0)) }
         let steps = Float(GlyphAtlas.subpixelSteps)
         for block in visible {
-            let top = Float(block.y) + shift
-            let item = Int(document.blocks[block.index].item)
+            let top = Float(block.y) + shift, row = Overlay.ink(overlay.rows, block.index)
             let hovered = overlay.control?.block == block.index ? overlay.control?.index : nil
             let scrolls = scrolled(block, scale: scale, veiled: overlay.hoveredCard?.contains(block.index) == true)
             let glyphs = block.block.glyphs, faded = held(0, in: block, fades: true, shift: shift, scale: scale)
@@ -573,7 +580,7 @@ final class TranscriptRenderer {
                 let box = slide.clip
                 for index in run {
                     let glyph = glyphs[index]
-                    if !glyph.isDrawn(item: item, hovered: overlay.hoveredItem) { continue }
+                    if glyph.revealsOnHover, row <= 0 { continue }
                     let ink = hovered == nil ? nil
                         : block.block.hoverInk(at: CGPoint(x: CGFloat(glyph.x) + 1, y: CGFloat(glyph.y) - 4), hovered: hovered)
                     let penX = glyph.x * scale - slide.by
@@ -584,11 +591,13 @@ final class TranscriptRenderer {
                     guard let entry = atlas.entry(font: glyph.font, glyph: glyph.glyph, subpixel: subpixel) else { continue }
                     let baseline = Self.whole((top + glyph.y) * scale)
                     let own = match?.holds(glyph) == true ? match?.ink : tint(glyph.tint, in: block.block)
+                    var paint = entry.color ? SIMD4(1, 1, 1, 1) : own ?? roleColors[Int(ink ?? glyph.color)]
+                    if glyph.revealsOnHover { paint.w *= row }
                     instances.append(QuadInstance(
                         origin: SIMD2(whole + Float(entry.left), baseline - Float(entry.top)),
                         size: SIMD2(Float(entry.width), Float(entry.height)),
                         uv: SIMD4(Float(entry.x), Float(entry.y), Float(entry.width), Float(entry.height)),
-                        color: entry.color ? SIMD4(1, 1, 1, 1) : own ?? roleColors[Int(ink ?? glyph.color)],
+                        color: paint,
                         radius: 0, corners: 0, kind: (entry.color ? 1 : 0) | faded, clip: box))
                 }
             }

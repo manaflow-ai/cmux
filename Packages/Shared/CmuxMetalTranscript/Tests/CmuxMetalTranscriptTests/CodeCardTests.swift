@@ -140,20 +140,24 @@ struct CodeCardTests {
         let dot = CGContext(data: nil, width: 16, height: 16, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage()
         surface.renderer.atlas.iconSource = { _, _, _ in dot }
+        var now = 0.0
+        /// The buttons that show once those of the last pointer are gone.
         func icons() -> Int {
+            now += 1
             surface.renderer.build(surface.viewport.frame().blocks, document: document,
-                                   overlay: .init(hoveredItem: surface.hoveredItem, hoveredCard: surface.hoveredCard), scale: 1, width: 700)
+                                   overlay: .init(hoveredCard: surface.hoveredCard, cards: surface.reveal.inks(now, cards: true) { document.blocks(of: $0) }),
+                                   scale: 1, width: 700)
             return surface.renderer.instances.count { $0.kind == 4 }
         }
         #expect(icons() == 0)
-        surface.hover(at: try card.point(1))
+        surface.hover(at: try card.point(1), now: now)
         #expect(surface.hoveredCard == lines[0]..<(lines[1] + 1) && icons() == 2)
         let box = try #require(document.laidBlock(lines[0]).block.sideways)
         // Two 26 px buttons and 5 to the ring; the line's end stays 60 + 5 clear.
         #expect(box.veil == 57 && abs(box.content - (163 * 7.2246 + 14.72 + 65)) < 0.1)
         let clips = Set(surface.renderer.instances.filter { $0.kind == 0 && $0.clip.y > 0 }.map(\.clip.y))
         #expect(clips.contains(700 - 16 - 1 - 57) && clips.count <= 2)
-        surface.hover(at: nil)
+        surface.hover(at: nil, now: now)
         #expect(surface.hoveredCard == nil && icons() == 0)
     }
 

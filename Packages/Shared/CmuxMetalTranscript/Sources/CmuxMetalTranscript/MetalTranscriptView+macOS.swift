@@ -244,7 +244,7 @@ public final class MetalTranscriptNSView: NSView {
 
     /// Runs the control `ref` as a click on it does.
     public func press(_ ref: TranscriptControlRef) {
-        guard let (itemID, control) = surface.document.control(ref) else { return }
+        guard let (itemID, control) = surface.document.control(ref), !control.isOff else { return }
         surface.viewport.pressed = (itemID, control.action)
         onControl?(itemID, control.action)
     }

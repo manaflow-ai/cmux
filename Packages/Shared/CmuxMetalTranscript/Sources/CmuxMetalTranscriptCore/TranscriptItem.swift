@@ -38,6 +38,8 @@ public struct TranscriptItem: Sendable {
     public var ink: CodeInk?
     /// The part of a tool call's drawn title that Find reads, UTF-16; nil: it is a summary, which Find leaves out.
     public var searched: Range<Int>?
+    /// Its buttons and its time, which come with the pointer.
+    public var offer: RowOffer?
 
     public init(
         id: String,

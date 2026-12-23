@@ -17,20 +17,23 @@ public final class TranscriptSurface {
     public var hoveredControl: TranscriptControlRef? { didSet { if hoveredControl != oldValue { needsDraw = true } } }
     /// The link under the pointer.
     public var hoveredLink: TranscriptLinkRef? { didSet { if hoveredLink != oldValue { needsDraw = true } } }
-    /// The item under the pointer (``PlacedIcon/revealsOnHover``).
+    /// The item under the pointer.
     public var hoveredItem: Int? { didSet { if hoveredItem != oldValue { needsDraw = true } } }
     /// The code card under the pointer (its lines' blocks).
     private(set) var hoveredCard: Range<Int>? { didSet { if hoveredCard != oldValue { needsDraw = true } } }
 
-    /// The blocks of the item the pointer's own brings out (``TranscriptPresenter/revealed(by:in:)``).
-    private(set) var revealed: Range<Int>? { didSet { if revealed != oldValue { needsDraw = true } } }
+    /// What the pointer brings out, on its way in and out.
+    var reveal = HoverReveal()
 
     /// The pointer is at `point` now (nil: off the transcript).
-    func hover(at point: CGPoint?) {
+    func hover(at point: CGPoint?, now: Double = CACurrentMediaTime()) {
         hoveredItem = point.flatMap { viewport.item(at: $0) }
-        revealed = hoveredItem.flatMap { document.presenter.revealed(by: $0, in: document.items) }.map(document.itemRange(ofItem:))
         hoveredLink = point.flatMap { viewport.linkRef(at: $0) }
         hoveredCard = point.flatMap { viewport.card(at: $0) }
+        var places = (hoveredItem.map { document.presenter.revealed(by: $0, in: document.items) } ?? []).map { document.place(ofItem: $0) }
+        if let hoveredCard { places.append(document.place(ofCard: hoveredCard)) }
+        reveal.point(on: places, elsewhere: hoveredItem != nil, now: now)
+        if reveal.isMoving(now) { needsDraw = true }
     }
     public var controlPressed = false { didSet { if controlPressed != oldValue { needsDraw = true } } }
     public internal(set) var needsDraw = true
@@ -74,6 +77,7 @@ public final class TranscriptSurface {
         document.setItems(items)
         hoveredControl = nil
         hover(at: nil)
+        reveal = HoverReveal()
         controlPressed = false
         selection = nil
         caret = nil
@@ -220,16 +224,16 @@ public final class TranscriptSurface {
                                                  controlPressed: controlPressed, scrollIndicator: nil,
                                                  shift: Float(-overscroll))
         overlay.link = hoveredLink
-        overlay.hoveredItem = hoveredItem
         overlay.hoveredCard = hoveredCard
-        overlay.revealed = revealed
+        overlay.rows = reveal.inks(now, cards: false, document.blocks(of:))
+        overlay.cards = reveal.inks(now, cards: true, document.blocks(of:))
         overlay.finder = finder.find == nil ? nil : finder
         if indicatorVisible { overlay.scrollIndicator = indicatorRect(width: layer.bounds.width / viewport.zoom) }
         renderer.draw(layer: layer, viewport: viewport, overlay: overlay, active: inMotion || indicatorVisible)
         lastVisible = viewport.lastFrameVisible
         onFrame?()
         // Fade window: keep drawing until it closes.
-        if indicatorVisible || viewport.sideways.isMoving || viewport.isJumping { needsDraw = true }
+        if indicatorVisible || viewport.sideways.isMoving || viewport.isJumping || reveal.isMoving(now) { needsDraw = true }
         return true
     }
 
