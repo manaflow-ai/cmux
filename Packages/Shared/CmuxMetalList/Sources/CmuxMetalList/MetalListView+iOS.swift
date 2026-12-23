@@ -247,6 +247,26 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
         idleTicks = 0
     }
 
+    /// Draws the frame due now and presents it with this turn's commit, not at the next display-link tick: the rows
+    /// reach the screen in the same update as the views this turn laid out, as a UICollectionView's cells do. The
+    /// phone's Workspaces list calls it for its first rows and for the search drawer's tuck, which a tick drew one or
+    /// two refreshes after the drawer (its open clip at 999fcb25: two frames of the drawer over no rows, where the
+    /// UICollectionView list showed one, over its rows). The engine first takes the scroll view's offset and insets,
+    /// which UIKit may not have told it of yet in this turn. Returns whether it drew.
+    @discardableResult
+    public func drawWithCommit() -> Bool {
+        guard window != nil, !surface.rendersOffMain else { return false }
+        if usesSystemInsets, abs(engine.contentInsetTop - (systemTop + extraTopInset)) > 0.25 { systemInsetsChanged() }
+        let offset = Double(scrollView.contentOffset.y) + systemTop
+        if !settingOffset, abs(engine.offset - offset) > 0.25 { engine.setOffset(offset) }
+        let inTransaction = surface.presentsWithTransaction
+        surface.presentsWithTransaction = true
+        defer { surface.presentsWithTransaction = inTransaction }
+        startLink()
+        return surface.drawIfNeeded(layer: metalView.metalLayer, now: max(engine.now, CACurrentMediaTime()),
+                                    waitsForDrawable: true)
+    }
+
     @objc private func tick(_ link: CADisplayLink) {
         refreshInterval = link.targetTimestamp - link.timestamp
         let dt = lastTick > 0 ? min(0.05, link.targetTimestamp - lastTick) : refreshInterval
