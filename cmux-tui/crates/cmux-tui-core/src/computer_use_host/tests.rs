@@ -417,6 +417,7 @@ fn approval_answer_reports_a_disconnected_control_link() {
         exited: Mutex::new(false),
         exit: Condvar::new(),
         replaced: AtomicBool::new(false),
+        controls: Mutex::new(None),
     });
     *lock(&host.inner.link) = Some(link);
     lock(&host.inner.asks).insert(
