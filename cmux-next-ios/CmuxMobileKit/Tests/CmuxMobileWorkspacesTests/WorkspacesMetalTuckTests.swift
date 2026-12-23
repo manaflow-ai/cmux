@@ -20,10 +20,12 @@ import UIKit
     /// (the top inset loses the field) and the content stays where it was on screen, as UIKit's did in the trace.
     final class DrawerScroll: UIScrollView {
         var collapsed = false
+        /// The moves that settled the tuck: the Metal controller draws that frame with the commit for each.
+        var settles = 0
         override var contentOffset: CGPoint {
             didSet {
                 setNeedsLayout()
-                PullDownSearchLists.offsetChanged(self)
+                if PullDownSearchLists.offsetChanged(self) { settles += 1 }
             }
         }
         override func layoutSubviews() {
@@ -74,6 +76,10 @@ import UIKit
         #expect(scroll.collapsed)
         #expect(scroll.adjustedContentInset.top == Self.openTop - Self.field)
         #expect(scroll.contentOffset.y == -(Self.openTop - Self.field))
+        // One move settled it, and only one says so: the list draws that frame with the collapse's commit, once.
+        #expect(scroll.settles == 1)
+        scroll.contentOffset.y += 1
+        #expect(scroll.settles == 1)
     }
 
     @Test func aCollectionViewKeepsItsTuckAsItWas() {

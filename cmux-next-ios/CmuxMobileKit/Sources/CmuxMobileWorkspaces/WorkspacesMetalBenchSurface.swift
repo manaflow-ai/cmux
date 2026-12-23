@@ -17,6 +17,8 @@ final class WorkspacesMetalBenchSurface: ListBenchSurface {
     private var phaseMax: [String: Double] = [:]
     /// Frames whose drawn rows left a 24 pt run uncovered mid-animation (`benchSlots`), since the last take.
     private var animatedGapFrames = 0
+    /// The surface's frame serial at the last take: the frames made since, against the frames presented.
+    private var madeSerial = 0
 
     /// Under the bench (`CMUX_LIST_BENCH`) it probes from the list's mount, so the open phase has its step timings
     /// as the old list's surface does.
@@ -114,6 +116,11 @@ final class WorkspacesMetalBenchSurface: ListBenchSurface {
         for (name, ms) in phaseMs { out["ms." + name] = (ms * 100).rounded() / 100 }
         for (name, ms) in phaseMax { out["msMax." + name] = (ms * 100).rounded() / 100 }
         out["n.animatedGapFrames"] = Double(animatedGapFrames)
+        // What reached the screen since the last take (each take ends one recording and begins the next).
+        let presents = list.surface.presents.end()
+        out.merge(WorkspacesMetalPresentCounters.counters(presents, framesMade: list.surface.frameSerial - madeSerial)) { _, new in new }
+        madeSerial = list.surface.frameSerial
+        list.surface.presents.begin()
         phaseMs = [:]
         phaseMax = [:]
         animatedGapFrames = 0

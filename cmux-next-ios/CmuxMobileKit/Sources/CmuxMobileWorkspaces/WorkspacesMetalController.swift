@@ -300,8 +300,10 @@ final class WorkspacesMetalController: NSObject {
         }
         pending = model
         if shownSections.isEmpty, !model.sections.isEmpty {
-            // The list's first rows show in the update that brought them (as the UIKit list's).
+            // The list's first rows show in the update that brought them (as the UIKit list's): drawn now, with this
+            // turn's commit, under the drawer that commit shows, not at the next display-link tick.
             applyPending()
+            list?.drawWithCommit()
             return
         }
         guard !applyScheduled else { return }
@@ -547,8 +549,9 @@ final class WorkspacesMetalController: NSObject {
         #if DEBUG
         openTrace.note("offset")
         #endif
-        // The search drawer's tuck at open settles in the collapse's own turn (`PullDownSearchLists.tuck`).
-        if let scroll = list?.scrollView { PullDownSearchLists.offsetChanged(scroll) }
+        // The search drawer's tuck at open settles in the collapse's own turn (`PullDownSearchLists.tuck`), and that
+        // frame shows with the commit that collapses the drawer.
+        if let list, PullDownSearchLists.offsetChanged(list.scrollView) { list.drawWithCommit() }
         noteScrollStep()
         realizeNearRows()
         pullToRefresh?.scrolled()

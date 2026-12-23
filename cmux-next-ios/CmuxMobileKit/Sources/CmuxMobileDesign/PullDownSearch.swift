@@ -72,12 +72,15 @@ public enum PullDownSearchLists {
     private static let settling = NSMapTable<UIScrollView, NSNumber>.weakToStrongObjects()
 
     /// A list that draws on its own display link calls this from its offset's observer: once the drawer of a tuck in
-    /// flight has collapsed, the list settles on its new top at once.
-    public static func offsetChanged(_ scroll: UIScrollView) {
+    /// flight has collapsed, the list settles on its new top at once. Returns whether it settled (the list then draws
+    /// that frame with the turn's commit, beside the collapsed drawer).
+    @discardableResult
+    public static func offsetChanged(_ scroll: UIScrollView) -> Bool {
         guard let below = settling.object(forKey: scroll),
-              Double(scroll.adjustedContentInset.top) < below.doubleValue else { return }
+              Double(scroll.adjustedContentInset.top) < below.doubleValue else { return false }
         settling.removeObject(forKey: scroll)
         scroll.setContentOffset(CGPoint(x: 0, y: -scroll.adjustedContentInset.top), animated: false)
+        return true
     }
 
     /// The drawer's field height as the tuck measured it (0: no tuck yet).

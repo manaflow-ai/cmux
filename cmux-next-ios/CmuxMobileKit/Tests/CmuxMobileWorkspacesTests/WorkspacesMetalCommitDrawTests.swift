@@ -1,0 +1,90 @@
+#if os(iOS)
+@preconcurrency import CmuxMetalList
+@preconcurrency import CmuxMetalListCore
+@testable import CmuxMobileDesign
+import CmuxMobileModel
+import Foundation
+import SwiftUI
+import Testing
+import UIKit
+@testable import CmuxMobileWorkspaces
+
+/// The Metal list's first rows reach the screen in the same update as the drawer above them, as a UICollectionView's
+/// cells do. The display link drew them one or two refreshes later: the open clip at 999fcb25 showed two frames of the
+/// search drawer over no rows where the UIKit list showed one, over its rows. The rows are drawn now, presented with
+/// the turn's commit (`MetalListView.drawWithCommit`), with no turn of the run loop and no tick.
+@MainActor
+@Suite(.serialized) struct WorkspacesMetalCommitDrawTests {
+    private func mounted() -> (UIWindow, WorkspacesMetalController, WorkspacesCollectionActions) {
+        let store = AppStore.mock()
+        let creator = WorkspaceCreator(store: store, backend: MockWorkspaceCreationBackend(latency: .zero))
+        let owner = WorkspacesList(store: store, creator: creator, open: { _ in })
+        let controller = WorkspacesMetalController(control: WorkspacesListControl())
+        let view = controller.makeView()
+        let screen = UIViewController()
+        view.frame = screen.view.bounds
+        view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        screen.view.addSubview(view)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = screen
+        window.makeKeyAndVisible()
+        window.layoutIfNeeded()
+        let actions = WorkspacesCollectionActions(
+            row: { model in WorkspaceListRow(model: model, host: owner).equatable() },
+            content: { _, _ in AnyView(EmptyView()) },
+            menu: { _, _ in nil },
+            swipe: { _, _ in nil },
+            refresh: nil
+        )
+        return (window, controller, actions)
+    }
+
+    @Test func theFirstRowsAreDrawnWithTheCommitThatBringsThem() throws {
+        let (window, controller, actions) = mounted()
+        defer { window.isHidden = true; withExtendedLifetime(controller) {} }
+        let list = try #require(controller.list)
+        let before = list.surface.frameSerial
+        controller.update(model: WorkspacesApplyPerFrameTests.model(50, version: 1), actions: actions,
+                          animated: false, membershipKey: 0)
+        // No run loop turn, no display tick: the frame with the rows is made, and goes with this turn's commit.
+        #expect(list.surface.frameSerial > before)
+        #expect(!list.engine.lastFrame.rows.isEmpty)
+        #expect(list.surface.transactionSerial == list.surface.frameSerial)
+    }
+
+    /// UIKit can move the scroll view's insets before it tells the list (the drawer's collapse, then the settle): the
+    /// frame drawn with the commit is at the scroll view's insets and offset, not the engine's stale ones.
+    @Test func theCommitsFrameTakesTheScrollViewsInsetsFirst() throws {
+        let (window, controller, actions) = mounted()
+        defer { window.isHidden = true; withExtendedLifetime(controller) {} }
+        controller.update(model: WorkspacesApplyPerFrameTests.model(50, version: 1), actions: actions,
+                          animated: false, membershipKey: 0)
+        let list = try #require(controller.list)
+        let top = Double(list.scrollView.adjustedContentInset.top)
+        list.engine.contentInsetTop = top + 54
+        list.setNeedsRedraw()
+        #expect(list.drawWithCommit())
+        #expect(abs(list.engine.contentInsetTop - top) < 0.5, "engine top \(list.engine.contentInsetTop), UIKit's \(top)")
+        #expect(abs(list.engine.lastFrame.offset - (Double(list.scrollView.contentOffset.y) + top)) < 0.5)
+    }
+
+    @Test func presentCountersSayWhatReachedTheScreen() {
+        // Five frames made, four shown; the last shown 50 ms after the one before.
+        let taken = ListPresentLog.Taken(
+            presents: [0, 1.0 / 60, 2.0 / 60, 2.0 / 60 + 0.05].enumerated().map { index, time in
+                ListPresentLog.Present(serial: index == 3 ? 5 : index + 1, time: time, reported: false)
+            },
+            gpuMs: [1, 2, 3, 4]
+        )
+        let counters = WorkspacesMetalPresentCounters.counters(taken, framesMade: 5)
+        #expect(counters["present.frames"] == 4)
+        #expect(counters["present.unshown"] == 1)
+        #expect(counters["present.reported"] == 0)
+        #expect(counters["present.max"] == 50)
+        #expect(counters["present.p95"] == 50)
+        #expect(counters["present.gpuP95"] == 4)
+        let none = WorkspacesMetalPresentCounters.counters(ListPresentLog.Taken(), framesMade: 0)
+        #expect(none["present.frames"] == 0 && none["present.max"] == 0)
+    }
+}
+#endif
