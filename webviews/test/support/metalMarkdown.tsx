@@ -142,8 +142,11 @@ export function gardenHost(held: ReadonlySet<string> = new Set()) {
   const released = new Promise<void>((done) => (release = done));
   const asked: string[] = [];
   const opened: unknown[] = [];
+  /** What any picture the page asks for has in it; it is not there without. */
+  const bytes: { of?: string } = {};
   const host = async (method: string, params: Record<string, unknown>) => {
     if (method === "link.openPath") opened.push(params);
+    if (method === "image.load") return { src: bytes.of };
     if (method !== "link.inspect") return undefined;
     const paths = params.paths as string[];
     asked.push(...paths);
@@ -153,7 +156,7 @@ export function gardenHost(held: ReadonlySet<string> = new Set()) {
       policy: { outsideRoots: "confirm", remoteImages: "click", clickFreeImageHosts: [], supportsFileLine: true },
     };
   };
-  return { host, asked, opened, release };
+  return { host, asked, opened, bytes, release };
 }
 
 /** The pane's state around the transcript: a started chat, a helper, listed chats, a place. Undone by `clear`. */
@@ -165,6 +168,7 @@ export async function gardenPane() {
   const { HelperLinksContext, createHelperLinkIndex } =
     await import("../../src/agent-session/acpmux/conversation/helperLinks");
   const { ArtifactContext } = await import("../../src/agent-session/acpmux/conversation/artifactPreview");
+  const { ImageViewerContext } = await import("../../src/agent-session/acpmux/conversation/imageViewerContext");
   const { setSessionRefResolver, resetSessionRefs } =
     await import("../../src/agent-session/acpmux/conversation/sessionRefs");
   const { rememberSentAnnotations } = await import("../../src/agent-session/acpmux/annotations/annotationModel");
@@ -172,6 +176,8 @@ export async function gardenPane() {
   const { setLinkPlaces } = await import("../../src/agent-session/acpmux/chips/cmuxLinkPlaces");
   const opened: string[] = [];
   const open = (id: string) => void opened.push(id);
+  const viewed: { src: string; alt: string; path?: string }[] = [];
+  const view = (src: string, alt: string, path?: string) => void viewed.push({ src, alt, ...(path && { path }) });
   const chats = [
     { sessionId: "chat-beds", title: "Water the beds", harness: "codex", name: "beds" },
   ] as unknown as Parameters<InstanceType<typeof SessionHoverStore>["set"]>[0];
@@ -204,7 +210,9 @@ export async function gardenPane() {
       <SessionHoverContext.Provider value={{ store: hovers, open }}>
         <HelperLinksContext.Provider value={helpers}>
           <ArtifactContext.Provider value={() => open("panel")}>
-            <StartedMentionsContext.Provider value={started}>{transcript}</StartedMentionsContext.Provider>
+            <ImageViewerContext.Provider value={view}>
+              <StartedMentionsContext.Provider value={started}>{transcript}</StartedMentionsContext.Provider>
+            </ImageViewerContext.Provider>
           </ArtifactContext.Provider>
         </HelperLinksContext.Provider>
       </SessionHoverContext.Provider>
@@ -216,7 +224,7 @@ export async function gardenPane() {
     resetSessionRefs();
     resetLinkStore();
   };
-  return { around, opened, clear };
+  return { around, opened, viewed, clear };
 }
 
 /** A chat with a turn for each of `replies`, each reply whole. */
