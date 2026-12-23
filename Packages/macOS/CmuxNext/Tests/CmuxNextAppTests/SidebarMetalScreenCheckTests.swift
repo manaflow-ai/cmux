@@ -1,5 +1,6 @@
 import AppKit
 import CmuxMetalListCore
+import CmuxNextWakeups
 @testable import CmuxNextSidebar
 import Metal
 import QuartzCore
@@ -92,6 +93,43 @@ struct SidebarMetalScreenCheckTests {
         #expect(check().lagging, "the frame on screen at the old offset does not lag")
         draw()
         #expect(!check().lagging)
+    }
+
+    /// A scroll a display link's callback made (a fling's tick) draws its frame before that callback returns: macOS's
+    /// update cycle flushes the transaction right after the display links' callbacks (AppKit `stepTransactionFlush`),
+    /// before the run loop's before-waiting observers, so a frame left for the turn's end goes out a commit after the
+    /// views the scroll moved. Regression: r21 drew only at the turn's end, and its n5000 over-list fling on cmux19
+    /// showed rows off the grid or empty slots in 512 of 583 recorded frames (old 0 of 584).
+    @Test func aScrollInADisplayLinksCallbackDrawsItsFrameBeforeTheCycleFlushes() throws {
+        let host = SidebarListBenchHost()
+        let subject = host.current().subject
+        defer {
+            subject.hostView.window?.close()
+            SidebarMetalList.force(subject.list, false)
+        }
+        _ = ListBenchAppearance.settle("light", view: subject.hostView)
+        try SidebarMetalStuckFoldTests.settleHost(subject)
+        SidebarMetalList.force(subject.list, true)
+        let metal = try #require(subject.list.metal, "the Metal list did not attach")
+        subject.load(try #require(ListFixture.named("n500"), "no n500 fixture"))
+        SidebarMetalPinTests.show(subject)
+        try SidebarMetalStuckFoldTests.settleHost(subject)
+        settle(metal, subject)
+        #expect(SidebarMetalList.commitDraw & 2 != 0, "the frame scheduler's frame draws the Metal list's due frame")
+        let surface = metal.view.surface
+        let clip = try #require(subject.list.enclosingScrollView?.contentView)
+        let scheduler = FrameScheduler.forView(subject.list)
+        // Past the drawable gate's patience: no present comes back in a test, and a full gate would defer the frame.
+        Thread.sleep(forTimeInterval: 0.15)
+        let before = surface.frameSerial, inCycle = metal.counters.framesInCycle
+        subject.scrollOffset = 240
+        #expect(surface.frameSerial == before, "nothing draws in the scroll itself")
+        scheduler.frameDidFire()
+        let offset = SidebarMetalList.shownOffset(clip.bounds.minY, scale: clip.window?.backingScaleFactor ?? 2)
+        print("INCYCLE serial \(before)->\(surface.frameSerial) offset \(metal.view.engine.lastFrame.offset) clip \(offset) inCycle \(metal.counters.framesInCycle - inCycle) deferred \(surface.framesDeferred)")
+        #expect(surface.frameSerial > before, "the frame the scroll made due did not draw in the display link's callback")
+        #expect(abs(metal.view.engine.lastFrame.offset - offset) < 0.01, "the frame drawn is not at the clip's offset")
+        #expect(metal.counters.framesInCycle > inCycle)
     }
 
     private func settle(_ metal: SidebarMetalList, _ subject: SidebarListBenchSubject) {

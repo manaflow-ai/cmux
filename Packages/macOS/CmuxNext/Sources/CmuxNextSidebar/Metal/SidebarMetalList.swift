@@ -93,6 +93,23 @@ final class SidebarMetalList {
     /// timeout), and a pose that scrolled back to the top kept the frame from before the scroll (r19, the first build
     /// with it; today's views and the main-thread renderer of r16 and earlier showed neither). A bench build turns it on
     /// with the launch argument `-CmuxMetalListRenderThread YES`, to compare both on one build.
+    /// Where the due frame also draws inside macOS's update cycle, before the cycle flushes the main thread's transaction
+    /// (bench builds: launch argument `-CmuxMetalListCommitDraw N`): 1 in AppKit's display pass (`MetalListView.onDisplay`),
+    /// 2 after the window's frame scheduler has ticked its clients (`FrameScheduler.afterNextFrame`), 3 both, 0 neither
+    /// (r21: only at the turn's end). The cycle flushes the transaction inside its own run loop source (AppKit
+    /// `stepTransactionFlush`: the display links' callbacks, then the flush), before the run loop's before-waiting
+    /// observers, so a frame drawn only at the turn's end goes out a commit after the views the cycle moved. Regression:
+    /// r21's n5000 over-list fling on cmux19 showed rows off the grid or empty slots in 512 of 583 recorded frames, old
+    /// in 0 of 584; r20, which drew the tick's frame in the display link's callback, in some frames.
+    static var commitDraw: Int {
+        #if DEBUG || CMUX_BENCH_HOOKS
+        if UserDefaults.standard.object(forKey: "CmuxMetalListCommitDraw") != nil {
+            return UserDefaults.standard.integer(forKey: "CmuxMetalListCommitDraw")
+        }
+        #endif
+        return 3
+    }
+
     static var rendersOffMain: Bool {
         #if DEBUG || CMUX_BENCH_HOOKS
         return UserDefaults.standard.bool(forKey: "CmuxMetalListRenderThread")
@@ -109,6 +126,15 @@ final class SidebarMetalList {
         view.surface.rendersOffMain = Self.rendersOffMain
         view.surface.presentsWithTransaction = !Self.rendersOffMain
         view.drawsAtTurnEnd = !Self.rendersOffMain
+        let commitDraw = Self.rendersOffMain ? 0 : Self.commitDraw
+        view.displayDraws = commitDraw & 1 != 0
+        view.onDisplay = { [weak self] in self?.drawInCycle(flushes: false) }
+        if commitDraw & 2 != 0 {
+            view.onFrameMadeDue = { [weak self] in
+                guard let self, let list = self.list else { return }
+                FrameScheduler.forView(list).afterNextFrame(for: self) { [weak self] in self?.drawInCycle(flushes: true) }
+            }
+        }
         self.presenter = presenter
         presenter.owner = self
         images.onNew = { [weak view] key, image in view?.setImage(image, forKey: key) }
@@ -283,6 +309,19 @@ final class SidebarMetalList {
         guard flushScheduled else { return }
         flushScheduled = false
         flush()
+    }
+
+    /// Draws the due frame inside the update cycle, before it flushes the transaction (`commitDraw`): the frame goes out
+    /// in the commit that carries what made it due. `flushes`: the list's scheduled flush runs first (not in AppKit's
+    /// display pass, where the list's views must not change; the turn's end runs it).
+    func drawInCycle(flushes: Bool) {
+        if flushes { runScheduledFlush() }
+        if let list { hideRowViews(list) }
+        guard view.surface.wantsFrame, !(liveChanged && !flushes) else { return }
+        matchOverscan()
+        counters.rowsDrawnAhead += view.engine.layOutVisible()
+        if liveChanged { flush() }
+        presentDueFrame(inCycle: true)
     }
 
     /// Hands the list's state to the Metal view: a new snapshot when the layout changed, the rows whose drawing changed

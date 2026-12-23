@@ -104,11 +104,24 @@ extension SidebarMetalList {
     /// every drawable in use (`ListDrawableGate`) and left its frame for the next tick, while the commit moved the views:
     /// r20 n5000 over-list fling on cmux23 showed the hovered and live rows' views about 100 pt from the Metal rows,
     /// rows over each other and empty slots. A turn that moved a shown view's rows takes its drawable whatever the gate.
-    func presentDueFrame() {
+    func presentDueFrame(inCycle: Bool = false) {
         guard view.surface.presentsWithTransaction, view.engine.needsDisplay || view.hasDueTick, view.window != nil else { return }
+        let deferred = view.surface.framesDeferred
         if view.drawDueFrame(waitsForDrawable: viewsMoveApart()) {
             counters.framesWithCommit += 1
+            if view.surface.framesDeferred > deferred {
+                if viewShows() { counters.deferredWithView += 1 }
+            } else if inCycle {
+                counters.framesInCycle += 1
+            } else {
+                counters.framesAtTurnEnd += 1
+            }
         }
+    }
+
+    /// Whether one of the list's own row views shows (a hovered or live row, the stuck header, a block).
+    func viewShows() -> Bool {
+        list?.rowViews.values.contains { !$0.isHidden && $0.layer?.isHidden == false } ?? false
     }
 
     /// Whether this turn's frame is at another scroll offset than the frame on screen while one of the list's own
@@ -117,9 +130,10 @@ extension SidebarMetalList {
     /// (`FrameScheduler.windowIsOutOfSight`): the window's raw occlusion state says nothing visible for a window shown a
     /// moment ago (a display step's window: 4 of 27 fling commits still showed the views 100 pt from the rows).
     func viewsMoveApart() -> Bool {
-        guard let list, let window = view.window, view.engine.offset != view.engine.lastFrame.offset,
-              !FrameScheduler.windowIsOutOfSight(window) else { return false }
-        return list.rowViews.values.contains { !$0.isHidden && $0.layer?.isHidden == false }
+        guard list != nil, let window = view.window, view.engine.offset != view.engine.lastFrame.offset,
+              !FrameScheduler.windowIsOutOfSight(window), viewShows() else { return false }
+        if !window.occlusionState.contains(.visible) { counters.occlusionMisses += 1 }
+        return true
     }
 
     /// The Metal rows lay out as far past the clip as the list realizes its row views (`SidebarStyle.overscan`, three

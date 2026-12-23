@@ -53,6 +53,14 @@ public final class MetalListView: NSView {
     private var dueTickTime: CFTimeInterval?
     /// A tick in this turn left a frame due (motion) for the turn's draw.
     public var hasDueTick: Bool { dueTickTime != nil }
+    /// Draws in AppKit's display pass too (`onDisplay`, from `updateLayer`): each frame made due marks the view for
+    /// display, so the owner can draw it inside the update cycle, before the cycle flushes the transaction.
+    public var displayDraws = false
+    /// From AppKit's display pass while `displayDraws` (the owner draws its due frame).
+    public var onDisplay: (() -> Void)?
+    /// Each time a frame is made due (a change, a scroll, a tick in motion): the owner may arrange to draw it in the
+    /// update cycle (`FrameScheduler.afterNextFrame`).
+    public var onFrameMadeDue: (() -> Void)?
     private var tracking: NSTrackingArea?
     private var press: (rowID: String, region: String?, point: CGPoint)?
     private var hoverRegion: String?
@@ -85,6 +93,9 @@ public final class MetalListView: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     override public func makeBackingLayer() -> CALayer { metalLayer }
+    /// AppKit never draws into the Metal layer: its display pass only calls `updateLayer`.
+    override public var wantsUpdateLayer: Bool { true }
+    override public func updateLayer() { if displayDraws { onDisplay?() } }
     override public var isFlipped: Bool { true }
     override public var acceptsFirstResponder: Bool { acceptsKeyFocus }
     override public func acceptsFirstMouse(for event: NSEvent?) -> Bool { clickThrough }
@@ -172,6 +183,12 @@ public final class MetalListView: NSView {
         }
         link?.isPaused = false
         idleTicks = 0
+        frameMadeDue()
+    }
+
+    private func frameMadeDue() {
+        if displayDraws { needsDisplay = true }
+        onFrameMadeDue?()
     }
 
     @objc private func tick(_ link: CADisplayLink) {
@@ -184,7 +201,10 @@ public final class MetalListView: NSView {
         if drawsAtTurnEnd, surface.presentsWithTransaction, !surface.rendersOffMain {
             // The turn's end draws it, after whatever else this turn moves (a scroll, the list's views).
             drew = surface.wantsFrame
-            if drew { dueTickTime = link.targetTimestamp }
+            if drew {
+                dueTickTime = link.targetTimestamp
+                frameMadeDue()
+            }
         } else {
             drew = surface.drawIfNeeded(layer: metalLayer, now: link.targetTimestamp)
         }

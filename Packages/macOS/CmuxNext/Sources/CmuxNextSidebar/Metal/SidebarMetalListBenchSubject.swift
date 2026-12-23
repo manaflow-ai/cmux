@@ -150,6 +150,11 @@ public final class SidebarMetalListBenchSubject: ListBenchSubject {
         counters["metal.spinnerRows"] = Double(own.spinnerRows)
         counters["metal.spinnerChanges"] = Double(own.spinnerChanges)
         counters["metal.liveFallbacks"] = Double(own.liveFallbacks)
+        counters["metal.framesInCycle"] = Double(own.framesInCycle)
+        counters["metal.framesAtTurnEnd"] = Double(own.framesAtTurnEnd)
+        counters["metal.deferredWithView"] = Double(own.deferredWithView)
+        counters["metal.occlusionMisses"] = Double(own.occlusionMisses)
+        counters["metal.commitDraw"] = Double(SidebarMetalList.rendersOffMain ? 0 : SidebarMetalList.commitDraw)
         counters["metal.drawMaxConfigureMs"] = own.drawMaxConfigureMs
         counters["metal.drawMaxSettleMs"] = own.drawMaxSettleMs
         counters["metal.drawMaxCompileMs"] = own.drawMaxCompileMs

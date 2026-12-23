@@ -16,6 +16,13 @@ extension SidebarMetalList {
         var rowsDrawnAhead = 0
         /// Frames drawn before the turn's commit and presented with it (`presentDueFrame`).
         var framesWithCommit = 0
+        /// Frames drawn inside the update cycle, before its transaction flush (`drawInCycle`), and frames drawn at the
+        /// turn's end, after it (a commit behind the views the cycle moved).
+        var framesInCycle = 0, framesAtTurnEnd = 0
+        /// Frames the drawable gate deferred while one of the list's own views showed (that commit shows the view apart
+        /// from the Metal rows), and turns whose window's raw occlusion state said hidden while the app's sight rule said
+        /// in sight (`viewsMoveApart`, r21's gate bypass read the raw state).
+        var deferredWithView = 0, occlusionMisses = 0
         /// Live rows drawn by their own views, and times a row turned live or stopped (`liveRows`).
         var spinnerRows = 0, spinnerChanges = 0
         /// Live rows the Metal list drew because their own view was not shown at their slot (`viewOwns`).

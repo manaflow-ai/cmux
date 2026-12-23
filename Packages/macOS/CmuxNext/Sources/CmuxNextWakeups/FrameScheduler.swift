@@ -91,6 +91,8 @@ public final class FrameScheduler: NSObject {
 
     public let name: String
     public private(set) weak var window: NSWindow?
+    /// One-shot work per owner after the next link frame has ticked every client (`afterNextFrame`).
+    private var afterFrame: [ObjectIdentifier: @MainActor () -> Void] = [:]
     private let isScreenHost: Bool
     private(set) var clients: [ObjectIdentifier: FrameClient] = [:]
     /// The budgeted clients, the one that ran least recently first: a class's budget goes to them
@@ -358,11 +360,24 @@ public final class FrameScheduler: NSObject {
         armStall()
     }
 
+    /// Runs `body` once, after the next link frame has ticked every client, still inside the display link's callback:
+    /// on macOS's update cycle that is before the cycle flushes the main thread's transaction (AppKit
+    /// `stepTransactionFlush` dispatches the display links, then flushes), so what `body` draws goes out with what the
+    /// clients moved. One per `owner`: a later call replaces an earlier one not yet run.
+    public func afterNextFrame(for owner: AnyObject, _ body: @escaping @MainActor () -> Void) {
+        afterFrame[ObjectIdentifier(owner)] = body
+    }
+
     /// One display frame (the link's tick; tests call it directly).
     public func frameDidFire(timestamp: CFTimeInterval? = nil, refreshInterval: Double? = nil) {
         lastLinkFrame = timestamp ?? mediaTime()
         stalls = 0
         deliver(timestamp: timestamp, refreshInterval: refreshInterval)
+        if !afterFrame.isEmpty {
+            let after = afterFrame
+            afterFrame = [:]
+            for body in after.values { body() }
+        }
         if clients.isEmpty { pause() } else { armStall() }
     }
 
