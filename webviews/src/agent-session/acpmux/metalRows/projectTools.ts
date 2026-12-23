@@ -373,7 +373,7 @@ class ToolProjection {
     const { under, copies } = card;
     const rows = detailRows(line.id, under);
     this.drawn.parts.push(...rows);
-    if (copies !== undefined) this.drawn.press.set(resultId(line.id), () => void copyTextResult(copies));
+    if (copies !== undefined) this.drawn.press.set(resultId(line.id), () => copyTextResult(copies));
     for (const row of rows) this.rendered(row);
   }
 
@@ -436,7 +436,7 @@ class ToolProjection {
         row.open = true;
         row.text = head.rest;
       }
-      this.drawn.press.set(id, () => thoughtChoices.set(key, !(thoughtChoices.get(key) ?? opens)));
+      this.drawn.press.set(id, () => void thoughtChoices.set(key, !(thoughtChoices.get(key) ?? opens)));
     }
     this.drawn.parts.push(row);
   }

@@ -1,6 +1,7 @@
 // A row with a card or context of its own, read from what its component drew (CapturedRow.tsx): its
 // words, its counts, its buttons. A button is `b<n>`, the nth one in the row, so a press finds the
 // same one in the row React has on screen.
+import { firstLine } from "../../../ui/titleTooltips";
 import { commandFolder } from "../conversation/commandFolder";
 import { menuPartAt } from "../conversation/menuParts";
 import { turnFiles } from "../diff";
@@ -53,6 +54,9 @@ function words(node: Element | null | undefined, without = SKIPPED): string {
   node.childNodes.forEach(visit);
   return out.replace(/\s+/g, " ").trim();
 }
+
+/** What `node`'s tooltip says, a line as the page shows it (ui/titleTooltips.ts). */
+const tipOf = (node: Element | null | undefined) => firstLine(node?.getAttribute("title") ?? "");
 
 /** The part of `label` that Find reads in `node`, whose words it is (`data-find-skip`). */
 function findIn(node: Element, label: string, without = SKIPPED): Pick<MetalRow, "find"> {
@@ -169,20 +173,35 @@ class Reader {
     return at === undefined ? undefined : `b${at}`;
   }
 
+  /** Button `id` as it was read last. */
+  private was(id: string): MetalButton | undefined {
+    for (const { buttons } of this.from.last.values())
+      for (const button of buttons ?? []) if (button.id === id) return button;
+    return undefined;
+  }
+
   private buttons(within: Element, without?: string): MetalButton[] {
     return pressables(within).flatMap((node) => {
       if (without && node.closest(without)) return [];
-      const named = words(node) || node.getAttribute("aria-label") || node.title;
+      const id = this.action(node)!;
+      // A Copy whose words the clipboard took says so for a moment, which the app says by itself.
+      const was = node.hasAttribute("data-copied") ? this.was(id) : undefined;
+      if (was) return [was];
+      const title = tipOf(node);
+      const named = words(node) || node.getAttribute("aria-label") || title;
       const glyph = icon(node);
       if (!named) return [];
-      const tip = node.title === named ? "" : node.title;
+      const tip = title === named ? "" : title;
+      const said = node.getAttribute("aria-describedby");
+      const help = said && within.querySelector(`[id="${said}"]`)?.textContent;
       // One that cannot be pressed has why in its name too.
       const label = tip && named.endsWith(`: ${tip}`) ? named.slice(0, -tip.length - 2) : named;
-      const button: MetalButton = { id: this.action(node)!, label };
+      const button: MetalButton = { id, label };
       if (glyph) button.icon = glyph;
       if (node.matches(".cv-turn-error__primary")) button.primary = true;
       if (node.matches(":disabled, [aria-disabled='true']")) button.disabled = true;
       if (tip) button.tip = tip;
+      if (help) button.help = help;
       if (node.matches("[aria-pressed='true']")) button.on = true;
       if (node.matches("[aria-haspopup]")) button.menu = true;
       return [button];
@@ -319,9 +338,11 @@ class Reader {
       ? node
       : node.querySelector(".cv-worked__toggle[aria-expanded]");
     const toggle = this.action(pressed);
+    const tip = node.hasAttribute("data-retrying") && tipOf(node);
     this.add({
       id,
       k: header ? "head" : "live",
+      ...(tip && { tip }),
       ...(live && { state: "running" as const }),
       ...(live ? clockOf(label, id ? this.from.last.get(id)?.clock : undefined, this.from.now) : { label }),
       ...(node.hasAttribute("data-alone") && { alone: true as const }),
@@ -352,11 +373,15 @@ class Reader {
     const open = pressed !== null && isOpen(pressed);
     const outside = words(node.querySelector(".acpmux-edited-outside"));
     const status = words(node.querySelector(".acpmux-edited-undone"));
+    const tip = tipOf(node.querySelector(".acpmux-edited-name"));
+    const view = words(node.querySelector(".acpmux-edited-hover-label"));
     const sections = open ? [...node.querySelectorAll(".acpmux-edited-section")] : [];
     this.add({
       k: "edit",
       label: words(node.querySelector(".acpmux-edited-name, .acpmux-worklog-headline > span")),
       counts: counts(node.querySelector(".acpmux-edited-head") ?? node),
+      ...(tip && { tip }),
+      ...(view && { view }),
       ...((outside || status) && { word: [outside, status].filter(Boolean).join(" · ") }),
       ...(pressed && { toggle: this.action(pressed) }),
       ...(open && { open }),
@@ -418,10 +443,12 @@ class Reader {
     const toggle = this.action(pressed);
     const open = pressed !== null && isOpen(pressed);
     const name = words(node.querySelector(".cv-received__from, .cv-agentmsg__name, .cv-received__sender"));
+    const about = tipOf(node.querySelector(".cv-received__mark[title], .cv-received__from[title]"));
     const { message } = this.from.row.incoming?.kind === "message" ? this.from.row.incoming : { message: undefined };
     this.add({
       k: "received",
       label: name,
+      ...(about && { tip: about }),
       ...(open ? {} : { word: node.querySelector(PREVIEW)?.textContent?.trim() ?? "" }),
       icon: icon(node.querySelector(".cv-received__mark, .cv-agentmsg__icon")),
       tone: agentTone(message?.sessionId ?? message?.name ?? name),

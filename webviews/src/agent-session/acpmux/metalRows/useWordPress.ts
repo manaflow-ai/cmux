@@ -19,6 +19,7 @@ import { openNeedsYou } from "../needsYou/links";
 import { useStartedMentions } from "../started/startedSessionCardModel";
 import { SubsessionContext } from "../subagents/subsessions";
 import type { Clips } from "./clips";
+import type { Copying } from "./drawn";
 import { blockAt } from "./md/place";
 import type { Reply } from "./md/reply";
 import type { MetalBlock } from "./md/schema";
@@ -27,8 +28,10 @@ import type { Pictures } from "./pictures";
 
 type Fence = Extract<MetalBlock, { b: "c" }>;
 
+type WordPress = (action: string, reply: Reply | undefined) => boolean | Copying;
+
 /// Runs `action`, of the words `reply`; false when it is no action of a Markdown.
-export function useWordPress(pictures: Pictures, clips: Clips): (action: string, reply: Reply | undefined) => boolean {
+export function useWordPress(pictures: Pictures, clips: Clips): WordPress {
   const subsessions = useContext(SubsessionContext);
   const mentions = useStartedMentions();
   const helpers = useHelperLinks();
@@ -39,10 +42,7 @@ export function useWordPress(pictures: Pictures, clips: Clips): (action: string,
   const openChat = subsessions?.openSender ?? subsessions?.open;
   return (action, reply) => {
     // A card's corner Copy: its message as it was written. A prompt's own is in its row of buttons (actions.ts).
-    if (action === "copy" && reply?.words && !reply.words.content) {
-      void copyTextResult(reply.words.text);
-      return true;
-    }
+    if (action === "copy" && reply?.words && !reply.words.content) return copyTextResult(reply.words.text);
     const [, kind = "", rest = ""] = /^(\w+):([\s\S]*)$/.exec(action) ?? [];
     switch (kind) {
       case "path": {
@@ -92,12 +92,12 @@ export function useWordPress(pictures: Pictures, clips: Clips): (action: string,
       case "block": {
         const [place = "", what, index = ""] = rest.split(":");
         const block = reply && blockAt(reply.md, place);
-        if ((block?.b === "c" || block?.b === "peek") && what === "copy") void copyTextResult(block.code);
+        if ((block?.b === "c" || block?.b === "peek") && what === "copy") return copyTextResult(block.code);
         if (block?.b === "peek" && what === "open") openFile(block.path, block.from);
         if (block?.b === "hits" && what === "open") openFile(block.path, block.lines[Number(index || NaN)]?.n);
         if (block?.b === "c" && what === "panel") openArtifact?.(artifactOf(block));
         const table = block?.b === "t" && reply ? tableOf(reply, block) : undefined;
-        if (table && what === "copy") void copyTable(table, copyTextResult);
+        if (table && what === "copy") return copyTable(table, copyTextResult);
         if (table && what === "panel")
           openArtifact?.({ kind: "markdown", lang: "markdown", code: tableMarkdown(table), table: true });
         return true;

@@ -231,6 +231,10 @@ test("a menu opens under the button where the app has it, and Fork with Option d
   const rows = await open!.at(lastStep(scenario));
   const foot = rows.filter(({ k }) => k === "footer").at(-1)!;
   expect(foot.buttons!.find(({ id }) => id === "more")).toMatchObject({ menu: true, label: "More" });
+  const fork = foot.buttons!.find(({ id }) => id === "fork")!;
+  // What only a screen reader says is no tooltip.
+  expect(fork.help).toBe(translate("turn.forkDetail"));
+  expect(fork).not.toHaveProperty("tip");
   await open!.press(foot.id, "more", [40, 300, 24, 32]);
   const popUp = { left: 40, top: 300, right: 64, bottom: 332 };
   expect(reports).toEqual([expect.objectContaining({ text: "The beans are wet.", popUp })]);

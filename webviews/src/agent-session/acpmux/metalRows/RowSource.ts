@@ -11,8 +11,18 @@ import { sameJson } from "../sameJson";
 import { sameActions, type MetalActions } from "./actions";
 import type { AppRect } from "./appRect";
 import { sameRow } from "./diffRows";
-import { isCapture, nothing, sameBase, type Capture, type Drawn, type MetalEnv, type MetalTurnEnv } from "./drawn";
+import {
+  isCapture,
+  nothing,
+  sameBase,
+  type Capture,
+  type Copying,
+  type Drawn,
+  type MetalEnv,
+  type MetalTurnEnv,
+} from "./drawn";
 import type { Looking } from "./find";
+import { goNow, type Reveal } from "./go";
 import { Equations } from "./equations";
 import { spaced, under, type Older, type Spaced } from "./gaps";
 import { Replies, type Words } from "./md/replies";
@@ -147,6 +157,9 @@ export class RowSource {
   /** What Find looks for, and what the app was told of it. */
   private looking: Looking | undefined;
   private finds: MetalFind = CLOSED;
+  /** The row to bring into view, until the app is told, and the one it was told of last. */
+  private going: Reveal | undefined;
+  private gone: Reveal | undefined;
   private room = transcriptGapScale();
   /** The equations its rows have. */
   readonly equations: Equations;
@@ -207,6 +220,14 @@ export class RowSource {
   /** Find looks for something else, or for nothing. */
   look(looking: Looking | undefined): void {
     this.looking = looking;
+    this.flushSoon();
+  }
+
+  /** The page brings a row into view, for the app to do once it has the row; undefined: it no longer waits for one. */
+  go(reveal: Reveal | undefined): void {
+    // A chat's first list may take longer than the page waits.
+    if (!reveal && !this.went) return;
+    this.going = reveal;
     this.flushSoon();
   }
 
@@ -307,8 +328,8 @@ export class RowSource {
   }
 
   /** Runs a press on a drawn row's button, which the app has at `from`. A captured row's button is in its component: that row
-   * comes back. */
-  press(id: string, action: string, from?: AppRect): Capture | undefined {
+   * comes back. A copy says whether it went through. */
+  press(id: string, action: string, from?: AppRect): Capture | Copying | void {
     if (action === NEAR) {
       this.replies.near(id);
       return undefined;
@@ -326,10 +347,7 @@ export class RowSource {
       const has = (row: MetalRow) =>
         row.id === plain && (!press || row.buttons?.some((button) => button.id === action));
       for (const part of drawn.parts) if (isCapture(part) && this.lastOf(part.capture).some(has)) return part;
-      if (press) {
-        press(action, from);
-        return undefined;
-      }
+      if (press) return press(action, from);
     }
     return undefined;
   }
@@ -750,13 +768,16 @@ export class RowSource {
       ink: firstOf(this.ink, ({ runs }) => runs.length, INK_AT_ONCE),
       pics: settled ? firstOf(this.pics, ({ data = "" }) => data.length, PICS_AT_ONCE) : undefined,
       find: this.started || ops.length ? this.found() : undefined,
+      go: this.going && this.whole ? goNow(this.going, this.rows, (at) => this.pieces[at]?.laid) : undefined,
       ...this.equations.take(ops, this.list.length, this.generation),
     };
     // A list's first batch carries them; they alone send a batch only once the app has a list.
     const colors = this.colors.next(this.batch === 0);
     const look = this.looks.next(this.batch === 0);
-    const more = extra.ink ?? extra.pics ?? extra.find ?? extra.math ?? (this.started ? (colors ?? look) : undefined);
+    const more =
+      extra.ink ?? extra.pics ?? extra.find ?? extra.go ?? extra.math ?? (this.started ? (colors ?? look) : undefined);
     if (!ops.length && !more && !(this.open && this.whole) && !(this.sent && this.started)) return;
+    if (extra.go) [this.gone, this.going] = [this.going, undefined];
     if (colors) this.colors.sent(colors);
     if (look) this.looks.sent(look);
     this.started = true;
@@ -819,6 +840,7 @@ export class RowSource {
         return this.ports.gaveUp();
       }
       this.resync();
+      if (extra.go) this.going ??= this.gone;
     }
     this.send();
   }
@@ -836,7 +858,7 @@ export class RowSource {
   }
 }
 
-type Extra = Pick<MetalBatch, "ink" | "pics" | "find" | "math" | "fonts">;
+type Extra = Pick<MetalBatch, "ink" | "pics" | "find" | "go" | "math" | "fonts">;
 /** What the app is told of the page beside the rows (told.ts), on a batch's first part. */
 type PageNews = Pick<MetalBatch, "colors" | "look">;
 const CLOSED: MetalFind = { q: "" };

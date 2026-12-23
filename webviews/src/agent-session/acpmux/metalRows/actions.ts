@@ -6,7 +6,7 @@ import { promptActions, type ActionTurns, type PromptActions } from "../conversa
 import type { AcpmuxRow } from "../model";
 import { copyMarkdownResult } from "../richClipboard";
 import { markSeq, toggleMark } from "../threadMinimap/bookmarks";
-import type { MetalEnv, Press } from "./drawn";
+import type { Copying, MetalEnv, Press } from "./drawn";
 import { standIn, type AppRect } from "./appRect";
 import type { MetalButton } from "./schema";
 import type { EditBox } from "./useEditing";
@@ -50,7 +50,7 @@ export function sameActions(row: AcpmuxRow, was: MetalActions, now: MetalActions
   return OFFERS.every((key) => before[key] === after[key]);
 }
 
-type Run = (from?: AppRect) => void;
+type Run = (from?: AppRect) => Copying | void;
 
 /** Buttons in their order, and what a press of each runs. */
 export class Buttons {
@@ -74,7 +74,7 @@ export function addFork(buttons: Buttons, env: MetalEnv, seq: number | undefined
   const button = { id: "fork", icon: "agent.fork", label: t("turn.fork") };
   if (seq === undefined || unavailable !== undefined)
     return buttons.add({ ...button, disabled: true, ...(unavailable && { tip: unavailable }) });
-  buttons.add({ ...button, tip: t("turn.forkDetail") }, (from) => {
+  buttons.add({ ...button, help: t("turn.forkDetail") }, (from) => {
     if (from && openForkMenu(seq, standIn(from))) return;
     void forkWithFeedback(seq, () => env.fork?.(seq));
   });
@@ -110,7 +110,7 @@ export function promptButtons(row: AcpmuxRow, text: string, env: MetalEnv): Butt
   const { t, readOnly, actions } = env;
   const buttons = new Buttons();
   const { through, keepsEdit, forkThrough, forksLater, keepsFork } = promptActions(row, actions.turns);
-  buttons.add({ id: "copy", icon: "action.copy", label: t("turn.copy") }, () => void copyMarkdownResult(text));
+  buttons.add({ id: "copy", icon: "action.copy", label: t("turn.copy") }, () => copyMarkdownResult(text));
   const edit = { id: "edit", icon: "action.edit", label: t("message.edit") };
   if (through !== undefined) buttons.add(edit, () => env.edit?.(row));
   else if (keepsEdit) buttons.add({ ...edit, disabled: true, tip: t("turn.afterTurnEnds") });

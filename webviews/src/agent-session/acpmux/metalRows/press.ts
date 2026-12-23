@@ -15,12 +15,30 @@ const onScreen = (capture: Capture) =>
     ? document.querySelector<HTMLElement>(`.acpmux-row[data-row-id="${CSS.escape(capture.row.id)}"]`)
     : null;
 
+let copying: MutationObserver | undefined;
+/** Runs `copied` once `button` says that the clipboard took its words (conversation/CopyButton.tsx); any other never does. */
+function onCopied(button: HTMLElement, copied: () => void): void {
+  copying?.disconnect();
+  copying = new MutationObserver((_, own) => {
+    if (!button.hasAttribute("data-copied")) return;
+    own.disconnect();
+    copied();
+  });
+  copying.observe(button, { attributes: true, attributeFilter: ["data-copied"] });
+}
+
 /**
  * Clicks the button in the row React has on screen, where its menu or confirm opens, else in the
  * captured copy. A disclosure is the copy's, which the app draws: the row on screen follows it. `from`: where the app has
- * the button, for a menu to open there.
+ * the button, for a menu to open there. `copied`: it was a Copy, and the clipboard took its words.
  */
-export function pressCaptured(capture: Capture, action: string, host: HTMLElement | undefined, from?: AppRect): void {
+export function pressCaptured(
+  capture: Capture,
+  action: string,
+  host: HTMLElement | undefined,
+  copied: () => void,
+  from?: AppRect,
+): void {
   const at = /^b(\d+)$/.exec(action)?.[1];
   if (at === undefined) return;
   const shown = onScreen(capture);
@@ -28,6 +46,7 @@ export function pressCaptured(capture: Capture, action: string, host: HTMLElemen
   const theirs = shown ? pressables(shown)[Number(at)] : undefined;
   if (!mine || !isToggle(mine)) {
     const pressed = theirs ?? mine;
+    if (pressed) onCopied(pressed, copied);
     if (pressed && from) clickAt(pressed, from);
     else pressed?.click();
     return;

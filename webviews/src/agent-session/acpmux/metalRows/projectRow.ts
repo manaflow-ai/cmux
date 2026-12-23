@@ -211,8 +211,7 @@ function footer(row: AcpmuxRow, env: MetalEnv): Drawn | undefined {
   const buttons = new Buttons();
   const foot: MetalRow = { id: row.id, v: 0, k: "footer", ...(quiet && { quiet }) };
   if (!env.turn.messages) {
-    if (copy)
-      buttons.add({ id: "copy", icon: "action.copy", label: t("turn.copy") }, () => void copyMarkdownResult(copy));
+    if (copy) buttons.add({ id: "copy", icon: "action.copy", label: t("turn.copy") }, () => copyMarkdownResult(copy));
     const { seq, text } = row;
     const { forks } = env.turn;
     if (seq !== undefined && forks !== undefined && !env.readOnly)
@@ -234,9 +233,10 @@ function footer(row: AcpmuxRow, env: MetalEnv): Drawn | undefined {
       !quiet && env.turn.sendsAgain && (row.status === undefined || row.status === "completed") && offersRetry(row);
     if (((text && row.answerId) || again) && hasMessageMenuHost() && !env.readOnly) {
       const label = t("message.moreMenu");
-      buttons.add({ id: "more", icon: "action.more", label, menu: true }, (from) =>
-        from ? openMessageMenu(row.answerId ?? row.id, standIn(from)) : pressShown(row.id, label),
-      );
+      buttons.add({ id: "more", icon: "action.more", label, menu: true }, (from) => {
+        if (from) openMessageMenu(row.answerId ?? row.id, standIn(from));
+        else pressShown(row.id, label);
+      });
     }
     foot.at = row.at;
   }
