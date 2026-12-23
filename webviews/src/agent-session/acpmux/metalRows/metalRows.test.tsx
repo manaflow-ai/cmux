@@ -344,6 +344,27 @@ test("an opened card of edited files has them in one box right under it", async 
   expect(rows.filter((row) => row.run?.includes(card.id))).toHaveLength(3);
 });
 
+test("a thought's line says it is a title, that a blank line parts it from its text, and how long it took", async () => {
+  const b = new SimBuilder("thoughts", "a titled thought and a plain one").prompt("Plan the beds.");
+  b.think("**Weigh the soil**\n\nHeavy beds drain late.", { chunks: 4, chunkMs: 1_500 }).tool("cat soil.txt");
+  b.think("Sand drains.\nClay holds.", { chunks: 1 }).tool("cat beds.txt").say("Two beds, both raised.").turnEnd();
+  const scenario = b.build();
+  const pane = await chat(scenario);
+  await pane.at(lastStep(scenario));
+  await openAll(pane);
+  const thoughts = pane.app.rows.filter((row) => row.icon === "tool.thought");
+  expect(thoughts.map(({ label, heading, gap, took, text }) => ({ label, heading, gap, took, text }))).toEqual([
+    {
+      label: "Weigh the soil",
+      heading: true,
+      gap: true,
+      took: expect.stringMatching(/^[45]s$/),
+      text: "Heavy beds drain late.",
+    },
+    { label: "Sand drains.", heading: undefined, gap: undefined, took: undefined, text: "Clay holds." },
+  ]);
+});
+
 test("an opened edit is a card a file, which says where it has no line numbers and where nothing changed", async () => {
   const b = new SimBuilder("edits", "one call that changes three files").prompt("Move the beds.");
   const edits = [

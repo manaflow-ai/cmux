@@ -19,7 +19,7 @@ import { runScroll } from "../conversation/runScroll.experiment";
 import { tagWord } from "../conversation/tagWord";
 import { isQuietThought, isThought } from "../conversation/thoughts";
 import { thoughtChoices } from "../conversation/thoughtChoices";
-import { thoughtHead } from "../conversation/thoughtRowModel";
+import { thoughtHead, thoughtTime } from "../conversation/thoughtRowModel";
 import { callOutput, rowFailed, toolFailure, type ToolFailure } from "../conversation/toolFailure";
 import { failureWord } from "../conversation/toolFailureCauseModel";
 import {
@@ -338,12 +338,16 @@ class ToolProjection {
   private stepThought(item: AcpmuxActivity, id: string, lead: boolean, opens = lead && this.env.view !== "normal") {
     if (isQuietThought(item)) return;
     const head = thoughtHead(item.text.trim());
+    const took = thoughtTime(item);
     const row: MetalRow = {
       id,
       v: 0,
       k: "line",
       icon: "tool.thought",
       label: head.line || this.env.t("tools.thought"),
+      ...(head.title && { heading: true as const }),
+      ...(head.gap && { gap: true as const }),
+      ...(took && { took }),
     };
     if (head.rest) {
       const key = this.env.view === "normal" ? id : `${this.env.view}:${id}`;
