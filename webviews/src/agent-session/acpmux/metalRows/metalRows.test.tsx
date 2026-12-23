@@ -168,6 +168,18 @@ test("a failed turn's card comes with its words, and its Details opens from the 
   expect(opened.find((row) => row.id === card.id)!.open).toBe(true);
 });
 
+test("a failed turn that gave no answer has no buttons under it once a later turn went well", async () => {
+  const b = new SimBuilder("past", "a turn that failed, then one that did not").prompt("Water the ferns.");
+  b.tool("fill can").fail("The tap answered 503: dry well").prompt("Try the pond instead.").say("The ferns are wet.");
+  const scenario = b.turnEnd().build();
+  const pane = await chat(scenario);
+  const rows = await pane.at(lastStep(scenario));
+  expect(rows.some((row) => row.k === "error")).toBe(false);
+  const feet = rows.filter((row) => row.k === "footer");
+  expect(feet.map((row) => row.buttons?.length ?? 0)).toEqual([0, expect.any(Number)]);
+  expect(feet[1]!.buttons!.length).toBeGreaterThan(0);
+});
+
 /** The lines without what only one side writes: Markdown's marks, and the live line's words, which its
  * component changes by the wall clock, not the chat's. */
 const spoken = (lines: string[]) =>

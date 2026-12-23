@@ -386,6 +386,8 @@ class Reader {
   }
 
   private footer(node: Element): void {
+    // One with nothing to show at rest takes no line: its buttons come over the gap under the pointer (conversation.css).
+    if (node.matches(".cv-turn-actions--empty")) return this.add({ k: "footer" });
     this.add({
       k: "footer",
       buttons: this.buttons(node),
