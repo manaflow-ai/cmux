@@ -122,6 +122,9 @@ export type MetalRow = {
   heading?: true;
   gap?: true;
   cmd?: string;
+  /** The colours of `cmd`: stretches of it from its start, line ends counted, each one's length in UTF-16 units and its style as
+   * in `MetalInk`; past them it is plain. */
+  cmdInk?: number[];
   /** Around `cmd` in its shell card: the folder it ran in, how long it took, and a failed one's "Exit code 1". */
   folder?: string;
   took?: string;

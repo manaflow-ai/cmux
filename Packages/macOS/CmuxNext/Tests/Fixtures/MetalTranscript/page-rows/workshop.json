@@ -1236,6 +1236,14 @@
          "toggle": "toggle",
          "open": true,
          "cmd": "ls -la boxes",
+         "cmdInk": [
+          2,
+          5,
+          1,
+          0,
+          3,
+          4
+         ],
          "text": "box-1\nbox-2",
          "fold": {
           "more": "Show all output",
@@ -1332,6 +1340,18 @@
          "toggle": "toggle",
          "open": true,
          "cmd": "measure oak | tail -3",
+         "cmdInk": [
+          7,
+          5,
+          5,
+          0,
+          1,
+          6,
+          1,
+          0,
+          4,
+          5
+         ],
          "text": "4.2 m",
          "fold": {
           "more": "Show all output",
@@ -1385,6 +1405,14 @@
          "toggle": "toggle",
          "open": true,
          "cmd": "nail box-1 --to oak",
+         "cmdInk": [
+          4,
+          5,
+          7,
+          0,
+          4,
+          4
+         ],
          "text": "nail: box-1: no such nail",
          "fold": {
           "more": "Show all output",

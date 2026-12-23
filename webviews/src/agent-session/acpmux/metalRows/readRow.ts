@@ -6,6 +6,7 @@ import { menuPartAt } from "../conversation/menuParts";
 import { turnFiles } from "../diff";
 import type { AcpmuxRow } from "../model";
 import { agentTone } from "../subagents/agentTones";
+import { commandWords } from "./cmdInk";
 import { filePatch } from "./fileChange";
 import type { TakeMarkdown } from "../conversation/markdownReads";
 import type { Words } from "./md/replies";
@@ -221,7 +222,7 @@ class Reader {
     const said = (part: string) => words(node.querySelector(`.cv-shell__${part}`));
     const [folder, took, exit] = [said("folder"), said("time"), said("exit")];
     Object.assign(line, {
-      cmd: commandFolder(command).rest,
+      ...commandWords(commandFolder(command).rest),
       ...(output && { text: output, fold: outputFold(this.from.t) }),
       ...(folder && { folder }),
       ...(took && { took }),
