@@ -250,6 +250,12 @@ public final class AgentChatStore {
     public private(set) var configOptions: [ACPConfigOption] = []
     public private(set) var models: [ACPModelInfo] = []
     public private(set) var currentModelID: String?
+    /// Provider accounts the Mac offers for this chat, with the active route marked.
+    public private(set) var accounts: [AgentAccountChoice] = []
+    /// The account picked in a started chat, until the person confirms the switch or cancels it.
+    public private(set) var pendingAccountSwitch: AgentAccountChoice?
+    /// The fork this chat goes on in after an account switch, until the chat's owner opened it.
+    public private(set) var accountFork: String?
     /// Every mode the agent offers, as the Mac's menu lists them: the phone hides none (T45, Aziz:
     ///  "Everything should be allowed by default"). The Mac decides each switch, and a
     /// refusal it sends shows as it comes.
@@ -1013,6 +1019,32 @@ public final class AgentChatStore {
 
     public func setModel(_ id: String) { source.send(.setModel(id)) }
 
+    /// Only a choice offered for this session can change its binding. A chat with a message in it
+    /// asks first (``pendingAccountSwitch``): the switch drops the prompt cache and stops what runs.
+    public func setAccount(_ id: String?) {
+        guard let choice = accounts.first(where: { $0.id == id && $0.available && !$0.active }) else { return }
+        clientError = nil
+        if hasTurns || isRunning {
+            pendingAccountSwitch = choice
+        } else {
+            source.send(.setAccount(id, stopWork: false))
+        }
+    }
+
+    public func confirmAccountSwitch() {
+        guard let choice = pendingAccountSwitch else { return }
+        pendingAccountSwitch = nil
+        source.send(.setAccount(choice.id, stopWork: true))
+    }
+
+    public func cancelAccountSwitch() { pendingAccountSwitch = nil }
+
+    /// The fork to open, once.
+    public func takeAccountFork() -> String? {
+        defer { accountFork = nil }
+        return accountFork
+    }
+
     /// Retry on a finished turn: its prompt goes again with what it attached. An image only
     /// the Mac's record holds is read back first; one that can't be read goes without its
     /// bytes, so the send fails and the draft comes back instead of a prompt without it.
@@ -1438,6 +1470,10 @@ public final class AgentChatStore {
         case .modelsAvailable(let models, let current):
             self.models = models
             currentModelID = current
+        case .accountsAvailable(let accounts):
+            self.accounts = accounts
+        case .continuedInFork(let id):
+            accountFork = id
         case .modesAvailable(let modes, let current):
             self.modes = modes
             currentModeID = current

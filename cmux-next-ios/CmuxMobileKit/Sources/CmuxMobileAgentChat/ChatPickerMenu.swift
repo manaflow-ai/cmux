@@ -17,6 +17,8 @@ struct ChatPickerModel: Equatable {
     var models: [ACPModelInfo]
     var modes: [ACPMode]
     var currentModeID: String?
+    /// The provider accounts this chat may run on, the one in force marked `active`.
+    var accounts: [AgentAccountChoice]
     /// The chat's harness (the one its first message starts, before it started).
     var harness: String
     var harnessName: String
@@ -24,6 +26,8 @@ struct ChatPickerModel: Equatable {
     var agents: [AgentHarnessChoice]?
     /// The pickers on their own row (an accessibility text size): the model's name may take two lines.
     var ownRow: Bool
+    /// An accessibility text size: the account row leaves out its subtitle. A value, as `dark` is.
+    var largeText: Bool
     /// The brand mark's scale beside the model's name (``ComposerGlyphs/scale``).
     var markScale: CGFloat
     /// The effort chip right of the model, its levels with the model's default marked.
@@ -32,18 +36,20 @@ struct ChatPickerModel: Equatable {
     /// read, so the view has no dynamic property and its `==` alone decides a rebuild.
     var dark: Bool
 
-    @MainActor init(_ store: AgentChatStore, agentSwitch: ChatAgentSwitch?, ownRow: Bool, markScale: CGFloat, dark: Bool) {
+    @MainActor init(_ store: AgentChatStore, agentSwitch: ChatAgentSwitch?, ownRow: Bool, largeText: Bool, markScale: CGFloat, dark: Bool) {
         self.dark = dark
         loading = store.newChatPickerLoading
         currentModelID = store.currentModelID
         currentModelName = store.currentModelName
         models = store.models
         modes = store.modes
+        accounts = store.accounts
         currentModeID = store.currentModeID
         harness = store.newChatHarness ?? store.summary.harness
         harnessName = store.newChatHarness.map { AgentSessionSummary.displayName(harness: $0) } ?? store.summary.harnessDisplayName
         agents = agentSwitch?.agents
         self.ownRow = ownRow
+        self.largeText = largeText
         self.markScale = markScale
         effort = ChatEffortMenu(option: store.effortOption,
                                 harness: store.harnessChoices.first { $0.id == harness },
@@ -51,9 +57,10 @@ struct ChatPickerModel: Equatable {
     }
 
     /// The model picker is there: a model or a mode to pick, or the Mac's list still loading.
-    var hasModelPicker: Bool { loading || currentModelID != nil || !models.isEmpty || !modes.isEmpty }
+    var hasModelPicker: Bool { loading || currentModelID != nil || !models.isEmpty || !modes.isEmpty || !accounts.isEmpty }
     var hasModel: Bool { currentModelName != nil || currentModelID != nil }
     var currentModeName: String? { modes.first { $0.id == currentModeID }?.name }
+    var currentAccountName: String? { accounts.first(where: \.active)?.displayName }
     /// The chat's provider by its mark's family ("claude"), else its harness id.
     var family: String { AgentSenderIcon.family(harness) ?? harness }
 }
@@ -120,6 +127,7 @@ struct ChatPickerMenu: View, Equatable {
             }
             // An agent with modes and no models: its modes are what the chip picks.
             if model.models.isEmpty, model.currentModelID == nil, !model.modes.isEmpty { modeList }
+            if !model.accounts.isEmpty { Section { accountMenu } }
         } label: {
             modelLabel
                 // Loading: the chip's own shape, its words a placeholder bar until the Mac answers.
@@ -134,11 +142,40 @@ struct ChatPickerMenu: View, Equatable {
         .menuOrder(.fixed)
         // Nothing to open until the Mac answered.
         .disabled(model.loading)
-        .accessibilityLabel(model.loading || model.hasModel ? "Model" : "Mode")
+        .accessibilityLabel(model.loading || model.hasModel ? "Model" : (model.modes.isEmpty && !model.accounts.isEmpty ? "Account" : "Mode"))
         .accessibilityValue(model.loading ? Text("Loading")
-            : Text([model.currentModelName ?? model.currentModelID, model.currentModeName]
+            : Text([model.currentModelName ?? model.currentModelID, model.currentAccountName, model.currentModeName]
                 .compactMap { $0 }.joined(separator: ", ")))
         .accessibilityIdentifier("agentChat.composer.model")
+    }
+
+    /// The accounts this chat may run on, last in the menu: a pick moves the chat's next message to
+    /// it (`AgentChatStore.setAccount`, which asks first in a started chat). One turned off or signed
+    /// out is disabled and says why.
+    private var accountMenu: some View {
+        Menu {
+            ForEach(model.accounts) { account in
+                Toggle(isOn: Binding(
+                    get: { account.active },
+                    set: { if $0 { store.setAccount(account.id) } }
+                )) {
+                    Text(verbatim: account.available ? account.name : account.displayName)
+                    if !account.enabled { Text("Turned off") }
+                    else if !account.signedIn { Text("Signed out") }
+                    else if let email = account.email, account.displayName != account.name {
+                        Text(verbatim: email)
+                    }
+                }
+                .disabled(!account.available)
+            }
+        } label: {
+            Text("Account")
+            // The submenu pins this header above its rows: at accessibility sizes a long address
+            // would leave room for less than one account.
+            if !model.largeText, let name = model.currentAccountName { Text(verbatim: name) }
+        }
+        .menuOrder(.fixed)
+        .accessibilityIdentifier("agentChat.composer.account")
     }
 
     /// The model in force, first in the menu with the system's own checkmark and its provider under
@@ -209,7 +246,7 @@ struct ChatPickerMenu: View, Equatable {
                 AgentBrandMark(agent: family, size: (16 * model.markScale).rounded(), style: .brand)
                     .accessibilityHidden(true)
             }
-            Text(model.currentModelName ?? model.currentModelID ?? model.currentModeName ?? "Model")
+            Text(model.currentModelName ?? model.currentModelID ?? model.currentModeName ?? model.currentAccountName ?? "Model")
             if model.hasModel, let mode = model.currentModeID, mode != model.modes.first?.id, model.currentModeName != nil {
                 Image(systemName: ACPMode.pillSymbol(mode))
                     .font(.footnote.weight(.semibold))
