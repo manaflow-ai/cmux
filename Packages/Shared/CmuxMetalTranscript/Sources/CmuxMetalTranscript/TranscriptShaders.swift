@@ -1,5 +1,5 @@
-/// The transcript's one pipeline: instanced quads of four kinds (coverage glyph, color glyph, rounded rect,
-/// image). Compiled from source at startup so the package needs no metallib build step on either platform.
+/// The transcript's one pipeline: instanced quads of six kinds (coverage glyph, color glyph, rounded rect, image, icon and
+/// shadow). Compiled from source at startup so the package needs no metallib build step on either platform.
 enum TranscriptShaders {
     static let source = """
     #include <metal_stdlib>
@@ -12,8 +12,8 @@ enum TranscriptShaders {
         float4 color;    // straight sRGB
         float radius;    // pixels
         uint corners;    // 1 TL, 2 TR, 4 BR, 8 BL
-        uint kind;       // 0 coverage glyph, 1 color glyph, 2 rect, 3 image, 4 tinted mask (icons); from bit 8 on: its Band
-        float stroke;    // pixels: a border inside the rect's edge
+        uint kind;       // 0 coverage glyph, 1 color glyph, 2 rect, 3 image, 4 tinted mask (icons), 5 shadow; from bit 8 on: its Band
+        float stroke;    // pixels: a border inside the rect's edge; of a shadow, how far it blurs (its sigma)
         float4 strokeColor;
         float4 clip;     // pixels: left and right edge of its sideways box, and each edge's fade (below 0: an even one); right 0: none
     };
@@ -122,6 +122,29 @@ enum TranscriptShaders {
         return card.z > 0 && q.x > 0 && q.y > 0 ? clamp(0.5 - (length(q) - card.z), 0.0, 1.0) : 1.0;
     }
 
+    // The error function, to within 5e-4 (Abramowitz and Stegun 7.1.27).
+    float2 erf2(float2 x) {
+        float2 a = abs(x), d = 1.0 + (0.278393 + (0.230389 + (0.000972 + 0.078108 * a) * a) * a) * a;
+        d *= d;
+        return sign(x) * (1.0 - 1.0 / (d * d));
+    }
+
+    // How dark a rounded box's shadow is at `p` from its middle, `extent` being half its size: a Gaussian blur of the box, exact along
+    // each row, the rows in reach added up.
+    float shadow_ink(float2 p, float2 extent, float radius, float sigma) {
+        float from = clamp(-3.0 * sigma, p.y - extent.y, p.y + extent.y), to = clamp(3.0 * sigma, p.y - extent.y, p.y + extent.y);
+        const int rows = 8;
+        float height = (to - from) / float(rows), sum = 0.0;
+        for (int row = 0; row < rows; row++) {
+            float y = from + (float(row) + 0.5) * height;
+            float past = min(extent.y - radius - abs(p.y - y), 0.0);
+            float reach = extent.x - radius + sqrt(max(0.0, radius * radius - past * past));
+            float2 ends = 0.5 + 0.5 * erf2((p.x + float2(-reach, reach)) * (sqrt(0.5) / sigma));
+            sum += (ends.y - ends.x) * exp(-y * y / (2.0 * sigma * sigma)) / (2.5066283 * sigma) * height;
+        }
+        return sum;
+    }
+
     float4 quad_ink(Fragment in, texture2d<float> mono, texture2d<float> colorAtlas, texture2d<float> image) {
         constexpr sampler nearest(coord::pixel, filter::nearest);
         constexpr sampler linear(coord::normalized, filter::linear, mip_filter::nearest);
@@ -137,6 +160,12 @@ enum TranscriptShaders {
         case 4: {
             float coverage = colorAtlas.sample(nearest, in.uv).a;
             return float4(c.rgb * c.a * coverage, c.a * coverage);
+        }
+        case 5: {
+            // The quad runs three sigmas past the box on every side.
+            float2 extent = in.size * 0.5 - 3.0 * in.stroke;
+            float ink = c.a * shadow_ink(in.local - in.size * 0.5, extent, min(in.radius, min(extent.x, extent.y)), in.stroke);
+            return float4(c.rgb * ink, ink);
         }
         case 2: {
             float d = rounded_distance(in.local, in.size, in.radius, in.corners);

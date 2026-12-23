@@ -39,7 +39,7 @@ final class AgentPaneMetalPageRows {
     private var following: Bool?
     private lazy var ink = AgentPaneMetalPageAsk("agent-pane.metal.page-ink", AgentPaneMetalPageInkless.places) { [weak self] in self?.drew() }
     private lazy var equations = AgentPaneMetalPageAsk("agent-pane.metal.page-equations", AgentPaneMetalPageEquations.wanted) { [weak self] in self?.drew() }
-    private let readerRow = AgentPaneMetalReaderRow(), editor = AgentPaneMetalPageEditor(), unread = AgentPaneMetalPageUnread()
+    private let readerRow = AgentPaneMetalReaderRow(), editor = AgentPaneMetalPageEditor(), unread = AgentPaneMetalPageUnread(), notes = AgentPaneMetalPageNotes()
     /// How many of the page's changes the view drew, and what the last ones cost the main thread, ms (the debug state's).
     private(set) var changes = 0
     private(set) var costs: [Double] = []
@@ -73,6 +73,7 @@ final class AgentPaneMetalPageRows {
         drawn = nil
         editor.forget()
         unread.forget()
+        notes.forget(side?.view)
         guard wants || !first else { return }
         if wants, feed == nil {
             AgentPaneTailCache.shared.metalRows.useAppDisk()
@@ -88,6 +89,7 @@ final class AgentPaneMetalPageRows {
                 guard let post = params["batch"]?.stringValue else {
                     let says = { (what: String) in params[what]?.boolValue == true }
                     if says("gaveUp") { side?.giveUp() }
+                    if let note = params["showNote"] { AgentPaneMetalPageNotes.show(note, in: side?.view) }
                     keys?.hear(jump: says("jump"), copy: says("copy"), pressed: says("pressed"))
                     return .null
                 }
@@ -199,6 +201,7 @@ final class AgentPaneMetalPageRows {
         // Their own prompt: React goes to the latest message with a send, even scrolled up (VirtualTranscript `sendMoves`).
         if update.sent { side.followEnd() }
         if let find = update.find { side.view.setFind(find.look) }
+        if let new = update.notes { notes.took(new, side) }
         // Rows kept from the last opening are not in the page's list: it is asked about its own.
         if update.number != 0 { asking.formUnion(update.asks.subtracting(told)) }
     }
@@ -232,6 +235,7 @@ final class AgentPaneMetalPageRows {
         let viewport = side.view.surface.viewport, document = side.view.surface.document
         tell(pane, viewport)
         editor.drew(side, pane)
+        notes.drew(side, pane)
         if side.isSolo { unread.drew(side.view, pane) }
         if drawn.map({ $0 != 0 }) == true {
             if let code = ink.next(viewport, changes: changes) { pane.evaluateScript(Self.asks(for: code)) }

@@ -10,6 +10,10 @@ public final class TranscriptSurface {
     public let viewport: TranscriptViewport
     let renderer: TranscriptRenderer
     let finder: TranscriptFinder
+    /// The comments on its replies' words (TranscriptSurface+Notes.swift).
+    public let notes: NoteBoard
+    /// The selection is not on its way to another: the button was let go, or a key made it.
+    public internal(set) var selectionRests = false { didSet { if selectionRests != oldValue { needsDraw = true } } }
     /// The current match's way into view (TranscriptSurface+Find.swift).
     var seeking: FindSeek?
     public var selection: TranscriptSelection? { didSet { needsDraw = true } }
@@ -57,6 +61,7 @@ public final class TranscriptSurface {
         renderer.palette = presenter.palette(dark: false)
         viewport = TranscriptViewport(document: document)
         finder = TranscriptFinder(document: document)
+        notes = NoteBoard(viewport: viewport)
         viewport.onBackgroundLayout = { [weak self] in self?.setNeedsDraw() }
         viewport.onPictures = { [weak self] in self?.askPictures($0) }
     }
@@ -100,6 +105,7 @@ public final class TranscriptSurface {
     public func append(_ items: [TranscriptItem]) {
         document.append(items)
         finder.forget()
+        notes.forget()
         viewport.contentChanged()
         needsDraw = true
     }
@@ -145,6 +151,7 @@ public final class TranscriptSurface {
     func visibleChanged() {
         lastVisible = []
         finder.forget()
+        notes.forget()
         onFrame?()
     }
 
@@ -228,12 +235,14 @@ public final class TranscriptSurface {
         overlay.rows = reveal.inks(now, cards: false, document.blocks(of:))
         overlay.cards = reveal.inks(now, cards: true, document.blocks(of:))
         overlay.finder = finder.find == nil ? nil : finder
+        overlay.notes = notes
+        overlay.rests = selectionRests ? selection : nil
         if indicatorVisible { overlay.scrollIndicator = indicatorRect(width: layer.bounds.width / viewport.zoom) }
         renderer.draw(layer: layer, viewport: viewport, overlay: overlay, active: inMotion || indicatorVisible)
         lastVisible = viewport.lastFrameVisible
         onFrame?()
         // Fade window: keep drawing until it closes.
-        if indicatorVisible || viewport.sideways.isMoving || viewport.isJumping || reveal.isMoving(now) { needsDraw = true }
+        if indicatorVisible || viewport.sideways.isMoving || viewport.isJumping || reveal.isMoving(now) || notes.isMoving { needsDraw = true }
         return true
     }
 

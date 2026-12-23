@@ -32,7 +32,7 @@ extension MetalTranscriptNSView {
         case .stays(let onIt): return (point, onIt)
         case .takes(let selection):
             surface.selection = selection
-            selectionRests = true
+            surface.selectionRests = true
         case .clears(let position):
             surface.selection = nil
             surface.caret = position.map { TranscriptSelection(anchor: $0, focus: $0) }

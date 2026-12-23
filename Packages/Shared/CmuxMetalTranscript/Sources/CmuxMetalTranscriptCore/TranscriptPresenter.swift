@@ -33,6 +33,10 @@ public protocol TranscriptPresenter: AnyObject {
     /// Whether `item` is the transcript's chrome (a reply's action row) rather than content: copy leaves it out
     /// and never treats it as a tool call, and accessibility shows only its controls (each a button).
     func isChrome(_ item: TranscriptItem) -> Bool
+    /// Whether a reader can comment on words of `item`: a reply, by its leaves (``TranscriptNote``).
+    func takesNotes(_ item: TranscriptItem) -> Bool
+    /// What the transcript draws over the words for their comments; nil: it draws none.
+    func drawn(_ part: NotePart, context: BlockLayoutContext) -> NoteCard?
     /// What VoiceOver says before an item's text ("Tool call, Run tests, completed. "); nil for the default. A
     /// row whose text already says what it is (a folded "Worked for 0s") returns "".
     func accessibilityKind(_ item: TranscriptItem) -> String?
@@ -72,6 +76,8 @@ public extension TranscriptPresenter {
     var trimsFences: Bool { false }
     var snapsEdges: Bool { false }
     func isChrome(_ item: TranscriptItem) -> Bool { false }
+    func takesNotes(_ item: TranscriptItem) -> Bool { false }
+    func drawn(_ part: NotePart, context: BlockLayoutContext) -> NoteCard? { nil }
     func revealed(by item: Int, in items: [TranscriptItem]) -> [Int] { [] }
     func fades(_ item: TranscriptItem) -> Bool { true }
     func reach(width: CGFloat) -> ClosedRange<CGFloat> { -.infinity ... .infinity }

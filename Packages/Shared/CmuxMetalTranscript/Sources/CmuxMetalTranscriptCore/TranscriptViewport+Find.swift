@@ -51,3 +51,22 @@ extension TranscriptViewport {
         return moved
     }
 }
+
+extension TranscriptViewport {
+    /// Puts the middle of `selection`'s words in the middle of the view, at once. The view stops following the chat's end.
+    public func centre(_ selection: TranscriptSelection) {
+        guard height > 0, selection.upper.block < document.blockCount else { return }
+        stay()
+        for _ in 0..<4 {
+            func edge(_ position: TranscriptPosition, _ last: Bool) -> Double {
+                let laid = document.laidBlock(position.block).block, top = document.top(of: position.block)
+                let line = laid.lines.first { last ? position.index <= NSMaxRange($0.range) : position.index < NSMaxRange($0.range) } ?? laid.lines.last
+                return top + Double(line.map { last ? $0.bottom : $0.top } ?? (last ? laid.height : 0))
+            }
+            let before = offset, middle = (edge(selection.lower, false) + edge(selection.upper, true)) / 2
+            setOffset(middle - height / 2, byReader: false)
+            layOut(from: anchorBlock, to: offset + height, most: Self.placeReach)
+            if abs(offset - before) < 0.5 { return }
+        }
+    }
+}

@@ -71,16 +71,20 @@ public struct HoverReveal {
         return one.ink + (end - one.ink) * Self.eased((now - one.at) / (one.comes ? Self.comes : Self.goes))
     }
 
-    /// CSS `ease-out`, cubic-bezier(0, 0, 0.58, 1), at `time` of its way.
-    static func eased(_ time: Double) -> Double {
+    /// CSS `ease-out`, or another `cubic-bezier`, at `time` of its way.
+    static func eased(_ time: Double, _ x1: Double = 0, _ y1: Double = 0, _ x2: Double = 0.58, _ y2: Double = 1) -> Double {
         guard time > 0 else { return 0 }
         guard time < 1 else { return 1 }
+        func at(_ step: Double, _ one: Double, _ two: Double) -> Double {
+            let rest = 1 - step
+            return step * (3 * rest * (rest * one + step * two) + step * step)
+        }
         var low = 0.0, high = 1.0
         for _ in 0..<20 {
-            let at = (low + high) / 2
-            if at * at * (1.74 * (1 - at) + at) < time { low = at } else { high = at }
+            let middle = (low + high) / 2
+            if at(middle, x1, x2) < time { low = middle } else { high = middle }
         }
-        return low * low * (3 * (1 - low) + low)
+        return at(low, y1, y2)
     }
 }
 

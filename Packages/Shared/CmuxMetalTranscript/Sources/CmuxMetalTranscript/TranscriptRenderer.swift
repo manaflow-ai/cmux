@@ -42,6 +42,8 @@ final class TranscriptRenderer {
     private let inFlight = DispatchSemaphore(value: 3)
     var instances: [QuadInstance] = []
     private(set) var imageQuads: [(QuadInstance, MTLTexture)] = []
+    /// What is drawn over all that, pictures too (TranscriptRenderer+Notes.swift).
+    var above: [QuadInstance] = []
     /// The frame's boxes: a quad's kind carries its place here from bit 8 on. The first is no box.
     private(set) var bands = [QuadBand()]
     private let emptyTexture: MTLTexture
@@ -152,6 +154,9 @@ final class TranscriptRenderer {
         var scrollIndicator: CGRect?
         /// Find's matches, while it is open.
         var finder: TranscriptFinder?
+        /// The comments on its words, and the selection once the reader let go of it.
+        var notes: NoteBoard?
+        var rests: TranscriptSelection?
         /// Points to move every block down by (the phone's rubber band).
         var shift: Float = 0
     }
@@ -168,6 +173,7 @@ final class TranscriptRenderer {
         let bg = palette.background
         atlas.setLightText(0.2126 * bg.r + 0.7152 * bg.g + 0.0722 * bg.b < 0.5)
 
+        overlay.notes?.frame(visible, rests: overlay.rests, width: viewport.document.context.width, now: started)
         var generation = atlas.generation
         build(visible, document: viewport.document, overlay: overlay, scale: scale, width: width)
         if atlas.generation != generation {
@@ -181,13 +187,14 @@ final class TranscriptRenderer {
             inFlight.signal()
             return false
         }
-        guard let buffer = instanceBuffer(count: instances.count) else {
+        guard let buffer = instanceBuffer(count: instances.count + above.count) else {
             inFlight.signal()
             return false
         }
-        if !instances.isEmpty {
-            instances.withUnsafeBytes { raw in
-                if let base = raw.baseAddress { buffer.contents().copyMemory(from: base, byteCount: raw.count) }
+        let under = instances.count * MemoryLayout<QuadInstance>.stride
+        for (quads, at) in [(instances, 0), (above, under)] {
+            quads.withUnsafeBytes { raw in
+                if let base = raw.baseAddress { (buffer.contents() + at).copyMemory(from: base, byteCount: raw.count) }
             }
         }
         let pass = MTLRenderPassDescriptor()
@@ -224,11 +231,15 @@ final class TranscriptRenderer {
             encoder.setFragmentTexture(texture, index: 2)
             encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: 1)
         }
+        if !above.isEmpty {
+            encoder.setVertexBuffer(buffer, offset: under, index: 0)
+            encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: above.count)
+        }
         encoder.endEncoding()
         let encoded = CACurrentMediaTime()
         let stats = stats
         let semaphore = inFlight
-        let quadCount = instances.count
+        let quadCount = instances.count + above.count
         #if targetEnvironment(simulator)
         // The simulator's drawables have no present callback: the GPU's end time stands in for the present time.
         let recordsPresent = active
@@ -275,7 +286,7 @@ final class TranscriptRenderer {
         return buffers[bufferIndex]
     }
 
-    private func color(_ index: ColorIndex) -> SIMD4<Float> {
+    func color(_ index: ColorIndex) -> SIMD4<Float> {
         let c = palette[index]
         return SIMD4(c.r, c.g, c.b, c.a)
     }
@@ -380,7 +391,7 @@ final class TranscriptRenderer {
 
     /// The nearest whole pixel, a half up on both sides of the view's top, as a browser rounds. A sum of heights can come out a
     /// hair under its half: that counts as one, so the line and the edge that meet there still do.
-    private static func whole(_ at: Float) -> Float { (at + 0.5 + 1 / 256).rounded(.down) }
+    static func whole(_ at: Float) -> Float { (at + 0.5 + 1 / 256).rounded(.down) }
 
     /// The pixels a rectangle runs over from `from` to `to`: where edges snap, from the nearest whole one to the nearest, and
     /// never none (Chromium's `ToPixelSnappedRect`).
@@ -423,6 +434,7 @@ final class TranscriptRenderer {
                        scale: Float, width: Float) {
         instances.removeAll(keepingCapacity: true)
         imageQuads.removeAll(keepingCapacity: true)
+        above.removeAll(keepingCapacity: true)
         bands.removeSubrange(1...)
         // Rectangles under text.
         let shift = overlay.shift, snaps = document.presenter.snapsEdges
@@ -538,6 +550,7 @@ final class TranscriptRenderer {
                 for quad in quads(over: picture, top: top, held: faded, scale: scale, snaps: snaps) { imageQuads.append((quad, emptyTexture)) }
             }
         }
+        if let notes = overlay.notes { draw(notes, visible, overlay: overlay, scale: scale, snaps: snaps) }
         // Find's matches, under a selection.
         let current = overlay.finder.flatMap { mark(visible, $0, overlay: overlay, scale: scale, snaps: snaps) }
         // Selection.

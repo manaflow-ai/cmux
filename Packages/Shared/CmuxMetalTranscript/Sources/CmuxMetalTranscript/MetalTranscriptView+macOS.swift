@@ -16,8 +16,10 @@ public final class MetalTranscriptNSView: NSView {
     public var onMenu: ((TranscriptPointed?, NSPoint) -> Bool)?
     /// When the last control-click whose menu the host took was made: no press of its own.
     var menuTaken: TimeInterval?
-    /// The selection is not on its way to another: the button was let go, or a key made it. A host's button stands by it then.
-    public internal(set) var selectionRests = false
+    /// What the reader did with a comment on a reply's words, for the host that keeps them (MetalTranscriptView+macOSNotes.swift).
+    public var onNote: ((TranscriptNoteEvent) -> Void)?
+    /// What of a comment the press began on.
+    var pressedNote: NoteTarget?
     /// Where the control pressed last is, in the transcript's points, for a menu the host opens at it.
     public private(set) var controlFrame: CGRect?
     /// A key the transcript has no use for, while it has the keyboard: true when the host took it.
@@ -134,6 +136,7 @@ public final class MetalTranscriptNSView: NSView {
         if let pointer = dragPointer { surface.autoscroll(pointer: pointer, frameSeconds: link.targetTimestamp - link.timestamp) }
         if surface.drawIfNeeded(layer: metalLayer, showsIndicator: true) {
             idleTicks = 0
+            if let pointer { hoverNote(at: pointer) }
             wakeForWords()
         } else {
             idleTicks += 1
@@ -353,6 +356,15 @@ public final class MetalTranscriptNSView: NSView {
                     element.press = { [weak self] in self?.open(url) }
                     accessibilityCache.append(element)
                 }
+            }
+            for (target, label, frame) in surface.noteButtons {
+                let element = TranscriptControlElement()
+                element.setAccessibilityRole(.button)
+                element.setAccessibilityLabel(label)
+                element.setAccessibilityParent(self)
+                element.setAccessibilityFrameInParentSpace(upright(frame))
+                element.press = { [weak self] in self?.press(target) }
+                accessibilityCache.append(element)
             }
         }
         return accessibilityCache

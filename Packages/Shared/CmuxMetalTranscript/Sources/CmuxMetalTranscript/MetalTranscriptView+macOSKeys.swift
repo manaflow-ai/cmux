@@ -54,7 +54,7 @@ extension MetalTranscriptNSView {
         case .end: rideToEnd()
         case .select(let step, let forward):
             guard surface.stepSelection(step, forward: forward) else { return false }
-            selectionRests = true
+            surface.selectionRests = true
         }
         setNeedsRedraw()
         return true

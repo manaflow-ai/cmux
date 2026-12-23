@@ -64,7 +64,7 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
             surface.scroll(by: -Double(delta.dy))
         }
         pointer = point
-        if pressedControl == nil {
+        if pressedControl == nil, surface.notes.hovered == nil {
             let control = surface.viewport.control(at: point)
             if control != surface.hoveredControl { surface.hoveredControl = control }
             surface.hover(at: point)
@@ -78,13 +78,14 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
     override public func mouseDown(with event: NSEvent) {
         // Control-click: the host's menu opened, or is about to (`menu(for:)` ran first).
         if menuTaken == event.timestamp { return }
-        window?.makeFirstResponder(self)
         let point = point(event)
         pointer = point
+        if takesPress(at: point) { return }
+        window?.makeFirstResponder(self)
         surface.hover(at: point)
         mouseDownPoint = point
         pressedInsideSelection = false
-        selectionRests = false
+        surface.selectionRests = false
         if event.clickCount == 1, let control = surface.viewport.control(at: point) {
             // A press on a button collapses the page's selection, as a browser's does: a selection left over the line
             // a disclosure opens would otherwise cover the rows it shows (verify ea00197c agentmsg-open).
@@ -112,6 +113,7 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
     }
 
     override public func mouseDragged(with event: NSEvent) {
+        if pressedNote != nil { return }
         let point = point(event)
         if let pressed = pressedControl {
             // Shows pressed only while the pointer is still on it.
@@ -135,6 +137,11 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
     override public func mouseUp(with event: NSEvent) {
         let point = point(event)
         pointer = point
+        if let pressed = pressedNote {
+            pressedNote = nil
+            if surface.notes.target(at: point) == pressed { press(pressed) }
+            return
+        }
         defer { mouseDownPoint = nil; dragPointer = nil; pressedInsideSelection = false; pressedControl = nil }
         if let pressed = pressedControl {
             surface.controlPressed = false
@@ -149,7 +156,7 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
             setNeedsRedraw()
         }
         surface.endSelection()
-        selectionRests = true
+        surface.selectionRests = true
         setNeedsRedraw()
         guard event.clickCount == 1, !event.modifierFlags.contains(.shift), let down = mouseDownPoint,
               hypot(point.x - down.x, point.y - down.y) < 3, let url = surface.link(at: point) else { return }
@@ -173,7 +180,7 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
 
     @objc public override func selectAll(_ sender: Any?) {
         surface.selectAll()
-        selectionRests = true
+        surface.selectionRests = true
         setNeedsRedraw()
     }
 
@@ -236,6 +243,10 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
     override public func mouseMoved(with event: NSEvent) {
         let point = point(event)
         pointer = point
+        if hoverNote(at: point) {
+            NSCursor.arrow.set()
+            return
+        }
         let control = surface.viewport.control(at: point)
         if control != surface.hoveredControl {
             surface.hoveredControl = control
@@ -247,6 +258,7 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
 
     override public func mouseExited(with event: NSEvent) {
         pointer = nil
+        hoverNote(at: nil)
         if surface.hoveredControl != nil, !surface.controlPressed {
             surface.hoveredControl = nil
             setNeedsRedraw()
@@ -254,7 +266,7 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
         hover(at: nil)
     }
 
-    private func hover(at point: CGPoint?) {
+    func hover(at point: CGPoint?) {
         surface.reveal.still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         surface.hover(at: point)
         if surface.needsDraw { startLink() }
