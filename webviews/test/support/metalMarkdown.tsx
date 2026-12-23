@@ -4,7 +4,8 @@ import type { ReactNode } from "react";
 import { SimBuilder, type SimScenario } from "../../src/agent-session/acpmux/sim/script";
 import type { MetalBlock, MetalInline } from "../../src/agent-session/acpmux/metalRows/md/schema";
 import type { MetalBatch, MetalRow } from "../../src/agent-session/acpmux/metalRows/schema";
-import { metalRowsHarness } from "./metalRowsHarness";
+import { call } from "./metalCalls";
+import { metalRowsHarness, openAll } from "./metalRowsHarness";
 
 const PLACE = "0123456789abcdef0123456789abcdef";
 const HELPER = "3fa85f64-5717-4562-b3fc-2c963f66afa6";
@@ -292,6 +293,55 @@ export function promptsChat(prompts: readonly Sent[]): SimScenario {
   return b.build();
 }
 
+type Call = { title: string; kind: string; rawInput: Record<string, unknown>; found: string };
+const beds = Array.from({ length: 14 }, (_, at) => `/garden/beds/north.md:${at + 3}: oak ${at + 1}`);
+
+/** One call for each way what it found is listed. */
+export const FOUND: Record<string, Call> = {
+  "a search": {
+    title: "Grep oak",
+    kind: "search",
+    rawInput: { pattern: "oak" },
+    found: "/garden/beds/north.md:3:  oak, by the gate\n/garden/beds/north.md:12: oak\n/garden/gone.txt:1: oak and elm",
+  },
+  "a search with more than its card shows": {
+    title: "Grep oak",
+    kind: "search",
+    rawInput: { pattern: "oak" },
+    found: [...beds, "/garden/beds/south.md:1: oak", "/garden/beds/south.md:2: oak", "/meadow/plan.txt:7: oak"].join(
+      "\n",
+    ),
+  },
+  "a search for files": {
+    title: "Glob **/*.md",
+    kind: "search",
+    rawInput: { pattern: "**/*.md" },
+    found: "/garden/beds/north.md\n/garden/ponds.md\n(Results are truncated. Consider a narrower path.)",
+  },
+  "a search that counts": {
+    title: "Grep oak",
+    kind: "search",
+    rawInput: { pattern: "oak" },
+    found: "/garden/beds/north.md:2\n/garden/ponds.md:1",
+  },
+  "a read": {
+    title: "Read beds.ts",
+    kind: "read",
+    rawInput: { file_path: "/garden/beds.ts", offset: 11, description: "Read how the beds are planned" },
+    found: "    11\u2192const beds = 4;\n    12\u2192\n    13\u2192export { beds };",
+  },
+};
+
+/** A chat of one turn with each of `calls`, words between them. */
+export function foundChat(calls: readonly Call[]): SimScenario {
+  const b = new SimBuilder("found", "a call for each way what it found is listed").prompt("Where are the oaks?");
+  calls.forEach(({ found, ...first }, at) => {
+    call(b, `found-${at}`, first, { content: [{ type: "content", content: { type: "text", text: found } }] });
+    b.say("Going on.", { chunks: 1 });
+  });
+  return b.turnEnd().build();
+}
+
 /** A chat with a turn for each of `replies`, each reply whole. */
 export function repliesChat(replies: readonly string[]): SimScenario {
   const b = new SimBuilder("markdown", "a reply of each kind");
@@ -432,6 +482,23 @@ async function recordPrompts(): Promise<Named[]> {
   }
 }
 
+/** Each of FOUND, opened, as the row the page sends of it. */
+async function recordFound(): Promise<Named[]> {
+  const scenario = foundChat(Object.values(FOUND));
+  const pane = await markdownPane(scenario);
+  try {
+    await pane.at(last(scenario));
+    await openAll(pane);
+    const rows = (await allNear(pane)).filter((row) => row.k === "found");
+    return Object.entries(FOUND).map(([name, { found }], at) => {
+      const { seq: _, asks: _asked, row: _of, ...row } = rows[at]!;
+      return { name, text: found, row: { ...row, id: name, v: 0 } };
+    });
+  } finally {
+    await pane.close();
+  }
+}
+
 /** `posts` with the list numbered from 1. */
 const numbered = (posts: readonly MetalBatch[]): MetalBatch[] =>
   posts.map((post) => ({ ...post, g: post.g - posts[0]!.g + 1 }));
@@ -462,6 +529,7 @@ export async function recordMarkdown() {
     nested: await recordReplies(NESTED),
     others: await recordOthers(),
     prompts: await recordPrompts(),
+    found: await recordFound(),
     stream: await recordStream(),
   };
 }

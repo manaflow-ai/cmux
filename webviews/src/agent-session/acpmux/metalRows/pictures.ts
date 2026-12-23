@@ -7,8 +7,10 @@ import { sourceIcon } from "../composer/sourceBadgeModel";
 import type { ImageViewerContext } from "../conversation/imageViewerContext";
 import {
   IMAGE_READ_MS,
+  knownImageSize,
   knownSentImageSize,
   loadSentImage,
+  readSentImage,
   rememberImageSize,
   stableImageSize,
   type ImageEntry,
@@ -103,7 +105,7 @@ export class Pictures {
   /** Opens the page's viewer on the whole picture, as the bubble's own click does (UserBubble.tsx `SentImage`). */
   async open(id: string, t: Translate, open: Open): Promise<void> {
     const picture = this.sent.get(id);
-    const entry = picture && (await this.load(picture).catch(() => undefined));
+    const entry = picture && (await this.read(picture, loadSentImage).catch(() => undefined));
     if (!entry) return;
     const { image, path } = picture;
     const label = imageLabel(t, { name: image.name, ...this.sizeOf(picture) });
@@ -119,17 +121,16 @@ export class Pictures {
     signal?.addEventListener("abort", () => signal.reason !== STOPPED && this.end(id, "failed"), { once: true });
     let entry: ImageEntry | undefined;
     try {
-      entry = await this.load(picture);
+      entry = await this.read(picture, readSentImage);
     } catch {
       return this.end(id, "failed");
     }
     if (!entry) return this.end(id, "missing");
     const { src } = entry;
-    const [, mimeType, data] = /^data:([^;,]+);base64,(.*)$/s.exec(src) ?? [];
-    const small = entry.thumbnail || !data || src.length <= SMALL;
-    const copy = small ? undefined : await thumbnailOffThread({ mimeType: mimeType!, data }, true);
-    const size = this.sizeOf(picture) ?? entry.size ?? copy;
-    if (!small && !copy) return this.end(id, "broken");
+    const whole = entry.thumbnail || src.length <= SMALL ? undefined : bytesOf(src);
+    const copy = whole && (await thumbnailOffThread(whole, true));
+    if (whole && !copy) return this.end(id, "broken");
+    const size = this.sizeOf(picture) ?? entry.size ?? copy ?? knownImageSize(src);
     if (size) rememberImageSize(picture.image.src ? { src } : { id: entryId(picture) }, size);
     this.ends.delete(id);
     // First the box it is drawn in, then what is drawn in it.
@@ -142,11 +143,11 @@ export class Pictures {
     this.send({ id, w: 0, h: 0, ...(data && { data }) });
   }
 
-  private load(picture: SentPicture): Promise<ImageEntry | undefined> {
+  private read(picture: SentPicture, load: typeof loadSentImage): Promise<ImageEntry | undefined> {
     const { image, path } = picture;
     if (image.src) return Promise.resolve({ src: image.src });
-    if (path !== undefined) return loadSentImage(entryId(picture), () => readLinkedImage(path));
-    return loadSentImage(image.id, (id) => this.reader?.(id) ?? Promise.resolve(undefined));
+    if (path !== undefined) return load(entryId(picture), () => readLinkedImage(path));
+    return load(image.id, (id) => this.reader?.(id) ?? Promise.resolve(undefined));
   }
 
   /** It cannot be drawn now: its rows say so, and the app waits for its bytes no longer. */
@@ -157,6 +158,13 @@ export class Pictures {
     }
     this.send({ id, w: 0, h: 0 });
   }
+}
+
+/** The base64 of a data URL, however long, with no walk over it. */
+function bytesOf(src: string): { mimeType: string; data: string } | undefined {
+  const comma = src.indexOf(",");
+  const mimeType = /^data:([^;,]+);base64$/.exec(src.slice(0, comma))?.[1];
+  return mimeType === undefined ? undefined : { mimeType, data: src.slice(comma + 1) };
 }
 
 /** What the page keeps its bytes by (imageEntries.ts). */

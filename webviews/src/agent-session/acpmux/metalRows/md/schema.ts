@@ -140,5 +140,23 @@ export type MetalBlock =
   | { b: "f"; items: { n?: number; i: MetalInline }[] }
   /** Words of a prompt as they were typed, not Markdown: every space and line break is drawn. */
   | { b: "w"; i: MetalInline }
+  /**
+   * What a call found, in a `found` row (conversation/FileResultCard.css). Its file is `t` under `icon`, `path` is the tooltip,
+   * and a click opens it (`block:PLACE:open`) when it `opens`.
+   * `peek`: the file's lines from line `from` on, numbered, in a card with `range` ("Lines 12-40") and Copy (`block:PLACE:copy`)
+   * in its header; over 8 lines it scrolls in its box. Its colours are asked for as a fence's.
+   * `hits`: a file of a search, by its `count` when the search only counted, and the `lines` it matched, `n` their numbers;
+   * `block:PLACE:open:INDEX` opens it at one.
+   */
+  | { b: "peek"; icon: string; t: string; path: string; opens?: true; range: string; from: number; code: string }
+  | {
+      b: "hits";
+      icon: string;
+      t: string;
+      path: string;
+      opens?: true;
+      count?: number;
+      lines: { n?: number; t: string }[];
+    }
   /** At the end of a prompt's bubble, from its left edge, out of the prompt's fold. */
   | ({ b: "strip" } & MetalBand);

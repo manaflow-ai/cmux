@@ -14,16 +14,18 @@ import {
 } from "../../conversation/markdownModel";
 import { ReplyScan } from "../../conversation/replyScan";
 import { readBlock } from "./blocks";
-import { readBand, readLine, type PromptBand, type PromptContent, type PromptLine } from "./prompt";
+import { readFound, type FoundPart } from "./found";
+import { readBand, readLine, type PromptContent, type PromptPart } from "./prompt";
 import { Reading, type MarkdownEnv } from "./reading";
 import type { MetalBand, MetalBlock } from "./schema";
+import type { At } from "./spans";
 
-/** Markdown, or a prompt's `content`, of which `text` is what a copy writes. */
-export type Source = DrawnMarkdown & { content?: PromptContent };
+/** Markdown, or the `content` of a prompt, of which `text` is what a copy writes, or of what a call found. */
+export type Source = DrawnMarkdown & { content?: readonly (PromptContent[number] | FoundPart)[] };
 export type ReplySource = Source & { env: MarkdownEnv };
 
-/** A block to read; a part of a prompt has its own options and folders. */
-type Placed = { block: MdBlock | PromptLine | PromptBand; opts?: InlineOptions; folders?: string };
+/** A block to read; one of a Markdown part has the part's options and folders. */
+type Placed = { block: MdBlock | PromptPart | FoundPart; opts?: InlineOptions; folders?: string };
 
 type Read = { out: MetalBlock[]; reading: Reading; opts: InlineOptions; arriving: boolean; folders: string };
 
@@ -83,12 +85,7 @@ export class Reply {
       const open = arriving && block.type === "code" && block.open === true;
       const at = { reading, folders: folders ? folders.split("\n") : [], f: 0 };
       const stage = open ? "open" : source.plain ? "plain" : "final";
-      const out =
-        block.type === "line"
-          ? [readLine(block, at)]
-          : block.type === "band"
-            ? readBand(block, at)
-            : readBlock(block, { opts, at, stage, arriving });
+      const out = isPart(block) ? readPart(block, at) : readBlock(block, { opts, at, stage, arriving });
       next.set(block, { out, reading, opts, arriving, folders });
       if (this.near) ask(reading);
     }
@@ -211,6 +208,20 @@ export class Reply {
       notes = [];
     });
     return out;
+  }
+}
+
+const PARTS: ReadonlySet<string> = new Set(["line", "band", "peek", "hits"]);
+const isPart = (block: Placed["block"]): block is PromptPart | FoundPart => PARTS.has(block.type);
+
+function readPart(part: PromptPart | FoundPart, at: At): MetalBlock[] {
+  switch (part.type) {
+    case "line":
+      return [readLine(part, at)];
+    case "band":
+      return readBand(part, at);
+    default:
+      return [readFound(part, at)];
   }
 }
 

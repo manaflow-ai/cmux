@@ -3644,6 +3644,240 @@
    }
   }
  ],
+ "found": [
+  {
+   "name": "a search",
+   "text": "/garden/beds/north.md:3:  oak, by the gate\n/garden/beds/north.md:12: oak\n/garden/gone.txt:1: oak and elm",
+   "row": {
+    "id": "a search",
+    "v": 0,
+    "k": "found",
+    "label": "3 matches · 2 files",
+    "md": [
+     {
+      "b": "hits",
+      "icon": "file",
+      "t": "beds/north.md",
+      "path": "/garden/beds/north.md",
+      "opens": true,
+      "lines": [
+       {
+        "n": 3,
+        "t": "oak, by the gate"
+       },
+       {
+        "n": 12,
+        "t": "oak"
+       }
+      ]
+     },
+     {
+      "b": "hits",
+      "icon": "file",
+      "t": "gone.txt",
+      "path": "/garden/gone.txt",
+      "lines": [
+       {
+        "n": 1,
+        "t": "oak and elm"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a search with more than its card shows",
+   "text": "/garden/beds/north.md:3: oak 1\n/garden/beds/north.md:4: oak 2\n/garden/beds/north.md:5: oak 3\n/garden/beds/north.md:6: oak 4\n/garden/beds/north.md:7: oak 5\n/garden/beds/north.md:8: oak 6\n/garden/beds/north.md:9: oak 7\n/garden/beds/north.md:10: oak 8\n/garden/beds/north.md:11: oak 9\n/garden/beds/north.md:12: oak 10\n/garden/beds/north.md:13: oak 11\n/garden/beds/north.md:14: oak 12\n/garden/beds/north.md:15: oak 13\n/garden/beds/north.md:16: oak 14\n/garden/beds/south.md:1: oak\n/garden/beds/south.md:2: oak\n/meadow/plan.txt:7: oak",
+   "row": {
+    "id": "a search with more than its card shows",
+    "v": 0,
+    "k": "found",
+    "label": "17 matches · 3 files",
+    "fold": {
+     "more": "Show all 3 files",
+     "less": "Show less",
+     "rows": 16
+    },
+    "md": [
+     {
+      "b": "hits",
+      "icon": "file",
+      "t": "garden/beds/north.md",
+      "path": "/garden/beds/north.md",
+      "opens": true,
+      "lines": [
+       {
+        "n": 3,
+        "t": "oak 1"
+       },
+       {
+        "n": 4,
+        "t": "oak 2"
+       },
+       {
+        "n": 5,
+        "t": "oak 3"
+       },
+       {
+        "n": 6,
+        "t": "oak 4"
+       },
+       {
+        "n": 7,
+        "t": "oak 5"
+       },
+       {
+        "n": 8,
+        "t": "oak 6"
+       },
+       {
+        "n": 9,
+        "t": "oak 7"
+       },
+       {
+        "n": 10,
+        "t": "oak 8"
+       },
+       {
+        "n": 11,
+        "t": "oak 9"
+       },
+       {
+        "n": 12,
+        "t": "oak 10"
+       },
+       {
+        "n": 13,
+        "t": "oak 11"
+       },
+       {
+        "n": 14,
+        "t": "oak 12"
+       },
+       {
+        "n": 15,
+        "t": "oak 13"
+       },
+       {
+        "n": 16,
+        "t": "oak 14"
+       }
+      ]
+     },
+     {
+      "b": "hits",
+      "icon": "file",
+      "t": "garden/beds/south.md",
+      "path": "/garden/beds/south.md",
+      "opens": true,
+      "lines": [
+       {
+        "n": 1,
+        "t": "oak"
+       },
+       {
+        "n": 2,
+        "t": "oak"
+       }
+      ]
+     },
+     {
+      "b": "hits",
+      "icon": "file",
+      "t": "meadow/plan.txt",
+      "path": "/meadow/plan.txt",
+      "opens": true,
+      "lines": [
+       {
+        "n": 7,
+        "t": "oak"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a search for files",
+   "text": "/garden/beds/north.md\n/garden/ponds.md\n(Results are truncated. Consider a narrower path.)",
+   "row": {
+    "id": "a search for files",
+    "v": 0,
+    "k": "found",
+    "label": "2 files · more were left out",
+    "md": [
+     {
+      "b": "hits",
+      "icon": "file",
+      "t": "beds/north.md",
+      "path": "/garden/beds/north.md",
+      "opens": true,
+      "lines": []
+     },
+     {
+      "b": "hits",
+      "icon": "file",
+      "t": "ponds.md",
+      "path": "/garden/ponds.md",
+      "opens": true,
+      "lines": []
+     }
+    ]
+   }
+  },
+  {
+   "name": "a search that counts",
+   "text": "/garden/beds/north.md:2\n/garden/ponds.md:1",
+   "row": {
+    "id": "a search that counts",
+    "v": 0,
+    "k": "found",
+    "label": "3 matches · 2 files",
+    "md": [
+     {
+      "b": "hits",
+      "icon": "file",
+      "t": "beds/north.md",
+      "path": "/garden/beds/north.md",
+      "opens": true,
+      "count": 2,
+      "lines": []
+     },
+     {
+      "b": "hits",
+      "icon": "file",
+      "t": "ponds.md",
+      "path": "/garden/ponds.md",
+      "opens": true,
+      "count": 1,
+      "lines": []
+     }
+    ]
+   }
+  },
+  {
+   "name": "a read",
+   "text": "    11→const beds = 4;\n    12→\n    13→export { beds };",
+   "row": {
+    "id": "a read",
+    "v": 0,
+    "k": "found",
+    "md": [
+     {
+      "b": "peek",
+      "icon": "code",
+      "t": "beds.ts",
+      "path": "/garden/beds.ts",
+      "opens": true,
+      "range": "Lines 11–13",
+      "from": 11,
+      "code": "const beds = 4;\n\nexport { beds };"
+     }
+    ]
+   }
+  }
+ ],
  "stream": {
   "posts": [
    {

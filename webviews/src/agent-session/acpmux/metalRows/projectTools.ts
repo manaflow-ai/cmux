@@ -10,7 +10,6 @@ import { experimentArm } from "../../../experiments/experiment";
 import { commandLine, commandLook, commandSaid } from "../conversation/commandActions";
 import { commandFolder } from "../conversation/commandFolder";
 import { useEditTotals as editTotalsOf } from "../conversation/editCountsModel";
-import { fileCard } from "../conversation/fileResults";
 import { cleanText, mcpCall } from "../conversation/mcpCalls";
 import { copyTextResult } from "../conversation/clipboard";
 import { visibleToolItems } from "../conversation/mcpPresentation";
@@ -47,6 +46,7 @@ import { writeCall } from "../conversation/writeLabelModel";
 import { detailRows, resultId, type CallDetail } from "./callDetail";
 import { isCapture, lineDisclosure, TOGGLE, type Drawn, type MetalEnv, type Tool } from "./drawn";
 import { counts, fileRow } from "./fileChange";
+import { foundCard, foundRow, type Found } from "./foundCard";
 import type { MetalRow } from "./schema";
 
 const GROUP_ICONS: Record<ToolGroupKind, string> = {
@@ -80,7 +80,7 @@ const IMAGE_CHARS = 1_500_000;
 type Around = readonly string[];
 
 /** What a line opens to, worked out only while it is open: on the line itself, or as rows under it. */
-type Card = () => Partial<MetalRow> | Under;
+type Card = () => Partial<MetalRow> | Under | { found: Found };
 type Under = { under: CallDetail; copies?: string };
 
 class ToolProjection {
@@ -321,12 +321,20 @@ class ToolProjection {
   }
 
   private open(line: MetalRow, card: ReturnType<Card>): void {
+    const { markdown } = this.env;
+    if ("found" in card) {
+      const id = resultId(line.id);
+      const { parts } = card.found;
+      this.drawn.parts.push(foundRow(this.env.t, id, card.found));
+      const words = { id, text: "", streaming: false, plain: true, options: markdown!.reply, content: parts };
+      (this.drawn.words ??= []).push(words);
+      return;
+    }
     if (!("under" in card)) return void Object.assign(line, card);
     const { under, copies } = card;
     const rows = detailRows(line.id, under);
     this.drawn.parts.push(...rows);
     if (copies !== undefined) this.drawn.press.set(resultId(line.id), () => void copyTextResult(copies));
-    const { markdown } = this.env;
     if (!markdown) return;
     for (const { id, k, look, text = "" } of rows)
       if (k === "field" && look === "markdown")
@@ -431,7 +439,11 @@ function writeWords({ t }: MetalEnv, tool: Tool): { label: string; counts?: stri
 }
 
 /** What a call that is no shell and changed no file opens to: its input's fields over its result (ToolRow.tsx). */
-function callDetails({ t, cwd, wraps }: MetalEnv, tool: Tool, failure: ToolFailure | undefined): Card | undefined {
+function callDetails(
+  { t, cwd, wraps, markdown }: MetalEnv,
+  tool: Tool,
+  failure: ToolFailure | undefined,
+): Card | undefined {
   const output = callOutput(tool, failure);
   const result = output
     ? toolResult(output, cleanText, stripsEnvelopeImages(tool), {
@@ -444,9 +456,10 @@ function callDetails({ t, cwd, wraps }: MetalEnv, tool: Tool, failure: ToolFailu
   const fields = opensToFields(tool, failure) ? inputFields(tool.inputSummary) : undefined;
   if (!found && !fields) return undefined;
   return () => {
-    // What a read or a search found stands alone, with no input over it.
-    if (!failure && fileCard(tool, result?.text, cwd)) return found ? { text: stripAnsi(found.text) } : {};
     const text = found && stripAnsi(found.text);
+    // What a read or a search found stands alone, with no input over it.
+    const card = failure ? undefined : foundCard(tool, result?.text, cwd);
+    if (card) return markdown ? { found: card } : { text };
     // A result shown as Markdown has no Wrap lines button.
     const kind = found?.lang === "markdown" ? { look: "markdown" as const } : { wrap: wraps.output(text) };
     if (!fields) return { text, ...kind };

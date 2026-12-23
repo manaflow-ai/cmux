@@ -16,10 +16,11 @@ export type PromptLine = { type: "line"; parts: readonly LinePart[] };
 /** Pieces with no place in the words, at the bubble's end, or `over` it. */
 export type PromptBand = { type: "band"; look: MetalBand["look"]; pictures: readonly SentPicture[]; over?: true };
 
+export type PromptPart = PromptLine | PromptBand;
+
 /** What a prompt draws, in its order. A Markdown part is drawn with the prompt's options and its own `skills`. */
 export type PromptContent = readonly (
-  | PromptLine
-  | PromptBand
+  | PromptPart
   | { type: "markdown"; text: string; skills: ReadonlyMap<string, string> }
 )[];
 
