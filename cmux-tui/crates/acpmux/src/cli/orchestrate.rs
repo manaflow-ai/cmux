@@ -15,7 +15,9 @@ use serde_json::{Value, json};
 use std::io::Write;
 use std::sync::Arc;
 
-pub(crate) const SKILL: &str = include_str!("../../skills/agents/SKILL.md");
+pub(crate) fn skill() -> &'static str {
+    crate::agent_tools::AGENTS_SKILL_MD.get()
+}
 mod presets;
 #[cfg(all(test, acpmux_tests_cli))]
 mod wait_tests;
@@ -23,10 +25,10 @@ pub(crate) use presets::{defaults, preset};
 
 /// The guide text: the skill file without its frontmatter.
 pub(crate) fn guide() -> &'static str {
-    SKILL
-        .strip_prefix("---\n")
+    let text = skill();
+    text.strip_prefix("---\n")
         .and_then(|rest| rest.find("\n---\n").map(|i| &rest[i + 5..]))
-        .unwrap_or(SKILL)
+        .unwrap_or(text)
         .trim_start()
 }
 

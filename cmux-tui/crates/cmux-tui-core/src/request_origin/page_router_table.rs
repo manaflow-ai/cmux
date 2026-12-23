@@ -12,7 +12,8 @@ use std::sync::OnceLock;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-const PAGE_ROUTER_JSON: &str = include_str!("../../../../spec/page-router.json");
+static PAGE_ROUTER_JSON: cmux_embed::PackedStr =
+    cmux_embed::packed_str!(include_str!("../../../../spec/page-router.json"));
 
 /// Advertised by `identify`: page ids on connections, the per-page allow
 /// list, and the routed v2 namespaces.
@@ -48,7 +49,7 @@ struct NamespaceEntry {
 fn table() -> &'static Table {
     static TABLE: OnceLock<Table> = OnceLock::new();
     TABLE.get_or_init(|| {
-        serde_json::from_str(PAGE_ROUTER_JSON).expect("spec/page-router.json is a valid table")
+        serde_json::from_str(&PAGE_ROUTER_JSON.inflate()).expect("spec/page-router.json is a valid table")
     })
 }
 

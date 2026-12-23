@@ -69,7 +69,8 @@ pub(super) fn compile(source: &str, fallback_title: &str) -> String {
     for slide in split_slides(body) {
         sections.push_str(&render_slide(&slide));
     }
-    let (head, rest) = TEMPLATE.split_once(MAIN_OPEN).unwrap_or((TEMPLATE, ""));
+    let template = TEMPLATE.inflate();
+    let (head, rest) = template.split_once(MAIN_OPEN).unwrap_or((&template, ""));
     let tail = rest.split_once(MAIN_CLOSE).map(|(_, tail)| tail).unwrap_or_default();
     let head = head.replace(TITLE_TAG, &format!("<title>{}</title>", escape(title)));
     format!("{head}{MAIN_OPEN}\n{sections}{MAIN_CLOSE}{tail}")

@@ -16,7 +16,8 @@ use std::sync::OnceLock;
 use serde::Deserialize;
 use serde_json::Value;
 
-static SOURCE: &str = include_str!("../../../../schemas/transcript-look/transcript-look.json");
+static SOURCE: cmux_embed::PackedStr =
+    cmux_embed::packed_str!(include_str!("../../../../schemas/transcript-look/transcript-look.json"));
 
 /// The look that sets no token: the chat as it draws today.
 pub const DEFAULT_LOOK: &str = "cmux";
@@ -61,7 +62,7 @@ pub struct Look {
 pub fn spec() -> &'static Spec {
     static SPEC: OnceLock<Spec> = OnceLock::new();
     SPEC.get_or_init(|| {
-        serde_json::from_str(SOURCE).unwrap_or(Spec {
+        serde_json::from_str(&SOURCE.inflate()).unwrap_or(Spec {
             version: 0,
             tokens: Vec::new(),
             looks: Vec::new(),

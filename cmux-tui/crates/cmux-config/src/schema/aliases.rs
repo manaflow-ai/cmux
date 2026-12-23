@@ -13,9 +13,9 @@ use std::sync::OnceLock;
 use serde::Deserialize;
 
 /// The section sources with a row that has `aliases`.
-pub(crate) const SOURCES: [&str; 2] = [
-    include_str!("../../../../../schemas/settings/source/updates.json"),
-    include_str!("../../../../../schemas/settings/source/agent-pane-display.json"),
+pub(crate) static SOURCES: [cmux_embed::PackedStr; 2] = [
+    cmux_embed::packed_str!(include_str!("../../../../../schemas/settings/source/updates.json")),
+    cmux_embed::packed_str!(include_str!("../../../../../schemas/settings/source/agent-pane-display.json")),
 ];
 
 #[derive(Deserialize)]
@@ -57,7 +57,10 @@ pub fn choice_aliases() -> &'static BTreeMap<String, BTreeMap<String, String>> {
     static TABLE: OnceLock<BTreeMap<String, BTreeMap<String, String>>> = OnceLock::new();
     // Compiled in: a source that did not parse reads as no aliases, and
     // `every_choice_alias_maps_to_a_value_its_row_accepts` fails on an empty table.
-    TABLE.get_or_init(|| aliases_in(SOURCES))
+    TABLE.get_or_init(|| {
+        let texts: Vec<String> = SOURCES.iter().map(cmux_embed::PackedStr::inflate).collect();
+        aliases_in(texts.iter().map(String::as_str))
+    })
 }
 
 /// The choice value `old` reads as for the row `key`, when `old` is one of its aliases.

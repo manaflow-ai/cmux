@@ -55,7 +55,7 @@ pub(super) fn sources() -> &'static HashMap<String, Source> {
     static TABLE: OnceLock<HashMap<String, Source>> = OnceLock::new();
     TABLE.get_or_init(|| {
         let table: Value =
-            serde_json::from_str(include_str!("../../../cmux-app-host/generated/signals.json"))
+            serde_json::from_str(&cmux_embed::packed_str!(include_str!("../../../cmux-app-host/generated/signals.json")).inflate())
                 .unwrap_or_default();
         let Some(signals) = table.get("signals").and_then(Value::as_object) else {
             return HashMap::new();

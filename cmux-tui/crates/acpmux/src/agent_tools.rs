@@ -360,74 +360,77 @@ pub const PLUGIN_NAME: &str = "cmux";
 /// The skill files, as `(path inside the plugin's skills/, text)`.
 /// The rich-output deck template, shared with `cmux md deck` (`cmux-tui` `md_deck.rs`) so the
 /// binary carries one copy. `static`, not `const`: each `const` use can emit its own copy.
-pub static RICH_OUTPUT_DECK_HTML: &str =
-    include_str!("../skills/cmux-rich-output/templates/deck.html");
+pub static RICH_OUTPUT_DECK_HTML: cmux_embed::PackedStr =
+    cmux_embed::packed_str!(include_str!("../skills/cmux-rich-output/templates/deck.html"));
 
-static SKILL_FILES: &[(&str, &str)] = &[
-    ("cmux-browser/SKILL.md", include_str!("../../../../skills/cmux-browser/SKILL.md")),
-    ("cmux-browser/references/repl-guide.md", include_str!("../../cmux-browser-host/js/guide.md")),
+pub(crate) static AGENTS_SKILL_MD: cmux_embed::PackedStr =
+    cmux_embed::packed_str!(include_str!("../skills/agents/SKILL.md"));
+
+static SKILL_FILES: &[(&str, &cmux_embed::PackedStr)] = &[
+    ("cmux-browser/SKILL.md", { static PACKED: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!("../../../../skills/cmux-browser/SKILL.md")); &PACKED }),
+    ("cmux-browser/references/repl-guide.md", { static PACKED: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!("../../cmux-browser-host/js/guide.md")); &PACKED }),
     (
         "cmux-browser/references/authentication.md",
-        include_str!("../../../../skills/cmux-browser/references/authentication.md"),
+        { static PACKED: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!("../../../../skills/cmux-browser/references/authentication.md")); &PACKED },
     ),
     (
         "cmux-browser/references/commands.md",
-        include_str!("../../../../skills/cmux-browser/references/commands.md"),
+        { static PACKED: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!("../../../../skills/cmux-browser/references/commands.md")); &PACKED },
     ),
     (
         "cmux-browser/references/proxy-support.md",
-        include_str!("../../../../skills/cmux-browser/references/proxy-support.md"),
+        { static PACKED: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!("../../../../skills/cmux-browser/references/proxy-support.md")); &PACKED },
     ),
     (
         "cmux-browser/references/session-management.md",
-        include_str!("../../../../skills/cmux-browser/references/session-management.md"),
+        { static PACKED: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!("../../../../skills/cmux-browser/references/session-management.md")); &PACKED },
     ),
     (
         "cmux-browser/references/snapshot-refs.md",
-        include_str!("../../../../skills/cmux-browser/references/snapshot-refs.md"),
+        { static PACKED: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!("../../../../skills/cmux-browser/references/snapshot-refs.md")); &PACKED },
     ),
     (
         "cmux-browser/references/surface-discovery.md",
-        include_str!("../../../../skills/cmux-browser/references/surface-discovery.md"),
+        { static PACKED: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!("../../../../skills/cmux-browser/references/surface-discovery.md")); &PACKED },
     ),
     (
         "cmux-browser/references/video-recording.md",
-        include_str!("../../../../skills/cmux-browser/references/video-recording.md"),
+        { static PACKED: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!("../../../../skills/cmux-browser/references/video-recording.md")); &PACKED },
     ),
     (
         "cmux-browser/templates/authenticated-session.sh",
-        include_str!("../../../../skills/cmux-browser/templates/authenticated-session.sh"),
+        { static PACKED: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!("../../../../skills/cmux-browser/templates/authenticated-session.sh")); &PACKED },
     ),
     (
         "cmux-browser/templates/capture-workflow.sh",
-        include_str!("../../../../skills/cmux-browser/templates/capture-workflow.sh"),
+        { static PACKED: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!("../../../../skills/cmux-browser/templates/capture-workflow.sh")); &PACKED },
     ),
     (
         "cmux-browser/templates/form-automation.sh",
-        include_str!("../../../../skills/cmux-browser/templates/form-automation.sh"),
+        { static PACKED: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!("../../../../skills/cmux-browser/templates/form-automation.sh")); &PACKED },
     ),
-    ("cmux-computer-use/SKILL.md", include_str!("../../../../skills/cmux-computer-use/SKILL.md")),
-    ("cmux-customization/SKILL.md", include_str!("../../../../skills/cmux-customization/SKILL.md")),
+    ("cmux-computer-use/SKILL.md", { static PACKED: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!("../../../../skills/cmux-computer-use/SKILL.md")); &PACKED }),
+    ("cmux-customization/SKILL.md", { static PACKED: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!("../../../../skills/cmux-customization/SKILL.md")); &PACKED }),
     (
         "cmux-customization/references/examples.md",
-        include_str!("../../../../skills/cmux-customization/references/examples.md"),
+        { static PACKED: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!("../../../../skills/cmux-customization/references/examples.md")); &PACKED },
     ),
     (
         "cmux-customization/references/local-app-views.md",
-        include_str!("../../../../skills/cmux-customization/references/local-app-views.md"),
+        { static PACKED: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!("../../../../skills/cmux-customization/references/local-app-views.md")); &PACKED },
     ),
     (
         "cmux-customization/references/viewer-types.md",
-        include_str!("../../../../skills/cmux-customization/references/viewer-types.md"),
+        { static PACKED: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!("../../../../skills/cmux-customization/references/viewer-types.md")); &PACKED },
     ),
-    ("cmux-native-pane/SKILL.md", include_str!("../../../../skills/cmux-native-pane/SKILL.md")),
+    ("cmux-native-pane/SKILL.md", { static PACKED: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!("../../../../skills/cmux-native-pane/SKILL.md")); &PACKED }),
     // Diagrams, charts, math, decks, documents and opening pages beside the chat (hq
     // docs/design/next-rich-output.md). The deck template is a file the agent copies.
-    ("cmux-rich-output/SKILL.md", include_str!("../skills/cmux-rich-output/SKILL.md")),
-    ("cmux-rich-output/templates/deck.html", RICH_OUTPUT_DECK_HTML),
-    ("agents/SKILL.md", include_str!("../skills/agents/SKILL.md")),
+    ("cmux-rich-output/SKILL.md", { static PACKED: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!("../skills/cmux-rich-output/SKILL.md")); &PACKED }),
+    ("cmux-rich-output/templates/deck.html", &RICH_OUTPUT_DECK_HTML),
+    ("agents/SKILL.md", &AGENTS_SKILL_MD),
     // When and how to ask for one root command (`request_elevation`, `hub/elevation.rs`).
-    ("cmux-sudo/SKILL.md", include_str!("../skills/cmux-sudo/SKILL.md")),
+    ("cmux-sudo/SKILL.md", { static PACKED: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!("../skills/cmux-sudo/SKILL.md")); &PACKED }),
 ];
 
 /// The skills that are only about one MCP server's tools, and that server. A session without
@@ -1853,8 +1856,11 @@ fn user_plugin(state_dir: &Path) -> Option<PathBuf> {
 /// hash (to a temporary folder, then renamed, so a reader never sees half).
 /// `keep` picks the skills by name ([`AgentTools::fit_skills`] drops skills whose server is off).
 fn materialize(state_dir: &Path, keep: impl Fn(&str) -> bool) -> anyhow::Result<PathBuf> {
-    let skill_files: Vec<&(&str, &str)> =
-        SKILL_FILES.iter().filter(|(p, _)| keep(skill_of(p))).collect();
+    let skill_files: Vec<(&str, String)> = SKILL_FILES
+        .iter()
+        .filter(|(p, _)| keep(skill_of(p)))
+        .map(|(p, packed)| (*p, packed.inflate()))
+        .collect();
     let mut all = Vec::new();
     for (path, text) in &skill_files {
         all.extend_from_slice(path.as_bytes());
@@ -1878,7 +1884,7 @@ fn materialize(state_dir: &Path, keep: impl Fn(&str) -> bool) -> anyhow::Result<
         "version": env!("CARGO_PKG_VERSION"),
     });
     let mut files = vec![(".claude-plugin/plugin.json".to_owned(), manifest.to_string())];
-    files.extend(skill_files.iter().map(|(p, t)| (format!("skills/{p}"), (*t).to_owned())));
+    files.extend(skill_files.into_iter().map(|(p, t)| (format!("skills/{p}"), t)));
     for (path, text) in files {
         let file = tmp.join(path);
         if let Some(parent) = file.parent() {
