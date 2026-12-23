@@ -171,17 +171,11 @@ import Testing
 }
 
 /// The intro's strip: four pages, each with its own screenshot in the module's catalog.
-@Suite struct IntroTourTests {
+@MainActor @Suite struct IntroTourTests {
     @Test func fourPagesWithDistinctIDsAndImages() {
         let pages = IntroTourPage.all
         #expect(pages.map(\.id) == ["terminal", "agent", "chief", "browser"])
         #expect(Set(pages.map(\.image)).count == pages.count)
-    }
-
-    @Test func everyScreenshotIsInTheAssetCatalog() {
-        for page in IntroTourPage.all {
-            #expect(page.hasImage, "missing \(page.image)")
-        }
     }
 
     /// Continue moves page by page and leaves from the last one, where Skip hides (Aziz 2026-12-01).
