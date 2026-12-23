@@ -1,11 +1,21 @@
 //! Dedicated Linux VM boundary helpers for `remote_guard.rs`.
 //!
 //! Never relaxed on macOS, for Web/Device/cloud_mobile callers, for non-owner
-//! peers, when `vmHost: false`, or while MDM disallows approve-all.
+//! peers, when `vmHost: false`, for sessions with a permission policy narrower
+//! than `approve-all`, or while MDM disallows approve-all.
 
 use crate::hub::{Control, Hub, Session};
 use crate::store::SessionMeta;
 use std::sync::Arc;
+
+/// Whether `meta` carries an explicit permission policy narrower than
+/// `approve-all` (including any unrecognized policy string, failing closed).
+fn narrow_policy(meta: &SessionMeta) -> bool {
+    meta.permission_policy.as_deref().is_some_and(|p| {
+        p.parse::<crate::config::PermissionPolicy>().ok()
+            != Some(crate::config::PermissionPolicy::ApproveAll)
+    })
+}
 
 /// Whether `settle_web_session_mode` skips forcing an asking mode on a new
 /// non-bridge session (such as Antigravity) started at a Linux VM boundary by
@@ -17,12 +27,8 @@ pub(super) async fn settle_skips(
     cloud_mobile: bool,
 ) -> bool {
     let meta = session.meta();
-    let narrow_policy = meta.permission_policy.as_deref().is_some_and(|p| {
-        p.parse::<crate::config::PermissionPolicy>().ok()
-            != Some(crate::config::PermissionPolicy::ApproveAll)
-    });
     !cloud_mobile
-        && !narrow_policy
+        && !narrow_policy(&meta)
         && hub.allows_full_access_now()
         && crate::hub::vm_boundary_peer_approves(
             hub.vm_boundary_unsandboxed(&meta).await,
@@ -41,6 +47,7 @@ pub(super) async fn mode_switch_allowed(
     control: Control,
 ) -> bool {
     owner
+        && !narrow_policy(meta)
         && hub.allows_full_access_now()
         && crate::hub::vm_boundary_peer_approves(
             hub.vm_boundary_unsandboxed(meta).await,

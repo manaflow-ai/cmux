@@ -176,7 +176,10 @@ build() {
     while IFS= read -r setting; do xcode_args+=("$setting"); done < <(cmux_next_cas_settings "$derived_data" "$repo_root")
   fi
   [[ -z "$result_bundle" ]] || xcode_args+=(-resultBundlePath "$result_bundle")
+  local env_scrub=()
+  [[ -f "$repo_root/scripts/lib/xcodebuild_env.py" ]] && env_scrub=(python3 -I "$repo_root/scripts/lib/xcodebuild_env.py" --)
   CMUX_NEXT_SKIP_CEF="$skip_cef" CMUX_SKIP_ZIG_BUILD=1 \
+    ${env_scrub[@]+"${env_scrub[@]}"} \
     "$repo_root/scripts/ci/run-xcodebuild-with-diagnostics.sh" -- \
     xcodebuild "${xcode_args[@]}" \
     -showBuildTimingSummary build 2>&1 | tee "$log"
@@ -209,6 +212,16 @@ package_update_args=()
 # shellcheck source=scripts/ci/swiftpm-binary-module-guard.sh
 source "$repo_root/scripts/ci/swiftpm-binary-module-guard.sh"
 github_git_auth_env
+# Seed this build's isolated -packageCachePath from the host's checksum-keyed
+# SwiftPM binary-artifact store (matching app-build-release.sh, nightly-golden-compile.sh,
+# and compile-app-host-test-product.sh) so PR scheme and DEV Release compiles hard-link
+# binary xcframeworks instead of re-downloading them from GitHub.
+if [[ "${CMUX_SWIFTPM_SKIP_SEED:-0}" != 1 && ( "${GITHUB_ACTIONS:-}" == "true" || "${CI:-}" == "true" || -n "${CMUX_SWIFTPM_ARTIFACT_STORE:-}" ) ]] \
+    && [[ -f "$repo_root/scripts/ci/lib/swiftpm-seed.sh" ]]; then
+  # shellcheck source=scripts/ci/lib/swiftpm-seed.sh
+  source "$repo_root/scripts/ci/lib/swiftpm-seed.sh"
+  swiftpm_seed_package_cache "$repo_root" "$derived_data/SourcePackages/.package-cache"
+fi
 # A cache build starts from a fresh tree: like a fresh directory it has no
 # precompiled modules to guard or clear (and the guard would remove the cache).
 if (( kept_path && ! use_cache )); then

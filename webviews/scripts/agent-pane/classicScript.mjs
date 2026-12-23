@@ -17,12 +17,10 @@
 //                 lazy chunk's import of another lazy chunk stays an ES module import.
 //   static chunks deleted: nothing loads them any more.
 //
-//   chunks/c/     each lazy chunk again as a classic script (classicLazyChunk): it reads its imports of a static or
-//                 another lazy chunk from the registry and publishes its own exports there. pane.js loads these
-//                 in place of `import()` only when the page's localStorage key `cmux.paneClassicChunks` is "1"
-//                 when pane.js starts (default off: every `import()` loads the ES module, as before). The ES module
-//                 code cache is written and never read, so lazy code compiled again on every cold open; the
-//                 classic copies are served from the code cache like pane.js.
+//   chunks/c/     (opt-in only via emitClassicLazy / --classic-lazy / CMUX_AGENT_PANE_CLASSIC_LAZY=1)
+//                 each lazy chunk again as a classic script (classicLazyChunk): it reads its imports of a static or
+//                 another lazy chunk from the registry and publishes its own exports there. Default builds omit
+//                 chunks/c/ and the classic-lazy banner so neither the app bundle nor acpmux embeds unused duplicates.
 //
 // The registry is complete before any lazy chunk runs: the script finishes before the first `import()` it
 // started evaluates its target. Source maps (for frame-sites) are composed through the second pass.
@@ -122,10 +120,11 @@ function shimSource(chunkKey, exports) {
  * @param outputs    the first build's metafile outputs
  * @param staticOut  output paths (metafile keys) of the chunks the entry imports statically
  * @param entryOut   the entry's output path (metafile key)
- * @param maps       also write source maps beside each script (for frame-sites)
- * @returns          the scripts written, relative to outdir
+ * @param maps             also write source maps beside each script (for frame-sites)
+ * @param emitClassicLazy  also write classic copies of lazy chunks under chunks/c/ (default false)
+ * @returns                the scripts written, relative to outdir
  */
-export async function classicScript({ outdir: given, outputs, staticOut, entryOut, maps }) {
+export async function classicScript({ outdir: given, outputs, staticOut, entryOut, maps, emitClassicLazy = false }) {
   // esbuild resolves imports against real paths, so the chunk keys are taken from real paths too: macOS's
   // `mktemp -d` and /tmp sit under symlinks (/var -> /private/var), and a key from the linked path never
   // matched the one an import resolved to, leaving lazy chunks importing deleted static chunks.
@@ -142,25 +141,32 @@ export async function classicScript({ outdir: given, outputs, staticOut, entryOu
     .filter((key) => key.endsWith(".js") && key !== entryKey && !staticKeys.has(key));
   const lazySet = new Set(lazy);
   // Each lazy chunk's static imports of other lazy chunks (shared lazy code): loaded before it, in the classic form.
+  // Computed only when classic copies are requested (opt-in for A/B benchmarks).
   const outputOf = new Map(Object.keys(outputs).map((output) => [rel(output), outputs[output]]));
   const lazyDeps = {};
-  for (const key of lazy) {
-    const imports = (outputOf.get(key).imports ?? [])
-      .filter((i) => i.kind === "import-statement")
-      .map((i) => {
-        try {
-          return rel(i.path);
-        } catch {
-          return null;
-        }
-      })
-      .filter((dep) => dep && lazySet.has(dep));
-    lazyDeps[key] = [...new Set(imports)];
+  if (emitClassicLazy && lazy.length > 0) {
+    for (const key of lazy) {
+      const imports = (outputOf.get(key).imports ?? [])
+        .filter((i) => i.kind === "import-statement")
+        .map((i) => {
+          try {
+            return rel(i.path);
+          } catch {
+            return null;
+          }
+        })
+        .filter((dep) => dep && lazySet.has(dep));
+      lazyDeps[key] = [...new Set(imports)];
+    }
   }
-  // Classic copies need every lazy chunk under chunks/ and no import cycle among them; otherwise none are written
-  // and the flag does nothing (the loader knows no chunk and falls back to import()).
-  const classicLazy = lazy.length > 0 && lazy.every((key) => key.startsWith("chunks/")) && !hasCycle(lazyDeps);
-  if (lazy.length && !classicLazy)
+  // Classic copies need emitClassicLazy, every lazy chunk under chunks/, and no import cycle among them; otherwise
+  // none are written and pane.js keeps native import() without the classic-lazy banner.
+  const classicLazy =
+    Boolean(emitClassicLazy) &&
+    lazy.length > 0 &&
+    lazy.every((key) => key.startsWith("chunks/")) &&
+    !hasCycle(lazyDeps);
+  if (emitClassicLazy && lazy.length && !classicLazy)
     console.warn("classic pane: lazy chunks not written as classic scripts (a cycle or a chunk outside chunks/)");
 
   // A script's own map is linked for esbuild to compose through: the first pass writes the maps without a comment.
@@ -280,7 +286,7 @@ export async function classicScript({ outdir: given, outputs, staticOut, entryOu
 
   const paneBanner =
     "var __paneScriptUrl=(document.currentScript&&document.currentScript.src)||location.href;" +
-    classicLazyBanner(classicLazy ? lazyDeps : {});
+    (classicLazy ? classicLazyBanner(lazyDeps) : "");
   // The entry and every static chunk, as one script.
   const registry = [...staticKeys.keys()];
   const stdin = [
@@ -305,8 +311,10 @@ export async function classicScript({ outdir: given, outputs, staticOut, entryOu
     });
     const file = path.join(tmp, "pane.js");
     const before = await readFile(file, "utf8");
+    if (!before.startsWith(paneBanner)) throw new Error("classic pane: pane.js missing banner");
+    if (!classicLazy) return before;
     // `import(` becomes `__pImp(`, the same length: pane.js's source map (frame-sites) still lines up.
-    if (!before.startsWith(paneBanner) || /\b__pImp\b/.test(before.slice(paneBanner.length)))
+    if (/\b__pImp\b/.test(before.slice(paneBanner.length)))
       throw new Error("classic pane: pane.js already names __pImp");
     const text = before.replace(DYNAMIC_IMPORT, (call) => `__pImp${call.slice("import".length)}`);
     await writeFile(file, text);
@@ -369,6 +377,9 @@ export async function classicScript({ outdir: given, outputs, staticOut, entryOu
       await rename(from, path.join(outdir, key));
       if (maps) await rename(`${from}.map`, path.join(outdir, `${key}.map`)).catch(() => {});
     });
+    if (!classicLazy) {
+      await rm(path.join(outdir, "chunks/c"), { recursive: true, force: true });
+    }
     await mapBounded(classicCopies, IO_CONCURRENCY, async (copy) => {
       const text = classicTextByCopy.get(copy);
       if (text === undefined) throw new Error(`classic pane: missing classic output for ${copy}`);
