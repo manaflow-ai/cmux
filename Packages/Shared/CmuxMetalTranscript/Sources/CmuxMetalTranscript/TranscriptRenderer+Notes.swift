@@ -1,5 +1,6 @@
 import CmuxMetalTranscriptCore
 import CoreGraphics
+import Foundation
 import simd
 
 /// The comments on a transcript's words: a wash behind the words, under their letters, and what stands on them, over everything.
@@ -24,20 +25,33 @@ extension TranscriptRenderer {
         }
     }
 
-    /// A card on whole pixels; a mark, which has no shadow, where it stands.
-    private func put(_ card: NoteCard, at origin: CGPoint, shift: Float, scale: Float) {
+    /// A card with every edge of its boxes on whole pixels, as a browser paints one. A mark's layer starts on a whole pixel, and an odd
+    /// number of them across puts its middle, which it is placed by, on one: it is half a pixel in.
+    func put(_ card: NoteCard, at origin: CGPoint, shift: Float, scale: Float) {
         var from = SIMD2(Float(origin.x) * scale, (Float(origin.y) + shift) * scale)
-        if card.shadow != nil { from = SIMD2(Self.whole(from.x), Self.whole(from.y)) }
-        if let shadow = card.shadow {
+        if card.isLayer {
+            let half = (Float(card.size.width) * scale).truncatingRemainder(dividingBy: 2) / 2
+            from = SIMD2(from.x.rounded(.down) + half, from.y.rounded(.down) + half)
+        }
+        func pixels(_ rect: CGRect) -> (at: SIMD2<Float>, size: SIMD2<Float>) {
+            let low = from + SIMD2(Float(rect.minX), Float(rect.minY)) * scale, high = from + SIMD2(Float(rect.maxX), Float(rect.maxY)) * scale
+            guard !card.isLayer else { return (low, high - low) }
+            let at = SIMD2(Self.whole(low.x), Self.whole(low.y))
+            return (at, SIMD2(Self.whole(high.x), Self.whole(high.y)) - at)
+        }
+        let whole = pixels(CGRect(origin: .zero, size: card.size))
+        for shadow in card.shadows {
             // CSS blurs by half of what it is told.
-            let sigma = Float(shadow.blur) / 2 * scale, size = SIMD2(Float(card.size.width), Float(card.size.height)) * scale
-            above.append(QuadInstance(origin: from + SIMD2(-3 * sigma, Float(shadow.down) * scale - 3 * sigma), size: size + 6 * sigma, uv: .zero,
+            let sigma = Float(shadow.blur) / 2 * scale, spread = Float(shadow.spread) * scale
+            let origin = whole.at + SIMD2(-3 * sigma - spread, Float(shadow.down) * scale - 3 * sigma - spread)
+            above.append(QuadInstance(origin: origin, size: whole.size + 2 * spread + 6 * sigma, uv: .zero,
                                       color: color(shadow.color), radius: Float(shadow.radius) * scale, corners: 15, kind: 5, stroke: sigma))
         }
         for rect in card.rects {
-            let at = SIMD2(Float(rect.rect.minX), Float(rect.rect.minY)) * scale, size = SIMD2(Float(rect.rect.width), Float(rect.rect.height)) * scale
-            above.append(QuadInstance(origin: from + at, size: size, uv: .zero, color: color(rect.color), radius: rect.radius * scale, corners: UInt32(rect.corners),
-                                      kind: 2, stroke: rect.strokeWidth > 0 ? max(1, rect.strokeWidth * scale) : 0, strokeColor: color(rect.strokeColor)))
+            let box = pixels(rect.rect)
+            above.append(QuadInstance(origin: box.at, size: box.size, uv: SIMD4(rect.foot * scale, 0, 0, 0), color: color(rect.color),
+                                      radius: rect.radius * scale, corners: UInt32(rect.corners), kind: 2,
+                                      stroke: rect.strokeWidth > 0 ? max(1, rect.strokeWidth * scale) : 0, strokeColor: color(rect.strokeColor)))
         }
         for glyph in card.glyphs {
             let pen = from.x + glyph.x * scale, at = pen.rounded(.down)

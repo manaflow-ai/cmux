@@ -78,6 +78,7 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
     override public func mouseDown(with event: NSEvent) {
         // Control-click: the host's menu opened, or is about to (`menu(for:)` ran first).
         if menuTaken == event.timestamp { return }
+        dismissTip()
         let point = point(event)
         pointer = point
         if takesPress(at: point) { return }
@@ -244,9 +245,11 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
         let point = point(event)
         pointer = point
         if hoverNote(at: point) {
+            rest(at: nil)
             NSCursor.arrow.set()
             return
         }
+        rest(at: point)
         let control = surface.viewport.control(at: point)
         if control != surface.hoveredControl {
             surface.hoveredControl = control
@@ -258,6 +261,7 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
 
     override public func mouseExited(with event: NSEvent) {
         pointer = nil
+        rest(at: nil)
         hoverNote(at: nil)
         if surface.hoveredControl != nil, !surface.controlPressed {
             surface.hoveredControl = nil

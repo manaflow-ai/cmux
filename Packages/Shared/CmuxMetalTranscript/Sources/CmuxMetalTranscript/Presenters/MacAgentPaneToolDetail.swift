@@ -155,7 +155,7 @@ extension MacAgentPanePresenter {
             let button = CGRect(x: col.right - 24, y: top, width: 24, height: 24)
             icons.append(PlacedIcon(rect: button.insetBy(dx: 5, dy: 5), name: MacAgentPaneMarks.icon("action.copy"), color: MacColor.codeActions.index))
             controls.append(PlacedControl(rect: button, action: "copy", label: page.word, radius: 6, hover: MacColor.controlHover.index,
-                                          pressed: MacColor.controlPressed.index))
+                                          pressed: MacColor.controlPressed.index).named())
         }
         // A hook that let nothing through has a heading alone.
         guard context.itemLength > 0 || item.leaves != nil else { return finish(heading, height: top + 34, icons: icons, controls: controls) }

@@ -45,7 +45,8 @@ nonisolated extension AgentPaneMetalPageRow {
     /// Its buttons and its time. The buttons of a reply that draws no footer are over the gap's top.
     func offer(over below: AgentPaneMetalPageBelow) -> RowOffer? {
         let buttons = (buttons ?? []).compactMap { button in
-            button.icon.map { RowOffer.Button(id: button.id, icon: $0, label: button.label, isOn: button.on == true, isOff: button.disabled == true) }
+            button.icon.map { RowOffer.Button(id: button.id, icon: $0, label: button.label, isOn: button.on == true, isOff: button.disabled == true,
+                                              tip: button.tip ?? "", help: button.help ?? "") }
         }
         switch k {
         case .prompt where !buttons.isEmpty:

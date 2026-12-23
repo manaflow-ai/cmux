@@ -15,7 +15,7 @@ struct AgentPaneMetalPageOfferTests {
     private typealias Json = [String: Any]
 
     private static let three: [Json] = [Room.copy, ["id": "fork", "label": "Fork from here", "icon": "action.fork", "disabled": true, "tip": "Available when this turn ends"],
-                                        ["id": "mark", "label": "Bookmark", "icon": "tabgroup.save", "on": true]]
+                                        ["id": "mark", "label": "Bookmark", "icon": "tabgroup.save", "on": true, "help": "The list keeps it"]]
     private static let prompt = Room.row("a", "prompt", ["text": "Water the beds.", "at": 1_760_000_000_000.0, "buttons": three])
 
     private static func text(_ above: Double) -> Json { Room.row("b", "text", ["text": "Watered.", "above": above]) }
@@ -38,6 +38,7 @@ struct AgentPaneMetalPageOfferTests {
             #expect(offer.place == place, "over \(rows.map { $0["k"] ?? "" })")
             #expect(offer.at == 1_760_000_000_000 && offer.buttons.map(\.id) == ["copy", "fork", "mark"])
             #expect(offer.buttons.map(\.isOff) == [false, true, false] && offer.buttons.map(\.isOn) == [false, false, true])
+            #expect(offer.buttons.map(\.tip) == ["", "Available when this turn ends", ""] && offer.buttons.map(\.help) == ["", "", "The list keeps it"])
         }
         #expect(try Room.list([Room.row("a", "prompt", ["text": "Water the beds."])]).whole.items.first?.offer == nil)
     }

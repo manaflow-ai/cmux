@@ -37,14 +37,16 @@ public final class LaidBlock {
     public let equations: LaidEquations
     /// Where past its end the pointer is still on it: its buttons in the gap under it, and the way to them.
     public let reach: [CGRect]
+    /// What more it says where the pointer rests, beside what its controls do (``PlacedControl/tip``).
+    public let tips: [PlacedTip]
 
     public init(height: CGFloat, glyphs: [PlacedGlyph], rects: [PlacedRect], icons: [PlacedIcon] = [],
                 lines: [LaidLine], text: String, links: [String], linkRanges: [(NSRange, Int)], imageFrame: CGRect?,
                 controls: [PlacedControl] = [], imageRadius: CGFloat = 8, imageFills: Bool = false,
                 imageOutline: ColorIndex = TranscriptPalette.clear, changesAt: Double? = nil,
                 sideways: SidewaysBox? = nil, pictures: [PlacedPicture] = [], equations: LaidEquations = LaidEquations(),
-                reach: [CGRect] = []) {
-        self.reach = reach
+                reach: [CGRect] = [], tips: [PlacedTip] = []) {
+        self.reach = reach; self.tips = tips
         self.sideways = sideways; self.pictures = pictures; self.equations = equations
         self.controls = controls; self.changesAt = changesAt
         self.imageRadius = imageRadius; self.imageFills = imageFills; self.imageOutline = imageOutline
@@ -153,16 +155,17 @@ public final class LaidBlock {
         }
         return LaidBlock(height: height, glyphs: glyphs, rects: rects, icons: icons, lines: lines, text: text, links: links, linkRanges: linkRanges,
                          imageFrame: imageFrame, controls: controls, imageRadius: imageRadius, imageFills: imageFills, imageOutline: imageOutline,
-                         changesAt: changesAt, sideways: sideways, pictures: pictures, equations: equations, reach: reach)
+                         changesAt: changesAt, sideways: sideways, pictures: pictures, equations: equations, reach: reach, tips: tips)
     }
 
     /// The same block `height` tall, over `under` and with more over it.
     public func with(height: CGFloat, under: [PlacedRect] = [], glyphs more: [PlacedGlyph] = [], icons moreIcons: [PlacedIcon] = [],
                      controls moreControls: [PlacedControl] = [], pictures morePictures: [PlacedPicture] = [],
-                     equations drawn: LaidEquations? = nil, changesAt changes: Double? = nil, reach moreReach: [CGRect] = []) -> LaidBlock {
+                     equations drawn: LaidEquations? = nil, changesAt changes: Double? = nil, reach moreReach: [CGRect] = [],
+                     tips moreTips: [PlacedTip] = []) -> LaidBlock {
         LaidBlock(height: height, glyphs: glyphs + more, rects: under + rects, icons: icons + moreIcons, lines: lines, text: text, links: links,
                   linkRanges: linkRanges, imageFrame: imageFrame, controls: controls + moreControls, imageRadius: imageRadius,
                   imageFills: imageFills, imageOutline: imageOutline, changesAt: [changesAt, changes].compactMap(\.self).min(), sideways: sideways,
-                  pictures: pictures + morePictures, equations: drawn ?? equations, reach: reach + moreReach)
+                  pictures: pictures + morePictures, equations: drawn ?? equations, reach: reach + moreReach, tips: tips + moreTips)
     }
 }

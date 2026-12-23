@@ -119,9 +119,11 @@ public struct RowOffer: Equatable, Sendable {
         public var isOn: Bool
         /// Shown dimmed, and not to be pressed.
         public var isOff: Bool
+        /// What its tooltip says when that is not `label` (why it cannot be pressed), and what VoiceOver says of it when asked for more.
+        public var tip: String, help: String
 
-        public init(id: String, icon: String, label: String, isOn: Bool = false, isOff: Bool = false) {
-            self.id = id; self.icon = icon; self.label = label; self.isOn = isOn; self.isOff = isOff
+        public init(id: String, icon: String, label: String, isOn: Bool = false, isOff: Bool = false, tip: String = "", help: String = "") {
+            self.id = id; self.icon = icon; self.label = label; self.isOn = isOn; self.isOff = isOff; self.tip = tip; self.help = help
         }
     }
 

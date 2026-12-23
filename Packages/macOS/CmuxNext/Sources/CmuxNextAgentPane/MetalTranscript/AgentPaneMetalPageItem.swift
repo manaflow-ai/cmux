@@ -246,7 +246,7 @@ nonisolated struct AgentPaneMetalPageItem {
     }
 
     private var edits: TranscriptItem {
-        let title = edit(MacAgentPaneMarks.edit, flags: row.more == true ? "j" : "", undo: undo?.label ?? "-")
+        let title = edit(MacAgentPaneMarks.edit, flags: row.more == true ? "j" : "", path: row.tip ?? "", undo: undo?.label ?? "-")
         return TranscriptItem(id: row.id, role: .assistant, kind: .diff, title: title, status: .completed, text: [])
     }
 

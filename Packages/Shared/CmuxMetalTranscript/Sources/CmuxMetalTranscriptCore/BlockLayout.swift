@@ -30,6 +30,8 @@ public struct PlacedRect: Sendable {
     public var radius: Float
     /// Which corners are round: 1 top-left, 2 top-right, 4 bottom-right, 8 bottom-left.
     public var corners: UInt8
+    /// The lower left corner's own radius (0: it is as the others).
+    public var foot: Float = 0
     /// A border inside the rectangle's edge (0: none). The fill may be clear (`TranscriptPalette.clear`).
     public var strokeWidth: Float
     public var strokeColor: ColorIndex

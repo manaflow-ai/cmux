@@ -56,7 +56,7 @@ extension MacAgentPanePresenter {
             let copy = CGRect(x: end.x - 8, y: end.y - 8, width: 16, height: 16)
             icons.append(PlacedIcon(rect: copy, name: MacAgentPaneMarks.icon("action.copy"), color: MacColor.codeActions.index))
             controls.append(PlacedControl(rect: copy.insetBy(dx: -5, dy: -5), action: "copy-shell", label: "Copy", radius: 6,
-                                          hover: MacColor.controlHover.index, pressed: MacColor.controlPressed.index))
+                                          hover: MacColor.controlHover.index, pressed: MacColor.controlPressed.index).named())
         }
         if let wraps {
             let button = wrapButton(at: CGPoint(x: end.x - (hasOutput ? 26 : 0), y: end.y), wraps: wraps)
@@ -89,7 +89,7 @@ extension MacAgentPanePresenter {
         return (PlacedIcon(rect: glyph, name: MacAgentPaneMarks.icon("text.wrap"), color: (wraps ? MacColor.text : .codeActions).index,
                            revealsOnHover: true),
                 PlacedControl(rect: glyph.insetBy(dx: -5, dy: -5), action: "wrap", label: "Wrap lines", radius: 6,
-                              hover: MacColor.controlHover.index, pressed: MacColor.controlPressed.index))
+                              hover: MacColor.controlHover.index, pressed: MacColor.controlPressed.index).named())
     }
 
     /// The top of the card a call's output that is not a shell's stands in, under a row ending at `rowBottom`: down to its first

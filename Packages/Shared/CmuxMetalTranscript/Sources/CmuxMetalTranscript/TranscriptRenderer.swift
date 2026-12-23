@@ -156,6 +156,7 @@ final class TranscriptRenderer {
         var finder: TranscriptFinder?
         /// The comments on its words, and the selection once the reader let go of it.
         var notes: NoteBoard?
+        var tips: TipBoard?
         var rests: TranscriptSelection?
         /// Points to move every block down by (the phone's rubber band).
         var shift: Float = 0
@@ -174,6 +175,7 @@ final class TranscriptRenderer {
         atlas.setLightText(0.2126 * bg.r + 0.7152 * bg.g + 0.0722 * bg.b < 0.5)
 
         overlay.notes?.frame(visible, rests: overlay.rests, width: viewport.document.context.width, now: started)
+        overlay.tips?.frame(visible, width: viewport.document.context.width, now: started)
         var generation = atlas.generation
         build(visible, document: viewport.document, overlay: overlay, scale: scale, width: width)
         if atlas.generation != generation {
@@ -187,55 +189,10 @@ final class TranscriptRenderer {
             inFlight.signal()
             return false
         }
-        guard let buffer = instanceBuffer(count: instances.count + above.count) else {
+        guard let commands = encode(into: drawable.texture) else {
             inFlight.signal()
             return false
         }
-        let under = instances.count * MemoryLayout<QuadInstance>.stride
-        for (quads, at) in [(instances, 0), (above, under)] {
-            quads.withUnsafeBytes { raw in
-                if let base = raw.baseAddress { (buffer.contents() + at).copyMemory(from: base, byteCount: raw.count) }
-            }
-        }
-        let pass = MTLRenderPassDescriptor()
-        pass.colorAttachments[0].texture = drawable.texture
-        pass.colorAttachments[0].loadAction = .clear
-        pass.colorAttachments[0].storeAction = .store
-        let background = palette.background
-        pass.colorAttachments[0].clearColor = MTLClearColor(red: Double(background.r), green: Double(background.g),
-                                                            blue: Double(background.b), alpha: 1)
-        guard let commands = queue.makeCommandBuffer(),
-              let encoder = commands.makeRenderCommandEncoder(descriptor: pass) else {
-            inFlight.signal()
-            return false
-        }
-        var uniforms = SIMD2<Float>(Float(drawable.texture.width), Float(drawable.texture.height))
-        encoder.setRenderPipelineState(pipeline)
-        encoder.setVertexBuffer(buffer, offset: 0, index: 0)
-        encoder.setVertexBytes(&uniforms, length: MemoryLayout<SIMD2<Float>>.size, index: 1)
-        let bandBytes = bands.count * MemoryLayout<QuadBand>.stride
-        if bandBytes <= 4096 {
-            encoder.setVertexBytes(&bands, length: bandBytes, index: 2)
-        } else {
-            encoder.setVertexBuffer(device.makeBuffer(bytes: &bands, length: bandBytes, options: .storageModeShared), offset: 0, index: 2)
-        }
-        encoder.setFragmentTexture(atlas.mono, index: 0)
-        encoder.setFragmentTexture(atlas.color, index: 1)
-        encoder.setFragmentTexture(emptyTexture, index: 2)
-        if !instances.isEmpty {
-            encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: instances.count)
-        }
-        for (quad, texture) in imageQuads {
-            var quad = quad
-            encoder.setVertexBytes(&quad, length: MemoryLayout<QuadInstance>.stride, index: 0)
-            encoder.setFragmentTexture(texture, index: 2)
-            encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: 1)
-        }
-        if !above.isEmpty {
-            encoder.setVertexBuffer(buffer, offset: under, index: 0)
-            encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: above.count)
-        }
-        encoder.endEncoding()
         let encoded = CACurrentMediaTime()
         let stats = stats
         let semaphore = inFlight
@@ -264,6 +221,54 @@ final class TranscriptRenderer {
         stats.recordFrame(started: started, cpuMs: (encoded - started) * 1000, layoutMs: (layoutDone - started) * 1000,
                           syncLayouts: syncLayouts, quads: quadCount, active: active)
         return true
+    }
+
+    /// Draws what was put together into `texture`; nil when the device has no memory left.
+    func encode(into texture: MTLTexture) -> MTLCommandBuffer? {
+        guard let buffer = instanceBuffer(count: instances.count + above.count) else { return nil }
+        let under = instances.count * MemoryLayout<QuadInstance>.stride
+        for (quads, at) in [(instances, 0), (above, under)] {
+            quads.withUnsafeBytes { raw in
+                if let base = raw.baseAddress { (buffer.contents() + at).copyMemory(from: base, byteCount: raw.count) }
+            }
+        }
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = texture
+        pass.colorAttachments[0].loadAction = .clear
+        pass.colorAttachments[0].storeAction = .store
+        let background = palette.background
+        pass.colorAttachments[0].clearColor = MTLClearColor(red: Double(background.r), green: Double(background.g),
+                                                            blue: Double(background.b), alpha: 1)
+        guard let commands = queue.makeCommandBuffer(),
+              let encoder = commands.makeRenderCommandEncoder(descriptor: pass) else { return nil }
+        var uniforms = SIMD2<Float>(Float(texture.width), Float(texture.height))
+        encoder.setRenderPipelineState(pipeline)
+        encoder.setVertexBuffer(buffer, offset: 0, index: 0)
+        encoder.setVertexBytes(&uniforms, length: MemoryLayout<SIMD2<Float>>.size, index: 1)
+        let bandBytes = bands.count * MemoryLayout<QuadBand>.stride
+        if bandBytes <= 4096 {
+            encoder.setVertexBytes(&bands, length: bandBytes, index: 2)
+        } else {
+            encoder.setVertexBuffer(device.makeBuffer(bytes: &bands, length: bandBytes, options: .storageModeShared), offset: 0, index: 2)
+        }
+        encoder.setFragmentTexture(atlas.mono, index: 0)
+        encoder.setFragmentTexture(atlas.color, index: 1)
+        encoder.setFragmentTexture(emptyTexture, index: 2)
+        if !instances.isEmpty {
+            encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: instances.count)
+        }
+        for (quad, texture) in imageQuads {
+            var quad = quad
+            encoder.setVertexBytes(&quad, length: MemoryLayout<QuadInstance>.stride, index: 0)
+            encoder.setFragmentTexture(texture, index: 2)
+            encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: 1)
+        }
+        if !above.isEmpty {
+            encoder.setVertexBuffer(buffer, offset: under, index: 0)
+            encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: above.count)
+        }
+        encoder.endEncoding()
+        return commands
     }
 
     /// The next of three instance buffers, grown to hold `count` quads (nil when the device has no memory left:
@@ -551,6 +556,7 @@ final class TranscriptRenderer {
             }
         }
         if let notes = overlay.notes { draw(notes, visible, overlay: overlay, scale: scale, snaps: snaps) }
+        if let tip = overlay.tips?.shown { put(tip.card, at: tip.frame.origin, shift: overlay.shift, scale: scale) }
         // Find's matches, under a selection.
         let current = overlay.finder.flatMap { mark(visible, $0, overlay: overlay, scale: scale, snaps: snaps) }
         // Selection.

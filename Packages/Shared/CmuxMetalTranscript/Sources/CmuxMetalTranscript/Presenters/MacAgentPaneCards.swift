@@ -179,7 +179,7 @@ extension MacAgentPanePresenter {
         icons.append(PlacedIcon(rect: close.insetBy(dx: 3, dy: 3), name: MacAgentPaneMarks.icon("action.close"),
                                 color: MacColor.muted.index))
         controls.append(PlacedControl(rect: close, action: "dismiss", label: "Close", radius: 6,
-                                      hover: MacColor.controlHover.index, pressed: MacColor.controlPressed.index))
+                                      hover: MacColor.controlHover.index, pressed: MacColor.controlPressed.index).named())
         return LaidBlock(height: cardBottom + 11, glyphs: glyphs, rects: rects, icons: icons, lines: [], text: "",
                          links: [], linkRanges: [], imageFrame: nil, controls: controls)
     }
@@ -210,7 +210,7 @@ extension MacAgentPanePresenter {
                                     name: MacAgentPaneMarks.icon(parts[1]), color: MacColor.muted.index))
             icons[icons.count - 1].isOffered = !visible
             controls.append(PlacedControl(rect: frame, action: parts[0], label: parts.count > 2 ? parts[2] : Self.footerLabel(parts[0]), radius: 6,
-                                          hover: MacColor.controlHover.index, pressed: MacColor.controlPressed.index))
+                                          hover: MacColor.controlHover.index, pressed: MacColor.controlPressed.index).named())
             x = frame.maxX
         }
         return LaidBlock(height: top + 21 + bottom, glyphs: [], rects: [], icons: icons, lines: [], text: "", links: [],

@@ -24,8 +24,10 @@ nonisolated struct AgentPaneMetalPageRow: Codable, Equatable, Sendable {
         var icon: String?
         var primary: Bool?
         var disabled: Bool?
-        /// Its tooltip, when `label` is not all of it, and whether it is set now or opens a menu.
+        /// What its tooltip says when that is not `label`, and what VoiceOver says of it when asked for more.
         var tip: String?
+        var help: String?
+        /// Whether it is set now, or opens a menu.
         var on: Bool?
         var menu: Bool?
     }
@@ -100,6 +102,8 @@ nonisolated struct AgentPaneMetalPageRow: Codable, Equatable, Sendable {
     var raw: String?
     var image: String?
     var buttons: [Button]?
+    /// Of an `edit`: what the pointer's rest on its line brings up (the path of its one file).
+    var tip: String?
     var date: String?
     var fold: Fold?
     /// Of a `head`: what came since the reader looked begins with it.

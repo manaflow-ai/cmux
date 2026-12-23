@@ -33,7 +33,7 @@ extension MacAgentPanePresenter {
             let copy = CGRect(x: col.right - 17 - 7, y: cardTop + 17 - 7, width: 14, height: 14)
             icons.append(PlacedIcon(rect: copy, name: MacAgentPaneMarks.icon("action.copy"), color: MacColor.messageCopy.index))
             controls.append(PlacedControl(rect: copy.insetBy(dx: -4, dy: -4), action: "copy-message", label: "Copy", radius: 6,
-                                          hover: MacColor.controlHover.index, pressed: MacColor.controlPressed.index))
+                                          hover: MacColor.controlHover.index, pressed: MacColor.controlPressed.index).named())
         }
         return LaidBlock(height: bottom, glyphs: laid.glyphs, rects: slice + laid.rects, icons: icons, lines: laid.lines,
                          text: laid.text, links: laid.links, linkRanges: laid.linkRanges, imageFrame: laid.imageFrame,

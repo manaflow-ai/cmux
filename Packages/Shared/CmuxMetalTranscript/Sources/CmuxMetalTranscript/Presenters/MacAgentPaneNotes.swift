@@ -23,6 +23,7 @@ extension MacAgentPanePresenter {
         case .button(let words, let hovered): button(words, hovered: hovered, context: context)
         case .mark(let number, let grown): mark(number, grown: grown, context: context)
         case .preview(let words): preview(words, context: context)
+        case .tip(let words): tip(words, context: context)
         }
     }
 
@@ -31,43 +32,58 @@ extension MacAgentPanePresenter {
         let text = ellipsized(words, font: Self.system(13, bold: false), color: MacColor.text.index, left: 8, top: 5, width: max(20, context.width - 32),
                               line: 18, context: context)
         let size = CGSize(width: text.maxLineWidth + 16, height: 28)
-        return popover(size, hovered: hovered, text.glyphs, shadow: (2, 6, 8, MacColor.popoverShade.index))
+        return popover(size, hovered: hovered, text.glyphs, floats: true)
     }
 
     private func preview(_ words: String, context: BlockLayoutContext) -> NoteCard {
         let most = max(0, min(NotePlaces.previewWidest, context.width - 32))
         let text = ellipsized(words.split(whereSeparator: \.isWhitespace).joined(separator: " "), font: Self.system(14, bold: false), color: MacColor.text.index,
                               left: 8, top: 4, width: max(0, most - 16), line: 20, context: context)
-        return popover(CGSize(width: min(most, text.maxLineWidth + 16), height: 32), hovered: false, text.glyphs, shadow: (1, 2, 8, MacColor.tooltipShade.index))
+        return popover(CGSize(width: min(most, text.maxLineWidth + 16), height: 32), hovered: false, text.glyphs, floats: false)
     }
 
-    private func popover(_ size: CGSize, hovered: Bool, _ glyphs: [PlacedGlyph], shadow: (CGFloat, CGFloat, CGFloat, ColorIndex)) -> NoteCard {
+    /// `.ui-title-tooltip` (desktop.css, tooltipTokens.ts): one line, 12 on 16, 4 and 8 in, cut at 320.
+    private func tip(_ words: String, context: BlockLayoutContext) -> NoteCard {
+        let line = words.split(whereSeparator: \.isNewline).lazy.map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty } ?? ""
+        let most = max(0, min(TipBoard.widest, context.width - 8))
+        let text = ellipsized(line, font: Self.system(12, bold: false), color: MacColor.text.index, left: 8, top: 4, width: max(0, most - 16), line: 16, context: context)
+        return popover(CGSize(width: min(most, text.maxLineWidth + 16), height: 24), hovered: false, text.glyphs, floats: false)
+    }
+
+    /// A popover's surface, or (not `floats`) a tooltip's: the same with a smaller shadow. Light has a line on both sides of its edge and
+    /// a wide faint shadow under the near one, dark a line inside it (verify/react-notes.md on 5df53f70, items 2 and 4).
+    private func popover(_ size: CGSize, hovered: Bool, _ glyphs: [PlacedGlyph], floats: Bool) -> NoteCard {
         let box = CGRect(origin: .zero, size: size)
         var rects = [PlacedRect(rect: box, color: MacColor.popover.index, radius: 8)]
         if hovered { rects.append(PlacedRect(rect: box, color: MacColor.popoverHover.index, radius: 8)) }
-        rects.append(PlacedRect(rect: box, color: TranscriptPalette.clear, radius: 8, strokeWidth: 0.5, strokeColor: MacColor.popoverLine.index))
-        return NoteCard(size: size, rects: rects, glyphs: glyphs, shadow: shadow)
+        rects.append(PlacedRect(rect: box, color: TranscriptPalette.clear, radius: 8, strokeWidth: 1, strokeColor: MacColor.popoverLine.index))
+        rects.append(PlacedRect(rect: box.insetBy(dx: -1, dy: -1), color: TranscriptPalette.clear, radius: 9, strokeWidth: 1, strokeColor: MacColor.popoverRing.index))
+        let near = floats ? NoteCard.Shadow(down: 2, blur: 6, radius: 8, color: MacColor.popoverShade.index)
+            : NoteCard.Shadow(down: 1, blur: 2, radius: 8, color: MacColor.tooltipShade.index)
+        let wide = NoteCard.Shadow(down: 4, blur: 14, spread: -4, radius: 4, color: MacColor.popoverDrop.index)
+        return NoteCard(size: size, rects: rects, glyphs: glyphs, shadows: [wide, near])
     }
 
-    /// 25 square, round but for its lower left corner, with a line of the page's around it. It grows from that corner by 8 %.
+    /// 25 square, round but for its lower left corner, and over it a line of the page's around it. It grows from that corner by 8 %.
     private func mark(_ number: String, grown: CGFloat, context: BlockLayoutContext) -> NoteCard {
         let side = NotePlaces.mark, scale = 1 + 0.08 * grown
-        func drop(_ line: CGFloat, _ color: ColorIndex) -> [PlacedRect] {
-            let box = CGRect(x: -line, y: side - side * scale - line, width: side * scale + 2 * line, height: side * scale + 2 * line), half = box.width / 2
-            return [PlacedRect(rect: box, color: color, radius: Float(half)),
-                    PlacedRect(rect: CGRect(x: box.minX, y: box.midY, width: half, height: half), color: color, radius: Float(4 * scale + line), corners: 8)]
-        }
-        // Its number, 11 on a line as tall, in the middle.
+        let box = CGRect(x: 0, y: side - side * scale, width: side * scale, height: side * scale), outer = box.insetBy(dx: -scale, dy: -scale)
+        var drop = PlacedRect(rect: box, color: MacColor.noteMark.index, radius: Float(box.width / 2))
+        drop.foot = Float(4 * scale)
+        var line = PlacedRect(rect: outer, color: TranscriptPalette.clear, radius: Float(outer.width / 2), strokeWidth: Float(scale),
+                              strokeColor: ColorRole.background.rawValue)
+        line.foot = Float(5 * scale)
+        // Its number, 11 on a line as tall, in the middle: the baseline 18 under the pixel its layer starts on.
         let text = ellipsized(number, font: Self.strong(grown > 0.5 ? 11 * 1.08 : 11), color: MacColor.noteMarkInk.index, left: 0, top: 0, width: side * 2, line: 11,
                               context: context)
-        let middle = CGPoint(x: side * scale / 2, y: side - side * scale / 2)
+        let left = (side * scale - text.maxLineWidth) / 2, foot = side - (side - 17.5) * scale
         let glyphs = text.glyphs.map { glyph in
             var glyph = glyph
-            glyph.x += Float(middle.x - text.maxLineWidth / 2)
-            glyph.y += Float(middle.y - 5.5)
+            glyph.x += Float(left)
+            glyph.y = Float(foot)
             return glyph
         }
-        return NoteCard(size: CGSize(width: side, height: side), rects: drop(1, ColorRole.background.rawValue) + drop(0, MacColor.noteMark.index), glyphs: glyphs)
+        return NoteCard(size: CGSize(width: side, height: side), rects: [drop, line], glyphs: glyphs, isLayer: true)
     }
 
     /// `--weight-strong`.

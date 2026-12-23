@@ -230,7 +230,7 @@ extension MacAgentPanePresenter {
             let button = CGRect(x: box.maxX - 26 - 24 * CGFloat(index), y: box.minY + 4, width: 24, height: 24)
             icons.append(PlacedIcon(rect: button.insetBy(dx: 5, dy: 5), name: MacAgentPaneMarks.icon(tool.0), color: MacColor.tableTools.index, revealsOnHover: true))
             controls.append(PlacedControl(rect: button, action: "block:\(table.place):\(tool.1)", label: tool.2, radius: 6,
-                                          hover: MacColor.controlHover.index, pressed: MacColor.controlPressed.index))
+                                          hover: MacColor.controlHover.index, pressed: MacColor.controlPressed.index).named())
         }
         // First, the table's own box: the pointer is on the table while it is in it (`viewport.card(at:)`).
         return LaidBlock(height: laid.bottom, glyphs: laid.glyphs, rects: [PlacedRect(rect: box, color: TranscriptPalette.clear)] + rects, icons: icons,

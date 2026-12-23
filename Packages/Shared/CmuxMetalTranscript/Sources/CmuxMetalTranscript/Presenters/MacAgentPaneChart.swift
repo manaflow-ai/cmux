@@ -91,8 +91,9 @@ extension MacAgentPanePresenter {
                 drawn.glyphs += TextLayoutEngine.layout(words, fonts: context.fonts, left: button.minX + Chart.side, top: button.minY + 2, width: 1_000,
                                                         lineHeight: .page(faces.bar.line), wrap: false).glyphs
             }
-            drawn.controls.append(PlacedControl(rect: button, action: "block:\(chart.place):\(tool.id)", label: tool.label, radius: 4,
-                                                hover: MacColor.editCardEdge.index, pressed: MacColor.editCardEdge.index))
+            let press = PlacedControl(rect: button, action: "block:\(chart.place):\(tool.id)", label: tool.label, radius: 4,
+                                      hover: MacColor.editCardEdge.index, pressed: MacColor.editCardEdge.index)
+            drawn.controls.append(tool.icon == nil ? press : press.named())
         }
         return start
     }

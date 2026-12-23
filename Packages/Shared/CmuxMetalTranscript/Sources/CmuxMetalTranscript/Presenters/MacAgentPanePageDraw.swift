@@ -143,6 +143,6 @@ extension MacAgentPanePresenter {
         // Its header's rule over itself is the card's edge when nothing stands over it.
         return LaidBlock(height: file.height + (closes ? frame.below : 0), glyphs: file.glyphs, rects: card + file.rects.dropFirst(joins ? 0 : 1),
                          icons: file.icons, lines: [], text: Self.editPath(item), links: [], linkRanges: [], imageFrame: nil,
-                         controls: file.controls)
+                         controls: file.controls, tips: file.tips)
     }
 }

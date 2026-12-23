@@ -12,6 +12,8 @@ public final class TranscriptSurface {
     let finder: TranscriptFinder
     /// The comments on its replies' words (TranscriptSurface+Notes.swift).
     public let notes: NoteBoard
+    /// What comes up as the pointer rests on something.
+    public let tips: TipBoard
     /// The selection is not on its way to another: the button was let go, or a key made it.
     public internal(set) var selectionRests = false { didSet { if selectionRests != oldValue { needsDraw = true } } }
     /// The current match's way into view (TranscriptSurface+Find.swift).
@@ -62,6 +64,7 @@ public final class TranscriptSurface {
         viewport = TranscriptViewport(document: document)
         finder = TranscriptFinder(document: document)
         notes = NoteBoard(viewport: viewport)
+        tips = TipBoard(viewport: viewport)
         viewport.onBackgroundLayout = { [weak self] in self?.setNeedsDraw() }
         viewport.onPictures = { [weak self] in self?.askPictures($0) }
     }
@@ -224,7 +227,7 @@ public final class TranscriptSurface {
     public func drawIfNeeded(layer: CAMetalLayer, showsIndicator: Bool) -> Bool {
         let now = CACurrentMediaTime()
         let indicatorVisible = showsIndicator && now - lastScroll < 1.2
-        guard needsDraw || indicatorVisible || inMotion else { return false }
+        guard needsDraw || indicatorVisible || inMotion || tips.isDue(now) else { return false }
         needsDraw = false
         showMatch()
         var overlay = TranscriptRenderer.Overlay(selection: selection, control: hoveredControl,
@@ -236,6 +239,7 @@ public final class TranscriptSurface {
         overlay.cards = reveal.inks(now, cards: true, document.blocks(of:))
         overlay.finder = finder.find == nil ? nil : finder
         overlay.notes = notes
+        overlay.tips = tips
         overlay.rests = selectionRests ? selection : nil
         if indicatorVisible { overlay.scrollIndicator = indicatorRect(width: layer.bounds.width / viewport.zoom) }
         renderer.draw(layer: layer, viewport: viewport, overlay: overlay, active: inMotion || indicatorVisible)

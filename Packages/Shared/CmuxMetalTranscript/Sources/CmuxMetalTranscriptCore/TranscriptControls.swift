@@ -26,6 +26,10 @@ public struct PlacedControl: Sendable {
     public var isOff = false
     /// It is words of its line (a chip in a sentence), which a selection takes as any others.
     public var isWords = false
+    /// What comes up as the pointer rests on it. Empty: it says so itself.
+    public var tip = ""
+    /// What VoiceOver says of it when asked for more.
+    public var help = ""
 
     public init(rect: CGRect, action: String, label: String, radius: Float = 6,
                 hover: ColorIndex = TranscriptPalette.clear, pressed: ColorIndex = TranscriptPalette.clear,
@@ -44,6 +48,13 @@ public struct TranscriptControlRef: Equatable, Sendable {
 
 extension PlacedControl {
     public var rects: [CGRect] { [rect] + others }
+    /// The same, a glyph with no words: the pointer's rest on it brings up its name.
+    public func named() -> PlacedControl {
+        var control = self
+        control.tip = label
+        return control
+    }
+
     /// Where its fill goes.
     public var filled: [CGRect] { plate.map { [$0] } ?? rects }
     func contains(_ point: CGPoint) -> Bool { rect.contains(point) || others.contains { $0.contains(point) } }
@@ -91,6 +102,15 @@ extension TranscriptViewport {
         }
         guard let index = document.cachedBlock(hit.index)?.controlIndex(at: hit.local) else { return nil }
         return TranscriptControlRef(block: hit.index, index: index)
+    }
+
+    /// What says more where the pointer is: the block, and which of that one's.
+    func tip(at point: CGPoint) -> (block: Int, tip: Int)? {
+        if let control = control(at: point), let laid = document.cachedBlock(control.block), !laid.controls[control.index].tip.isEmpty {
+            return (control.block, control.index)
+        }
+        guard let place = overhang(at: point) ?? hit(point).map({ ($0.index, $0.local) }) else { return nil }
+        return document.cachedBlock(place.index)?.tipIndex(at: place.local).map { (place.index, $0) }
     }
 
     /// The link under a viewport point.

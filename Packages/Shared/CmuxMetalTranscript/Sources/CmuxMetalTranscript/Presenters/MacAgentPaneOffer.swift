@@ -36,7 +36,7 @@ extension MacAgentPanePresenter {
                       CGRect(x: line.minX - 4, y: top - over, width: line.width + 8, height: over)]
         }
         return laid.with(height: laid.height, glyphs: time?.glyphs ?? [], icons: buttons.icons, controls: buttons.controls,
-                         changesAt: time?.changesAt, reach: reach)
+                         changesAt: time?.changesAt, reach: reach, tips: time.map { [$0.tip] } ?? [])
     }
 
     private static func width(_ button: RowOffer.Button) -> CGFloat { button.icon.hasPrefix("disclosure.") ? 16 : 24 }
@@ -53,6 +53,8 @@ extension MacAgentPanePresenter {
             var control = PlacedControl(rect: CGRect(x: x, y: top, width: width, height: offerLine), action: button.id, label: button.label, radius: Float(min(9, width / 2)),
                                         hover: MacColor.controlHover.index, pressed: MacColor.controlPressed.index, hoverInk: MacColor.text.index)
             (control.plate, control.isOff) = (square, button.isOff)
+            (control.tip, control.help) = (button.tip.isEmpty ? button.label : button.tip, button.help)
+            if button.isOff, !button.tip.isEmpty { control.label += ": " + button.tip }
             icons.append(icon)
             controls.append(control)
             x += width
@@ -61,7 +63,8 @@ extension MacAgentPanePresenter {
     }
 
     /// A message's age in a line of buttons at `top`, its words' `start` or `end` there: drawn with the pointer only.
-    func sentTime(_ at: Double, start: CGFloat = 0, end: CGFloat? = nil, top: CGFloat, context: BlockLayoutContext) -> (glyphs: [PlacedGlyph], width: CGFloat, changesAt: Double) {
+    func sentTime(_ at: Double, start: CGFloat = 0, end: CGFloat? = nil, top: CGFloat, context: BlockLayoutContext)
+        -> (glyphs: [PlacedGlyph], width: CGFloat, changesAt: Double, tip: PlacedTip) {
         let minute = (context.now / 60_000).rounded(.down) * 60_000
         let words = Self.messageAge(at: at, now: minute), width = Self.lineWidth(words, timeFont)
         var builder = DisplayBuilder()
@@ -73,7 +76,18 @@ extension MacAgentPanePresenter {
             glyph.revealsOnHover = true
             return glyph
         }
-        return (glyphs, width, Self.nextMessageAge(at: at, now: minute))
+        let place = CGRect(x: end.map { $0 - width } ?? start, y: top + 2, width: width, height: 24)
+        return (glyphs, width, Self.nextMessageAge(at: at, now: minute), PlacedTip(rect: place, words: Self.exactTime(at), isAbove: true))
+    }
+
+    /// When a message was sent, as a browser writes it (relativeTime.ts `exactTime`): "Oct 20, 2026, 10:16 PM". The system parts the day
+    /// from the time by a word where a browser has a comma.
+    static func exactTime(_ at: Double, locale: Locale = .current) -> String {
+        let format = DateFormatter()
+        format.locale = locale
+        format.setLocalizedDateFormatFromTemplate("MMMdyyyyjmm")
+        format.dateFormat = format.dateFormat.replacingOccurrences(of: "(y+) '[^']+' ([hHjkK])", with: "$1, $2", options: .regularExpression)
+        return format.string(from: Date(timeIntervalSince1970: at / 1000)).replacingOccurrences(of: "\u{202F}", with: " ")
     }
 
     /// A turn's footer as the page has it. `middle`: its buttons' in the block. One in the gap (``RowOffer/Place/under(_:)``) is not
@@ -95,6 +109,7 @@ extension MacAgentPanePresenter {
         }
         let time = offer.at.map { sentTime($0, start: end + gap, top: top, context: context) }
         return LaidBlock(height: height, glyphs: glyphs + (time?.glyphs ?? []), rects: [], icons: buttons.icons, lines: [], text: "", links: [],
-                         linkRanges: [], imageFrame: nil, controls: buttons.controls, changesAt: time?.changesAt, reach: reach)
+                         linkRanges: [], imageFrame: nil, controls: buttons.controls, changesAt: time?.changesAt, reach: reach,
+                         tips: time.map { [$0.tip] } ?? [])
     }
 }

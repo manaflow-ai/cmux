@@ -142,7 +142,8 @@ public final class MetalTranscriptNSView: NSView {
             idleTicks += 1
             // Nothing changed for a few frames: stop waking up (an idle transcript costs no CPU).
             // A tick handler (the bench) still needs every frame, drawn or not.
-            if idleTicks > 4, onTick == nil { link.isPaused = true }
+            // So does a tooltip on its way.
+            if idleTicks > 4, onTick == nil, !surface.tips.isWaiting { link.isPaused = true }
         }
     }
 
@@ -329,6 +330,8 @@ public final class MetalTranscriptNSView: NSView {
                     let element = TranscriptControlElement()
                     element.setAccessibilityRole(.button)
                     element.setAccessibilityLabel(control.label)
+                    if !control.help.isEmpty { element.setAccessibilityHelp(control.help) }
+                    element.isOff = control.isOff
                     element.setAccessibilityParent(self)
                     let place = control.rect.offsetBy(dx: 0, dy: CGFloat(visible.y))
                     guard let frame = visible.shown(place) else { continue }
@@ -377,11 +380,12 @@ public final class MetalTranscriptNSView: NSView {
 /// A transcript control or link as VoiceOver sees it: pressing it runs the control's action or opens the link.
 private final class TranscriptControlElement: NSAccessibilityElement {
     var press: (() -> Void)?
+    var isOff = false
     /// Answers AXEnabled, or computer-use drivers do not index the element and cannot press it
     /// (AccessibilityEnabledRuntimeTests).
-    override func isAccessibilityEnabled() -> Bool { true }
+    override func isAccessibilityEnabled() -> Bool { !isOff }
     override func accessibilityPerformPress() -> Bool {
-        guard let press else { return false }
+        guard let press, !isOff else { return false }
         press()
         return true
     }

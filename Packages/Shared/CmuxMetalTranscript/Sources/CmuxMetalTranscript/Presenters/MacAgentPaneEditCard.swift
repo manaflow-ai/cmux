@@ -57,6 +57,7 @@ extension MacAgentPanePresenter {
         let wordsRight = fit == .wide ? button.minX - 12 : col.right - 44.5
         var text = ellipsized(MacAgentPaneMarks.title(parts[0]), font: body, color: MacColor.text.index, left: textLeft,
                               top: wordsTop, width: wordsRight - textLeft, context: context)
+        let titleWidth = text.maxLineWidth
         var counts = DisplayBuilder()
         counts.append(parts.count > 1 ? parts[1] : "", font: body, color: MacColor.editAdd.index)
         counts.append(parts.count > 2 ? " " + parts[2] : "", font: body, color: MacColor.editDelete.index)
@@ -78,14 +79,18 @@ extension MacAgentPanePresenter {
         }
         // Undo (UndoButton; a glyph alone keeps its name) and the card's disclosure (the whole header opens the diff,
         // EditedFilesCard.tsx).
-        let controls = [
+        var controls = [
             PlacedControl(rect: button, action: "undo", label: undoWords, radius: 6, hover: MacColor.controlHover.index,
                           pressed: MacColor.controlPressed.index),
             PlacedControl(rect: CGRect(x: col.right - 36.5, y: mid - 14, width: 28, height: 28), action: "toggle",
                           label: Self.counted(parts), radius: 6, hover: MacColor.controlHover.index, pressed: MacColor.controlPressed.index),
         ]
+        if fit == .glyph { controls[0] = controls[0].named() }
+        // Its line is the file's name, cut to the card; the pointer's rest on it brings up all of its path.
+        let path = Self.editPath(item)
+        let named = path.isEmpty ? [] : [PlacedTip(rect: CGRect(x: textLeft, y: wordsTop, width: titleWidth, height: 20), words: path)]
         return finish(text, height: file?.height ?? top + head, rects: rects, icons: icons + (file?.icons ?? []),
-                      controls: controls.dropFirst(undoes ? 0 : 1) + (file?.controls ?? []))
+                      controls: controls.dropFirst(undoes ? 0 : 1) + (file?.controls ?? []), tips: named + (file?.tips ?? []))
     }
 
     /// What VoiceOver calls an edit's disclosure: its name and the lines added and removed, which copy leaves out of its text.

@@ -2,6 +2,7 @@
 import AppKit
 @testable import CmuxMetalTranscript
 @testable import CmuxMetalTranscriptCore
+import Metal
 import QuartzCore
 import Testing
 
@@ -238,13 +239,67 @@ struct ReplyNoteTests {
         let washed = try #require(renderer.instances.firstIndex { $0.kind & 0xFF == 2 && $0.color == wash })
         let letters = try #require(renderer.instances.firstIndex { $0.kind & 0xFF == 0 })
         #expect(washed < letters)
-        // The mark's outline and itself, each a circle and its lower left corner, then its number; the button's shadow, fill, line and words.
-        #expect(renderer.above.filter { $0.kind == 2 }.count == 4 + 2 && renderer.above.filter { $0.kind == 5 }.count == 1)
+        // The mark, the line around it and its number; the button's two shadows, fill, two lines and words.
+        #expect(renderer.above.filter { $0.kind == 2 }.count == 2 + 3 && renderer.above.filter { $0.kind == 5 }.count == 2)
         #expect(renderer.above.filter { $0.kind == 0 }.count >= 1 + "Addtochat".count)
-        let shadow = try #require(renderer.above.first { $0.kind == 5 }), box = try #require(button(host))
-        // A blur of 6 is a sigma of 3, drawn as far as three of those: 2 down.
-        #expect(shadow.stroke == 3 && shadow.size.x == Float(box.width) + 18 && shadow.size.y == 28 + 18)
-        #expect(shadow.origin.y == TranscriptRenderer.whole(Float(box.minY)) + 2 - 9)
+        let shadows = renderer.above.filter { $0.kind == 5 }, box = try #require(button(host)), top = TranscriptRenderer.whole(Float(box.minY))
+        let across = TranscriptRenderer.whole(Float(box.maxX)) - TranscriptRenderer.whole(Float(box.minX))
+        // A blur of 14 is a sigma of 7, drawn as far as three of those: 4 down, of a box 4 smaller all round. Then one of 6, 2 down.
+        let wide = try #require(shadows.first), near = try #require(shadows.last)
+        #expect(wide.stroke == 7 && wide.size == SIMD2(across - 8 + 42, 28 - 8 + 42) && wide.origin.y == top + 4 + 4 - 21 && wide.radius == 4)
+        #expect(near.stroke == 3 && near.size == SIMD2(across + 18, 28 + 18) && near.origin.y == top + 2 - 9)
+    }
+
+    /// The red of `card`'s pixels, a row after the other, drawn at `at` over the page.
+    private func pixels(_ part: NotePart, at: CGPoint, dark: Bool = false) throws -> [[Int]] {
+        let host = try chat(), renderer = host.view.surface.renderer, width = 200, height = 100
+        let card = try #require(host.document.presenter.drawn(part, context: host.document.context))
+        renderer.palette = host.document.presenter.palette(dark: dark)
+        renderer.atlas.reset(scale: 1)
+        renderer.instances = []
+        renderer.above = []
+        renderer.put(card, at: at, shift: 0, scale: 1)
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)
+        descriptor.usage = .renderTarget
+        descriptor.storageMode = .shared
+        let texture = try #require(renderer.device.makeTexture(descriptor: descriptor)), commands = try #require(renderer.encode(into: texture))
+        commands.commit()
+        commands.waitUntilCompleted()
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        texture.getBytes(&bytes, bytesPerRow: width * 4, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
+        return (0..<height).map { y in (0..<width).map { x in Int(bytes[(y * width + x) * 4 + 2]) } }
+    }
+
+    private func near(_ got: [Int], _ page: [Int], _ by: Int) -> Bool { got.count == page.count && zip(got, page).allSatisfy { abs($0 - $1) <= by } }
+
+    /// A preview's pixels are the page's (verify/react-notes.md on 5df53f70, light-preview-short): its lines, its two shadows, its round
+    /// corner, with its box on whole pixels though it stands at 24.75.
+    @Test func aPreviewHasThePagesPixels() throws {
+        let light = try pixels(.preview("Check the frost date"), at: CGPoint(x: 24.75, y: 20))
+        #expect(near((19...26).map { light[38][$0] }, [251, 251, 250, 248, 246, 211, 218, 254], 1))
+        #expect(near((18...21).map { light[$0][110] }, [251, 219, 218, 254], 1))
+        #expect(near((50...64).map { light[$0][110] }, [254, 218, 198, 234, 240, 243, 244, 246, 247, 249, 250, 251, 252, 252, 253], 2))
+        // The corner's curve: the row of its outer line.
+        #expect(near((29...36).map { light[19][$0] }, [243, 232, 223, 220, 220, 220, 220, 220], 4))
+        let dark = try pixels(.preview("Check the frost date"), at: CGPoint(x: 24.75, y: 20), dark: true)
+        #expect(near((19...23).map { dark[$0][110] }, [30, 89, 53, 53, 53], 1))
+        #expect(near((50...54).map { dark[$0][110] }, [53, 89, 28, 29, 30], 1))
+    }
+
+    /// A mark's are too (light-M-a-mk): 24 whole pixels and a quarter of one at each side, its lower left corner nearly square, whatever
+    /// fraction it stands at.
+    @Test(arguments: [CGPoint(x: 24.25, y: 24), CGPoint(x: 24.75, y: 24.9)]) func aMarkHasThePagesPixels(at: CGPoint) throws {
+        let rows = try pixels(.mark("1", grown: 0), at: at)
+        #expect(near((23...26).map { rows[37][$0] }, [254, 191, 0, 0], 2))
+        #expect(near((47...50).map { rows[37][$0] }, [0, 0, 194, 254], 2))
+        #expect(near((25...29).map { rows[28][$0] }, [254, 254, 238, 6, 0], 6))
+        #expect(near((24...27).map { rows[30][$0] }, [254, 254, 146, 0], 4))
+        #expect(near((44...47).map { rows[46][$0] }, [47, 238, 254, 254], 6))
+        #expect(near((23...26).map { rows[47][$0] }, [254, 248, 22, 0], 32))
+        #expect(near((48...50).map { rows[$0][36] }, [0, 191, 254], 2))
+        // Its number stands on the 18th row.
+        let ink = (30...46).filter { y in rows[y][34...41].contains { $0 > 128 } }
+        #expect(ink.first == 34 && ink.last == 41)
     }
 }
 

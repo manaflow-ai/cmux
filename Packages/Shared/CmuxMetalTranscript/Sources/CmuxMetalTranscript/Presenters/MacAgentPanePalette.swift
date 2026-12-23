@@ -58,8 +58,9 @@ enum MacColor: UInt8, CaseIterable {
     /// at 24 %).
     case noteMark, noteMarkInk, noteWash
     /// What floats over the words: its fill, its line and what the pointer puts over the fill. The page's fill is see-through; it is
-    /// laid over the page's colour here. The shadows of a popover (`--elevation-2`) and of a tooltip (`--elevation-1`).
-    case popover, popoverLine, popoverHover, popoverShade, tooltipShade
+    /// laid over the page's colour here. Its line stands inside its edge, `popoverRing` outside it. The near shadow of a popover
+    /// (`--elevation-2`) and of a tooltip (`--elevation-1`), and the wide one under both.
+    case popover, popoverLine, popoverHover, popoverShade, tooltipShade, popoverRing, popoverDrop
 
     var index: ColorIndex { rawValue }
 }
@@ -101,7 +102,7 @@ enum MacAgentPanePalette {
             .inkRaw: 0x32D74B, .inkStrong: 0xFFD60A, .inkHeading: 0x3198FF, .inkSlant: 0xC76EF4, .inkLink: 0x76D6FF,
             .chipLine: 0x505050, .pageInk: 0x1E1E1E, .notesFill: 0x323232, .scrimInk: 0xFFFFFF,
             .tableTools: 0xAAAAAA, .bubbleCodeBackground: 0x4D4D4D, .unread: 0xFFFFFF,
-            .noteMark: 0xFFFFFF, .noteMarkInk: 0x1E1E1E, .popover: 0x2B2B2B,
+            .noteMark: 0xFFFFFF, .noteMarkInk: 0x1E1E1E, .popover: 0x353535,
         ] : [
             .text: 0x000000, .muted: 0x616161, .activity: 0x6B6B6B, .inlineCodeBackground: 0xEAEBEB, .card: 0xF4F5F5,
             .cardRing: 0xDBDCDC, .codeText: 0x181818, .codeActions: 0x363636, .bubble: 0xDADBDB, .link: 0x0A66D7,
@@ -124,10 +125,12 @@ enum MacAgentPanePalette {
         let tints: [(MacColor, UInt32, Float)] = dark
             ? [(.diffAddLine, 0x33A945, 0.14), (.diffDeleteLine, 0xDD7B75, 0.14), (.diffAddGutter, 0x33A945, 0.08),
                (.diffDeleteGutter, 0xDD7B75, 0.08), (.diffSeparator, 0xFFFFFF, 0.022), (.editCardEdge, 0xFFFFFF, 0.102),
-               (.outputThumb, 0xAAAAAA, 0.38), (.overlayThumb, 0xFFFFFF, 0.5), (.popoverShade, 0x000000, 0.16), (.tooltipShade, 0x000000, 0.12)]
+               (.outputThumb, 0xAAAAAA, 0.38), (.overlayThumb, 0xFFFFFF, 0.5), (.popoverShade, 0x000000, 0.16), (.tooltipShade, 0x000000, 0.12),
+               (.popoverLine, 0xFFFFFF, 0.18), (.popoverRing, 0x000000, 0), (.popoverDrop, 0x000000, 0)]
             : [(.diffAddLine, 0x1E832E, 0.14), (.diffDeleteLine, 0xCC372E, 0.14), (.diffAddGutter, 0x1E832E, 0.08),
                (.diffDeleteGutter, 0xCC372E, 0.08), (.diffSeparator, 0x000000, 0.0165), (.editCardEdge, 0x000000, 0.1006),
-               (.outputThumb, 0x616161, 0.38), (.overlayThumb, 0x000000, 0.5), (.popoverShade, 0x000000, 0.11), (.tooltipShade, 0x000000, 0.07)]
+               (.outputThumb, 0x616161, 0.38), (.overlayThumb, 0x000000, 0.5), (.popoverShade, 0x000000, 0.11), (.tooltipShade, 0x000000, 0.07),
+               (.popoverLine, 0x000000, 0.141), (.popoverRing, 0x000000, 0.12), (.popoverDrop, 0x000000, 0.14)]
         // A prompt piece's hover: what, laid over the chip's plate (chipFill), makes the page's `--agent-control-hover`.
         let around = dark
             ? words(text: 0xFFFFFF, muted: 0xAAAAAA, link: 0x53A0FF, pieceHover: (0x585858, 0.0593))
@@ -179,7 +182,7 @@ enum MacAgentPanePalette {
          (.badgeHover, text, 0.087), (.quietInk, text, 0.78), (.noteInk, text, 0.79), (.notesRule, text, 0.045), (.taskFill, muted, 0.1),
          (.taskLine, muted, 0.45), (.askedBar, muted, 0.58), (.pieceBack, text, 0.08), (.pieceOutline, text, 0.16),
          (.chipFill, text, 0.02), (.pieceHover, pieceHover.0, pieceHover.1), (.softInk, text, 0.68), (.chartInk, text, 0.7), (.strongInk, text, 0.88),
-         (.scrim, 0x000000, 0.55), (.noteWash, text, 0.24), (.popoverLine, text, 0.1), (.popoverHover, text, 0.08)]
+         (.scrim, 0x000000, 0.55), (.noteWash, text, 0.24), (.popoverHover, text, 0.11)]
     }
 
     /// The palette entry of the selection fill over surface set `set` (bit 0 page, 1 bubble, 2 card).

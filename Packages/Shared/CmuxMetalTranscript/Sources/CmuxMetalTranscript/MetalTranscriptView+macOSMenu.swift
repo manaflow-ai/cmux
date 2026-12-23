@@ -11,6 +11,7 @@ extension MetalTranscriptNSView {
     }
 
     override public func menu(for event: NSEvent) -> NSMenu? {
+        dismissTip()
         if event.type == .leftMouseDown, offersMenu(event) {
             menuTaken = event.timestamp
             return nil

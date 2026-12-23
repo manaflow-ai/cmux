@@ -58,7 +58,7 @@ public enum NotePlaces {
     }
 }
 
-/// Something the transcript draws over words for their comments.
+/// Something the transcript draws over words: for their comments, or as the pointer rests.
 public enum NotePart: Equatable, Sendable {
     /// The button on words just selected, with its words.
     case button(String, hovered: Bool)
@@ -66,17 +66,30 @@ public enum NotePart: Equatable, Sendable {
     case mark(String, grown: CGFloat)
     /// What a comment says.
     case preview(String)
+    /// A tooltip (``TipBoard``).
+    case tip(String)
 }
 
 /// One of those as it is drawn: from its own top left, over everything else.
 public struct NoteCard {
     public var size: CGSize
     public var rects: [PlacedRect], glyphs: [PlacedGlyph]
-    /// The shadow of a box as large as the card, with its corners: how far down, how blurred (CSS `blur`), in what colour.
-    public var shadow: (down: CGFloat, blur: CGFloat, radius: CGFloat, color: ColorIndex)?
+    /// Under it, the last one over the others.
+    public var shadows: [Shadow]
+    /// It is a layer of its own in the page, which stands on whole pixels.
+    public var isLayer: Bool
 
-    public init(size: CGSize, rects: [PlacedRect], glyphs: [PlacedGlyph], shadow: (down: CGFloat, blur: CGFloat, radius: CGFloat, color: ColorIndex)? = nil) {
-        self.size = size; self.rects = rects; self.glyphs = glyphs; self.shadow = shadow
+    /// The shadow of a box `spread` larger than the card all round (CSS `box-shadow`), with corners of `radius`.
+    public struct Shadow {
+        public var down: CGFloat, blur: CGFloat, spread: CGFloat, radius: CGFloat, color: ColorIndex
+
+        public init(down: CGFloat, blur: CGFloat, spread: CGFloat = 0, radius: CGFloat, color: ColorIndex) {
+            self.down = down; self.blur = blur; self.spread = spread; self.radius = radius; self.color = color
+        }
+    }
+
+    public init(size: CGSize, rects: [PlacedRect], glyphs: [PlacedGlyph], shadows: [Shadow] = [], isLayer: Bool = false) {
+        self.size = size; self.rects = rects; self.glyphs = glyphs; self.shadows = shadows; self.isLayer = isLayer
     }
 }
 

@@ -102,7 +102,7 @@ extension MacAgentPanePresenter {
                 icons.append(PlacedIcon(rect: rect.insetBy(dx: 5, dy: 5), name: MacAgentPaneMarks.icon(icon), color: color.index,
                                         revealsOnHover: !shape.headed))
                 controls.append(PlacedControl(rect: rect, action: place.map { "block:\($0):\(action)" } ?? "\(action):\(block.extra)", label: name, radius: 9,
-                                              hover: MacColor.controlHover.index, pressed: MacColor.controlPressed.index))
+                                              hover: MacColor.controlHover.index, pressed: MacColor.controlPressed.index).named())
             }
             // The fence's opening offset in its message (`extra`; a snapshot rebases `start` to the block).
             button(copy, icon: "action.copy", color: .codeActions, action: "copy-code", name: "Copy")

@@ -35,7 +35,7 @@ extension MacAgentPanePresenter {
 
     /// The file row and its rules under an opened card's `head` px head at `top`; `height` is where the lines start.
     func editFileRow(_ item: TranscriptItem, top: CGFloat, head: CGFloat, col: Column, context: BlockLayoutContext)
-        -> (height: CGFloat, glyphs: [PlacedGlyph], rects: [PlacedRect], icons: [PlacedIcon], controls: [PlacedControl]) {
+        -> (height: CGFloat, glyphs: [PlacedGlyph], rects: [PlacedRect], icons: [PlacedIcon], controls: [PlacedControl], tips: [PlacedTip]) {
         let flags = Self.editFlags(item), folded = flags.contains("f"), frame = Self.diffFrame(item, col: col)
         let parts = MacAgentPaneMarks.title(item).split(separator: Character(MacAgentPaneMarks.field), omittingEmptySubsequences: false)
         func band(_ y: CGFloat, _ height: CGFloat, _ color: MacColor) -> PlacedRect {
@@ -58,7 +58,8 @@ extension MacAgentPanePresenter {
         let plain = flags.contains("s"), wraps = !flags.contains("n"), read = flags.contains("r"), icon = read ? Peek.icon : 0
         var added = laid(parts.count > 1 ? String(parts[1]) : "", read ? .muted : .diffAddCount)
         var removed = laid(parts.count > 2 ? String(parts[2]) : "", .diffDeleteCount)
-        let fit = Self.fileRowFit(name: laid(name, .codeText).maxLineWidth,
+        let long = laid(name, .codeText).maxLineWidth
+        let fit = Self.fileRowFit(name: long,
                                   counts: icon + added.maxLineWidth + 8 + removed.maxLineWidth, width: frame.right - frame.left, plain: plain, wraps: wraps)
         let nameLeft = frame.left + (plain ? 12 : 28) + icon
         let text = ellipsized(name, font: row, color: MacColor.codeText.index, left: nameLeft, top: top + head + 6,
@@ -96,9 +97,11 @@ extension MacAgentPanePresenter {
             let side = button.action.hasPrefix("open-changes:") ? 26 : fit.button
             controls.append(PlacedControl(rect: CGRect(x: button.x - side / 2, y: mid - 13, width: side, height: 26), action: button.action,
                                           label: button.label, radius: 6, hover: MacColor.controlHover.index,
-                                          pressed: MacColor.controlPressed.index))
+                                          pressed: MacColor.controlPressed.index).named())
         }
-        return (top + head + 32, text.glyphs + added.glyphs + removed.glyphs, rects, icons, controls)
+        // All of a name that is cut.
+        let tips = long > fit.name ? [PlacedTip(rect: CGRect(x: nameLeft, y: top + head + 6, width: fit.name, height: 20), words: name)] : []
+        return (top + head + 32, text.glyphs + added.glyphs + removed.glyphs, rects, icons, controls, tips)
     }
 
     /// The file row's flex line (conversation.css `.cv-edit-diff__header`: 12 and 6 in, 8 apart; the toggle, its 12 px

@@ -8,7 +8,7 @@ enum TranscriptShaders {
     struct Instance {
         float2 origin;   // top-left, pixels, viewport space
         float2 size;     // pixels
-        float4 uv;       // atlas pixels: x, y, width, height
+        float4 uv;       // atlas pixels: x, y, width, height; of a rect: its lower left corner's own radius (0: none), then zeros
         float4 color;    // straight sRGB
         float radius;    // pixels
         uint corners;    // 1 TL, 2 TR, 4 BR, 8 BL
@@ -56,6 +56,10 @@ enum TranscriptShaders {
         Band band = bands[i.kind >> 8];
         float2 corner = float2(float(vid & 1), float((vid >> 1) & 1));
         float2 pixel = i.origin + corner * i.size;
+        // A rect that ends inside a pixel covers part of it, which is drawn only when its middle is in the quad: half a pixel more all
+        // round. Of one on whole pixels that shows nothing.
+        bool grows = (i.kind & 0xFF) == 2 && i.size.x > 0 && i.size.y > 0;
+        if (grows) pixel += corner - 0.5;
         if (i.clip.y > 0) {
             pixel.x = clamp(pixel.x, i.clip.x, i.clip.y);
             corner.x = i.size.x > 0 ? (pixel.x - i.origin.x) / i.size.x : 0;
@@ -67,7 +71,7 @@ enum TranscriptShaders {
         }
         Fragment out;
         out.position = float4(pixel.x / uniforms.viewport.x * 2.0 - 1.0, 1.0 - pixel.y / uniforms.viewport.y * 2.0, 0, 1);
-        out.local = corner * i.size;
+        out.local = grows ? pixel - i.origin : corner * i.size;
         out.uv = i.uv.xy + corner * i.uv.zw;
         out.uvSpan = i.uv.z;
         out.color = i.color;
@@ -168,7 +172,8 @@ enum TranscriptShaders {
             return float4(c.rgb * ink, ink);
         }
         case 2: {
-            float d = rounded_distance(in.local, in.size, in.radius, in.corners);
+            bool own = in.uv.x > 0 && in.local.x <= in.size.x * 0.5 && in.local.y > in.size.y * 0.5;
+            float d = rounded_distance(in.local, in.size, own ? in.uv.x : in.radius, in.corners);
             float outer = clamp(0.5 - d, 0.0, 1.0);
             float4 fill = float4(c.rgb * c.a, c.a);
             if (in.stroke > 0) {
