@@ -127,6 +127,10 @@ final class TranscriptPullDownFramesUITests: XCTestCase {
             attach(app, "\(tag)-\(gesture.rawValue)")
             let parted = Self.settleApart(in: text)
             print(String(format: "transcript-settle %@-%@ apart %.1f at t=%.3f", tag, gesture.rawValue, parted.points, parted.at))
+            // Chief's and a pushed chat's composer is UIKit's own: only a tab's row is measured here.
+            if tag.hasPrefix("gui-tab"), gesture != .reshow {
+                XCTAssertGreaterThan(parted.frames, 0, "\(tag) \(gesture.rawValue): no frame says where the tab's row was")
+            }
             XCTAssertLessThanOrEqual(parted.points, Self.settleTolerance,
                                      "\(tag) \(gesture.rawValue): after the let-go the messages were \(parted.points) pt from the composer at t=\(parted.at)")
 
@@ -215,7 +219,7 @@ final class TranscriptPullDownFramesUITests: XCTestCase {
 
     /// The most the two were apart in a frame after the finger lifted. SwiftUI reports the row's place a frame
     /// late, so a frame is held against the edge's places in the frames beside it.
-    static func settleApart(in text: String) -> (points: Double, at: Double) {
+    static func settleApart(in text: String) -> (points: Double, at: Double, frames: Int) {
         var lifted = false
         var frames: [(t: Double, row: Double, edge: Double)] = []
         for line in text.split(separator: "\n") {
@@ -225,11 +229,11 @@ final class TranscriptPullDownFramesUITests: XCTestCase {
                   let edge = values["ct"].flatMap(Double.init) else { continue }
             frames.append((t, row, edge))
         }
-        var worst = (points: 0.0, at: 0.0)
+        var worst = (points: 0.0, at: 0.0, frames: frames.count)
         for (index, frame) in frames.enumerated() {
             let near = frames[max(0, index - 2)...min(frames.count - 1, index + 1)].map(\.edge)
             let apart = max(0, near.min()! - frame.row, frame.row - near.max()!)
-            if apart > worst.points { worst = (apart, frame.t) }
+            if apart > worst.points { worst = (apart, frame.t, frames.count) }
         }
         return worst
     }

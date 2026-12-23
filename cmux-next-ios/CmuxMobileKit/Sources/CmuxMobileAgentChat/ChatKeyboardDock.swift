@@ -2610,8 +2610,10 @@ extension ChatTranscriptController: ChatBottomPinSource {
 
     /// The two frameworks move apart when each animates on its own clock.
     func chatPinRowTop(in window: UIWindow) -> CGFloat? {
-        guard placement == .external, view.window === window, let bottom = surface.stackMaxY else { return nil }
-        return bottom - drawnStackHeight
+        // Its top, not its bottom less its height: through a height change SwiftUI reports the top on its way
+        // and the height already at its end.
+        guard placement == .external, view.window === window else { return nil }
+        return surface.bottomStackTop
     }
 
     func chatPinComposerTop(in window: UIWindow) -> CGFloat? {
