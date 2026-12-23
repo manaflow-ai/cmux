@@ -244,3 +244,131 @@ extension FocusStepsScratchTests {
         } }
     }
 }
+
+/// One process each: what came before its first focus request.
+@MainActor enum FocusFirst {
+    static func plain(_ name: String) {
+        let (content, first, second) = FocusVary.fields([])
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.alphaValue = 0
+        window.contentView?.addSubview(content)
+        window.orderBack(nil)
+        ask("\(name), plain window", window, first, second)
+        window.close()
+    }
+
+    static func ask(_ name: String, _ window: NSWindow, _ first: NSTextField, _ second: NSTextField) {
+        for turn in 1...2 { FocusVary.ask("\(name), request \(turn)", [], window, first, second) }
+        let settable = NSSelectorFromString("accessibilityIsAttributeSettable:"), names = NSSelectorFromString("accessibilityAttributeNames")
+        for (which, object) in [("field", second as NSObject), ("cell", second.cell! as NSObject)] {
+            let can = unsafeBitCast(object.method(for: settable)!, to: (@convention(c) (NSObject, Selector, NSString) -> Bool).self)(object, settable, "AXFocused")
+            let listed = (object.perform(names)?.takeUnretainedValue() as? [String])?.contains("AXFocused") ?? false
+            print("VARY      \(which): AXFocused settable \(can), listed \(listed)")
+        }
+    }
+
+    static func pane(_ name: String, before: Bool) async throws {
+        let (content, first, second) = FocusVary.fields([])
+        let pane = try RemoteLayerAccessibilityHostTests.Pane(content)
+        try await pane.until { pane.surface != nil }
+        let window = try #require(pane.surface?.window)
+        if before { ask("\(name), before the offer", window, first, second) }
+        try pane.offer()
+        try await pane.until { !pane.elements.isEmpty }
+        ask("\(name), offered", window, first, second)
+        pane.close()
+    }
+
+    static func say(_ name: String) { print("VARY CASE \(name), macOS \(ProcessInfo.processInfo.operatingSystemVersionString)") }
+}
+
+@MainActor @Suite("Scratch first Nothing", .serialized) struct FocusFirstNothingTests {
+    @Test func first() async throws {
+        _ = NSApplication.shared
+        FocusFirst.say("Nothing")
+        
+        FocusFirst.plain("Nothing")
+        try await FocusFirst.pane("Nothing, then a pane", before: false)
+    }
+}
+
+@MainActor @Suite("Scratch first Adopt", .serialized) struct FocusFirstAdoptTests {
+    @Test func first() async throws {
+        _ = NSApplication.shared
+        FocusFirst.say("Adopt")
+        RemoteLayerApplication.adopt(.shared)
+        FocusFirst.plain("Adopt")
+        try await FocusFirst.pane("Adopt, then a pane", before: false)
+    }
+}
+
+@MainActor @Suite("Scratch first Client", .serialized) struct FocusFirstClientTests {
+    @Test func first() async throws {
+        _ = NSApplication.shared
+        FocusFirst.say("Client")
+        RemoteLayerAccessibility.enableClientAccessibility(NSApp)
+        FocusFirst.plain("Client")
+        try await FocusFirst.pane("Client, then a pane", before: false)
+    }
+}
+
+@MainActor @Suite("Scratch first Remote", .serialized) struct FocusFirstRemoteTests {
+    @Test func first() async throws {
+        _ = NSApplication.shared
+        FocusFirst.say("Remote")
+        _ = RemoteLayerRemoteElement.serveRemotely()
+        FocusFirst.plain("Remote")
+        try await FocusFirst.pane("Remote, then a pane", before: false)
+    }
+}
+
+@MainActor @Suite("Scratch first Listener", .serialized) struct FocusFirstListenerTests {
+    @Test func first() async throws {
+        _ = NSApplication.shared
+        FocusFirst.say("Listener")
+        _ = RemoteLayerAccessibilityRequests.listening
+        FocusFirst.plain("Listener")
+        try await FocusFirst.pane("Listener, then a pane", before: false)
+    }
+}
+
+@MainActor @Suite("Scratch first Both", .serialized) struct FocusFirstBothTests {
+    @Test func first() async throws {
+        _ = NSApplication.shared
+        FocusFirst.say("Both")
+        _ = RemoteLayerAccessibilityRequests.listening; _ = RemoteLayerRemoteElement.serveRemotely()
+        FocusFirst.plain("Both")
+        try await FocusFirst.pane("Both, then a pane", before: false)
+    }
+}
+
+@MainActor @Suite("Scratch first Offered", .serialized) struct FocusFirstOfferedTests {
+    @Test func first() async throws {
+        _ = NSApplication.shared
+        FocusFirst.say("Offered")
+        
+        try await FocusFirst.pane("Offered", before: false)
+        FocusFirst.plain("Offered, after the pane")
+    }
+}
+
+@MainActor @Suite("Scratch first Opened", .serialized) struct FocusFirstOpenedTests {
+    @Test func first() async throws {
+        _ = NSApplication.shared
+        FocusFirst.say("Opened")
+        
+        try await FocusFirst.pane("Opened", before: true)
+        FocusFirst.plain("Opened, after the pane")
+    }
+}
+
+@MainActor @Suite("Scratch first Warmed", .serialized) struct FocusFirstWarmedTests {
+    @Test func first() async throws {
+        _ = NSApplication.shared
+        FocusFirst.say("Warmed")
+        FocusFirst.plain("Warmed")
+        try await FocusFirst.pane("Warmed", before: false)
+        FocusFirst.plain("Warmed, after the pane")
+    }
+}
