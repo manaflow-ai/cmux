@@ -13,13 +13,11 @@ use crate::resource_router::{
     ParsedResourceRequest, expected_revision, mutation_result, operation_name,
     resource_operation_error, validation_error,
 };
-use crate::state::closed_history::ReopenRequest;
-use crate::state::closed_history_delete::DeleteRequest;
 use crate::state::store::StateCommit;
 use crate::state::tab_state_store::TabStateUpdate;
 use crate::state::{
-    closed_history_query, palette_usage_store, personal_state_store, projects_store,
-    screen_state_store, sidebar_doc_store, sidebar_layout_store, tab_state_store,
+    palette_usage_store, personal_state_store, projects_store, screen_state_store,
+    sidebar_doc_store, sidebar_layout_store, tab_state_store,
 };
 use crate::workspace_registry::{ResourcePatchCommit, WorkspacePresentationUpdate};
 use crate::{Mux, ResourceSelectors, WorkspaceMutation};
@@ -224,7 +222,7 @@ fn nullable_reason(
     }
 }
 
-fn index(fields: &Map<String, Value>, name: &str) -> Option<usize> {
+pub(super) fn index(fields: &Map<String, Value>, name: &str) -> Option<usize> {
     fields.get(name).and_then(Value::as_u64).and_then(|value| usize::try_from(value).ok())
 }
 
@@ -660,49 +658,8 @@ pub(crate) fn dispatch(
             )
         }
         // B2: closed history
-        Op::ClosedList => {
-            ensure_session(mux, selectors)?;
-            let window = string(fields, "window");
-            let limit = index(fields, "limit").unwrap_or(closed_history_query::DEFAULT_LIST_LIMIT);
-            read(mux, |connection| {
-                closed_history_query::closed_items_in(connection, window.as_deref(), limit)
-            })
-            .map(Value::Array)
-        }
-        Op::ClosedLookup => {
-            ensure_session(mux, selectors)?;
-            let tabs = fields.get("tabs").and_then(Value::as_array).into_iter().flatten();
-            let tabs = tabs.filter_map(Value::as_str).collect::<Vec<_>>();
-            read(mux, |connection| closed_history_query::tab_statuses(connection, &tabs))
-                .map(Value::Array)
-        }
-        Op::ClosedReopen => {
-            ensure_session(mux, selectors)?;
-            let reopen = ReopenRequest {
-                closed: string(fields, "closed"),
-                window: string(fields, "window"),
-                members: fields.get("members").and_then(Value::as_array).map(|members| {
-                    members
-                        .iter()
-                        .filter_map(|member| member.as_u64().and_then(|m| usize::try_from(m).ok()))
-                        .collect()
-                }),
-                tab: string(fields, "tab"),
-                workspace: string(fields, "workspace"),
-                fallback_pane: string(fields, "fallback_pane"),
-            };
-            let commit = mux
-                .state_reopen_closed(&mutation(&request)?, expected_revision(fields)?, &reopen)
-                .map_err(state_error)?;
-            state_result(mux, commit)
-        }
-        Op::ClosedDelete => {
-            ensure_session(mux, selectors)?;
-            let delete = DeleteRequest::from_fields(fields)?;
-            let commit = mux
-                .state_delete_closed(&mutation(&request)?, expected_revision(fields)?, &delete)
-                .map_err(state_error)?;
-            state_result(mux, commit)
+        Op::ClosedList | Op::ClosedLookup | Op::ClosedReopen | Op::ClosedDelete => {
+            crate::state::closed_history_route::dispatch(mux, &request)
         }
         // Window records (personal, one writer per record)
         Op::WindowRecordList | Op::WindowRecordPut | Op::WindowRecordDelete => {
