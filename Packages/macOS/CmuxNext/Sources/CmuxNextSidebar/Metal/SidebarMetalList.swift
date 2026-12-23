@@ -48,6 +48,8 @@ final class SidebarMetalList {
     var drawnByMetal: Set<SidebarRowKey> = []
     /// The titles rows showed, where their views start a title change (`SidebarMetalList+Titles`).
     var titles = SidebarMetalTitles()
+    /// The theme repaints the templates' layer colors have taken (`SidebarMetalList+Theme`).
+    let themePaint = SidebarMetalThemePaint()
     let liveTimer = DemandTimer(owner: "SidebarMetalList.liveEnds")
     /// The row being drawn's configure, settle and compile, milliseconds (`Counters.drawMaxConfigureMs`).
     var rowStages: (configure: Double, settle: Double, compile: Double) = (0, 0, 0)

@@ -173,6 +173,7 @@ extension SidebarMetalList {
         // The rename field draws the title over the row (`SidebarInlineRename`): the row's own title hides meanwhile.
         view.setTitleHidden(list.inlineRename.session?.key == row.key)
         rowStages.configure += stage()
+        themePaint.paint(view) // colors a view sets in `updateLayer` (a status mark), owed since a theme change (`+Theme`)
         Self.settle(view)
         rowStages.settle += stage()
         var live = lit

@@ -9,7 +9,10 @@ import QuartzCore
 // changed it (verifier-1, item 10).
 extension SidebarMetalList {
     /// A theme repaint reached the shelf: every row lays out again in the new colors.
-    func themeChanged() { lookChanged() }
+    func themeChanged() {
+        themePaint.repainted()
+        lookChanged()
+    }
 
     /// The layer key prefix of a theme repaint's color blend (`LayerColor.animationKey`).
     static let colorBlendPrefix = "cmux.colorTransition."
@@ -37,5 +40,31 @@ extension SidebarMetalList {
         let mine = from.sublayers ?? [], theirs = to.sublayers ?? []
         guard mine.count == theirs.count else { return }
         for (a, b) in zip(mine, theirs) where type(of: a) == type(of: b) { carryColorBlends(from: a, to: b) }
+    }
+}
+
+/// The theme repaints each template's layer colors have taken. A repaint marks every view for display, and a view that
+/// sets its layer colors in `updateLayer()` (the status mark's ink, `StatusIndicatorView`) takes them at the window's
+/// next display, after the turn's rows were drawn: today's row views show the new ink then, while a template drawn in
+/// the turn kept the old ink, and nothing drew it again (verifier-1, item 10, on a display Mac: working rows and their
+/// group headers). Before each draw a template that has not taken the latest repaint updates its layers now, as the
+/// repaint's own blend does for the views on screen (`ThemeRepaint.settle`). Keyed weakly by view, once per repaint.
+@MainActor final class SidebarMetalThemePaint {
+    private var generation = 0
+    private let painted = NSMapTable<SidebarRowView, NSNumber>(keyOptions: .weakMemory, valueOptions: .strongMemory)
+
+    /// A theme repaint reached the list: every template owes its `updateLayer` colors once more.
+    func repainted() { generation += 1 }
+
+    /// Updates `view`'s layer colors if it has not since the latest repaint (or ever).
+    func paint(_ view: SidebarRowView) {
+        if painted.object(forKey: view)?.intValue == generation { return }
+        painted.setObject(NSNumber(value: generation), forKey: view)
+        var pending: [NSView] = [view]
+        while let next = pending.popLast() {
+            if next.isHidden { continue }
+            if next.wantsUpdateLayer, next.layer != nil { next.updateLayer() }
+            pending.append(contentsOf: next.subviews)
+        }
     }
 }
