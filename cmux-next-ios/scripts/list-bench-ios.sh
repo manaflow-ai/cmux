@@ -155,6 +155,20 @@ fi
 [[ "$app_commit" == "$want_sha" ]] \
   || die "the slot's app was built from '${app_commit:-unknown}', not $want_sha: refused (ios-live up $want_sha)"
 
+# The recording starts, and says so, before the launch: a recording started after it missed the open (the bench starts
+# at launch and simctl takes seconds to record; old's n500 clip at 69ac7ef7 began at the fling).
+rec="$root/list-bench-rec"
+if [[ "$video" == 1 ]]; then
+  detached "$rec.log" "echo \$\$ > ~/$rec.pid; exec xcrun simctl --set ~/$root/sims io cmux-ios-live-$slot recordVideo --codec h264 --force ~/$rec.mov" \
+    || echo "list-bench-ios: the recording did not start" >&2
+  recording=""
+  for i in $(seq 1 30); do
+    on_host "grep -q 'Recording started' ~/$rec.log" 2>/dev/null && { recording=1; break; }
+    sleep 1
+  done
+  [[ -n "$recording" ]] || die "the recording never started: a clip without the open is refused ($(on_host "tail -n 2 ~/$rec.log" 2>/dev/null | tr '\n' ' '))"
+fi
+
 launched=""
 for try in 1 2 3; do
   detached "$root/logs/list-bench-launch.log" "$(hostsh "relaunch $(printf '%q' "$owner") -cmux-mobile-no-restore -cmux-mobile-fresh-group-folds -cmuxMobile.setupComplete YES -AppleLanguages '(en)' -AppleLocale en_US")" \
@@ -164,11 +178,6 @@ for try in 1 2 3; do
 done
 [[ -n "$launched" ]] || die "the relaunch failed on $host/$slot"
 
-rec="$root/list-bench-rec"
-if [[ "$video" == 1 ]]; then
-  detached "$rec.log" "echo \$\$ > ~/$rec.pid; exec xcrun simctl --set ~/$root/sims io cmux-ios-live-$slot recordVideo --codec h264 --force ~/$rec.mov" \
-    || echo "list-bench-ios: the recording did not start" >&2
-fi
 if [[ -n "$sample" ]]; then
   IFS=: read -r sphase ssecs sdelay <<<"$sample"
   [[ "$sphase" =~ ^[a-z-]+$ && "$ssecs" =~ ^[0-9]+$ && "${sdelay:-0}" =~ ^[0-9.]+$ ]] || die "--sample PHASE:SECONDS[:DELAY]"
