@@ -47,6 +47,10 @@ pub struct ForkParams {
     /// lists (`modes.availableModes`); another is refused. Capability `acp.session.fork.subagent.v1`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mode: Option<String>,
+    /// With `live`: target account route for a live account-switch fork across isolated account
+    /// homes (a named route id, or explicit `null` for the family's built-in CLI login).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub route_id: Option<String>,
     #[serde(rename = "_meta", skip_serializing_if = "Option::is_none")]
     pub meta: Option<Value>,
 }

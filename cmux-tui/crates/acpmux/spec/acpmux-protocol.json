@@ -3807,6 +3807,7 @@
         "restricted": true,
         "roles": true,
         "route": true,
+        "routeId": true,
         "senderHarness": true,
         "senderHarnessChecked": true,
         "senderToken": true,
@@ -5311,6 +5312,13 @@
         },
         "requestId": {
           "description": "Persisted retry identity, nonempty and at most 512 UTF-8 bytes; scoped to the source.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "routeId": {
+          "description": "With `live`: target account route for a live account-switch fork across isolated account\nhomes (a named route id, or explicit `null` for the family's built-in CLI login).",
           "type": [
             "string",
             "null"
