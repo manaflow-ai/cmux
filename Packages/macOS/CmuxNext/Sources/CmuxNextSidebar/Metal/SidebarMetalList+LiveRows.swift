@@ -53,7 +53,7 @@ extension SidebarMetalList {
         if isLit(key, in: list) { return .infinity }
         // A first title over the loading bar starts its crossfade once the turn commits (`startTitleArrival`), after
         // this draw: the row is live from now, so its own view takes the arrival as today's view does.
-        if false, let arriving = Self.titleArrival(template, now: now) {
+        if let arriving = Self.titleArrival(template, now: now) ?? list.rowViews[key].flatMap({ Self.titleArrival($0, now: now) }) {
             let rest = Self.liveUntil(key, own: list.rowViews[key], template: template, now: now)
             return max(arriving, rest ?? arriving)
         }
@@ -139,7 +139,7 @@ extension SidebarMetalList {
     /// leaves nothing behind.
     func isLit(_ key: SidebarRowKey, in list: SidebarListView) -> Bool {
         let view = list.rowViews[key]
-        let lit = (view as? WorkspaceRowView)?.controlsLit ?? false
+        let lit = (view as? WorkspaceRowView)?.controlsLit ?? (view as? GroupHeaderRowView)?.controlsLit ?? false
         return lit || drawsHoverWithItsView(key, in: list)
     }
 
