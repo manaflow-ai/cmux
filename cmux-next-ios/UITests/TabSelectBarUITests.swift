@@ -307,6 +307,12 @@ final class TabSelectBarUITests: XCTestCase {
         }
     }
 
+    /// Diagnosis only: light, the largest text, the short name, five launches in a row.
+    @MainActor
+    func testLightLargestShortFiveTimes() throws {
+        for _ in 0..<5 { run(Case(appearance: "light", title: Self.shortTitle, textSize: Self.largestText)) }
+    }
+
     /// Right to left, with the long name: the row is mirrored and still shares no point.
     @MainActor
     func testTheBarNeverOverlapsRightToLeft() throws {
