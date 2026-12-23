@@ -24,6 +24,8 @@ extension ControlTopology {
                 [
                     "id": .string(window.publicID), "key": .string(window.id), "workspace": workspace(window.workspaceID),
                     "workspaces": .array(window.workspaceIDs.map { .string(workspaceIDs[$0] ?? $0) }),
+                    // Those the window's sidebar lists now, in its order.
+                    "listed_workspaces": .array((window.visibleWorkspaceIDs ?? window.workspaceIDs).map { .string(workspaceIDs[$0] ?? $0) }),
                     "key_window": .bool(window.isKey), "visible": .bool(window.isVisible), "focused_pane": .optional(window.focusedPaneID),
                 ]
             }),
@@ -50,6 +52,7 @@ extension ControlWorkspaceGroupInfo {
 extension ControlWorkspaceInfo {
     public var json: JSONValue {
         ["id": .string(publicID), "key": .string(id), "handle": .string(handle), "name": .string(name), "title": .optional(title),
+         "kind": .optional(kind), // `home`: the workspace a sidebar shows as Chief
          "color": .optional(color), "icon": .optional(icon), "group": .optional(groupID), "unread": JSONValue(unreadCount),
          "machine": .optional(machine), "screens": .array(screens.map(\.json)), "session": .optional(sessionID)]
     }

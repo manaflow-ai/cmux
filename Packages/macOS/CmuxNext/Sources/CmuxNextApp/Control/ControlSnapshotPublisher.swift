@@ -125,11 +125,7 @@ final class ControlSnapshotPublisher {
         // Outside the tracking: a sequence alone never rebuilds (observeSequences).
         var topology = built
         Self.applySequences(to: &topology, services)
-        router.snapshots.publish(rebuilt: true) { snapshot in
-            snapshot.topology = topology
-            snapshot.settings = settings
-            snapshot.tabSearch = tabSearch
-        }
+        router.snapshots.publishRebuilt(topology: topology, settings: settings, tabSearch: tabSearch, events: router.events)
         let elapsed = ContinuousClock.now - started
         // The cache keeps the tab count as entries change: no walk of every tab per publish.
         DebugTimings.controlPublished(tabs: workspaceInfos.tabCount, elapsed)

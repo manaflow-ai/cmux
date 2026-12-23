@@ -109,6 +109,14 @@ fn cases() -> Vec<Case> {
             argv: &["helper", "quit", "rl_1"],
             values: vec![("argument:tab", json!("rl_1"))],
         },
+        // A helper app as the left sidebar (`cmux helper sidebar`).
+        Case {
+            id: "helper.sidebar.set",
+            argv: &["helper", "sidebar", "set", "hlp_1"],
+            values: vec![("argument:helper", json!("hlp_1"))],
+        },
+        Case { id: "helper.sidebar.clear", argv: &["helper", "sidebar", "clear"], values: vec![] },
+        Case { id: "helper.sidebar.state", argv: &["helper", "sidebar", "state"], values: vec![] },
     ]
 }
 

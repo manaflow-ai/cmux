@@ -199,6 +199,9 @@ enum ControlHelperPolicy {
         "remoteLayer.restart": .control,
         // Another helper's picture and text are that app's content.
         "remoteLayer.shot": .never,
+        "remoteLayer.sidebar.clear": .control,
+        "remoteLayer.sidebar.set": .control,
+        "remoteLayer.sidebar.state": .see,
         "remoteLayer.state": .see,
         "remoteLayer.tree": .never,
         "renderers.list": .control,

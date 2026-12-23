@@ -243,7 +243,7 @@ public final class SidebarView: NSView {
 
     /// Focuses the workspace list for keyboard navigation.
     public func focusList() {
-        window?.makeFirstResponder(list)
+        window?.makeFirstResponder(listSwap.region.keyView(else: list))
     }
 
     /// Draws the sections apps contribute (`SectionContent.app`); the App
@@ -549,7 +549,7 @@ public final class SidebarView: NSView {
         // from nothing in it.
         footerBand.placeExperimentsMark(above: footer.frame.minY - updateHeight - cardsHeight)
         edgeFade.frame = listFrame
-        listSwap.apply(listReplacement?.content, in: self, frame: listFrame, native: edgeFade)
+        listSwap.apply(listReplacement?.content, region: appSections?.helperRegion, in: self, listFrame: listFrame)
         clipBandsUnderTrafficLights()
         layoutEditBar(over: listFrame)
         layoutNeedsYou(over: listFrame)

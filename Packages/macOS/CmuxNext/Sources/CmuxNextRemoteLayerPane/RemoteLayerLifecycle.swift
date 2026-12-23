@@ -67,7 +67,7 @@ extension RemoteLayerPaneSession {
         if NSApp?.isHidden == true { reason = .appHidden }
         else if view.window?.isMiniaturized == true { reason = .windowMinimized }
         else if view.window == nil || view.isParkedOrHasParkedAncestor { reason = .workspaceSwitched }
-        else if view.isHiddenOrHasHiddenAncestor { reason = .tabSwitched }
+        else if (view.sidebarSight as NSView? ?? view).isHiddenOrHasHiddenAncestor { reason = .tabSwitched }
         else if view.window?.occlusionState.contains(.visible) != true { reason = .occluded }
         else { reason = nil }
         let hasFocus = focused ?? (view.window?.firstResponder === view)

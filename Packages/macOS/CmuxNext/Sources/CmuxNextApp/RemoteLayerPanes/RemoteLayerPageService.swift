@@ -4,6 +4,7 @@ import CmuxNextDaemonService
 import CmuxNextIcons
 import CmuxNextPages
 import CmuxNextRemoteLayerPane
+import CmuxNextSidebar
 import CmuxNextTabs
 
 extension InternalPageID {
@@ -35,7 +36,14 @@ final class RemoteLayerPageService: InternalPageProvider {
         panes.storeTabID = { [weak services] key in guard let services, let pane = services.paneController(showingTab: key), let id = services.pages.stripID(showing: key, in: pane), id.rawValue != key else { return nil }; return id.rawValue }
         panes.prompt.isPersonEvent = { [person = PersonInputCheck(sources: services.personInput.sources)] in person.isPerson($0) }
         panes.prompt.anchor = { [weak services] in services?.windows.active?.window ?? services?.windows.controllers.first?.window }
+        panes.sidebar.writes { [weak services] in services?.settings }
+        panes.sidebar.ask = { [asks = services.machineAsks] notice in await asks.choose(SidebarNoticeCard(id: notice.id, symbol: notice.symbol, title: notice.title, detail: notice.detail, actions: notice.actions.map { .init(id: $0.id, title: $0.title, prominent: $0.prominent) }, dismissLabel: notice.dismissLabel)) }
         panes.embedded.startIfAsked(whenShown: { services.launchReveal.whenReady(.tabs, orAfter: .seconds(10), $0) }) { [weak services] in services?.windows.controllers.first?.window }
+    }
+
+    /// `window`'s host of the helper app the person chose to draw the left sidebar (it starts nothing while none is chosen).
+    static func sidebarHost(_ services: AppServices, window: String) -> RemoteLayerSidebarHost? {
+        (services.pages.provider(.remoteLayer) as? RemoteLayerPageService)?.panes.sidebar.host(window: window)
     }
 
     var page: InternalPageID { .remoteLayer }

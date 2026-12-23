@@ -58,6 +58,10 @@ public final class RemoteLayerPanes {
     /// Each tab's helper icon and the app it is of, read off the main thread once its app is known (one image per tab:
     /// the strip compares icons by identity).
     private(set) var icons: [String: (app: String, image: CGImage)] = [:]
+    /// The helper app that draws the left sidebar, when the person chose one (``RemoteLayerSidebarHelpers``).
+    public private(set) lazy var sidebar = RemoteLayerSidebarHelpers(panes: self)
+    /// Tests' launcher and clock, in place of the real ones, for every session and helper process made here.
+    var standIn: (launcher: any RemoteLayerHelperLaunching, clock: any Clock<Duration>)?
 
     public init(approvals: RemoteLayerHelperApprovals = RemoteLayerHelperApprovals(storage: .memory()), ownCode: RemoteLayerOwnCode = .none,
                 sourcePolicy: RemoteLayerHelperSourcePolicy = .init()) {
@@ -66,6 +70,12 @@ public final class RemoteLayerPanes {
         self.sourcePolicy = sourcePolicy
         embedded = RemoteLayerEmbeddedApp(ownCode: ownCode)
     }
+
+    /// What starts helpers, checked against this app's list and policy (``standIn`` in tests).
+    var launcher: any RemoteLayerHelperLaunching {
+        standIn?.launcher ?? RemoteLayerHelperLauncher(running: helpers, approvals: approvals, ownCode: ownCode, sourcePolicy: sourcePolicy)
+    }
+    var clock: any Clock<Duration> { standIn?.clock ?? ContinuousClock() }
 
     let lifecycle = RemoteLayerLifecycle()
     var shuttingDown = false
@@ -140,9 +150,8 @@ public final class RemoteLayerPanes {
     public func session(for key: String) -> RemoteLayerPaneSession {
         if let session = sessions[key] { return session }
         let start = pending.removeValue(forKey: key)
-        let launcher = RemoteLayerHelperLauncher(running: helpers, approvals: approvals, ownCode: ownCode, sourcePolicy: sourcePolicy)
-        let session = RemoteLayerPaneSession(source: start?.source, restored: start?.restored ?? false,
-                                             launcher: launcher, once: start?.once, owner: self)
+        let session = RemoteLayerPaneSession(source: start?.source, restored: start?.restored ?? false, launcher: launcher,
+                                             clock: clock, once: start?.once, owner: self)
         session.onTitle = { [weak self] _ in self?.onTabChange?(key) }
         session.onBadge = { [weak self] _ in
             self?.countBadges()

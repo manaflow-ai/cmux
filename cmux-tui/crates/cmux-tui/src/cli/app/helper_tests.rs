@@ -302,6 +302,113 @@ fn access_takes_only_its_three_levels() {
     }
 }
 
+/// `helper sidebar` lets a helper app draw the left sidebar: `set` names it (an added helper's id
+/// or name as typed, a path made absolute) or takes `--sample`, `clear` switches back to cmux's
+/// own, and `state` (or no verb) reads which is set. Only `set` can wait on the approval card.
+#[test]
+fn sidebar_sends_its_method_and_params() {
+    let cases: &[(&[&str], &str, Value, Option<Duration>)] = &[
+        (
+            &["helper", "sidebar", "set", "hlp_1"],
+            "remoteLayer.sidebar.set",
+            json!({ "helper": "hlp_1" }),
+            None,
+        ),
+        (
+            &["helper", "sidebar", "set", "--helper", "My Helper"],
+            "remoteLayer.sidebar.set",
+            json!({ "helper": "My Helper" }),
+            None,
+        ),
+        (
+            &["helper", "sidebar", "set", "/Applications/Helper.app"],
+            "remoteLayer.sidebar.set",
+            json!({ "helper": "/Applications/Helper.app" }),
+            None,
+        ),
+        (
+            &["helper", "sidebar", "set", "--sample"],
+            "remoteLayer.sidebar.set",
+            json!({ "sample": true }),
+            None,
+        ),
+        (
+            &["helper", "sidebar", "clear"],
+            "remoteLayer.sidebar.clear",
+            json!({}),
+            Some(READ_TIMEOUT),
+        ),
+        (
+            &["helper", "sidebar", "state"],
+            "remoteLayer.sidebar.state",
+            json!({}),
+            Some(READ_TIMEOUT),
+        ),
+        (&["helper", "sidebar"], "remoteLayer.sidebar.state", json!({}), Some(READ_TIMEOUT)),
+    ];
+    for (words, method, params, timeout) in cases {
+        assert_eq!(sent(words), (*method, params.clone(), *timeout), "{words:?}");
+    }
+    let (_, params, _) = sent(&["helper", "sidebar", "set", "build/Helper.app"]);
+    assert_eq!(params["helper"], cwd_joined("build/Helper.app"));
+    let (_, params, _) = sent(&["helper", "sidebar", "set", "~/Helper.app"]);
+    assert_eq!(params["helper"], "~/Helper.app");
+}
+
+#[test]
+fn sidebar_set_takes_one_of_a_helper_and_the_sample() {
+    for words in [
+        &["helper", "sidebar", "set"][..],
+        &["helper", "sidebar", "set", "hlp_1", "--sample"][..],
+        &["helper", "sidebar", "set", "--helper", "hlp_1", "--sample"][..],
+    ] {
+        let error = refused(words);
+        assert!(error.contains("one of <helper> and --sample"), "{words:?}: {error}");
+    }
+    for words in [
+        &["helper", "sidebar", "set", "hlp_1", "--helper", "hlp_2"][..],
+        &["helper", "sidebar", "set", "--helper", ""][..],
+    ] {
+        let error = refused(words);
+        assert!(error.starts_with("usage: "), "{words:?}: {error}");
+        assert!(
+            error.contains("cmux helper sidebar set <helper> | --sample"),
+            "{words:?}: {error}"
+        );
+        assert_eq!(error.lines().count(), 1, "{words:?}: only its own verb's line\n{error}");
+    }
+}
+
+/// A word that is no sidebar verb gets the three sidebar lines, never an app action run; `clear`
+/// and `state` take nothing.
+#[test]
+fn another_sidebar_word_is_a_usage_error() {
+    for words in [&["helper", "sidebar", "frobnicate"][..], &["helper", "sidebar", "--sample"][..]]
+    {
+        let error = refused(words);
+        assert!(error.starts_with("usage: cmux helper sidebar set "), "{words:?}: {error}");
+        assert!(error.contains("cmux helper sidebar clear"), "{words:?}: {error}");
+        assert!(error.contains("cmux helper sidebar state"), "{words:?}: {error}");
+        assert_eq!(error.lines().count(), 3, "{words:?}: {error}");
+    }
+    assert!(refused(&["helper", "sidebar", "clear", "extra"]).contains("extra"));
+    assert!(refused(&["helper", "sidebar", "state", "extra"]).contains("extra"));
+}
+
+/// `sidebar set` and `sidebar clear` say which sidebar is drawn now, and how to get back.
+#[test]
+fn a_sidebar_change_says_who_draws_the_sidebar() {
+    let set = json!({"sidebar": "/Applications/Helper.app", "name": "Helper"});
+    let line = super::human_line("remoteLayer.sidebar.set", &set).expect("a line");
+    assert!(line.starts_with("Helper draws the sidebar (/Applications/Helper.app)."), "{line}");
+    assert!(line.contains("cmux helper sidebar clear"), "{line}");
+    let line = super::human_line("remoteLayer.sidebar.clear", &json!({"sidebar": null}));
+    assert_eq!(line.as_deref(), Some("cmux draws the sidebar.\n"));
+    // State prints as it came: it also carries what each window shows.
+    assert_eq!(super::human_line("remoteLayer.sidebar.state", &set), None);
+    assert_eq!(super::human_line("remoteLayer.sidebar.state", &json!({"sidebar": null})), None);
+}
+
 /// Another `helper` word is not this file's: it takes the generic `<noun> <verb>` route, which
 /// runs the app action of that CLI name (and says so when there is none).
 #[test]
@@ -321,7 +428,7 @@ fn the_approval_verbs_wait_for_the_person() {
         .collect();
     assert_eq!(
         rows.iter().map(|action| action.id).collect::<Vec<_>>(),
-        ["helper.open", "helper.openNamed", "helper.add", "helper.access"]
+        ["helper.open", "helper.openNamed", "helper.add", "helper.access", "helper.sidebar.set"]
     );
     for action in rows {
         assert_eq!(waiting_run_timeout(action.id), PERSON_RUN_TIMEOUT, "{}", action.id);
@@ -332,6 +439,8 @@ fn the_approval_verbs_wait_for_the_person() {
     // Reading a level asks no one; setting one may raise it, which waits for the card.
     assert_eq!(sent(&["helper", "access", "h"]).2, Some(READ_TIMEOUT));
     assert_eq!(sent(&["helper", "access", "h", "control"]).2, None);
+    assert_eq!(sent(&["helper", "sidebar", "set", "/h"]).2, None);
+    assert_eq!(waiting_run_timeout("helper sidebar clear"), WAITING_RUN_TIMEOUT);
     assert_eq!(waiting_run_timeout("helper list"), WAITING_RUN_TIMEOUT);
 }
 
@@ -367,6 +476,10 @@ fn helper_has_its_help() {
     for verb in super::VERBS {
         assert!(help.contains(&format!("cmux helper {verb}")), "{verb}\n{help}");
     }
+    for verb in ["set <helper> | --sample", "clear", "state"] {
+        assert!(help.contains(&format!("cmux helper sidebar {verb}")), "{verb}\n{help}");
+    }
+    assert!(help.contains("`sidebar clear` always"), "{help}");
 }
 
 /// The help says where `tree` and `shot` answer: the app refuses both from outside cmux.

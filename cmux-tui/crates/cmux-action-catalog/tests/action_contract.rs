@@ -5,8 +5,15 @@
 use std::collections::HashMap;
 
 /// `ActionContractTests.topLevelVerbs` and `nestedNames`: the CLI names that are not `noun verb`.
-const NOT_NOUN_VERB: &[(&str, &str)] =
-    &[("remote.openRemote", "open-remote"), ("home.createChannel", "chat channel create")];
+/// The sidebar helper verbs are nested under `helper sidebar` (noun, group, verb), beside the
+/// pane verbs of `cmux helper`.
+const NOT_NOUN_VERB: &[(&str, &str)] = &[
+    ("remote.openRemote", "open-remote"),
+    ("home.createChannel", "chat channel create"),
+    ("helper.sidebar.set", "helper sidebar set"),
+    ("helper.sidebar.clear", "helper sidebar clear"),
+    ("helper.sidebar.state", "helper sidebar state"),
+];
 
 /// `everyActionHasAUniqueNounVerbCLIName`: every action has a lowercase `noun verb` CLI name
 /// no other action uses.

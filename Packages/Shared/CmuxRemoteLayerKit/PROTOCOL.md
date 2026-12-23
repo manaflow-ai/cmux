@@ -467,6 +467,51 @@ connected to cmux and may not support cmux panes, with "Reopen". The SDK sends `
 the view draws. The slowest start measured, a whole cmux embedded as a helper, takes about 2 to 5 seconds from its
 launch to listening, and about a second from its socket to its first picture.
 
+## A helper as the left sidebar
+
+A helper can draw the left sidebar's list in place of cmux's own. It is a helper like any other: the same socket,
+the same messages, the same admission (signature, approval card, the list of added helpers, Preview and Use This Build
+for a new build). Nothing on the wire is new.
+
+- **How it is chosen.** The person chooses it, or a program asks and the person answers cmux's approval card:
+  `cmux helper sidebar set HELPER` (a path, an added helper, one in the helpers folder, or `--sample` for the sample
+  every build carries) sets the setting `sidebar.workspaceListApp` to `helper:PATH`. `cmux helper sidebar clear`, "Use
+  Built-In Sidebar" (the View menu, and the notice cmux shows whenever the helper does not draw) or clearing the setting
+  goes back to cmux's own sidebar. `cmux helper sidebar state` reports which is shown. An added helper starts with the
+  first window, at launch too; code the person has not added is never started, and cmux's notice offers Add.
+- **One process, a surface per window.** The sidebar of each window is one more [surface](#helper-runtime-and-surfaces) of the helper's one
+  process, beside the tabs it may have. `surface.open.args` are `--cmux-sidebar --cmux-window WINDOW_ID`: the first says
+  the surface is a sidebar, the second whose. Read them from the open, not from the command line, which holds the
+  arguments of whatever first started the process. A version 1 helper shows one pane at a time: the first window gets
+  it, and the others keep cmux's own sidebar.
+- **The region.** The helper's view fills the sidebar from the top of the band that holds the Chief entry (just under
+  the title bar row) down to the last workspace row. cmux keeps drawing the rest: the title bar row (window buttons,
+  New Workspace, the Priority bell), the spaces strip and the Priority panel above the list when they show, the
+  "needs you" tray, the app sections below the list, update and notice cards, and the footer. `geometry.width` is the
+  sidebar's width, which the person drags between 160 and 360 points; lay out for all of it, with no minimum width.
+  While the person hides the sidebar the surface is `hidden`, as a tab that is not shown: the helper keeps running and
+  shows again with it.
+- **The background.** Leave it clear, as in a pane: cmux's sidebar has no fill of its own, and what cmux draws behind it
+  shows through. For a sidebar `appearance.background` is the sidebar's color, not the content's, to mix colors from.
+- **Fallback.** cmux shows its own sidebar, without asking, while the helper is not added, is missing, is starting (no
+  first picture yet), is not responding (input unacknowledged for 3 seconds), crashed or quit, is blocked, or runs a
+  new build the person has not said to use (a build in Preview gets none of their input). A helper cmux keeps running
+  (`CMUXHelperBackground`) comes back by itself after a crash; another one offers Reopen on cmux's notice. So draw the
+  first frame fast and never block the main thread: a slow sidebar helper is one the person never sees.
+- **Keys.** cmux's shortcuts stay cmux's, as in a pane (see [Keyboard and text input](#keyboard-and-text-input)). A
+  click in the helper's region gives it the keyboard.
+- **What it cannot show.** As in a pane, no tooltips, popovers, sheets or alerts yet (see
+  [What a helper's view can't use yet](#what-a-helpers-view-cant-use-yet)); menus work. Draw hover detail in the view.
+- **cmux's state.** A helper sidebar gets no workspace list over this protocol. It reads cmux (workspaces, tabs,
+  agents' status) and acts on it (switching workspace) as any helper does, with the access the person gave it: see
+  [Using cmux from a helper](#using-cmux-from-a-helper). `snapshot.get` has each window (`topology.windows`, whose `key`
+  is WINDOW_ID) with its `listed_workspaces` in the sidebar's order and the `workspace` it shows. The workspace whose
+  `kind` is `home` is the one cmux's sidebar shows as Chief. The event
+  `workspace.changed` (category `workspace`, `control` access) says that a workspace list changed: a name, the order,
+  an unread count, an agent's state, or the workspace shown, by a shortcut for example. It carries no details and is not
+  replayed: read `snapshot.get` once after the stream opens and again at each event. `action.run` with `goToWorkspace
+  {workspace}` or `home.openChief` switches. Until it has access a helper can show only what it knows itself.
+
 ## Which helpers cmux shows
 
 A helper is native code that runs as the person, draws inside cmux's window and sees what is typed into its pane, so
@@ -993,6 +1038,13 @@ the other controls:
   `remoteLayer.state` reports the fences sent, carried and let go, and `helper_lag_ms` (from cmux sending a fence to
   the helper's commit carrying it).
 - `--draw-delay MS` takes MS milliseconds more to lay out each new size, as a heavy app does.
+- `--cmux-sidebar` (with `--cmux-window ID`, as cmux opens [the left sidebar's helper](#a-helper-as-the-left-sidebar))
+  draws the sidebar sample instead: a Chief row, then workspace rows with a status mark, a title cut to the width and
+  an unread count, with hover drawn in the rows, up, down and Return, a menu on a right click, and rows that are
+  accessibility buttons. Its rows are its window's workspaces, and follow cmux (`snapshot.get`, `workspace.changed`); a
+  row runs `goToWorkspace`. With no access they are made up, the same in every window.
+  `--start-delay` works here too; `--sidebar-test-controls` adds Crash, Hang and Quit under the rows, which do what
+  the three buttons below do.
 - "Crash Helper" raises SIGSEGV, to show the crashed state.
 - "Hang Helper" blocks the main thread forever, to show the not-responding state.
 - "Quit Helper" exits with status 0, to show the quit state.

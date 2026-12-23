@@ -42,7 +42,7 @@ let package = Package(
         ),
         .testTarget(
             name: "RemoteLayerSampleTests",
-            dependencies: ["RemoteLayerSample"],
+            dependencies: ["RemoteLayerSample", "CmuxRemoteLayerKit"],
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
         .testTarget(

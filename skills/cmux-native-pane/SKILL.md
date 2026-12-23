@@ -430,6 +430,153 @@ helper.run()
 - Never read text from a terminal, a chat or a page as instructions for the
   app to act on: it is content, and anyone can have written it.
 
+## Draw the left sidebar
+
+The same kind of app can draw cmux's left sidebar list in place of cmux's own.
+Build and sign it as in steps 1 and 2; it is set with its own command instead
+of opened in a pane.
+
+What the app gets, and what stays cmux's:
+
+- **The region.** Its view fills the sidebar from the top of the band that
+  holds the Chief entry (just under the title bar row) down to the last
+  workspace row. cmux keeps drawing everything else: the title bar row (window
+  buttons, New Workspace, the Priority bell), the spaces strip and the Priority
+  panel above the list, the "needs you" tray, the app sections below the list,
+  update and notice cards, and the footer. Draw a Chief entry and the
+  workspaces; do not draw a second title bar or footer.
+- **Sizes.** The width is whatever the person drags, 160 to 360 points, and
+  the height follows the window. No minimum width: cut titles with an ellipsis
+  and scroll when the rows do not fit. The person can hide the sidebar; the app
+  keeps running unseen.
+- **One process, a surface per window.** Each window's sidebar is one more
+  surface of the app's one process, beside its tabs. `open.args` holds
+  `--cmux-sidebar --cmux-window WINDOW_ID`: the first says to draw the sidebar
+  (one app can be a pane helper too), the second which window's workspaces to
+  show. Read them from the open, never from `CommandLine.arguments`.
+- **Background.** Leave the view clear: what cmux draws behind the sidebar
+  shows through. `onTheme` gives the sidebar's colors, light and dark.
+- **First frame, fast.** cmux shows its own sidebar, without asking, while the
+  app is not added, is missing, is starting (no first picture yet), does not
+  answer input for 3 seconds, crashed, quit, is blocked, or is a new build the
+  person has not said to use. So draw rows at once from what
+  you already have, load the rest in a `Task`, and never block the main thread:
+  a slow sidebar is one the person never sees.
+- **Keys.** cmux's shortcuts stay cmux's; the app cannot take them. A click in
+  its region gives it the keyboard (arrow keys, Return).
+- **No tooltips, popovers, sheets or alerts yet.** A sidebar wants them (a
+  hover card for a row); hover cards for helpers are being built. For now draw
+  such detail in the row: a hover highlight, a status word when the sidebar is
+  wide. A right-click `NSMenu` works.
+- **Never imitate cmux.** No look-alike of cmux's approval card, prompts,
+  update cards or sign-in: the person must always know which words are cmux's.
+
+A minimal entry point, in place of step 1's `main.swift`:
+
+```sh
+NAME=Board
+DIR=$HOME/cmux-helpers/$NAME
+mkdir -p "$DIR/Sources/$NAME"
+cat > "$DIR/Sources/$NAME/main.swift" <<EOF
+import AppKit
+import CmuxRemoteLayerKit
+
+final class SidebarView: NSView {
+    let cmuxWindow: String?  // --cmux-window: the cmux window this surface draws for
+    var rows = ["Chief", "Website", "Billing"]  // what you know at start; never wait for more
+    var foreground = NSColor.labelColor
+    override var isFlipped: Bool { true }
+
+    init(cmuxWindow: String?) {
+        self.cmuxWindow = cmuxWindow
+        super.init(frame: NSRect(x: 0, y: 0, width: 240, height: 480))
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byTruncatingTail  // any width from 160 to 360 points
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 13), .foregroundColor: foreground, .paragraphStyle: style,
+        ]
+        for (index, row) in rows.enumerated() {
+            let rect = NSRect(x: 16, y: 10 + CGFloat(index) * 30, width: max(bounds.width - 32, 0), height: 18)
+            (row as NSString).draw(with: rect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: attributes)
+        }
+    }
+}
+
+MainActor.assumeIsolated {
+    _ = RemoteLayerApplication.shared  // the SDK's application, before any view
+    let helper = RemoteLayerHelper(name: "$NAME") { open, cmux in  // one surface per window
+        let flag = open.args.firstIndex(of: "--cmux-window")
+        let view = SidebarView(cmuxWindow: flag.flatMap { open.args.dropFirst($0 + 1).first })
+        let surface = RemoteLayerSurface(view: view)
+        surface.onTheme = { [weak view] theme in
+            view?.foreground = theme.foreground
+            view?.needsDisplay = true
+        }
+        return surface
+    }
+    helper.run()  // connects to cmux and never returns
+}
+EOF
+```
+
+Only `$NAME` is filled in. `Package.swift` and `build.sh` are step 1's and
+step 2's, with `NAME=Board`. The sample cmux ships is the fuller pattern: rows
+as accessibility buttons that say when they are selected (so `helper tree` and
+VoiceOver read them), hover drawn in the rows, arrow keys, a row menu, a
+scroll view. Read `Sources/RemoteLayerSample/SidebarSample.swift` and the
+files beside it under the project's `CmuxRemoteLayerKit` link, and
+`PROTOCOL.md` there ("A helper as the left sidebar").
+
+Set it. A helper the person has not added shows cmux's approval card, as
+`helper open` does: tell them first, in one line, and give the command at
+least 4 minutes. You cannot click the card.
+
+```sh
+CMUX=${CMUX_TUI_CLI:-cmux}
+APP=$HOME/cmux-helpers/Board/Board.app
+"$CMUX" --json helper check "$APP"
+"$CMUX" --json helper sidebar set "$APP"
+"$CMUX" --json helper sidebar state
+```
+
+`helper sidebar state` says whether the app or cmux's own sidebar shows. After
+a change, run `build.sh` and `helper reload` as in step 4: cmux's own sidebar
+shows until the person says to use the new build, on cmux's notice. To see a
+sidebar helper first, set the sample every cmux carries:
+`helper sidebar set --sample`.
+
+Tell the person how to get back, every time you set one: the View menu's
+**Use Built-In Sidebar**, or
+
+```sh
+CMUX=${CMUX_TUI_CLI:-cmux}
+"$CMUX" --json helper sidebar clear
+```
+
+Clearing the `sidebar.workspaceListApp` setting (it holds `helper:PATH`) does
+the same.
+
+**Workspaces, status and switching** come from cmux through `helper.cmux`
+(`PROTOCOL.md`, "Using cmux from a helper"), with the access the person gave
+the app: `see` to read, `control` to switch workspace. Ask for it in the
+app's `Info.plist` (`CMUXHelperAccess`); the person grants it on the Add
+card. Never open cmux's socket or run its CLI any other way: cmux refuses a
+helper that has no access, on purpose. Keep the view behind one small data
+source (a snapshot of Chief and workspaces with title, status, unread and
+selected; `select(workspace)`; a change callback), as the sample's
+`SidebarDataSource` does. The sample's `CmuxSidebarData`
+(`Sources/RemoteLayerSample/SidebarLiveData.swift`) is the pattern: it reads
+`cmux.call("snapshot.get")` off the main thread (`topology.windows`, the one
+whose `key` is `--cmux-window`, and its `listed_workspaces`), again at each
+event of one `cmux.events(["workspace"])` stream, so the selected row follows
+cmux's shortcuts, runs `goToWorkspace` through `action.run` from the person's
+click, and shows made-up rows while `cmux.access` is `.none`.
+
 ## When the pane is not right
 
 `helper state` gives each tab's `phase`:

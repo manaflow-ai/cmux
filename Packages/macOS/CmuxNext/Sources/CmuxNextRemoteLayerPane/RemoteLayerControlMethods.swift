@@ -132,6 +132,7 @@ public struct RemoteLayerControlMethods {
             // Quits the tab's helper and leaves the tab, which offers to start it again (`cmux tab <store_tab> close` closes it).
             .mainActor("remoteLayer.quit") { call in .value(try answer(tab(call, panes.quit(tab:)))) },
         ]
+        methods += sidebarMethods(panes, appBundle: appBundle, helpersFolder: helpersFolder, caller: caller)
         #if DEBUG
         methods.append(.mainActor("debug.remote_layer") { call in .value(try answer(panes.debug(call.params.mapValues(\.foundationObject)))) })
         #endif

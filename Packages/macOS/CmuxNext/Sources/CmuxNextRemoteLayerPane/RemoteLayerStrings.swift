@@ -120,4 +120,7 @@ nonisolated enum RemoteLayerStrings {
           "Preview of a new build. Your typing and clicks don’t reach it. macOS doesn’t check the code it loads, so cmux asks at each start.")
     }
     static var previewUse: String { t("remoteLayer.preview.use", "Use This Build") }
+    // A helper as the left sidebar (RemoteLayerSidebarHelpers): the notice card while it does not draw.
+    static var sidebarBuiltIn: String { t("remoteLayer.sidebar.builtIn", "Use Built-In Sidebar") }
+    static var sidebarFallback: String { t("remoteLayer.sidebar.fallback", "cmux’s own sidebar is showing.") }
 }

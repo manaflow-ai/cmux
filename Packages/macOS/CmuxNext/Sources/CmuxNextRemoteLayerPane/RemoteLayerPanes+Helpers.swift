@@ -278,16 +278,28 @@ extension RemoteLayerPanes {
               event.timestamp - session.previewShownAt >= NSEvent.doubleClickInterval else { return }
         // task-owner: one write of the person's choice; the strip goes once it is kept.
         Task { [weak self, weak session] in
-            guard let self, let entry = await approvals.retrust(build), let session, session.preview == build else { return }
-            if let runtime = session.runtime {
-                runtime.handle?.preview = nil
-                adopt(runtime, helperID: entry.id)
-                for sibling in sessions.values where sibling.runtime === runtime && sibling.preview == build {
-                    sibling.setPreview(nil)
-                }
-                await runtime.refreshAccess()
-            } else { session.usePreviewedBuild() }
+            guard let self, let entry = await approvals.retrust(build), let session else { return }
+            await use(build, helperID: entry.id, session: session)
         }
+    }
+
+    /// The person said on the card to show `build` from now on: the panes that run it in Preview leave Preview.
+    func accepted(_ build: RemoteLayerHelperSigner) async {
+        guard let entry = await approvals.all().first(where: { $0.covers(build) }) else { return }
+        for session in sessions.values {
+            if let shown = session.preview, entry.covers(shown) { await use(shown, helperID: entry.id, session: session) }
+        }
+    }
+
+    /// The person's list now holds `build`, which `session` runs in Preview: its helper leaves Preview, for every pane
+    /// of that process, and later tabs of the helper join it (``adopt(_:helperID:)``).
+    func use(_ build: RemoteLayerHelperSigner, helperID: String, session: RemoteLayerPaneSession) async {
+        guard session.preview == build else { return }
+        guard let runtime = session.runtime else { return session.usePreviewedBuild() }
+        runtime.handle?.preview = nil
+        adopt(runtime, helperID: helperID)
+        for sibling in sessions.values where sibling.runtime === runtime && sibling.preview == build { sibling.setPreview(nil) }
+        await runtime.refreshAccess()
     }
 
     /// The running helper whose build the person just accepted moves to the added helper's key, so later tabs of it

@@ -43,10 +43,9 @@ final class SampleCmuxRow: NSView {
         status.frame = NSRect(x: 0, y: (bounds.height - 18) / 2, width: max(bounds.width - buttonWidth * 2 - 16, 0), height: 18)
     }
 
-    /// Shows `cmux`'s access and follows its changes.
+    /// Shows `cmux`'s access; ``accessChanged()`` follows its changes.
     func follow(_ cmux: RemoteLayerCmux) {
         self.cmux = cmux
-        cmux.onAccess = { [weak self] _ in self?.accessChanged() }
         show()
     }
 
@@ -55,7 +54,7 @@ final class SampleCmuxRow: NSView {
         show()
     }
 
-    private func accessChanged() {
+    func accessChanged() {
         show()
         log?("cmux: \(describe())")
     }

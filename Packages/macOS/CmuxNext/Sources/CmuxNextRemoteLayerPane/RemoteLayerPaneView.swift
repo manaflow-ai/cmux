@@ -1,7 +1,6 @@
 public import AppKit
 public import CmuxNextDesign
 import CmuxNextScreenshots
-import CmuxTheme
 import CmuxNextRemoteLayer
 import CmuxRemoteLayerWire
 import CmuxNextWakeups
@@ -53,6 +52,12 @@ public final class RemoteLayerPaneView: NSView {
     var pinsPictureTop = true {
         didSet { placePicture() }
     }
+    /// The pane is a window's sidebar (``RemoteLayerSidebarHost``): the helper is told the sidebar's background, not the
+    /// content's, and draws while the sidebar shows (``sidebarSight``).
+    var sitsInSidebar = false
+    /// Beside this view in the sidebar, while it sits there: whether the sidebar shows. The sidebar hides this view
+    /// itself until the helper draws, and a helper told it is hidden draws nothing.
+    private(set) var sidebarSight: RemoteLayerSidebarSight?
     let status = RemoteLayerStatusView()
     /// The geometry the helper was last sent, and the newest one the view had (newer while the pacer holds one).
     private var lastGeometry: RemoteLayerMessage.Geometry?
@@ -220,21 +225,6 @@ public final class RemoteLayerPaneView: NSView {
         return .init(width: bounds.width, height: bounds.height, screenX: screen.minX, screenY: screen.minY, scale: window.backingScaleFactor)
     }
 
-    private func currentAppearance() -> RemoteLayerMessage.Appearance {
-        let tokens = themeScope.tokens
-        return .init(dark: effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua,
-                     background: Self.hex(tokens.contentBackground), foreground: Self.hex(tokens.textPrimary),
-                     accent: Self.hex(tokens.accent))
-    }
-
-    /// What `helper shot` draws under the helper's picture: the pane's background, opaque. Under a running helper the
-    /// pane's own layers are clear and the content area behind them paints the ground (or, in a see-through window, the
-    /// window's glass or picture shows), which the helper's clear canvas lets show through.
-    var pictureGround: CGColor { themeScope.tokens.contentBackground.withAlpha(1).cgColor }
-
-    /// `#rrggbb` (a theme color's description, without its alpha suffix).
-    static func hex(_ color: ThemeRGB) -> String { String(color.description.prefix(7)) }
-
     private var isActive: Bool {
         guard let window, NSApp.isActive else { return false }
         return window.isKeyWindow || (window.isMainWindow && !window.keyFamilyLooksInactive)
@@ -295,6 +285,17 @@ public final class RemoteLayerPaneView: NSView {
     public override func viewDidEndLiveResize() {
         super.viewDidEndLiveResize()
         sizePacer.flush()
+    }
+
+    public override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        sidebarSight?.removeFromSuperview()
+        sidebarSight = nil
+        guard sitsInSidebar, let superview else { return }
+        let sight = RemoteLayerSidebarSight(frame: .zero)
+        sight.onChange = { [weak self] in self?.session?.reportVisibility() }
+        superview.addSubview(sight, positioned: .below, relativeTo: self)
+        sidebarSight = sight
     }
 
     public override func viewDidHide() { super.viewDidHide(); session?.reportVisibility() }

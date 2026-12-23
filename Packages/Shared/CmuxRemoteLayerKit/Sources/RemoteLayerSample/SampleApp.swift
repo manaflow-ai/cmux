@@ -15,22 +15,26 @@ import CmuxRemoteLayerKit
 // It is a v2 helper: one process serves every pane opened on it (Open Another Pane asks cmux for one more), declares
 // CMUXHelperBackground in its embedded Info.plist (Info.plist beside Package.swift), and logs its lifecycle to
 // ~/Library/Logs/cmux-helper-sample/<pid>.log (SampleLifecycleLog.swift).
+// Opened with --cmux-sidebar (as cmux opens the left sidebar's surface) it draws the sidebar sample in that surface
+// instead (SidebarSample.swift). SampleArguments.swift reads the command line and an open's own arguments.
 
 @main
 enum SampleMain {
     /// The process's entry: main-actor code from the start, as an AppKit app's is.
     @MainActor
     static func main() {
-        let arguments = CommandLine.arguments
-        func argument(_ name: String) -> String? {
-            arguments.firstIndex(of: name).flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
-        }
-        if let delay = argument("--start-delay").flatMap(Double.init) { Thread.sleep(forTimeInterval: delay) }
+        if let delay = SampleArguments(CommandLine.arguments).startDelay { Thread.sleep(forTimeInterval: delay) }
         var panes = 0
         weak var running: RemoteLayerHelper?
+        let access = SampleAccessFollowers()
         let helper = RemoteLayerHelper(name: "Sample Helper") { open, cmux in
+            access.follow(cmux)
+            // Only what this open asks for: a process a sidebar started has the sidebar's flags on its command line, and
+            // a tab opened on it later is a pane.
+            let own = SampleArguments(open.args)
+            if own.sidebar { return SidebarSample.surface(options: own, cmux: cmux, access: access) }
             panes += 1
-            let flags = SamplePaneFlags(pane: panes, open: open.args, launched: arguments)
+            let flags = SamplePaneFlags(pane: panes, open: open.args, launched: CommandLine.arguments)
             func has(_ flag: String) -> Bool { flags.has(flag) }
             if has("--glass"), let glass = SampleGlass.surface(opaqueCanvas: has("--opaque-canvas")) { return glass }
             let view = SampleView(frame: NSRect(x: 0, y: 0, width: 640, height: 480))
@@ -39,8 +43,8 @@ enum SampleMain {
             let surface = RemoteLayerSurface(view: view)
             surface.onTheme = { view.apply($0) }
             surface.onFocus = { view.log($0 ? "focus: pane has the keyboard" : "focus: keyboard left the pane") }
-            if open.args.contains("--resize-markers") { view.showResizeMarkers() }
-            let delay = open.args.firstIndex(of: "--draw-delay").flatMap { open.args.dropFirst($0 + 1).first }.flatMap(Double.init) ?? 0
+            if own.resizeMarkers { view.showResizeMarkers() }
+            let delay = own.drawDelay
             surface.onResize = { size in
                 view.resized(to: size)
                 if delay > 0 { Thread.sleep(forTimeInterval: delay / 1000) }
@@ -50,6 +54,10 @@ enum SampleMain {
             }
             view.log("connected to cmux")
             view.cmuxRow.follow(cmux)
+            access.add { [weak view] in
+                view?.cmuxRow.accessChanged()
+                return view != nil
+            }
             view.cmuxRow.connectionChanged()
             view.attentionRow.follow(surface)
             view.onTitle = { [weak surface] in surface?.setTitle($0) }
@@ -297,20 +305,17 @@ final class SampleView: NSView, NSTextFieldDelegate {
 
     @objc private func crashNow() {
         log("crash: raising SIGSEGV")
-        // A real crash, as a buggy helper would have: cmux must show the error state and keep running.
-        raise(SIGSEGV)
+        SampleMisbehavior().crash()
     }
 
     @objc private func quitNow() {
         log("quit: exit status 0")
-        // A clean quit: the pane says the helper quit, not that it crashed.
-        exit(0)
+        SampleMisbehavior().quit()
     }
 
     @objc private func hangNow() {
         log("hang: main thread blocked")
-        // Never returns: cmux sees its input go unacknowledged and shows the not-responding state.
-        while true { sleep(1) }
+        SampleMisbehavior().hang()
     }
 
     func controlTextDidChange(_ notification: Notification) { log("text: \(field.stringValue)") }
@@ -340,4 +345,23 @@ final class OncePerTurn {
             }
         }
     }
+}
+
+/// Tells every pane of the process that its access to cmux changed: `cmux.onAccess` is one callback, and one process
+/// serves every pane.
+@MainActor
+final class SampleAccessFollowers {
+    private var followers: [@MainActor () -> Bool] = []
+    private var following = false
+
+    func follow(_ cmux: RemoteLayerCmux) {
+        guard !following else { return }
+        following = true
+        cmux.onAccess = { [weak self] _ in self?.changed() }
+    }
+
+    /// Runs `changed` at each change until it returns false (its pane is gone).
+    func add(_ changed: @escaping @MainActor () -> Bool) { followers.append(changed) }
+
+    func changed() { followers = followers.filter { $0() } }
 }
