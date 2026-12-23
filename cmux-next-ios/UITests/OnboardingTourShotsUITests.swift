@@ -121,7 +121,11 @@ final class OnboardingTourShotsUITests: UIStateCaptureCase {
         // still, with no cursor, so both looks say the same.
         let link = app.webViews.descendants(matching: .any)
             .matching(NSPredicate(format: "label CONTAINS[c] %@", "View on GitHub")).firstMatch
-        guard link.waitForExistence(timeout: 30) else { return "cmux.com did not load" }
+        if !link.waitForExistence(timeout: 30) {
+            // The live site can miss one load: once more, from the start.
+            app.launch()
+            guard link.waitForExistence(timeout: 45) else { return "cmux.com did not load" }
+        }
         // keep: the page's images arrive after its text, and nothing on screen marks them done.
         Self.pause(4)
         return nil

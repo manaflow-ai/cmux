@@ -105,7 +105,14 @@ public final class MockTerminalSession: TerminalSession {
             session.write("Last login: Mon Oct 12 09:41:07 on ttys004\r\n")
             session.prompt()
             guard intro else { return }
-            for command in ["ls -la", "git log --oneline --graph -n 18", "cargo build --release -p cmux-mobile-host"] {
+            var commands = ["ls -la", "git log --oneline --graph -n 18", "cargo build --release -p cmux-mobile-host"]
+            #if DEBUG
+            // Setup's intro pictures (`DemoTour`, which this module doesn't import): the listing and the history
+            // don't both fit a display under 1000 points tall, and the first rows would sit cut under the bar.
+            if let height = ProcessInfo.processInfo.environment["CMUX_MOBILE_DEMO_TOUR"].flatMap(Double.init),
+               height < 1000 { commands.removeFirst() }
+            #endif
+            for command in commands {
                 try await session.typeCommand(command)
             }
         }
