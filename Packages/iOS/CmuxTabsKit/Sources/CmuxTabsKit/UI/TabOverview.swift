@@ -380,6 +380,9 @@ struct TabOverview<Source: TabsDataSource>: View {
 
     var body: some View {
         let tabs = source.tabs
+        #if os(iOS) && DEBUG
+        TransitionProbe.gridBodies += 1
+        #endif
         bindMenuActions()
         live.grid = self
         return ZStack(alignment: .topLeading) {

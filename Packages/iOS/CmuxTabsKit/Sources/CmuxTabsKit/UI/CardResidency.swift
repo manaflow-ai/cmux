@@ -201,6 +201,9 @@ struct GridCardView<Source: TabsDataSource>: View, Equatable {
 
     var body: some View {
         let _ = theme
+        #if os(iOS) && DEBUG
+        let _ = { TransitionProbe.cardBodies += 1 }()
+        #endif
         if let grid = live.grid {
             if slot.built || model.held {
                 grid.builtCard(model)

@@ -13,6 +13,11 @@ enum TransitionProbe {
     private(set) static var inputs = TransitionInputs()
     private static var installed = false
     private static var turnStart: Double?
+    /// Body runs of the grid (`TabOverview`) and of its cards (`GridCardView`), each row
+    /// carrying the counts since the last row (bench only, read beside the frame times).
+    static var gridBodies = 0
+    static var cardBodies = 0
+    private static var bodiesMark = (grid: 0, card: 0)
 
     /// Installs the touch and run-loop observers once.
     static func install() {
@@ -127,6 +132,9 @@ enum TransitionProbe {
         var load = [0.0, 0.0, 0.0]
         if getloadavg(&load, 3) == 3 { row["hostLoad"] = (load[0] * 10).rounded() / 10 }
         row["hostCores"] = ProcessInfo.processInfo.activeProcessorCount
+        row["gridBodies"] = gridBodies - bodiesMark.grid
+        row["cardBodies"] = cardBodies - bodiesMark.card
+        bodiesMark = (gridBodies, cardBodies)
         // On the touch log's clock: the transition began about `durationMs` before this.
         row["writtenAt"] = (CACurrentMediaTime() * 1000).rounded() / 1000
         guard let merged = try? JSONSerialization.data(withJSONObject: row, options: [.sortedKeys]),
