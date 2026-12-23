@@ -1,4 +1,4 @@
-public import CmuxNextCompat
+package import CmuxNextCompat
 package import CmuxNextSettings
 
 extension HibernationSnapshots {
