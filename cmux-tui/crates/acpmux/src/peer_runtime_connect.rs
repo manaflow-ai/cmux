@@ -161,6 +161,7 @@ impl Peer {
             self.link_ended();
             self.open.store(false, Ordering::SeqCst);
             self.connected.store(false, Ordering::SeqCst);
+            self.wake_probes();
             self.with_link(|l| l.restarting(crate::store::now_ms()));
             return Some(PeerNotice::Restarting);
         }
@@ -169,6 +170,7 @@ impl Peer {
         self.link_ended();
         self.open.store(false, Ordering::SeqCst);
         self.connected.store(false, Ordering::SeqCst);
+        self.wake_probes();
         if matches!(&outcome, Ok(LinkEnd::Restarting)) {
             // Its reads in flight go again on the next link, to the next daemon
             // (`fail_link_requests`).

@@ -1179,7 +1179,7 @@ pub(crate) fn claude_args_and_hooks_for(
             prompt = tools.instructions_in_prompt();
         }
         let callbacks = tools.plugin_dir.is_some();
-        (tools.for_claude_guidance().via_gateway(session_id, cwd), callbacks)
+        (tools.via_gateway(session_id, cwd), callbacks)
     };
     let mut project_servers = project_servers;
     for (name, entry) in shared {

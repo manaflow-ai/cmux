@@ -56,3 +56,50 @@ fn status_and_reconnect_keep_hub_peer_where_and_drop_hub_metadata() {
         assert!(peers[0].get("deviceHub").is_none(), "{method}");
     }
 }
+
+/// Configured `defaultMachine` reaches the pane for New Tab fallback selection, while unset/null
+/// values and non-string payloads are dropped.
+#[test]
+fn peers_and_status_keep_default_machine_string_only() {
+    for method in ["_acpmux/peers", "_acpmux/status"] {
+        let with_default = r#"{"jsonrpc":"2.0","id":11,"result":{"defaultMachine":"build-box","peers":[{"name":"build-box","state":"connected"}]}}"#;
+        let kept: Value = serde_json::from_str(
+            &cmux_agent_pane_policy::ffi::filter_reply(method, with_default, "\"p3\"").unwrap(),
+        )
+        .unwrap();
+        assert_eq!(kept["result"]["defaultMachine"], "build-box", "{method}");
+
+        for (case_name, raw) in [
+            (
+                "omitted",
+                r#"{"jsonrpc":"2.0","id":12,"result":{"peers":[{"name":"build-box","state":"connected"}]}}"#,
+            ),
+            (
+                "null",
+                r#"{"jsonrpc":"2.0","id":13,"result":{"defaultMachine":null,"peers":[{"name":"build-box","state":"connected"}]}}"#,
+            ),
+            (
+                "number",
+                r#"{"jsonrpc":"2.0","id":14,"result":{"defaultMachine":42,"peers":[{"name":"build-box","state":"connected"}]}}"#,
+            ),
+            (
+                "object",
+                r#"{"jsonrpc":"2.0","id":15,"result":{"defaultMachine":{"name":"build-box"},"peers":[{"name":"build-box","state":"connected"}]}}"#,
+            ),
+            (
+                "array",
+                r#"{"jsonrpc":"2.0","id":16,"result":{"defaultMachine":["build-box"],"peers":[{"name":"build-box","state":"connected"}]}}"#,
+            ),
+            (
+                "bool",
+                r#"{"jsonrpc":"2.0","id":17,"result":{"defaultMachine":true,"peers":[{"name":"build-box","state":"connected"}]}}"#,
+            ),
+        ] {
+            let dropped: Value = serde_json::from_str(
+                &cmux_agent_pane_policy::ffi::filter_reply(method, raw, "\"p4\"").unwrap(),
+            )
+            .unwrap();
+            assert!(dropped["result"].get("defaultMachine").is_none(), "{method} ({case_name})");
+        }
+    }
+}
