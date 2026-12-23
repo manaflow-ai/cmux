@@ -99,6 +99,11 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
     batches: [] as MetalBatch[],
     held: [] as MetalBatch["ops"],
     generation: 0,
+    next: 0,
+    /** Whether the app reads a post: `lost` asks for the list again, `unread` says nothing. */
+    reads: undefined as ((batch: MetalBatch) => "lost" | "unread" | undefined) | undefined,
+    /** Times the page said it sends no more. */
+    gaveUp: 0,
     /** What the page last said it draws over the transcript. */
     over: undefined as OverlayRect[] | undefined,
     /** Presses of the page's Jump to latest. */
@@ -114,14 +119,15 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
     }
     if (method !== "pane.metalRows") return Promise.resolve(host?.(method, params));
     if (params.jump) app.jumps += 1;
+    if (params.gaveUp) app.gaveUp += 1;
     if (params.batch === undefined) return Promise.resolve({});
     const batch = JSON.parse(params.batch as string) as MetalBatch;
     app.batches.push(batch);
-    if (batch.g !== app.generation) {
-      app.generation = batch.g;
-      app.rows = [];
-      app.held = [];
-    }
+    const unread = app.reads?.(batch);
+    if (unread) return Promise.resolve({ resync: unread === "lost" });
+    if (batch.g !== app.generation) Object.assign(app, { generation: batch.g, next: 0, rows: [], held: [] });
+    if (batch.n !== app.next) return Promise.resolve({ resync: true });
+    app.next += 1;
     app.held.push(...batch.ops);
     if (batch.part) return Promise.resolve({});
     app.rows = applyOps(app.rows, app.held);

@@ -82,7 +82,13 @@ export default function Source(props: SourceProps) {
     () =>
       new RowSource(
         sessionId ?? "",
-        { post, later: laterPort(), clock: () => performance.now(), capture: setWanted },
+        {
+          post,
+          later: laterPort(),
+          clock: () => performance.now(),
+          capture: setWanted,
+          gaveUp: () => void postNative(METAL_ROWS_OP, { gaveUp: true }),
+        },
         Date.now(),
       ),
   );

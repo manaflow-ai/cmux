@@ -30,6 +30,9 @@ const MOUNTED_WITHIN = 200;
 const INK_AT_ONCE = 16_000;
 const PICS_AT_ONCE = 400_000;
 
+/** Lists in a row the app may drop before it takes a change of one: another would read no better. */
+const REFUSALS = 2;
+
 /** The action that says a row with `asks` is near the reader. */
 export const NEAR = "near";
 
@@ -64,6 +67,8 @@ export type Ports = {
   clock: () => number;
   /** The rows to mount and read (CapturedRow.tsx), newest first. */
   capture: (wanted: readonly Capture[]) => void;
+  /** The app reads none of these rows: nothing more is sent. */
+  gaveUp: () => void;
 };
 
 export class RowSource {
@@ -105,6 +110,9 @@ export class RowSource {
   /** A list has gone, and whether its last part still has to. */
   private started = false;
   private open = false;
+  /** The whole list went, and the lists in a row the app dropped with no change of theirs taken. */
+  private went = false;
+  private refused = 0;
   /** The reader sent a prompt the app was not told of. */
   private sent = false;
   /** Colours and pictures the app asked for and was not sent yet. */
@@ -125,7 +133,7 @@ export class RowSource {
 
   /** Runs again after `stop` (an effect React ran twice): the app may have dropped the list. */
   resume(): void {
-    if (!this.stopped) return;
+    if (!this.stopped || this.refused === REFUSALS) return;
     this.stopped = false;
     this.busy = false;
     this.resync();
@@ -532,6 +540,7 @@ export class RowSource {
 
   /** One slice of what was left. */
   private step(): void {
+    if (this.stopped) return;
     const until = this.ports.clock() + SLICE_MS;
     if (this.unsure.length) this.recheck(until);
     const older = this.whole ? this.backlog() : [];
@@ -657,9 +666,19 @@ export class RowSource {
       }
       if (this.stopped) return;
       if (reply?.resync) break;
+      if (this.went) this.refused = 0;
+      this.went ||= !more;
     }
     this.busy = false;
-    if (reply?.resync) this.resync();
+    if (reply?.resync) {
+      this.refused += 1;
+      if (this.refused === REFUSALS) {
+        this.stop();
+        this.mount([]);
+        return this.ports.gaveUp();
+      }
+      this.resync();
+    }
     this.send();
   }
 
@@ -669,6 +688,7 @@ export class RowSource {
     this.batch = 0;
     this.list.restart();
     this.open = false;
+    this.went = false;
   }
 }
 

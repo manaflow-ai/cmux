@@ -197,4 +197,9 @@ export type MetalBatch = {
   pics?: MetalPic[];
 };
 
+/**
+ * `resync`: the app has not the list this batch is a change of, or cannot read it, and wants the whole of it. Once it says so
+ * of two lists in a row before it took a change of either, the page says `{gaveUp: true}` in place of a batch and sends no
+ * more of the chat until it is asked anew: its own transcript is the one to show.
+ */
 export type MetalReply = { resync?: boolean };

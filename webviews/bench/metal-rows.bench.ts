@@ -121,6 +121,7 @@ async function run(turns: number, open: boolean, blocks: boolean) {
       },
       later: (work) => waiting.push(work),
       clock: () => performance.now(),
+      gaveUp: () => {},
       // As CapturedRow.tsx reads: each once as it is mounted, not those that stay.
       capture: (wanted) => {
         const fresh = wanted.filter((one) => !mounted.includes(one));
