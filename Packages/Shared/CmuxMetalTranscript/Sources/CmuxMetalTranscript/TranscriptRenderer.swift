@@ -574,10 +574,8 @@ final class TranscriptRenderer {
                 .map { (item: document.items[Int(document.blocks[$0].item)], block: document.blocks[$0].kind) }
             let selectionColor = color(document.presenter.selectionColor(ends: ends))
             for block in visible {
-                // What the page makes unselectable (`user-select: none`: a "Worked for" label, a tool call's header
-                // button, its "more" row, chrome) shows no highlight, as copy leaves it out (verifier on 71af9a2).
-                let kind = document.blocks[block.index].kind
-                if kind == .toolHeader || kind == .toolMore || document.isChrome(block: block.index) { continue }
+                // What the page makes unselectable shows no highlight, as copy leaves it out (verifier on 71af9a2).
+                if document.isButton(block: block.index) { continue }
                 let length = (block.block.text as NSString).length
                 guard let (lower, upper) = selection.range(in: block.index, length: length) else { continue }
                 let slide = block.block.sideways?.shared?.isEmpty == true ? Slide()

@@ -273,10 +273,12 @@ public final class TranscriptSurface {
         viewport.link(at: point).flatMap(URL.init(string:))
     }
 
-    /// What Copy writes for the selection, by the web pane's rules (TranscriptCopy.swift).
+    /// What Copy writes for the selection, by the web pane's rules (TranscriptCopy.swift). Nil when nothing in it can be selected: the
+    /// clipboard keeps what it has.
     public var selectionClipboard: TranscriptClipboard? {
         guard let selection, !selection.isEmpty else { return nil }
-        return selection.clipboard(in: document)
+        let copied = selection.clipboard(in: document)
+        return copied.plain.isEmpty ? nil : copied
     }
 
     public var selectedText: String? {

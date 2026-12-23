@@ -95,8 +95,8 @@ extension TranscriptSelection {
         return leavesParagraph ? "\n\n" : "\n"
     }
 
-    /// The page's own copy: the selected text as drawn, leaving out what the web pane draws as buttons (a tool
-    /// call's header, its "more" row), with HTML that keeps code, tool output and diffs monospaced.
+    /// The page's own copy: the selected text as drawn, leaving out what the web pane draws as buttons
+    /// (``TranscriptDocument/isButton(block:)``), with HTML that keeps code, tool output and diffs monospaced.
     private func pageCopy(_ document: TranscriptDocument, last: Int) -> TranscriptClipboard {
         var plain = "", html = ""
         var previous: Block?
@@ -104,7 +104,7 @@ extension TranscriptSelection {
         let richHTML = last - lower.block < 400
         for block in lower.block...last {
             let kind = document.blocks[block].kind
-            if kind == .toolHeader || kind == .toolMore || document.isChrome(block: block) { continue }
+            if document.isButton(block: block) { continue }
             let text = document.displayText(block) as NSString
             // A block that draws no text (an action row, an image, a rule) adds no blank lines (text(in:)).
             if text.length == 0, !document.blocks[block].isLine { continue }

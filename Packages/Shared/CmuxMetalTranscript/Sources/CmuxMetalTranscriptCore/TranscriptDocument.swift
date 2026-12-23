@@ -551,7 +551,15 @@ public final class TranscriptDocument {
 
     public func firstBlock(ofItem item: Int) -> Int { itemStarts[item] }
 
-    /// The blocks of item `item`.
+    /// Whether block `index` is a button in the page, or chrome, whose words no selection takes (`user-select: none`): a call's line, its
+    /// "more" row, a file or a line a search found.
+    public func isButton(block index: Int) -> Bool {
+        let block = blocks[index], item = items[Int(block.item)]
+        if block.kind == .toolHeader || block.kind == .toolMore || presenter.isChrome(item) { return true }
+        if case .hit = item.leaf(of: block)?.kind { return true }
+        return false
+    }
+
     /// Whether block `index` belongs to chrome (an action row) by the presenter's rule.
     public func isChrome(block index: Int) -> Bool {
         presenter.isChrome(items[Int(blocks[index].item)])

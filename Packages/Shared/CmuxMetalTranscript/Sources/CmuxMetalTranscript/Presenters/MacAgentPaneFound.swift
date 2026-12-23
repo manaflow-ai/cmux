@@ -11,6 +11,8 @@ extension MacAgentPanePresenter {
         /// The counts' line, and the room over each file and over the row at the end.
         static let counts: CGFloat = 14, gap: CGFloat = 2
         static let file: CGFloat = 24, line: CGFloat = 20
+        /// How far the words' line is under the middle of a file's row: in one 15 tall in the middle of 24, half a pixel goes down.
+        static let drop: CGFloat = 1
         /// The icon's box, which a line's number is as wide as at least, and the room after it.
         static let icon: CGFloat = 16, after: CGFloat = 8
         /// Show all's row, what goes clear over it, and the card's own room under everything.
@@ -31,8 +33,9 @@ extension MacAgentPanePresenter {
         guard let leaf = item.leaf(of: block), case .hit(let hit) = leaf.kind else { return Self.empty }
         let row = CGRect(x: col.left, y: leaf.above, width: col.right - col.left, height: Found.height(hit))
         var drawn = DrawnPieces(), left = row.minX + Found.icon + Found.after, right = row.maxX
+        let top = row.midY - 10 + (hit.isFile ? Found.drop : 0)
         func put(_ words: String, _ font: CTFont, x: CGFloat) {
-            drawn.glyphs += ellipsized(words, font: font, color: MacColor.muted.index, left: x, top: row.midY - 10, width: .infinity, context: context).glyphs
+            drawn.glyphs += ellipsized(words, font: font, color: MacColor.muted.index, left: x, top: top, width: .infinity, context: context).glyphs
         }
         if let icon = hit.icon {
             drawn.icons.append(PlacedIcon(rect: CGRect(x: row.minX, y: row.midY - Found.icon / 2, width: Found.icon, height: Found.icon), name: icon, color: MacColor.muted.index))
@@ -46,10 +49,10 @@ extension MacAgentPanePresenter {
         // No column is a thousand letters wide: the rest of such a line is not laid out.
         let words = String(decoding: item.text[min(Int(block.start), item.text.count)..<min(Int(block.end), item.text.count)].prefix(4_000), as: UTF8.self).prefix(1_000)
         let text = ellipsized(String(words), font: hit.isFile ? caption : code, color: (hit.isFile ? MacColor.text : .codeText).index,
-                              left: left, top: row.midY - 10, width: max(0, right - left), context: context)
+                              left: left, top: top, width: max(0, right - left), context: context)
         if let words = hit.count { put(words, ageFont, x: min(right, left + text.maxLineWidth) + Found.after) }
         if let press = hit.press {
-            drawn.controls.append(PlacedControl(rect: row, action: press, label: hit.title, radius: 6, hover: MacColor.controlHover.index, pressed: MacColor.controlHover.index))
+            drawn.controls.append(PlacedControl(rect: row, action: press, label: hit.title, radius: 9, hover: MacColor.controlHover.index, pressed: MacColor.controlHover.index).named())
         }
         var foot = row.maxY
         if block.flags.contains(.lastInItem) {

@@ -46,6 +46,10 @@ struct FoundRowTests {
         // A number ends where the icon does, and moves its line on when it is wider.
         #expect(rows[2].block.lines.first?.origin.x == 54 && (rows[3].block.lines.first?.origin.x ?? 0) > 54)
         #expect(rows[4].block.glyphs.contains { $0.color == MacColor.muted.index })
+        // A file's name stands 17 under its row's top, as its count does, and a line's words 14 (verify react-search-cards.md, rsc-list).
+        let below = rows.dropFirst().map { row in (row.block.lines.first?.origin.y ?? 0) - (row.block.height - (row.block.text.contains(".") ? 24 : 20)) }
+        #expect(Array(below.prefix(3)) == [17, 14, 14])
+        #expect(Set(rows[4].block.glyphs.map(\.y)) == [2 + 17])
     }
 
     /// Only a file the host has opens, at the line pressed.
@@ -53,6 +57,8 @@ struct FoundRowTests {
         let rows = Self.rows(try Self.view(try Self.item(Self.two)))
         #expect(rows.map { $0.block.controls.map(\.action) } == [[], ["block:0:open"], ["block:0:open:0"], ["block:0:open:1"], []])
         #expect(rows[1].block.controls.first?.rect == CGRect(x: 30, y: 2, width: 754, height: 24) && rows[2].block.controls.first?.label == "/garden/beds/north.md:3")
+        // The rest of its path comes up on it, and its fill's corners are a control's.
+        #expect(rows[2].block.controls.first?.tip == "/garden/beds/north.md:3" && rows[1].block.controls.first?.radius == 9)
     }
 
     /// A line longer than the column is cut to it, however long it is.
@@ -89,10 +95,19 @@ struct FoundRowTests {
         #expect(Self.rows(opened).last?.block.controls.map(\.label) == ["Show less"])
     }
 
-    /// A copy has the names and the lines as they read, one under the other.
-    @Test func aCopyListsWhatWasFound() throws {
-        let view = try Self.view(try Self.item(Self.two))
-        #expect(try RichCopyTests.copy(of: view, from: "beds/north.md", to: "gone.txt").plain == "beds/north.md\noak, by the gate\noak\ngone.txt")
+    /// Its rows are buttons: a selection across them leaves them out, unlit, and a copy of them alone leaves the clipboard as it is.
+    @Test func noSelectionTakesWhatWasFound() throws {
+        let words = { (id: String, text: String) in TranscriptItem(id: id, role: .assistant, kind: .text, string: text) }
+        let view = try PageLineTests.view([words("a", "Every oak is by the gate."), try Self.item(Self.two), words("b", "None is in the south bed.")])
+        #expect(try RichCopyTests.copy(of: view, from: "by the gate.", to: "None").plain == "by the gate.\n\nNone")
+        let surface = view.surface, found = surface.document.itemRange(ofItem: 1)
+        surface.selection = TranscriptSelection(anchor: TranscriptPosition(block: found.lowerBound + 1, index: 0), focus: TranscriptPosition(block: found.upperBound - 1, index: 4))
+        #expect(surface.selectionClipboard == nil)
+        let visible = surface.viewport.frame().blocks
+        surface.renderer.build(visible, document: surface.document, overlay: .init(), scale: 1, width: 800)
+        let plain = surface.renderer.instances.count
+        surface.renderer.build(visible, document: surface.document, overlay: .init(selection: surface.selection), scale: 1, width: 800)
+        #expect(surface.renderer.instances.count == plain)
     }
 
     /// The page's kept rows read back as they were sent.

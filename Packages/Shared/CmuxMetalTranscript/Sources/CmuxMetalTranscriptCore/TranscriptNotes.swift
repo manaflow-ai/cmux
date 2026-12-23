@@ -112,7 +112,7 @@ extension TranscriptDocument {
         for index in selection.lower.block...selection.upper.block {
             let block = blocks[index], item = Int(block.item)
             // What the page never offers: a call's line, a row's buttons.
-            if block.kind == .toolHeader || block.kind == .toolMore || isChrome(block: index) { continue }
+            if isButton(block: index) { continue }
             let takes = presenter.takesNotes(items[item])
             if takes, items[item].leaf(of: block)?.isWords != true { continue }
             let text = displayText(index) as NSString
