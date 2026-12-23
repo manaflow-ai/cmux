@@ -21,18 +21,18 @@
 // bubble leaves it no room clear of the play glyph (composer/videoLengthFit.ts).
 import { useContext, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useT } from "../i18n";
-import { callChipHost, tryChipHost } from "../chips/host";
-import { lengthOf } from "../composer/videoPrompt";
+import { tryChipHost } from "../chips/host";
 import { useVideoLengthFit } from "../composer/videoLengthFit";
-import { parseVideoInfo, type VideoInfo } from "../composer/videoAttachments";
+import type { VideoInfo } from "../composer/videoAttachments";
 import { MediaPlayer, VideoViewer } from "../chips/ReplyMedia";
 import { loadPlayableMedia } from "../chips/replyMediaModel";
 import { PlayTriangle } from "./icons";
 import { useUnsettledHeight } from "./unsettledHeights";
 import { useStableImage } from "./imageEntries";
 import { TurnActionsContext } from "./turnActions";
-import { noteVideoSize, type SentVideo } from "./sentVideos";
+import type { SentVideo } from "./sentVideos";
 import { sentVideoSize } from "./userBubbleModel";
+import { posterRetry, readVideo, videoLabel, withVideoInfo } from "./videoReads";
 import { AttachmentPreviewBoundary } from "../composer/AttachmentPreviewBoundary";
 import { FileAttachment } from "../FileAttachment";
 
@@ -126,9 +126,7 @@ function SentVideoTilePreview({ video: sent, ...box }: SentVideoTileProps) {
         // A send from the latest row lands its chip's copy here (sendMorph.ts).
         data-send-key={`path:${video.path}`}
         /* tooltip-allow: a video's poster shows no name */ title={video.name}
-        aria-label={
-          video.length ? t("composer.playVideo", { name: video.name, length: video.length }) : t("media.play")
-        }
+        aria-label={videoLabel(t, video)}
         // Its shape, so a short wide tile draws a smaller play glyph (conversation.css).
         style={{ width, "--sent-video-ratio": String(width / height) } as CSSProperties}
         onClick={() => open(false)}
@@ -174,33 +172,6 @@ function SentVideoTilePreview({ video: sent, ...box }: SentVideoTileProps) {
   );
 }
 
-/// The host's reads of videos sent without frames, by path: each file read once per page, the most
-/// recent READS_KEPT kept (a poster is a JPEG of at most 320 px).
-const reads = new Map<string, Promise<VideoInfo | undefined>>();
-const READS_KEPT = 64;
-
-function readVideo(path: string): Promise<VideoInfo | undefined> {
-  let read = reads.get(path);
-  if (!read) {
-    // A refusal is not kept: a host not ready yet (a reload, a reconnect) is asked again by the next tile.
-    read = callChipHost("video.info", { src: path }).then(
-      (answer) => {
-        const info = parseVideoInfo(answer);
-        // A tile drawn again, and its row's estimate, take this box from the first frame.
-        if (info) noteVideoSize(path, info);
-        return info;
-      },
-      () => {
-        reads.delete(path);
-        return undefined;
-      },
-    );
-    reads.set(path, read);
-    if (reads.size > READS_KEPT) reads.delete(reads.keys().next().value!);
-  }
-  return read;
-}
-
 /// `video`, with the poster and length the host reads from its file when the row has no poster.
 function useReadVideo(video: SentVideo): { video: SentVideo; sizing: boolean } {
   const [info, setInfo] = useState<{ path: string; info: VideoInfo | undefined }>();
@@ -218,25 +189,9 @@ function useReadVideo(video: SentVideo): { video: SentVideo; sizing: boolean } {
   const settled = !needs || info?.path === video.path;
   const read = needs && info?.path === video.path ? info.info : undefined;
   const sizing = !settled && !(video.width && video.height) && !video.shape;
-  const resolved = useMemo(
-    () =>
-      read
-        ? {
-            ...video,
-            length: video.length ?? lengthOf(read.durationMs),
-            // Its own shape once read, when the row knew neither its size nor its chip's shape.
-            ...((video.width && video.height) || video.shape ? {} : { width: read.width, height: read.height }),
-            poster: { id: `${video.path}:poster`, mimeType: "image/jpeg", src: read.poster },
-          }
-        : video,
-    [video, read],
-  );
+  const resolved = useMemo(() => (read ? withVideoInfo(video, read) : video), [video, read]);
   return { video: resolved, sizing };
 }
-
-/// The waits before a poster whose read failed is read again, in ms; the last repeats while the tile
-/// shows.
-const posterRetry = { delaysMs: [2_000, 5_000, 15_000, 60_000] as readonly number[] };
 
 /// The first frame: the pane's own bytes before acpmux's echo, else read by its id (imageEntries.ts).
 /// A read that failed (the pane drew the chat before its connection had a session again, a restart to
