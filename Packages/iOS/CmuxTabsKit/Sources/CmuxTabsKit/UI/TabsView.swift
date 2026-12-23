@@ -1058,7 +1058,11 @@ struct TabsScreen<Source: TabsDataSource>: View {
                        fadeLocations: geometry.fadeLocations, scroll: gridScroll,
                        takesTouches: touches, geometry: { pageFrameGeometry() })
                 .frame(width: size.width, height: size.height)
-                .allowsHitTesting(touches)
+                // Touches are the stage's own hit test (`takesTouches`), not `.allowsHitTesting`:
+                // turning the island's interaction off resigns the field inside the page (UIKit
+                // does that to a first responder in a view that stops taking touches), and the
+                // page's host never moves container, so nothing gave it back. A pinch let go short
+                // of the grid left the page without its keyboard.
             // The card's close button on the settled grid: the active card's, over the live page
             // (the stage draws it in a flight, riding the zooming corner). Not in Select Tabs (a
             // card has the mode's mark there), nor for a new tab growing from the screen's centre.
