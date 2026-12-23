@@ -106,11 +106,17 @@ import SwiftUI
     @ObservationIgnored private var keyboardUp = false
     @ObservationIgnored private var keyboardWatch: [any NSObjectProtocol] = []
     private let notifications: NotificationCenter
+    /// The time the pace is kept on, and who calls ``frame()``: nil is the screen's (`CACurrentMediaTime`
+    /// and a display link). A test passes its own clock and calls ``frame()`` itself, so what it sees
+    /// does not depend on how busy the Mac running it is: in a whole kit's run a display link in the
+    /// run loop's default mode and a wall-clock wait drew nothing within 10 s (cmux#85266).
+    private let clock: (@MainActor () -> CFTimeInterval)?
 
     /// `notifications` is the keyboard's center; a test passes its own, so another test's keyboard
     /// shown on the shared center (a terminal's, with no hide after it) holds none of these stills.
-    init(notifications center: NotificationCenter = .default) {
+    init(notifications center: NotificationCenter = .default, clock: (@MainActor () -> CFTimeInterval)? = nil) {
         notifications = center
+        self.clock = clock
         keyboardWatch = [
             center.addObserver(forName: UIResponder.keyboardWillShowNotification, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.keyboardUp = true }
@@ -134,8 +140,10 @@ import SwiftUI
         for token in keyboardWatch { notifications.removeObserver(token) }
     }
 
+    private func now() -> CFTimeInterval { clock?() ?? CACurrentMediaTime() }
+
     private func holdOff(_ time: CFTimeInterval) {
-        notBefore = max(notBefore, CACurrentMediaTime() + time)
+        notBefore = max(notBefore, now() + time)
     }
 
     /// A quick slide, a swipe or a zoom runs: no still is drawn in their frames.
@@ -176,7 +184,7 @@ import SwiftUI
             // turn: 13% of a core and 25 stalls over 250 ms in 79 s (Time Profiler, 2026-12-08).
             // A tab that is left is still drawn at once (`refresh`).
             if TabsKitDevSwitch.pausesHiddenPages, known, let drawn = drawnAt[tab.id] {
-                intervals[tab.id] = Self.interval(after: CACurrentMediaTime() - drawn, current: intervals[tab.id] ?? Self.minInterval)
+                intervals[tab.id] = Self.interval(after: now() - drawn, current: intervals[tab.id] ?? Self.minInterval)
             } else {
                 intervals[tab.id] = nil
             }
@@ -192,7 +200,7 @@ import SwiftUI
         guard tabs[id] != nil else { return }
         // Left by the person: drawn at once, however often its card changed before; a little
         // later when the dock just took its picture from the screen (`captureActive`).
-        let captured = intervals[id] == Self.afterCapture && CACurrentMediaTime() - (drawnAt[id] ?? 0) < Self.afterCapture
+        let captured = intervals[id] == Self.afterCapture && now() - (drawnAt[id] ?? 0) < Self.afterCapture
         if !captured { intervals[id] = nil }
         stale.insert(id)
         // Drawn once the slide to the next tab is over.
@@ -237,7 +245,7 @@ import SwiftUI
         blanks[id] = nil
         // Its own still (the page without the bars) is built after the tab is left, not now.
         stale.remove(id)
-        drawnAt[id] = end
+        drawnAt[id] = now()
         intervals[id] = Self.afterCapture
     }
 
@@ -254,8 +262,9 @@ import SwiftUI
     func warmForDock() {
         guard TabsKitDevSwitch.pausesHiddenPages, !held, make != nil else { return }
         let now = CACurrentMediaTime()
+        let paced = self.now()
         var left = Self.warmLimit
-        for id in order where left > 0 && id != active && stale.contains(id) && now - (drawnAt[id] ?? 0) > Self.warmAge {
+        for id in order where left > 0 && id != active && stale.contains(id) && paced - (drawnAt[id] ?? 0) > Self.warmAge {
             draw(id)
             left -= 1
         }
@@ -296,7 +305,7 @@ import SwiftUI
     }
 
     private func wake() {
-        guard link == nil, !held, !stale.isEmpty, make != nil else { return }
+        guard clock == nil, link == nil, !held, !stale.isEmpty, make != nil else { return }
         let target = LinkTarget { [weak self] in self?.step() ?? false }
         let link = CADisplayLink(target: target, selector: #selector(LinkTarget.frame(_:)))
         // Not `.common`: a drawing in a scroll's own frames is a stall the reader sees. The link
@@ -318,7 +327,7 @@ import SwiftUI
     /// (`stale`). The longest age is the gauge `dock.stillAgeMax`; the event `dock.stills` lists
     /// each as `age/stale`.
     private func reportStillAges() {
-        let now = CACurrentMediaTime()
+        let now = self.now()
         let seen = tabs.keys.filter { $0 != active && stills[$0] != nil }
             .map { (age: now - (drawnAt[$0] ?? now), stale: stale.contains($0)) }
         guard let oldest = seen.map(\.age).max() else { return }
@@ -329,9 +338,16 @@ import SwiftUI
     }
     #endif
 
+    /// A frame of a store with its own clock (a test's): what the display link does on each
+    /// frame. False when nothing was drawn.
+    @discardableResult func frame() -> Bool {
+        guard clock != nil, !held, !stale.isEmpty, make != nil else { return false }
+        return step()
+    }
+
     /// Draws the next stale still that is due; false when none is (a later one waits for its turn).
     private func step() -> Bool {
-        let now = CACurrentMediaTime()
+        let now = self.now()
         // The tab on screen whose page the dock copies waits, stale, until it is left (`sync` wakes
         // the link then): whatever made it stale (its card, or its title or loading state with each
         // turn of a streaming chat), a drawing now is 70 to 90 ms of the frames the reader scrolls
@@ -362,8 +378,10 @@ import SwiftUI
     /// Stale stills drawn too recently: the link starts again once the soonest is due.
     private func wakeLater() {
         retry?.cancel()
+        // A test's clock: its frames are called by hand (`frame()`).
+        guard clock == nil else { return }
         // A redraw cadence for still pictures, not synchronization.
-        let now = CACurrentMediaTime()
+        let now = self.now()
         let due = stale.filter { !followsScreen($0) }
             .map { (drawnAt[$0] ?? 0) + (intervals[$0] ?? Self.minInterval) - now }.min() ?? Self.minInterval
         let soonest = max(due, notBefore - now, lastDraw + Self.spacing - now)
@@ -400,7 +418,7 @@ import SwiftUI
                 // Not the tab on screen whose page the dock copies: its card changes with every token
                 // of a streaming answer, and each drawing would stall the page the reader scrolls.
                 guard !self.followsScreen(id) else { return }
-                let sinceDrawn = CACurrentMediaTime() - (self.drawnAt[id] ?? 0)
+                let sinceDrawn = self.now() - (self.drawnAt[id] ?? 0)
                 self.intervals[id] = Self.interval(after: sinceDrawn, current: self.intervals[id] ?? Self.minInterval)
                 self.stale.insert(id)
                 self.wake()
@@ -411,9 +429,10 @@ import SwiftUI
         let image = TabsKitStill.image(card, layout: layout.page, output: layout.card, scale: layout.scale,
                                        style: layout.dark ? .dark : .light)
         let end = CACurrentMediaTime()
-        lastDraw = end
+        let paced = now()
+        lastDraw = paced
         renders += 1
-        drawnAt[id] = end
+        drawnAt[id] = paced
         slowestDraw = max(slowestDraw, end - start)
         guard let image else { return }
         if Self.isFlat(image) {
