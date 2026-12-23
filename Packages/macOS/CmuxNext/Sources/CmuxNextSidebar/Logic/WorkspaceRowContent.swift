@@ -199,6 +199,14 @@ public nonisolated struct WorkspaceRowContent: Hashable, Sendable {
     /// (`3w`) or months (`5mo`), as T3 Code and Codex label chats.
     /// `relative` (`sidebar.relativeTimestamps`): a change under a day old reads as its age from
     /// `now` (`1m` at least, `5m`, `2h`) instead of its time.
+    private static let makeRelativeAgeFormatter: @Sendable () -> DateComponentsFormatter = {
+        let f = DateComponentsFormatter(); f.unitsStyle = .abbreviated; return f
+    }
+    private static let makeDayAgeFormatter: @Sendable () -> DateComponentsFormatter = {
+        let f = DateComponentsFormatter(); f.unitsStyle = .abbreviated; f.maximumUnitCount = 1
+        f.allowedUnits = [.day, .weekOfMonth, .month]; return f
+    }
+
     static func ageText(_ date: Date, now: Date, calendar: Calendar = .current, ages: AgeTextCache = AgeTextCache(),
                         relative: Bool = false) -> String {
         if relative, case let elapsed = now.timeIntervalSince(date), elapsed < 86_400 {
@@ -207,9 +215,7 @@ public nonisolated struct WorkspaceRowContent: Hashable, Sendable {
             let shown = minutes < 60 ? minutes : minutes / 60 * 60
             return ages.label(elapsedMinutes: shown, locale: .current) {
                 let dict = Thread.current.threadDictionary, key = "cmux.WorkspaceRowContent.relativeAge"
-                let formatter = (dict[key] as? DateComponentsFormatter) ?? {
-                    let f = DateComponentsFormatter(); f.unitsStyle = .abbreviated; dict[key] = f; return f
-                }()
+                let formatter = (dict[key] as? DateComponentsFormatter) ?? { let f = makeRelativeAgeFormatter(); dict[key] = f; return f }()
                 let units: NSCalendar.Unit = shown < 60 ? [.minute] : [.hour]
                 if formatter.allowedUnits != units { formatter.allowedUnits = units }
                 return formatter.string(from: TimeInterval(shown) * 60) ?? ""
@@ -221,10 +227,7 @@ public nonisolated struct WorkspaceRowContent: Hashable, Sendable {
             if days <= 0 { return date.formatted(date: .omitted, time: .shortened) }
             // One unit, from whole days, like All chats' ages (`SidebarChatsDesign.age`): no timer.
             let dict = Thread.current.threadDictionary, key = "cmux.WorkspaceRowContent.dayAge"
-            let formatter = (dict[key] as? DateComponentsFormatter) ?? {
-                let f = DateComponentsFormatter(); f.unitsStyle = .abbreviated; f.maximumUnitCount = 1
-                f.allowedUnits = [.day, .weekOfMonth, .month]; dict[key] = f; return f
-            }()
+            let formatter = (dict[key] as? DateComponentsFormatter) ?? { let f = makeDayAgeFormatter(); dict[key] = f; return f }()
             return formatter.string(from: TimeInterval(days) * 86_400) ?? ""
         }
     }

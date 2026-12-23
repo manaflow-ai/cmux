@@ -37,12 +37,14 @@ public nonisolated enum SidebarChatsDesign: String, Sendable, CaseIterable, Hash
     }
 
     /// "2m", "3h", "2d" (localized, one unit).
+    private static let makeAgeFormatter: @Sendable () -> DateComponentsFormatter = {
+        let f = DateComponentsFormatter(); f.unitsStyle = .abbreviated; f.maximumUnitCount = 1
+        f.allowedUnits = [.minute, .hour, .day, .weekOfMonth]; return f
+    }
+
     static func age(from date: Date, to now: Date) -> String {
         let dict = Thread.current.threadDictionary, key = "cmux.SidebarChatsDesign.age"
-        let formatter = (dict[key] as? DateComponentsFormatter) ?? {
-            let f = DateComponentsFormatter(); f.unitsStyle = .abbreviated; f.maximumUnitCount = 1
-            f.allowedUnits = [.minute, .hour, .day, .weekOfMonth]; dict[key] = f; return f
-        }()
+        let formatter = (dict[key] as? DateComponentsFormatter) ?? { let f = makeAgeFormatter(); dict[key] = f; return f }()
         return formatter.string(from: max(60, now.timeIntervalSince(date))) ?? ""
     }
 }

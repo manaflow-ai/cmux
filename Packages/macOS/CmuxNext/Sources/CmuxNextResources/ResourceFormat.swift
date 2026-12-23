@@ -5,12 +5,17 @@ public import Foundation
 /// ("145.2 MB"), both in the user's locale.
 public struct ResourceFormat {
     public init() {}
+    private static let makeCPUFormatter: @Sendable () -> NumberFormatter = {
+        let f = NumberFormatter(); f.numberStyle = .percent; f.minimumFractionDigits = 1; f.maximumFractionDigits = 1; return f
+    }
+    private static let makeMemoryFormatter: @Sendable () -> ByteCountFormatter = {
+        let f = ByteCountFormatter(); f.countStyle = .memory; f.allowedUnits = [.useKB, .useMB, .useGB, .useTB]
+        f.includesActualByteCount = false; return f
+    }
+
     public static func cpu(_ share: Double, locale: Locale = .current) -> String {
         let dict = Thread.current.threadDictionary, key = "cmux.ResourceFormat.cpu"
-        let formatter = (dict[key] as? NumberFormatter) ?? {
-            let f = NumberFormatter(); f.numberStyle = .percent; f.minimumFractionDigits = 1; f.maximumFractionDigits = 1
-            dict[key] = f; return f
-        }()
+        let formatter = (dict[key] as? NumberFormatter) ?? { let f = makeCPUFormatter(); dict[key] = f; return f }()
         if formatter.locale != locale { formatter.locale = locale }
         return formatter.string(from: NSNumber(value: max(share, 0))) ?? "\(max(share, 0) * 100)%"
     }
@@ -21,10 +26,7 @@ public struct ResourceFormat {
     public static func memory(_ bytes: UInt64) -> String {
         guard bytes > 0 else { return Strings.pending }
         let dict = Thread.current.threadDictionary, key = "cmux.ResourceFormat.memory"
-        let formatter = (dict[key] as? ByteCountFormatter) ?? {
-            let f = ByteCountFormatter(); f.countStyle = .memory; f.allowedUnits = [.useKB, .useMB, .useGB, .useTB]
-            f.includesActualByteCount = false; dict[key] = f; return f
-        }()
+        let formatter = (dict[key] as? ByteCountFormatter) ?? { let f = makeMemoryFormatter(); dict[key] = f; return f }()
         return formatter.string(fromByteCount: Int64(clamping: bytes))
     }
 

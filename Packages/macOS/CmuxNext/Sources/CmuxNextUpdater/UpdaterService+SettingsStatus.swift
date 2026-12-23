@@ -100,11 +100,12 @@ extension UpdaterService {
     }
 
     /// "Today at 9:41 PM", "Yesterday at 8:02 AM", "Nov 20, 2026 at 6:15 PM", in the person's locale.
+    private nonisolated static let makeScheduleDateFormatter: @Sendable () -> DateFormatter = {
+        let f = DateFormatter(); f.locale = .autoupdatingCurrent; f.timeZone = .autoupdatingCurrent; f.dateStyle = .medium; f.timeStyle = .short; f.doesRelativeDateFormatting = true; return f
+    }
     nonisolated static func scheduleDate(_ date: Date) -> String {
         let dict = Thread.current.threadDictionary, key = "cmux.UpdaterService.scheduleDate"
-        let f = (dict[key] as? DateFormatter) ?? { let f = DateFormatter(); f.locale = .autoupdatingCurrent; f.timeZone = .autoupdatingCurrent
-            f.dateStyle = .medium; f.timeStyle = .short; f.doesRelativeDateFormatting = true; dict[key] = f; return f }()
-        return f.string(from: date)
+        return ((dict[key] as? DateFormatter) ?? { let f = makeScheduleDateFormatter(); dict[key] = f; return f }()).string(from: date)
     }
 
     /// `card` with a measured download's bytes rounded down to whole percent, so neither the bar

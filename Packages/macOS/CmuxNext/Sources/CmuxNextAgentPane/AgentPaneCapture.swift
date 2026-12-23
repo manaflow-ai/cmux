@@ -123,12 +123,14 @@ enum AgentPaneCapture {
         }
     }
 
+    private nonisolated static let makeStampFormatter: @Sendable () -> DateFormatter = {
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = .autoupdatingCurrent
+        f.dateFormat = "yyyy-MM-dd HH.mm.ss"; return f
+    }
+
     private nonisolated static func stamp(_ taken: Date) -> String {
         let dict = Thread.current.threadDictionary, key = "cmux.AgentPaneCapture.stamp"
-        let formatter = (dict[key] as? DateFormatter) ?? {
-            let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = .autoupdatingCurrent
-            f.dateFormat = "yyyy-MM-dd HH.mm.ss"; dict[key] = f; return f
-        }()
+        let formatter = (dict[key] as? DateFormatter) ?? { let f = makeStampFormatter(); dict[key] = f; return f }()
         return formatter.string(from: taken)
     }
 

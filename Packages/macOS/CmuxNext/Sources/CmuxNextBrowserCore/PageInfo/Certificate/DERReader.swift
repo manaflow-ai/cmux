@@ -40,6 +40,10 @@ package nonisolated struct DERElement: Hashable, Sendable {
         }
     }
 
+    private static let makeDateFormatter: @Sendable () -> DateFormatter = {
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(identifier: "UTC"); return f
+    }
+
     /// UTCTime or GeneralizedTime.
     package var date: Date? {
         guard let text = String(data: content, encoding: .ascii) else { return nil }
@@ -50,7 +54,7 @@ package nonisolated struct DERElement: Hashable, Sendable {
         }
         guard !format.isEmpty else { return nil }
         let dict = Thread.current.threadDictionary, key = "cmux.DERElement.date"
-        let formatter = (dict[key] as? DateFormatter) ?? { let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(identifier: "UTC"); dict[key] = f; return f }()
+        let formatter = (dict[key] as? DateFormatter) ?? { let f = Self.makeDateFormatter(); dict[key] = f; return f }()
         if formatter.dateFormat != format { formatter.dateFormat = format }
         let trimmed = text.hasSuffix("Z") ? String(text.dropLast()) : text
         guard var date = formatter.date(from: trimmed) else { return nil }
