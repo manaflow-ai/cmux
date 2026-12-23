@@ -1,11 +1,15 @@
 // Whether the app asks for this transcript's drawn rows (its Metal transcript is on, in a DEBUG or
 // bench build): `data-metal-rows="page"` on the document, which the app sets before the page loads or
-// while it runs, then sends `cmux-metal-rows`. The same event with a detail is a press in the app.
+// while it runs, then sends `cmux-metal-rows`; `"page md"` when it draws a reply's parsed Markdown
+// (md/schema.ts), else a reply is its source. The same event with a detail is a press in the app.
 export const METAL_ROWS_EVENT = "cmux-metal-rows";
 
 export type MetalPress = { id: string; action: string };
 
-export const metalRowsAsked = (): boolean => globalThis.document?.documentElement.dataset.metalRows === "page";
+const asked = (): string[] => globalThis.document?.documentElement.dataset.metalRows?.split(" ") ?? [];
+
+export const metalRowsAsked = (): boolean => asked().includes("page");
+export const metalMarkdownAsked = (): boolean => asked().includes("md");
 
 export function subscribeMetalRows(listener: () => void): () => void {
   window.addEventListener(METAL_ROWS_EVENT, listener);

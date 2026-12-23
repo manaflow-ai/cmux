@@ -128,10 +128,14 @@ export function useNativeOverlayReport(shown: boolean, selector = OVERLAY_SELECT
       live = false;
       stop?.();
     };
-    stop = reportOverlays(document, (rects) => {
-      // The stop's last empty report still goes, so the App drops its cut-outs with the panel.
-      void postNative("pane.sessionInfo.overlays", { rects }).catch(end);
-    }, selector);
+    stop = reportOverlays(
+      document,
+      (rects) => {
+        // The stop's last empty report still goes, so the App drops its cut-outs with the panel.
+        void postNative("pane.sessionInfo.overlays", { rects }).catch(end);
+      },
+      selector,
+    );
     return end;
   }, [shown, selector]);
 }

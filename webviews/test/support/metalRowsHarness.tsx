@@ -31,7 +31,7 @@ const DOM_GLOBALS = [
 ] as const;
 
 export async function metalRowsHarness(scenario: SimScenario) {
-  const dom = new JSDOM('<!doctype html><html data-metal-rows="page"><body><main></main></body></html>', {
+  const dom = new JSDOM('<!doctype html><html data-metal-rows="page md"><body><main></main></body></html>', {
     url: "http://localhost/",
     pretendToBeVisual: true,
   });
@@ -72,8 +72,12 @@ export async function metalRowsHarness(scenario: SimScenario) {
     /** What the page last said it draws over the transcript. */
     over: undefined as OverlayRect[] | undefined,
   };
+  const overHeard: (() => void)[] = [];
   setNativeHost((method, params) => {
-    if (method === "pane.sessionInfo.overlays") app.over = params.rects as OverlayRect[];
+    if (method === "pane.sessionInfo.overlays") {
+      app.over = params.rects as OverlayRect[];
+      for (const heard of overHeard.splice(0)) heard();
+    }
     if (method !== "pane.metalRows") return Promise.resolve(undefined);
     const batch = JSON.parse(params.batch as string) as MetalBatch;
     app.batches.push(batch);
@@ -187,6 +191,14 @@ export async function metalRowsHarness(scenario: SimScenario) {
       return app.rows;
     },
     settle,
+    /** What the page draws over the transcript, once its report has `count` of them (it measures each frame). */
+    async over(count: number): Promise<OverlayRect[]> {
+      while (app.over?.length !== count)
+        await act(async () => {
+          await new Promise<void>((heard) => overHeard.push(heard));
+        });
+      return app.over;
+    },
     /** The reader sends a prompt from the composer; its row is not in the chat yet. */
     async send() {
       sends += 1;

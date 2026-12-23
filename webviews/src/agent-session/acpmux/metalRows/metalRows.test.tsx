@@ -421,14 +421,13 @@ test("while the app draws over the transcript, it is told where the page's find 
   const show = (className: string, box: { left: number; top: number; right: number; bottom: number }) => {
     const element = page.createElement("div");
     element.className = className;
-    element.getBoundingClientRect = () => ({ ...box, width: box.right - box.left, height: box.bottom - box.top }) as DOMRect;
+    element.getBoundingClientRect = () =>
+      ({ ...box, width: box.right - box.left, height: box.bottom - box.top }) as DOMRect;
     page.body.append(element);
     return element;
   };
-  const until = async (count: number) => {
-    for (let turn = 0; turn < 100 && pane.app.over?.length !== count; turn += 1) await pane.settle();
-    return pane.app.over?.map(({ left, top, right, bottom }) => [left, top, right, bottom]);
-  };
+  const until = async (count: number) =>
+    (await pane.over(count)).map(({ left, top, right, bottom }) => [left, top, right, bottom]);
   const find = show("acpmux-find__bar", { left: 500, top: 10, right: 790, bottom: 44 });
   // Side by side, the page's own transcript is there: nothing is over the app's.
   await pane.settle();
