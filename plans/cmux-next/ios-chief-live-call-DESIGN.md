@@ -74,6 +74,8 @@ On the call:
   (`UIBackgroundModes: audio`).
 - A phone call puts the call on hold (microphone off, Chief quiet) until it gives the audio back;
   what Chief's agent replied meanwhile is said then.
+- iOS may leave the call held when the other one ends: the app then takes it off hold itself, and
+  the call screen has Resume. What the hold cut off, Chief says when the call is back.
 - Failures say what happened and what to do: a refused key or a model the key can't use
   (Open Settings), no credit (Try Again after topping up), no network or a dropped call
   (Try Again), microphone off (Open Settings, the system app).

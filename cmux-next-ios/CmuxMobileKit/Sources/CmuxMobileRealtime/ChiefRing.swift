@@ -9,12 +9,15 @@ public struct ChiefRingAsk: Sendable, Equatable, Identifiable {
     public var kind: Kind
     public var agent: String
     public var workspace: String
+    /// The Mac it runs on.
+    public var mac: String
 
-    public init(id: String, kind: Kind, agent: String, workspace: String) {
+    public init(id: String, kind: Kind, agent: String, workspace: String, mac: String = "") {
         self.id = id
         self.kind = kind
         self.agent = agent
         self.workspace = workspace
+        self.mac = mac
     }
 
     /// What Chief's voice is told when the person answers.
@@ -30,18 +33,24 @@ public struct ChiefRingRules: Sendable {
     public static let cooldown: TimeInterval = 5 * 60
 
     private var known: Set<String>?
+    private var knownMacs: Set<String> = []
     private var lastRing: Date?
 
     public init() {}
 
-    /// The wait to ring about now, or nil. Waits already open when watching began never ring.
-    public mutating func next(waiting: [ChiefRingAsk], isEnabled: Bool, appIsActive: Bool, isOnCall: Bool, now: Date) -> ChiefRingAsk? {
+    /// The wait to ring about now, or nil. Waits already open when watching began, or
+    /// when their Mac's agents first loaded, never ring. `macs`: the Macs whose agents are loaded.
+    public mutating func next(waiting: [ChiefRingAsk], macs: Set<String> = [""], isEnabled: Bool, appIsActive: Bool, isOnCall: Bool, now: Date) -> ChiefRingAsk? {
         let ids = Set(waiting.map(\.id))
-        defer { known = ids }
+        let loaded = knownMacs
+        defer {
+            known = ids
+            knownMacs = macs
+        }
         guard let known else { return nil }
         guard isEnabled, !appIsActive, !isOnCall else { return nil }
         if let lastRing, now.timeIntervalSince(lastRing) < Self.cooldown { return nil }
-        guard let ask = waiting.first(where: { !known.contains($0.id) }) else { return nil }
+        guard let ask = waiting.first(where: { !known.contains($0.id) && loaded.contains($0.mac) }) else { return nil }
         lastRing = now
         return ask
     }

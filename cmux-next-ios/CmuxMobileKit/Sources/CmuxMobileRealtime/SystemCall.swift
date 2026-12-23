@@ -32,10 +32,13 @@ public protocol SystemCallProvider: AnyObject {
     var audioChanged: (@MainActor (Bool) -> Void)? { get set }
     /// The system forgot every call: end them, report nothing.
     var didReset: (@MainActor () -> Void)? { get set }
+    /// Every other call on the phone ended.
+    var othersEnded: (@MainActor () -> Void)? { get set }
 
     func requestStart(_ id: UUID, name: String) async throws
     func requestEnd(_ id: UUID) async throws
     func requestMute(_ id: UUID, _ muted: Bool) async throws
+    func requestHold(_ id: UUID, _ held: Bool) async throws
     /// Rings. Throws when the system won't (a Focus, a blocked caller, no entitlement).
     func ring(_ id: UUID, name: String) async throws
     func reportConnecting(_ id: UUID)
@@ -90,6 +93,8 @@ public final class SystemCallCoordinator {
         provider.perform = { [weak self] in self?.carryOut($0) ?? false }
         provider.audioChanged = { [weak self] in self?.onAudio?($0) }
         provider.didReset = { [weak self] in self?.reset() }
+        // The system does not always take a call off hold when the one that held it ends.
+        provider.othersEnded = { [weak self] in Task { await self?.resume() } }
     }
 
     /// Places a call. False when one is up already or the system refuses it.
@@ -128,8 +133,9 @@ public final class SystemCallCoordinator {
     }
 
     /// Stops an unanswered ring (nobody answered, or it was dealt with elsewhere).
-    public func stopRinging(_ reason: SystemCallEnd) {
-        guard let call, call.stage == .ringing else { return }
+    /// `id`: only that ring, not a later one.
+    public func stopRinging(_ reason: SystemCallEnd, id: UUID? = nil) {
+        guard let call, call.stage == .ringing, id == nil || id == call.id else { return }
         clear()
         provider.reportEnded(call.id, reason)
     }
@@ -151,6 +157,12 @@ public final class SystemCallCoordinator {
             call?.isMuted = muted
             onMute?(muted)
         }
+    }
+
+    /// Takes the call off hold. When the system refuses, it stays held: another call has the audio.
+    public func resume() async {
+        guard let call, call.isHeld else { return }
+        try? await provider.requestHold(call.id, false)
     }
 
     /// The connection is up: the system starts its timer.

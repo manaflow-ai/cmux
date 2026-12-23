@@ -19,8 +19,11 @@ public final class ChiefIncomingCalls {
     private let preferences: VoiceCallPreferences
     private var store: AppStore?
     private var rules = ChiefRingRules()
-    /// The wait the phone is ringing about.
-    private var ringing: String?
+    /// The wait the phone last rang about, and that ring.
+    private var ringing: (wait: String, call: UUID)?
+    /// A push rang the phone about a wait of this kind; it names no agent the app knows. `isSeen`: the
+    /// app has loaded such a wait since.
+    private var pushed: (kind: ChiefRingAsk.Kind, call: UUID, isSeen: Bool)?
     private var generation = 0
 
     init(call: ChiefLiveCall = .shared, preferences: VoiceCallPreferences = .shared) {
@@ -53,35 +56,53 @@ public final class ChiefIncomingCalls {
         self.store = store
         rules = ChiefRingRules()
         ringing = nil
+        pushed = nil
         ChiefVoIPPush.shared.update(isWanted: store != nil && preferences.callsWhenNeeded)
         observe(generation)
     }
 
     private func observe(_ generation: Int) {
         guard generation == self.generation, let store else { return }
-        var isLoaded = false
+        var macs: Set<String> = []
         let waiting = withObservationTracking {
             _ = preferences.callsWhenNeeded
-            isLoaded = !store.workspaces.isEmpty
+            macs = Set(store.workspaces.map(\.macID))
             return Self.waiting(in: store)
         } onChange: {
             Task { @MainActor [weak self] in self?.observe(generation) }
         }
         ChiefVoIPPush.shared.update(isWanted: preferences.callsWhenNeeded)
-        if let ringing, !waiting.contains(where: { $0.id == ringing }) {
+        if let ringing, !waiting.contains(where: { $0.id == ringing.wait }) {
             // Answered on the Mac: stop ringing.
             self.ringing = nil
-            call.stopRinging()
+            call.stopRinging(ringing.call)
+        }
+        if let pushed {
+            let isWaiting = waiting.contains { $0.kind == pushed.kind }
+            if isWaiting { self.pushed?.isSeen = true }
+            if !isWaiting, pushed.isSeen {
+                self.pushed = nil
+                call.stopRinging(pushed.call)
+            }
         }
         // No rows is a list not loaded (or a Mac gone), not agents that stopped waiting.
-        guard isLoaded else { return }
-        let ask = rules.next(waiting: waiting, isEnabled: preferences.callsWhenNeeded && call.canRing && !call.rangJustNow,
+        guard !macs.isEmpty else { return }
+        let ask = rules.next(waiting: waiting, macs: macs, isEnabled: preferences.callsWhenNeeded && call.canRing && !call.rangJustNow,
                              appIsActive: UIApplication.shared.applicationState == .active,
                              isOnCall: call.isOnCall, now: Date())
         guard let ask else { return }
-        ringing = ask.id
+        let id = UUID()
+        ringing = (ask.id, id)
         call.lastWaitRing = Date()
-        Task { [call] in await call.ring(about: ask.reason) }
+        Task { [call] in await call.ring(about: ask.reason, id: id) }
+    }
+
+    /// A push is about to ring the phone as `call`.
+    func willRing(for kind: ChiefRingAsk.Kind, call: UUID) {
+        pushed = (kind, call, false)
+        // The wait may be loaded already.
+        generation += 1
+        observe(generation)
     }
 
     /// Agents that ask or need permission; one that waits with nothing asked (a finished turn) is not.
@@ -91,7 +112,7 @@ public final class ChiefIncomingCalls {
             return workspace.tabs.compactMap { tab in
                 guard tab.agentStatus == .waiting, let waitingFor = tab.waitingFor else { return nil }
                 let kind: ChiefRingAsk.Kind = waitingFor == .permission ? .permission : .question
-                return ChiefRingAsk(id: "\(tab.id):\(kind.rawValue)", kind: kind, agent: tab.agentName, workspace: workspace.title)
+                return ChiefRingAsk(id: "\(tab.id):\(kind.rawValue)", kind: kind, agent: tab.agentName, workspace: workspace.title, mac: workspace.macID)
             }
         }
     }
@@ -158,10 +179,12 @@ extension ChiefVoIPPush: @preconcurrency PKPushRegistryDelegate {
                       completion: @escaping () -> Void) {
         let push = ChiefRingPush(payload: payload.dictionaryPayload)
         // iOS ends an app that takes a VoIP push and reports no call, so every push rings.
-        Task {
+        // At once, not on the next turn, where Swift can: iOS wants the call reported from here.
+        let ring: @MainActor () async -> Void = {
             await ChiefLiveCall.shared.ringForPush(push)
             completion()
         }
+        if #available(iOS 26, *) { Task.immediate { await ring() } } else { Task { await ring() } }
     }
 }
 #endif

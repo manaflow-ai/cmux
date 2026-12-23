@@ -23,7 +23,7 @@ public final class PushRegistration {
                                                mutedMacs: registration.preferences.mutedMacs)
         }, delete: { api, deviceID in
             try await api.deleteVoIP(deviceID: deviceID)
-        })
+        }, owedWithdrawalKey: "push.voip.owesWithdrawal")
     }
 
     /// Event kinds the Mac reports: `question`, `permission`, `completed`, `failed`, `chief`, `terminal`.
@@ -65,6 +65,14 @@ public final class PushRegistration {
     private var taskID: UUID?
     private var pending: Registration?
     private let topic: String?
+    /// Where a withdrawal the service has not confirmed is remembered (offline, or not signed in
+    /// yet), so a later launch finishes it.
+    private let owedWithdrawalKey: String?
+    private let defaults: UserDefaults
+    private var owesWithdrawal: Bool {
+        get { owedWithdrawalKey.map(defaults.bool(forKey:)) ?? false }
+        set { if let owedWithdrawalKey { defaults.set(newValue, forKey: owedWithdrawalKey) } }
+    }
     private let register: @MainActor (Registration) async throws -> Void
     private let delete: @MainActor (LiveAPI, String) async throws -> Void
     /// The last sign-out's DELETE. A registration after a quick sign-in waits
@@ -91,15 +99,19 @@ public final class PushRegistration {
          },
          delete: @escaping @MainActor (LiveAPI, String) async throws -> Void = { api, deviceID in
              try await api.deletePush(deviceID: deviceID)
-         }) {
+         },
+         owedWithdrawalKey: String? = nil, defaults: UserDefaults = .standard) {
         self.topic = topic
         self.register = register
         self.delete = delete
+        self.owedWithdrawalKey = owedWithdrawalKey
+        self.defaults = defaults
     }
 
     /// The APNs device token (app delegate).
     public func didRegister(deviceToken: Data) {
         token = deviceToken.map { String(format: "%02x", $0) }.joined()
+        owesWithdrawal = false
         log.info("APNs token received")
         sync()
     }
@@ -109,6 +121,7 @@ public final class PushRegistration {
     public func withdrawToken() {
         token = nil
         pending = nil
+        owesWithdrawal = true
         // Always asked: a PUT whose answer was lost, or an earlier launch, may have left a row.
         guard let api, let deviceID else { return }
         let inFlight = task
@@ -123,7 +136,10 @@ public final class PushRegistration {
         cleanup = Task {
             await previous?.value
             await inFlight?.value
-            do { try await delete(api, deviceID) } catch {
+            do {
+                try await delete(api, deviceID)
+                if self.token == nil { self.owesWithdrawal = false }
+            } catch {
                 log.error("push withdraw failed: \(String(describing: error), privacy: .public)")
             }
         }
@@ -133,6 +149,7 @@ public final class PushRegistration {
     public func attach(api: LiveAPI, deviceID: String) {
         self.api = api
         self.deviceID = deviceID
+        if owesWithdrawal, token == nil { withdrawToken() }
         sync()
     }
 

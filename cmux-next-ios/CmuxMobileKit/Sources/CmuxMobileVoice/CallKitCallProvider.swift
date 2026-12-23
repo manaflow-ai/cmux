@@ -19,6 +19,7 @@ final class CallKitCallProvider: NSObject, SystemCallProvider {
     var perform: (@MainActor (SystemCallAction) -> Bool)?
     var audioChanged: (@MainActor (Bool) -> Void)?
     var didReset: (@MainActor () -> Void)?
+    var othersEnded: (@MainActor () -> Void)?
 
     private let provider: CXProvider
     private let controller = CXCallController(queue: .main)
@@ -35,6 +36,7 @@ final class CallKitCallProvider: NSObject, SystemCallProvider {
         provider = CXProvider(configuration: configuration)
         super.init()
         provider.setDelegate(self, queue: .main)
+        Self.observer.setDelegate(self, queue: .main)
     }
 
     /// The cmux button on the system's call screen: a 40 pt template of the app's prompt mark.
@@ -80,6 +82,10 @@ final class CallKitCallProvider: NSObject, SystemCallProvider {
         try await controller.request(CXTransaction(action: CXSetMutedCallAction(call: id, muted: muted)))
     }
 
+    func requestHold(_ id: UUID, _ held: Bool) async throws {
+        try await controller.request(CXTransaction(action: CXSetHeldCallAction(call: id, onHold: held)))
+    }
+
     func ring(_ id: UUID, name: String) async throws {
         do {
             try await provider.reportNewIncomingCall(with: id, update: Self.update(name: name))
@@ -107,7 +113,15 @@ final class CallKitCallProvider: NSObject, SystemCallProvider {
     }
 }
 
-// The delegate queue is the main queue (`setDelegate(_:queue:)` above).
+// The delegate queues are the main queue (`setDelegate(_:queue:)` above).
+extension CallKitCallProvider: @preconcurrency CXCallObserverDelegate {
+    func callObserver(_ callObserver: CXCallObserver, callChanged call: CXCall) {
+        // One call left, and it is not the one that ended: Chief's, which resumes if it was held.
+        guard call.hasEnded, callObserver.calls.filter({ !$0.hasEnded && $0.uuid != call.uuid }).count == 1 else { return }
+        othersEnded?()
+    }
+}
+
 extension CallKitCallProvider: @preconcurrency CXProviderDelegate {
     func providerDidReset(_ provider: CXProvider) { didReset?() }
 

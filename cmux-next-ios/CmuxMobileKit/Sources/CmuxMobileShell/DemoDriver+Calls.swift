@@ -32,7 +32,7 @@ extension DemoDriver {
     }
 
     /// The call placed from `call-scope`'s page goes on hold as another phone call would put it,
-    /// 4 s after it connects, and comes back 8 s later. Simulator only: on an iPhone, take another call.
+    /// 4 s after it connects, and comes back 20 s later unless resumed. Simulator only: on an iPhone, take another call.
     func callHeld() async {
         await callScope()
         #if targetEnvironment(simulator)
@@ -41,7 +41,7 @@ extension DemoDriver {
             guard ChiefLiveCall.shared.session?.isLive == true else { continue }
             await pause(4)
             SimulatorCallProvider.shared.hold(true)
-            await pause(8)
+            await pause(20)
             SimulatorCallProvider.shared.hold(false)
             return
         }

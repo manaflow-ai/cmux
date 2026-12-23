@@ -234,7 +234,13 @@ public struct RootView: View {
         }
         .task(id: auth.isResolved) {
             guard auth.isResolved, !launchFinished else { return }
-            if !auth.isSignedIn, !auth.isMock { AccountSignOut().settleLaunchSignedOut() }
+            if !auth.isSignedIn, !auth.isMock {
+                AccountSignOut().settleLaunchSignedOut()
+                #if DEBUG
+                // The session ended while the app was closed: calls are the next person's to turn on.
+                ChiefIncomingCalls.shared.signedOut()
+                #endif
+            }
             syncTeams()
             if destination == .welcome {
                 // Welcome draws the launch mark itself on its first frame and

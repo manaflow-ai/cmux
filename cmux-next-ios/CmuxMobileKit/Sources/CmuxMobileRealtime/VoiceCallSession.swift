@@ -90,7 +90,8 @@ public final class VoiceCallSession: Identifiable {
     @ObservationIgnored private var requestedResponses = 0
     /// A response.create was refused because one was already running: ask again when it ends.
     @ObservationIgnored private var needsFollowUp = false
-    /// Something wanted an answer while the call was on hold (the opening, a tool's result).
+    /// Chief has something to say once the call is off hold (the opening, a tool's result, an answer
+    /// the hold cut off).
     @ObservationIgnored private var owesResponse = false
     private var responding: Bool { activeResponse || requestedResponses > 0 }
     /// Chief messages that arrived while the model was busy, spoken next.
@@ -181,7 +182,11 @@ public final class VoiceCallSession: Identifiable {
     /// Chief is quiet; what arrives meanwhile is said when the call comes back.
     public func setHeld(_ held: Bool) {
         guard held != onHold else { return }
-        if held { interrupt() }
+        if held {
+            // Cut off mid-answer: Chief says it when the call is back.
+            if isLive, chiefSpeaking || responding, !hangUpAfterSpeech { owesResponse = true }
+            interrupt()
+        }
         onHold = held
         link.setMicrophoneEnabled(!isMuted && !held)
         guard !held, isLive else { return }
@@ -263,6 +268,13 @@ public final class VoiceCallSession: Identifiable {
             requestedResponses = max(0, requestedResponses - 1)
             activeResponse = true
             chiefThinking = true
+            if onHold, isLive {
+                // The server answered what the person said just before the hold.
+                owesResponse = true
+                chiefThinking = false
+                link.send(RealtimeClientEvent.responseCancel.data)
+                link.send(RealtimeClientEvent.outputAudioClear.data)
+            }
         case let .assistantTranscriptDelta(itemID, delta):
             chiefThinking = false
             upsert(itemID, role: .chief, append: delta, final: false)

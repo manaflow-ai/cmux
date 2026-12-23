@@ -11,6 +11,7 @@ enum LiveCallText {
     static var connecting: String { String(localized: "chiefLive.status.connecting", defaultValue: "Connecting…", bundle: .module) }
     static var ended: String { String(localized: "chiefLive.status.ended", defaultValue: "Call ended", bundle: .module) }
     static var failed: String { String(localized: "chiefLive.status.failed", defaultValue: "Call failed", bundle: .module) }
+    static var resume: String { String(localized: "chiefLive.resume", defaultValue: "Resume", bundle: .module) }
     static var onHold: String { String(localized: "chiefLive.status.onHold", defaultValue: "On hold", bundle: .module) }
     static var listening: String { String(localized: "chiefLive.status.listening", defaultValue: "Listening…", bundle: .module) }
     static var speaking: String { String(localized: "chiefLive.status.speaking", defaultValue: "Speaking", bundle: .module) }

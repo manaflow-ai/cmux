@@ -18,6 +18,7 @@ public final class SimulatorCallProvider: SystemCallProvider {
     public var perform: (@MainActor (SystemCallAction) -> Bool)?
     public var audioChanged: (@MainActor (Bool) -> Void)?
     public var didReset: (@MainActor () -> Void)?
+    public var othersEnded: (@MainActor () -> Void)?
 
     private struct Refused: Error {}
     private var current: UUID?
@@ -35,6 +36,11 @@ public final class SimulatorCallProvider: SystemCallProvider {
 
     public func requestMute(_ id: UUID, _ muted: Bool) async throws {
         guard perform?(.mute(id, muted)) == true else { throw Refused() }
+    }
+
+    public func requestHold(_ id: UUID, _ held: Bool) async throws {
+        guard perform?(.hold(id, held)) == true else { throw Refused() }
+        activate(!held)
     }
 
     public func ring(_ id: UUID, name: String) async throws {

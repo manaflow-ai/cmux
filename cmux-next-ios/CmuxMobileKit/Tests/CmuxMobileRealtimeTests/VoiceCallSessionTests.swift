@@ -219,6 +219,34 @@ func liveCall(_ link: FakeLink = FakeLink(), toolbox: FakeToolbox = FakeToolbox(
         #expect(link.sentTypes.last == "response.create")
     }
 
+    /// A phone call cuts Chief off mid-answer: Chief answers again when the call is back.
+    @Test func anAnswerCutOffByAHoldIsGivenAfterIt() async {
+        let link = FakeLink()
+        let session = await liveCall(link)
+        link.deliver(#"{"type":"response.created"}"#)
+        await settle()
+        session.setHeld(true)
+        link.deliver(#"{"type":"response.done","response":{"status":"cancelled","output":[]}}"#)
+        await settle()
+        #expect(!link.sentTypes.contains("response.create"))
+        session.setHeld(false)
+        #expect(link.sentTypes.filter { $0 == "response.create" }.count == 1)
+    }
+
+    /// The server starts an answer by itself to what was said as the hold began: not into silence.
+    @Test func anAnswerTheServerStartsOnHoldWaits() async {
+        let link = FakeLink()
+        let session = await liveCall(link)
+        session.setHeld(true)
+        link.deliver(#"{"type":"response.created"}"#)
+        await settle()
+        #expect(link.sentTypes.contains("response.cancel"))
+        link.deliver(#"{"type":"response.done","response":{"status":"cancelled","output":[]}}"#)
+        await settle()
+        session.setHeld(false)
+        #expect(link.sentTypes.filter { $0 == "response.create" }.count == 1)
+    }
+
     /// A tool that finishes on hold gives its result, and Chief speaks when the call is back.
     @Test func aToolFinishedOnHoldIsAnsweredAfterIt() async {
         let link = FakeLink()

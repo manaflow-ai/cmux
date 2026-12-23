@@ -229,7 +229,9 @@ public final class ChiefLiveCall {
         let reason = push?.kind == .permission ? "an agent needs permission to go on" : "an agent has a question"
         if canRing, !rangJustNow, UIApplication.shared.applicationState != .active {
             lastWaitRing = Date()
-            if await ring(about: reason) { return }
+            let id = UUID()
+            ChiefIncomingCalls.shared.willRing(for: push?.kind ?? .question, call: id)
+            if await ring(about: reason, id: id) { return }
         }
         let refused = UUID()
         try? await provider.ring(refused, name: chiefName)
@@ -253,8 +255,24 @@ public final class ChiefLiveCall {
     public var isOnCall: Bool { madePhone?.call != nil || dialing != nil || session.map { !$0.hasEnded } == true }
 
     /// What it was ringing about was answered on the Mac or in the app.
-    public func stopRinging() { madePhone?.stopRinging(.answeredElsewhere) }
+    public func stopRinging(_ id: UUID) { madePhone?.stopRinging(.answeredElsewhere, id: id) }
     #endif
+
+    /// The phone's call system holds this call, and may give it back.
+    public var isHeldBySystem: Bool {
+        #if DEBUG
+        madePhone?.call?.isHeld == true
+        #else
+        false
+        #endif
+    }
+
+    /// Takes the call off hold; the other call, if one is up, goes on hold.
+    public func resume() {
+        #if DEBUG
+        Task { await madePhone?.resume() }
+        #endif
+    }
 
     /// Hangs up, as the End button on the Lock Screen does.
     public func hangUp() {

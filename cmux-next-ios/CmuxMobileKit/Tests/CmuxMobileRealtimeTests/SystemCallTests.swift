@@ -8,6 +8,7 @@ final class FakeCallSystem: SystemCallProvider {
     var perform: (@MainActor (SystemCallAction) -> Bool)?
     var audioChanged: (@MainActor (Bool) -> Void)?
     var didReset: (@MainActor () -> Void)?
+    var othersEnded: (@MainActor () -> Void)?
     var refuses = false
     var log: [String] = []
 
@@ -20,6 +21,7 @@ final class FakeCallSystem: SystemCallProvider {
     func requestStart(_ id: UUID, name: String) async throws { log.append("start \(name)"); try ask(.start(id)) }
     func requestEnd(_ id: UUID) async throws { log.append("end"); try ask(.end(id)) }
     func requestMute(_ id: UUID, _ muted: Bool) async throws { try ask(.mute(id, muted)) }
+    func requestHold(_ id: UUID, _ held: Bool) async throws { try ask(.hold(id, held)) }
     func ring(_ id: UUID, name: String) async throws {
         if refuses { throw Refused() }
         log.append("ring \(name)")
@@ -48,6 +50,38 @@ final class FakeCallSystem: SystemCallProvider {
         phone.ended(failed: false)
         #expect(phone.call == nil)
         #expect(system.log == ["start Chief", "connecting", "connected", "ended remoteEnded"])
+    }
+
+    /// The other call's caller hung up: the system may leave this one held, so the app asks.
+    @Test func aHeldCallComesBackWhenTheOtherCallEnds() async throws {
+        let phone = phone()
+        #expect(await phone.place(name: "Chief"))
+        let id = try #require(phone.call?.id)
+        #expect(system.perform?(.hold(id, true)) == true)
+        #expect(phone.call?.isHeld == true)
+        system.othersEnded?()
+        await settle()
+        #expect(phone.call?.isHeld == false)
+    }
+
+    @Test func aCallTheSystemKeepsHeldStaysHeld() async throws {
+        let phone = phone()
+        #expect(await phone.place(name: "Chief"))
+        let id = try #require(phone.call?.id)
+        _ = system.perform?(.hold(id, true))
+        system.refuses = true
+        await phone.resume()
+        #expect(phone.call?.isHeld == true)
+    }
+
+    @Test func anAnsweredWaitStopsOnlyItsOwnRing() async {
+        let phone = phone()
+        let ring = UUID()
+        #expect(await phone.ring(name: "Chief", id: ring))
+        phone.stopRinging(.answeredElsewhere, id: UUID())
+        #expect(phone.call?.id == ring)
+        phone.stopRinging(.answeredElsewhere, id: ring)
+        #expect(phone.call == nil)
     }
 
     @Test func aRefusedCallLeavesNothingBehind() async {
@@ -190,6 +224,16 @@ final class FakeCallSystem: SystemCallProvider {
         var rules = ChiefRingRules()
         _ = rules.next(waiting: [], isEnabled: enabled, appIsActive: active, isOnCall: onCall, now: start)
         #expect(rules.next(waiting: [ask("a")], isEnabled: enabled, appIsActive: active, isOnCall: onCall, now: start) == nil)
+    }
+
+    /// Macs load one at a time: what a late one was already waiting on is old, and never rings.
+    @Test func aMacThatLoadsLateDoesNotRingForItsOldWaits() {
+        var rules = ChiefRingRules()
+        let old = ChiefRingAsk(id: "b", kind: .question, agent: "Claude", workspace: "web", mac: "B")
+        let new = ChiefRingAsk(id: "c", kind: .question, agent: "Claude", workspace: "web", mac: "B")
+        _ = rules.next(waiting: [], macs: ["A"], isEnabled: true, appIsActive: false, isOnCall: false, now: start)
+        #expect(rules.next(waiting: [old], macs: ["A", "B"], isEnabled: true, appIsActive: false, isOnCall: false, now: start) == nil)
+        #expect(rules.next(waiting: [old, new], macs: ["A", "B"], isEnabled: true, appIsActive: false, isOnCall: false, now: start)?.id == "c")
     }
 
     @Test func aSecondAgentWithinFiveMinutesDoesNotRing() {

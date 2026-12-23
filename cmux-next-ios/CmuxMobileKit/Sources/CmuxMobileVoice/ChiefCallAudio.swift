@@ -41,6 +41,8 @@ final class ChiefCallAudio {
     }
 
     func systemChanged(active: Bool) {
+        // A late "taken back" of a call that is over: voice mode may have the audio by now.
+        guard active != isActive else { return }
         isActive = active
         let session = RTCAudioSession.sharedInstance()
         if active {
@@ -68,6 +70,10 @@ final class ChiefCallAudio {
         routeObserver = nil
         let session = RTCAudioSession.sharedInstance()
         session.isAudioEnabled = false
+        if isActive {
+            isActive = false
+            session.audioSessionDidDeactivate(AVAudioSession.sharedInstance())
+        }
         session.useManualAudio = false
     }
 

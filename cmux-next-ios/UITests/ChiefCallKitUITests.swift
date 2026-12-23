@@ -43,7 +43,7 @@ final class ChiefCallKitUITests: XCTestCase {
         capture("ended-app", look)
     }
 
-    /// The system puts the call on hold (as a second phone call does) and takes it off again.
+    /// The system puts the call on hold (as a second phone call does); Resume takes it off.
     @MainActor private func held(_ look: XCUIDevice.Appearance) {
         let app = launch("call-held", look)
         defer { app.terminate() }
@@ -54,7 +54,8 @@ final class ChiefCallKitUITests: XCTestCase {
         let onHold = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'On hold'")).firstMatch
         XCTAssertTrue(onHold.waitForExistence(timeout: 30), app.debugDescription)
         capture("held-app", look)
-        XCTAssertTrue(onHold.waitForNonExistence(timeout: 30), "the call comes back from hold")
+        app.buttons["chief.call.resume"].firstMatch.tap()
+        XCTAssertTrue(onHold.waitForNonExistence(timeout: 5), "Resume takes the call off hold")
         XCTAssertTrue(app.buttons["chief.call.end"].firstMatch.exists, "and is still up")
         capture("resumed-app", look)
     }
