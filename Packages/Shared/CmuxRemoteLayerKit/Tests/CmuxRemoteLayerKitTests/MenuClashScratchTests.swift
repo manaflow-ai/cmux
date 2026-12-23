@@ -45,7 +45,8 @@ struct MenuClashScratchTests {
         print("CLASH \(during.rawValue) round \(round): menu flag \(surface.input.tracking), item sent \(shows("second item"))")
     }
 
-    final class Watch: NSObject, NSMenuDelegate {
+    @MainActor final class Watch: NSObject, NSMenuDelegate {
+        let menu = NSMenu()
         var open = false, log: [String] = []
         let start = ContinuousClock.now
         func note(_ text: String) { log.append("\(Int(start.duration(to: .now) / .milliseconds(1))) ms \(text)") }
@@ -68,9 +69,8 @@ struct MenuClashScratchTests {
         let surface = try #require(pane.surface)
         try pane.offer()
         try await pane.until { !pane.elements.isEmpty }
-        let menu = NSMenu()
-        menu.delegate = watch
-        for title in ["One", "Two", "Three"] { menu.addItem(withTitle: title, action: nil, keyEquivalent: "") }
+        watch.menu.delegate = watch
+        for title in ["One", "Two", "Three"] { watch.menu.addItem(withTitle: title, action: nil, keyEquivalent: "") }
         func trees() -> Int { pane.messages.filter { if case .surface(_, .accessibilityTree) = $0 { true } else { false } }.count }
         var last: Bool?, sent = 0, falseWhileOpen = 0, samples = 0
         let sampler = Timer(timeInterval: 0.002, repeats: true) { _ in MainActor.assumeIsolated {
@@ -92,12 +92,12 @@ struct MenuClashScratchTests {
                 unsafeBitCast(accessor.method(for: name)!, to: (@convention(c) (NSObject, Selector, Selector) -> Void).self)(accessor, name, #selector(NSAccessibilityProtocol.setAccessibilityFocused(_:)))
                 accessor.perform(#selector(RemoteLayerAttributeAccessorMethods.setAttributeValue(for:withValue:)), with: field.cell, with: true)
             }
-            watch.note("act done, menu open \(watch.open), items \(menu.accessibilityChildren()?.count ?? -1), checkbox \(push.state.rawValue)")
+            watch.note("act done, menu open \(watch.open), items \(watch.menu.accessibilityChildren()?.count ?? -1), checkbox \(push.state.rawValue)")
         } }
         RunLoop.main.add(actor, forMode: .common)
-        let closer = Timer(timeInterval: 1.8, repeats: false) { _ in MainActor.assumeIsolated { watch.note("asked to close"); menu.cancelTracking() } }
+        let closer = Timer(timeInterval: 1.8, repeats: false) { _ in MainActor.assumeIsolated { watch.note("asked to close"); watch.menu.cancelTracking() } }
         RunLoop.main.add(closer, forMode: .common)
-        _ = menu.popUp(positioning: nil, at: NSPoint(x: 10, y: 10), in: content)
+        _ = watch.menu.popUp(positioning: nil, at: NSPoint(x: 10, y: 10), in: content)
         try await Task.sleep(for: .milliseconds(300))
         sampler.invalidate(); actor.invalidate(); closer.invalidate()
         print("MENU \(act.rawValue) round \(round): believed closed in \(falseWhileOpen) of \(samples) samples while open; at the end \(surface.input.tracking); focus asked \(pane.focusAsked)\n   " + watch.log.joined(separator: "\n   "))
