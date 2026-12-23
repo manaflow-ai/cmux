@@ -519,4 +519,130 @@ extension AgentLaunchSanitizer {
             "--list-toolsets"
         ]
     )
+
+    static let perplexityPolicy = Policy(
+        valueOptions: [
+            "-e",
+            "--environment",
+            "--device",
+            "-m",
+            "--model",
+            "--effort",
+            "--skill",
+            "--project",
+            "--resume",
+            "--fork",
+            "--side",
+            "-C",
+            "--cwd",
+            "--worktree",
+            "--add-dir",
+            "--verbose",
+            "-p",
+            "--prompt",
+            "--attach"
+        ],
+        optionalValueOptions: [
+            "--resume",
+            "--worktree",
+            "--verbose"
+        ],
+        booleanOptions: [
+            "--no-project",
+            "--incognito",
+            "--allow-home",
+            "--plain",
+            "--alt-screen",
+            "--no-alt-screen",
+            "--debug"
+        ],
+        nonRestorableCommands: [
+            "exec",
+            "session",
+            "projects",
+            "artifacts",
+            "automations",
+            "status",
+            "usage",
+            "models",
+            "skills",
+            "connectors",
+            "credentials",
+            "import",
+            "config",
+            "login",
+            "logout",
+            "account",
+            "daemon",
+            "update",
+            "doctor",
+            "help",
+            "version",
+            "mcp",
+            "integrations",
+            "agent"
+        ],
+        droppedOptions: [
+            "--resume",
+            "--fork",
+            "--side",
+            "-p",
+            "--prompt",
+            "--attach",
+            "--skill",
+            "--worktree"
+        ],
+        droppedOptionPrefixes: [
+            "--resume=",
+            "--fork=",
+            "--side=",
+            "-p=",
+            "--prompt=",
+            "--attach=",
+            "--skill=",
+            "--worktree="
+        ],
+        rejectOptions: [
+            "--json",
+            "--non-interactive",
+            "--daemon",
+            "--acp"
+        ]
+    )
+
+    /// Removes the optional `computer` subcommand after leading global flags while
+    /// rejecting top-level non-Computer commands such as `login` or `daemon`.
+    static func stripPerplexityComputerSubcommand(_ args: [String]) -> [String]? {
+        var result: [String] = []
+        var index = 0
+        while index < args.count {
+            let arg = args[index]
+            if arg == "--" {
+                result.append(contentsOf: args[index...])
+                return result
+            }
+            if arg == "-e" || arg == "--environment" {
+                result.append(arg)
+                if index + 1 < args.count {
+                    result.append(args[index + 1])
+                    index += 2
+                    continue
+                }
+                return nil
+            }
+            if arg.hasPrefix("--environment=") || arg.hasPrefix("-e=") || arg == "--debug" {
+                result.append(arg)
+                index += 1
+                continue
+            }
+            if arg.hasPrefix("-") {
+                result.append(contentsOf: args[index...])
+                return result
+            }
+            guard arg == "computer" else { return nil }
+            result.append(contentsOf: args[(index + 1)...])
+            return result
+        }
+        return result
+    }
 }

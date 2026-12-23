@@ -84,5 +84,13 @@ extension CmuxTaskManagerCodingAgentDefinition {
                 waitingPromptSuffixes: ["Send a message (/? for help)"]
             )
         ),
+        .init(
+            id: "perplexity",
+            displayName: String(localized: "agent.perplexity.displayName", defaultValue: "Perplexity"),
+            assetName: nil,
+            launchKinds: ["perplexity"],
+            directBasenames: ["perplexity"],
+            argumentNeedles: []
+        ),
     ]
 }

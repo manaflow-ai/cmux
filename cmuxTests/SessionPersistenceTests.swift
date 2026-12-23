@@ -2136,6 +2136,8 @@ final class SessionPersistenceTests: XCTestCase {
                 resolvedEnvironment = ["QODER_CONFIG_DIR": "/tmp/qoder"]
             case .kimi:
                 resolvedEnvironment = ["KIMI_SHARE_DIR": "/tmp/kimi"]
+            case .perplexity:
+                resolvedEnvironment = ["PPLX_PROFILE_DIR": "/tmp/perplexity"]
             }
         }
         let resolvedExecutablePath = executablePath ?? arguments.first ?? "/usr/local/bin/\(kind.rawValue)"
