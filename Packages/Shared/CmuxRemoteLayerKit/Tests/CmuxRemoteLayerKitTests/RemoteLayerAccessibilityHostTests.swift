@@ -232,10 +232,11 @@ struct RemoteLayerAccessibilityHostTests {
         #expect(pane.focusAsked == 1)
     }
 
-    /// Asks the fields, not their cells, which are what an assistive app sees. AppKit's cell passes the request on, but
-    /// once code in the process has read a field's label, as opening a pane does, it no longer does so for a call that
-    /// skips AppKit's own entry point, as `set` does. A request from another process goes through that entry point and
-    /// moves the focus (44 of 44 live, 2026-12-23); a test process may not send one.
+    /// Asks the fields themselves, so it does not cover the route an assistive app takes, through the field's cell.
+    /// Once code in the process has read a field's label, as opening a pane does, AppKit's cell passes on only a
+    /// request that came in through AppKit's own entry point, which `set` skips and a test process may not use.
+    /// That route is covered live: another process asked for the focus between two bare NSTextFields in a pane and it
+    /// moved 44 of 44 times (#87856's evals, 5ab04db5 on macOS 27.2.1, 2026-12-23).
     @Test func aFocusRequestMovesTheFocusFromAnotherField() async throws {
         let content = NSView(), first = NSTextField(string: ""), second = NSTextField(string: "")
         first.frame = NSRect(x: 0, y: 0, width: 100, height: 24)
