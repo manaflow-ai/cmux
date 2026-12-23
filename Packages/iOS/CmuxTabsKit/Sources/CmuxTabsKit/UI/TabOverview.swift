@@ -697,17 +697,18 @@ struct CardMenuPreview<Content: View>: View {
     var scale: CGFloat
     var card: CGSize
     var radius: CGFloat
-    /// A card of the page's band (`OverviewLayout.wholePageCards`): the content is laid out at the
-    /// page's size and cropped to the band, as the grid's card is, so the lifted card shows what the
-    /// card showed. nil: laid out at the card's own size (Safari's iPhone card).
-    var page: CGSize? = nil
+    /// The content is laid out at the page's size and scaled into the card, as the grid's card is
+    /// (`TabCard`), so the lifted card shows what the card showed. Laid out at the card's own size, a
+    /// picture drawn for the page showed at full size, cut at both sides.
+    var page: CGSize
     var shownMinX: CGFloat = 0
     var shownWidth: CGFloat? = nil
     @ViewBuilder var content: Content
 
     var body: some View {
-        ScaledContent(pageSize: page ?? CGSize(width: card.width * scale, height: card.height * scale),
-                      shownMinX: page == nil ? 0 : shownMinX, shownWidth: page == nil ? nil : shownWidth) { content }
+        ScaledContent(pageSize: page, shownMinX: shownMinX, shownWidth: shownWidth) {
+            content.environment(\.tabsKitCardPageSize, page)
+        }
             .frame(width: card.width * scale, height: card.height * scale, alignment: .top)
             .clipShape(.rect(cornerRadius: radius * scale, style: .continuous))
     }
