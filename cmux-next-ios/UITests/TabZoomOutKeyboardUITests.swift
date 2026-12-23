@@ -225,6 +225,16 @@ final class TabZoomOutKeyboardUITests: XCTestCase {
 
         // 3. The Tabs button.
         raiseKeyboard(app, kind: kind, step: "tabs", raise: raise)
+        // Back on the page from the grid: a key typed reaches the field that holds the keyboard.
+        if keyboardUp(app) {
+            let holder = focusHolder(app), before = focusValue(app)
+            app.typeText("q")
+            pause(0.4)
+            XCTAssertEqual(focusHolder(app), holder, "\(kind): the key typed back from the grid went to another field")
+            if let before, let after = focusValue(app) {
+                XCTAssertNotEqual(after, before, "\(kind): the key typed back from the grid did not reach \(holder)")
+            }
+        }
         let tabs = tabsButton(app)
         XCTAssertTrue(tabs.exists && tabs.isHittable, "\(kind): the Tabs button above the keyboard\n\(app.debugDescription)")
         tabs.tap()
@@ -255,8 +265,11 @@ final class TabZoomOutKeyboardUITests: XCTestCase {
         while Date().timeIntervalSince(start) < 3 || !opened, Date().timeIntervalSince(start) < 10 {
             opened = gridShown(app)
             down = !keyboardUp(app)
-            samples.append(String(format: "%.2f s  grid=%@  keyboard=%@  focus=%@", Date().timeIntervalSince(start),
-                                  opened ? "yes" : "no", down ? "down" : "UP", focusHolder(app)))
+            // Focus inside a web page's own content (its DOM's focused input) is marked `web`: the page
+            // keeps it at the tip too (TIP-kbweb), with the keyboard down.
+            let inWeb = app.webViews.descendants(matching: .any).matching(NSPredicate(format: "hasKeyboardFocus == true")).count > 0
+            samples.append(String(format: "%.2f s  grid=%@  keyboard=%@  focus=%@%@", Date().timeIntervalSince(start),
+                                  opened ? "yes" : "no", down ? "down" : "UP", focusHolder(app), inWeb ? " web" : ""))
         }
         let trace = XCTAttachment(string: samples.joined(separator: "\n"))
         trace.name = "zoomout-trace-\(kind)-\(step)"
@@ -266,12 +279,13 @@ final class TabZoomOutKeyboardUITests: XCTestCase {
         shot(app, "\(kind)-3-\(step)-grid")
         XCTAssertTrue(opened, "\(kind) \(step): the grid did not open\n\(app.debugDescription)")
         XCTAssertTrue(down, "\(kind) \(step): the keyboard stayed up over the grid (\(keyboardFrame(app).map { "\($0)" } ?? "gone")); held by \(focusHolder(app))")
-        // No field of the page under the grid takes the keyboard while the grid shows: the page no
-        // longer has its touches turned off around it, only the stage's own hit test.
+        // No native field of the page under the grid takes the keyboard while the grid shows: the page
+        // no longer has its touches turned off around it, only the stage's own hit test. A web page's
+        // own focused input (`web`) is the page's DOM state, not a responder holding the keyboard.
         // From 1.5 s on: the zoom has settled by then, and the field it started from has let go.
         let focused = samples.filter { sample in
             let t = Double(sample.split(separator: " ").first ?? "") ?? 0
-            return t >= 1.5 && sample.contains("grid=yes") && !sample.hasSuffix("focus=none")
+            return t >= 1.5 && sample.contains("grid=yes") && !sample.hasSuffix("focus=none") && !sample.hasSuffix(" web")
         }
         XCTAssertEqual(focused, [], "\(kind) \(step): a field held the keyboard while the grid showed")
     }
