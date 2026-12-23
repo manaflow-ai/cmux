@@ -77,6 +77,15 @@ struct AgentPaneMetalPageMessageTests {
         #expect(try #require(chat.rows.first { $0.text.hasPrefix("barn") }).controls.map(\.action) == ["toggle"])
     }
 
+    @Test(.timeLimit(.minutes(1))) func replyIsThePagesOwnButton() async throws {
+        let line = Room.row("m", "received", ["label": "shed", "word": "The beds are ready.", "tone": 1, "toggle": "open",
+                                              "buttons": [["id": "answer", "label": "Reply"]]])
+        let (chat, file) = try await open([line])
+        defer { try? FileManager.default.removeItem(at: file) }
+        let press = try await chat.click("shed", "answer")
+        #expect(press["id"] as? String == "m" && press["action"] as? String == "answer")
+    }
+
     @Test(.timeLimit(.minutes(1))) func detailsOpenAndCloseInThePage() async throws {
         let (chat, file) = try await open([Self.line, Self.words, Self.details(["open": true, "text": "Message id: msg_1\nWater the beds."])])
         defer { try? FileManager.default.removeItem(at: file) }

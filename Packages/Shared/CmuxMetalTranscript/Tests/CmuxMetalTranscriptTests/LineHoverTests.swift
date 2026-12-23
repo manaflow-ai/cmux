@@ -15,10 +15,11 @@ struct LineHoverTests {
         func count(_ ink: SIMD4<Float>) -> Int { words.filter { $0 == ink }.count }
     }
 
-    /// The frame with the pointer at `point` (nil: nowhere), and what it is on.
-    private func drawn(_ host: PaneHost, at point: CGPoint?, pressed: Bool = false) -> Drawn {
+    /// The frame with the pointer at `point` (nil: nowhere), and what it is on. `revealed`: with what the first line shows under it.
+    private func drawn(_ host: PaneHost, at point: CGPoint?, pressed: Bool = false, revealed: Bool = false) -> Drawn {
         let surface = host.view.surface
-        let overlay = TranscriptRenderer.Overlay(control: point.flatMap { surface.viewport.control(at: $0) }, controlPressed: pressed)
+        var overlay = TranscriptRenderer.Overlay(control: point.flatMap { surface.viewport.control(at: $0) }, controlPressed: pressed)
+        if revealed { overlay.rows = [(blocks: 0..<1, ink: 1)] }
         surface.renderer.build(surface.viewport.frame().blocks, document: host.document, overlay: overlay, scale: 1, width: 800)
         var drawn = Drawn()
         for quad in surface.renderer.instances {
@@ -191,6 +192,37 @@ struct LineHoverTests {
 
         let plain = try PaneHost(items: [line("")]), only = try #require(plain.view.surface.viewport.frame().blocks.first)
         #expect(only.block.controls.map(\.action) == ["toggle"] && only.block.rects.map(\.radius) == [4])
+    }
+
+    /// Reply stands before the line's age and shows with it; it alone lights under the pointer, and the message's words make room for it.
+    @Test func replyShowsAtTheLinesEndWithItsAge() throws {
+        func host(_ reply: [String]) throws -> PaneHost {
+            let fields = ["received", "shed", String(repeating: "The beds are ready for the seeds. ", count: 20), "1", "1700000000000", ""] + reply
+            return try PaneHost(items: [TranscriptItem(id: "m", role: .assistant, kind: .tool,
+                                                       title: MacAgentPaneMarks.card + fields.joined(separator: MacAgentPaneMarks.field), text: [])])
+        }
+        let with = try host(["Reply", "answer"]), surface = with.view.surface
+        let block = try #require(surface.viewport.frame().blocks.first)
+        let reply = try #require(block.block.controls.first { $0.action == "answer" })
+        let line = try #require(block.block.controls.first { $0.action == "toggle" })
+        #expect(reply.label == "Reply" && reply.rect.midY == line.rect.midY)
+        let shownLater = block.block.glyphs.filter(\.revealsOnHover)
+        let words = shownLater.filter { CGFloat($0.x) < reply.rect.maxX }.map { CGFloat($0.x) }, age = shownLater.filter { CGFloat($0.x) >= reply.rect.maxX }
+        #expect(words.count == 5 && abs(try #require(words.first) - reply.rect.minX) < 1.5)
+        let gap = CGFloat(try #require(age.first).x) - reply.rect.maxX
+        #expect(gap >= 2 && gap < 4, "\(gap)")
+        // As much room as Reply and what is around it take.
+        let plain = try #require(try host([]).view.surface.viewport.frame().blocks.first)
+        func end(_ line: LaidBlock) throws -> CGFloat { try #require(line.controls.first { $0.action == "toggle" }).rect.maxX }
+        let given = try end(plain.block) - end(block.block), needed = reply.rect.width + 10
+        #expect(given > needed - 12 && given < needed + 12, "\(given) for \(needed)")
+
+        let on = CGPoint(x: reply.rect.midX, y: CGFloat(block.y) + reply.rect.midY), beside = CGPoint(x: 200, y: on.y)
+        #expect(hit(with, on) == "m answer" && hit(with, beside) == "m toggle")
+        let text = surface.renderer.color(MacColor.text.index)
+        let lit = drawn(with, at: on, revealed: true), rest = drawn(with, at: beside, revealed: true)
+        #expect(lit.count(text) - rest.count(text) == 5 && lit.fills == rest.fills && lit.words.count == rest.words.count)
+        #expect(drawn(with, at: nil).words.count == rest.words.count - shownLater.count)
     }
 
     /// An error card's plain button takes the accent at 10 % (`.cv-turn-auth-action:hover`), not the grey of an icon's button.
