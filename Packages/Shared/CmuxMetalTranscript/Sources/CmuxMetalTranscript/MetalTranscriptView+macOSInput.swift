@@ -9,8 +9,7 @@ import CmuxMetalTranscriptCore
 /// - holding the pointer past the top or bottom edge keeps scrolling (faster the further past) and extends;
 /// - a press inside the selection and a drag carries the text out (to the composer, Notes, a terminal); a plain
 ///   click there clears it;
-/// - the context menu: Look Up, Copy, Copy Link, Open Link, Select All, and the system's Services. A right
-///   click outside the selection selects the word under it first, as Safari and Chrome do;
+/// - a right click opens the menu (MetalTranscriptView+macOSMenu.swift);
 /// - a force click (or three-finger tap) looks up the word under the pointer;
 /// - the I-beam over text, the pointing hand over links, the arrow over padding and card chrome.
 /// The transcript stops following a streaming reply while a press is held, so the text under the pointer stays
@@ -77,12 +76,15 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
     // MARK: Press, drag, release
 
     override public func mouseDown(with event: NSEvent) {
+        // Control-click: the host's menu opened, or is about to (`menu(for:)` ran first).
+        if menuTaken == event.timestamp { return }
         window?.makeFirstResponder(self)
         let point = point(event)
         pointer = point
         surface.hover(at: point)
         mouseDownPoint = point
         pressedInsideSelection = false
+        selectionRests = false
         if event.clickCount == 1, let control = surface.viewport.control(at: point) {
             // A press on a button collapses the page's selection, as a browser's does: a selection left over the line
             // a disclosure opens would otherwise cover the rows it shows (verify ea00197c agentmsg-open).
@@ -147,6 +149,7 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
             setNeedsRedraw()
         }
         surface.endSelection()
+        selectionRests = true
         setNeedsRedraw()
         guard event.clickCount == 1, !event.modifierFlags.contains(.shift), let down = mouseDownPoint,
               hypot(point.x - down.x, point.y - down.y) < 3, let url = surface.link(at: point) else { return }
@@ -170,6 +173,7 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
 
     @objc public override func selectAll(_ sender: Any?) {
         surface.selectAll()
+        selectionRests = true
         setNeedsRedraw()
     }
 
@@ -192,62 +196,6 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
         guard types.contains(.string), let text = surface.selectedText else { return false }
         pasteboard.clearContents()
         return pasteboard.setString(text, forType: .string)
-    }
-
-    // MARK: Context menu and Look Up
-
-    override public func menu(for event: NSEvent) -> NSMenu? {
-        let point = point(event)
-        if let position = surface.viewport.position(at: point), !(surface.selection?.contains(position) ?? false) {
-            surface.selectWord(at: point)
-            setNeedsRedraw()
-        }
-        let menu = NSMenu()
-        if let text = surface.selectedText {
-            let shown = text.count > 24 ? String(text.prefix(24)) + "…" : text
-            let lookUp = NSMenuItem(title: String(localized: "Look Up “\(shown.replacingOccurrences(of: "\n", with: " "))”"),
-                                    action: #selector(lookUpSelection(_:)), keyEquivalent: "")
-            lookUp.representedObject = NSValue(point: inView(point))
-            menu.addItem(lookUp)
-            menu.addItem(.separator())
-            menu.addItem(withTitle: String(localized: "Copy"), action: #selector(copy(_:)), keyEquivalent: "")
-        }
-        if let url = surface.link(at: point) {
-            let copyLink = NSMenuItem(title: String(localized: "Copy Link"), action: #selector(copyLink(_:)), keyEquivalent: "")
-            copyLink.representedObject = url
-            menu.addItem(copyLink)
-            let openLink = NSMenuItem(title: String(localized: "Open Link"), action: #selector(openLink(_:)), keyEquivalent: "")
-            openLink.representedObject = url
-            menu.addItem(openLink)
-        }
-        if !menu.items.isEmpty { menu.addItem(.separator()) }
-        menu.addItem(withTitle: String(localized: "Select All"), action: #selector(selectAll(_:)), keyEquivalent: "")
-        for item in menu.items where item.action != nil { item.target = self }
-        return menu
-    }
-
-    @objc private func lookUpSelection(_ sender: NSMenuItem) {
-        guard let text = surface.selectedText else { return }
-        let at = (sender.representedObject as? NSValue)?.pointValue ?? .zero
-        showDefinition(for: NSAttributedString(string: text), at: at)
-    }
-
-    @objc private func copyLink(_ sender: NSMenuItem) {
-        guard let url = sender.representedObject as? URL else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.writeObjects([url as NSURL])
-        NSPasteboard.general.setString(url.absoluteString, forType: .string)
-    }
-
-    @objc private func openLink(_ sender: NSMenuItem) {
-        guard let url = sender.representedObject as? URL else { return }
-        open(url)
-    }
-
-    override public func quickLook(with event: NSEvent) {
-        let point = point(event)
-        guard let word = surface.word(at: point) else { return }
-        showDefinition(for: NSAttributedString(string: word), at: inView(point))
     }
 
     // MARK: Dragging the selection out

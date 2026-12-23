@@ -102,7 +102,7 @@ extension TranscriptViewport {
     /// but for what the one over it has there.
     public func item(at point: CGPoint) -> Int? {
         if let over = overhang(at: point) { return Int(document.blocks[over.index].item) }
-        guard document.presenter.reach(width: document.width).contains(point.x), let hit = hit(point) else { return nil }
+        guard document.presenter.reach(width: document.context.width).contains(point.x), let hit = hit(point) else { return nil }
         let item = Int(document.blocks[hit.index].item)
         return hit.index == document.firstBlock(ofItem: item) && offset + Double(point.y) < document.head(ofItem: item) ? nil : item
     }

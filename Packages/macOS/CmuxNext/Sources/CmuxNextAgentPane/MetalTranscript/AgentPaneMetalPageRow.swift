@@ -44,6 +44,8 @@ nonisolated struct AgentPaneMetalPageRow: Codable, Equatable, Sendable {
         var open: Bool?
     }
 
+    struct Editing: Codable, Equatable, Sendable { var h: Double }
+
     var id: String
     var v: Int
     var k: Kind
@@ -70,6 +72,8 @@ nonisolated struct AgentPaneMetalPageRow: Codable, Equatable, Sendable {
     /// Something in `md` waits for an answer the page has not asked for (a file's place, a chat's name): the app says once
     /// that the reader is near.
     var asks: Bool?
+    /// Of a prompt with no words while the page's editor of them is open (``AgentPaneMetalPageEditor``): how tall that is.
+    var editing: Editing?
     var label: String?
     var icon: String?
     var state: String?

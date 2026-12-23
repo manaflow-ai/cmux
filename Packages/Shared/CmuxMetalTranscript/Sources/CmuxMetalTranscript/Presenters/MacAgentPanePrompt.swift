@@ -15,6 +15,12 @@ extension MacAgentPanePresenter {
     /// page, plain text (pre-wrap). A prompt of several blocks draws one bubble across them.
     func prompt(_ block: Block, item: TranscriptItem, top: CGFloat, col: Column, context: BlockLayoutContext) -> LaidBlock {
         let leaf = item.leaf(of: block), date = block.flags.contains(.firstInItem) ? dateLine(item, top: top, col: col, context: context) : []
+        if item.isRoom {
+            let width = (col.right - col.left) * Bubble.share
+            let room = CGRect(x: col.right - width, y: top, width: width, height: item.imageSize.height)
+            return LaidBlock(height: room.maxY, glyphs: date, rects: [PlacedRect(rect: room, color: TranscriptPalette.clear)], lines: [], text: "",
+                             links: [], linkRanges: [], imageFrame: nil)
+        }
         if let leaf, case .strip(let strip) = leaf.kind, strip.over {
             let laid = band(strip, top: top, col: col, context: context)
             let whole = laid.with(height: laid.height + leaf.tail, glyphs: date)

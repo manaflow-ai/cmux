@@ -20,7 +20,15 @@ public struct PageReply: Sendable {
     public struct Change: Sendable {
         public var range: Range<Int>
         public var text: RichText
-        public init(range: Range<Int>, text: RichText) { self.range = range; self.text = text }
+        /// The first leaf there was after the edit's own blocks: from there on they are the same words, if elsewhere now.
+        public var same: Int
+        public init(range: Range<Int>, text: RichText, same: Int) { self.range = range; self.text = text; self.same = same }
+
+        /// Where the leaf that was at `leaf` is now; nil for one of the edit's own that is gone.
+        public func now(_ leaf: Int) -> Int? {
+            let more = text.leaves.count - range.count
+            return leaf >= same ? leaf + more : leaf < same + more ? leaf : nil
+        }
     }
 
     public init(_ blocks: [PageBlock], field: Bool = false) {
@@ -40,6 +48,7 @@ public struct PageReply: Sendable {
         let made = old..<(range.lowerBound + new.count + kept)
         let first = old < tops.count ? tops[old] : rich.leaves.count
         let last = end < tops.count ? tops[end] : rich.leaves.count
+        let same = range.upperBound < tops.count ? tops[range.upperBound] : rich.leaves.count
         var text = RichText(), starts: [Int] = []
         for index in made {
             starts.append(first + text.leaves.count)
@@ -54,7 +63,7 @@ public struct PageReply: Sendable {
         rich.replace(first..<last, with: text)
         tops.replaceSubrange(old..<end, with: starts)
         if moved != 0 { for index in (old + starts.count)..<max(old + starts.count, tops.count) { tops[index] += moved } }
-        return Change(range: first..<last, text: text)
+        return Change(range: first..<last, text: text, same: same)
     }
 
     /// Adds to the last block's code (a fence still open). nil: the last block is no code.

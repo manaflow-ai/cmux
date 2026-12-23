@@ -12,6 +12,14 @@ public final class MetalTranscriptNSView: NSView {
     /// A control in the transcript was pressed and released on (item id, action): the host runs the action the web
     /// pane runs for it.
     public var onControl: ((_ itemID: String, _ action: String) -> Void)?
+    /// A right click at a point of the view, on what it says (nil: on no row): true when the host opens a menu of its own.
+    public var onMenu: ((TranscriptPointed?, NSPoint) -> Bool)?
+    /// When the last control-click whose menu the host took was made: no press of its own.
+    var menuTaken: TimeInterval?
+    /// The selection is not on its way to another: the button was let go, or a key made it. A host's button stands by it then.
+    public internal(set) var selectionRests = false
+    /// Where the control pressed last is, in the transcript's points, for a menu the host opens at it.
+    public private(set) var controlFrame: CGRect?
     /// A key the transcript has no use for, while it has the keyboard: true when the host took it.
     public var onKey: ((NSEvent) -> Bool)?
     /// A paste (its action and sender) while the transcript has the keyboard: the host's composer takes it, as a page's does.
@@ -88,6 +96,8 @@ public final class MetalTranscriptNSView: NSView {
     /// `point` of the view, in the transcript's own points.
     public func inPage(_ point: CGPoint) -> CGPoint { CGPoint(x: point.x / zoom, y: point.y / zoom) }
     func inView(_ point: CGPoint) -> CGPoint { CGPoint(x: point.x * zoom, y: point.y * zoom) }
+    /// A rect of the transcript, in the view's coordinates.
+    public func inView(_ rect: CGRect) -> CGRect { rect.applying(CGAffineTransform(scaleX: zoom, y: zoom)) }
     /// A rect of the transcript in the view's coordinates turned upright, as VoiceOver's frames are.
     private func upright(_ rect: CGRect) -> NSRect {
         NSRect(x: rect.minX * zoom, y: bounds.height - rect.maxY * zoom, width: rect.width * zoom, height: rect.height * zoom)
@@ -246,6 +256,7 @@ public final class MetalTranscriptNSView: NSView {
     public func press(_ ref: TranscriptControlRef) {
         guard let (itemID, control) = surface.document.control(ref), !control.isOff else { return }
         surface.viewport.pressed = (itemID, control.action)
+        controlFrame = control.rect.offsetBy(dx: 0, dy: CGFloat(surface.document.top(of: ref.block) - surface.viewport.offset))
         onControl?(itemID, control.action)
     }
 

@@ -163,6 +163,9 @@ actor AgentPaneMetalPageFeed {
     /// The page's action for a control on row `id` (``AgentPaneMetalPageList/action(_:on:)``).
     func action(_ verb: String, on id: String) -> String? { list.action(verb, on: id) }
 
+    /// ``AgentPaneMetalPageList/opens(_:on:withOption:)``.
+    func opens(_ button: String, on id: String, withOption: Bool) -> Bool { list.opens(button, on: id, withOption: withOption) }
+
     /// Wrap lines on message `id`'s code card `card`: the app's own, which the page's row beside it does
     /// not follow.
     func wrap(_ id: String, card: Int) {

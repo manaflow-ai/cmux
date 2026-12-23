@@ -245,6 +245,7 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
     public func estimate(_ block: Block, item: TranscriptItem, context: BlockLayoutContext) -> Double {
         if item.kind == .thought && detail == .normal || MacAgentPaneMarks.isHidden(item) { return 0 }
         let first = block.flags.contains(.firstInItem) ? 24.0 : 0
+        if item.isRoom { return first + Double(item.imageSize.height) }
         if item.kind == .tool, let page = MacAgentPanePageRow(item), page.kind == .field || page.kind == .result || page.kind == .found {
             if page.kind == .found { return estimateFound(block, item: item, page: page, context: context) }
             return estimateDetail(block, item: item, page: page, context: context)

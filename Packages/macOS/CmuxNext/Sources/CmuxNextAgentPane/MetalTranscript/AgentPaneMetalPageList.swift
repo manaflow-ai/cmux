@@ -107,7 +107,7 @@ nonisolated struct AgentPaneMetalPageList {
             // again whole.
             let moved = moveWraps(rows[op.at].id, by: change)
             ops.append(moved || rows[op.at].k != .text && rows[op.at].k != .body ? .splice(op.at..<(op.at + 1), [item(op.at)])
-                : .leaves(op.at, PageReply.Change(range: change.range, text: inks.coloured(change.text))))
+                : .leaves(op.at, PageReply.Change(range: change.range, text: inks.coloured(change.text), same: change.same)))
         }
         return true
     }
@@ -127,11 +127,7 @@ nonisolated struct AgentPaneMetalPageList {
     /// The wrapped cards of message `id` go with their leaves when an edit above moves them. True when any did.
     private mutating func moveWraps(_ id: String, by change: PageReply.Change) -> Bool {
         guard let cards = wrapped[id] else { return false }
-        let moved = change.text.leaves.count - change.range.count
-        let now = Set(cards.compactMap { card -> Int? in
-            if card >= change.range.upperBound { return card + moved }
-            return card < change.range.lowerBound + change.text.leaves.count ? card : nil
-        })
+        let now = Set(cards.compactMap(change.now))
         guard now != cards else { return false }
         wrapped[id] = now.isEmpty ? nil : now
         return true
@@ -193,6 +189,11 @@ nonisolated struct AgentPaneMetalPageList {
     }
 
     // MARK: Presses
+
+    /// Whether the button `id` of row `row` opens a menu under it, as Fork does with Option down.
+    func opens(_ id: String, on row: String, withOption: Bool) -> Bool {
+        rows.first { $0.id == row }?.buttons?.first { $0.id == id }.map { $0.menu == true || withOption && $0.icon == "agent.fork" } ?? false
+    }
 
     /// The page's action for the control `verb` the Metal view drew on row `id` (``AgentPaneMetalPageItem``); nil when the
     /// row has none.

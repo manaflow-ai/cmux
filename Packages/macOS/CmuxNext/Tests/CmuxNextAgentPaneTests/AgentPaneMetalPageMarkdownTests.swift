@@ -63,8 +63,8 @@ struct AgentPaneMetalPageMarkdownTests {
         var wrong: [String] = []
         for (index, row) in rows.enumerated() {
             let blocks = document.itemRange(ofItem: index).map { document.laidBlock($0).block }
-            let id = row["id"] as? String ?? "", shown = Self.packed(blocks.map(\.text).joined())
-            let missing = Self.words(row["md"] ?? 0).map(Self.packed).filter { !shown.contains($0) }
+            let id = row["id"] as? String ?? "", shown = Self.packed((document.presenter.accessibilityKind(document.items[index]) ?? "") + blocks.map(\.text).joined())
+            let missing = Self.words(row["md"] ?? 0).map(Self.packed).filter { !$0.isEmpty && !shown.contains($0) }
             if !missing.isEmpty { wrong.append("\(id) lacks \(missing) in \(shown)") }
             let actions = Set(blocks.flatMap(\.controls).map(\.action)), links = Set(blocks.flatMap(\.links))
             for press in Self.all("press", in: row) where !actions.contains("press:" + press) { wrong.append("\(id) has no \(press) in \(actions)") }

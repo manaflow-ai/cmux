@@ -39,7 +39,7 @@ final class AgentPaneMetalPageRows {
     private var following: Bool?
     private lazy var ink = AgentPaneMetalPageAsk("agent-pane.metal.page-ink", AgentPaneMetalPageInkless.places) { [weak self] in self?.drew() }
     private lazy var equations = AgentPaneMetalPageAsk("agent-pane.metal.page-equations", AgentPaneMetalPageEquations.wanted) { [weak self] in self?.drew() }
-    private let readerRow = AgentPaneMetalReaderRow()
+    private let readerRow = AgentPaneMetalReaderRow(), reply = AgentPaneMetalPageReplyChip(), editor = AgentPaneMetalPageEditor()
     /// How many of the page's changes the view drew, and what the last ones cost the main thread, ms (the debug state's).
     private(set) var changes = 0
     private(set) var costs: [Double] = []
@@ -50,6 +50,8 @@ final class AgentPaneMetalPageRows {
     private var waiting: Int?, waited: Int?
     /// The last answer to the feed about that list, on its way.
     private(set) var settling: Task<Void, Never>?
+    /// The last right click's wait for the page, and what shows its menu in place of the screen (AgentPaneMetalPageMenu.swift).
+    var menuWait: Task<Void, Never>?, showMenu: (@MainActor (NSMenu) -> Void)?
 
     init(side: AgentPaneMetalSide) { self.side = side }
 
@@ -69,6 +71,8 @@ final class AgentPaneMetalPageRows {
         let first = asked == nil
         asked = wants
         drawn = nil
+        reply.forget()
+        editor.forget()
         guard wants || !first else { return }
         if wants, feed == nil {
             AgentPaneTailCache.shared.metalRows.useAppDisk()
@@ -84,7 +88,7 @@ final class AgentPaneMetalPageRows {
                 guard let post = params["batch"]?.stringValue else {
                     let says = { (what: String) in params[what]?.boolValue == true }
                     if says("gaveUp") { side?.giveUp() }
-                    keys?.hear(jump: says("jump"), copy: says("copy"), pressed: says("pressed"))
+                    keys?.hear(jump: says("jump"), copy: says("copy"), pressed: says("pressed") || says("quoted"))
                     return .null
                 }
                 let keeps = pane?.pageEvents?.keepsChatSnapshots() == true && AgentPaneTailCache.shared.acceptsTails
@@ -189,7 +193,7 @@ final class AgentPaneMetalPageRows {
                 return
             }
             made.merge(update.rows) { $1 }
-            side.apply(.ops(ops, kept: kept ?? taken(by: ops)), newest: side.newestSeq, made: update.made)
+            side.apply(.ops(ops, kept: kept ?? taken(by: ops) ?? editor.taken(by: ops)), newest: side.newestSeq, made: update.made)
         }
         // Their own prompt: React goes to the latest message with a send, even scrolled up (VirtualTranscript `sendMoves`).
         if update.sent { side.followEnd() }
@@ -226,6 +230,8 @@ final class AgentPaneMetalPageRows {
         guard let side, let pane = side.pane else { return }
         let viewport = side.view.surface.viewport, document = side.view.surface.document
         tell(pane, viewport)
+        reply.drew(side, pane)
+        editor.drew(side, pane)
         if drawn.map({ $0 != 0 }) == true {
             if let code = ink.next(viewport, changes: changes) { pane.evaluateScript(Self.asks(for: code)) }
             if let math = equations.next(viewport, changes: changes) { pane.evaluateScript(Self.asks(for: math)) }
@@ -345,11 +351,15 @@ final class AgentPaneMetalPageRows {
             guard let feed else { return }
             // The press is the person's now; the page runs it a moment later.
             AgentPanePersonInput.record(pane.model.transport.gestures, sources: pane.eventSources)
+            let option = NSEvent.modifierFlags.contains(.option), from = side.flatMap { side in side.view.controlFrame.map { Self.onPage($0, of: side.view, in: pane) } }
             // task-owner: one press, sent to the page once its row's action is read
             Task { [weak self, weak pane] in
-                guard let page = await (verb == "unfold" ? feed.unfold(item) : feed.action(verb, on: item)), let pane else { return }
+                guard let page = await (verb == "unfold" ? feed.unfold(item) : feed.action(verb, on: item)) else { return }
+                let opens = await feed.opens(page, on: item, withOption: option)
                 self?.pressed = item
-                pane.evaluateScript(Self.press(page, on: item))
+                pane?.evaluateScript(Self.press(page, on: item, from: opens ? from : nil))
+                // Its editor has the page's focus before it shows.
+                if page == "edit" { pane?.focusChat() }
             }
         }
     }

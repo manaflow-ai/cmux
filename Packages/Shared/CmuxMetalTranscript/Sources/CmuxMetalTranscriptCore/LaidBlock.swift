@@ -102,6 +102,12 @@ public final class LaidBlock {
         return nil
     }
 
+    /// All the words of the link under `point`.
+    func linkWords(at point: CGPoint) -> NSRange? {
+        guard let link = linkIndex(at: point) else { return nil }
+        return linkRanges.filter { $0.1 == link }.map(\.0).reduce(nil) { whole, range in whole.map { NSUnionRange($0, range) } ?? range }
+    }
+
     /// Selection rectangles for the UTF-16 range `lower..<upper`, block coordinates.
     public func selectionRects(_ first: Int, _ last: Int, contentWidth: CGFloat) -> [CGRect] {
         let (lower, upper) = equations.whole(first, last)

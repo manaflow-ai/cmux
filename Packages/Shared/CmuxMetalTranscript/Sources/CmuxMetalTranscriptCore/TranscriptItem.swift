@@ -41,6 +41,9 @@ public struct TranscriptItem: Sendable {
     /// Its buttons and its time, which come with the pointer.
     public var offer: RowOffer?
 
+    /// A prompt that is only room, `imageSize.height` tall, for a view its host lays over it: the editor of its words.
+    public var isRoom: Bool { role == .user && kind == .text && imageSize.height > 0 }
+
     public init(
         id: String,
         role: Role,

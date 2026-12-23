@@ -57,7 +57,12 @@ extension MacAgentPanePresenter {
         case .tool:
             return item.status == .failed ? "Tool call, failed. " : "Tool call. "
         case .diff:
-            return item.status == .failed ? "Edit, failed. " : "Edit. "
+            // Its counts, or the lines a read has, are no text of the card's.
+            let counts = MacAgentPaneMarks.title(item).split(separator: Character(MacAgentPaneMarks.field), omittingEmptySubsequences: false).dropFirst().prefix(2)
+            var kind = Self.editFlags(item).contains("r") ? "Read" : "Edit"
+            if item.status == .failed { kind += ", failed" }
+            for count in counts where !count.isEmpty { kind += ", " + count }
+            return kind + ". "
         default: return nil
         }
     }
