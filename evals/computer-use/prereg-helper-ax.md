@@ -129,3 +129,8 @@ trials keep 25 s and are judged as written. `--focus` (which element is told to 
 cmux shows its copy. So the finished session 1 (5c06146c) counts together with sessions 2 and 3 (0c146ac0), and the report also gives each head's counts. agent-desktop's
 session 1 was stopped after 19 trials to free the Mac for a check of a fix; those rows are set aside, unscored, and its session 1 runs whole on 0c146ac0. No task, check or
 limit changed.
+
+**Added 2026-12-22, during the scored sessions, which stopped after agent-desktop's session 1 on direct.** `--grid` compares cmux's copy on the base (cbd98326) with the copy on the
+branch (c45cf977: 0c146ac0 with its follow-up), action by action in five window states, because one press that worked on the base was found lost on the branch. It judges the copy, not
+direct, and changes no criterion. A first pass has two rounds, a second two more; cua-driver and Peekaboo skip controls whose twin they do run. The old copy gives the AppKit slider no
+name, so there it is found as the one slider that is not Priority.
