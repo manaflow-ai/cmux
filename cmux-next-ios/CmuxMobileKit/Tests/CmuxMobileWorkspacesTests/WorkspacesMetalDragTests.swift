@@ -7,7 +7,8 @@ import Testing
 
 /// The Metal list's drag (`WorkspacesMetalController+Drag.swift`): the renderer's proposal over a row becomes the
 /// gap the owner sends (`WorkspaceDropGap`, the rules the UICollectionView list's `theGapFollowsTheFingerNotThePlaceholder`
-/// and its siblings check), and a proposal out of the dragged row's lane stops at the lane's end.
+/// and its siblings check); a place out of the dragged row's lane is refused, as in the UIKit list; with the finger,
+/// the slot and a closing gap's split are the UIKit list's.
 @MainActor
 struct WorkspacesMetalDragTests {
     static func row(_ id: String, mac: String = "mac-1", group: MacWorkspaceGroup? = nil) -> WorkspacesListItem {
@@ -50,20 +51,17 @@ struct WorkspacesMetalDragTests {
         #expect(top.gap.below == .workspace("a"))
     }
 
-    @Test func outOfTheLaneTheGapStopsAtItsEnd() throws {
-        // Two Macs' rows in one section: mac-1's c dragged over mac-2's x stops after b, mac-1's last row.
+    @Test func outOfTheLaneThePlaceIsRefused() throws {
+        // Two Macs' rows in one section: mac-1's c over mac-2's y has no place (the UIKit list forbids it, no line).
         let items: WorkspacesListItems = ["ws.a": Self.row("a"), "ws.b": Self.row("b"), "ws.c": Self.row("c"),
                                                    "ws.x": Self.row("x", mac: "mac-2"), "ws.y": Self.row("y", mac: "mac-2")]
         let order = ["ws.c", "ws.a", "ws.b", "ws.x", "ws.y"]
         let shown = Self.listItems([("recent", order)])
         let drag = Self.drag("ws.c", items: items)
         let list = order.filter { $0 != drag.id }
-        let accepted = try #require(WorkspacesMetalController.resolve(ListDropProposal(rowID: "ws.y", region: .after), over: shown["ws.y"]!,
-                                                                      drag: drag, list: list, items: items, sections: ["recent"]))
-        #expect(accepted.proposal == ListDropProposal(rowID: "ws.b", region: .after))
-        #expect(accepted.gap.above == .workspace("b"))
-        #expect(accepted.gap.below == nil)
-        // Another section above (Pinned): the lane's top.
+        #expect(WorkspacesMetalController.resolve(ListDropProposal(rowID: "ws.y", region: .after), over: shown["ws.y"]!,
+                                                  drag: drag, list: list, items: items, sections: ["recent"]) == nil)
+        // Another section above (Pinned): the section's top, as the UIKit list counts the finger above it.
         let pinned = Self.listItems([("pinned", ["ws.p"]), ("recent", order)])
         let up = try #require(WorkspacesMetalController.resolve(ListDropProposal(rowID: "ws.p", region: .before), over: pinned["ws.p"]!,
                                                                 drag: drag, list: list, items: items, sections: ["pinned", "recent"]))
@@ -97,14 +95,76 @@ struct WorkspacesMetalDragTests {
         #expect(into.gap.into == "g")
     }
 
-    @Test func theEnginesSlotIsCountedInTheRowsSection() {
-        let items: WorkspacesListItems = ["ws.a": Self.row("a"), "ws.b": Self.row("b"), "ws.c": Self.row("c")]
-        let drag = Self.drag("ws.a", items: items)
-        let list = ["ws.b", "ws.c"]
-        // Every shown row without a: Pinned's title and p, then the list's title, b and c. Slot 4: after b.
-        let engine = ["title.pinned", "ws.p", "title.recent", "ws.b", "ws.c"]
-        #expect(WorkspacesMetalController.localIndex(of: 4, in: "recent", drag: drag, list: list, engineItems: engine) == 1)
-        #expect(WorkspacesMetalController.localIndex(of: 2, in: "pinned", drag: drag, list: list, engineItems: engine) == nil)
+    /// Rows of 40 pt from y 0, in order.
+    static func frames(_ order: [String]) -> (String) -> CGRect? {
+        { id in order.firstIndex(of: id).map { CGRect(x: 0, y: CGFloat($0) * 40, width: 300, height: 40) } }
+    }
+
+    @Test func theFingerCountsTheRowsWhoseMiddleIsAboveIt() {
+        let frame = Self.frames(["ws.b", "ws.c", "ws.d"])
+        #expect(WorkspacesMetalController.fingerSlot(10, list: ["ws.b", "ws.c", "ws.d"], frame: frame) == 0)
+        #expect(WorkspacesMetalController.fingerSlot(21, list: ["ws.b", "ws.c", "ws.d"], frame: frame) == 1)
+        #expect(WorkspacesMetalController.fingerSlot(59, list: ["ws.b", "ws.c", "ws.d"], frame: frame) == 1)
+        #expect(WorkspacesMetalController.fingerSlot(500, list: ["ws.b", "ws.c", "ws.d"], frame: frame) == 3)
+    }
+
+    @Test func underAGroupTheFingerSplitsTheGapAsTheUIKitListDoes() throws {
+        let group = MacWorkspaceGroup(id: "g", name: "G")
+        let header = WorkspaceGroupHeaderModel(group: group, macID: "mac-1", count: 1, canEdit: true)
+        let items: WorkspacesListItems = ["group.g": .group(header), "ws.m": Self.row("m", group: group),
+                                          "ws.o": Self.row("o"), "ws.d": Self.row("d")]
+        let order = ["group.g", "ws.m", "ws.o", "ws.d"]
+        let shown = Self.listItems([("recent", order)])
+        let drag = Self.drag("ws.d", items: items)
+        let list = order.filter { $0 != drag.id }
+        // Cells: g 0...40, m 40...80, o 80...120 (d's own slot after them). The gap after m runs from m's middle (60)
+        // to o's (100): its upper half (to 80) joins the group, whatever the engine's region says.
+        let frame = Self.frames(order)
+        func at(_ y: CGFloat) throws -> WorkspacesMetalController.Accepted {
+            try #require(WorkspacesMetalController.resolve(ListDropProposal(rowID: "ws.o", region: .before), over: shown["ws.o"]!,
+                                                           drag: drag, list: list, items: items, sections: ["recent"],
+                                                           finger: y, frame: frame))
+        }
+        let joins = try at(75)
+        #expect(joins.slot == 2 && joins.gap.inner && joins.closes == "g")
+        let leaves = try at(85)
+        #expect(leaves.slot == 2 && !leaves.gap.inner)
+        #expect(WorkspacesMetalController.moves(joins, own: 3, group: nil))
+        #expect(WorkspacesMetalController.moves(leaves, own: 3, group: nil))
+    }
+
+    @Test func atItsOwnPlaceADropMovesOnlyIntoOrOutOfTheGroupAbove() throws {
+        let group = MacWorkspaceGroup(id: "g", name: "G")
+        let header = WorkspaceGroupHeaderModel(group: group, macID: "mac-1", count: 1, canEdit: true)
+        let items: WorkspacesListItems = ["group.g": .group(header), "ws.m": Self.row("m", group: group),
+                                          "ws.o": Self.row("o"), "ws.d": Self.row("d")]
+        let order = ["group.g", "ws.m", "ws.o", "ws.d"]
+        let shown = Self.listItems([("recent", order)])
+        // o (no group) at its own slot (2) under the group's last row.
+        let drag = Self.drag("ws.o", items: items)
+        let list = order.filter { $0 != drag.id }
+        let frame = Self.frames(order)
+        func at(_ y: CGFloat) throws -> WorkspacesMetalController.Accepted {
+            try #require(WorkspacesMetalController.resolve(ListDropProposal(rowID: "ws.d", region: .before), over: shown["ws.d"]!,
+                                                           drag: drag, list: list, items: items, sections: ["recent"],
+                                                           finger: y, frame: frame))
+        }
+        // The gap after m runs from m's middle (60) to d's (140): the split is at 100.
+        let stays = try at(110)
+        #expect(stays.slot == 2 && !stays.gap.inner)
+        #expect(!WorkspacesMetalController.moves(stays, own: 2, group: nil), "its own place, its own group: no line, no drop")
+        let joins = try at(90)
+        #expect(joins.slot == 2 && joins.gap.inner)
+        #expect(WorkspacesMetalController.moves(joins, own: 2, group: nil), "its own place, into the group above")
+    }
+
+    @Test func theLineIsTheUIKitListsLine() {
+        let color = ListColor(r: 0, g: 0.5, b: 1)
+        let line = WorkspacesMetalController.dropLine(y: 100, inner: false, width: 402, color: color)
+        #expect(line.frame == CGRect(x: 20, y: 98.5, width: 362, height: 3))
+        #expect(line.radius == 1.5)
+        let inner = WorkspacesMetalController.dropLine(y: 100, inner: true, width: 402, color: color)
+        #expect(inner.frame == CGRect(x: 44, y: 98.5, width: 338, height: 3))
     }
 }
 #endif

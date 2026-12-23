@@ -7,16 +7,17 @@ import UIKit
 
 private let dragLog = Logger(subsystem: "dev.cmux.mobile", category: "workspaces-metal-drag")
 
-/// Drag to reorder in the Metal list: the same rules as the UICollectionView list's
-/// (cmux-next-ios/docs/workspace-drag-reorder.md, `WorkspacesCollection+Drag.swift`), with the renderer's own drag:
-/// a long press then a move lifts the row, the rows part around a gap that follows the finger, and the row settles
-/// into its slot on the drop.
+/// Drag to reorder in the Metal list, as the UICollectionView list drags
+/// (cmux-next-ios/docs/workspace-drag-reorder.md, `WorkspacesCollection+Drag.swift`): a long press then a move lifts
+/// the row, the other rows hold still and its own slot stays empty (`ListLayoutEngine.dragKeepsSlots`), a line shows
+/// where it lands, and on the drop the order changes at once while the row flies from the finger into its slot.
 ///
-/// The places a row may land, and the gap's neighbours as the owner names them, are `WorkspaceDropGapNaming`'s (one
-/// set of rules for both lists); the owner plans the drop on the Mac (`row_drop`) and answers; the list holds its
-/// models from the lift until a model shows the drop (`WorkspacesRowDropHolding`). Out of the row's lane (another
-/// Mac's rows, the other tier, another section) the gap stops at the lane's nearest end, so the gap always shows
-/// where the row lands.
+/// The place is the finger's among the still rows, counted as the UIKit list counts it (the rows whose middle is above
+/// the finger), with the same split for a gap that closes a group; the places a row may land and the gap's neighbours
+/// are `WorkspaceDropGapNaming`'s (one set of rules for both lists). Out of the row's lane (another Mac's rows, the
+/// other tier) the place is refused and no line shows, as in the UIKit list. The owner plans the drop on the Mac
+/// (`row_drop`) and answers; the list holds its models from the lift until a model shows the drop
+/// (`WorkspacesRowDropHolding`).
 extension WorkspacesMetalController: @preconcurrency ListDragDelegate {
     func listCanDrag(_ row: ListRow) -> Bool {
         guard let lift = liftable(row) else {
@@ -45,13 +46,30 @@ extension WorkspacesMetalController: @preconcurrency ListDragDelegate {
     }
 
     func listValidateDrop(_ proposal: ListDropProposal, dragging: ListItem, over: ListItem) -> ListDropProposal? {
-        guard var drag = rowDrag, let list = itemsWithout(drag) else { return nil }
-        let accepted = Self.resolve(proposal, over: over, drag: drag, list: list, items: items,
-                                    sections: shownSections.map(\.id))
+        guard var drag = rowDrag, let rows = itemsWithout(drag) else {
+            clearDropLine()
+            return nil
+        }
+        let finger = list?.engine.dragPointer?.y
+        let accepted = Self.resolve(proposal, over: over, drag: drag, list: rows, items: items,
+                                    sections: shownSections.map(\.id), finger: finger) { [weak self] id in self?.cellFrame(of: id) }
         drag.gap = accepted?.gap
         drag.intoHeader = accepted?.into
+        drag.destination = accepted?.slot.flatMap { slot in
+            shownSections.firstIndex { $0.id == drag.section }.map { IndexPath(item: slot, section: $0) }
+        }
+        drag.moves = accepted.map { Self.moves($0, own: ownIndex(of: drag), group: Self.draggedGroup(drag)) } ?? false
         rowDrag = drag
-        showJoined(accepted.flatMap { $0.into ?? WorkspaceDropGapNaming.joinedHeader($0.gap, sections: shownSections, items: items) })
+        // The header a drop goes into, or whose group a moving drop joins, highlighted; a line where a moving drop lands.
+        let joins = accepted.flatMap { accepted in
+            accepted.into ?? (drag.moves ? WorkspaceDropGapNaming.joinedHeader(accepted.gap, sections: shownSections, items: items) : nil)
+        }
+        showJoined(joins)
+        if let accepted, accepted.into == nil, drag.moves, let slot = accepted.slot {
+            showDropLine(rows: rows, at: slot, inner: accepted.gap.inner, own: ownIndex(of: drag) == slot ? drag.id : nil)
+        } else {
+            clearDropLine()
+        }
         return accepted?.proposal
     }
 
@@ -62,6 +80,7 @@ extension WorkspacesMetalController: @preconcurrency ListDragDelegate {
 
     func listPerformDrop(_ row: ListRow, at target: ListDropTarget) {
         showJoined(nil)
+        clearDropLine()
         guard var drag = rowDrag, drag.id == row.id, let gap = drag.gap,
               let section = shownSections.firstIndex(where: { $0.id == drag.section }) else {
             finishDrag()
@@ -82,8 +101,8 @@ extension WorkspacesMetalController: @preconcurrency ListDragDelegate {
                 while end < order.count, case let .row(model)? = items[order[end]], model.workspace.group?.id == header.group.id { end += 1 }
                 order.insert(drag.id, at: end)
             }
-        } else if let at = Self.localIndex(of: target.insertionIndex, in: target.sectionID, drag: drag, list: order, engineItems: shownRowsWithoutDragged()) {
-            order.insert(drag.id, at: at)
+        } else if let destination = drag.destination {
+            order.insert(drag.id, at: min(max(destination.item, 0), order.count))
         } else {
             order = sections[section].items
         }
@@ -92,9 +111,11 @@ extension WorkspacesMetalController: @preconcurrency ListDragDelegate {
         let settle = DropSettle(id: drag.id, above: at.flatMap { $0 > 0 ? order[$0 - 1] : nil },
                                 below: at.flatMap { $0 + 1 < order.count ? order[$0 + 1] : nil }, hidden: hidden,
                                 deadline: CACurrentMediaTime() + WorkspacesListController.settleLimit)
-        let moved = sections != shownSections
-        if moved {
-            // The row lands in the gap in this frame (the renderer settles it there from the finger).
+        let reordered = sections != shownSections
+        // At its own place a drop can still move the row into or out of the group above it.
+        let moved = reordered || (drag.intoHeader == nil && drag.moves)
+        if reordered {
+            // The row lands in its slot in this frame (the renderer flies it there from the finger).
             if hidden { items[drag.id] = nil }
             showDropped(sections)
         }
@@ -114,6 +135,7 @@ extension WorkspacesMetalController: @preconcurrency ListDragDelegate {
 
     func listDragCancelled(_ row: ListRow) {
         showJoined(nil)
+        clearDropLine()
         dragLog.debug("drag cancelled \(row.id, privacy: .public)")
         finishDrag()
     }
@@ -127,73 +149,89 @@ extension WorkspacesMetalController: @preconcurrency ListDragDelegate {
         }
     }
 
-    /// Shows `sections` (the shown order with the dropped row moved) at once, with no model.
+    /// Shows `sections` (the shown order with the dropped row moved) at once, with no model, unanimated as the UIKit
+    /// list applies it; the engine flies the dropped row from the finger (unless motion is reduced).
     func showDropped(_ sections: [ListSectionIDs]) {
         shownSections = sections
+        rules.deferredSections = nil
         forgetShownModel()
-        show(animated: true)
+        show(animated: false)
     }
 
     // MARK: Where a proposal lands
 
-    /// A proposal the list accepts: the proposal to show (redirected into the lane), the gap it names and the
-    /// group header it goes into.
+    /// A proposal the list accepts: the proposal to show, the gap it names, the group header it goes into, the slot
+    /// (in the section without the row) and, for a gap that closes a group, that group (nil: none, or no group).
     struct Accepted: Equatable {
         var proposal: ListDropProposal
         var gap: WorkspaceDropGap
         var into: String?
+        var slot: Int?
+        var closes: String?
     }
 
     /// The renderer's proposal over `over` as the list takes it. Into a header of the row's lane: into its group.
-    /// Between rows: the gap at that slot of the dragged row's section, if the row may land there; out of its lane,
-    /// the lane's nearest end. Nil: the section has no place for the row.
+    /// Otherwise the slot of the row's section: with `finger` (viewport y) and `frame` (a row's cell in viewport
+    /// coordinates), the rows whose middle is above the finger, and a gap that closes a group joins it above the
+    /// middle of the stretch from the group's last row's middle to the next row's (a header's into band), as the
+    /// UIKit list counts; without them, the proposal's slot. Another section's rows: the section's end on that side.
+    /// Nil: the slot is out of the row's lane, or the section has no place for it.
     static func resolve(_ proposal: ListDropProposal, over: ListItem, drag: RowDrag, list: [String],
-                        items: WorkspacesListItems, sections: [String]) -> Accepted? {
+                        items: WorkspacesListItems, sections: [String], finger: CGFloat? = nil,
+                        frame: ((String) -> CGRect?)? = nil) -> Accepted? {
         if proposal.region == .into, let header = WorkspaceDropGapNaming.intoGroup(over.row.id, of: drag, items: items) {
             return Accepted(proposal: proposal, gap: WorkspaceDropGap(into: header.group.id), into: over.row.id)
         }
-        guard let lane = WorkspaceDropGapNaming.lane(of: drag, list: list, items: items) else { return nil }
-        // The slot in the section without the row.
         let slot: Int
-        if over.sectionID == drag.section, let at = list.firstIndex(of: over.row.id) {
+        if let finger, let frame {
+            slot = fingerSlot(finger, list: list, frame: frame)
+        } else if over.sectionID == drag.section, let at = list.firstIndex(of: over.row.id) {
             slot = proposal.region == .before ? at : at + 1
         } else {
-            // Another section: its end that faces the row's section.
             let above = (sections.firstIndex(of: over.sectionID) ?? 0) < (sections.firstIndex(of: drag.section) ?? 0)
-            slot = above ? lane.lowerBound : lane.upperBound
+            slot = above ? 0 : list.count
         }
-        let clamped = min(max(slot, lane.lowerBound), lane.upperBound)
-        // Redirected, the proposal names the lane's own row at that end (a row of another lane, or another section's,
-        // would put the gap in its place: before a header is the section above).
-        let shown: ListDropProposal
-        if over.sectionID == drag.section, clamped == slot, proposal.region != .into {
-            shown = proposal
-        } else if clamped == lane.upperBound {
-            shown = ListDropProposal(rowID: list[clamped - 1], region: .after)
-        } else {
-            shown = ListDropProposal(rowID: list[clamped], region: .before)
+        var closes: String?
+        let gap = WorkspaceDropGapNaming.gap(for: drag, list: list, at: slot, items: items) { aboveID, belowID in
+            if case let .row(above)? = items[aboveID] { closes = above.workspace.group?.id }
+            guard let finger, let frame else {
+                // No finger: the lower half of the group's last row joins it.
+                return proposal.rowID == aboveID && proposal.region == .after
+            }
+            guard let last = frame(aboveID) else { return false }
+            let bottom: CGFloat = belowID.flatMap { id in
+                frame(id).map { next -> CGFloat in
+                    if case .group? = items[id] { return next.minY + next.height * 0.25 }
+                    return next.midY
+                }
+            } ?? (last.maxY + last.height)
+            return finger < (last.midY + bottom) / 2
         }
-        let gap = WorkspaceDropGapNaming.gap(for: drag, list: list, at: clamped, items: items) { aboveID, _ in
-            // The finger's row's lower half under a group's last row: the gap's upper half (it joins the group).
-            shown.rowID == aboveID && shown.region == .after
-        }
-        guard let gap else { return nil }
-        return Accepted(proposal: shown, gap: gap, into: nil)
+        // Out of the lane (gap: nil) the UIKit list refuses the place, with no line.
+        guard let gap, list.indices.contains(slot) || slot == list.count, !list.isEmpty else { return nil }
+        // The engine's target names a row of the section beside the slot (never the dragged row).
+        let shown = slot < list.count ? ListDropProposal(rowID: list[slot], region: .before)
+            : ListDropProposal(rowID: list[slot - 1], region: .after)
+        return Accepted(proposal: shown, gap: gap, into: nil, slot: slot, closes: closes)
     }
 
-    /// The section-local slot of an engine target (an index into every shown row without the dragged one).
-    static func localIndex(of insertionIndex: Int, in sectionID: String, drag: RowDrag, list: [String], engineItems: [String]) -> Int? {
-        guard sectionID == drag.section else { return nil }
-        let before = engineItems.prefix(max(0, min(insertionIndex, engineItems.count)))
-        let inSection = Set(list)
-        return min(before.reduce(0) { $0 + (inSection.contains($1) ? 1 : 0) }, list.count)
+    /// The UIKit list's destination: the count of the section's rows (without the dragged one) whose middle is above
+    /// the finger.
+    static func fingerSlot(_ finger: CGFloat, list: [String], frame: (String) -> CGRect?) -> Int {
+        var low = 0, high = list.count
+        while low < high {
+            let mid = (low + high) / 2
+            if let cell = frame(list[mid]), cell.midY < finger { low = mid + 1 } else { high = mid }
+        }
+        return low
     }
 
-    /// Every row the renderer shows, in order, without the dragged one (what its target indexes).
-    private func shownRowsWithoutDragged() -> [String] {
-        guard let view = list else { return [] }
-        let dragged = rowDrag?.id
-        return view.engine.items.map(\.row.id).filter { $0 != dragged }
+    /// Whether a drop at `accepted` changes the row's place or its group (the UIKit list's `moves`): anywhere but its
+    /// own slot, or at its own slot when the gap there joins or leaves the group above.
+    static func moves(_ accepted: Accepted, own: Int?, group: String?) -> Bool {
+        if accepted.into != nil { return true }
+        guard let slot = accepted.slot else { return false }
+        return own != slot || accepted.closes.map { (accepted.gap.inner ? $0 : nil) != group } == true
     }
 
     /// The section's items with the dragged row taken out (where the gap is counted).

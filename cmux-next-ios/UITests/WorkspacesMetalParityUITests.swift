@@ -80,7 +80,12 @@ final class WorkspacesMetalParityUITests: XCTestCase {
             pause(2)
             let before = order(app)
             // The first draggable row: the top row of the list's own section (after Needs You and Pinned).
-            let first = rows.allElementsBoundByIndex.filter { $0.isHittable }.sorted { $0.frame.minY < $1.frame.minY }
+            // On screen by frame, between the bar and the composer: the UIKit list's cells are never `isHittable` to
+            // XCUITest (full-list views sit over the collection view), and the press goes to a coordinate anyway.
+            let window = app.windows.firstMatch.frame
+            let first = rows.allElementsBoundByIndex
+                .filter { $0.frame.minY >= window.minY + 120 && $0.frame.maxY <= window.minY + window.height * 0.8 }
+                .sorted { $0.frame.minY < $1.frame.minY }
             // No row to lift fails the test (it returned early before, and passed with nothing dragged).
             let from = try XCTUnwrap(first.dropFirst(first.count / 3).first, "\(list): a row to lift")
             mark("autoscroll", list, "lift \(from.identifier)")

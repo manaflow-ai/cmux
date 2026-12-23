@@ -212,6 +212,8 @@ final class WorkspacesMetalController: NSObject {
         list.surface.backgroundColor = nil
         list.backgroundColor = .clear
         list.engine.dragDelegate = self
+        // The UIKit list's drag: rows hold still, a line shows the place (`WorkspacesMetalController+DropLine.swift`).
+        list.engine.dragKeepsSlots = true
         list.engine.overscan = 1
         // The top inset is UIKit's, as the UICollectionView list's: the navigation bar's scroll-edge look and its
         // search drawer (the pull that reveals it, the field over an empty list) follow the list.

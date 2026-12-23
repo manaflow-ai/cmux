@@ -16,7 +16,9 @@ import UIKit
     /// The search field's height in the drawer.
     static let field: CGFloat = 54
 
-    private func shown(rows: Int) -> (UIWindow, UIScrollView?) {
+    /// The window, the list's scroll view and the controller, which the caller keeps: the drawer's registry asks it
+    /// weakly whether the list has rows, and a controller gone answers "none" (a tucked list read as empty).
+    private func shown(rows: Int) -> (UIWindow, UIScrollView?, WorkspacesMetalController) {
         let store = AppStore.mock()
         let creator = WorkspaceCreator(store: store, backend: MockWorkspaceCreationBackend(latency: .zero))
         let owner = WorkspacesList(store: store, creator: creator, open: { _ in })
@@ -40,12 +42,12 @@ import UIKit
                           animated: false, membershipKey: 0)
         window.layoutIfNeeded()
         RunLoop.current.run(until: Date().addingTimeInterval(0.02))
-        return (window, controller.list?.scrollView)
+        return (window, controller.list?.scrollView, controller)
     }
 
     @Test func anEmptyListKeepsTheDrawerOpen() throws {
-        let (window, scroll) = shown(rows: 0)
-        defer { window.isHidden = true }
+        let (window, scroll, controller) = shown(rows: 0)
+        defer { window.isHidden = true; withExtendedLifetime(controller) {} }
         let list = try #require(scroll)
         #expect(PullDownSearchLists.contains(list))
         #expect(PullDownSearchLists.isEmpty(list), "content \(list.contentSize.height) in \(list.bounds.height)")
@@ -54,8 +56,8 @@ import UIKit
     /// A list with rows tucks the field, five rows (far from filling the screen) as fifty.
     @Test(arguments: [5, 50])
     func aListWithRowsTucksTheField(_ rows: Int) throws {
-        let (window, scroll) = shown(rows: rows)
-        defer { window.isHidden = true }
+        let (window, scroll, controller) = shown(rows: rows)
+        defer { window.isHidden = true; withExtendedLifetime(controller) {} }
         let list = try #require(scroll)
         #expect(!PullDownSearchLists.isEmpty(list), "content \(list.contentSize.height) in \(list.bounds.height)")
     }
@@ -65,8 +67,8 @@ import UIKit
     /// closed and stayed closed over the empty list.
     @Test(arguments: [0, 50])
     func aRestingListStaysAtItsTopAsTheInsetsArrive(_ rows: Int) throws {
-        let (window, scroll) = shown(rows: rows)
-        defer { window.isHidden = true }
+        let (window, scroll, controller) = shown(rows: rows)
+        defer { window.isHidden = true; withExtendedLifetime(controller) {} }
         let list = try #require(scroll)
         #expect(abs(list.contentOffset.y + list.adjustedContentInset.top) < 0.5)
         list.contentInset.top += 170
@@ -83,12 +85,12 @@ import UIKit
     /// open again, as the UICollectionView list's empty screen shows Search (the list bench's empty still,
     /// 2026-12-22: the Metal screen kept the drawer closed). Rows, however few, or a finger on the list leave it closed.
     @Test func aListWhoseRowsWentOpensTheTuckedDrawer() throws {
-        let (window, scroll) = shown(rows: 5)
-        defer { window.isHidden = true }
+        let (window, scroll, controller) = shown(rows: 5)
+        defer { window.isHidden = true; withExtendedLifetime(controller) {} }
         let list = try #require(scroll)
         #expect(!PullDownSearchLists.needsReveal(Self.field, over: list, fieldHidden: true))
-        let (empty, emptyScroll) = shown(rows: 0)
-        defer { empty.isHidden = true }
+        let (empty, emptyScroll, emptyController) = shown(rows: 0)
+        defer { empty.isHidden = true; withExtendedLifetime(emptyController) {} }
         let emptyList = try #require(emptyScroll)
         #expect(PullDownSearchLists.needsReveal(Self.field, over: emptyList, fieldHidden: true),
                 "content \(emptyList.contentSize.height), offset \(emptyList.contentOffset.y)")
