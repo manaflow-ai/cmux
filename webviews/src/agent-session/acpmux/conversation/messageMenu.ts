@@ -492,7 +492,9 @@ export function installMessageMenuReporter(
     const target = event.target as Element | null;
     // A read-only transcript (a guest's) has no owner menu: report nothing from inside it.
     if (target?.closest?.("[data-read-only-transcript]")) return;
-    const rowId = target?.closest?.("[data-row-id]")?.getAttribute("data-row-id");
+    // `data-menu-row`: a part of a message that is drawn apart from its row (metalRows/AppCards.tsx).
+    const row = target?.closest?.<HTMLElement>("[data-row-id], [data-menu-row]")?.dataset;
+    const rowId = row?.rowId ?? row?.menuRow;
     const opens = target?.closest?.<HTMLElement>("[data-open-image]") ?? undefined;
     const picture = opens?.querySelector("img") ?? target?.closest?.("img") ?? undefined;
     const part = menuPartAt(target);

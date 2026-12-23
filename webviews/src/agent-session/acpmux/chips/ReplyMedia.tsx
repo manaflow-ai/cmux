@@ -24,7 +24,7 @@ import { useT } from "../i18n";
 import { Close, Expand, OpenTab, PlayTriangle } from "../conversation/icons";
 import { callChipHost } from "./host";
 import { usePathInfo, useReplyPolicy } from "./linkStore";
-import { useNearViewport } from "../useNearViewport";
+import { useFrameNear, useNearViewport } from "../useNearViewport";
 import { isDeniedPath, pathName } from "./paths";
 import { MEDIA_PREVIEW_DWELL, useHoverIntent } from "../../../ui/hoverIntent";
 import { movedFrom, slidUnderStillPointer, trackPointerRest, type PointerPlace } from "../../../ui/scrollHover";
@@ -129,7 +129,7 @@ function HostRemoteMedia({ url, alt, fallback }: { url: string; alt: string; fal
   const parsed = webURL(url);
   const kind = mediaKind(parsed?.pathname ?? "") ?? "video";
   const [frame, setFrame] = useState<HTMLSpanElement | null>(null);
-  const near = useNearViewport(frame);
+  const near = useFrameNear(frame);
   const auto = policy.remoteImages === "always" || loadsMediaWithoutClick(url, policy);
   const { src, state, load, fail } = useMediaLoad(url, near && auto);
   const host = parsed?.host;

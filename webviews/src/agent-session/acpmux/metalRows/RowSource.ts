@@ -5,7 +5,7 @@
 import { transcriptGapScale } from "../chatDisplay";
 import { OPEN, type ReferenceScope } from "../conversation/bareReferences";
 import { disclosureRevision, rowsChangedSince } from "../conversation/disclosureStore";
-import { DATE, WORKED, WORKING } from "../conversation/turns";
+import { DATE, RENDER, WORKED, WORKING } from "../conversation/turns";
 import { isLastFooter, isOverlayFooter, nextDrawnRow, prevDrawnRow, type AcpmuxRow } from "../model";
 import { sameJson } from "../sameJson";
 import { sameActions, type MetalActions } from "./actions";
@@ -926,8 +926,8 @@ function firstOf<One>(waiting: One[], size: (one: One) => number, most: number):
   return end > 0 ? waiting.splice(0, end) : undefined;
 }
 
-/** Rows that also read `MetalTurnEnv`: a turn's header and its footer. */
-const TURN_KINDS = new Set([WORKED, WORKING, "turnSummary"]);
+/** Rows that also read `MetalTurnEnv`: a turn's header and its footer, and a render call's card. */
+const TURN_KINDS = new Set([WORKED, WORKING, "turnSummary", RENDER]);
 
 /** A part of the list's pieces, from `from` to `to`, and what stands there now. */
 type Part = { from: number; to: number; pieces: readonly Piece[] };

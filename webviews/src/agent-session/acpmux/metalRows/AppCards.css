@@ -1,0 +1,39 @@
+/* The page's own cards over the app's transcript, cut at what shows of it (AppCards.tsx). What else the page lays over that comes
+   after them in the page, and so over them. The layer is there where a card is, for the eye and for the pointer (`clip-path`). */
+.metal-cards {
+  position: absolute;
+  inset: 0;
+  z-index: var(--layer-raised);
+  pointer-events: none;
+}
+/* It scrolls for a wheel over a card, and what it shows does not: the app's transcript moves in its place. WebKit scrolls nothing
+   that takes no pointer, so it is cut to its cards rather than being open to the pointer in them alone. */
+.metal-cards__scroll {
+  position: absolute;
+  right: 0;
+  left: 0;
+  overflow: hidden scroll;
+  overscroll-behavior: none;
+  scrollbar-width: none;
+  pointer-events: auto;
+}
+.metal-cards__scroll::-webkit-scrollbar {
+  display: none;
+}
+.metal-cards__stage {
+  position: sticky;
+  top: 0;
+  overflow: clip;
+}
+/* Under a card, and 1px around it where its line and its round corners are, the chat's own ground, opaque: the app pictures the card
+   on it. */
+.metal-card {
+  position: absolute;
+  box-sizing: content-box;
+  padding: 1px;
+  background: var(--cmux-surface-solid, var(--agent-page-bg));
+}
+/* Its room has none of what stands around it. */
+.metal-card > .metal-card__own > * {
+  margin-block: 0;
+}

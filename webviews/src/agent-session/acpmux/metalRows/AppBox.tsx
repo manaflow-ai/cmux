@@ -2,11 +2,9 @@
 // transcript while that is scrolled half out. The page may have none of its own rows then.
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { transcriptClip } from "../conversation/selectionReplyModel";
+import { roomIn, scroller, watchRoom } from "./appRoom";
 import { onMetalEditing, type EditingAt } from "./asked";
 import "./AppEdit.css";
-
-const scroller = () => document.querySelector(".acpmux-scroll");
 
 /** How wide the transcript's rows are (conversation.css `.acpmux-row`). */
 function columnIn(shell: Element): number {
@@ -19,13 +17,6 @@ function columnIn(shell: Element): number {
   const { width } = row.getBoundingClientRect();
   row.remove();
   return width;
-}
-
-/** Where the pane is in the window, and from where to where its transcript shows. */
-function roomIn(shell: Element) {
-  const { left, top } = shell.getBoundingClientRect();
-  const { top: from, bottom: to } = transcriptClip(document, scroller());
-  return { left, top, from, to };
 }
 
 type Props = {
@@ -57,11 +48,7 @@ export function AppBox({ id, h = 0, share = 1, tall, children }: Props) {
   });
   useLayoutEffect(() => {
     measure();
-    if (typeof ResizeObserver !== "function") return;
-    const sizes = new ResizeObserver(() => measure());
-    for (const node of [content.current, scroller(), document.querySelector(".acpmux-dock")])
-      if (node) sizes.observe(node);
-    return () => sizes.disconnect();
+    return watchRoom(() => measure(), content.current);
   }, []);
 
   const top = Math.max(at?.y ?? 0, room.from);

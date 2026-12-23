@@ -3,6 +3,7 @@
 // (captureRow.ts), so no component's rules are written twice here.
 import { experimentArm } from "../../../experiments/experiment";
 import { chiefEnvelope } from "../conversation/chiefEnvelope";
+import { renderCall } from "../conversation/renderCall";
 import { hasTimestamp, timestampText } from "../conversation/timestamps";
 import { toolRunSummary } from "../conversation/toolRunSummary";
 import { turnCopyText } from "../conversation/turnCopy";
@@ -12,6 +13,7 @@ import {
   isEmptyFooter,
   isStopped,
   offersRetry,
+  RENDER,
   turnTimeKey,
   workedCallsText,
   workedCountsText,
@@ -71,9 +73,29 @@ export function projectRow(
       return running(row, env);
     case "turnSummary":
       return footer(row, env);
+    case RENDER:
+      return rendered(row, env);
     default:
       return undefined;
   }
+}
+
+/** A render call's card, the page's own (cards.ts); a call that changed an earlier one's page has none. */
+function rendered({ id, items }: AcpmuxRow, { markdown, turn }: MetalEnv): Drawn | undefined {
+  const tool = items?.[0]?.tool;
+  if (!markdown || !tool) return undefined;
+  const page = turn.renders?.get(tool.id);
+  const call = page?.calls.at(-1) ?? renderCall(tool);
+  if (!call || (page && page.first !== tool.id)) return nothing();
+  const { title: text = "" } = call;
+  const words = {
+    id,
+    text,
+    content: [{ type: "card" as const, tool, call }],
+    streaming: false,
+    options: markdown.reply,
+  };
+  return { ...rows({ id, v: 0, k: "text" }), words: [words] };
 }
 
 /** The unread line while it shows, and the recap of what came under it, read from its card. */

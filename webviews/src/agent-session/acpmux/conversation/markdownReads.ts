@@ -11,7 +11,8 @@ export type WordOptions = Omit<MarkdownOptions, "noteIds" | "notePrefix" | "over
 export type MarkdownPlace = {
   /** The turn a bare `#N` is read in; null outside a transcript. */
   scope: ReferenceScope | null;
-  /** The other machine an agent's message came from: "" when it names none, undefined for this Mac. */
+  /** In another agent's message, and the other machine it came from: "" when it names none, undefined for this Mac. */
+  message?: true;
   host?: string;
 };
 

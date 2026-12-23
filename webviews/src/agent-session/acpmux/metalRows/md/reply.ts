@@ -13,19 +13,20 @@ import {
   type MdBlock,
 } from "../../conversation/markdownModel";
 import { ReplyScan } from "../../conversation/replyScan";
-import { readBlock } from "./blocks";
+import { readBlock, readCall, type CallPart } from "./blocks";
 import { readFound, type FoundPart } from "./found";
 import { readBand, readLine, type PromptContent, type PromptPart } from "./prompt";
 import { Reading, type MarkdownEnv } from "./reading";
 import type { MetalBand, MetalBlock } from "./schema";
 import type { At } from "./spans";
 
-/** Markdown, or the `content` of a prompt, of which `text` is what a copy writes, or of what a call found. */
-export type Source = DrawnMarkdown & { content?: readonly (PromptContent[number] | FoundPart)[] };
+/** Markdown, or the `content` of a prompt, of which `text` is what a copy writes, of what a call found, or of its card. */
+export type Source = DrawnMarkdown & { content?: readonly (PromptContent[number] | FoundPart | CallPart)[] };
 export type ReplySource = Source & { env: MarkdownEnv };
 
-/** A block to read; one of a Markdown part has the part's options and folders. */
-type Placed = { block: MdBlock | PromptPart | FoundPart; opts?: InlineOptions; folders?: string };
+/** A block to read; one of a Markdown part has the part's options and folders. `key`: its place, when that is not its index. */
+type Placed = { key?: string; block: MdBlock | Part; opts?: InlineOptions; folders?: string };
+type Part = PromptPart | FoundPart | CallPart;
 
 type Read = { out: MetalBlock[]; reading: Reading; opts: InlineOptions; arriving: boolean; folders: string };
 
@@ -59,8 +60,11 @@ export class Reply {
   private kept = new Map<Placed["block"], Read>();
   private next: Map<Placed["block"], Read> | undefined;
 
-  /** `row`: the transcript row it is in. */
-  constructor(readonly row: string) {}
+  /** `row`: the transcript row it is in, `id`: its own. */
+  constructor(
+    readonly row: string,
+    private readonly id: string,
+  ) {}
 
   /** Reads `source`, until `over` at most; false when blocks are left to read, for another call. */
   read(source: ReplySource, over: () => boolean): boolean {
@@ -71,7 +75,7 @@ export class Reply {
     const last = blocks.length - 1;
     let done = 0;
     for (let index = next.size; index < blocks.length; index += 1) {
-      const { block, opts = this.opts!.value, folders = this.folders } = blocks[index]!;
+      const { key = `${index}`, block, opts = this.opts!.value, folders = this.folders } = blocks[index]!;
       const arriving = source.streaming && index === last;
       const held = this.kept.get(block);
       if (held && held.opts === opts && held.arriving === arriving && held.folders === folders && held.reading.stands) {
@@ -85,7 +89,10 @@ export class Reply {
       const open = arriving && block.type === "code" && block.open === true;
       const at = { reading, folders: folders ? folders.split("\n") : [], f: 0 };
       const stage = open ? "open" : source.plain ? "plain" : "final";
-      const out = isPart(block) ? readPart(block, at) : readBlock(block, { opts, at, stage, arriving });
+      const place = { row: this.row, path: `${this.id}|${key}` };
+      const out = isPart(block)
+        ? readPart(block, at, place)
+        : readBlock(block, { opts, at, stage, arriving, ...place });
       next.set(block, { out, reading, opts, arriving, folders });
       if (this.near) ask(reading);
     }
@@ -211,11 +218,13 @@ export class Reply {
   }
 }
 
-const PARTS: ReadonlySet<string> = new Set(["line", "band", "ready", "peek", "hits"]);
-const isPart = (block: Placed["block"]): block is PromptPart | FoundPart => PARTS.has(block.type);
+const PARTS: ReadonlySet<string> = new Set(["line", "band", "ready", "peek", "hits", "card"]);
+const isPart = (block: Placed["block"]): block is Part => PARTS.has(block.type);
 
-function readPart(part: PromptPart | FoundPart, at: At): MetalBlock[] {
+function readPart(part: Part, at: At, { row, path }: { row: string; path: string }): MetalBlock[] {
   switch (part.type) {
+    case "card":
+      return [readCall(part, at, row, path)];
     case "line":
       return [readLine(part, at)];
     case "band":

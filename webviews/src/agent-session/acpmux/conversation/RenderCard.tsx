@@ -19,6 +19,7 @@ import type { AcpmuxActivity } from "../model";
 import { ranRenders, rememberRanRender, renderRunKey, RenderActionContext, useRenderFrame } from "./renderFrame";
 import { RenderPages, renderCall, type RenderCall } from "./renderCall";
 import { renderFrameURL } from "./renderCardModel";
+import { CardCopy } from "../useNearViewport";
 /// The tallest a card draws until the reader expands it.
 const COLLAPSED_MAX_HEIGHT = 560;
 
@@ -76,6 +77,7 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
   const title = call.title ?? t("render.untitled");
   const tall = height > COLLAPSED_MAX_HEIGHT;
   const active = !!endpoint && running && !left;
+  const apart = useContext(CardCopy) === "apart";
   // Only the gallery supports passive HTML outside the native pane. Other replays
   // keep the original card and escaped source without granting Run or reading files.
   if (!endpoint && call.html && artifactGallery())
@@ -138,7 +140,7 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
           <pre className="cv-code-plain selectable">{call.html || call.path}</pre>
         </div>
       )}
-      {active && endpoint && effectiveHtml && (
+      {active && !apart && endpoint && effectiveHtml && (
         <div className="acpmux-render-card-well">
           <iframe
             ref={frame}

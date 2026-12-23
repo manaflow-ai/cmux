@@ -6,6 +6,7 @@ import { turnViewFrom } from "../src/agent-session/acpmux/conversation/turns";
 import { skillWords } from "../src/agent-session/acpmux/conversation/skillWords";
 import { translatorFor } from "../src/agent-session/acpmux/i18n";
 import type { Capture, MetalEnv } from "../src/agent-session/acpmux/metalRows/drawn";
+import { Cards } from "../src/agent-session/acpmux/metalRows/cards";
 import { Charts } from "../src/agent-session/acpmux/metalRows/charts";
 import { Clips } from "../src/agent-session/acpmux/metalRows/clips";
 import { Pictures } from "../src/agent-session/acpmux/metalRows/pictures";
@@ -32,6 +33,7 @@ const base: MetalEnv = {
     interrupted: false,
     capacityTurn: undefined,
     workingLabels: "",
+    renders: undefined,
   },
   wraps: { file: () => false, output: () => true },
   folds: undefined,
@@ -78,6 +80,7 @@ const markdown: MetalEnv["markdown"] = {
       () => {},
       () => {},
     ),
+    cards: new Cards(() => {}),
   },
   reply: {},
   prompt: (row) =>

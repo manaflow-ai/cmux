@@ -281,6 +281,8 @@ import {
 } from "./conversation/liveResizeStep";
 import { DOCK_NOTICE } from "./noticeSlotModel";
 import { chatSnapshotDock, showsChatSnapshot } from "./chatSnapshot/live";
+import { useMetalOnly } from "./metalRows/overTranscript";
+import { CardCopy } from "./useNearViewport";
 import {
   type DrawnHeight,
   type ReportDrawn,
@@ -780,9 +782,15 @@ export function VirtualTranscript(props: VirtualTranscriptProps) {
   // A working turn grows the transcript at its end: declare that layout move here so every
   // transcript (chat, pane, galleries), not only App.tsx, gets it.
   useStreamAppendDeclaration(props.working === true);
+  // Under the app's transcript this one's cards are not the ones the reader sees (metalRows/AppCards.tsx).
+  const covered = useMetalOnly();
   // Native TanStack Virtual chat scroller (list/TanStackTranscript.tsx) is the default.
   if (tanStackVirtualEnabled())
-    return <TanStackTranscriptMemo {...(stable as VirtualTranscriptProps)} references={references} />;
+    return (
+      <CardCopy.Provider value={covered ? "apart" : undefined}>
+        <TanStackTranscriptMemo {...(stable as VirtualTranscriptProps)} references={references} />
+      </CardCopy.Provider>
+    );
   if (anchoredListEnabled())
     return <AnchoredListMemo {...(stable as VirtualTranscriptProps)} references={references} />;
   return <TranscriptViewMemo {...(stable as VirtualTranscriptProps)} references={references} />;
