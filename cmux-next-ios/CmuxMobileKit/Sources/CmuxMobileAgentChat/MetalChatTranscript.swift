@@ -19,7 +19,11 @@ import UIKit
 /// reader's offset when they were not at the bottom.
 @MainActor
 final class MetalChatTranscript {
+    /// A test's own chat is drawn by Metal, whatever the switch says.
+    @TaskLocal static var isOnInThisTest = false
+
     static var isEnabled: Bool {
+        if isOnInThisTest { return true }
         if ProcessInfo.processInfo.environment["CMUX_METAL_TRANSCRIPT"] == "1" { return true }
         return DevSwitch.chatMetal.current() == "on"
     }
@@ -41,6 +45,12 @@ final class MetalChatTranscript {
     let context: () -> ChatRowContext?
     /// The action row's More menu, anchored on the tapped glyph.
     var moreButton: UIButton?
+    /// The reader moved, or the turns under them did (`MetalChatReader`): the chat screen works out Jump to bottom again.
+    var onReader: (() -> Void)?
+    /// An ask for the turns past an end is on its way.
+    var asksAhead = false
+    /// Jump to top put the reader at the first turn held: the ones before it wait for the reader's own scroll.
+    var restsAtTop = false
 
     /// Puts the Metal transcript over `list` (hidden) in `container`, in `area` (the space between the top chrome
     /// and the composer), when the switch is on.
@@ -49,6 +59,9 @@ final class MetalChatTranscript {
         guard isEnabled, let view = MetalChatLook.makeView() else { return nil }
         let transcript = MetalChatTranscript(view: view, store: store, surface: surface, context: context)
         list.isHidden = true
+        // The status bar's tap is this view's: with two takers on screen it goes to neither.
+        (list as? UIScrollView)?.scrollsToTop = false
+        view.surface.viewport.pinsFoot = true
         view.translatesAutoresizingMaskIntoConstraints = false
         container.insertSubview(view, aboveSubview: list)
         // A chat shorter than the screen sits on the composer, as the UIKit list's does: the view is as tall as its
@@ -70,7 +83,10 @@ final class MetalChatTranscript {
         let drawn = view.surface.onFrame
         view.surface.onFrame = { [weak transcript] in
             drawn?()
-            MainActor.assumeIsolated { transcript?.fitHeight() }
+            MainActor.assumeIsolated {
+                transcript?.fitHeight()
+                transcript?.readerMoved()
+            }
         }
         transcript.reload()
         transcript.observe()
@@ -132,6 +148,7 @@ final class MetalChatTranscript {
         targets = [:]
         questions = [:]
         images = MetalChatImages()
+        restsAtTop = false
         generation += 1
         reload()
         observe()
@@ -174,6 +191,8 @@ final class MetalChatTranscript {
             if let restInset { rest(bottom: restInset) }
         }
         apply(items)
+        // After the turns: a reader at the end of a window of the chat stays there as the rest comes in under them.
+        view.surface.viewport.goesOn = store.hasNewerHistory
         // The working line's time moves each second while it shows one.
         let ticking = built.contains { $0.rows.contains { if case .working(_, .some) = $0.kind { true } else { false } } }
         if ticking, !tickScheduled {

@@ -456,6 +456,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         // `chat.metal` / `CMUX_METAL_TRANSCRIPT=1`: the Metal transcript prototype in the list's place.
         metalTranscript = MetalChatTranscript.attachIfEnabled(store: list.store, surface: surface, container: view, list: scrollView, area: openArea,
                                                               context: { [weak self] in self?.list.context })
+        metalTranscript?.onReader = { [weak self] in self?.updateJump() }
         #endif
 
         if placement == .external {
@@ -1163,6 +1164,12 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
 
     func promptSent(_ sent: ChatSentPrompt) -> Bool {
         guard isViewLoaded, let window = view.window else { return false }
+        #if DEBUG
+        if let metalTranscript {
+            metalTranscript.jump(toTop: false, animated: true)
+            return true
+        }
+        #endif
         endSendFlight()
         guard sent.opensTurn else {
             // A steer or a queued message is drawn where it goes at once; a reader scrolled up is
@@ -2038,9 +2045,15 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         } else {
             // A following chat is on its newest row or on its way there (a chase, Jump to bottom).
             let following = surface.following && positionedInitially && !scrollView.isTracking
-            shown = jumpVisibility.update(offsetY: following ? bottomOffset.y : scrollView.contentOffset.y, minOffsetY: -pinnedTop,
-                                          maxOffsetY: bottomOffset.y + (list.endsBeforeNewest ? Self.farFromBottom : 0),
-                                          keyboardDragging: keyboardDragging)
+            var y = following ? bottomOffset.y : scrollView.contentOffset.y, top = -pinnedTop
+            var end = bottomOffset.y + (list.endsBeforeNewest ? Self.farFromBottom : 0)
+            #if DEBUG
+            if let metalTranscript {
+                (y, end) = metalTranscript.place(beyond: Self.farFromBottom)
+                top = 0
+            }
+            #endif
+            shown = jumpVisibility.update(offsetY: y, minOffsetY: top, maxOffsetY: end, keyboardDragging: keyboardDragging)
         }
         guard surface.showJump != shown else { return }
         // SwiftUI observes `showJump`, and this pass can run inside SwiftUI's graph update (the
@@ -2059,6 +2072,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         #if DEBUG
         noteMotion("jump", detail: String(format: "toTop=%d animated=%d from=%.2f bottom=%.2f by ", toTop ? 1 : 0, animated ? 1 : 0,
                                           scrollView.contentOffset.y, bottomOffset.y) + ChatMotionLog.callers())
+        if let metalTranscript { return metalTranscript.jump(toTop: toTop, animated: animated) }
         #endif
         // Jump to top asked again while one is on its way (a status bar tapped again and again, Aziz
         // 2026-12-15: "hitting jump to top in consecutive fashion in chief makes the app hang and crash"):

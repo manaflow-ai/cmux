@@ -165,6 +165,9 @@ public final class AgentChatSurface {
         }
     }
     @ObservationIgnored private var storedFollowing = true
+    /// Whether the Metal transcript's reader is at the newest turn, while it draws the chat over the list (`MetalChatReader`).
+    var metalAtNewest: Bool?
+    var atNewest: Bool { metalAtNewest ?? following }
     var showJump = false
     /// Jump to top was asked and holds while the store moves another page (`ChatTranscriptController.holdForTop`):
     /// the jump circle shows the wait.
@@ -716,7 +719,7 @@ public struct AgentChatTranscript: View {
     /// Tells the store whether the person reads the chat in this view now.
     private func updateReading(onScreen: Bool) {
         reader.show(store, reading: ChatReader.reads(onScreen: onScreen, active: scenePhase == .active,
-                                                     following: surface.following, faceHidden: faceHidden,
+                                                     following: surface.atNewest, faceHidden: faceHidden,
                                                      pageAway: pageAway, covered: covered))
     }
 
@@ -821,7 +824,7 @@ public struct AgentChatTranscript: View {
         .onAppear { onScreen = true; updateReading(onScreen: true) }
         .onDisappear { onScreen = false; updateReading(onScreen: false) }
         .onChange(of: scenePhase) { updateReading(onScreen: onScreen) }
-        .onChange(of: surface.following) { updateReading(onScreen: onScreen) }
+        .onChange(of: surface.atNewest) { updateReading(onScreen: onScreen) }
         .onChange(of: faceHidden) { updateReading(onScreen: onScreen) }
         .onChange(of: pageAway) { updateReading(onScreen: onScreen) }
         .onChange(of: covered) { updateReading(onScreen: onScreen) }

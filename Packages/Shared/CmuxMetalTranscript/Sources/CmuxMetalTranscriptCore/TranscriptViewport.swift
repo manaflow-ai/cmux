@@ -45,9 +45,14 @@ public final class TranscriptViewport {
     /// Whether the reader who got here by scrolling is at the chat's end, to stay there.
     public var isAtEnd: Bool { isAtBottom && !goesOn }
 
+    /// A reader who is not at the end keeps what stands at the view's foot there as its height changes, not what stands at its
+    /// top: the phone's keyboard and composer rise under the chat and cover its top.
+    public var pinsFoot = false
+
     public func setHeight(_ newHeight: Double) {
+        let grew = height > 0 && pinsFoot ? newHeight - height : 0
         height = newHeight
-        if followsBottom { offset = maxOffset } else { offset = min(offset, maxOffset) }
+        if followsBottom { offset = maxOffset } else { offset = min(max(0, offset - grew), maxOffset) }
     }
 
     /// A scroll by the reader (wheel, drag, fling). Leaving the bottom stops following; reaching it resumes.
