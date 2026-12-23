@@ -43,7 +43,9 @@ final class TerminalJumpStylesUITests: XCTestCase {
     func testTheCornerAnswersAShortScroll() throws {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
-        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-terminal-idle"]
+        // The other tests' demo stores the style it shows; the empty value is no switch set.
+        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-terminal-idle",
+                                "-devswitch.terminal.jump", ""]
         app.launch()
         let field = app.textViews["terminal.composer.field"]
         XCTAssertTrue(field.waitForExistence(timeout: 20), "composer field")
@@ -63,6 +65,7 @@ final class TerminalJumpStylesUITests: XCTestCase {
         }
         drag(75)
         XCTAssertTrue(jump.waitForExistence(timeout: 2), "a short scroll shows it")
+        XCTAssertLessThanOrEqual(jump.frame.width, 50, "the round button, not the wider tab")
         XCTAssertGreaterThan(jump.frame.midX, app.windows.firstMatch.frame.width * 0.8, "at the trailing side")
         XCTAssertLessThanOrEqual(jump.frame.maxY, keyboardKey.frame.minY, "above the keys")
         let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
