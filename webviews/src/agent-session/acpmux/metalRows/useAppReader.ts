@@ -7,7 +7,7 @@ import { onMetalView } from "./asked";
 import { useMetalOnly } from "./overTranscript";
 
 /// VirtualTranscript `placeNow`: false when it has no such row.
-export type PlaceTranscript = RefObject<((rowId: string | null) => boolean) | null>;
+export type PlaceTranscript = RefObject<((rowId: string | null, byReader?: boolean) => boolean) | null>;
 
 export function useAppReader(place: PlaceTranscript | undefined): void {
   const metalOnly = useMetalOnly();
@@ -19,7 +19,7 @@ export function useAppReader(place: PlaceTranscript | undefined): void {
       next = rowId;
       frame ??= requestAnimationFrame(() => {
         frame = undefined;
-        place.current?.(next);
+        place.current?.(next, true);
       });
     });
     return () => {

@@ -3480,14 +3480,25 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
 
   useImperativeHandle(
     placeNow,
-    () => (rowId: string | null) => {
+    () => (rowId: string | null, byReader?: boolean) => {
       if (rowId === null) {
         jumpToLatest(false, "auto");
         return true;
       }
-      return scrollToRowById(rowId, undefined, 0, "auto");
+      const from = scroller.current?.scrollTop ?? 0;
+      if (!scrollToRowById(rowId, undefined, 0, "auto")) return false;
+      if (!byReader) return true;
+      // Our own write is no reader's move to `syncScrollVisuals`, which asks for the chat's other pages only after one.
+      const moved = (scroller.current?.scrollTop ?? 0) - from;
+      if (Math.abs(moved) > 0.5) {
+        scrollIntentDirRef.current = moved < 0 ? "up" : "down";
+        olderAsk.scrolled(moved);
+      }
+      checkOlder(true, moved < -0.5);
+      maybeFetchNewer();
+      return true;
     },
-    [jumpToLatest, scrollToRowById],
+    [jumpToLatest, scrollToRowById, olderAsk, checkOlder, maybeFetchNewer],
   );
 
   const jumpVisible = jumpButton && behind;

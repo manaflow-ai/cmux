@@ -8445,7 +8445,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     };
   }, []);
   /// Transcript's Toggle Terminal and Chat placement (VirtualTranscript `placeNow`).
-  const placeTranscript = useRef<((rowId: string | null) => boolean) | null>(null);
+  const placeTranscript = useRef<((rowId: string | null, byReader?: boolean) => boolean) | null>(null);
   /// Prompts sent from this pane (every `chat.send`): each puts the transcript at its latest message.
   const [sends, setSends] = useState(0);
   /// VirtualTranscript sets this synchronously on reader scrolls, so a disabled send-to-bottom
