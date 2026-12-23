@@ -3,9 +3,14 @@
 # hold: the shared list fixture through the app's store, the phases of ~/Development/reports/metal-sidebar/PLAN.md,
 # one ListBenchRecord line a phase. The slot must already run a build that has the bench (`ios-live up SHA`).
 #
-# Usage: list-bench-ios.sh [--fixture n500] [--appearance dark|light] [--phases open,fling,...] [--renderer old|metal]
+# Usage: list-bench-ios.sh --sha SHA [--fixture n500] [--appearance dark|light] [--phases open,fling,...] [--renderer old|metal]
 #                          [--video] [--sample PHASE:SECONDS[:DELAY]] [--still STATE] [--out DIR] [--timeout S]
 #                          [--content-size large] [--reduce-motion off] [--env KEY=VALUE]...
+#   --sha SHA              the commit the slot's app must be built from (any form git resolves here; resolved to the
+#                          full SHA). Before the launch the slot's state must name it as its base with no patch and no
+#                          live patches, and the installed app's Info.plist CmuxMobileSourceCommit must equal it, or the
+#                          run is refused: an `ios-live up` that failed (a short SHA the host could not fetch) left the
+#                          slot's older app, and a whole round benched it with no error. host.json records both
 #   --sample fling:20      `sample` (1 ms) of the app on the slot's host for 20 s from the phase's start mark
 #   --sample launch:12     the same from the app's launch: the bench's store write of the fixture and the open's cold mount
 #   --still top            hold a state (top, middle, bottom, collapsed, empty) and take a screenshot
@@ -25,9 +30,10 @@ live="$top/scripts/ios-live/ios-live"
 die() { echo "list-bench-ios: $*" >&2; exit 1; }
 
 fixture=n500; appearance=dark; phases="open,fling,collapse,drag,pin,insert-remove,stream"; renderer=old
-video=0; sample=""; still=""; content_size=large; reduce_motion=off; out="$top/artifacts/list-bench"; timeout=900; extra=(); label=""
+video=0; sample=""; still=""; content_size=large; reduce_motion=off; sha=""; out="$top/artifacts/list-bench"; timeout=900; extra=(); label=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --sha) sha="${2:?}"; shift 2 ;;
     --fixture) fixture="${2:?}"; shift 2 ;;
     --appearance) appearance="${2:?}"; shift 2 ;;
     --phases) phases="${2:?}"; shift 2 ;;
@@ -63,6 +69,9 @@ case "$content_size" in
 esac
 [[ "$phases" =~ ^[a-z,-]+$ && "$still" =~ ^[a-z]*$ && "$label" =~ ^[A-Za-z0-9_-]*$ ]] || die "bad --phases/--still/--label"
 name="$fixture-$appearance${label:+-$label}"
+[[ -n "$sha" ]] || die "--sha SHA: the commit the slot's app must be built from (the one you passed to ios-live up)"
+want_sha="$(GIT_NO_LAZY_FETCH=1 git -C "$top" rev-parse -q --verify "$sha^{commit}" 2>/dev/null)" && [[ "$want_sha" =~ ^[0-9a-f]{40}$ ]] \
+  || die "--sha $sha names no commit in this checkout (git fetch it first)"
 
 cd "$top"
 owner="$("$live" whoami)"
@@ -134,6 +143,18 @@ on_host "xcrun simctl --set ~/$root/sims spawn cmux-ios-live-$slot defaults writ
 reduce_motion_read="$(on_host "xcrun simctl --set ~/$root/sims spawn cmux-ios-live-$slot defaults read com.apple.Accessibility ReduceMotionEnabled" 2>/dev/null | tr -d '[:space:]' || true)"
 [[ "${reduce_motion_read:-0}" == "$rm_want" ]] || die "the simulator's Reduce Motion reads '$reduce_motion_read', not $reduce_motion"
 
+# The build: the slot's state and the installed app must both be the commit asked for (see --sha).
+slot_state="$(on_host "python3 -I -c 'import json,os,sys; d=json.load(open(sys.argv[1])); n=len(os.listdir(sys.argv[2])) if os.path.isdir(sys.argv[2]) else 0; print(d.get(\"base\") or \"-\", d.get(\"patch\") or \"none\", n, d.get(\"bundle_id\") or \"-\")' ~/$root/state.json ~/$root/live-patches" 2>/dev/null || true)"
+read -r state_base state_patch state_live state_bundle <<<"$slot_state" || true
+app_commit=""
+if [[ -n "${state_bundle:-}" && "$state_bundle" != - ]]; then
+  app_commit="$(on_host "a=\$(xcrun simctl --set ~/$root/sims get_app_container cmux-ios-live-$slot $state_bundle app) && plutil -extract CmuxMobileSourceCommit raw \"\$a/Info.plist\"" 2>/dev/null | tr -d '[:space:]' || true)"
+fi
+[[ "${state_base:-}" == "$want_sha" && "${state_patch:-}" == none && "${state_live:-}" == 0 ]] \
+  || die "the slot runs base '${state_base:-?}' patch '${state_patch:-?}' with ${state_live:-?} live patches, not $want_sha alone: refused (ios-live up $want_sha)"
+[[ "$app_commit" == "$want_sha" ]] \
+  || die "the slot's app was built from '${app_commit:-unknown}', not $want_sha: refused (ios-live up $want_sha)"
+
 launched=""
 for try in 1 2 3; do
   detached "$root/logs/list-bench-launch.log" "$(hostsh "relaunch $(printf '%q' "$owner") -cmux-mobile-no-restore -cmux-mobile-fresh-group-folds -cmuxMobile.setupComplete YES -AppleLanguages '(en)' -AppleLocale en_US")" \
@@ -184,11 +205,11 @@ app_refresh="$(sed -n 's/.*refreshHz=\([0-9]*\).*/\1/p' <<<"$app_host")"
 on_host "f=\$($docs); [ -n \"\$f\" ] && cat \"\${f%.log}.jsonl\"" >"$out/$name.jsonl" 2>/dev/null || true
 [[ -s "$out/$name.jsonl" ]] || rm -f "$out/$name.jsonl"
 load_after="$(on_host 'sysctl -n vm.loadavg' 2>/dev/null | tr -d '{}' | xargs || true)"
-printf '{"host": "%s", "slot": "%s", "contentSize": "%s", "reduceMotion": "%s", "appContentSize": "%s", "appReduceMotion": "%s", "displayHz": "%s", "loadBefore": "%s", "loadAfter": "%s"}\n' "$host" "$slot" "$content_size_read" "$reduce_motion" "$app_content_size" "$app_reduce_motion" "$app_refresh" "$load_before" "$load_after" >"$out/$name.host.json"
-if [[ -n "$app_host" ]]; then
-  [[ "$app_reduce_motion" == "$reduce_motion" ]] || die "the app ran with Reduce Motion $app_reduce_motion, not $reduce_motion: refused ($out/$name.host.json)"
-  [[ "$app_content_size" == "$app_size" ]] || die "the app ran at $app_content_size, not $app_size: refused ($out/$name.host.json)"
-fi
+printf '{"host": "%s", "slot": "%s", "sha": "%s", "appCommit": "%s", "contentSize": "%s", "reduceMotion": "%s", "appContentSize": "%s", "appReduceMotion": "%s", "displayHz": "%s", "loadBefore": "%s", "loadAfter": "%s"}\n' "$host" "$slot" "$want_sha" "$app_commit" "$content_size_read" "$reduce_motion" "$app_content_size" "$app_reduce_motion" "$app_refresh" "$load_before" "$load_after" >"$out/$name.host.json"
+# An app with no LISTBENCH-HOST line said nothing of what it ran with: refused, as an app that said otherwise is.
+[[ -n "$app_host" ]] || die "the app wrote no LISTBENCH-HOST line: refused ($out/$name.host.json)"
+[[ "$app_reduce_motion" == "$reduce_motion" ]] || die "the app ran with Reduce Motion $app_reduce_motion, not $reduce_motion: refused ($out/$name.host.json)"
+[[ "$app_content_size" == "$app_size" ]] || die "the app ran at $app_content_size, not $app_size: refused ($out/$name.host.json)"
 "$live" shot "$out/$name.png" >/dev/null 2>&1 || echo "list-bench-ios: no screenshot came back" >&2
 if [[ -n "$sample" ]]; then
   for i in $(seq 1 60); do on_host "test -s ~/$root/list-bench-sample.log.rc" 2>/dev/null && break; sleep 5; done

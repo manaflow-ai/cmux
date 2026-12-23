@@ -15,6 +15,11 @@ step ran, or a slot step that ended with no verdict (SLOT_NO_VERDICT: a full dis
 `cmux-ci run` with the same arguments. The step's verdict is the exit code either way.
 
 --via (or CMUX_IOS_SIM_VIA): auto (default) = slot, then fleet; slot = slot only (exit 75 when none); fleet = fleet.
+
+A --ref that is a commit id is resolved to its full SHA here before either route: a slot fetches only a full SHA from
+GitHub, so a short one ended with no result (msb-ios-metal, 2026-12-22). The step's SUMMARY.md names the commit it
+checked out (`- commit:`) and the commit its app was built from (`- app commit:`, Info.plist CmuxMobileSourceCommit);
+either one naming another commit than the one asked for refuses the result (exit 65), whichever route ran it.
 """
 
 from __future__ import annotations
@@ -43,6 +48,10 @@ SLOT_REFUSED_ARGS = re.compile(r"^(try|handoff)=")
 FLEET_ONLY_FLAGS = ("--target-worker", "--sign-in", "--label")
 SLOT_DONE = re.compile(r"^ios-live: test (\S+) exit (\d+); waited (\S+) s for the slot, ran (\S+) s; .*evidence: (\S+)$", re.M)
 NO_SLOT_EXIT = 75  # EX_TEMPFAIL: --via slot and no slot ran it
+WRONG_BUILD_EXIT = 65  # EX_DATAERR: the evidence is of another commit than --ref
+HEX_REF = re.compile(r"^[0-9a-f]{4,40}$")
+SUMMARY_COMMIT = re.compile(r"^- commit: ([0-9a-f]{40})\s*$", re.M)
+SUMMARY_APP_COMMIT = re.compile(r"^- app commit: (\S+)\s*$", re.M)
 # A slot step's exits that are no verdict on the change, as the build-fleet controller reads a simulator step's
 # (sim_stop_on_red.go simNoVerdictExits; scripts/ci/ios_verify.py SLOT_NO_VERDICT): 69 and 75 the script's own (75:
 # SwiftPM never resolved, or a full disk, scripts/ci/ios_sim_enospc.py), 124 a timeout, 137 and 143 a kill. Such a
@@ -118,6 +127,54 @@ def say(msg: str) -> None:
     print(f"ios-sim-run: {msg}", file=sys.stderr, flush=True)
 
 
+def resolve_ref(ref: str | None, run=subprocess.run) -> str | None:
+    """A commit id as its full SHA (from this checkout); any other ref (a branch) as given. Raises ValueError when a
+    commit id names no commit here."""
+    if not ref or not HEX_REF.match(ref):
+        return ref
+    # No lazy fetch: in a partial clone a missing commit id would wait on the network instead of failing.
+    out = run(["git", "rev-parse", "-q", "--verify", f"{ref}^{{commit}}"], cwd=REPO_ROOT, capture_output=True, text=True,
+              env={**os.environ, "GIT_NO_LAZY_FETCH": "1"})
+    full = out.stdout.strip()
+    if out.returncode or not re.fullmatch(r"[0-9a-f]{40}", full):
+        raise ValueError(f"--ref {ref} names no commit in this checkout (git fetch it, then pass it again)")
+    return full
+
+
+def with_ref(rest: list[str], full: str) -> list[str]:
+    """The cmux-ci run flags with --ref set to `full`."""
+    out, i = [], 0
+    while i < len(rest):
+        a = rest[i]
+        if a == "--ref" and i + 1 < len(rest):
+            out += ["--ref", full]
+            i += 2
+            continue
+        out.append(f"--ref={full}" if a.startswith("--ref=") else a)
+        i += 1
+    return out
+
+
+def wrong_build(evidence: Path, sha: str | None) -> str | None:
+    """Why the step's evidence is not of `sha` (a full SHA), or None. No evidence, or a ref that is not a commit id,
+    is not judged here."""
+    import zipfile
+    if not sha or not re.fullmatch(r"[0-9a-f]{40}", sha) or not evidence.is_file():
+        return None
+    try:
+        with zipfile.ZipFile(evidence) as z:
+            summary = z.read("SUMMARY.md").decode("utf-8", "replace")
+    except (OSError, KeyError, zipfile.BadZipFile):
+        return None
+    commit = SUMMARY_COMMIT.search(summary)
+    if commit and commit.group(1) != sha:
+        return f"the step checked out {commit.group(1)}, not {sha}"
+    app = SUMMARY_APP_COMMIT.search(summary)
+    if app and re.fullmatch(r"[0-9a-f]{40}", app.group(1)) and app.group(1) != sha:
+        return f"the step's app was built from {app.group(1)}, not {sha}"
+    return None
+
+
 def slot_run(view: dict, lease_min: int, environ=os.environ) -> int | None:
     """The step on an ios-live slot: its exit code, or None when no slot ran it (the caller then sends it on)."""
     if not IOS_LIVE.is_file():
@@ -176,6 +233,10 @@ def slot_run(view: dict, lease_min: int, environ=os.environ) -> int | None:
         else:
             say(f"the slot run left no evidence.zip ({evidence})")
     say(f"route ios-live slot, run {done.group(1)}, exit {rc}, waited {done.group(3)} s, ran {done.group(4)} s")
+    why = wrong_build(evidence, view["ref"])
+    if why:
+        say(f"refused: {why} (evidence {done.group(5)})")
+        return WRONG_BUILD_EXIT
     return rc
 
 
@@ -192,6 +253,13 @@ def fleet_run(client: str, rest: list[str]) -> int:
 def main(argv: list[str] | None = None) -> int:
     ours, rest = parse(sys.argv[1:] if argv is None else argv)
     via = via_mode(ours.via)
+    try:
+        full = resolve_ref(fleet_view(rest)["ref"])
+    except ValueError as error:
+        say(str(error))
+        return 2
+    if full:
+        rest = with_ref(rest, full)
     view = fleet_view(rest)
     if via != "fleet":
         if view["why"]:
@@ -206,7 +274,12 @@ def main(argv: list[str] | None = None) -> int:
             if via == "slot":
                 return NO_SLOT_EXIT
             say(f"falling back to the fleet after {time.monotonic() - t0:.0f} s")
-    return fleet_run(ours.client, rest)
+    rc = fleet_run(ours.client, rest)
+    why = wrong_build(Path(view["artifact"]), view["ref"]) if view["artifact"] else None
+    if why:
+        say(f"refused: {why} (evidence {view['artifact']})")
+        return WRONG_BUILD_EXIT
+    return rc
 
 
 if __name__ == "__main__":

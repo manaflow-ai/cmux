@@ -381,6 +381,17 @@ ${env}bash \$f $(printf '%q ' "$@"); r=\$?; echo; echo __ios_live_rc=\$r"
 # The base is the merge base with the last-fetched origin/feat-cmux-next, so it is on origin; the
 # host fetches it when it lacks it. No fetch here: a fetch costs seconds on every edit.
 # make_patch OUT BASE: the same against BASE (a commit on origin), so a pushed HEAD sends only what is not pushed.
+# full_ref REF: a commit id as its full SHA from this checkout (the host fetches only a full SHA from GitHub: a short
+# one ended `up` and `test` with "no commit ... on origin", and a bench went on against the slot's older app); a branch
+# or other ref as given. A commit id this checkout lacks is refused here.
+full_ref() {
+  local ref="$1" full
+  [[ "$ref" =~ ^[0-9a-f]{4,40}$ ]] || { printf '%s\n' "$ref"; return 0; }
+  full="$(GIT_NO_LAZY_FETCH=1 git rev-parse -q --verify "$ref^{commit}" 2>/dev/null)" && [[ "$full" =~ ^[0-9a-f]{40}$ ]] \
+    || die "$ref names no commit in this checkout (git fetch it, then pass it again)"
+  printf '%s\n' "$full"
+}
+
 make_patch() {
   local out="$1" top base="${2:-}" idx
   top="$(git rev-parse --show-toplevel)" || die "run from a cmux checkout"
@@ -653,7 +664,7 @@ case "$cmd" in
   lease)
     sub="${1:-show}"
     case "$sub" in show) host_sh lease show ;; *) host_sh lease "$sub" "$owner" "${2:-20}" ;; esac ;;
-  up) host_sh up "$owner" "${1:-origin/feat-cmux-next}" ;;
+  up) ref="$(full_ref "${1:-origin/feat-cmux-next}")" || exit 1; host_sh up "$owner" "$ref" ;;
   swap|swift)
     t0="$(now)"
     tmp="$(mktemp)"
@@ -671,7 +682,7 @@ case "$cmd" in
     ref=""; runtime=""
     while [[ "${1:-}" == --ref || "${1:-}" == --runtime ]]; do
       case "$1" in
-        --ref) ref="${2:?--ref SHA}" ;;
+        --ref) ref="$(full_ref "${2:?--ref SHA}")" || exit 1 ;;
         --runtime)
           runtime="${2:?--runtime BUILD (a simulator runtime build, e.g. 23F77)}"
           [[ "$runtime" =~ ^[0-9]{2}[A-Z][0-9]{1,5}[a-z]?$ ]] \

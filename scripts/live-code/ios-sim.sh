@@ -16,6 +16,7 @@
 #
 # IOS_SIM_SET=DIR uses that simctl device set. LIVE_CODE_IOS_SDK=iphoneos builds the same app for a
 # device instead, unsigned (scripts/live-code/ios-device.sh build signs and installs it). JOBS bounds xcodebuild's parallel jobs (default 6).
+# CMUX_MOBILE_SOURCE_COMMIT, when set, is the commit the app names in Info.plist (CmuxMobileSourceCommit).
 # XCODEGEN names the xcodegen to generate the project with (default: xcodegen on PATH; the project is
 # generated only when one is found). The FFI (CmuxMobileLinkFFI.xcframework) must be built or
 # restored first: cmux-next-ios/rust/scripts/build-xcframework.sh, or scripts/ci/ios_ffi_cache.py.
@@ -77,6 +78,7 @@ xcodebuild_live() { # OUT CONFIG LOG [LIST]
     "${signing[@]}" ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
     COMPILER_INDEX_STORE_ENABLE=NO ENABLE_DEBUG_DYLIB=NO \
     "SWIFT_ACTIVE_COMPILATION_CONDITIONS=\$(inherited) $conditions" \
+    ${CMUX_MOBILE_SOURCE_COMMIT:+"CMUX_MOBILE_SOURCE_COMMIT=$CMUX_MOBILE_SOURCE_COMMIT"} \
     "${args[@]}" build >"$log" 2>&1 || {
       grep -E "error:" "$log" | sort -u | head -n 30 >&2
       die "xcodebuild failed (log $log)"
