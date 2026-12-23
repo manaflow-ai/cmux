@@ -18,6 +18,8 @@ public final class SubagentTabTitles {
     @ObservationIgnored private var names: [String: String] = [:]
     @ObservationIgnored private var tones: [String: Int] = [:]
     @ObservationIgnored private var marks: [String: String] = [:]
+    @ObservationIgnored private var metadataOrder: [String] = []
+    @ObservationIgnored private var metadataHead = 0
     // Keyed by tab, observed one tab at a time (`ObservedMap`): every agent chat tab's title and every sidebar chat
     // row reads its own tab's entry, so a subagent pane's page sending `chat.subagentShown` re-runs that tab's
     // readers only, and a write of the same value none. As plain dictionaries each such write woke every chat
@@ -36,15 +38,36 @@ public final class SubagentTabTitles {
 
     /// The longest name a tab keeps.
     public static let limit = 200
+    /// Maximum remembered `(session, agent)` metadata entries before oldest entries evict.
+    public static let maxMetadataEntries = 2048
 
     /// Records subagent `agent` of session `session` as named `title` (trimmed, at most ``limit``
     /// characters; an empty one records nothing).
     public func name(_ agent: String, of session: String, title: String?, tone: Int? = nil, mark: String? = nil) {
-        tones[Self.key(session, agent)] = AgentIdentityTone.valid(tone)
-        marks[Self.key(session, agent)] = mark
+        let key = Self.key(session, agent)
+        let isNew = names[key] == nil && tones[key] == nil && marks[key] == nil
+        tones[key] = AgentIdentityTone.valid(tone)
+        marks[key] = mark
         let trimmed = (title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        names[Self.key(session, agent)] = String(trimmed.prefix(Self.limit))
+        if !trimmed.isEmpty { names[key] = String(trimmed.prefix(Self.limit)) }
+        if isNew, names[key] != nil || tones[key] != nil || marks[key] != nil {
+            metadataOrder.append(key)
+            evictMetadataIfNeeded()
+        }
+    }
+
+    private func evictMetadataIfNeeded() {
+        while metadataOrder.count - metadataHead > Self.maxMetadataEntries {
+            let old = metadataOrder[metadataHead]
+            metadataHead += 1
+            names[old] = nil
+            tones[old] = nil
+            marks[old] = nil
+        }
+        if metadataHead >= 512, metadataHead * 2 >= metadataOrder.count {
+            metadataOrder.removeFirst(metadataHead)
+            metadataHead = 0
+        }
     }
 
     /// Gives tab `tab`, a new pane on subagent `agent` of `session`, that subagent's name, when one
