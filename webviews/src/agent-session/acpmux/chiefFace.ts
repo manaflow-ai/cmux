@@ -26,7 +26,7 @@ export function setChiefFaceHost(next: Call | undefined): void {
   pending.clear();
 }
 
-function subscribe(listener: () => void): () => void {
+export function subscribeChiefFaces(listener: () => void): () => void {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
@@ -69,11 +69,14 @@ export function loadChiefFace(chief: string): Promise<ChiefFace | undefined> {
   return request;
 }
 
+/// Chief `chief`'s face, once the host was asked for it and answered.
+export const knownChiefFace = (chief: string): ChiefFace | undefined => faces.get(chief);
+
 /// Chief `chief`'s face once the host answers; undefined before then, and for no Chief.
 /// A read-only transcript (a shared chat's guest) asks the host nothing: the line keeps its plain name.
 export function useChiefFace(chief: string | undefined): ChiefFace | undefined {
   const readOnly = useTranscriptReadOnly();
-  const value = useSyncExternalStore(subscribe, () => (chief && !readOnly ? faces.get(chief) : undefined));
+  const value = useSyncExternalStore(subscribeChiefFaces, () => (chief && !readOnly ? faces.get(chief) : undefined));
   useEffect(() => {
     if (chief && !readOnly && !faces.has(chief)) void loadChiefFace(chief);
   }, [chief, readOnly]);

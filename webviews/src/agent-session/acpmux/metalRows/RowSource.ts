@@ -1014,11 +1014,12 @@ function changed(old: readonly Piece[], from: number, end: number, next: readonl
 
 /** A message that waits: what its component says of its own row (readRow.ts `status`) is put on it, and no time. */
 function joined(rows: MetalRow[]): MetalRow[] {
-  const said = rows.find(({ k }, at) => at > 0 && k === "prompt");
-  if (!said) return rows;
-  const { at: _, buttons: usual, ...prompt } = rows[0]!;
+  const [own, said] = rows.filter(({ k }) => k === "prompt");
+  if (!own || !said) return rows;
+  const { at: _, buttons: usual, ...prompt } = own;
   const buttons = said.buttons ?? usual;
-  return [{ ...prompt, ...(buttons?.length && { buttons }) }, ...rows.slice(1).filter((row) => row !== said)];
+  const now: MetalRow = { ...prompt, ...(buttons?.length && { buttons }) };
+  return rows.flatMap((row) => (row === said ? [] : row === own ? now : row));
 }
 
 const inBox = (row: MetalRow, run: string[] | undefined): MetalRow =>

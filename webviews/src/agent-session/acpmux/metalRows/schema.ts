@@ -112,6 +112,9 @@ export type MetalRow = {
   md?: MetalBlock[];
   /** Over a `prompt`'s bubble, at its right edge, top to bottom. */
   over?: MetalBand[];
+  /** Over the bubble of a prompt the Chief sent for the person: who sent it, after its picture (`pic`, asked for as the others are) or
+   * its letters. */
+  from?: { label: string; pic?: string; text?: string };
   /** Something in `md` is drawn without an answer the page has not asked for: `near` (press.ts) asks. */
   asks?: true;
   label?: string;
@@ -132,7 +135,8 @@ export type MetalRow = {
   open?: true;
   /**
    * Of a prompt that may be taller than 20 lines, which the app measures: the words of the line under it, closed and open.
-   * `head`: it is folded whatever it measures, and its `text` is the start of its words until it is open. Of a `found`: `rows`.
+   * `head`: it is folded whatever it measures, and its `text` may be only the start of its words until it is open. `rows`: the
+   * lines it shows while folded, in place of 20. Of a `found`: `rows`.
    *
    * Of a call's output, with `tail`: past that many lines or characters only its end is drawn, under a "…", until it is open
    * (conversation/toolOutputModel.ts `outputTail`). `text` is always all of it. The app cuts it and keeps whether it is open;
@@ -171,7 +175,8 @@ export type MetalRow = {
    * `new` is the line over what came since the reader looked, a rule in the accent with `label` at its end, or `word` where that
    * has no room. Under an opened message's `body`: `details` is the link to how a received one came, its `text` once it is open,
    * or to the call that sent one, whose rows follow with an `indent`; `aside` says where it was sent from, or what came of an
-   * answer, in quiet words.
+   * answer, in quiet words. `context` is the line over a prompt the Chief sent, what it showed its agent with it: open, its `text`
+   * is a box that scrolls in itself; the prompt's `above` is from there, and its `date` is over this line.
    */
   look?:
     | "prose"
@@ -186,7 +191,8 @@ export type MetalRow = {
     | "send"
     | "new"
     | "details"
-    | "aside";
+    | "aside"
+    | "context";
   /**
    * Of a `result`: it is a part of an opened server call as it came, or of a script, whose heading is small and close over it.
    * `raw`: of the call that Raw opened, which Find leaves out.
@@ -365,11 +371,12 @@ export type MetalPic = {
 
 /**
  * What the page brings into view, once the rows of its batch are in the list: a row of the list, or every one of the transcript
- * row `row`. In view whole it stays where it is, else it goes a third of the way down and the view leaves the chat's end. `land`:
- * the chat was opened with news, for a reader who is at its end only. `under`: its top goes that many px below the view's
- * wherever it was, over a glide with a `ride` when it is near, and with `flash` its bubble lights up for a moment (a jump of the
- * prompt rail or of its keys). `by`: nothing is brought into view, the reader scrolls so far, eased with `glide`. `from`, `to`:
- * words of `row`, by their places in its Markdown (md/offsets.ts), go to the middle of the view, marked for a moment with `flash`.
+ * row `row`. In view whole it stays where it is, else it goes a third of the way down and the view leaves the chat's end.
+ * `land`: the chat was opened with news, for a reader who is at its end only. `under`: its top goes that many px below the
+ * view's wherever it was, over a glide with a `ride` when it is near, and with `flash` its bubble, the list's row by that very
+ * name, lights up for a moment (a jump of the prompt rail or of its keys). `by`: nothing is brought into view, the reader
+ * scrolls so far, eased with `glide`. `from`, `to`: words of `row`, by their places in its Markdown (md/offsets.ts), go to the
+ * middle of the view, marked for a moment with `flash`.
  */
 export type MetalGo =
   | { row: string; land?: true }

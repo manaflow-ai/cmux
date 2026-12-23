@@ -156,7 +156,7 @@ export const TOGGLE = "toggle";
 
 /** A disclosure as the components read it (`useTranscriptDisclosure`), and its toggle. */
 export function disclosure(
-  env: MetalEnv,
+  env: Pick<MetalEnv, "sessionId" | "view">,
   rowId: string,
   key: string,
   opens: boolean,
@@ -173,6 +173,10 @@ export function disclosure(
     },
   };
 }
+
+/** One in a message of the person's: the transcript draws those in no chat's scope and no view (MessageRow.tsx). */
+export const messageDisclosure = (rowId: string, key: string) =>
+  disclosure({ sessionId: undefined, view: "normal" }, rowId, key, false);
 
 /** A line's, which the Verbose view opens. */
 export const lineDisclosure = (

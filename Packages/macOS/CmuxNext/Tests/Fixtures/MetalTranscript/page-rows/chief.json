@@ -1,0 +1,1164 @@
+{
+ "session": "sim-0000-0000-0000-000000000001",
+ "steps": [
+  {
+   "label": "ended",
+   "records": [
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 1,
+     "at": 1795237201000,
+     "dir": "mux",
+     "kind": "user_message",
+     "msg": {
+      "text": "<chat>\nfern: the shed is dry, and the can is by the door\nmoss: the pond is low\n</chat>\n\nYour task:\n\nFill the pond.",
+      "promptId": "optchat-task:1",
+      "turnId": "turn-1",
+      "client": "pane",
+      "_meta": {
+       "origin": {
+        "actor": "person"
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 2,
+     "at": 1795237201300,
+     "dir": "mux",
+     "kind": "status",
+     "msg": {
+      "status": "running"
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 3,
+     "at": 1795237201300,
+     "dir": "mux",
+     "kind": "turn_started",
+     "msg": {
+      "turnId": "turn-1",
+      "promptId": "prompt-1"
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 4,
+     "at": 1795237201700,
+     "dir": "in",
+     "kind": "agent_message_chunk",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": {
+         "type": "text",
+         "text": "The "
+        }
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 5,
+     "at": 1795237201780,
+     "dir": "in",
+     "kind": "agent_message_chunk",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": {
+         "type": "text",
+         "text": "pond "
+        }
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 6,
+     "at": 1795237201860,
+     "dir": "in",
+     "kind": "agent_message_chunk",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": {
+         "type": "text",
+         "text": "is "
+        }
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 7,
+     "at": 1795237201940,
+     "dir": "in",
+     "kind": "agent_message_chunk",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": {
+         "type": "text",
+         "text": "full."
+        }
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 8,
+     "at": 1795237202440,
+     "dir": "mux",
+     "kind": "turn_end",
+     "msg": {
+      "turnId": "turn-1",
+      "stopReason": "end_turn"
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 9,
+     "at": 1795237202460,
+     "dir": "mux",
+     "kind": "turn_result",
+     "msg": {
+      "status": "completed",
+      "turnId": "turn-1",
+      "promptId": "prompt-1",
+      "stopReason": "end_turn",
+      "outputTokens": 1200
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 10,
+     "at": 1795237202470,
+     "dir": "mux",
+     "kind": "status",
+     "msg": {
+      "status": "ready"
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 11,
+     "at": 1795237203470,
+     "dir": "mux",
+     "kind": "user_message",
+     "msg": {
+      "text": "<chat>\nfern: the shed is dry, and the can is by the door\nmoss: the pond is low\n</chat>\n\nYour task:\n\n1. Turn bed 1.\n2. Turn bed 2.\n3. Turn bed 3.\n4. Turn bed 4.\n5. Turn bed 5.\n6. Turn bed 6.\n7. Turn bed 7.\n8. Turn bed 8.\n9. Turn bed 9.",
+      "promptId": "optchat-task:2",
+      "turnId": "turn-2",
+      "client": "pane",
+      "_meta": {
+       "origin": {
+        "actor": "person"
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 12,
+     "at": 1795237203770,
+     "dir": "mux",
+     "kind": "status",
+     "msg": {
+      "status": "running"
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 13,
+     "at": 1795237203770,
+     "dir": "mux",
+     "kind": "turn_started",
+     "msg": {
+      "turnId": "turn-2",
+      "promptId": "prompt-2"
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 14,
+     "at": 1795237204170,
+     "dir": "in",
+     "kind": "agent_message_chunk",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": {
+         "type": "text",
+         "text": "All "
+        }
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 15,
+     "at": 1795237204250,
+     "dir": "in",
+     "kind": "agent_message_chunk",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": {
+         "type": "text",
+         "text": "turned."
+        }
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 16,
+     "at": 1795237204750,
+     "dir": "mux",
+     "kind": "turn_end",
+     "msg": {
+      "turnId": "turn-2",
+      "stopReason": "end_turn"
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 17,
+     "at": 1795237204770,
+     "dir": "mux",
+     "kind": "turn_result",
+     "msg": {
+      "status": "completed",
+      "turnId": "turn-2",
+      "promptId": "prompt-2",
+      "stopReason": "end_turn",
+      "outputTokens": 1200
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 18,
+     "at": 1795237204780,
+     "dir": "mux",
+     "kind": "status",
+     "msg": {
+      "status": "ready"
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 19,
+     "at": 1795237205780,
+     "dir": "mux",
+     "kind": "user_message",
+     "msg": {
+      "text": "Now rest.",
+      "promptId": "optchat-tell:3",
+      "turnId": "turn-3",
+      "client": "pane",
+      "_meta": {
+       "origin": {
+        "actor": "person"
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 20,
+     "at": 1795237206080,
+     "dir": "mux",
+     "kind": "status",
+     "msg": {
+      "status": "running"
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 21,
+     "at": 1795237206080,
+     "dir": "mux",
+     "kind": "turn_started",
+     "msg": {
+      "turnId": "turn-3",
+      "promptId": "prompt-3"
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 22,
+     "at": 1795237206480,
+     "dir": "in",
+     "kind": "agent_message_chunk",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": {
+         "type": "text",
+         "text": "Resting."
+        }
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 23,
+     "at": 1795237206980,
+     "dir": "mux",
+     "kind": "turn_end",
+     "msg": {
+      "turnId": "turn-3",
+      "stopReason": "end_turn"
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 24,
+     "at": 1795237207000,
+     "dir": "mux",
+     "kind": "turn_result",
+     "msg": {
+      "status": "completed",
+      "turnId": "turn-3",
+      "promptId": "prompt-3",
+      "stopReason": "end_turn",
+      "outputTokens": 1200
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 25,
+     "at": 1795237207010,
+     "dir": "mux",
+     "kind": "status",
+     "msg": {
+      "status": "ready"
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 26,
+     "at": 1795237208010,
+     "dir": "mux",
+     "kind": "user_message",
+     "msg": {
+      "text": "Water the ferns.",
+      "promptId": "prompt-4",
+      "turnId": "turn-4",
+      "client": "pane",
+      "_meta": {
+       "origin": {
+        "actor": "person"
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 27,
+     "at": 1795237208310,
+     "dir": "mux",
+     "kind": "status",
+     "msg": {
+      "status": "running"
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 28,
+     "at": 1795237208310,
+     "dir": "mux",
+     "kind": "turn_started",
+     "msg": {
+      "turnId": "turn-4",
+      "promptId": "prompt-4"
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 29,
+     "at": 1795237208710,
+     "dir": "in",
+     "kind": "agent_message_chunk",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": {
+         "type": "text",
+         "text": "Done."
+        }
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 30,
+     "at": 1795237209210,
+     "dir": "mux",
+     "kind": "turn_end",
+     "msg": {
+      "turnId": "turn-4",
+      "stopReason": "end_turn"
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 31,
+     "at": 1795237209230,
+     "dir": "mux",
+     "kind": "turn_result",
+     "msg": {
+      "status": "completed",
+      "turnId": "turn-4",
+      "promptId": "prompt-4",
+      "stopReason": "end_turn",
+      "outputTokens": 1200
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 32,
+     "at": 1795237209240,
+     "dir": "mux",
+     "kind": "status",
+     "msg": {
+      "status": "ready"
+     }
+    }
+   ],
+   "posts": [
+    {
+     "s": "sim-0000-0000-0000-000000000001",
+     "g": 1,
+     "n": 0,
+     "count": 16,
+     "ops": [
+      {
+       "op": "splice",
+       "at": 0,
+       "remove": 0,
+       "rows": [
+        {
+         "id": "user-1:context",
+         "v": 0,
+         "k": "note",
+         "look": "context",
+         "label": "Context from the Chief (2 lines)",
+         "toggle": "toggle",
+         "buttons": [
+          {
+           "id": "copy",
+           "icon": "action.copy",
+           "label": "Copy"
+          }
+         ],
+         "row": "user-1",
+         "seq": 1
+        },
+        {
+         "id": "user-1",
+         "v": 0,
+         "k": "prompt",
+         "text": "Fill the pond.",
+         "from": {
+          "label": "Sent from Chief"
+         },
+         "buttons": [
+          {
+           "id": "copy",
+           "icon": "action.copy",
+           "label": "Copy"
+          },
+          {
+           "id": "bookmark",
+           "icon": "tabgroup.save",
+           "label": "Bookmark this turn"
+          }
+         ],
+         "at": 1795237201000,
+         "above": 4,
+         "seq": 1
+        },
+        {
+         "id": "assistant-4",
+         "v": 0,
+         "k": "text",
+         "seq": 4,
+         "md": [
+          {
+           "b": "p",
+           "i": "The pond is full."
+          }
+         ],
+         "above": 32
+        },
+        {
+         "id": "summary-turn-1",
+         "v": 0,
+         "k": "footer",
+         "at": 1795237202460,
+         "buttons": [
+          {
+           "id": "copy",
+           "icon": "action.copy",
+           "label": "Copy"
+          }
+         ],
+         "seq": 8,
+         "above": 8
+        },
+        {
+         "id": "user-11:context",
+         "v": 0,
+         "k": "note",
+         "look": "context",
+         "label": "Context from the Chief (2 lines)",
+         "toggle": "toggle",
+         "buttons": [
+          {
+           "id": "copy",
+           "icon": "action.copy",
+           "label": "Copy"
+          }
+         ],
+         "row": "user-11",
+         "seq": 11,
+         "above": 32
+        },
+        {
+         "id": "user-11",
+         "v": 0,
+         "k": "prompt",
+         "text": "1. Turn bed 1.\n2. Turn bed 2.\n3. Turn bed 3.\n4. Turn bed 4.\n5. Turn bed 5.\n6. Turn bed 6.\n7. Turn bed 7.\n8. Turn bed 8.\n9. Turn bed 9.",
+         "from": {
+          "label": "Sent from Chief"
+         },
+         "fold": {
+          "more": "Show more",
+          "less": "Show less",
+          "head": true,
+          "rows": 6
+         },
+         "toggle": "toggle",
+         "buttons": [
+          {
+           "id": "copy",
+           "icon": "action.copy",
+           "label": "Copy"
+          },
+          {
+           "id": "bookmark",
+           "icon": "tabgroup.save",
+           "label": "Bookmark this turn"
+          }
+         ],
+         "at": 1795237203470,
+         "above": 4,
+         "seq": 11
+        },
+        {
+         "id": "assistant-14",
+         "v": 0,
+         "k": "text",
+         "seq": 14,
+         "md": [
+          {
+           "b": "p",
+           "i": "All turned."
+          }
+         ],
+         "above": 32
+        },
+        {
+         "id": "summary-turn-2",
+         "v": 0,
+         "k": "footer",
+         "at": 1795237204770,
+         "buttons": [
+          {
+           "id": "copy",
+           "icon": "action.copy",
+           "label": "Copy"
+          }
+         ],
+         "seq": 16,
+         "above": 8
+        },
+        {
+         "id": "user-19",
+         "v": 0,
+         "k": "prompt",
+         "text": "Now rest.",
+         "from": {
+          "label": "Sent from Chief"
+         },
+         "buttons": [
+          {
+           "id": "copy",
+           "icon": "action.copy",
+           "label": "Copy"
+          },
+          {
+           "id": "bookmark",
+           "icon": "tabgroup.save",
+           "label": "Bookmark this turn"
+          }
+         ],
+         "at": 1795237205780,
+         "seq": 19,
+         "above": 32
+        },
+        {
+         "id": "assistant-22",
+         "v": 0,
+         "k": "text",
+         "seq": 22,
+         "md": [
+          {
+           "b": "p",
+           "i": "Resting."
+          }
+         ],
+         "above": 32
+        },
+        {
+         "id": "summary-turn-3",
+         "v": 0,
+         "k": "footer",
+         "at": 1795237207000,
+         "buttons": [
+          {
+           "id": "copy",
+           "icon": "action.copy",
+           "label": "Copy"
+          }
+         ],
+         "seq": 23,
+         "above": 8
+        },
+        {
+         "id": "user-26",
+         "v": 0,
+         "k": "prompt",
+         "buttons": [
+          {
+           "id": "copy",
+           "icon": "action.copy",
+           "label": "Copy"
+          },
+          {
+           "id": "bookmark",
+           "icon": "tabgroup.save",
+           "label": "Bookmark this turn"
+          }
+         ],
+         "at": 1795237208010,
+         "seq": 26,
+         "text": "Water the ferns.",
+         "above": 32
+        },
+        {
+         "id": "worked-user-26",
+         "v": 0,
+         "k": "head",
+         "label": "Worked for 1s",
+         "above": 32
+        },
+        {
+         "id": "assistant-29",
+         "v": 0,
+         "k": "text",
+         "seq": 29,
+         "md": [
+          {
+           "b": "p",
+           "i": "Done."
+          }
+         ],
+         "above": 0
+        },
+        {
+         "id": "summary-turn-4",
+         "v": 0,
+         "k": "footer",
+         "at": 1795237209230,
+         "buttons": [
+          {
+           "id": "copy",
+           "icon": "action.copy",
+           "label": "Copy"
+          }
+         ],
+         "seq": 30,
+         "above": 8,
+         "shown": true
+        },
+        {
+         "id": "end",
+         "v": 1,
+         "k": "end",
+         "above": 24
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "s": "sim-0000-0000-0000-000000000001",
+     "g": 1,
+     "n": 1,
+     "count": 16,
+     "ops": [
+      {
+       "op": "splice",
+       "at": 1,
+       "remove": 1,
+       "rows": [
+        {
+         "id": "user-1",
+         "v": 1,
+         "k": "prompt",
+         "text": "Fill the pond.",
+         "from": {
+          "label": "Sent from Scout",
+          "pic": "code:chief:114:1ggkn8p:1ypy1ut"
+         },
+         "buttons": [
+          {
+           "id": "copy",
+           "icon": "action.copy",
+           "label": "Copy"
+          },
+          {
+           "id": "bookmark",
+           "icon": "tabgroup.save",
+           "label": "Bookmark this turn"
+          }
+         ],
+         "at": 1795237201000,
+         "above": 4,
+         "seq": 1
+        }
+       ]
+      },
+      {
+       "op": "splice",
+       "at": 5,
+       "remove": 1,
+       "rows": [
+        {
+         "id": "user-11",
+         "v": 1,
+         "k": "prompt",
+         "text": "1. Turn bed 1.\n2. Turn bed 2.\n3. Turn bed 3.\n4. Turn bed 4.\n5. Turn bed 5.\n6. Turn bed 6.\n7. Turn bed 7.\n8. Turn bed 8.\n9. Turn bed 9.",
+         "from": {
+          "label": "Sent from Scout",
+          "pic": "code:chief:114:1ggkn8p:1ypy1ut"
+         },
+         "fold": {
+          "more": "Show more",
+          "less": "Show less",
+          "head": true,
+          "rows": 6
+         },
+         "toggle": "toggle",
+         "buttons": [
+          {
+           "id": "copy",
+           "icon": "action.copy",
+           "label": "Copy"
+          },
+          {
+           "id": "bookmark",
+           "icon": "tabgroup.save",
+           "label": "Bookmark this turn"
+          }
+         ],
+         "at": 1795237203470,
+         "above": 4,
+         "seq": 11
+        }
+       ]
+      },
+      {
+       "op": "splice",
+       "at": 8,
+       "remove": 1,
+       "rows": [
+        {
+         "id": "user-19",
+         "v": 1,
+         "k": "prompt",
+         "text": "Now rest.",
+         "from": {
+          "label": "Sent from Scout",
+          "pic": "code:chief:114:1ggkn8p:1ypy1ut"
+         },
+         "buttons": [
+          {
+           "id": "copy",
+           "icon": "action.copy",
+           "label": "Copy"
+          },
+          {
+           "id": "bookmark",
+           "icon": "tabgroup.save",
+           "label": "Bookmark this turn"
+          }
+         ],
+         "at": 1795237205780,
+         "seq": 19,
+         "above": 32
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "label": "picture",
+   "pics": [
+    "code:chief:114:1ggkn8p:1ypy1ut"
+   ],
+   "records": [],
+   "posts": [
+    {
+     "s": "sim-0000-0000-0000-000000000001",
+     "g": 1,
+     "n": 2,
+     "count": 16,
+     "ops": [],
+     "pics": [
+      {
+       "id": "code:chief:114:1ggkn8p:1ypy1ut",
+       "w": 1,
+       "h": 1,
+       "data": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNoAAAAggCBd81ytgAAAABJRU5ErkJggg=="
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "label": "context opened",
+   "press": {
+    "id": "user-11:context",
+    "action": "toggle"
+   },
+   "records": [],
+   "posts": [
+    {
+     "s": "sim-0000-0000-0000-000000000001",
+     "g": 1,
+     "n": 3,
+     "count": 16,
+     "ops": [
+      {
+       "op": "splice",
+       "at": 4,
+       "remove": 1,
+       "rows": [
+        {
+         "id": "user-11:context",
+         "v": 1,
+         "k": "note",
+         "look": "context",
+         "label": "Context from the Chief (2 lines)",
+         "toggle": "toggle",
+         "open": true,
+         "text": "<chat>\nfern: the shed is dry, and the can is by the door\nmoss: the pond is low\n</chat>",
+         "buttons": [
+          {
+           "id": "copy",
+           "icon": "action.copy",
+           "label": "Copy"
+          }
+         ],
+         "row": "user-11",
+         "seq": 11,
+         "above": 32
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "label": "opened",
+   "press": {
+    "id": "user-11",
+    "action": "toggle"
+   },
+   "records": [],
+   "posts": [
+    {
+     "s": "sim-0000-0000-0000-000000000001",
+     "g": 1,
+     "n": 4,
+     "count": 16,
+     "ops": [
+      {
+       "op": "splice",
+       "at": 5,
+       "remove": 1,
+       "rows": [
+        {
+         "id": "user-11",
+         "v": 2,
+         "k": "prompt",
+         "text": "1. Turn bed 1.\n2. Turn bed 2.\n3. Turn bed 3.\n4. Turn bed 4.\n5. Turn bed 5.\n6. Turn bed 6.\n7. Turn bed 7.\n8. Turn bed 8.\n9. Turn bed 9.",
+         "from": {
+          "label": "Sent from Scout",
+          "pic": "code:chief:114:1ggkn8p:1ypy1ut"
+         },
+         "fold": {
+          "more": "Show more",
+          "less": "Show less",
+          "head": true,
+          "rows": 6
+         },
+         "toggle": "toggle",
+         "open": true,
+         "buttons": [
+          {
+           "id": "copy",
+           "icon": "action.copy",
+           "label": "Copy"
+          },
+          {
+           "id": "bookmark",
+           "icon": "tabgroup.save",
+           "label": "Bookmark this turn"
+          }
+         ],
+         "at": 1795237203470,
+         "above": 4,
+         "seq": 11
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "label": "closed",
+   "press": {
+    "id": "user-11",
+    "action": "toggle"
+   },
+   "records": [],
+   "posts": [
+    {
+     "s": "sim-0000-0000-0000-000000000001",
+     "g": 1,
+     "n": 5,
+     "count": 16,
+     "ops": [
+      {
+       "op": "splice",
+       "at": 5,
+       "remove": 1,
+       "rows": [
+        {
+         "id": "user-11",
+         "v": 3,
+         "k": "prompt",
+         "text": "1. Turn bed 1.\n2. Turn bed 2.\n3. Turn bed 3.\n4. Turn bed 4.\n5. Turn bed 5.\n6. Turn bed 6.\n7. Turn bed 7.\n8. Turn bed 8.\n9. Turn bed 9.",
+         "from": {
+          "label": "Sent from Scout",
+          "pic": "code:chief:114:1ggkn8p:1ypy1ut"
+         },
+         "fold": {
+          "more": "Show more",
+          "less": "Show less",
+          "head": true,
+          "rows": 6
+         },
+         "toggle": "toggle",
+         "buttons": [
+          {
+           "id": "copy",
+           "icon": "action.copy",
+           "label": "Copy"
+          },
+          {
+           "id": "bookmark",
+           "icon": "tabgroup.save",
+           "label": "Bookmark this turn"
+          }
+         ],
+         "at": 1795237203470,
+         "above": 4,
+         "seq": 11
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "label": "letters",
+   "records": [],
+   "posts": [
+    {
+     "s": "sim-0000-0000-0000-000000000001",
+     "g": 1,
+     "n": 6,
+     "count": 16,
+     "ops": [
+      {
+       "op": "splice",
+       "at": 1,
+       "remove": 1,
+       "rows": [
+        {
+         "id": "user-1",
+         "v": 2,
+         "k": "prompt",
+         "text": "Fill the pond.",
+         "from": {
+          "label": "Sent from Scout",
+          "text": "SC"
+         },
+         "buttons": [
+          {
+           "id": "copy",
+           "icon": "action.copy",
+           "label": "Copy"
+          },
+          {
+           "id": "bookmark",
+           "icon": "tabgroup.save",
+           "label": "Bookmark this turn"
+          }
+         ],
+         "at": 1795237201000,
+         "above": 4,
+         "seq": 1
+        }
+       ]
+      },
+      {
+       "op": "splice",
+       "at": 5,
+       "remove": 1,
+       "rows": [
+        {
+         "id": "user-11",
+         "v": 4,
+         "k": "prompt",
+         "text": "1. Turn bed 1.\n2. Turn bed 2.\n3. Turn bed 3.\n4. Turn bed 4.\n5. Turn bed 5.\n6. Turn bed 6.\n7. Turn bed 7.\n8. Turn bed 8.\n9. Turn bed 9.",
+         "from": {
+          "label": "Sent from Scout",
+          "text": "SC"
+         },
+         "fold": {
+          "more": "Show more",
+          "less": "Show less",
+          "head": true,
+          "rows": 6
+         },
+         "toggle": "toggle",
+         "buttons": [
+          {
+           "id": "copy",
+           "icon": "action.copy",
+           "label": "Copy"
+          },
+          {
+           "id": "bookmark",
+           "icon": "tabgroup.save",
+           "label": "Bookmark this turn"
+          }
+         ],
+         "at": 1795237203470,
+         "above": 4,
+         "seq": 11
+        }
+       ]
+      },
+      {
+       "op": "splice",
+       "at": 8,
+       "remove": 1,
+       "rows": [
+        {
+         "id": "user-19",
+         "v": 2,
+         "k": "prompt",
+         "text": "Now rest.",
+         "from": {
+          "label": "Sent from Scout",
+          "text": "SC"
+         },
+         "buttons": [
+          {
+           "id": "copy",
+           "icon": "action.copy",
+           "label": "Copy"
+          },
+          {
+           "id": "bookmark",
+           "icon": "tabgroup.save",
+           "label": "Bookmark this turn"
+          }
+         ],
+         "at": 1795237205780,
+         "seq": 19,
+         "above": 32
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}
