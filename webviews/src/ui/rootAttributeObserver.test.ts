@@ -192,3 +192,29 @@ test("transcriptGrid.gridScale and motionTokens ignore unrelated root data-* fli
   motionToken(box, "--agent-motion-send");
   expect(gcsCalls).toBe(2);
 });
+
+test("preserves queued mutations when subscribing or unsubscribing another attribute before delivery", async () => {
+  const env = installDom();
+  let themeHits = 0;
+  let styleHits = 0;
+
+  const stopTheme = observeRootAttributes(env.doc, ["data-theme"], () => void (themeHits += 1));
+  const stopStyle = observeRootAttributes(env.doc, ["style"], () => void (styleHits += 1));
+
+  // Mutate data-theme, then add a brand-new watched attribute before the microtask delivers.
+  env.doc.documentElement.setAttribute("data-theme", "light");
+  const stopMotion = observeRootAttributes(env.doc, ["data-agent-motion"], () => {});
+  await Promise.resolve();
+  expect(themeHits).toBe(1);
+  expect(styleHits).toBe(0);
+
+  // Mutate data-theme again, then remove the last subscriber for an unrelated attribute before delivery.
+  env.doc.documentElement.setAttribute("data-theme", "dark");
+  stopMotion();
+  stopStyle();
+  await Promise.resolve();
+  expect(themeHits).toBe(2);
+
+  stopTheme();
+  expect(env.moActive()).toBe(0);
+});

@@ -12,12 +12,15 @@ type RootWatcher = {
 const watchers = new WeakMap<Document, RootWatcher>();
 
 function reconnect(state: RootWatcher): void {
-  state.observer.disconnect();
   if (state.listeners.size > 0) {
+    // Re-calling observe() on the same target updates attributeFilter in place without clearing
+    // already-queued MutationRecords for existing subscribers (WHATWG DOM MutationObserver spec).
     state.observer.observe(state.root, {
       attributes: true,
       attributeFilter: [...state.listeners.keys()],
     });
+  } else {
+    state.observer.disconnect();
   }
 }
 
