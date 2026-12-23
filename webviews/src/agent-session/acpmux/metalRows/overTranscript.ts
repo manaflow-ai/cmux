@@ -7,8 +7,9 @@ import { JUMP_LATEST_SHOWN } from "../transcriptSelectors";
 
 /// The popups Session Info steps behind, and what covers the transcript alone: the find bar, a subagent view's corner,
 /// the picture and diagram viewer, a file dragged over the pane, Jump to latest or its pill while it shows (AppJump.tsx),
-/// the Reply chip, a prompt open for typing.
-export const OVER_TRANSCRIPT = `${OVERLAY_SELECTOR}, .acpmux-find__bar, .acpmux-view-corner, .acpmux-image-viewer, .acpmux-drop-overlay, .cv-selection-reply, .metal-edit[data-shown], ${JUMP_LATEST_SHOWN}`;
+/// the Reply chip, a prompt open for typing (`visibility: hidden` while it does not show, for each is found as
+/// it mounts).
+export const OVER_TRANSCRIPT = `${OVERLAY_SELECTOR}, .acpmux-find__bar, .acpmux-view-corner, .acpmux-image-viewer, .acpmux-drop-overlay, .cv-selection-reply, .metal-edit, ${JUMP_LATEST_SHOWN}`;
 
 export const metalOnly = () => globalThis.document?.documentElement.dataset.metalTranscript === "solo";
 

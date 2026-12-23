@@ -69,7 +69,11 @@ export function AppEdit({ row, h = 0, draft, typed, tall, done }: Editing) {
     <div
       className="metal-edit"
       data-shown={shown ? "" : undefined}
-      style={shown ? { left: at.x - room.left, top: top - room.top, width: at.w, height } : { width: at?.w ?? width }}
+      style={
+        shown
+          ? { left: at.x - room.left, top: top - room.top, width: at.w, height }
+          : { width: at?.w ?? width, visibility: "hidden" }
+      }
     >
       <div ref={editor} style={shown ? { marginTop: at.y - top } : undefined}>
         <PromptEdit rowId={row.id} sent={row.text ?? ""} initial={words} onChange={typed} onDone={done} />
