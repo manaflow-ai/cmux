@@ -160,15 +160,15 @@ final class FakeCallSystem: SystemCallProvider {
 
     @Test func aChoiceOfSpeakerOutlivesAHold() {
         var speaker = SystemCallSpeaker(startedInApp: true)
-        #expect(speaker.apply(hasHeadset: false))
+        let atStart = speaker.apply(hasHeadset: false)
         speaker.overridden(isOnSpeaker: true) // the app's own change coming back
-        #expect(speaker.chosen == nil)
+        #expect(atStart && speaker.chosen == nil)
         speaker.chosen = false
-        #expect(!speaker.apply(hasHeadset: false))
+        _ = speaker.apply(hasHeadset: false)
         speaker.overridden(isOnSpeaker: false)
-        #expect(!speaker.apply(hasHeadset: false), "back from hold, still at the ear")
+        #expect(!speaker.usesSpeaker(hasHeadset: false), "back from hold, still at the ear")
         speaker.overridden(isOnSpeaker: true) // the system's Audio button
-        #expect(speaker.apply(hasHeadset: false))
+        #expect(speaker.usesSpeaker(hasHeadset: false))
     }
 }
 

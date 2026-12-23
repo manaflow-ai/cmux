@@ -5,7 +5,7 @@ import XCTest
 /// scripted link (no key, no network); the call system, the rules and the screens are the real ones.
 /// Each frame is an attachment named `callkit-<state>-<appearance>`.
 final class ChiefCallKitUITests: XCTestCase {
-    private let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    @MainActor private var springboard: XCUIApplication { XCUIApplication(bundleIdentifier: "com.apple.springboard") }
 
     override func setUp() {
         continueAfterFailure = false
