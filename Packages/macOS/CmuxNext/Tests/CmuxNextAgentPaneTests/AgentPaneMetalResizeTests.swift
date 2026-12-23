@@ -30,5 +30,17 @@ struct AgentPaneMetalResizeTests {
         #expect(AgentPaneMetalResize.half(of: NSRect(x: 0, y: 0, width: 700, height: 600), current: view.frame)
             == NSRect(x: 350, y: 0, width: 350, height: 600))
     }
+
+    /// Zooming the chat's page lays the pane out again, with Metal at the page's zoom: the same chat, in the page's own pixels.
+    @Test func aZoomedPageZoomsMetal() throws {
+        let chat = try AgentPaneMetalPageReplay(nil), view = chat.side.view
+        let page = try #require(chat.pane.page), before = view.zoom
+        chat.pane.needsLayout = false
+        page.additionalZoom = 1.5
+        #expect(chat.pane.needsLayout)
+        chat.layOut(NSSize(width: 800, height: 600))
+        #expect(abs(view.zoom - before * 1.5) < 0.001, "\(view.zoom) from \(before)")
+        #expect(abs(view.surface.viewport.height * view.zoom - view.bounds.height) < 0.001)
+    }
 }
 #endif

@@ -70,6 +70,14 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
     public static let roomOverPageFoot: CGFloat = 146
     public static let roomOverComposer: CGFloat = 58
 
+    /// The page's zoom: its column keeps its width on screen, so it is this much narrower in the page's own pixels. Set before the
+    /// view is laid out at it.
+    public var zoom: CGFloat {
+        get { zoomed.withLock { $0 } }
+        set { zoomed.withLock { $0 = newValue } }
+    }
+    private let zoomed = OSAllocatedUnfairLock<CGFloat>(initialState: 1)
+
     /// `selectionBase` defaults to the default theme's (measured: #ACD9FF light, #3E6289 dark).
     public init(detail: Detail = .normal, selectionBase: (light: RGBA, dark: RGBA)? = nil) {
         self.detail = detail
@@ -126,11 +134,11 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         var proseWidth: CGFloat { right - left }
     }
 
-    /// conversation.css: --cv-column clamp(720px, 100%, 800px); --cv-inset max(--cv-edge, (100% - column) / 2); a row
+    /// conversation.css: --cv-column clamp(720px, 100%, 800px), both over the zoom; --cv-inset max(--cv-edge, (100% - column) / 2); a row
     /// runs from inset + --cv-lead - --cv-lead-outset (8 under 297.5 px of content) to the far inset. --cv-edge is
     /// `--grid-icon-box` (16); --cv-lead puts a row's 16 px icon box under the composer's + (its center 22 in): 14.
     func column(_ width: CGFloat) -> Column {
-        let edge: CGFloat = 16, lead: CGFloat = 14, measure = max(720, min(width, 800))
+        let edge: CGFloat = 16, lead: CGFloat = 14, zoom = zoom, measure = max(720 / zoom, min(width, 800 / zoom))
         let inset = max(edge, (width - measure) / 2), outset = min(8, max(0, (297.5 - (width - 2 * inset)) * 1000))
         return Column(left: inset + lead - outset, right: width - inset)
     }

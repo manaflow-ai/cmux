@@ -20,6 +20,9 @@ public final class TranscriptViewport {
     /// browser does) a frame scrolls by whole pixels and its blocks keep their parts of one. Elsewhere its blocks start on
     /// whole pixels, so a card drawn in slices meets on a pixel edge at any offset.
     public var scale: Double = 1
+    /// View points per point laid out here: a page's zoom. Everything but the host view's own coordinates is in laid-out points,
+    /// as a page's is in CSS pixels.
+    public var zoom: Double = 1
 
     /// Called when background layout changed heights (the host redraws, and on the phone sets content size and
     /// offset).

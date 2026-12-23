@@ -177,7 +177,7 @@ struct PaneHost {
             position.index >= $0.range.location && position.index <= NSMaxRange($0.range)
         })
         let x = line.origin.x + CTLineGetOffsetForStringIndex(line.line, position.index, nil)
-        return CGPoint(x: x, y: CGFloat(visible.y) + (line.top + line.bottom) / 2)
+        return view.inView(CGPoint(x: x, y: CGFloat(visible.y) + (line.top + line.bottom) / 2))
     }
 
     private func event(_ type: NSEvent.EventType, at point: CGPoint, count: Int, shift: Bool = false) throws -> NSEvent {

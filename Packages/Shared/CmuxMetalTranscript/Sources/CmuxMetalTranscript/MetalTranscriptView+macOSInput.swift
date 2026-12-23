@@ -16,14 +16,15 @@ import CmuxMetalTranscriptCore
 /// The transcript stops following a streaming reply while a press is held, so the text under the pointer stays
 /// still.
 extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServicesMenuRequestor {
-    private func point(_ event: NSEvent) -> CGPoint { convert(event.locationInWindow, from: nil) }
+    /// Where the pointer is, in the transcript's own points.
+    private func point(_ event: NSEvent) -> CGPoint { inPage(convert(event.locationInWindow, from: nil)) }
 
     // MARK: Scrolling
 
     /// Wheel and trackpad, momentum included (the system sends the momentum phase as more events). A line-based
     /// wheel moves 16 pt a line. Content moves under a still pointer, so the hovered control follows it.
     override public func scrollWheel(with event: NSEvent) {
-        let line: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 16
+        let line: CGFloat = (event.hasPreciseScrollingDeltas ? 1 : 16) / zoom
         let notch = event.phase.isEmpty && event.momentumPhase.isEmpty
         wheel(by: CGVector(dx: event.scrollingDeltaX * line, dy: event.scrollingDeltaY * line), at: point(event),
               begins: notch || !event.phase.isDisjoint(with: [.began, .mayBegin]), notch: notch)
@@ -206,7 +207,7 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
             let shown = text.count > 24 ? String(text.prefix(24)) + "…" : text
             let lookUp = NSMenuItem(title: String(localized: "Look Up “\(shown.replacingOccurrences(of: "\n", with: " "))”"),
                                     action: #selector(lookUpSelection(_:)), keyEquivalent: "")
-            lookUp.representedObject = NSValue(point: point)
+            lookUp.representedObject = NSValue(point: inView(point))
             menu.addItem(lookUp)
             menu.addItem(.separator())
             menu.addItem(withTitle: String(localized: "Copy"), action: #selector(copy(_:)), keyEquivalent: "")
@@ -246,12 +247,13 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
     override public func quickLook(with event: NSEvent) {
         let point = point(event)
         guard let word = surface.word(at: point) else { return }
-        showDefinition(for: NSAttributedString(string: word), at: point)
+        showDefinition(for: NSAttributedString(string: word), at: inView(point))
     }
 
     // MARK: Dragging the selection out
 
-    private func beginDraggingText(_ text: String, from point: CGPoint, event: NSEvent) {
+    private func beginDraggingText(_ text: String, from start: CGPoint, event: NSEvent) {
+        let point = inView(start)
         let item = NSDraggingItem(pasteboardWriter: text as NSString)
         let preview = String(text.prefix(80)).replacingOccurrences(of: "\n", with: " ")
         let attributed = NSAttributedString(string: preview, attributes: [

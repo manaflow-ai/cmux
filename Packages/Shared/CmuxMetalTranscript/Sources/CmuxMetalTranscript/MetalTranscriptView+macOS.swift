@@ -70,6 +70,33 @@ public final class MetalTranscriptNSView: NSView {
     override public var acceptsFirstResponder: Bool { true }
     override public var isOpaque: Bool { openings.isEmpty }
 
+    // MARK: Zoom
+
+    /// View points per point of the transcript (a page's zoom): text is laid out in the page's own pixels and drawn this much
+    /// larger, its glyphs made at that size.
+    public var zoom: CGFloat {
+        get { surface.viewport.zoom }
+        set {
+            guard newValue != surface.viewport.zoom, newValue > 0 else { return }
+            surface.viewport.zoom = newValue
+            fit()
+        }
+    }
+
+    /// `point` of the view, in the transcript's own points.
+    public func inPage(_ point: CGPoint) -> CGPoint { CGPoint(x: point.x / zoom, y: point.y / zoom) }
+    func inView(_ point: CGPoint) -> CGPoint { CGPoint(x: point.x * zoom, y: point.y * zoom) }
+    /// A rect of the transcript in the view's coordinates turned upright, as VoiceOver's frames are.
+    private func upright(_ rect: CGRect) -> NSRect {
+        NSRect(x: rect.minX * zoom, y: bounds.height - rect.maxY * zoom, width: rect.width * zoom, height: rect.height * zoom)
+    }
+
+    /// Lays the transcript out for the view's size at its zoom.
+    private func fit() {
+        surface.resize(width: bounds.width / zoom, height: bounds.height / zoom)
+        setNeedsRedraw()
+    }
+
     // MARK: Frame loop
 
     /// Marks the transcript changed and wakes the display link.
@@ -160,7 +187,7 @@ public final class MetalTranscriptNSView: NSView {
         super.setFrameSize(newSize)
         let scale = metalLayer.contentsScale
         metalLayer.drawableSize = CGSize(width: max(1, newSize.width * scale), height: max(1, newSize.height * scale))
-        surface.resize(width: newSize.width, height: newSize.height)
+        surface.resize(width: newSize.width / zoom, height: newSize.height / zoom)
         if !openings.isEmpty { cutOpenings() }
         setNeedsRedraw()
         // A live resize draws in the same pass, so the transcript never shows a stretched frame.
@@ -266,16 +293,13 @@ public final class MetalTranscriptNSView: NSView {
 
     override public func accessibilityChildren() -> [Any]? {
         if accessibilityCache.isEmpty {
-            accessibilityCache = surface.accessibilityItems(width: bounds.width).map { item in
+            accessibilityCache = surface.accessibilityItems(width: bounds.width / zoom).map { item in
                 let element = NSAccessibilityElement()
                 element.setAccessibilityRole(.staticText)
                 element.setAccessibilityLabel(item.label)
                 element.setAccessibilityParent(self)
                 element.setAccessibilityValue(item.label)
-                // Parent space is the view's (flipped) coordinates turned upright.
-                element.setAccessibilityFrameInParentSpace(
-                    NSRect(x: item.frame.minX, y: bounds.height - item.frame.maxY, width: item.frame.width,
-                           height: item.frame.height))
+                element.setAccessibilityFrameInParentSpace(upright(item.frame))
                 return element
             }
             // Each visible control is a button VoiceOver can press: the same action as a click. One with no words is
@@ -289,8 +313,7 @@ public final class MetalTranscriptNSView: NSView {
                     element.setAccessibilityParent(self)
                     let place = control.rect.offsetBy(dx: 0, dy: CGFloat(visible.y))
                     guard let frame = visible.shown(place) else { continue }
-                    element.setAccessibilityFrameInParentSpace(
-                        NSRect(x: frame.minX, y: bounds.height - frame.maxY, width: frame.width, height: frame.height))
+                    element.setAccessibilityFrameInParentSpace(upright(frame))
                     element.press = { [weak self] in self?.press(ref) }
                     accessibilityCache.append(element)
                 }
@@ -298,7 +321,7 @@ public final class MetalTranscriptNSView: NSView {
                 let laid = visible.block
                 for (range, link) in laid.linkRanges where laid.links.indices.contains(link) {
                     guard let url = URL(string: laid.links[link]) else { continue }
-                    let rects = laid.selectionRects(range.location, NSMaxRange(range), contentWidth: bounds.width)
+                    let rects = laid.selectionRects(range.location, NSMaxRange(range), contentWidth: bounds.width / zoom)
                     guard let first = rects.first else { continue }
                     var place = rects.dropFirst().reduce(first) { $0.union($1) }
                     // One scrolled out of its table is still a link, at the edge it lies past.
@@ -313,8 +336,7 @@ public final class MetalTranscriptNSView: NSView {
                     element.setAccessibilityLabel(InlineRoom.words((laid.text as NSString).substring(with: range)))
                     element.setAccessibilityURL(url)
                     element.setAccessibilityParent(self)
-                    element.setAccessibilityFrameInParentSpace(
-                        NSRect(x: frame.minX, y: bounds.height - frame.maxY, width: frame.width, height: frame.height))
+                    element.setAccessibilityFrameInParentSpace(upright(frame))
                     element.press = { [weak self] in self?.open(url) }
                     accessibilityCache.append(element)
                 }

@@ -161,20 +161,20 @@ final class TranscriptRenderer {
     @discardableResult
     func draw(layer: CAMetalLayer, viewport: TranscriptViewport, overlay: Overlay, active: Bool) -> Bool {
         let started = CACurrentMediaTime()
-        viewport.scale = Double(layer.contentsScale)
+        viewport.scale = Double(layer.contentsScale) * viewport.zoom
         let (visible, syncLayouts) = viewport.frame()
         let layoutDone = CACurrentMediaTime()
-        let scale = Float(layer.contentsScale)
+        let scale = Float(viewport.scale), width = Float(layer.bounds.width) / Float(viewport.zoom)
         if CGFloat(scale) != atlas.scale { atlas.reset(scale: CGFloat(scale)) }
         let bg = palette.background
         atlas.setLightText(0.2126 * bg.r + 0.7152 * bg.g + 0.0722 * bg.b < 0.5)
 
         var generation = atlas.generation
-        build(visible, document: viewport.document, overlay: overlay, scale: scale, width: Float(layer.bounds.width))
+        build(visible, document: viewport.document, overlay: overlay, scale: scale, width: width)
         if atlas.generation != generation {
             // The atlas filled mid-frame and started over: entries placed before that point are stale.
             generation = atlas.generation
-            build(visible, document: viewport.document, overlay: overlay, scale: scale, width: Float(layer.bounds.width))
+            build(visible, document: viewport.document, overlay: overlay, scale: scale, width: width)
         }
 
         inFlight.wait()

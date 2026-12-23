@@ -140,8 +140,11 @@ extension AgentPaneMetalSide {
 
     /// The page's bottom stack moved (a draft grew a line, a question came): the pane lays out again before its next
     /// frame, and the Metal view's foot follows the stack's top there (with the reader's place kept, as at any size).
+    /// So it does when the page's zoom changed, whose boxes are all placed again then.
     func stackMoved(_ pane: AgentPaneView) {
-        guard on, isSolo, view.superview === pane, let frame = solo.frame, metalFrame(pane, frame) != nil else { return }
+        guard on, view.superview === pane else { return }
+        let zoomed = view.zoom != pane.pageBoxZoom(nil)
+        guard zoomed || isSolo && solo.frame.flatMap({ metalFrame(pane, $0) }) != nil else { return }
         pane.needsLayout = true
     }
 

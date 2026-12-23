@@ -214,7 +214,7 @@ public final class TranscriptSurface {
         overlay.hoveredItem = hoveredItem
         overlay.hoveredCard = hoveredCard
         overlay.finder = finder.find == nil ? nil : finder
-        if indicatorVisible { overlay.scrollIndicator = indicatorRect(width: layer.bounds.width) }
+        if indicatorVisible { overlay.scrollIndicator = indicatorRect(width: layer.bounds.width / viewport.zoom) }
         renderer.draw(layer: layer, viewport: viewport, overlay: overlay, active: inMotion || indicatorVisible)
         lastVisible = viewport.lastFrameVisible
         onFrame?()
