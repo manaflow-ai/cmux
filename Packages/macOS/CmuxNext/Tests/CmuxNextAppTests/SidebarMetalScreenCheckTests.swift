@@ -26,6 +26,9 @@ struct SidebarMetalScreenCheckTests {
         let metal = try #require(subject.list.metal, "the Metal list did not attach")
         let bench = try #require(SidebarMetalListBenchSubject.wrapping(subject))
         subject.load(try #require(ListFixture.named("n50"), "no n50 fixture"))
+        SidebarMetalPinTests.show(subject)
+        try SidebarMetalStuckFoldTests.settleHost(subject)
+        settle(metal, subject)
         let list = subject.list
         let id = try #require(subject.visibleWorkspaces().first { !$0.pinned }?.id, "no workspace on screen")
         let key = SidebarRowKey.workspace(WorkspaceID(id))
