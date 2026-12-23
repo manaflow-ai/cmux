@@ -67,7 +67,7 @@ extension PlacedControl {
 
     /// Where its fill goes.
     public var filled: [CGRect] { plate.map { [$0] } ?? rects }
-    func contains(_ point: CGPoint) -> Bool { rect.contains(point) || others.contains { $0.contains(point) } }
+    public func contains(_ point: CGPoint) -> Bool { rect.contains(point) || others.contains { $0.contains(point) } }
 }
 
 /// A link in the document: which block, and which of its links.

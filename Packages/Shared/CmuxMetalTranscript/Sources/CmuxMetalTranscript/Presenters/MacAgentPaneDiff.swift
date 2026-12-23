@@ -16,7 +16,7 @@ import Foundation
 /// group's; `n`: it has no Wrap lines; `r`: it is no edit but the lines a read found, its `+N` which they are; `o`: its name opens it), its line numbers (``numbers(_:)``), its path, the words on the card's Undo, and those for an edit that changes
 /// no line.
 extension MacAgentPanePresenter {
-    private static func editField(_ item: TranscriptItem, _ index: Int) -> String? {
+    static func editField(_ item: TranscriptItem, _ index: Int) -> String? {
         let parts = MacAgentPaneMarks.title(item).split(separator: Character(MacAgentPaneMarks.field), omittingEmptySubsequences: false)
         return parts.count > index ? String(parts[index]) : nil
     }
