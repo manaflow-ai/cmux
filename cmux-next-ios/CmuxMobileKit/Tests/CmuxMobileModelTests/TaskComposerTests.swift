@@ -354,18 +354,18 @@ import Testing
         let (store, creator, backend) = make()
         #expect(creator.taskMacs.map(\.id) == ["mac-studio"])
         #expect(creator.taskMacChoices.map(\.id) == ["mac-studio", "mbp"])
-        #expect(creator.taskMacChoices.map(\.unavailable) == [nil, "Offline"])
+        #expect(creator.taskMacChoices.map(\.unavailable) == [nil, .offline(nil)])
         let mbp = try #require(store.teams[0].macs.firstIndex { $0.id == "mbp" })
         store.teams[0].macs[mbp].offlineReason = .sleep
-        #expect(creator.taskMacChoices.last?.unavailable == "Offline · Asleep")
+        #expect(creator.taskMacChoices.last?.unavailable == .offline(.sleep))
         // Online, but this phone has no link to it.
         store.teams[0].macs[mbp].offlineReason = nil
         store.teams[0].macs[mbp].isOnline = true
-        #expect(creator.taskMacChoices.last?.unavailable == "Not connected")
+        #expect(creator.taskMacChoices.last?.unavailable == .notConnected)
         backend.creatable = ["mac-studio", "mbp"]
         #expect(creator.taskMacChoices.allSatisfy { $0.canStart })
         backend.options = WorkspaceCreationOptions(directories: true, agents: [], browser: true)
-        #expect(creator.taskMacChoices.map(\.unavailable) == ["No agents set up", "No agents set up"])
+        #expect(creator.taskMacChoices.map(\.unavailable) == [.noAgents, .noAgents])
     }
 
     /// The task runs on the Mac picked for it, and on no other: while that Mac is away the start is
@@ -382,7 +382,7 @@ import Testing
 
         store.teams[0].macs[mbp].isOnline = false
         #expect(creator.taskMac(for: creator.taskDraft) == nil, "the task moved to another Mac")
-        #expect(creator.taskBlocker(creator.taskDraft) == .macUnavailable(name: "MacBook Pro", state: "Offline"))
+        #expect(creator.taskBlocker(creator.taskDraft) == .macUnavailable(name: "MacBook Pro"))
         #expect(creator.startTask(creator.taskDraft).isEmpty)
         #expect(creator.taskDraft.prompt == "go" && backend.requests.isEmpty)
 

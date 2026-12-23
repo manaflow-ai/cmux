@@ -113,7 +113,10 @@ import UIKit
             #expect(MenuBuildProbe.count("\(InlineTaskComposer.probe(creator)).mac") > 0, "no device picker with \(online), only: \(only)")
             #expect(model.macs.count == (only ? 1 : 2))
             #expect(model.macs.filter { $0.unavailable != nil }.map(\.id) == (only || online.count == 2 ? [] : ["mbp"]))
+            #expect(model.macs.compactMap(\.unavailable) == (only || online.count == 2 ? [] : ["Offline"]))
         }
+        #expect(TaskMacStateText.words(.offline(.sleep)) == "Offline · Asleep")
+        #expect(TaskMacStateText.words(.notConnected) == "Not connected" && TaskMacStateText.words(.noAgents) == "No agents set up")
     }
 }
 #endif

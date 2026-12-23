@@ -313,14 +313,30 @@ public enum TaskDeliveryFailure: Hashable, Sendable {
 /// One Mac in the composer's device picker.
 public struct TaskMacChoice: Hashable, Sendable, Identifiable {
     public var mac: MacDevice
-    /// Why no task can start on it now ("Offline"); nil when one can.
-    public var unavailable: String?
+    /// Why no task can start on it now; nil when one can.
+    public var unavailable: TaskMacUnavailable?
     public var id: String { mac.id }
     public var canStart: Bool { unavailable == nil }
 
-    public init(mac: MacDevice, unavailable: String? = nil) {
+    public init(mac: MacDevice, unavailable: TaskMacUnavailable? = nil) {
         self.mac = mac
         self.unavailable = unavailable
+    }
+}
+
+/// Why a Mac takes no task now.
+public enum TaskMacUnavailable: Hashable, Sendable {
+    /// Offline, with the reason the Mac gave.
+    case offline(MacOfflineReason?)
+    /// Online, but this phone has no link to it.
+    case notConnected
+    /// Linked, with no agent this phone may start.
+    case noAgents
+
+    /// The reason an offline Mac gave, if any.
+    public var offlineReason: MacOfflineReason? {
+        if case .offline(let reason) = self { return reason }
+        return nil
     }
 }
 
@@ -330,8 +346,8 @@ public enum TaskStartBlocker: Hashable, Sendable {
     /// A Mac is online, but none offers an agent this phone may start (I37: New Task stays,
     /// and says what to do).
     case noAgentSetUp
-    /// The Mac picked for the task can't take it now; `state`: why, as the device picker says it.
-    case macUnavailable(name: String, state: String)
+    /// The Mac picked for the task can't take it now; the device picker says why.
+    case macUnavailable(name: String)
     case noPrompt
     case noAgent
     case noFolder
@@ -341,9 +357,9 @@ public enum TaskStartBlocker: Hashable, Sendable {
         switch self {
         case .noMac: "No Mac is online to start the task on."
         case .noAgentSetUp: "Set up an agent in cmux on your Mac to start tasks from your iPhone."
-        case .macUnavailable(let name, let state):
+        case .macUnavailable(let name):
             String(localized: "mobile.task.macUnavailable",
-                   defaultValue: "\(name) can't start this task now (\(state)). Choose another Mac, or try again when it's back.", bundle: .module)
+                   defaultValue: "\(name) can't start this task now. Choose another Mac.", bundle: .module)
         case .noPrompt: "Describe the task to start it."
         case .noAgent: "Choose an agent to run the task."
         case .noFolder: "Choose a folder for the task: open a workspace in it first (New Workspace › Browse Folders…)."
@@ -371,17 +387,9 @@ extension WorkspaceCreator {
         return all.filter(\.canStart) + all.filter { !$0.canStart }
     }
 
-    /// Why `mac` takes no task now, in a few words ("Offline · Asleep"). No last-seen time: it would
-    /// change an open menu as the clock moves.
-    private func taskMacState(_ mac: MacDevice) -> String {
-        guard mac.isOnline else {
-            let offline = String(localized: "mobile.presence.offline", defaultValue: "Offline", bundle: .module)
-            return mac.offlineReason.map { "\(offline) · \($0.detail)" } ?? offline
-        }
-        if backend.canCreate(on: mac.id) {
-            return String(localized: "mobile.task.mac.noAgents", defaultValue: "No agents set up", bundle: .module)
-        }
-        return String(localized: "mobile.task.mac.notConnected", defaultValue: "Not connected", bundle: .module)
+    private func taskMacState(_ mac: MacDevice) -> TaskMacUnavailable {
+        guard mac.isOnline else { return .offline(mac.offlineReason) }
+        return backend.canCreate(on: mac.id) ? .noAgents : .notConnected
     }
 
     /// The Mac picked for `draft` while it can't take the task; nil when it can, and when no Mac
@@ -425,7 +433,7 @@ extension WorkspaceCreator {
     public func taskBlocker(_ draft: TaskDraft) -> TaskStartBlocker? {
         guard let mac = taskMac(for: draft) else {
             if availableMacs.isEmpty { return .noMac }
-            if let pick = unavailablePick(draft) { return .macUnavailable(name: pick.mac.name, state: pick.unavailable ?? "") }
+            if let pick = unavailablePick(draft) { return .macUnavailable(name: pick.mac.name) }
             return .noAgentSetUp
         }
         if draft.trimmedPrompt.isEmpty { return .noPrompt }

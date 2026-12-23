@@ -411,7 +411,7 @@ struct InlineTaskComposer: View {
         // (2026-12-22: listing only the Macs that could start, and only when there were two, took
         // it away whenever the others went offline).
         let macs = creator.taskMacChoices.map {
-            InlineComposerPlaceModel.Mac(id: $0.id, name: sameNames.displayName($0.mac), unavailable: $0.unavailable)
+            InlineComposerPlaceModel.Mac(id: $0.id, name: sameNames.displayName($0.mac), unavailable: $0.unavailable.map { state in TaskMacStateText.words(state) })
         }
         let shown = mac?.id ?? creator.unavailablePick(draft)?.id
         return InlineComposerPlaceModel(
