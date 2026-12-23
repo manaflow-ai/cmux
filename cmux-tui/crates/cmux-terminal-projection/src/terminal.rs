@@ -140,7 +140,7 @@ pub struct Terminal {
     modes: BTreeMap<u16, bool>,
     keypad_application: bool,
     cursor_shape: Option<Vec<u8>>,
-    kitty_flags: std::collections::VecDeque<u32>,
+    kitty_flags: VecDeque<u32>,
     title: Option<Vec<u8>>,
     /// Sequences for the phone's terminal as they came (modes, titles, bells).
     pub passthrough: Vec<u8>,
@@ -204,7 +204,7 @@ impl Terminal {
             modes: BTreeMap::new(),
             keypad_application: false,
             cursor_shape: None,
-            kitty_flags: std::collections::VecDeque::new(),
+            kitty_flags: VecDeque::new(),
             title: None,
             passthrough: Vec::new(),
             replies: Vec::new(),

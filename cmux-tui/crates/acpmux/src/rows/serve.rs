@@ -90,7 +90,7 @@ fn patch_bytes(p: &Patch) -> usize {
 /// The hub's row tables, by chat id.
 #[derive(Default)]
 pub struct RowsCache {
-    tables: Mutex<std::collections::VecDeque<(String, Arc<Mutex<Folded>>)>>,
+    tables: Mutex<VecDeque<(String, Arc<Mutex<Folded>>)>>,
 }
 
 impl RowsCache {

@@ -210,7 +210,7 @@ pub struct Holder {
     socket: Option<PathBuf>,
     token: [u8; 32],
     link: Option<Link>,
-    pending: std::collections::VecDeque<Pending>,
+    pending: Vec<Pending>,
     terminals: BTreeMap<u32, Terminal>,
     /// Terminals whose child ended but whose master is not at end of file
     /// yet: read what the child printed, then stop reading.
@@ -307,7 +307,7 @@ impl Holder {
             socket,
             token,
             link: None,
-            pending: std::collections::VecDeque::new(),
+            pending: Vec::new(),
             terminals: BTreeMap::new(),
             ending: Vec::new(),
             closing: 0,
@@ -464,9 +464,9 @@ impl Holder {
             }
             wire::tune_socket(stream.as_raw_fd());
             if self.pending.len() >= MAX_PENDING {
-                self.pending.pop_front();
+                self.pending.remove(0);
             }
-            self.pending.push_back(Pending {
+            self.pending.push(Pending {
                 stream,
                 reader: wire::Reader::default(),
                 deadline: Instant::now() + HANDSHAKE,
@@ -484,7 +484,7 @@ impl Holder {
             Ok(true) => {}
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => return,
             Ok(false) | Err(_) => {
-                self.pending.swap_remove_back(index);
+                self.pending.swap_remove(index);
                 return;
             }
         }
@@ -492,13 +492,11 @@ impl Holder {
             Ok(Some(frame)) => frame,
             Ok(None) => return,
             Err(_) => {
-                self.pending.swap_remove_back(index);
+                self.pending.swap_remove(index);
                 return;
             }
         };
-        let Some(pending) = self.pending.swap_remove_back(index) else {
-            return;
-        };
+        let pending = self.pending.swap_remove(index);
         if Kind::from_u16(frame.kind) != Some(Kind::Hello) {
             return;
         }

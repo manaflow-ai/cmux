@@ -580,7 +580,7 @@ pub(super) fn run_with_machine_updates_inner(request: RunRequest) -> anyhow::Res
         status_command_worker_stop: None,
         status_poke_pending: Arc::new(AtomicBool::new(false)),
         status_command_workers: Vec::new(),
-        retiring_status_workers: std::collections::VecDeque::new(),
+        retiring_status_workers: VecDeque::new(),
         status_outputs_generation: Arc::new(AtomicU64::new(0)),
         status_segments_cache: None,
         machine_usage: None,
