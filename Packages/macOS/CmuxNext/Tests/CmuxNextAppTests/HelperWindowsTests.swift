@@ -8,7 +8,7 @@ import CmuxNextTestSupport
 import Foundation
 import Testing
 
-/// A helper app that fills a window (`cmux helper open --full-window`, `HelperWindows`), against a real daemon: its row,
+/// A helper app that fills a window (`cmux helper open --full-window`, `RemoteLayerWindows`), against a real daemon: its row,
 /// what opens beside it, closing and reopening it. The helper is an app nobody added, so it never runs here: what is
 /// asked holds while a helper is blocked, crashed or not started.
 @MainActor @Suite(.serialized, .timeLimit(.minutes(4)), .enabled(if: SameTreeDaemonBinary.url != nil, "needs the same-tree cmux-tui"), .closesItsWindows)
@@ -17,7 +17,7 @@ struct HelperWindowsTests {
 
     private static func open(_ services: AppServices, focus: Bool) async throws -> (workspace: WorkspaceModel, tab: TabModel, key: String) {
         let page = try #require(services.pages.provider(.remoteLayer) as? RemoteLayerPageService)
-        let reply = await HelperWindows.open(source, focus: focus, once: nil, page: page, services: services)
+        let reply = await page.openWindow(source, focus: focus, once: nil)
         let id = try #require(reply["workspace"] as? String, "\(reply)"), key = try #require(reply["tab"] as? String)
         let workspace = try #require(services.daemon.store.workspace(id: id))
         return (workspace, try #require(workspace.windowHelperTab, "the workspace is not a helper's window"), key)
@@ -116,7 +116,7 @@ struct HelperWindowsTests {
         let services = AppServices(environment: AppEnvironment.current([:]))
         AppActions.bind(services)
         let page = try #require(services.pages.provider(.remoteLayer) as? RemoteLayerPageService)
-        let reply = await HelperWindows.open(Self.source, focus: true, once: nil, page: page, services: services)
+        let reply = await page.openWindow(Self.source, focus: true, once: nil)
         #expect(reply["code"] as? String == "not_connected")
         #expect(services.windows.claims.pending.isEmpty)
     }

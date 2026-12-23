@@ -1,5 +1,4 @@
 @testable import CmuxNextRemoteLayerPane
-import CmuxNextTestSupport
 import Foundation
 import Testing
 

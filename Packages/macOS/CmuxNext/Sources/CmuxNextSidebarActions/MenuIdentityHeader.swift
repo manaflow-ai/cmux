@@ -1,6 +1,6 @@
-import AppKit
-import CmuxNextActions
-import CmuxNextDesign
+public import AppKit
+public import CmuxNextActions
+public import CmuxNextDesign
 
 /// The top of the workspace, group and space right-click menus, as in Chrome's tab-group menu (Leo 2026-10-20: "why are
 /// the right-click things not like Chrome?"): the name in a field you can edit in place, then the colors as one row of
@@ -9,9 +9,9 @@ import CmuxNextDesign
 /// through the rename action with a `name` argument. A swatch runs its color choice as the color row did. The row that
 /// removes the color leaves the menu for the first swatch, No Color (Lawrence 2026-10-22).
 @MainActor
-enum MenuIdentityHeader {
+public enum MenuIdentityHeader {
     /// The rows that remove a color: each becomes the No Color swatch.
-    static let clearActions: Set<ActionID> = ["palette.resetWorkspaceColor", "workspaceGroup.clearColor", "space.clearColor"]
+    public static let clearActions: Set<ActionID> = ["palette.resetWorkspaceColor", "workspaceGroup.clearColor", "space.clearColor"]
 
     /// Puts the header at the top of `menu`. `rename` is the menu's rename action: given a `name`, its
     /// row leaves the menu for the field; with no `name` (a multi-row selection) the row stays and the
@@ -19,7 +19,7 @@ enum MenuIdentityHeader {
     /// set a group color; for the group menu `current` names the ringed one, for the workspace menu
     /// the row whose state is on. `noColor`: the group has no color (`GroupTint.none`), so No Color
     /// is ringed; a workspace menu rings it when no color row is on. A menu with neither, or `drawn` (a GlassMenu: no row views), is left as it is.
-    static func install(in menu: NSMenu, registry: ActionRegistry, target: ActionTargetRef, name: String?, rename: ActionID,
+    public static func install(in menu: NSMenu, registry: ActionRegistry, target: ActionTargetRef, name: String?, rename: ActionID,
                         current: GroupColor? = nil, noColor: Bool = false, drawn: Bool = DesignSettings.shared.sidebarDrawnMenus) {
         // A rename that can't run on this target (no daemon support yet) keeps its disabled row, not a dead field.
         // The field always sends a name, so ask whether a rename with this name can run: a pinned
@@ -87,7 +87,7 @@ enum MenuIdentityHeader {
 
     /// The group color a menu row sets: a choices row's `color` argument (Set Workspace Color) or a
     /// group's per-color action (`workspaceGroup.color.<color>`).
-    static func color(of item: NSMenuItem) -> GroupColor? {
+    public static func color(of item: NSMenuItem) -> GroupColor? {
         guard let run = ActionRegistry.menuRun(of: item) else { return nil }
         if let raw = run.arguments["color"]?.stringValue { return GroupColor(rawValue: raw) }
         guard let prefix = ["workspaceGroup.color.", "space.color."].first(where: run.id.rawValue.hasPrefix) else { return nil }

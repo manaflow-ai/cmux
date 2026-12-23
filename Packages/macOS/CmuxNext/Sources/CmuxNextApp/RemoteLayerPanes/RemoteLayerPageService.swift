@@ -23,14 +23,13 @@ final class RemoteLayerPageService: InternalPageProvider {
     let panes: RemoteLayerPanes
     /// Counts each tab's changes of title, icon and badge, for a full-window helper's row, which shows its icon.
     private let looks = ObservedMap<String, Int>(sparse: true)
-    /// Full-window helpers (`HelperWindows`): the one pass at launch, and the restored tabs that may come to fill a window.
-    var launchPass: Task<Void, Never>?
-    var fillWaits: [String: Task<Void, Never>] = [:]
+    let fullWindows: RemoteLayerWindows
 
     init(services: AppServices) {
         self.services = services
         panes = RemoteLayerPanes(approvals: RemoteLayerHelperApprovals(storage: .keychain(bundleID: Bundle.main.bundleIdentifier ?? "", login: services.loginKeychain)),
                                  ownCode: .of(.main), sourcePolicy: .init(settings: { [weak services] in services?.settings }))
+        fullWindows = RemoteLayerWindows(panes: panes, host: services)
         panes.onSurfaceRequest = { [weak self, weak services] source in
             guard let self, let services else { return }
             _ = self.open(["focus": false], source: source, services: services)
@@ -55,12 +54,8 @@ final class RemoteLayerPageService: InternalPageProvider {
     func route(for key: String) -> String? { panes.route(for: key) }
     func title(forRoute route: String) -> String? { panes.title(forRoute: route) }
     func restore(_ route: String, for key: String) { panes.restore(route, for: key) }
-    func tab(_ key: String, is id: String, in store: DaemonStore) {
-        panes.place(key, as: id, in: store, own: services?.daemon.store)
-        // Only this Mac's own daemon names a program that starts here with no click.
-        if store === services?.daemon.store, !ProvisionalTab.isProvisional(id) { startOnceFilling(key, tab: id, in: store) }
-    }
-    func tabClosed(_ key: String) { fillWaits.removeValue(forKey: key)?.cancel(); panes.close(key); tabImages.remove(key); looks[key] = nil }
+    func tab(_ key: String, is id: String, in store: DaemonStore) { fullWindows.place(key, as: id, in: store) }
+    func tabClosed(_ key: String) { fullWindows.close(key); tabImages.remove(key); looks[key] = nil }
     func badgeCount(for key: String) -> Int? { panes.badge(for: key) }
     func tabImage(for key: String) -> TabImage? { tabImages.image(key, panes.icon(for: key)) }
     /// ``tabImage(for:)`` for a sidebar row: read again when tab `key` changes.
@@ -74,6 +69,14 @@ final class RemoteLayerPageService: InternalPageProvider {
 
     /// Whether a workspace has the `pane` `remoteLayer.open` names, read before the person is asked.
     func has(_ pane: String, _ services: AppServices) -> Bool { mounted(pane, services) != nil || services.machines.daemons.uniquePane(pane) != nil }
+
+    /// `remoteLayer.open` with `fullWindow`, its helper admitted. The creation runs over several turns: each keeps the caller's word about the person's view.
+    func openWindow(_ source: RemoteLayerHelperSource, focus: Bool, once: RemoteLayerHelperSigner?) async -> [String: Any] {
+        // concurrency-allow: an async method always runs in a task, so the binding never sits in the thread's fallback storage
+        await ActionRunScope.$current.withValue(ActionRunScope(origin: ActionRunScope.current?.origin ?? .cli, allowsViewChange: focus)) {
+            await fullWindows.open(source, focus: focus, once: once)
+        }
+    }
 
     /// `remoteLayer.open`, its helper admitted: the tab after the pane's selected tab (a store tab where its daemon holds them); no pane named: the focused one, or beside its dock (``WorkspaceContentController/pageTabPane``).
     /// A pane no window shows gets the tab unselected, nothing focused or raised (as ``MacScreenPageService/open(_:parkedIn:byPerson:)``): the reply says `parked`, so a `focus` it asked for is not dropped unsaid.
