@@ -86,6 +86,9 @@ struct AgentPaneMetalPageMarkdownTests {
         let posts = try #require(stream["posts"] as? [[String: Any]])
         let chat = try Replay(nil, session: try #require(posts.first?["s"] as? String) + "-" + UUID().uuidString)
         var list = AgentPaneMetalPageList(), kinds: Set<String> = []
+        // The turn's line says how long it has run: both read one clock.
+        let now = 1_795_237_202_500.0
+        chat.now = now
         for (step, post) in posts.enumerated() {
             var post = post
             post["s"] = chat.session
@@ -100,6 +103,7 @@ struct AgentPaneMetalPageMarkdownTests {
             presenter.footRoom = chat.side.footRoom
             let whole = try #require(MetalTranscriptNSView(presenter: presenter))
             whole.setFrameSize(chat.side.view.frame.size)
+            whole.surface.document.clock = { now }
             whole.setItems(list.whole.items)
             let drawn = chat.document, fresh = whole.surface.document
             #expect(drawn.blockCount == fresh.blockCount, "post \(step)")

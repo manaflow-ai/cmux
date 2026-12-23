@@ -198,6 +198,8 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         // the line's middle to the card; verify 9fd0e4ac inj-diff-dark).
         if item.kind == .diff, detail == .normal, MacAgentPaneMarks.isEdit(item), above == .line { return 16 }
         switch (above, this) {
+        // A turn's line begins 4 down its row (measured: 36 under the bubble), which a page's own gap to that row counts already.
+        case (.prompt, _) where MacAgentPanePageRow(item)?.kind == .head || context.itemLength == 0 && MacAgentPaneMarks.isFold(item): return 36
         case (.prompt, _), (_, .prompt): return 32
         case (.line, .line): return 0
         case (.line, .prose), (.prose, .line), (.card, .line), (.line, .card): return 16
@@ -505,11 +507,9 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         var builder = DisplayBuilder()
         builder.append(words, font: body, color: MacColor.muted.index)
         if let word = page?.word, !word.isEmpty { builder.append("  " + word, font: body, color: MacColor.failure.index) }
-        // 4 more than the 32 under a prompt: the React row's own top padding (measured: 36 from the bubble).
         // A turn another agent's message started has no bubble: its fold keeps a turn's room under the footer above
         // (React 57 from the footer's buttons to the fold's line, against 28; verify ea00197c agentmsg-4).
-        let top = top + (context.previous?.role == .user ? 4 : 0)
-            + (MacAgentPaneMarks.isUnprompted(item) && context.previous != nil ? 29 : 0)
+        let top = top + (MacAgentPaneMarks.isUnprompted(item) && context.previous != nil ? 29 : 0)
         let text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: col.proseLeft, top: top + 2,
                                            width: col.proseWidth, lineHeight: .page(20), wrap: false)
         // The fold opens when it hides work (`foldEmpty` draws no chevron and no button: TurnRows.tsx WorkedFor).
