@@ -5,6 +5,7 @@ import {
   drawnShape,
   drawnWords,
   metalRowsHarness,
+  openAll,
   type MetalRowsHarness,
   type HarnessOptions,
 } from "../../../../test/support/metalRowsHarness";
@@ -281,11 +282,6 @@ test("a row names the transcript row and the record its place is kept by", async
 });
 
 /** Opens every line that opens, and what is under it. */
-async function openAll(pane: MetalRowsHarness): Promise<void> {
-  const shut = () => pane.app.rows.find((row) => (row.k === "head" || row.k === "line") && row.toggle && !row.open);
-  for (let row = shut(); row; row = shut()) await pane.press(row.id, row.toggle);
-}
-
 test("a card wraps by the reader's one choice for its kind, and a press in the app changes it for them all", async () => {
   const b = new SimBuilder("wraps", "prose, code, a line of output and a table").prompt("Plan the beds.");
   call(b, "edit-1", { title: "Edit notes.md", kind: "edit" }, { content: [diff("/garden/notes.md", "a\n", "b\n")] });

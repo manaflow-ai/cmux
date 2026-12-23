@@ -1,6 +1,7 @@
 // The colours of the blocks of code the app asks for (`{ink}`): the page's own, from its highlight workers
 // (inkPool.ts), as numbers. The app draws a block plain until they come, so nothing waits for them.
 import { highlightsCode } from "../conversation/highlightLimits";
+import { fileLanguage } from "../shikiLanguages";
 import type { InkAsk } from "./asked";
 import { Asks, SLICE_MS, type AskPorts } from "./asks";
 import type { Coloured } from "./inkPool";
@@ -70,9 +71,10 @@ function codeOf(row: MetalRow | undefined, at: string): Code | undefined {
     return { text, colour: async (signal) => (await import("./inkPool")).colourPatches(text, signal) };
   }
   const block = at === "" ? undefined : blockAt(row?.md, at);
-  if (block?.b !== "c") return undefined;
-  const { code, lang } = block;
-  const plain = block.open || block.as || !highlightsCode(code);
+  if (block?.b !== "c" && block?.b !== "peek") return undefined;
+  const { code } = block;
+  const lang = block.b === "peek" ? fileLanguage(block.path) : block.lang;
+  const plain = (block.b === "c" && (block.open || block.as)) || !highlightsCode(code);
   return {
     text: code,
     colour: plain ? undefined : async (signal) => (await import("./inkPool")).colourCode(code, lang, signal),

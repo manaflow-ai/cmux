@@ -138,6 +138,7 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
   let sends = 0;
   let last: ReturnType<typeof turnViewFrom> | undefined;
   let shape = "";
+  let found: string[][] = [];
   let step = -1;
   let working = false;
   let since: number | undefined;
@@ -264,6 +265,8 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
     },
     /** The components last drawn (`drawn`), as `drawnShape` says the app's rows. */
     shape: () => shape,
+    /** The cards of what a read or a search found among them, as `foundWords` says the app's. */
+    found: () => found,
     /** Every row as its own component draws it, read off the page (readRow.ts), in drawnWords' form. */
     async drawn(): Promise<string[]> {
       const page = dom.window.document.createElement("section");
@@ -320,6 +323,7 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
         .filter((block) => !inCall(block))
         .map((block) => block.getAttribute("data-wrap"));
       shape = `boxes ${boxes.join()}; files ${files.join()}; outputs wrap ${wraps.join()}`;
+      found = [...page.querySelectorAll(".cv-filematches, .cv-filepeek")].map(cardWords);
       await act(async () => shown.unmount());
       return drawnWords(out);
     },
@@ -344,6 +348,54 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
 }
 
 export type MetalRowsHarness = Awaited<ReturnType<typeof metalRowsHarness>>;
+
+/** Opens every line of the app's list, from it. */
+export async function openAll(pane: MetalRowsHarness): Promise<void> {
+  const shut = () => pane.app.rows.find((row) => (row.k === "head" || row.k === "line") && row.toggle && !row.open);
+  for (let row = shut(); row; row = shut()) await pane.press(row.id, row.toggle);
+}
+
+/** What the page's card of a read or a search says, a line each: `> ` before one that opens its file. */
+function cardWords(card: Element): string[] {
+  const said = (selector: string) => card.querySelector(selector)?.textContent ?? "";
+  const line = (node: Element) =>
+    (node.matches("button") ? "> " : "") +
+    [...node.children]
+      .map((one) => one.textContent)
+      .filter(Boolean)
+      .join(" ");
+  if (card.matches(".cv-filematches"))
+    return [
+      said(".cv-filematches__summary"),
+      ...[...card.querySelectorAll(".cv-filematches__path, .cv-filematches__line")].map(line),
+      said(".cv-output-more"),
+    ].filter(Boolean);
+  // A line drawn on its own has a mark in it when it is empty (StreamingCode.tsx).
+  const lines = [...card.querySelectorAll(".cv-code-plain__line")].map((one) => one.textContent.replace("\u200b", ""));
+  const code = lines.length ? lines : said(".cv-filepeek__lines").split("\n");
+  return [
+    `${line(card.querySelector(".cv-filepeek__name")!)} ${said(".cv-filepeek__range")}`,
+    ...said(".cv-filepeek__gutter")
+      .split("\n")
+      .map((number, at) => `${number} ${code[at]}`),
+  ];
+}
+
+/** What a `found` row draws while its card is cut, in the same form. */
+export function foundWords({ label, fold, md = [] }: MetalRow): string[] {
+  const line = (opens: true | undefined, ...parts: (string | number | undefined)[]) =>
+    (opens ? "> " : "") + parts.filter((part) => part !== undefined && part !== "").join(" ");
+  const rows = md.flatMap((block) => {
+    if (block.b === "peek")
+      return [
+        line(block.opens, block.t, block.range),
+        ...block.code.split("\n").map((text, at) => `${block.from + at} ${text}`),
+      ];
+    if (block.b !== "hits") return [];
+    return [line(block.opens, block.t, block.count), ...block.lines.map(({ n, t }) => line(block.opens, n, t))];
+  });
+  return [label, ...rows.slice(0, fold?.rows), fold?.more].flatMap((said) => said ?? []);
+}
 
 /** How many lines each opened run's scroll box holds, the cards of an opened edit's files, and which outputs wrap. */
 export function drawnShape(rows: readonly MetalRow[]): string {

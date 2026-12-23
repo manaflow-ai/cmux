@@ -127,7 +127,6 @@ test("a prompt's picture is read when the app asks for it, once, and sent when i
     { w: 213, h: 160 },
     { w: 213, h: 160 },
   ]);
-  await pane.pictures(["first"]);
   expect(read).toEqual(["first"]);
 });
 

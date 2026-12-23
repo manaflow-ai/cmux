@@ -4,6 +4,7 @@ import { useContext } from "react";
 import { revealAnnotation } from "../annotations/annotationActions";
 import { sentAnnotation } from "../annotations/annotationModel";
 import { callChipHost } from "../chips/host";
+import { pathAnswer } from "../chips/linkStore";
 import { copyTextResult } from "../conversation/clipboard";
 import { ArtifactContext, artifactKind } from "../conversation/artifactPreview";
 import { useHelperLinks } from "../conversation/helperLinks";
@@ -85,9 +86,11 @@ export function useWordPress(pictures: Pictures): (action: string, reply: Reply 
         pictures.retry(rest);
         return true;
       case "block": {
-        const [place = "", what] = rest.split(":");
+        const [place = "", what, index = ""] = rest.split(":");
         const block = reply && blockAt(reply.md, place);
-        if (block?.b === "c" && what === "copy") void copyTextResult(block.code);
+        if ((block?.b === "c" || block?.b === "peek") && what === "copy") void copyTextResult(block.code);
+        if (block?.b === "peek" && what === "open") openFile(block.path, block.from);
+        if (block?.b === "hits" && what === "open") openFile(block.path, block.lines[Number(index || NaN)]?.n);
         if (block?.b === "c" && what === "panel") openArtifact?.(artifactOf(block));
         const table = block?.b === "t" && reply ? tableOf(reply, block) : undefined;
         if (table && what === "copy") void copyTable(table, copyTextResult);
@@ -99,6 +102,12 @@ export function useWordPress(pictures: Pictures): (action: string, reply: Reply 
         return false;
     }
   };
+}
+
+/// Opens a file of a call's card, as its button does (FileResultCard.tsx).
+function openFile(path: string, line: number | undefined): void {
+  const at = line && pathAnswer(path).policy.supportsFileLine ? { path, line } : { path };
+  void callChipHost("link.openPath", at);
 }
 
 const artifactOf = ({ lang, code }: Fence) => ({ kind: artifactKind(lang, code)!, lang, code });

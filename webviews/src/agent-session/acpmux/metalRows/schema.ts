@@ -29,6 +29,9 @@ export type MetalButton = { id: string; label: string; icon?: string; primary?: 
  * - `diff`: one file's change under an opened line; `text` is its patch, each edit from its `diff --git` line.
  * - `field`: one argument of an opened call, by its name; the first has the card's heading, and the rest are in its card
  *   (`joins`, `more`). `result`: what came back, in a card of its own under them; no `text` when nothing did.
+ * - `found`: what a read or a file search found, under its opened line: its `md` is one `peek`, or a `hits` for each file under
+ *   the counts (`label`). With `fold`, only its first `rows` are shown, a file's name and each line it matched being one;
+ *   whether it is open is the app's to keep, as it is its card's on the page.
  * - `head`: a turn's "Worked for" or ticking "Working for" line.
  * - `live`: the running turn's status line.
  * - `edit`: an edited-files card; open, each of its files is a `diff` row under it (`joins`).
@@ -45,6 +48,7 @@ export type MetalRowKind =
   | "diff"
   | "field"
   | "result"
+  | "found"
   | "head"
   | "live"
   | "edit"
@@ -75,7 +79,7 @@ export type MetalRow = {
   /** In an opened edits group: 16 px in, a hairline at its left (conversation.css `.cv-tool-group`). */
   inset?: true;
   text?: string;
-  /** Its Markdown as drawn, in place of `text`: a `text`, a `body`, or a `prompt` with more than plain words. */
+  /** What it draws, in place of `text`: the Markdown of a `text` or a `body`, a `prompt` with more than plain words, a `found`. */
   md?: MetalBlock[];
   /** Over a `prompt`'s bubble, at its right edge, top to bottom. */
   over?: MetalBand[];
@@ -94,9 +98,9 @@ export type MetalRow = {
   open?: true;
   /**
    * Of a prompt that may be taller than 20 lines, which the app measures: the words of the line under it, closed and open.
-   * `head`: it is folded whatever it measures, and its `text` is the start of its words until it is open.
+   * `head`: it is folded whatever it measures, and its `text` is the start of its words until it is open. Of a `found`: `rows`.
    */
-  fold?: { more: string; less: string; head?: true };
+  fold?: { more: string; less: string; head?: true; rows?: number };
   /** Of a thought's line: it is a title, and a blank line parts it from its `text`. Its time is `took`, at the line's right
    * end, open or closed. */
   heading?: true;
