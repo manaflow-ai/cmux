@@ -25,7 +25,7 @@ macOS runs one app per bundle id, so Classic runs inside this app's process, as 
 | --- | --- |
 | App delegate, updates, crash reports, Dock icon and badge, links, file types, Services | cmux. Classic's own are off. |
 | Events | A Classic window's events go straight to AppKit; cmux's shortcuts do not see them (`CmuxApplication.isClassicWindow`). |
-| Menu bar | Classic's while a Classic window is key, else cmux's. Both show one Window menu (`SharedWindowMenu`): macOS adds its rows again each time it gets a new one. |
+| Menu bar | Classic's while a Classic window is key, else cmux's. `NSApp.windowsMenu` stays cmux's, because macOS adds its rows again each time it is set; Classic's Window menu copies them (`ClassicWindowMenu`). |
 | Quit | cmux asks first, then Classic saves, asking only when one of its terminals is busy ("Never" in its settings still means never). A Cancel in either keeps both open. Restart to Update asks too, and Update When Idle waits while a Classic terminal is busy. |
 | Dock click | The window that was in front, from either side. |
 | Notification click | The side that posted it, by category: Classic takes the notification center's delegate and passes on what is not its own. |

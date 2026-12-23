@@ -17,6 +17,8 @@ package final class ClassicWindows {
     /// This app's menu bar while Classic's is up.
     private var hostMenus: MenuBar?
     private var classicMenus: MenuBar?
+    /// Fills Classic's Window menu, which only holds its delegate weakly.
+    private var windowMenu: ClassicWindowMenu?
     /// The window that was key last is Classic's (a Dock click brings that one forward).
     private var wasFront = false
     /// A quit is being decided: a Classic still loading does not start.
@@ -25,8 +27,6 @@ package final class ClassicWindows {
     private let keyWindow: () -> NSWindow?
     private let load: @MainActor (URL) async throws -> (any ClassicEntryPoint)?
     private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "classic")
-
-    private var windowMenu: SharedWindowMenu?
 
     struct MenuBar {
         let main: NSMenu
@@ -134,24 +134,22 @@ package final class ClassicWindows {
                 titles: menuTitles(), appItems: parts.app, editMenu: parts.edit, windowItems: parts.window
             ) else { return }
             classicMenus = MenuBar(main: bar, help: bar.items.last?.submenu)
-            windowMenu = SharedWindowMenu(
-                menu: app.windowsMenu, host: host.items.first { $0.submenu != nil && $0.submenu === app.windowsMenu },
-                classic: bar.items.dropLast().last
-            )
+            if let menu = bar.items.dropLast().last?.submenu, let windows = app.windowsMenu {
+                windowMenu = ClassicWindowMenu(menu: menu, host: windows)
+            }
         }
         guard let classicMenus else { return }
         hostMenus = MenuBar(main: host, help: app.helpMenu)
-        windowMenu?.lend()
         show(classicMenus, in: app)
     }
 
     private func showHostMenus() {
         guard let hostMenus, let app = NSApp else { return }
         self.hostMenus = nil
-        windowMenu?.takeBack()
         show(hostMenus, in: app)
     }
 
+    /// `NSApp.windowsMenu` stays this app's (`ClassicWindowMenu`).
     private func show(_ bar: MenuBar, in app: NSApplication) {
         app.mainMenu = bar.main
         app.helpMenu = bar.help
