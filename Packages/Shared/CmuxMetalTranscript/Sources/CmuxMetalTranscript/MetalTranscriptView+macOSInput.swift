@@ -87,7 +87,8 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
         mouseDownPoint = point
         pressedInsideSelection = false
         surface.selectionRests = false
-        if event.clickCount == 1, let control = surface.viewport.control(at: point) {
+        // Every one of a few quick clicks on a button is a click on it, as in a browser; words that are one select on the second.
+        if let control = surface.viewport.control(at: point), event.clickCount == 1 || surface.document.control(control)?.control.isWords == false {
             // A press on a button collapses the page's selection, as a browser's does: a selection left over the line
             // a disclosure opens would otherwise cover the rows it shows (verify ea00197c agentmsg-open).
             surface.selection = nil
@@ -148,7 +149,9 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
             surface.controlPressed = false
             let released = surface.viewport.control(at: point)
             surface.hoveredControl = released
-            if released == pressed { press(pressed) }
+            // One that went on before its release opens nothing (useAnchoredCollapse.ts `deliberateClick`).
+            let strayed = mouseDownPoint.map { hypot(point.x - $0.x, point.y - $0.y) > 4 } ?? false
+            if released == pressed, !strayed || surface.document.control(pressed)?.control.opens == false { press(pressed) }
             setNeedsRedraw()
             return
         }

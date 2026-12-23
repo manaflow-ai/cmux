@@ -211,8 +211,8 @@ struct PaneHost {
     }
 
     /// A press at view point `at`, and its release there.
-    func press(_ at: CGPoint) throws { view.mouseDown(with: try event(.leftMouseDown, at: at, count: 1)) }
-    func release(_ at: CGPoint) throws { view.mouseUp(with: try event(.leftMouseUp, at: at, count: 1)) }
+    func press(_ at: CGPoint, count: Int = 1) throws { view.mouseDown(with: try event(.leftMouseDown, at: at, count: count)) }
+    func release(_ at: CGPoint, count: Int = 1) throws { view.mouseUp(with: try event(.leftMouseUp, at: at, count: count)) }
 
     func drag(from start: TranscriptPosition, to end: TranscriptPosition) throws {
         let from = try point(start), to = try point(end)

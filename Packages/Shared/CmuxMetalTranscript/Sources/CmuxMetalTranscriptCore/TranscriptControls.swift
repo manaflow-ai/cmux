@@ -62,6 +62,9 @@ extension PlacedControl {
         return control
     }
 
+    /// It opens or closes something.
+    public var opens: Bool { action.hasPrefix("toggle") }
+
     /// Where its fill goes.
     public var filled: [CGRect] { plate.map { [$0] } ?? rects }
     func contains(_ point: CGPoint) -> Bool { rect.contains(point) || others.contains { $0.contains(point) } }

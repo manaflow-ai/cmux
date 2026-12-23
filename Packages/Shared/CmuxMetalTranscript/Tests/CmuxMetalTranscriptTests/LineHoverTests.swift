@@ -90,6 +90,33 @@ struct LineHoverTests {
         #expect(head.block.rects[wash + 1].color == MacColor.editBox.index)
     }
 
+    /// Each of a few quick clicks on a line opens or closes it, and none that went more than 4 px before its release does; a button
+    /// takes any that ends on it.
+    @Test func everyClickThatStaysOpensOrCloses() throws {
+        let title = MacAgentPaneMarks.edit + ["Edited beds.txt", "+3", "-1", "", "", "/garden/beds.txt", "Undo", ""].joined(separator: MacAgentPaneMarks.field)
+        let host = try PaneHost(items: [PageLineTests.line("call", "Read beds.txt"), TranscriptItem(id: "card", role: .assistant, kind: .diff, title: title, string: "")])
+        var ran: [String] = []
+        host.view.onControl = { item, action in ran.append("\(item) \(action)") }
+        let line = CGPoint(x: 500, y: 48)
+        for count in 1...3 {
+            try host.press(line, count: count)
+            try host.release(line, count: count)
+        }
+        #expect(ran == ["call toggle", "call toggle", "call toggle"] && host.view.surface.selection == nil)
+        ran = []
+        try host.press(line)
+        try host.release(CGPoint(x: 505, y: 48))
+        #expect(ran.isEmpty)
+        try host.press(line)
+        try host.release(CGPoint(x: 503, y: 50))
+        #expect(ran == ["call toggle"])
+        let head = try #require(host.view.surface.viewport.frame().blocks.last)
+        let undo = try #require(head.block.controls.first { $0.action == "undo" }).rect.offsetBy(dx: 0, dy: CGFloat(head.y))
+        try host.press(CGPoint(x: undo.minX + 4, y: undo.midY))
+        try host.release(CGPoint(x: undo.maxX - 4, y: undo.midY))
+        #expect(ran == ["call toggle", "card undo"])
+    }
+
     /// A closed card's counts give way, in the time the page takes, to what a press on its head does; not on Undo, and after a press
     /// not before the pointer left and came back.
     @Test func aClosedCardsCountsGiveWayToWhatAPressDoes() throws {
