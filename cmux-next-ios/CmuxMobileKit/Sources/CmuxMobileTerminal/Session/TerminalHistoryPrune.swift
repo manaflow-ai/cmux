@@ -29,25 +29,32 @@ struct TerminalHistoryPrune {
     /// the rows each says were appended (the one nearer `appendedLately`). The caller checks
     /// the answer against rows it read
     /// (`TerminalViewController.verifiedPrune`).
+    ///
+    /// `endRequested`: the last request was for the newest rows by name (Jump to bottom's glide). A
+    /// report that has the viewport there for the first time can have a prune in it too, and is
+    /// read as one of a page that follows. The other way round, a page that followed and was asked for
+    /// a row since, is read as a page in motion.
     static func prunedRows(previousTotal: Int, previousOffset: Int, total: Int, offset: Int,
-                           requestedTop: Int, rows: Int, appendedLately: Int? = nil, earlierTops: [Int] = []) -> Int? {
+                           requestedTop: Int, rows: Int, appendedLately: Int? = nil, earlierTops: [Int] = [],
+                           endRequested: Bool = false) -> Int? {
         // Following (VERIFY-round8 claim 1b): the viewport is the active area
         // before and after, so it moved with the end, not with the rows. The
         // frame on screen (the old end) is the total's shrink higher in the
         // new numbering: that is how far everything held moves up, so the
         // page shows the same frame at the same place until the next present
         // (the rows appended meanwhile are not in that frame yet).
-        if previousOffset == previousTotal - rows, offset == total - rows, total < previousTotal, total > rows {
+        let followed = previousOffset == previousTotal - rows
+        if followed || endRequested, offset == total - rows, total < previousTotal, total > rows {
             return previousTotal - total
         }
-        guard total < previousTotal, total > rows, previousOffset < previousTotal - rows else { return nil }
+        guard total < previousTotal, total > rows, !followed || appendedLately != nil else { return nil }
         let shrink = previousTotal - total
         // pruned = shrink + rows appended meanwhile: the prune dominates.
         func rowsAppended(with pruned: Int) -> Int? {
             let appended = pruned - shrink
             return pruned > 0 && appended >= 0 && appended * 2 <= pruned ? appended : nil
         }
-        if previousOffset == requestedTop {
+        if previousOffset == requestedTop, !followed {
             let pruned = previousOffset - offset
             return rowsAppended(with: pruned) == nil ? nil : pruned
         }
@@ -58,7 +65,7 @@ struct TerminalHistoryPrune {
         if offset == requestedTop { return byTheCounts }
         // (`earlierTops`: the requests before the last one; a report can be of any of them.)
         var best: (pruned: Int, off: Int)?
-        for top in [previousOffset, requestedTop] + earlierTops {
+        for top in (followed ? [] : [previousOffset]) + [requestedTop] + earlierTops {
             guard let appended = rowsAppended(with: top - offset) else { continue }
             let off = abs(appended - appendedLately)
             if let found = best, found.off <= off { continue }

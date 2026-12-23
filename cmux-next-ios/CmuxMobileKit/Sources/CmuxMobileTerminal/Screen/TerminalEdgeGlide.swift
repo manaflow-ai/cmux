@@ -92,6 +92,13 @@ final class EdgeGlide {
     /// The offset whose rows the glide waits to be drawn before it moves.
     var pendingEntry: CGFloat? { waitingFor }
 
+    /// The document's rows moved by `y` under the page, and the page with them (Ghostty pruned rows
+    /// above it): the glide goes on from where it started in the rows, not in the document.
+    func rowsMoved(by y: CGFloat) {
+        from += y
+        if edge == .bottom { waitingFor = waitingFor.map { $0 + y } }
+    }
+
     /// Stopped by a drag, typing or another scroll: no `onEnd`.
     func cancel() {
         link?.invalidate()

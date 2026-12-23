@@ -52,7 +52,7 @@ final class TerminalScrollWhileStreamingUITests: XCTestCase {
                                pruned: true)
         func sum(_ prefix: String) -> Int { counters.filter { $0.key.hasPrefix(prefix) }.values.reduce(0, +) }
         XCTAssertGreaterThan(sum("bench-prune-late."), 0, "no prune was heard of late: \(counters)")
-        XCTAssertGreaterThan(sum("viewport-corrected."), 0, "no viewport was asked for between a prune and its report: \(counters)")
+        XCTAssertGreaterThan(sum("bench-asked-late."), 0, "no viewport was asked for between a prune and its report: \(counters)")
     }
 
     /// `cat` of a big file: 10 Mbit/s of output, about 290 rows per display frame. The scrollback

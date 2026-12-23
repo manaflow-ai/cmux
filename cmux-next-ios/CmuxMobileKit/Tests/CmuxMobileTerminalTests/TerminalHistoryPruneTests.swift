@@ -55,6 +55,15 @@ import Testing
         // Following, `clear`: the history is gone, nothing to keep.
         #expect(TerminalHistoryPrune.prunedRows(previousTotal: 17739, previousOffset: 17739 - rows,
                                                 total: rows, offset: 0, requestedTop: 17500, rows: rows) == nil)
+        // The report that has Jump to bottom's page at the end has the prune in it too (one blank
+        // frame, 2026-12-22): read as when following. Not for a reader nobody took to the end.
+        #expect(TerminalHistoryPrune.prunedRows(previousTotal: 17755, previousOffset: 17590, total: 16897, offset: 16897 - rows,
+                                                requestedTop: 17604, rows: rows, endRequested: true) == 858)
+        #expect(TerminalHistoryPrune.prunedRows(previousTotal: 17755, previousOffset: 17590, total: 16897, offset: 16897 - rows,
+                                                requestedTop: 17590, rows: rows) == nil)
+        // The other way round: the first rows were asked for from the end, and the prune is in that report.
+        #expect(TerminalHistoryPrune.prunedRows(previousTotal: 17739, previousOffset: 17739 - rows, total: 16863, offset: 0,
+                                                requestedTop: 0, rows: rows, appendedLately: 12) == 888)
     }
 
     @Test func theReadingAnchorMovesWithThePrune() {

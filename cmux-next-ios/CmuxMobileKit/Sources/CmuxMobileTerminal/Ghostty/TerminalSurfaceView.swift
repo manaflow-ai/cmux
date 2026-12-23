@@ -750,6 +750,9 @@ final class TerminalSurfaceView: UIView {
     /// (its active area), through the same path as `scroll(toRow:)` so the two keep their order.
     /// By name, not by its top row: while output streams the page's row count is a frame or
     /// more old, and Ghostty takes any row above its own active area as a row to pin.
+    /// The last viewport asked for is that one.
+    var newestRowsRequested: Bool { pinnedRow == TerminalFrameOrder.newestRows }
+
     func scrollToNewestRows() {
         // (Ghostty reads a row at or below its active area's top as the active area.)
         scroll(toRow: TerminalFrameOrder.newestRows)

@@ -2585,7 +2585,10 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // The offset first: following, the page is at the end, and a shorter
         // content size set first clamps the offset to the new end, after
         // which the shift moved it up a second time.
-        if shiftY != 0 { scrollView.contentOffset.y += shiftY }
+        if shiftY != 0 {
+            scrollView.contentOffset.y += shiftY
+            glide?.rowsMoved(by: shiftY)
+        }
         setContentHeight(next.contentHeight(cellHeight: cell.height))
         settingOffset = false
         place(atRow: presentedTop)
@@ -3456,15 +3459,22 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             // A prune read with a request out (the page in motion): the viewport pinned before
             // and after. (After a clear and reprint it is at the end: `ESC[3J` takes the rows a
             // pinned viewport stood on. A reflow's shrink comes with other columns.)
-            let pinned = previous.offset < previous.total - rows && offset < total - rows
+            // (Before: or followed, and was asked for a row since.)
+            let pinned = (previous.offset < previous.total - rows || !surface.newestRowsRequested) && offset < total - rows
             let byCounts = TerminalHistoryPrune.prunedRows(previousTotal: previous.total, previousOffset: previous.offset,
                                                            total: total, offset: offset, requestedTop: viewportTop, rows: rows,
                                                            appendedLately: pinned && reportColumns == surface.grid.columns ? appendedSinceLastReport : nil,
-                                                           earlierTops: recentTops.filter { $0 >= 0 })
+                                                           earlierTops: recentTops.filter { $0 >= 0 },
+                                                           endRequested: surface.newestRowsRequested)
             let guessed = previous.offset != viewportTop && pinned
             // The frame on screen stood in the rows that went: there is nothing of it to move
             // (shifted all the same, the page stood a page of rows above its document's top).
-            let underPage = guessed && (byCounts ?? 0) > max(0, presentedTop)
+            let underPage = (guessed || surface.newestRowsRequested) && (byCounts ?? 0) > max(0, presentedTop)
+            #if DEBUG
+            if byCounts != nil, (previous.offset == previous.total - rows) != (offset == total - rows) {
+                probeCount(offset == total - rows ? "prune-reaching-end" : "prune-leaving-end")
+            }
+            #endif
             if let pruned = byCounts, !underPage {
                 // By the counts, then by the rows.
                 historyPruned(guessed ? verifiedPrune(pruned, shrink: previous.total - total) : pruned)
@@ -4155,6 +4165,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             if wantsEnd { surface.scrollToNewestRows() } else { surface.scroll(toRow: top) }
         }
         if !wantsEnd, !model.isTUI { correctRequest(top: top) }
+        #if DEBUG
+        if benchLateReport != nil, !wantsEnd { probeCount("bench-asked-late") }
+        #endif
         // (A pinned viewport's rows; a full-screen app has no scrollback to prune.)
         if !wantsEnd, top < maxTop, !model.isTUI { keepPruneWitnesses(top: top) }
     }
@@ -4380,21 +4393,36 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
 
     /// The bench's (`TerminalScrollProbe.prunesLate`): a prune under a page away from the prompt is
     /// heard 60 ms late (a report waits behind whatever the main thread does), so the viewports asked
-    /// for meanwhile go by numbers Ghostty no longer has.
+    /// for meanwhile go by numbers Ghostty no longer has. One is asked for each time, as a page in
+    /// motion does every few frames. Under Jump to bottom's glide it is heard in the report that
+    /// has the page at the newest rows.
     private var benchLateReport: (total: Int, offset: Int, visible: Int)?
     private func benchHoldsPrune(total: Int, offset: Int, visible: Int) -> Bool {
         guard TerminalScrollProbe.shared?.prunesLate == true else { return false }
         let waits = benchLateReport != nil
         guard waits || (mirrorIsFull && total < scrollbar.total && !following && !replayGate.isReplaying && !rebuildAwaitsReport) else { return false }
+        if waits, glide?.edge == .bottom, offset >= total - max(1, surfaceRows) {
+            benchLateReport = nil
+            return false
+        }
         benchLateReport = (total, offset, visible)
         guard !waits else { return true }
         probeCount("bench-prune-late")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in
+            guard let self, self.benchLateReport != nil else { return }
+            self.updateViewport(visibleMinY: self.scrollView.contentOffset.y, force: true)
+        }
+        benchHearsPrune(waits: 6)
+        return true
+    }
+
+    private func benchHearsPrune(waits: Int) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { [weak self] in
             guard let self, let late = self.benchLateReport else { return }
+            if waits > 0, self.glide?.edge == .bottom { return self.benchHearsPrune(waits: waits - 1) }
             self.benchLateReport = nil
             self.scrollbarReported(total: late.total, offset: late.offset, visible: late.visible)
         }
-        return true
     }
 
     /// The bench's: after a rebuild the viewport asked for is reported at once and reaches Ghostty
