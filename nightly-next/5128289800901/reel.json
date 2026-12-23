@@ -1,0 +1,58 @@
+{
+  "version": 1,
+  "build": "5128289800901",
+  "notes": "notes/5128289800901.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 88022,
+      "title": "perf(macos): cache DateFormatter and RelativeDateTimeFormatter in Palettes and Home",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88026,
+      "title": "fix(webviews): update root MutationObserver attributeFilter in place without dropping queued records",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88005,
+      "title": "fix(transcript): prevent send flicker, prior-turn unfold, post-send drop, and scroll-up space miscalc",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88005/hv-977c41d7facd-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 88028,
+      "title": "perf(cmux-next): accelerate check-bridge-on-main, check-type-scale, check-motion, and check-switch-fetches",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88021,
+      "title": "perf(cmux-next): accelerate check-no-godfiles.sh and check-attachment-caps.py",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87997,
+      "title": "perf(webviews): fix AGY/Gemini chat-switch height estimates, batch measurement, and spacer sync",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87997/hv-993661c39e10-flow-after.mp4",
+      "source": "manual",
+      "note": "9 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 88023,
+      "title": "perf(webviews): consolidate root MutationObservers into shared per-document dispatcher and narrow root attribute filters",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88023/hv-96f2f9f08e93-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
