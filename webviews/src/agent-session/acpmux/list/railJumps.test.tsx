@@ -407,7 +407,7 @@ test("the shipped list gets no mover: the rail writes the offset itself, as befo
 
 test("while the app draws the transcript the rail's jumps are the app's to make, and the page's own list stays", async () => {
   const place: { current: ((rowId: string | null, within?: number) => boolean) | null } = { current: null };
-  const view = await mount({ rows: rowsOf(22), placeNow: place }, "shipped");
+  const view = await mount({ rows: rowsOf(22), placeNow: place });
   await act(async () => bookmarksHeard(SESSION, [8]));
   const at = view.scroller.scrollTop;
   const moves: unknown[] = [];

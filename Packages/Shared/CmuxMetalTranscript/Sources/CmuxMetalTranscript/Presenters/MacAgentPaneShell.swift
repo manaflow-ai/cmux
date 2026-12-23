@@ -223,10 +223,13 @@ extension MacAgentPanePresenter {
 
     public func overflowsBox(_ item: TranscriptItem, lines: Int, context: BlockLayoutContext) -> Bool {
         if item.role == .user { return promptOverflows(item, context: context) }
-        if MacAgentPaneMarks.isDetails(item) { return opened(item) && detailsOverflow(item, lines: lines, context: context) }
+        if MacAgentPaneMarks.isDetails(item) { return opened(item) && plainOverflows(item, in: Self.detailsCard(column(item, context)), lines: lines, context: context) }
         guard item.kind == .tool, opened(item), !MacAgentPaneMarks.isCard(item), !MacAgentPaneMarks.isHidden(item),
               MacAgentPanePageRow(item)?.thought != true else { return false }
         if let page = MacAgentPanePageRow(item), page.kind == .field { return fieldOverflows(item, page, lines: lines, context: context) }
+        if let part = MacAgentPanePageRow(item)?.part, part != .output {
+            return Self.partCard(part, column(item, context)).map { plainOverflows(item, in: $0, lines: lines, context: context) } ?? false
+        }
         if let leaves = item.leaves {
             let most: CGFloat = 8 * 18 + 0.5
             return richHeight(item, leaves, col: Self.markdownColumn(column(item, context), boxed: false), most: most, context: context) > most
@@ -251,7 +254,7 @@ extension MacAgentPanePresenter {
     /// shows its files' lines whole.
     public func lineBox(_ item: TranscriptItem, context: BlockLayoutContext) -> ScrollBoxRule? {
         if item.role == .user { return promptBox(item, context: context) }
-        if MacAgentPaneMarks.isDetails(item) { return opened(item) ? detailsBox(column(item, context)) : nil }
+        if MacAgentPaneMarks.isDetails(item) { return opened(item) ? plainBox(Self.detailsCard(column(item, context))) : nil }
         guard opened(item), !MacAgentPaneMarks.isCard(item), !MacAgentPaneMarks.isHidden(item) else { return nil }
         let col = column(item, context)
         var rule = ScrollBoxRule(height: 8 * 18)
@@ -273,6 +276,7 @@ extension MacAgentPanePresenter {
         guard page?.thought != true else { return nil }
         if let page, page.kind == .found { return foundBox(item, page, context: context) }
         if let page, page.kind == .field { return fieldRule(page, col: col) }
+        if let part = page?.part, part != .output { return Self.partCard(part, col).map(plainBox) }
         let (shell, button) = MacAgentPaneMarks.output(item), frame = Self.outputFrame(shell: shell, wraps: button, boxed: false, col: col)
         if item.leaves != nil {
             // Its foot's padding goes by with its words, and fades with them.

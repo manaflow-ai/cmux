@@ -88,7 +88,7 @@ extension TranscriptDocument {
     /// The colours of the line `block` is; nil: none were given, so the presenter reads it itself.
     func ink(of block: Block, in item: TranscriptItem) -> ArraySlice<CodeInk.Run>? {
         switch block.kind {
-        case .diffLine: return item.ink?.line(at: Int(block.start))
+        case .diffLine, .toolLine: return item.ink?.line(at: Int(block.start))
         case .codeLine:
             guard let leaf = item.leaf(of: block), let ink = leaf.code?.ink else { return nil }
             return ink.line(at: Int(block.start) - leaf.start)

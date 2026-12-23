@@ -18,7 +18,9 @@ import Foundation
 nonisolated struct AgentPaneMetalPageItem {
     /// What a row's room depends on: the row over it.
     enum Above: Equatable {
-        case none, prompt, text(fenced: Bool), head(open: Bool), line, trailing, file, detail, error
+        case none, prompt, text(fenced: Bool), head(open: Bool), line, trailing, file, error
+        /// A part of what a call opened: `raw`, of the call as it came.
+        case detail(raw: Bool)
         /// It stands in the gap between its neighbours, whose upper one is this far over its end.
         case within(Double)
         /// `stays`: a failed turn's, whose buttons show at rest.
@@ -43,11 +45,11 @@ nonisolated struct AgentPaneMetalPageItem {
             case .note where row.trailing == true: self = .trailing
             // Its card has 7 under it; the line alone, 6, or 2 over the rows it opened.
             case .note where row.look == "details": self = .details(row.open != true ? 6 : row.text?.isEmpty == false ? 7 : 2)
-            case .note where row.look != nil: self = .detail
+            case .note where row.look != nil: self = .detail(raw: false)
             case .line, .live, .received, .body, .note: self = .line
             case .diff: self = row.joins == true ? .card(file: true) : .file
             case .edit: self = .card(file: false)
-            case .field, .result, .found: self = .detail
+            case .field, .result, .found: self = .detail(raw: row.part == "raw")
             case .footer: self = .footer(stays: row.alone == true)
             case .error: self = .error
             case .end: self = .none
@@ -215,6 +217,7 @@ nonisolated struct AgentPaneMetalPageItem {
         (page.head, page.label) = (row.head ?? "", row.label ?? "")
         page.word = row.buttons?.first?.label ?? ""
         (page.joins, page.more, page.prose) = (row.joins == true, row.more == true, row.look == "prose")
+        if row.part != nil { page.part = part }
         let value = row.k == .field ? row.md.map { PageReply($0.blocks, field: true).rich } : nil
         let output = value == nil ? self.output : (text: "", md: value, fold: nil)
         answer(&page, output.md != nil)
@@ -222,7 +225,25 @@ nonisolated struct AgentPaneMetalPageItem {
         var item = TranscriptItem(id: row.id, role: .assistant, kind: .tool, title: title, status: .completed, string: output.text)
         if let md = output.md { (item.text, item.leaves) = (md.text, md.leaves) }
         item.fold = output.fold
+        item.ink = row.textInk.flatMap { CodeInk($0, lines: Self.lines(of: item.text), of: item.text) }
+        // Find reads a call once, as its parts have it.
+        if row.part == "raw" { item.searched = 0..<0 }
         return item
+    }
+
+    /// How a part of a call is drawn under its heading.
+    private var part: MacAgentPanePageRow.Part {
+        switch row.look {
+        case "json": .asked
+        case "code": .code
+        case "lines": .lines
+        default: .output
+        }
+    }
+
+    /// Where the lines of `text` are.
+    static func lines(of text: [UInt8]) -> [Range<Int>] {
+        text.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false).map(\.indices)
     }
 
     // MARK: What was found

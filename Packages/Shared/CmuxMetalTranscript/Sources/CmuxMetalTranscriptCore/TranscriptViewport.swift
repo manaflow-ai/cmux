@@ -362,10 +362,11 @@ public final class TranscriptViewport {
         public var feet: [CardFoot] = []
 
         /// A card's foot over what its box shows there: the corners' height of it, `bottom` from the viewport's top, in the
-        /// boxes around the card's.
+        /// boxes around the card's. `fade`: how far over its foot the box fades all it shows, the card's ring with it.
         public struct CardFoot {
             public var card: ScrollBoxRule.Card
             public var bottom: Double
+            public var fade: Double
             public var bands: [PageHeights.Band]
         }
 
@@ -439,7 +440,7 @@ public final class TranscriptViewport {
         for index in visible.indices {
             for (depth, band) in visible[index].bands.enumerated() {
                 if let card = band.card, index + 1 == visible.count || !visible[index + 1].bands.contains(where: { $0.card == card && $0.bottom == band.bottom }) {
-                    visible[index].feet.append(.init(card: card, bottom: band.bottom, bands: Array(visible[index].bands[(depth + 1)...])))
+                    visible[index].feet.append(.init(card: card, bottom: band.bottom, fade: band.fadesAll ? band.fadeBottom : 0, bands: Array(visible[index].bands[(depth + 1)...])))
                 }
                 guard let thumb = band.thumb,
                       index + 1 == visible.count || !visible[index + 1].bands.contains(where: { $0.thumb?.key == thumb.key }) else { continue }

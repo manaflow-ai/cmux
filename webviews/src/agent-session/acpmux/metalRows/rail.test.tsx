@@ -3,7 +3,11 @@
 // the app's (moveApp.ts, useAppMoves.ts, overTranscript.ts).
 import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
-import { metalRowsHarness, type HarnessOptions, type MetalRowsHarness } from "../../../../test/support/metalRowsHarness";
+import {
+  metalRowsHarness,
+  type HarnessOptions,
+  type MetalRowsHarness,
+} from "../../../../test/support/metalRowsHarness";
 import { SimBuilder } from "../sim/script";
 import { forwardWheel } from "../wheelPassThrough";
 import { moveApp } from "./moveApp";
@@ -16,7 +20,11 @@ afterEach(async () => {
 
 /** A turn that is over, in a pane whose transcript the app alone draws. */
 async function chat(options?: HarnessOptions) {
-  const scenario = new SimBuilder("rail", "a chat with a rail").prompt("Water the ferns.").say("Done.").turnEnd().build();
+  const scenario = new SimBuilder("rail", "a chat with a rail")
+    .prompt("Water the ferns.")
+    .say("Done.")
+    .turnEnd()
+    .build();
   const pane = (open = await metalRowsHarness(scenario, options));
   pane.dom.window.document.documentElement.dataset.metalTranscript = "solo";
   const rows = () => pane.at(scenario.steps.length - 1);

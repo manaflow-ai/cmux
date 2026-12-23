@@ -90,7 +90,7 @@ test("a chat opened with news goes to the line over them, or the header it is in
     await open!.reveal(undefined);
     const went = await open!.reveal("since", { land: true });
     const { go, rows: had } = went.at(-1)!;
-    return [go, had.find(({ id }) => id === go.row)];
+    return [go, had.find(({ id }) => "row" in go && id === go.row)];
   };
   expect(await lands(prompt("p1"), reply("a1"), line, reply("a2"))).toEqual([
     { row: "since:new", land: true },

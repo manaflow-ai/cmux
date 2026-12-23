@@ -111,7 +111,7 @@ public final class TranscriptFinder {
             part = searched
         case .toolMore: return []
         default:
-            if document.isChrome(block: index) || lacks(block, item) { return [] }
+            if item.searched?.isEmpty == true || document.isChrome(block: index) || lacks(block, item) { return [] }
             // The files a search does not show until it is opened.
             if let fold = item.fold, !fold.open, let rows = fold.rows, Int(block.extra) >= rows { return [] }
         }

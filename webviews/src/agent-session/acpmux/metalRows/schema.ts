@@ -167,6 +167,13 @@ export type MetalRow = {
    * has no room.
    */
   look?: "prose" | "value" | "tree" | "markdown" | "json" | "code" | "lines" | "name" | "raw" | "send" | "new";
+  /**
+   * Of a `result`: it is a part of an opened server call as it came, or of a script, whose heading is small and close over it.
+   * `raw`: of the call that Raw opened, which Find leaves out.
+   */
+  part?: "call" | "raw";
+  /** The colours of a `result` that is `code` or `lines`, as a `MetalInk`'s `runs`, with 16 for the ink of what failed; none: it is plain. */
+  textInk?: number[];
   /** Of an output with `markdown`: the words of the line under its card that shows its `text` in place of its `md`, `wrap` then
    * being its Wrap lines. Which of the two shows is the app's to keep. */
   raw?: string;

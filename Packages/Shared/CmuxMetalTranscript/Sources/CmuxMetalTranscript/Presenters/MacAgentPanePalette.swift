@@ -229,6 +229,7 @@ enum MacAgentPanePalette {
         case 12: .inkHeading
         case 13: .inkSlant
         case 14: .inkLink
+        case 15: .failure
         default: nil
         }
     }

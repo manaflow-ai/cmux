@@ -4,7 +4,12 @@ import Foundation
 
 /// The room over a page's row: the page's own gap, or from a page that sends none the presenter's and what it falls short of React's.
 nonisolated extension AgentPaneMetalPageItem {
-    static func isWork(_ above: Above) -> Bool { above == .line || above == .file || above == .detail || above == .head(open: true) }
+    static func isWork(_ above: Above) -> Bool {
+        switch above {
+        case .line, .file, .detail, .head(open: true): true
+        default: false
+        }
+    }
 
     /// What a footer stands under, for its room (`MacAgentPaneCards` `footer`).
     var footerRoom: String {
@@ -23,9 +28,12 @@ nonisolated extension AgentPaneMetalPageItem {
     func roomed(_ title: String) -> String {
         let runs = (row.run ?? []).map(Self.plain)
         if row.k == .footer, row.quiet == true { return MacAgentPaneMarks.roomed(title, 0, whole: true, runs: runs) }
-        guard let gap = row.above else { return MacAgentPaneMarks.roomed(title, between + (past ? passed : 0), runs: runs) }
-        return MacAgentPaneMarks.roomed(title, gap + under + inside, whole: true, runs: runs)
+        guard let gap = row.above else { return MacAgentPaneMarks.roomed(title, between + (past ? passed : 0) + left, runs: runs) }
+        return MacAgentPaneMarks.roomed(title, gap + under + inside + left, whole: true, runs: runs)
     }
+
+    /// The call that Raw opened has 8 under it, as the call around it has, which the last of its parts does not know it is.
+    private var left: Double { above == .detail(raw: true) && row.part != "raw" ? 8 : 0 }
 
     /// What of React's box the block over this one leaves under it.
     private var under: Double {

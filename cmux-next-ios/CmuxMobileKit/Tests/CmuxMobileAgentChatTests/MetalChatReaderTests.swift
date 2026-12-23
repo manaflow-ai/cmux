@@ -19,6 +19,12 @@ import UIKit
         let metal: MetalTranscriptUIView
         let window: UIWindow
 
+        /// A second at rest: what asks for turns on its own has asked by its end.
+        func rest() async {
+            var frames = 0
+            await until { frames += 1; return frames > 60 }
+        }
+
         /// Frames until `done`, for at most about six seconds.
         func until(_ done: () -> Bool) async {
             for _ in 0 ..< 400 where !done() {
@@ -35,7 +41,8 @@ import UIKit
         }
     }
 
-    /// Turns 60 to 119 of a chat whose first 60 are still on the Mac.
+    /// Turns 30 to 119 of a chat whose first 30 are still on the Mac. It opens with 60 to 119, and the page before them comes:
+    /// a chat asks for it as it opens, before it is at its newest turn, whichever view draws it.
     func chat() async throws -> Chat {
         let source = ChatJumpToTopOlderPageTests.Paging()
         let store = AgentChatStore(source: source)
@@ -56,6 +63,10 @@ import UIKit
         let metal = try #require(controller.view.subviews.lazy.compactMap { $0 as? MetalTranscriptUIView }.first)
         let chat = Chat(source: source, store: store, surface: surface, controller: controller, metal: metal, window: window)
         await chat.until { metal.surface.viewport.height > 0 && metal.surface.viewport.isAtBottom && surface.metalAtNewest == true }
+        let count = metal.surface.document.items.count
+        store.apply(.earlierPage((30 ..< 60).flatMap { SmoothChatTests.turn($0) }, hasEarlier: true))
+        await chat.until { metal.surface.document.items.count > count && metal.surface.viewport.isAtBottom }
+        try #require(!store.isLoadingEarlier && metal.surface.document.items.count > count)
         let screens = metal.surface.viewport.maxOffset / max(1, metal.surface.viewport.height)
         try #require(screens > AgentChatStore.readAheadScreens + 1, "the chat is \(screens) screens tall")
         return chat
@@ -64,18 +75,20 @@ import UIKit
     @Test func aReaderWhoScrollsUpGetsTheEarlierTurnsAndJumpToBottom() async throws {
         let chat = try await chat()
         defer { chat.window.isHidden = true }
-        #expect(chat.source.asks == 0, "asked for earlier turns at the newest one")
+        let asked = chat.source.asks
+        await chat.rest()
+        #expect(chat.source.asks == asked, "asked for earlier turns at the newest one")
         #expect(!chat.surface.showJump)
 
         chat.metal.scrollView.contentOffset.y = 300
-        await chat.until { chat.source.asks > 0 && chat.surface.showJump }
-        #expect(chat.source.asks == 1)
+        await chat.until { chat.source.asks > asked && chat.surface.showJump }
+        #expect(chat.source.asks == asked + 1)
         #expect(chat.surface.showJump)
         #expect(!chat.surface.atNewest, "a reader who scrolled up reads the newest turn")
 
         // The page goes in above them, and they stay on their turn.
         let reading = try #require(chat.topItem), count = chat.metal.surface.document.items.count
-        chat.store.apply(.earlierPage((30 ..< 60).flatMap { SmoothChatTests.turn($0) }, hasEarlier: true))
+        chat.store.apply(.earlierPage((0 ..< 30).flatMap { SmoothChatTests.turn($0) }, hasEarlier: false))
         await chat.until { chat.metal.surface.document.items.count > count }
         #expect(chat.metal.surface.document.items.count > count)
         #expect(chat.topItem == reading)
@@ -104,11 +117,13 @@ import UIKit
     @Test func jumpToTopRestsAtTheFirstTurnHeld() async throws {
         let chat = try await chat()
         defer { chat.window.isHidden = true }
+        let asked = chat.source.asks
         chat.controller.scrollTranscript(toTop: true, animated: false)
         await chat.until { chat.metal.scrollView.contentOffset.y < 1 && chat.surface.showJump }
         #expect(chat.metal.surface.viewport.offset < 1 && chat.metal.scrollView.contentOffset.y < 1)
         #expect(chat.surface.showJump)
-        #expect(chat.source.asks == 0, "the jump asked the Mac for earlier turns")
+        await chat.rest()
+        #expect(chat.source.asks == asked, "the jump asked the Mac for earlier turns")
     }
 }
 #endif

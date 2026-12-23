@@ -7,7 +7,7 @@ import { menuPartAt } from "../conversation/menuParts";
 import { turnFiles } from "../diff";
 import type { AcpmuxRow } from "../model";
 import { agentTone } from "../subagents/agentTones";
-import { commandWords } from "./cmdInk";
+import { callsInk, commandWords, tokensInk } from "./cmdInk";
 import { filePatch } from "./fileChange";
 import type { TakeMarkdown } from "../conversation/markdownReads";
 import type { Words } from "./md/replies";
@@ -326,7 +326,8 @@ class Reader {
   /** An opened server call as it came, or a script with what it did (McpCallRows.tsx): each part under its heading. */
   private call(node: Element): void {
     const line = this.rows.filter(({ k }) => k === "line").at(-1)?.id ?? this.from.id;
-    const parts = `${line}:${node.closest(".cv-cmux-exec__raw") ? "raw" : "call"}:`;
+    const part = node.closest(".cv-cmux-exec__raw") ? "raw" : "call";
+    const parts = `${line}:${part}:`;
     for (const child of node.children) {
       if (!child.matches(".cv-mcp-call__part")) {
         this.visit(child);
@@ -336,18 +337,16 @@ class Reader {
       const head = words(child.querySelector(".cv-mcp-call__head"));
       const calls = child.querySelector(".cv-cmux-exec__calls");
       const body = child.querySelector(".cv-mcp-call__body");
-      if (calls)
-        this.add({
-          id,
-          k: "result",
-          head,
-          look: "lines",
-          text: [...calls.children].map((one) => words(one)).join("\n"),
-        });
-      else if (body) {
+      const own = { id, k: "result", head, part } as const;
+      if (calls) {
+        const made = [...calls.children].map(
+          (one) => [words(one), words(one.querySelector(".cv-tool__failed"))] as const,
+        );
+        this.add({ ...own, look: "lines", text: made.map(([said]) => said).join("\n"), ...callsInk(made) });
+      } else if (body) {
         const look = body.matches(".cv-cmux-exec__code") ? "code" : "json";
-        this.add({ id, k: "result", head, look, text: body.textContent ?? "" });
-      } else this.add({ id, k: "result", head, ...this.output(child, id) });
+        this.add({ ...own, look, text: body.textContent ?? "", ...(look === "code" && tokensInk(body)) });
+      } else this.add({ ...own, ...this.output(child, id) });
     }
   }
 

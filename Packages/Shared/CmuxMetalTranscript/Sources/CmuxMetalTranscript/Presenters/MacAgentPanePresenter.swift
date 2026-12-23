@@ -248,6 +248,7 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
             let page = MacAgentPanePageRow(item)
             if page?.kind == .found { return foundLine(block, item: item, col: col, context: context) }
             if let page, page.kind == .field { return fieldLine(block, item: item, page: page, col: col, context: context) }
+            if let part = page?.part, part != .output { return partLine(block, item: item, part: part, col: col, context: context) }
             return opened(item) ? outputLine(block, item: item, col: col, context: context) : Self.empty
         case .diffLine where MacAgentPaneMarks.isFile(item) || detail == .normal && MacAgentPaneMarks.isEdit(item):
             return opened(item) ? editCardLine(block, item: item, col: col, context: context) : Self.empty

@@ -3385,7 +3385,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         railDrawnRef.current = undefined;
         pendingRailJumpRef.current = null;
         // The app's transcript goes there, and this one after it (`placeNow`).
-        if (moveApp({ rowId, under, ...(ride && { ride: ride.kind }), ...(drawn && { flash: true as const }) })) return true;
+        if (moveApp({ rowId, under, ...(ride && { ride: ride.kind }), ...(drawn && { flash: true as const }) }))
+          return true;
         const host = thread.current;
         const existingNode = host?.querySelector<HTMLElement>(`.acpmux-row[data-row-id="${cssEscape(rowId)}"]`);
         // A step or bookmark jump rides to a row that is drawn, and cuts to one that is not.

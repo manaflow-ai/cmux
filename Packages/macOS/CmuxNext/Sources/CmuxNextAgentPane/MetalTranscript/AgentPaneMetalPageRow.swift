@@ -97,6 +97,10 @@ nonisolated struct AgentPaneMetalPageRow: Codable, Equatable, Sendable {
     /// `markdown`).
     var head: String?
     var look: String?
+    /// Of a `result` that is a part of a call as it came or of a script: `call` or, of the one its Raw opened, `raw`; and its colours,
+    /// as an ``AgentPaneMetalPageBatch/Ink``'s `runs`.
+    var part: String?
+    var textInk: [Int]?
     /// Of an output that is Markdown, its `md` beside its `text`: the words of the button that shows the one for the other, which
     /// the page is not told.
     var raw: String?

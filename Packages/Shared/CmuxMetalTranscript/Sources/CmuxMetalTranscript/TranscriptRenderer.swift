@@ -496,7 +496,7 @@ final class TranscriptRenderer {
             for foot in block.feet {
                 let card = foot.card, radius = Float(card.radius) * scale, bottom = Self.whole((Float(foot.bottom) + shift) * scale)
                 let across = Self.pixels(Float(card.left) * scale, Float(card.right) * scale, snaps: true)
-                let rows = PageHeights.Band(top: foot.bottom - card.radius * 0.8, bottom: foot.bottom)
+                let rows = PageHeights.Band(top: foot.bottom - card.radius * 0.8, bottom: foot.bottom, fadeBottom: foot.fade, fadesAll: foot.fade > 0)
                 instances.append(QuadInstance(
                     origin: SIMD2(across.at, bottom - 3 * radius), size: SIMD2(across.length, 3 * radius), uv: .zero, color: .zero, radius: radius,
                     corners: 12, kind: held(2, in: ([rows] + foot.bands)[...], fades: false, shift: shift, scale: scale), stroke: scale,
