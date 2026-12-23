@@ -29,6 +29,7 @@ final class AppBrowserHost {
     private var inputLeaseObservation: ProviderLeaseObservation?
     /// Follows `browser.showAgentCursor` (`follow(_:)`).
     private var agentCursorSettingObservation: Task<Void, Never>?
+    private var browserEnabledObservation: Task<Void, Never>?
     /// The agent cursor of `cmux browser <tab>` page commands.
     let pageInputCursor: AppPageInputCursor
 
@@ -109,6 +110,9 @@ final class AppBrowserHost {
 
     /// Follows `browser.showAgentCursor`: off, agent inputs draw nothing and
     /// every window's agent cursors go; on again, the next input draws.
+    /// Also follows `browser.enabled`: off, the provider disconnects and the daemon's browser host
+    /// stops (it is socket-activated and idle-exits), so no browser-host process runs for a person
+    /// who does not use the browser; on again, the provider dials it anew.
     func follow(_ settings: SettingsController) {
         agentCursorSettingObservation?.cancel()
         // task-owner: lives as long as the host; event-driven (Observation)
@@ -119,6 +123,13 @@ final class AppBrowserHost {
                 if !shown, let services = self.services {
                     for slot in AgentCursorWiring.slots(in: services) { slot.removeAll() }
                 }
+            }
+        }
+        browserEnabledObservation?.cancel()
+        browserEnabledObservation = Task { [weak self] in
+            for await enabled in ObservationStream({ settings.snapshot.linkRouting.browserEnabled }) {
+                guard let self else { return }
+                if enabled { self.provider.resume() } else { self.provider.stop() }
             }
         }
     }
@@ -132,9 +143,11 @@ final class AppBrowserHost {
     /// to the clicked page).
     func start() {
         tabs.start()
-        provider.start()
+        // The provider dials the daemon's browser host only while cmux Browser is enabled
+        // (`browser.enabled`): follow() starts it at once when the setting is on and stops it when
+        // off. Without a settings controller (tests) it starts as before.
         // AppServices.settings follows from its didSet; a controller set before the host is followed here.
-        if let settings = services?.settings { follow(settings) }
+        if let settings = services?.settings { follow(settings) } else { provider.start() }
         watchDaemonConnection()
         let application = NSApp as? CmuxApplication
         let earlier = application?.inputObserver

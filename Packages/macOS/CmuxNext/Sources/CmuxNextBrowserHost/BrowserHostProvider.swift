@@ -178,6 +178,18 @@ public final class BrowserHostProvider {
         status = .idle
     }
 
+    /// Connects again after ``stop()`` (the browser turned back on), as ``start()`` would, without
+    /// following driver events a second time. Idempotent; also a no-op while a connection is up.
+    public func resume() {
+        guard started else {
+            start()
+            return
+        }
+        guard status != .connected else { return }
+        backoff.reset()
+        connect()
+    }
+
     /// The daemon connection changed or the host restarted: reconnect now
     /// when not connected, or when the credentials differ from the link's.
     public func credentialsChanged() {

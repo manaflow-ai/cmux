@@ -244,7 +244,14 @@ final class HomeService {
             if self?.settleNotice != text { self?.settleNotice = text }
         }
         watchReplies()
-        DebugTimings.markLaunch("home.chief_owner_start"); chief.start(debugTunablesFile: services.debugSettings.fileURL)
+        // `cmux chief shutdown` leaves the home's shutdown marker: while it is there the app starts
+        // no Chief owner at launch either, so a shut-down Chief stays off (its owner session, brain,
+        // acpmux and agent sessions included). A person's ask starts it again (`homeDidOpen(asked:)`).
+        if chief.home.isShutDown {
+            DebugTimings.markLaunch("home.chief_owner_shutdown")
+        } else {
+            DebugTimings.markLaunch("home.chief_owner_start"); chief.start(debugTunablesFile: services.debugSettings.fileURL)
+        }
         let local = services.machines.local
         let auth = services.cloud.auth
         let chief = chief
@@ -322,6 +329,10 @@ final class HomeService {
             observeActivation()
         }
         brain.ensure(asked: asked)
+        // A person's ask after `cmux chief shutdown` starts the owner again: the keeper above took
+        // the shutdown marker away when it started a host (`ensure(asked: true)`), so a later launch
+        // starts the owner too. Without an ask, a shut-down Chief stays off.
+        if asked, !chief.home.isShutDown { chief.start(debugTunablesFile: services.debugSettings.fileURL) }
     }
 
     /// The open session for `conversation`, loaded on first use and again once it left the live set.
