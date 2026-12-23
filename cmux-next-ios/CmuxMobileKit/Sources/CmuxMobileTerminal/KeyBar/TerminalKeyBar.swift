@@ -74,7 +74,7 @@ struct TerminalKeyBar: View {
             // keys fading beside it (up to 4 luma darker with the band on, iPhone 16 Plus
             // simulator, 2026-12-05) while the compose key's never changed.
             cmuxMobileGlassContainer(spacing: 0) {
-                KeyBarCustomizeKey { customizing = true }
+                KeyBarTrailingKey(model: model) { customizing = true }
                     .padding(.trailing, TerminalDockMetrics.horizontalInset)
             }
             .zIndex(-1)

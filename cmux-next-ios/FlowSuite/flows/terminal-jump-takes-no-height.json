@@ -1,0 +1,13 @@
+{
+  "id": "terminal-jump-takes-no-height",
+  "title": "Scrolled up, the terminal offers Jump to bottom without taking height from the rows (the dock's top edge stays where it was), counts the new rows below the reader, draws nothing over a selection, and a tap returns to the newest rows",
+  "source": ["report:aziz-2026-12-21"],
+  "kit": ["CmuxMobileTerminalTests/TerminalJumpStyleTests", "CmuxMobileShellTests/DevSwitchTerminalJumpTests"],
+  "ui": ["TerminalJumpStylesUITests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Composer/TerminalJumpStyle.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Composer/TerminalJumpOverlay.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Composer/TerminalJumpToBottomRow.swift",
+    "cmux-next-ios/UITests/TerminalJumpStylesUITests.swift"
+  ]
+}

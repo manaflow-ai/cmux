@@ -15,8 +15,11 @@ struct TerminalJumpToBottomRow: View {
     @AppStorage(CmuxMobilePreferences.Key.terminalJumpToBottom)
     private var jumpToBottomEnabled = CmuxMobilePreferences.defaultTerminalJumpToBottom
 
+    @AppStorage(TerminalJumpStyle.defaultsKey) private var stored = ""
+
+    /// Only the `row` style takes a row; the others are `TerminalJumpOverlay` and `KeyBarTrailingKey`.
     private var showsJumpToBottom: Bool {
-        JumpToBottomVisibility.showsInTerminal(scrolledUp: model.isScrolledUp, isTUI: model.isTUI, enabled: jumpToBottomEnabled)
+        TerminalJumpStyle(stored: stored) == .row && JumpToBottomVisibility.showsInTerminal(scrolledUp: model.isScrolledUp, isTUI: model.isTUI, enabled: jumpToBottomEnabled)
     }
 
     var body: some View {
@@ -78,6 +81,28 @@ enum JumpPillRise {
             pill.alpha = 1
             pill.transform = .identity
         }
+    }
+}
+
+/// The overlay styles' way in and out (`TerminalJumpOverlay`), on their hosting view: they start on
+/// the frame the page leaves or reaches the newest rows, and are quick (0.18 s in, 0.14 s out). From
+/// wherever the view is, so a reader who turns back mid-way never sees it blink. Touch follows
+/// `shown` at once: a control on its way out takes none. Reduce Motion: the fade alone.
+@MainActor
+enum JumpOverlayFade {
+    static func set(_ overlay: UIView, shown: Bool, animated: Bool = true) {
+        overlay.isUserInteractionEnabled = shown
+        overlay.accessibilityElementsHidden = !shown
+        // Smaller toward the corner it sits in, not its middle.
+        let small = CGAffineTransform(translationX: overlay.bounds.width * 0.1, y: overlay.bounds.height * 0.1)
+            .scaledBy(x: 0.8, y: 0.8)
+        let pose = {
+            overlay.alpha = shown ? 1 : 0
+            overlay.transform = shown || UIAccessibility.isReduceMotionEnabled ? .identity : small
+        }
+        guard animated else { return pose() }
+        UIView.animate(withDuration: shown ? 0.18 : 0.14, delay: 0,
+                       options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut], animations: pose)
     }
 }
 #endif

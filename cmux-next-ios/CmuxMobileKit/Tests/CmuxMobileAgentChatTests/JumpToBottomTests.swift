@@ -91,6 +91,19 @@ import Testing
         #expect(!JumpToBottomVisibility.showsInTerminal(scrolledUp: false, isTUI: false, enabled: true))
     }
 
+    /// Drawn over the rows it answers a scroll of about a row, and jitter still never toggles it.
+    @Test func theOverlayAnswersTheScrollAtOnce() {
+        typealias V = JumpToBottomVisibility
+        func next(_ shown: Bool, away: CGFloat) -> Bool {
+            V.next(isShown: shown, offsetY: 2000 - away, minOffsetY: -62, maxOffsetY: 2000,
+                   showDistance: V.overlayShowDistance, hideDistance: V.overlayHideDistance)
+        }
+        #expect(next(false, away: 21))
+        #expect(!next(false, away: 15))
+        #expect(next(true, away: 15))
+        #expect(!next(true, away: 7))
+    }
+
     @Test func neverInAFullScreenApp() {
         #expect(!JumpToBottomVisibility.showsInTerminal(scrolledUp: true, isTUI: true, enabled: true))
     }

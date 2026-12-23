@@ -117,6 +117,15 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     private var composerHost: UIHostingController<TerminalComposer>!
     /// The Jump to bottom row, the stack's top row (CMUX-10).
     private var jumpRowHost: UIHostingController<TerminalJumpToBottomRow>!
+    /// The styles drawn over the rows (`TerminalJumpStyle`), standing on the stack's top edge.
+    private var jumpOverlayHost: UIHostingController<TerminalJumpOverlay>!
+    private var jumpOverlayShown = false
+    /// The overlay as wide as the dock (`flick`'s centered line); otherwise it hugs its control.
+    private var jumpOverlayLeading: NSLayoutConstraint!
+    /// Rows that arrived below the reader.
+    private var jumpBadge = TerminalJumpBadge()
+    /// The lifted finger asked for the bottom (`TerminalJumpStyle.flick`).
+    private var flickedToBottom = false
     private var tuiHeight: NSLayoutConstraint!
     /// The terminal's background from the area's last row down to the
     /// composer: while the keyboard hides, the gap that opens below the old
@@ -823,6 +832,23 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             ])
         }
 
+        let jumpOverlay = UIHostingController(rootView: TerminalJumpOverlay(model: model))
+        jumpOverlay.safeAreaRegions = []
+        jumpOverlay.sizingOptions = [.intrinsicContentSize]
+        jumpOverlay.overrideUserInterfaceStyle = .dark
+        jumpOverlay.view.backgroundColor = .clear
+        jumpOverlay.view.translatesAutoresizingMaskIntoConstraints = false
+        addChild(jumpOverlay)
+        view.addSubview(jumpOverlay.view)
+        jumpOverlay.didMove(toParent: self)
+        jumpOverlayHost = jumpOverlay
+        JumpOverlayFade.set(jumpOverlay.view, shown: false, animated: false)
+        jumpOverlayLeading = jumpOverlay.view.leadingAnchor.constraint(equalTo: bottomStack.leadingAnchor)
+        NSLayoutConstraint.activate([
+            jumpOverlay.view.trailingAnchor.constraint(equalTo: bottomStack.trailingAnchor),
+            jumpOverlay.view.bottomAnchor.constraint(equalTo: bottomStack.topAnchor),
+        ])
+
         // The joystick's thumb while dragged, above the key bar's clip.
         let thumb = UIHostingController(rootView: JoystickThumbOverlay(engine: model.joystickEngine))
         thumb.safeAreaRegions = []
@@ -1528,6 +1554,42 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         layoutJumpRow()
     }
 
+    /// The style over the rows shows or hides, or the style changed. The page is not laid out: the
+    /// overlay is outside the stack.
+    func jumpOverlayShows(_ shows: Bool, style: TerminalJumpStyle) {
+        // The scroll indicator ends above its cap.
+        let below = style == .scroller ? TerminalJumpScrollerCap.height + 8 : 0
+        if jumpIndicatorInset != below {
+            jumpIndicatorInset = below
+            view.setNeedsLayout()
+        }
+        jumpOverlayLeading.isActive = style == .flick
+        setJumpOverlay(shown: shows)
+        // The line is no control: a finger there scrolls the rows.
+        if style == .flick { jumpOverlayHost.view.isUserInteractionEnabled = false }
+    }
+
+    /// Room under the scroll indicator for the `scroller` style's cap.
+    private var jumpIndicatorInset: CGFloat = 0
+
+    private func setJumpOverlay(shown: Bool) {
+        guard shown != jumpOverlayShown, let overlay = jumpOverlayHost?.view else { return }
+        jumpOverlayShown = shown
+        JumpOverlayFade.set(overlay, shown: shown)
+    }
+
+    /// The document's end moved by `added` rows.
+    private func countNewRows(_ added: Int) {
+        jumpBadge.grew(by: added, scrolledUp: model.isScrolledUp,
+                       rebuilding: rebuild != nil || readingMark != nil || pendingRestore != nil)
+        publishJumpBadge()
+    }
+
+    private func publishJumpBadge() {
+        let label = jumpBadge.label
+        if model.jumpBadge != label { model.jumpBadge = label }
+    }
+
     private func setJumpPill(shown: Bool) {
         guard shown != jumpRowShown, let pill = jumpRowHost?.view else { return }
         jumpRowShown = shown
@@ -1567,6 +1629,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// pill's glass, CMUX-10 review).
     private func updateBottomBacking() {
         bottomBacking.isHidden = !dock.showsKeyRow && !dock.showsComposer && jumpRowHeight == 0
+        updateBottomFade()
     }
 
     private var composerGrowth: CGFloat {
@@ -1851,6 +1914,14 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             + "link=\(model.connectionState) tui=\(model.isTUI) keyboardShown=\(keyboardTracker.isShown) "
             + "touchKeyRow=\(touch(keyBarClip)) touchComposer=\(touch(composerHost.view)) "
             + "hidden=[\(hidden.joined(separator: " "))] above=[\(above.joined(separator: " "))]"
+    }
+
+    /// DEBUG demo: selects two rows near the page's end, under where Jump to bottom is drawn.
+    func demoSelectWords() {
+        guard let document, cell.height > 0 else { return }
+        let end = document.row(atContentY: scrollView.contentOffset.y + legibleHeight, cellHeight: cell.height)
+        selection.show(TerminalTextSelection(anchor: .init(row: end - 3, column: 0),
+                                             head: .init(row: end - 2, column: max(0, surface.grid.columns - 1))), handles: true)
     }
 
     /// DEBUG diagnostics for the demo timeline.
@@ -3438,7 +3509,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     private func updateBottomFade() {
         // Only when rows are really under the composer (following rests on
         // the bottom, whatever the insets did mid-animation).
-        let under = !model.isTUI && !following && scrollView.contentOffset.y < maxOffsetY - 1
+        // Nor with no dock at all (Hide Toolbar): the rows run to the page's end, and a fade at the
+        // empty dock's edge dimmed one row in the middle of the text.
+        let under = !bottomBacking.isHidden && !model.isTUI && !following && scrollView.contentOffset.y < maxOffsetY - 1
         let alpha: CGFloat = under ? 1 : 0
         if bottomFade.alpha != alpha { bottomFade.alpha = alpha }
         // The soft scroll edge blurs what is under the composer. At the
@@ -3539,7 +3612,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         let insets = UIEdgeInsets(top: top, left: 0, bottom: bottom, right: 0)
         // The scroll indicator runs from the toolbar's bottom edge to the composer stack's top edge
         // (`ScrollIndicatorEdges`, T28): a pinned grid's letterbox is the content's own. Every pass.
-        scrollView.runVerticalIndicator(chromeBottom: chromeTop, composerTop: bottomStack.frame.minY)
+        scrollView.runVerticalIndicator(chromeBottom: chromeTop, composerTop: bottomStack.frame.minY - jumpIndicatorInset)
         if scrollView.contentInset != insets {
             let previousOffset = scrollView.contentOffset.y
             scrollView.contentInset = insets
@@ -3664,6 +3737,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // measured again when the gesture ends (settleScroll).
         if scroll.isInteracting, !Self.legacyInteraction, let current = document, scrollbar.total >= documentTotal, !placesFromReport {
             let next = current.grown(fromTotal: documentTotal, toTotal: scrollbar.total)
+            countNewRows(next.endRow - current.endRow)
             documentTotal = scrollbar.total
             measureAfterGesture = true
             probeCount("document-grow")
@@ -3741,6 +3815,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         }
         let shift = CGFloat(next.originRow - originRow) * cell.height
         let hadDocument = document != nil
+        if let document { countNewRows(next.endRow - document.endRow) }
         document = next
         setContentHeight(next.contentHeight(cellHeight: cell.height))
         positionHostGridNote()
@@ -4438,6 +4513,11 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
         let pinned = dragPinsToComposer
         dragPin.ended()
+        if flickedToBottom {
+            flickedToBottom = false
+            scrollToBottom(animated: true)
+            return
+        }
         if pinned {
             // The keyboard drag ended on the prompt.
             scroll.jumpToBottom()
@@ -4449,7 +4529,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
 
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
         // Ended by the screen for a fling of its own: the gesture goes on.
-        if endingSpring || fling != nil { return }
+        // A glide to the bottom took the page at the lift (`flickedToBottom`): its end settles it.
+        if endingSpring || fling != nil || glide != nil { return }
         settleScroll()
     }
 
@@ -4511,6 +4592,10 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                                    targetContentOffset: UnsafeMutablePointer<CGPoint>) {
         // No fling away from the prompt after a pinned dismissal.
         if dragPinsToComposer { targetContentOffset.pointee = scrollView.contentOffset }
+        flickedToBottom = !dragPinsToComposer && TerminalJumpStyle.flickRunsToBottom(
+            style: .current, scrolledUp: model.isScrolledUp, speed: velocity.y)
+        // The glide takes the page: no deceleration of UIKit's beside it.
+        if flickedToBottom { targetContentOffset.pointee = scrollView.contentOffset }
     }
 
     /// Jump to bottom for where the page is. Not while a reader's rows are being rebuilt: a
@@ -4520,8 +4605,12 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// (Aziz, 2026-12-15, "a blinking-ish effect").
     private func placeScrollButton() {
         if model.isScrolledUp, readingMark != nil || pendingRestore != nil { return }
+        // Only the old row moves the page as it shows, so only it waits for a real scroll.
+        let row = TerminalJumpStyle.current == .row
         setScrollButton(visible: scrollButtonVisibility.update(
-            offsetY: scrollView.contentOffset.y, minOffsetY: -scrollView.contentInset.top, maxOffsetY: maxOffsetY))
+            offsetY: scrollView.contentOffset.y, minOffsetY: -scrollView.contentInset.top, maxOffsetY: maxOffsetY,
+            showDistance: row ? JumpToBottomVisibility.showDistance : JumpToBottomVisibility.overlayShowDistance,
+            hideDistance: row ? JumpToBottomVisibility.hideDistance : JumpToBottomVisibility.overlayHideDistance))
     }
 
     private func setScrollButton(visible requested: Bool) {
@@ -4531,6 +4620,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         let visible = requested && !following && glide == nil
         guard model.isScrolledUp != visible else { return }
         model.isScrolledUp = visible
+        jumpBadge.reset()
+        publishJumpBadge()
         probeNote("jump to bottom \(visible ? "shown" : "hidden") (state=\(scroll.state))")
         // The stack's top row shows Jump to bottom (`TerminalJumpToBottomRow`).
         // A hide is laid out now, in this transaction, so the frame that
@@ -4547,6 +4638,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             setJumpPill(shown: false)
             setJumpRowSpace()
         }
+        // Outside the block above, which would drop its fade. It starts in this same turn.
+        setJumpOverlay(shown: false)
         updateBottomBacking()
     }
 
@@ -4916,7 +5009,11 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         copyMode.ended = { [weak self] restoreFocus in
             if restoreFocus { self?.focusTerminal() }
         }
-        selection.selectionChanged = { [weak self] selection in self?.copyMode.selectionChanged(selection) }
+        selection.selectionChanged = { [weak self] selection in
+            guard let self else { return }
+            copyMode.selectionChanged(selection)
+            if model.isSelectingText != (selection != nil) { model.isSelectingText = selection != nil }
+        }
     }
 
     /// A row's text for Copy Mode: the rows Ghostty holds, else the whole screen read once.

@@ -49,6 +49,10 @@ public final class TerminalModel {
     /// The terminal surface is first responder: keys go to the PTY as typed.
     public internal(set) var directTyping = false
     public internal(set) var isScrolledUp = false
+    /// New rows below the reader, as Jump to bottom shows them (`TerminalJumpBadge`); nil for none.
+    public internal(set) var jumpBadge: String?
+    /// Text is selected on the primary screen: nothing of Jump to bottom is drawn over the rows.
+    public internal(set) var isSelectingText = false
     /// Whether the screen shows the Mac's terminal; anything else draws the
     /// connecting placeholder over it.
     public internal(set) var connectionState: TerminalConnectionState
