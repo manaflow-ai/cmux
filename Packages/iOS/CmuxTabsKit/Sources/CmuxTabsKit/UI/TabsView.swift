@@ -875,6 +875,9 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// This run's grid actions, in the box the grid forwards to (`overviewActions`).
     private func bindOverviewActions() -> OverviewActions {
         let actions = overviewActions.box ?? OverviewActions()
+        #if DEBUG
+        if overviewActions.box == nil { OverviewActions.made[ObjectIdentifier(source), default: 0] += 1 }
+        #endif
         overviewActions.box = actions
         actions.select = { closeOverview(selecting: $0) }
         actions.close = { id in await closeFromGrid(id) }
@@ -2273,6 +2276,10 @@ final class ContentPagingBox {
 /// grid, which runs less often, calls this run's closures.
 @MainActor
 final class OverviewActions {
+    #if DEBUG
+    /// Boxes made per source (tests): one per screen, kept across its runs, grid shown or hidden.
+    static var made: [ObjectIdentifier: Int] = [:]
+    #endif
     var select: (String) -> Void = { _ in }
     var close: (String) async -> Bool = { _ in false }
     var newTab: (TabsKitNewTabOption) -> Void = { _ in }
