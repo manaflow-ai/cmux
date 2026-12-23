@@ -25,6 +25,8 @@ public final class TranscriptSurface {
     public var hoveredControl: TranscriptControlRef? { didSet { if hoveredControl != oldValue { needsDraw = true } } }
     /// The link under the pointer.
     public var hoveredLink: TranscriptLinkRef? { didSet { if hoveredLink != oldValue { needsDraw = true } } }
+    /// The words there that a card says more of.
+    var hoveredWords: TranscriptLinkRef? { didSet { if hoveredWords != oldValue { needsDraw = true } } }
     /// The item under the pointer.
     public var hoveredItem: Int? { didSet { if hoveredItem != oldValue { needsDraw = true } } }
     /// The code card under the pointer (its lines' blocks).
@@ -37,6 +39,7 @@ public final class TranscriptSurface {
     func hover(at point: CGPoint?, now: Double = CACurrentMediaTime()) {
         hoveredItem = point.flatMap { viewport.item(at: $0) }
         hoveredLink = point.flatMap { viewport.linkRef(at: $0) }
+        hoveredWords = point.flatMap { viewport.words(at: $0) }
         hoveredCard = point.flatMap { viewport.card(at: $0) }
         let on = point.flatMap { viewport.control(at: $0) }, button = on.flatMap { document.control($0) }
         let alone = button?.control.isAlone == true ? hoveredItem : nil
@@ -152,7 +155,7 @@ public final class TranscriptSurface {
         let oldBlocks = document.itemRange(ofItem: index)
         document.replaceItem(at: index, with: item)
         hoveredControl = nil // block indices after the edit moved
-        hoveredLink = nil
+        (hoveredLink, hoveredWords) = (nil, nil)
         controlPressed = false
         // Keep a selection on its text: blocks after the edit move by the change in the item's block count.
         if let current = selection {
@@ -251,7 +254,7 @@ public final class TranscriptSurface {
         var overlay = TranscriptRenderer.Overlay(selection: selection, control: hoveredControl,
                                                  controlPressed: controlPressed, scrollIndicator: nil,
                                                  shift: Float(-overscroll))
-        overlay.link = hoveredLink
+        (overlay.link, overlay.words) = (hoveredLink, hoveredWords)
         overlay.hoveredCard = hoveredCard
         overlay.rows = reveal.inks(now, cards: false, document.blocks(of:))
         overlay.cards = reveal.inks(now, cards: true, document.blocks(of:))

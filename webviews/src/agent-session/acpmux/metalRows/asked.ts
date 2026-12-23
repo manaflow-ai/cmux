@@ -47,7 +47,14 @@ export type HoverPlace = { id: string; key: string; press: string; from: AppRect
  * Where the pointer is on the app's transcript, what it is `on` there, and where what a `card` is up for is now. `still`: it did not
  * move, what is under it did.
  */
-export type HoverAsk = { x: number; y: number; down?: true; still?: true; on?: HoverPlace; card?: HoverPlace };
+export type HoverAsk = {
+  x: number;
+  y: number;
+  down?: true;
+  still?: true;
+  on?: HoverPlace | undefined;
+  card?: HoverPlace | undefined;
+};
 
 /** The box the app left in row `id` (`editing`): its left, top and width, in page px. */
 export type EditingAt = { id: string; x: number; y: number; w: number };
@@ -190,7 +197,10 @@ export const onMetalHover = (run: (at: HoverAsk | null) => void): (() => void) =
     if (hover === null) return run(null);
     const { x, y, down, still, on, card } = (hover ?? {}) as Record<string, unknown>;
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
-    const how = { ...(down === true && { down }), ...(still === true && { still }) };
+    const how = {
+      ...(down === true && { down: true as const }),
+      ...(still === true && { still: true as const }),
+    };
     run({ x: x as number, y: y as number, ...how, on: hoverPlace(on), card: hoverPlace(card) });
   });
 

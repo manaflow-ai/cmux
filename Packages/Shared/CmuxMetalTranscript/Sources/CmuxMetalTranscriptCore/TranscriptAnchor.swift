@@ -17,7 +17,7 @@ public struct TranscriptAnchor: Equatable, Sendable {
     }
 
     public var id: ID
-    /// What a right click there is on.
+    /// What a right click there is on; of words that do nothing of their own, their row.
     public var pointed: TranscriptPointed
     /// Its box, in the transcript's points from the view's top left corner, and how far down the words it is among go.
     public var rect: CGRect, foot: CGFloat
@@ -26,6 +26,7 @@ public struct TranscriptAnchor: Equatable, Sendable {
 extension TranscriptViewport {
     /// What is under `point` that a card can stand beside.
     public func anchor(at point: CGPoint) -> TranscriptAnchor? {
+        if let words = words(at: point) { return anchor(.words(words.index), in: words.block) }
         if let control = control(at: point) { return anchor(.control(control.index), in: control.block) }
         return linkRef(at: point).flatMap { anchor(.link($0.index), in: $0.block) }
     }
@@ -37,6 +38,15 @@ extension TranscriptViewport {
         return id.block < blocks.count ? anchor(id.on, in: blocks.lowerBound + id.block) : nil
     }
 
+    /// The words with a card of their own under `point` (``PointerTarget/words(_:)``).
+    public func words(at point: CGPoint) -> TranscriptLinkRef? {
+        guard let hit = hit(point), let laid = document.cachedBlock(hit.index) else { return nil }
+        for anchor in laid.anchors where anchor.rect.contains(hit.local) {
+            if case .words(let index) = anchor.on { return TranscriptLinkRef(block: hit.index, index: index) }
+        }
+        return nil
+    }
+
     private func anchor(_ target: PointerTarget, in index: Int) -> TranscriptAnchor? {
         guard let laid = document.cachedBlock(index), let placed = laid.anchors.first(where: { $0.on == target }) else { return nil }
         let item = Int(document.blocks[index].item), top = CGFloat(document.top(of: index) - offset)
@@ -44,6 +54,7 @@ extension TranscriptViewport {
         switch target {
         case .control(let control): pointed.action = laid.controls[control].action
         case .link(let link): pointed.link = laid.links[link]
+        case .words: break
         }
         return TranscriptAnchor(id: TranscriptAnchor.ID(item: pointed.item, block: index - document.firstBlock(ofItem: item), on: target), pointed: pointed,
                                 rect: onScreen(index, laid, placed.rect).offsetBy(dx: 0, dy: top), foot: top + foot(of: placed, in: index, laid))

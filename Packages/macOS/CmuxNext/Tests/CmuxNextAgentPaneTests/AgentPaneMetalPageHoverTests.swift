@@ -22,10 +22,11 @@ struct AgentPaneMetalPageHoverTests {
     private static let words: [Any] = ["Read ", ["t": "how oaks drink", "chip": "web", "href": "https://example.com/oaks"],
                                        " and ask ", ["t": "Water the beds", "chip": "session", "press": "session:chat-beds"], "."]
     private static let rows: [Json] = [Room.row("m", "received", ["label": "shed", "word": "The beds are ready.", "tone": 1, "toggle": "open", "sender": "Open shed's chat"]),
+                                       Room.row("read", "line", ["label": "Read beds.md", "icon": "tool.read", "facts": [["at": [5, 12], "value": "/garden/beds.md", "code": true]]]),
                                        Page.reply("r", [Page.paragraph(words)]),
                                        Page.reply("more", (0..<60).map { Page.paragraph("Bed \($0)") })]
 
-    /// A chat with a sender's name, a site's link and a chat's chip at its top, in a pane with Metal only or side by side.
+    /// A chat with a sender's name, a file's, a site's link and a chat's chip at its top, in a pane with Metal only or side by side.
     private func open(solo: Bool = true) async throws -> (Replay, URL) {
         let file = FileManager.default.temporaryDirectory.appending(path: "metal-hover-\(UUID().uuidString).json")
         let chat = try Replay(nil, solo: solo ? Solo.store(file: file) : nil)
@@ -60,7 +61,7 @@ struct AgentPaneMetalPageHoverTests {
         defer { try? FileManager.default.removeItem(at: file) }
         let view = chat.side.view, on = try anchors(chat)
         var keys: Set<String> = []
-        for (anchor, press) in zip(on, ["sender", "link:https://example.com/oaks", "session:chat-beds"]) {
+        for (anchor, press) in zip(on, ["sender", "facts:0", "link:https://example.com/oaks", "session:chat-beds"]) {
             let at = CGPoint(x: anchor.rect.midX, y: anchor.rect.midY)
             view.onPointer?(.moved(at))
             view.onPointer?(.moved(CGPoint(x: at.x + 1, y: at.y)))
@@ -73,7 +74,7 @@ struct AgentPaneMetalPageHoverTests {
             #expect([said["x"], said["y"]].map { $0 as? Double } == [point[0], point[1]])
             keys.insert(try #require(place["key"] as? String))
         }
-        #expect(on.count == 3 && keys.count == 3)
+        #expect(on.count == 4 && keys.count == 4)
         // The words after them are nothing the page has a card for.
         view.onPointer?(.moved(CGPoint(x: 700, y: 500)))
         let off = try #require(try await chat.said("hover") as? Json)

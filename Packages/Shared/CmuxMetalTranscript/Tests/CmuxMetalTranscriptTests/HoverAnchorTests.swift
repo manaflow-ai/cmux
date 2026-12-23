@@ -66,6 +66,35 @@ struct HoverAnchorTests {
         #expect(abs((viewport.frame(of: ref)?.midX ?? 0) - now.midX) < 0.01)
     }
 
+    /// A file's name in a call's line has the box of its 13 px letters and a line under them while the pointer is on it, in the colour
+    /// they light in, and a press there opens the call. Cut, it goes as far as what is drawn.
+    @Test func aFilesNameIsUnderlinedUnderThePointer() throws {
+        func open(_ name: String, width: CGFloat = 800) throws -> PaneHost {
+            var read = PageLineTests.line("read", "Read \(name) · stopped") { $0.icon = "tool.read" }
+            read.facts = [5..<(5 + name.utf16.count)]
+            let host = try PaneHost(items: [read])
+            host.view.setFrameSize(NSSize(width: width, height: 600))
+            return host
+        }
+        let host = try open("beds.md"), surface = host.view.surface, visible = try #require(surface.viewport.frame().blocks.first)
+        let anchor = try #require(try found(host.view).first), line = try #require(visible.block.lines.first)
+        let before = MacAgentPanePresenter.lineWidth("Read ", MacAgentPanePresenter.system(13, bold: false))
+        #expect(abs(anchor.rect.minX - line.origin.x - before) < 0.1 && anchor.rect.height == 16)
+        #expect(anchor.rect.minY == CGFloat(visible.y) + line.origin.y - 13 && anchor.id.on == .words(0))
+        func under(_ point: CGPoint) -> [PlacedRect] {
+            surface.hover(at: point)
+            surface.hoveredControl = surface.viewport.control(at: point)
+            let on = TranscriptRenderer.Overlay(control: surface.hoveredControl, words: surface.hoveredWords).pointing(at: visible.index)
+            return visible.block.rects.filter { $0.height1 && $0.isDrawn(pointing: on) }
+        }
+        let on = CGPoint(x: anchor.rect.midX, y: anchor.rect.midY), lines = under(on)
+        #expect(lines.map(\.color) == [MacColor.text.index] && under(CGPoint(x: anchor.rect.minX - 8, y: on.y)).isEmpty)
+        #expect(lines.first.map { $0.rect.offsetBy(dx: 0, dy: CGFloat(visible.y)) } == CGRect(x: anchor.rect.minX, y: anchor.rect.minY + 15, width: anchor.rect.width, height: 1))
+        #expect(surface.viewport.control(at: on).flatMap { host.document.control($0) }?.control.action == "toggle")
+        let long = try open(String(repeating: "north-", count: 40) + "bed.md", width: 480), cut = try #require(try found(long.view).first).rect
+        #expect(cut.maxX <= 480 && cut.width > 200)
+    }
+
     /// The host hears where the pointer goes on the transcript, that it left it for what shows through it, and of a press and a scroll.
     @Test func theHostHearsOfThePointer() throws {
         let host = try PaneHost(items: [TranscriptItem(id: "a", role: .assistant, kind: .text, rich: PageReply([.paragraph([PageSpan("Read "), Self.site])]).rich)])
@@ -82,5 +111,9 @@ struct HoverAnchorTests {
         view.mouseMoved(with: try mouse(.mouseMoved))
         #expect(heard == [.moved(at), .scrolled, .left(at)])
     }
+}
+
+private extension PlacedRect {
+    var height1: Bool { rect.height == 1 }
 }
 #endif

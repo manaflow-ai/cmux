@@ -138,6 +138,9 @@ nonisolated struct AgentPaneMetalPageRow: Codable, Equatable, Sendable {
     /// Of a call's line: the part of its `label` that Find reads, from and to (UTF-16). The rest, and any other line, is a
     /// summary of what the call holds, which Find leaves out.
     var find: [Int]?
+    /// The words of its `label` that the page has a hover card about.
+    var facts: [Fact]?
+    struct Fact: Decodable, Encodable, Equatable, Sendable { var at: [Int] }
 
     /// What it opens shows: a line's output is in the line's own row, any other row is there only then.
     var isOpened: Bool { k != .line || open == true }

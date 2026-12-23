@@ -140,12 +140,14 @@ final class TranscriptRenderer {
         var controlPressed = false
         /// Whether a button of block `block` just did what it says; nil: none did.
         var isDone: ((_ button: PlacedControl, _ block: Int) -> Bool)?
-        /// The link under the pointer.
-        var link: TranscriptLinkRef?
-        /// What of block `block` the pointer is on: its control first, as a press goes to it.
-        func pointing(at block: Int) -> PointerTarget? {
-            if let control, control.block == block { return .control(control.index) }
-            return link.flatMap { $0.block == block ? .link($0.index) : nil }
+        /// The link under the pointer, and the words that a card says more of.
+        var link: TranscriptLinkRef?, words: TranscriptLinkRef?
+        /// What of block `block` the pointer is on: its control before its link, as a press goes to it, and such words with either.
+        func pointing(at block: Int) -> [PointerTarget] {
+            var on: [PointerTarget] = []
+            if let control, control.block == block { on.append(.control(control.index)) } else if let link, link.block == block { on.append(.link(link.index)) }
+            if let words, words.block == block { on.append(.words(words.index)) }
+            return on
         }
         /// The code card under the pointer (its lines' blocks): the text under its corner buttons goes.
         var hoveredCard: Range<Int>?

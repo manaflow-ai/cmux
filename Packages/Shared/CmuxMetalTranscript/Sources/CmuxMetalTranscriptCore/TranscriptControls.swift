@@ -80,8 +80,8 @@ public struct TranscriptLinkRef: Equatable, Sendable {
 }
 
 extension PlacedRect {
-    /// Whether it draws with the pointer on `target` (nil: on none of its block's).
-    public func isDrawn(pointing target: PointerTarget?) -> Bool { pointed.map { ($0.on == target) == $0.shows } ?? true }
+    /// Whether it draws with the pointer on `targets` of its block's.
+    public func isDrawn(pointing targets: [PointerTarget]) -> Bool { pointed.map { targets.contains($0.on) == $0.shows } ?? true }
 }
 
 extension LaidBlock {

@@ -3,6 +3,7 @@
 // transcript's. The app keeps the same ordered list, so an op is a place in it. Its Swift reader is
 // CmuxNextAgentPane `MetalTranscript/AgentPaneMetalPageRow.swift`.
 
+import type { HoverFact } from "../chips/FactsHoverCard";
 import type { MetalBand, MetalBlock } from "./md/schema";
 
 /** The page's one call of the native host for these rows (`postNative`): a `batch` of them, or one of what the page tells the
@@ -234,7 +235,11 @@ export type MetalRow = {
   /** Of a `line` or a `note`: the part of its `label` that Find reads, from and to. The rest, and any other line, says what is
    * under it in short, which Find leaves out (`data-find-skip`). */
   find?: readonly [from: number, to: number];
+  /** Of a `line`: the parts of its `label` that a hover card says more of (chips/FactsHoverCard.tsx), a file's name its whole path. */
+  facts?: MetalFact[];
 };
+
+export type MetalFact = HoverFact & { at: readonly [from: number, to: number] };
 
 export type MetalOp =
   | { op: "splice"; at: number; remove: number; rows: MetalRow[] }

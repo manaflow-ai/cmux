@@ -6,8 +6,15 @@ import { useContext, useEffect, useLayoutEffect, useMemo, useState, type CSSProp
 import { createPortal, flushSync } from "react-dom";
 import { HOVER_INTENT } from "../../../ui/hoverIntent";
 import { scrolledOverPage } from "../../../ui/scrollHover";
-import { UiProvider, useOverlayPosition, usePopupHost, usePortalContainer, useUiDirection } from "../../../ui/UiProvider";
+import {
+  UiProvider,
+  useOverlayPosition,
+  usePopupHost,
+  usePortalContainer,
+  useUiDirection,
+} from "../../../ui/UiProvider";
 import { CmuxLinkChip } from "../chips/CmuxLinkChip";
+import { WithFacts } from "../chips/FactsHoverCard";
 import { UrlChip } from "../chips/LinkChips";
 import { cmuxLinkTarget } from "../conversation/cmuxLinks";
 import { linkIcon } from "../conversation/inlineMarkdown";
@@ -20,7 +27,7 @@ import { onMetalHover, type HoverAsk, type HoverPlace } from "./asked";
 import { useMetalOnly } from "./overTranscript";
 import { SENDER } from "./press";
 import type { RowSource } from "./RowSource";
-import { METAL_ROWS_OP } from "./schema";
+import { METAL_ROWS_OP, type MetalFact } from "./schema";
 import "./AppHover.css";
 
 type At = Pick<HoverAsk, "x" | "y">;
@@ -112,7 +119,8 @@ class Pointer {
     const to = this.chip(key);
     if (!to) return;
     // What a chip asks of itself once its chat's name comes in under the pointer (LinkChips.tsx).
-    const matches = (selector: string) => (selector === ":hover" ? this.on === key : Element.prototype.matches.call(to, selector));
+    const matches = (selector: string) =>
+      selector === ":hover" ? this.on === key : Element.prototype.matches.call(to, selector);
     Object.defineProperty(to, "matches", { configurable: true, value: matches });
     tell(to, "pointerover", at);
   }
@@ -198,7 +206,12 @@ function Named({ id, press, source }: { id: string; press: string; source: RowSo
     const started = mentions.some(({ sessionId }) => sessionId === rest);
     return <Chat session={rest} open={started ? undefined : open} />;
   }
+  if (kind === "facts") return <Fact fact={source.drawn(id)?.facts?.[Number(rest)]} />;
   return kind === "link" ? <Link href={rest} /> : null;
+}
+
+function Fact({ fact }: { fact: MetalFact | undefined }) {
+  return <WithFacts facts={[fact]}>{(trigger) => <button type="button" tabIndex={-1} {...trigger} />}</WithFacts>;
 }
 
 function Chat({ session = "", open }: { session?: string; open?: (session: string) => void }) {

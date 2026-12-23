@@ -93,6 +93,30 @@ struct AgentPaneMetalPageMessageTests {
         #expect(press["id"] as? String == "m:details" && press["action"] as? String == "details")
     }
 
+    /// The messages an agent sent, as the page posts them (fixture `messages`): each press Metal makes is the one the page took, and a
+    /// message opens to its words, then to Raw, and Raw to the call that sent it, 16 further in than the message's own line.
+    @Test(.timeLimit(.minutes(1))) func aSentMessageOpensToItsWordsThenToTheCallThatSentIt() async throws {
+        let chat = try Replay("messages", size: NSSize(width: 800, height: 1600))
+        try await chat.play("sent")
+        for step in chat.steps.dropFirst() {
+            let press = try #require(step.press), id = try #require(press["id"])
+            let row = try #require(chat.rows.first { $0.item.id == id }, "no row \(id): \(chat.lines)")
+            let given = try await chat.press(row.text, "toggle")
+            #expect(given == press, "\(step.label)")
+            try await chat.play(step.label)
+        }
+        let rows = chat.rows, message = "activity-4|send-1:1"
+        let at = try #require(rows.firstIndex { $0.item.id == message })
+        #expect(rows[at...].prefix(4).map(\.item.id) == [message, message + ":open", message + ":details", message + ":open:2"])
+        #expect(rows[at + 1].text == "The pump is off until noon." && rows[at + 2].text == "Raw")
+        #expect(rows[at + 3].text.contains("Sent."))
+        let left = try [message, message + ":open:2"].map { id in
+            let block = chat.document.firstBlock(ofItem: try #require(chat.document.items.firstIndex { $0.id == id }))
+            return Double(try #require(chat.document.laidBlock(block).block.lines.first).origin.x)
+        }
+        #expect(left[1] - left[0] == 16)
+    }
+
     /// The page's editor of a reply takes the column's width from where the message's card starts, and is told where that is.
     @Test(.timeLimit(.minutes(1))) func aReplysEditorHasRoomUnderTheMessage() async throws {
         let editor = Room.row("m:reply", "note", ["editing": ["h": 62.5], "indent": 16, "above": 6])

@@ -177,6 +177,7 @@ nonisolated struct AgentPaneMetalPageItem {
             item.ink = CodeInk([ink.count / 2] + ink, lines: [0..<bytes.count], of: bytes)
         }
         if let find = row.find, find.count == 2, find[0] >= 0, find[0] < find[1] { item.searched = find[0]..<find[1] }
+        item.facts = (row.facts ?? []).map { $0.at.count == 2 && $0.at[0] >= 0 && $0.at[0] <= $0.at[1] ? $0.at[0]..<$0.at[1] : 0..<0 }
         return item
     }
 

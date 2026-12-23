@@ -82,10 +82,14 @@ final class AgentPaneMetalPageHover {
 
     /// `anchor` as the page is told of it; nil for one it has no card for.
     private static func place(_ anchor: TranscriptAnchor, _ view: MetalTranscriptNSView, _ pane: AgentPaneView) -> Told? {
-        guard let press = AgentPaneMetalPageRows.AskedMenu(anchor.pointed).press, press == "sender" || press.hasPrefix("link:") || press.hasPrefix("session:")
-        else { return nil }
+        let press: String, which: String
+        switch anchor.id.on {
+        case .words(let index): (press, which) = ("facts:\(index)", "w\(index)")
+        case .control(let index): (press, which) = (AgentPaneMetalPageRows.AskedMenu(anchor.pointed).press ?? "", "c\(index)")
+        case .link(let index): (press, which) = (AgentPaneMetalPageRows.AskedMenu(anchor.pointed).press ?? "", "l\(index)")
+        }
+        guard press == "sender" || ["link:", "session:", "facts:"].contains(where: press.hasPrefix) else { return nil }
         let at = { (rect: CGRect) in AgentPaneMetalPageRows.onPage(rect, of: view, in: pane) }
-        let which = switch anchor.id.on { case .control(let index): "c\(index)"; case .link(let index): "l\(index)" }
         let said = Place(id: anchor.id.item, key: "\(anchor.id.item) \(anchor.id.block) \(which)", press: press, from: at(anchor.rect),
                          foot: at(CGRect(x: 0, y: anchor.foot, width: 0, height: 0))[1])
         return (anchor.id, said)

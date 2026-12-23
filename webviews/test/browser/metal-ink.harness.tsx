@@ -11,6 +11,8 @@ import { createRoot } from "react-dom/client";
 import { VirtualTranscript } from "../../src/agent-session/acpmux/App";
 import { toggleTurnFold, turnViewFrom } from "../../src/agent-session/acpmux/conversation/turns";
 import { AcpmuxDirectClient } from "../../src/agent-session/acpmux/direct";
+import strings from "../../src/agent-session/acpmux/generated/strings.json";
+import { paneLanguage, setPaneLanguage } from "../../src/agent-session/acpmux/i18n";
 import { METAL_ROWS_EVENT, type InkAsk, type MathAsk } from "../../src/agent-session/acpmux/metalRows/asked";
 import { applyOps } from "../../src/agent-session/acpmux/metalRows/diffRows";
 import { MetalRowSource } from "../../src/agent-session/acpmux/metalRows/MetalRowSource";
@@ -30,7 +32,7 @@ import { SessionHoverStore } from "../../src/agent-session/acpmux/started/sessio
 import { SessionHoverContext } from "../../src/agent-session/acpmux/started/sessionHoverCardModel";
 import { StartedMentionsContext } from "../../src/agent-session/acpmux/started/startedSessionCardModel";
 import { SubsessionContext, SubsessionStore } from "../../src/agent-session/acpmux/subagents/subsessions";
-import { call, diff } from "../support/metalCalls";
+import { call, diff, says } from "../support/metalCalls";
 import { appFont, drawMath } from "../support/drawMath";
 import "../../src/pages/shared/desktop.css";
 import "../../src/agent-session/shared/styles.css";
@@ -38,11 +40,16 @@ import "../../src/agent-session/acpmux/styles.css";
 import "../../src/agent-session/acpmux/conversation/conversation.css";
 
 export type InkEdit = { path: string; from: string | null; to: string };
-/// A reply, or a message of the chat `SENDER`.
-export type InkSaid = string | { message: string };
+/// A reply, a message of the chat `SENDER`, or a file that a call reads.
+export type InkSaid = string | { message: string } | { read: string };
 
 const CHAT = { sessionId: "chat-north-bed", title: "Water the north bed", cwd: "/garden", branch: "north" };
-const SENDER = { sessionId: "sim-0000-0000-0000-0000000000aa", name: "shed-lane", title: "Tidy the shed", cwd: "/shed" };
+const SENDER = {
+  sessionId: "sim-0000-0000-0000-0000000000aa",
+  name: "shed-lane",
+  title: "Tidy the shed",
+  cwd: "/shed",
+};
 const listed = [CHAT, SENDER].map((one) => sessionEntry(one));
 const hover = { store: new SessionHoverStore(), open: () => undefined };
 hover.store.set(listed);
@@ -152,8 +159,11 @@ async function show(edits: InkEdit[], ...replies: InkSaid[]): Promise<void> {
     call(b, `edit-${at}`, { title: `Edit ${path}`, kind: "edit" }, { content: [diff(path, from, to)] }),
   );
   replies.forEach((reply, at) => {
-    if (typeof reply !== "string") b.incoming(reply.message, { kind: "agent_message", fromName: SENDER.name });
+    if (typeof reply !== "string" && "message" in reply)
+      b.incoming(reply.message, { kind: "agent_message", fromName: SENDER.name });
     else if (at > 0) b.prompt("And then?");
+    if (typeof reply !== "string" && "read" in reply)
+      call(b, `read-${at}`, { title: "Read", kind: "read", rawInput: { file_path: reply.read } }, says("Oaks."));
     b.say(typeof reply === "string" ? reply : "Heard.", { chunks: 1 }).turnEnd();
   });
   const { sessionId, events } = b.build();
@@ -262,7 +272,9 @@ async function card(): Promise<{ box: number[]; words: string }> {
   await until(() => hoverCard() !== null);
   const up = hoverCard()!;
   // A wait that never ends (a card that is still loading) is no part of how it comes in.
-  const coming = up.getAnimations({ subtree: true }).filter((one) => one.effect?.getComputedTiming().endTime !== Infinity);
+  const coming = up
+    .getAnimations({ subtree: true })
+    .filter((one) => one.effect?.getComputedTiming().endTime !== Infinity);
   await Promise.all(coming.map((one) => one.finished.catch(() => undefined)));
   await new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn)));
   const { x, y, width, height } = up.getBoundingClientRect();
@@ -274,6 +286,9 @@ const noCard = () => until(() => hoverCard() === null);
 const hoverCard = () => document.querySelector<HTMLElement>(".ui-tooltip");
 new MutationObserver(say).observe(document.body, { childList: true, subtree: true });
 
+// The words of the pane, as its page has them before it draws: a line is found by what it says.
+globalThis.__cmuxPaneStrings = strings as never;
+setPaneLanguage(paneLanguage());
 const root = document.getElementById("root")!;
 document.documentElement.style.height = document.body.style.height = "100%";
 document.body.style.margin = "0";

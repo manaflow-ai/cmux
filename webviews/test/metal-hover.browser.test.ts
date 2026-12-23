@@ -13,12 +13,15 @@ await requireBrowserLane("metal-hover.browser.test.ts", async () => {
   setDefaultTimeout(120_000);
   const SITE = "https://example.com/oaks";
   const PULL = "https://github.com/example-org/garden/pull/12";
-  const MORE = "The rest of the paragraph goes on for long enough to take a second line under the first one. ".repeat(3);
+  const MORE = "The rest of the paragraph goes on for long enough to take a second line under the first one. ".repeat(
+    3,
+  );
   const SAID: InkSaid[] = [
     `Read [how oaks drink](${SITE}) and [the plan](${PULL}). ${MORE}`,
     `Water the north bed is under way. ${MORE}`,
     "- Water the north bed\n- The shed",
     { message: "The shed is tidy." },
+    { read: "/garden/plans/beds.md" },
   ];
   /** What to hover, and what the App calls a press there. */
   const NAMES: [what: string, element: string, press: string, words: string][] = [
@@ -27,6 +30,7 @@ await requireBrowserLane("metal-hover.browser.test.ts", async () => {
     ["a chat's name with more under it", "p .acpmux-started-chip", "session:chat-north-bed", "Water the north bed"],
     ["a chat's name on the last line", "li .acpmux-started-chip", "session:chat-north-bed", "Water the north bed"],
     ["a sender's name", ".cv-received__from--open", "sender", "shed-lane"],
+    ["a file's name", ".cv-tool__file", "facts:0", "/garden/plans/beds.md"],
   ];
 
   const { createServer } = await import("vite");
@@ -53,24 +57,34 @@ await requireBrowserLane("metal-hover.browser.test.ts", async () => {
   const NOWHERE = { x: 880, y: 1_180 };
 
   async function open(browser: Browser): Promise<Page> {
-    const page = await browser.newPage({ viewport: { width: 900, height: 1_200 } });
+    const page = await browser.newPage({ viewport: { width: 900, height: 1_400 } });
     const { port } = vite!.httpServer!.address() as { port: number };
     await page.goto(`http://127.0.0.1:${port}/test/browser/metal-ink.html`);
     await page.waitForFunction(() => "__metalInk" in window);
     await page.evaluate((said) => (window as any).__metalInk.show([], ...said), SAID);
+    // The turn that read a file, whose calls are folded.
+    await inPage(page, (ink) => {
+      const heads = ink.rows().filter(({ k }) => k === "head");
+      return ink.press(heads.at(-1)!.id);
+    });
+    await page.locator(".cv-tool__file").waitFor();
     await page.mouse.move(NOWHERE.x, NOWHERE.y);
     return page;
   }
 
   /** Where the page has `element`, as the App says where it has its own. */
   async function place(page: Page, element: string, press: string): Promise<HoverPlace> {
-    const received = press === "sender" ? (await inPage(page, (ink) => ink.rows())).find(({ k }) => k === "received")!.id : "";
-    const at = await page.locator(element).first().evaluate((node) => {
-      const { x, y, width, height, bottom } = node.getBoundingClientRect();
-      const words = node.closest("p, li")?.getBoundingClientRect();
-      return { from: [x, y, width, height] as const, foot: words?.bottom ?? bottom };
-    });
-    return { id: received || "reply", key: `${press} here`, press, ...at };
+    const rows = await inPage(page, (ink) => ink.rows());
+    const row = rows.find(({ k, facts }) => (press === "sender" ? k === "received" : facts && press === "facts:0"));
+    const at = await page
+      .locator(element)
+      .first()
+      .evaluate((node) => {
+        const { x, y, width, height, bottom } = node.getBoundingClientRect();
+        const words = node.closest("p, li")?.getBoundingClientRect();
+        return { from: [x, y, width, height] as const, foot: words?.bottom ?? bottom };
+      });
+    return { id: row?.id ?? "reply", key: `${press} here`, press, ...at };
   }
   const middle = ([x, y, w, h]: HoverPlace["from"]) => ({ x: x + w / 2, y: y + h / 2 });
 
@@ -133,16 +147,27 @@ await requireBrowserLane("metal-hover.browser.test.ts", async () => {
         foot: link.foot + 40,
       };
       await says(page, { ...on, still: true, on: undefined, card: lower });
-      await page.waitForFunction((y) => Math.abs(document.querySelector(".ui-tooltip")!.getBoundingClientRect().y - y) < 0.5, y + 40);
+      await page.waitForFunction(
+        (y) => Math.abs(document.querySelector(".ui-tooltip")!.getBoundingClientRect().y - y) < 0.5,
+        y + 40,
+      );
       await says(page, { ...on, still: true, on: link, card: link });
-      await page.waitForFunction((y) => Math.abs(document.querySelector(".ui-tooltip")!.getBoundingClientRect().y - y) < 0.5, y);
+      await page.waitForFunction(
+        (y) => Math.abs(document.querySelector(".ui-tooltip")!.getBoundingClientRect().y - y) < 0.5,
+        y,
+      );
 
       // Off the App's view, onto the card, and there for longer than a card is left up without a pointer.
       await says(page, { ...inCard, y: y - 1, card: link });
       await says(page, { ...inCard, card: link });
       await page.mouse.move(inCard.x, inCard.y);
       const kept = page.waitForFunction(() => !document.querySelector(".ui-tooltip"), undefined, { timeout: 600 });
-      expect(await kept.then(() => "gone", () => "up")).toBe("up");
+      expect(
+        await kept.then(
+          () => "gone",
+          () => "up",
+        ),
+      ).toBe("up");
 
       // The browser says the pointer left for nothing of the page's, and the App that it has it, back on the link.
       const leaves = () =>
@@ -153,7 +178,12 @@ await requireBrowserLane("metal-hover.browser.test.ts", async () => {
       await leaves();
       await says(page, { ...on, card: link });
       const held = page.waitForFunction(() => !document.querySelector(".ui-tooltip"), undefined, { timeout: 600 });
-      expect(await held.then(() => "gone", () => "up")).toBe("up");
+      expect(
+        await held.then(
+          () => "gone",
+          () => "up",
+        ),
+      ).toBe("up");
       // To nothing at all: out of the window.
       await leaves();
       await inPage(page, (ink) => ink.noCard());

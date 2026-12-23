@@ -66,7 +66,7 @@ extension TranscriptRenderer {
         // In a box whose lines scroll in it together the card stays put: any of it is under any of them.
         let middle = laid.sideways?.shared == nil ? rect.midX : min(max(rect.midX, laid.sideways?.rect.minX ?? 0), laid.sideways?.rect.maxX ?? 0)
         var surface = palette.background
-        for under in laid.rects where under.isDrawn(pointing: nil) && under.rect.minY <= rect.minY + 1 && under.rect.maxY >= rect.maxY - 1
+        for under in laid.rects where under.isDrawn(pointing: []) && under.rect.minY <= rect.minY + 1 && under.rect.maxY >= rect.maxY - 1
             && under.rect.minX <= middle && under.rect.maxX >= middle {
             surface = palette[under.color].over(surface)
         }

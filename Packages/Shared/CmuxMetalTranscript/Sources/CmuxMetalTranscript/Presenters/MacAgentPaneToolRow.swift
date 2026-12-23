@@ -103,12 +103,28 @@ extension MacAgentPanePresenter {
             controls.append(openingLine(CGRect(x: col.proseLeft, y: rowTop, width: end - col.proseLeft, height: high), label: verb,
                                         lit: CGRect(x: col.proseLeft + 24, y: rowTop, width: Self.lineWidth(said, face), height: high)))
         }
+        let facts = Self.facts(item.facts, in: text, label: said.utf16.count, color: discloses ? .text : .activity)
+        rects += facts.lines
         // The chip crops to cover at the picture's radius 8; the opened picture keeps its shape at `.cv-thumb`'s 10.
         let chip = picture && !opened(item)
         text.glyphs += glyphs
         return finish(text, height: height, rects: rects, icons: icons, imageFrame: imageFrame, controls: controls,
                       imageRadius: chip ? 8 : 10, imageFills: chip, imageOutline: chip ? MacColor.mediaOutline.index : TranscriptPalette.clear,
-                      changesAt: page?.nextTick(after: context.now))
+                      changesAt: page?.nextTick(after: context.now), anchors: facts.anchors)
+    }
+
+    /// The parts `ranges` of a line's label (its first `label` UTF-16 units; cut, its end is not drawn) that a card says more of
+    /// (`.cv-tool__file`): the box of each one's letters, and the line under it while the pointer is on it, in the colour they have then.
+    private static func facts(_ ranges: [Range<Int>], in text: TextLayout, label: Int, color: MacColor) -> (anchors: [PlacedAnchor], lines: [PlacedRect]) {
+        var anchors: [PlacedAnchor] = [], lines: [PlacedRect] = []
+        for (index, range) in ranges.enumerated() {
+            guard let piece = RichWords.pieces(of: NSRange(range.clamped(to: 0..<label)), in: text.lines).first else { continue }
+            anchors.append(PlacedAnchor(on: .words(index), rect: CGRect(x: piece.x, y: piece.line.origin.y - 13, width: piece.width, height: 16)))
+            var line = PlacedRect(rect: CGRect(x: piece.x, y: piece.line.origin.y + 2, width: piece.width, height: 1), color: color.index)
+            line.pointed = (.words(index), true)
+            lines.append(line)
+        }
+        return (anchors, lines)
     }
 
     /// The room between a line and what it opens, under the line (conversation.css `.cv-tools > * + .cv-fold::before`): a run's
