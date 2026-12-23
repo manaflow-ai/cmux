@@ -75,26 +75,46 @@ final class TabGridCardShapeUITests: XCTestCase {
         let left = cards(app).element(boundBy: 0), right = cards(app).element(boundBy: 1)
         XCTAssertTrue(left.waitForExistence(timeout: 5) && right.exists, "\(name): \(app.debugDescription)")
         capture(app, "\(name)-grid")
-        // The band the grid lays out in: its outside margins are 16 pt.
         var last = right.frame
         for card in cards(app).allElementsBoundByIndex where abs(card.frame.minY - left.frame.minY) < 1 && card.frame.maxX > last.maxX {
             last = card.frame
         }
-        let width = last.maxX + 16 - (left.frame.minX - 16)
-        // A card's element is the card and its title row (`OverviewLayout.titleRow`, 23 pt).
-        let height = left.frame.height - 23
-        let ratio = height / left.frame.width
+        let card = drawnCard(app, left.frame)
+        // The band the grid lays out in: its outside margins are 16 pt. A row short of cards ends
+        // early, and its band at the window's edge; a full one may end at a side strip (Duo, 84 pt).
+        let filled = drawnCard(app, last).maxX + 16, edge = app.frame.maxX
+        let width = (edge - filled < 100 ? filled : edge) - (card.minX - 16)
+        let ratio = card.height / card.width
         // The page's content ends above the key row, which rests on the composer (at most 80 pt
         // with its margins); the top bar's own margin is at most 16.
         let tallest = (composer - top) / width, shortest = (composer - top - 96) / width
-        print("TABCARDSHAPE \(name) window=\(app.frame.size) band=\(width) page=\(top)...\(composer) card=\(left.frame.width)x\(height) ratio=\(ratio) want=\(shortest)...\(tallest)")
-        XCTAssertLessThanOrEqual(ratio, tallest + 0.03, "\(name): the card is taller than its page's area")
-        XCTAssertGreaterThanOrEqual(ratio, shortest - 0.03, "\(name): the card is shorter than its page's area")
+        let numbers = "\(name): window \(app.frame.size), page \(top) to \(composer) and \(width) wide, card \(card) (its element \(left.frame)), ratio \(ratio) for \(shortest) to \(tallest)"
+        let note = XCTAttachment(string: numbers)
+        note.name = "tab-card-shape-\(name)-numbers"
+        note.lifetime = .keepAlways
+        add(note)
+        XCTAssertLessThanOrEqual(ratio, tallest + 0.03, "the card is taller than its page's area: \(numbers)")
+        XCTAssertGreaterThanOrEqual(ratio, shortest - 0.03, "the card is shorter than its page's area: \(numbers)")
         // Done's glass can report its whole row: tap the trailing checkmark.
         let rect = done.frame
         app.coordinate(withNormalizedOffset: .zero)
             .withOffset(CGVector(dx: rect.maxX - rect.height / 2, dy: rect.midY)).tap()
         XCTAssertTrue(tabs.wait(for: \.isHittable, toEqual: true, timeout: 10), name)
+    }
+
+    /// The card as drawn. On iPad its element is the card and its title row (23 pt). On iPhone the
+    /// element is framed loosely (as in `TabGridEdgesUITests`): the card is centred on it, its Close
+    /// button sits in its top trailing corner, and its height is the rows' pitch less the title row
+    /// and the gap under it (23 + 16).
+    @MainActor private func drawnCard(_ app: XCUIApplication, _ element: CGRect) -> CGRect {
+        let closes = app.buttons.matching(identifier: "xmark").allElementsBoundByIndex.map(\.frame)
+        guard UIDevice.current.userInterfaceIdiom == .phone,
+              let close = closes.first(where: { element.contains(CGPoint(x: $0.midX, y: $0.midY)) }),
+              let next = closes.map(\.minY).filter({ $0 > close.minY + 60 }).min() else {
+            return CGRect(x: element.minX, y: element.minY, width: element.width, height: element.height - 23)
+        }
+        let width = 2 * (close.maxX - element.midX)
+        return CGRect(x: close.maxX - width, y: close.minY, width: width, height: next - close.minY - 39)
     }
 
     @MainActor private func capture(_ app: XCUIApplication, _ name: String) {
