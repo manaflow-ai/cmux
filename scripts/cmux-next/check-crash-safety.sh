@@ -57,11 +57,12 @@ if [[ "${1:-}" == "--changed-range" ]]; then
 fi
 root="${1:-$(git rev-parse --show-toplevel)/Packages/macOS/CmuxNext}"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-python3 - "$root" "$range" <<'PY'
-import os, re, subprocess, sys
+exec python3 - "$root" "$range" "$here" <<'PY'
+import atexit, os, re, subprocess, sys, threading
 
 root = sys.argv[1]
 changed_range = sys.argv[2]
+here = sys.argv[3]
 sources = os.path.join(root, "Sources")
 EXTERNAL = {"CmuxNextDaemon", "CmuxNextControl", "CmuxNextMobile"}
 ALLOW = re.compile(r"//\s*crash-allow:\s*\S")
@@ -103,15 +104,90 @@ if changed_range:
     changed = {p for p in out.split("\0") if p}
     print(f"check-crash-safety: {changed_range}: {sum(p.endswith('.swift') for p in changed)} changed Swift file(s)")
 
+# Verify git checkout upfront (same refusal exit 2 as swift_sources()) before launching sub-checks concurrently.
+try:
+    subprocess.run(["git", "-C", sources, "rev-parse", "--is-inside-work-tree"], check=True, capture_output=True)
+except (OSError, subprocess.CalledProcessError) as error:
+    print(f"check-crash-safety: refused: {sources} is not in a git checkout ({error})", file=sys.stderr)
+    sys.exit(2)
+
+# Run the four independent downstream gates in parallel with the inline checks, buffering each
+# stream and replaying stdout/stderr in exact sequential order (exiting at the first non-zero).
+range_args = ["--changed-range", changed_range] if changed_range else []
+sub_cmds = [
+    [sys.executable, "-I", os.path.join(here, "check-raw-kvc.py"), root],
+    [sys.executable, "-I", os.path.join(here, "check-appkit-init-traps.py"), "--root", repo, *range_args],
+    [sys.executable, "-I", os.path.join(here, "check-appkit-nil-arguments.py"), "--root", repo, *range_args],
+    [sys.executable, os.path.join(here, "crash_ratchet.py"), "--repo", repo, *range_args],
+]
+sub_procs = []
+sub_results = [None] * len(sub_cmds)
+sub_threads = []
+
+
+def _drain(idx, proc):
+    out_b, err_b = proc.communicate()
+    sub_results[idx] = (out_b, err_b, proc.returncode)
+
+
+for _idx, _cmd in enumerate(sub_cmds):
+    _proc = subprocess.Popen(_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    sub_procs.append(_proc)
+    _t = threading.Thread(target=_drain, args=(_idx, _proc), daemon=True)
+    _t.start()
+    sub_threads.append(_t)
+
+
+def _stop_children():
+    for _proc in sub_procs:
+        if _proc.poll() is None:
+            try:
+                _proc.terminate()
+            except OSError:
+                pass
+    for _t in sub_threads:
+        _t.join(timeout=5)
+
+
+atexit.register(_stop_children)
+
+
+def _git_grep_swift(cwd, args):
+    try:
+        res = subprocess.run(["git", "-c", "core.quotePath=false", "-C", cwd, "grep", "-alF", "-z", *args],
+                             capture_output=True)
+    except OSError as error:
+        _stop_children()
+        print(f"check-crash-safety: refused: {cwd} is not in a git checkout ({error})", file=sys.stderr)
+        sys.exit(2)
+    if res.returncode not in (0, 1):
+        _stop_children()
+        print(f"check-crash-safety: refused: {cwd} is not in a git checkout ({res.stderr.decode('utf-8', 'replace').strip()})",
+              file=sys.stderr)
+        sys.exit(2)
+    return [p for p in res.stdout.decode("utf-8", "replace").split("\0") if p.endswith(".swift")]
+
+
 failures = []
-for path in swift_sources():
-    if changed is not None and os.path.relpath(path, repo) not in changed:
+if changed is not None:
+    source_rels = []
+    for p in swift_sources():
+        rel_repo = os.path.relpath(p, repo).replace(os.sep, "/")
+        if rel_repo in changed and p.endswith(".swift"):
+            source_rels.append(os.path.relpath(p, sources).replace(os.sep, "/"))
+else:
+    matched_rels = set(_git_grep_swift(sources, ["-e", "try!", "-e", "socket(", "-e", "accept(", "-e", "socketpair(", "--", "*.swift"]))
+    ext_dirs = [m for m in sorted(EXTERNAL) if os.path.isdir(os.path.join(sources, m))]
+    if ext_dirs:
+        matched_rels.update(_git_grep_swift(sources, ["-e", "!", "--", *ext_dirs]))
+    source_rels = sorted(matched_rels)
+
+for rel_src in source_rels:
+    path = os.path.join(sources, rel_src)
+    if not os.path.isfile(path):
         continue
-    name = os.path.basename(path)
-    if not name.endswith(".swift") or not os.path.isfile(path):
-        continue
-    rel = os.path.relpath(path, root)
-    module = os.path.relpath(path, sources).split(os.sep)[0]
+    rel = "Sources/" + rel_src
+    module = rel_src.split("/", 1)[0]
     with open(path, "rb") as handle:
         raw = handle.read()
     is_ext = module in EXTERNAL
@@ -178,18 +254,7 @@ def tuple_do_catch_hits(text):
 if changed is not None:
     candidate_rels = sorted(p for p in changed if p.endswith(".swift"))
 else:
-    try:
-        grep = subprocess.run(
-            ["git", "-c", "core.quotePath=false", "-C", repo, "grep", "-alF", "-e", "await", "--", "*.swift"],
-            capture_output=True,
-        )
-    except OSError as error:
-        print(f"check-crash-safety: refused: {repo} is not in a git checkout ({error})", file=sys.stderr)
-        sys.exit(2)
-    if grep.returncode not in (0, 1):
-        print(f"check-crash-safety: refused: {repo} is not in a git checkout ({grep.stderr.decode('utf-8', 'replace').strip()})", file=sys.stderr)
-        sys.exit(2)
-    candidate_rels = sorted(p for p in grep.stdout.decode("utf-8", "replace").splitlines() if p.endswith(".swift"))
+    candidate_rels = sorted(_git_grep_swift(repo, ["--all-match", "-e", "await", "-e", "catch", "-e", "do", "-e", "return", "--", "*.swift"]))
 for rel in candidate_rels:
     path = os.path.join(repo, rel)
     if not os.path.isfile(path):
@@ -224,10 +289,20 @@ for failure in failures:
     print("crash-safety: " + failure)
 if failures:
     print(f"check-crash-safety: {len(failures)} violation(s). Fix it, or add a reviewed `// crash-allow: <reason>`.")
+    _stop_children()
     sys.exit(1)
-print("check-crash-safety: ok")
+print("check-crash-safety: ok", flush=True)
+
+for _idx, _t in enumerate(sub_threads):
+    _t.join()
+    out_b, err_b, rc = sub_results[_idx]
+    if out_b:
+        sys.stdout.buffer.write(out_b)
+        sys.stdout.buffer.flush()
+    if err_b:
+        sys.stderr.buffer.write(err_b)
+        sys.stderr.buffer.flush()
+    if rc != 0:
+        _stop_children()
+        sys.exit(rc)
 PY
-python3 -I "$here/check-raw-kvc.py" "$root"
-python3 -I "$here/check-appkit-init-traps.py" --root "$(cd "$root/../../.." && pwd)" ${range:+--changed-range "$range"}
-python3 -I "$here/check-appkit-nil-arguments.py" --root "$(cd "$root/../../.." && pwd)" ${range:+--changed-range "$range"}
-python3 "$here/crash_ratchet.py" --repo "$(cd "$root/../../.." && pwd)" ${range:+--changed-range "$range"}
