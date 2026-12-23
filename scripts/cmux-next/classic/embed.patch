@@ -1,3 +1,42 @@
+diff --git a/Packages/Shared/CmuxAuthRuntime/Sources/CmuxAuthRuntime/BrowserSignIn/AuthCallbackTrust.swift b/Packages/Shared/CmuxAuthRuntime/Sources/CmuxAuthRuntime/BrowserSignIn/AuthCallbackTrust.swift
+index f3649df4c12b..f578caddc142 100644
+--- a/Packages/Shared/CmuxAuthRuntime/Sources/CmuxAuthRuntime/BrowserSignIn/AuthCallbackTrust.swift
++++ b/Packages/Shared/CmuxAuthRuntime/Sources/CmuxAuthRuntime/BrowserSignIn/AuthCallbackTrust.swift
+@@ -71,6 +71,14 @@ struct HostBrowserIssuedCallbackStates {
+         entries.append(Entry(state: state, isExpired: Self.expiry(clock: clock, after: lifetime)))
+     }
+ 
++    /// Whether `state` was issued and is still unexpired; it stays usable.
++    func contains(_ state: String) -> Bool {
++        entries.reduce(false) { found, entry in
++            let matches = Self.constantTimeEquals(entry.state, state) && !entry.isExpired()
++            return found || matches
++        }
++    }
++
+     /// Remove and report whether `state` was issued and is still unexpired.
+     /// Every live entry is compared so timing does not reveal which matched.
+     mutating func consume(_ state: String) -> Bool {
+diff --git a/Packages/Shared/CmuxAuthRuntime/Sources/CmuxAuthRuntime/BrowserSignIn/HostBrowserSignInFlow.swift b/Packages/Shared/CmuxAuthRuntime/Sources/CmuxAuthRuntime/BrowserSignIn/HostBrowserSignInFlow.swift
+index c30a7ccee57f..7189aa128e89 100644
+--- a/Packages/Shared/CmuxAuthRuntime/Sources/CmuxAuthRuntime/BrowserSignIn/HostBrowserSignInFlow.swift
++++ b/Packages/Shared/CmuxAuthRuntime/Sources/CmuxAuthRuntime/BrowserSignIn/HostBrowserSignInFlow.swift
+@@ -153,6 +153,15 @@ public final class HostBrowserSignInFlow {
+         return result
+     }
+ 
++    /// Whether `url` returns from a sign-in this flow started. cmux Classic runs beside another cmux sign-in in one
++    /// process, and each may only take its own.
++    public func startedSignIn(returning url: URL) -> Bool {
++        guard callbackRouter.isAuthCallbackURL(url), let state = authCallbackState(from: url) else { return false }
++        return HostBrowserIssuedCallbackStates.constantTimeEquals(state, activeCallbackState)
++            || HostBrowserIssuedCallbackStates.constantTimeEquals(state, pendingManualCallbackState)
++            || issuedCallbackStates.contains(state)
++    }
++
+     /// Handle an auth callback URL delivered outside the popup session (the
+     /// app's URL scheme, or the embedded browser's after-sign-in handoff).
+     /// Returns whether the app ended signed in.
 diff --git a/Packages/macOS/CmuxBrowser/Sources/CmuxBrowser/DesignMode/BrowserDesignModeScript.swift b/Packages/macOS/CmuxBrowser/Sources/CmuxBrowser/DesignMode/BrowserDesignModeScript.swift
 index 44f0f910eeb7..619a20084f04 100644
 --- a/Packages/macOS/CmuxBrowser/Sources/CmuxBrowser/DesignMode/BrowserDesignModeScript.swift
@@ -1570,10 +1609,10 @@ index 72962fa1b17c..7a25f613ad55 100644
                  publishCmuxWindowLifecycle(
                      name: "window.unkeyed",
 diff --git a/Sources/CmuxMain.swift b/Sources/CmuxMain.swift
-index b2b59ec9fade..9730dab53961 100644
+index b2b59ec9fade..7331c684b35a 100644
 --- a/Sources/CmuxMain.swift
 +++ b/Sources/CmuxMain.swift
-@@ -1,73 +1,345 @@
+@@ -1,73 +1,344 @@
 -import Bonsplit
 +import AppKit
 +import CmuxAuthRuntime
@@ -1746,8 +1785,7 @@ index b2b59ec9fade..9730dab53961 100644
 +
 +    /// The return of a sign-in started in Classic. False leaves the link to the host.
 +    func open(_ url: URL) -> Bool {
-+        guard let auth = app?.appDelegate.auth, auth.browserSignIn.isSigningIn,
-+              auth.callbackRouter.isAuthCallbackURL(url) else { return false }
++        guard app?.appDelegate.auth?.browserSignIn.startedSignIn(returning: url) == true else { return false }
 +        Task { _ = await app?.appDelegate.handleAuthCallbackURLInProcess(url, delivery: .external) }
 +        return true
 +    }

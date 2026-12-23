@@ -28,6 +28,8 @@ macOS runs one app per bundle id, so Classic runs inside this app's process, as 
 | Menu bar | Classic's while a Classic window is key, else cmux's. `NSApp.windowsMenu` stays cmux's, because macOS adds its rows again each time it is set; Classic's Window menu copies them (`ClassicWindowMenu`). |
 | Quit | cmux asks first, then Classic saves, asking only when one of its terminals is busy ("Never" in its settings still means never). A Cancel in either keeps both open. Restart to Update asks too, and Update When Idle waits while a Classic terminal is busy. |
 | Dock click | The window that was in front, from either side. |
+| Sign-in return | The side whose sign-in the link answers, by the state it issued (`startedSignIn(returning:)`). |
+| Dock icon with no window open | A Classic window counts as a window: background mode ends before one opens, and may start again once none is left. |
 | Notification click | The side that posted it, by category: Classic takes the notification center's delegate and passes on what is not its own. |
 | Classes made at run time | Classic's get a `CmuxClassic_` prefix (`classicAllocateClassPair`): each side has its own libghostty, and both name their layer class `IOSurfaceLayer`. Without it the side that opens a terminal second draws nothing. |
 | Process environment | Nobody writes it after launch: cmux's libghostty holds it (`ProcessEnvironmentGuard`). |

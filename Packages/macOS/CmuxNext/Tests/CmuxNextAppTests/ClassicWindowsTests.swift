@@ -179,6 +179,20 @@ import Testing
         #expect(await classic.openWindow() == nil && entry.opened == 1)
     }
 
+    /// An app with no window open may have no Dock icon: it is told before each Classic window, and once none is left.
+    @Test func theAppLeavesAndReentersBackgroundModeWithClassic() {
+        var told: [String] = []
+        let entry = Entry(), keys = Keys()
+        let classic = ClassicWindows(plugIns: nil, menuTitles: { [:] }, willOpen: { told.append("opens after \(entry.opened)") },
+                                     noneOpen: { told.append("none") }, keyWindow: { keys.window })
+        entry.windows = [Self.window(ClassicWindow.self)]
+        classic.begin(entry)
+        #expect(classic.openAnotherWindow() && told == ["opens after 0"] && entry.opened == 1)
+        entry.windows = []
+        entry.windowsChanged?()
+        #expect(told == ["opens after 0", "none"])
+    }
+
     /// A Dock click brings back the window that was in front, whichever app version it belongs to.
     @Test func aDockClickReturnsToTheFrontWindow() {
         let keys = Keys()
@@ -199,7 +213,7 @@ import Testing
     /// A build without Classic says so and shows no menu row.
     @Test func aBuildWithoutClassicHasNoRow() async {
         let registry = ActionRegistry.standard(), classic = ClassicWindows(plugIns: nil, menuTitles: { [:] })
-        ClassicWindowHandlers.bind(into: registry, classic: classic)
+        classic.bind(into: registry)
         #expect(classic.unavailableReason != nil)
         #expect(await classic.openWindow() == classic.unavailableReason)
         #expect(registry.action(for: "newClassicWindow")?.menuHidden?() == true)

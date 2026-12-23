@@ -12,6 +12,9 @@ import os
 package final class ClassicWindows {
     private let bundleURL: URL?
     private let menuTitles: () -> [String: String]
+    private let strings = ClassicStrings()
+    private let willOpen: () -> Void
+    private let noneOpen: () -> Void
     private var entry: (any ClassicEntryPoint)?
     private var opening: Task<String?, Never>?
     /// This app's menu bar while Classic's is up.
@@ -34,11 +37,16 @@ package final class ClassicWindows {
     }
 
     /// `menuTitles`: this app's own titles for `file`, `view`, `window` and `help`, read when Classic's menu bar is made.
+    /// `willOpen`: just before a Classic window comes in (the app may be a menu bar app then, with no Dock icon).
+    /// `noneOpen`: no window is key and Classic has none.
     /// `load`: Classic's entry point out of its bundle.
     package init(plugIns: URL? = Bundle.main.builtInPlugInsURL, menuTitles: @escaping () -> [String: String],
+                 willOpen: @escaping () -> Void = {}, noneOpen: @escaping () -> Void = {},
                  keyWindow: @escaping () -> NSWindow? = { NSApp?.keyWindow },
                  load: @escaping @MainActor (URL) async throws -> (any ClassicEntryPoint)? = ClassicWindows.entryPoint) {
         self.menuTitles = menuTitles
+        self.willOpen = willOpen
+        self.noneOpen = noneOpen
         self.keyWindow = keyWindow
         self.load = load
         let url = plugIns?.appendingPathComponent("CmuxClassic.bundle", isDirectory: true)
@@ -47,11 +55,12 @@ package final class ClassicWindows {
 
     /// Whether this build carries Classic.
     package var isBundled: Bool { bundleURL != nil }
-    package var unavailableReason: String? { isBundled ? nil : ClassicStrings.notBundled }
+    package var unavailableReason: String? { isBundled ? nil : strings.notBundled }
 
     /// Opens a window of a Classic that already runs, on this turn; false when it does not run yet.
     package func openAnotherWindow() -> Bool {
         guard !isQuitting, let entry else { return false }
+        willOpen()
         entry.openWindow()
         return true
     }
@@ -61,7 +70,7 @@ package final class ClassicWindows {
         guard !isQuitting, !openAnotherWindow() else { return nil }
         // A second press while Classic loads waits for the same start.
         if let opening { return await opening.value }
-        guard let bundleURL else { return ClassicStrings.notBundled }
+        guard let bundleURL else { return strings.notBundled }
         let task = Task { await start(bundleURL) }
         opening = task
         let failure = await task.value
@@ -75,16 +84,17 @@ package final class ClassicWindows {
             entry = try await load(url)
         } catch {
             logger.error("Classic did not load: \(String(describing: error), privacy: .public)")
-            return ClassicStrings.didNotOpen
+            return strings.didNotOpen
         }
         guard !isQuitting else { return nil }
         guard let entry else {
             logger.error("Classic's bundle has no entry point")
-            return ClassicStrings.didNotOpen
+            return strings.didNotOpen
         }
         // Two Classics would save over each other's session.
-        guard !entry.anotherCopyIsRunning else { return ClassicStrings.otherCopy }
+        guard !entry.anotherCopyIsRunning else { return strings.otherCopy }
         begin(entry)
+        willOpen()
         entry.openWindow()
         return nil
     }
@@ -119,7 +129,7 @@ package final class ClassicWindows {
     private func windowsChanged() {
         // No key window (cmux is behind another app) keeps the bar, unless Classic's last window closed.
         guard let window = keyWindow() else {
-            if !hasWindows { wasFront = false; showHostMenus() }
+            if !hasWindows { wasFront = false; showHostMenus(); noneOpen() }
             return
         }
         // An open Help menu's search field makes the menu itself key; changing the menu bar then would close it.
