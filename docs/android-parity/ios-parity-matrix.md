@@ -364,6 +364,7 @@ Several comparisons still need more than the linked tests cover.
 | `tagged-simulator-isolation` | RU-10 | `CaptureIsolationTest#onlyExplicitEmulatorsCanBeConfiguredAndFailureRestoresTheirSettings` |
 | `team-drawer-swipe-asks-each-class-once` | GE-03 | `ChiefGestureDeviceTest#drawerOpensOnEmptyTranscriptButEditorKeepsText` |
 | `terminal-attach-names-its-place` | TE-01 | `TerminalProtocolTest#attachUsesTheDaemonGenerationAndDurableIdentity` |
+| `terminal-burst-as-the-end-is-left` | TE-02 | Missing |
 | `terminal-composer-always` | TE-04 | `TerminalChatDockDeviceTest#everyConnectionStateKeepsItsOwnKeyRowAndComposer` |
 | `terminal-composer-bar` | TE-04 | `TerminalNoticeDeviceTest#pasteGlyphMatchesTheShiftAndTabKeysInLightAndDark` |
 | `terminal-composer-empty-return` | TE-03 | `TerminalComposerDeviceTest#emptySendMeansReturnOnlyInAFullScreenProgram` |

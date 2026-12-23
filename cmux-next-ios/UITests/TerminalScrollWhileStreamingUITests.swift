@@ -143,6 +143,54 @@ final class TerminalScrollWhileStreamingUITests: XCTestCase {
         }
     }
 
+    /// An agent prints a file or a long diff, 300 rows at once, and a finger has just dragged the page a
+    /// few rows up from the newest ones. Ghostty followed the output until the page came near the frame's
+    /// first row, and a burst like that is more rows than a frame holds above the page: the newest rows
+    /// were drawn in the place of the ones under the finger, once each time the end was left.
+    @MainActor
+    func testABurstOfOutputLeavesTheRowsAFingerHasJustScrolledTo() throws {
+        let app = XCUIApplication()
+        app.launchArguments += [
+            "-CmuxMobileFloodBench", "-CmuxMobileFloodBenchScroll", "touch", "-CmuxMobileFloodBenchSeconds", "40",
+            "-CmuxMobileFloodBenchMode", "agent", "-CmuxMobileFloodBenchAgentLines", "300", "-CmuxMobileFloodBenchAgentHz", "1",
+        ]
+        app.launch()
+        defer { app.terminate() }
+        let phase = app.staticTexts["flood-bench.phase"]
+        XCTAssertTrue(phase.waitForExistence(timeout: 60), "the bench never started")
+        let reached = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "flood"), object: phase)
+        XCTAssertEqual(XCTWaiter.wait(for: [reached], timeout: 60), .completed, "the bench never reached the flood")
+        func hold(_ seconds: TimeInterval) { _ = XCTWaiter.wait(for: [XCTestExpectation(description: "hold")], timeout: seconds) }
+        let jump = app.buttons["terminal.jumpToBottom"]
+        for round in 1...4 {
+            hold(1.5)
+            // Seventeen rows up, and the finger stays down over the next bursts.
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.62)),
+                       withVelocity: .slow, thenHoldForDuration: 2)
+            hold(1.5)
+            XCTAssertTrue(jump.waitForExistence(timeout: 5), "round \(round): no Jump to bottom after a scroll up")
+            jump.tap()
+        }
+        let result = app.staticTexts["flood-bench.result"]
+        XCTAssertTrue(result.waitForExistence(timeout: 120), "no bench result")
+        let summary = XCTAttachment(string: result.label)
+        summary.name = "scroll-bench-result-burst"
+        summary.lifetime = .keepAlways
+        add(summary)
+        let object = try XCTUnwrap(try? JSONSerialization.jsonObject(with: Data(result.label.utf8)) as? [String: Any], "no JSON in \(result.label)")
+        let scroll = try XCTUnwrap(object["scroll"] as? [String: Any], "no scroll report in \(result.label)")
+        let phases = scroll["phases"] as? [String: [String: Any]] ?? [:]
+        // (A finger just down is not a drag yet: the page follows then. And Jump to bottom glides through a burst.)
+        for key in ["interacting+flood", "reading+flood", "following+flood"] {
+            let stats = try XCTUnwrap(phases[key], "nothing measured in \(key)")
+            XCTAssertGreaterThan(stats["frames"] as? Int ?? 0, 60, "frames measured in \(key)")
+            Self.expectRowsInPlace(key, stats, scroll)
+            XCTAssertEqual(stats["blankFrames"] as? Int, 0, "\(key): frames off their rows: \(scroll["blank"] ?? "-")")
+        }
+        XCTAssertEqual(phases["reading+flood"]?["readerMovedFrames"] as? Int, 0, "the reader's rows moved")
+    }
+
     private static let busyAgent = [
         "-CmuxMobileFloodBenchMode", "agent", "-CmuxMobileFloodBenchAgentLines", "6", "-CmuxMobileFloodBenchAgentHz", "60",
     ]

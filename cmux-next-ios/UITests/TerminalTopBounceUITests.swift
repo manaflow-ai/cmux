@@ -90,7 +90,7 @@ final class TerminalTopBounceUITests: XCTestCase {
         XCTAssertLessThanOrEqual(thumbOverBar, 0.5, "the scroll indicator's thumb was drawn \(thumbOverBar) pt above the bar's bottom edge")
         // Nothing else of the page gave: no frame of other rows, none blank.
         for (key, stats) in scroll["phases"] as? [String: [String: Any]] ?? [:] {
-            XCTAssertEqual(stats["misplacedFrames"] as? Int, 0, "\(key): frames placed where their rows do not belong: \(scroll["misplaced"] ?? "-")")
+            TerminalScrollWhileStreamingUITests.expectRowsInPlace(key, stats, scroll)
             XCTAssertEqual(stats["blankFrames"] as? Int, 0, "\(key): frames with blank rows: \(scroll["blank"] ?? "-")")
         }
     }

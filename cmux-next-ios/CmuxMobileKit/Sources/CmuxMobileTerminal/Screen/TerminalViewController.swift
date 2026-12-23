@@ -1250,8 +1250,10 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             sizingLog.notice("scroll: settled by applyScroll -> \(String(describing: self.scroll.state), privacy: .public)")
             #endif
         }
+        // The frame of rows from before the finger is on screen: the page goes with it.
+        let owedMove = owesFollowMove && freezeView == nil && targetCovered(maxOffsetY)
         // UIKit (or Jump to bottom's glide) is moving the page: leave it alone.
-        if scrollView.isTracking || scrollView.isDragging || scrollView.isDecelerating, !dragPinsToComposer { return }
+        if scrollView.isTracking || scrollView.isDragging || scrollView.isDecelerating, !dragPinsToComposer, !owedMove { return }
         if glide != nil { return }
         guard !model.isTUI, cell.height > 0,
               let target = scroll.target(layout: document, rowHeight: cell.height, topInset: scrollView.contentInset.top,
@@ -1260,7 +1262,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // new rows is presented (surfacePresented), in the same transaction.
         // Moved earlier, the old frame showed shifted up for one frame
         // (termqa round 2: a one-frame jump of 2 rows while Codex streamed).
-        if fromOutput, scroll.isFollowing, target > scrollView.contentOffset.y + 0.5,
+        if fromOutput, !owedMove, scroll.isFollowing, target > scrollView.contentOffset.y + 0.5,
            presentedTop != scrollbar.offset, freezeView == nil {
             awaitFrame(ticks: 2)
             updateViewport(visibleMinY: scrollView.contentOffset.y)
@@ -2243,6 +2245,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             return
         }
         if !feedInFlight { readerHoldEnded() }
+        // A finger came down behind output fed in full: the frame of that first (`owesFollowMove`).
+        if !catchUp, !feedInFlight, glide == nil, gestureOwnsPage, staysBehindOutput,
+           CACurrentMediaTime() - followedFeedAt < Self.followedFeedTime { return }
         if !catchUp, !pacer.canFeed(at: CACurrentMediaTime()) {
             armBurstWake()
             return
@@ -2254,7 +2259,11 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // `readerDrainTime`: a batch of hundreds of rows drops a page of the mirror and appends most of
         // one, and the page then stood up to 11 rows short of the end for a frame.
         let drain = guarded || catchUp ? nil : readerDrainShare()
-        let lineFeeds: Int? = guarded ? max(32, prunePageLeast / 2) : drain == nil ? nil : Self.readerDrainRows
+        // The newest rows move away under a page that does not go with them: fewer at a time than a
+        // frame holds above the page, so the frame that comes still covers it.
+        let nearEnd = !guarded && !catchUp && drain == nil && staysBehindOutput
+        let lineFeeds: Int? = guarded ? max(32, prunePageLeast / 2) : drain != nil ? Self.readerDrainRows
+            : nearEnd ? max(8, frameSpareRows / 3) : nil
         let budget = guarded
             ? min(TerminalOutputQueue.interactingBudget, max(1024, prunePageLeast * max(1, surface.grid.columns) / 2))
             : drain != nil
@@ -2264,11 +2273,11 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             // A pull on the composer is a finger on the page too: each of its frames moves the page's insets and
             // asks Ghostty for the viewport under the terminal lock a batch's parse holds (a full batch held the
             // main thread for 300 to 1000 ms per pull, ComposerPullDownFramesUITests).
-            : TerminalOutputQueue.budget(interacting: (scroll.isInteracting || composerPull?.isPulling == true)
+            : TerminalOutputQueue.budget(interacting: (scroll.isInteracting || nearEnd || composerPull?.isPulling == true)
                                          && !Self.legacyInteraction && !replayGate.isReplaying)
         while !feedInFlight, !holdsAtGrid(),
               let step = output.next(budget: max(budget, drain ?? 0), lineFeeds: lineFeeds, least: drain ?? 0,
-                                     wholeChunks: guarded || readerDraining) {
+                                     wholeChunks: guarded || readerDraining || nearEnd) {
             switch step {
             case .alternateScreen(let on):
                 model.ingest(.alternateScreen(on))
@@ -2290,6 +2299,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                 hostGridOwner = name
             case .bytes(let data):
                 syncHostGrid()
+                viewportStaysWithReader()
+                if scroll.isFollowing, !gestureOwnsPage { followedFeedAt = CACurrentMediaTime() }
                 outputCounts.batches += 1
                 pacer.started(frameEnd: outputLink?.targetTimestamp ?? CACurrentMediaTime() + frameInterval,
                               queueEmpty: output.isEmpty)
@@ -4126,8 +4137,14 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// both sides, once the visible rows come within half a margin of the
     /// requested viewport's edges. The surface itself moves only when a frame
     /// for the new viewport is presented (`surfacePresented`).
-    private func updateViewport(visibleMinY requested: CGFloat, force: Bool = false) {
+    ///
+    /// Ghostty's viewport follows the output from the last request for the newest rows until one for a
+    /// row above them. `staying` (output is about to be fed under a reader who left them): the request
+    /// that ends that, whatever the frame's margin.
+    private func updateViewport(visibleMinY requested: CGFloat, force: Bool = false, staying: Bool = false) {
         guard !model.isTUI, cell.height > 0, surfaceRows > 0 else { return }
+        // (Ghostty is at the rows the page goes to next.)
+        if !force, !staying, owesFollowMove, viewportFollows { return }
         // A move waiting for its frame asks only for its target's rows (qa11
         // wt-fling-c/d: a report or an inset change asked again for the
         // reader's rows, and that frame came after the end's).
@@ -4149,13 +4166,19 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // Ghostty's viewport as last reported; it may follow the output on its
         // own (a request inside the active area keeps it at the bottom).
         let current = scrollbar.total > 0 ? scrollbar.offset : viewportTop
-        let needsNew = current < 0
+        // A row at the newest ones would have Ghostty follow the output again: not for a reader above them.
+        let lowest = staying || (readerIsAbove && !viewportFollows) ? maxTop - 1 : maxTop
+        let top = min(max(0, visibleTop - margin), lowest)
+        // (Near the end a frame has few rows below the page until more output comes. A request takes
+        // Ghostty's lock: one for each few rows of it, not for each batch.)
+        let uncovered = visibleBottom > current + surfaceRows
+        let needsNew = current < 0 || staying
             || (visibleTop < current + margin / 2 && current > 0)
-            || (visibleBottom > current + surfaceRows - margin / 2 && current < maxTop)
+            || (visibleBottom > current + surfaceRows - margin / 2 && current < lowest
+                && (lowest == maxTop || uncovered || top - current >= margin / 6))
             || current > maxTop
         guard needsNew || force else { return }
-        let top = min(max(0, visibleTop - margin), maxTop)
-        guard top != current || force else { return }
+        guard top != current || force || staying else { return }
         // Ghostty reports a viewport other than the one last asked for (a
         // cursor probe or a reset moved it): ask again rather than wait for a
         // report that will not come, which left the visible rows blank.
@@ -4186,6 +4209,49 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         }
         // (A pinned viewport's rows; a full-screen app has no scrollback to prune.)
         if !wantsEnd, top < maxTop, !model.isTUI { keepPruneWitnesses(top: top) }
+    }
+
+    /// Ghostty's viewport is at the newest rows, or was sent there: it moves down with the output. (A
+    /// terminal nothing was asked of yet is there too.)
+    private var viewportFollows: Bool {
+        requestedNewest || surface.newestRowsRequested || viewportTop < 0
+            || (viewportTracker.reportedSinceRequest && scrollbar.offset >= scrollbar.total - surfaceRows)
+    }
+
+    /// Jump to bottom's glide is on its way to the newest rows, or a finger (or a bounce) has the page at
+    /// them: rows that come now move the end and not the page. (A finger just down is not a drag yet, and
+    /// the page still follows by its state.)
+    private var staysBehindOutput: Bool {
+        guard !model.isTUI, cell.height > 0, !replayGate.isReplaying, !dragPinsToComposer else { return false }
+        return glide?.edge == .bottom || (viewportFollows && !readerIsAbove && (!scroll.isFollowing || gestureOwnsPage))
+    }
+
+    /// When output was last fed to a page that followed it, and the longest its frame is waited for.
+    private var followedFeedAt: CFTimeInterval = 0
+    private static let followedFeedTime: CFTimeInterval = 0.1
+
+    /// A finger is down, no drag yet, and rows fed before it came are not on screen: the page still goes to
+    /// them with their frame, as it would have a moment before. (Left where the finger found it, it showed
+    /// the newest rows in the place of its own until their request was drawn, or until the drag began.)
+    private var owesFollowMove: Bool {
+        scroll.isFollowing && scrollView.isTracking && !scrollView.isDragging && !scrollView.isDecelerating
+            && (followAwaitsPresent || CACurrentMediaTime() - followedFeedAt < Self.followedFeedTime)
+    }
+
+    /// A person holds the page, or left it to read, a row or more above the newest rows.
+    private var readerIsAbove: Bool {
+        (!scroll.isFollowing || gestureOwnsPage) && !followAwaitsPresent && glide == nil && !model.isTUI && cell.height > 0
+            && scrollbar.total > surfaceRows && scrollView.contentOffset.y <= maxOffsetY - cell.height
+    }
+
+    /// Output is about to be fed: Ghostty's viewport stays where the reader is. (It followed the output
+    /// until the page came within half a margin of the frame's first row. A burst of more rows than that
+    /// came first: the next frame was the newest rows', in the place of the ones a finger had just
+    /// scrolled to, until the request it led to was drawn.)
+    private func viewportStaysWithReader() {
+        guard viewportFollows, readerIsAbove, !replayGate.isReplaying, rebuild == nil, freezeView == nil else { return }
+        probeCount("viewport-stays")
+        updateViewport(visibleMinY: scrollView.contentOffset.y, staying: true)
     }
 
     /// The viewport at the newest rows, as in the last report that had it there.
@@ -4322,7 +4388,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // Jump to bottom from far up waits for this frame: the page moves to it in the same
         // transaction (moved on the next display tick, the reader's rows were blank for a frame).
         glide?.framePlaced()
-        if followAwaitsPresent { applyScroll() }
+        if followAwaitsPresent || owesFollowMove { applyScroll() }
         // A reader's rows are placed first (V2-3), and the held frame goes
         // only once the frame just placed covers the rows the page shows
         // (qa11 wt-read2-a: a frame of the end released it over the

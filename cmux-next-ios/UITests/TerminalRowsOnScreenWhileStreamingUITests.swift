@@ -98,7 +98,7 @@ final class TerminalRowsOnScreenWhileStreamingUITests: XCTestCase {
         for (key, stats) in phases {
             XCTAssertEqual(stats["blankFrames"] as? Int, 0, "\(key): frames with blank rows: \(scroll["blank"] ?? "-")")
             XCTAssertEqual(stats["emptyFrames"] as? Int, 0, "\(key): frames mostly of background where the terminal has rows")
-            let placed = { XCTAssertEqual(stats["misplacedFrames"] as? Int, 0, "\(key): frames placed where their rows do not belong: \(scroll["misplaced"] ?? "-")") }
+            let placed = { TerminalScrollWhileStreamingUITests.expectRowsInPlace(key, stats, scroll) }
             if key == "interacting+flood" {
                 // Open, and not the indicator's drag: the frame for the first viewport asked as a
                 // finger leaves the newest rows is on screen before the screen is told of it, at
@@ -315,7 +315,7 @@ final class TerminalRowsOnScreenWhileStreamingUITests: XCTestCase {
         XCTAssertEqual(timeline.filter { $0.contains("gate expired") }.count, 0, "a replay was not in by its deadline")
         let phases = scroll["phases"] as? [String: [String: Any]] ?? [:]
         for (key, stats) in phases {
-            XCTAssertEqual(stats["misplacedFrames"] as? Int, 0, "\(key): frames placed where their rows do not belong: \(scroll["misplaced"] ?? "-")")
+            TerminalScrollWhileStreamingUITests.expectRowsInPlace(key, stats, scroll)
             XCTAssertEqual(stats["blankFrames"] as? Int, 0, "\(key): frames with blank rows: \(scroll["blank"] ?? "-")")
             XCTAssertEqual(stats["emptyFrames"] as? Int, 0, "\(key): frames mostly of background where the terminal has rows")
             if key.hasPrefix("reading") {

@@ -82,7 +82,7 @@ final class TerminalStatusBarTapUITests: XCTestCase {
         // And every frame on the way was drawn: none blank, none of other rows.
         for (key, stats) in phases {
             XCTAssertEqual(stats["blankFrames"] as? Int, 0, "\(key): frames with blank rows: \(scroll["blank"] ?? "-")")
-            XCTAssertEqual(stats["misplacedFrames"] as? Int, 0, "\(key): frames placed where their rows do not belong: \(scroll["misplaced"] ?? "-")")
+            TerminalScrollWhileStreamingUITests.expectRowsInPlace(key, stats, scroll)
         }
     }
 }
