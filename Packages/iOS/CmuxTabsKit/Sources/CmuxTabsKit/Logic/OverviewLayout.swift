@@ -1,9 +1,8 @@
 import CoreGraphics
 
 /// Tab overview grid geometry (Mobile Safari, device-measured on an
-/// iPhone 17 Pro Max): two columns with 16 pt insets and gutter, card
-/// aspect 1.408, 23 pt title row, 16 pt between rows, first row 60 pt below
-/// the safe area, 48 pt bottom bar 38 pt above the screen bottom.
+/// iPhone 17 Pro Max): two columns with 16 pt insets and gutter, 23 pt title
+/// row, 16 pt between rows, first row 60 pt below the safe area, 48 pt bottom bar 38 pt above the screen bottom.
 ///
 /// Content coordinates are the grid's scroll content; screen coordinates
 /// are content minus the scroll offset (the grid fills the screen).
@@ -21,12 +20,9 @@ struct OverviewLayout: Equatable, Sendable {
     /// mirrored.
     var safeLeading: CGFloat = 0
     var safeTrailing: CGFloat = 0
-    /// A regular width and height (iPhone Duo's inner display, an iPad): a card is the page's band
-    /// (between its side insets, where the page's content is) and shows all of it, as Safari's tab
-    /// overview on iPad shows whole pages, so a page zooms into its card with no band of empty card
-    /// under it and nothing from under the Workspaces list or the side strip in it. Otherwise
-    /// Safari's iPhone card, which shows the top of a taller page across its whole width.
-    var wholePageCards = false
+    /// A regular width and height (iPhone Duo's inner display, an iPad): the cards are two or three
+    /// times an iPhone's, with a rounder corner (`closeInset`).
+    var largeCards = false
     /// The page's leading points under an opaque column beside it (`TabsKitMetrics.leadingInsetCovered`:
     /// the Workspaces list): never seen on the page. A zoom runs between what is seen of the page
     /// (`seenMinX` on) and the card, so it never brings the empty page from under the list into
@@ -42,6 +38,10 @@ struct OverviewLayout: Equatable, Sendable {
     var barBottom: CGFloat = 0
     /// On iPad the available detail width changes with the sidebar and the window.
     var adaptiveColumns = false
+    /// The page's points above and below its content: the top bar's inset, and the bottom bar's
+    /// with what rests on it (`TabsDataSource.cardBottomChrome`). A card leaves both out.
+    var chromeTop: CGFloat = 0
+    var chromeBottom: CGFloat = 0
     /// The top row below `safeTop`: the grid's own top controls, or a host's bar.
     static let topRow: CGFloat = 54
     /// How far a host's bar runs past the top row (0 when it fits).
@@ -52,23 +52,24 @@ struct OverviewLayout: Equatable, Sendable {
     static let gridInset: CGFloat = 16
     static let titleRow: CGFloat = 23
     static let rowGap: CGFloat = 16
-    /// Safari's iPhone card: height over width.
-    static let safariCardAspect: CGFloat = 249.3 / 177.0
-    /// The card's height over its width: the page band's with `wholePageCards`, else Safari's.
-    var cardAspect: CGFloat {
-        guard wholePageCards, shownWidth > 0, size.height > 0 else { return Self.safariCardAspect }
-        return size.height / shownWidth
-    }
-    /// The page's points a card shows across: the band with `wholePageCards` (the page's leading
-    /// inset, under the floating Workspaces list or a side strip, is left out), else the whole width.
-    var shownMinX: CGFloat { wholePageCards ? bandMinX : 0 }
-    var shownWidth: CGFloat { wholePageCards ? bandWidth : size.width }
-    /// The page's height a card shows over the page's whole width (`tabsKitCardAspect`, which a
+    /// The card's height over its width: that of the area a tab shows in, between the page's bars
+    /// and its side insets. One rule for every device, orientation and sidebar state, so the page
+    /// zooms onto its card at one scale. (Before, a regular width and height took the whole
+    /// window's height, bars included: 2.27 beside the list on iPhone Duo's inner display in
+    /// portrait. Everything else took Safari's fixed 249.3 / 177.)
+    var cardAspect: CGFloat { shownWidth > 0 ? shownHeight / shownWidth : 1 }
+    /// The part of the page a card shows: across, the band between the side insets (a side strip
+    /// or the Workspaces list floats over the rest); down, what is between the bars. The zoom
+    /// brings the page to `shownMinY` with its scale (`cardAnchorFraction`).
+    var shownMinX: CGFloat { bandMinX }
+    var shownWidth: CGFloat { bandWidth }
+    var shownMinY: CGFloat { min(max(0, chromeTop), size.height / 3) }
+    /// The top bar takes at most a third of the page and what rests at its bottom half (a composer
+    /// and key row over a tab bar, on a landscape phone's 402 pt), so bars measured wrong still leave a card.
+    private var shownHeight: CGFloat { max(0, size.height - shownMinY - min(max(0, chromeBottom), size.height / 2)) }
+    /// How far down its page a card shows over the page's whole width (`tabsKitCardAspect`, which a
     /// card's content reads at the page's own size).
-    var cardPageAspect: CGFloat {
-        guard wholePageCards, size.width > 0 else { return Self.safariCardAspect }
-        return cardPageHeight / size.width
-    }
+    var cardPageAspect: CGFloat { size.width > 0 ? cardPageBottom / size.width : 1 }
     /// What is seen of the page: past `coveredLeading`, to its trailing edge (the zoom's page end).
     var seenMinX: CGFloat { coveredLeading }
     var seenWidth: CGFloat { size.width - coveredLeading }
@@ -90,11 +91,11 @@ struct OverviewLayout: Equatable, Sendable {
         return (seenMinX + f * (shownMinX - seenMinX), seenWidth + f * (shownWidth - seenWidth))
     }
     /// The close button's distance from the card's top and trailing edges. Safari's iPhone card:
-    /// 4 pt. A card whose corner is much rounder (`wholePageCards`, a card two or three times an
+    /// 4 pt. A card whose corner is much rounder (`largeCards`, a card two or three times an
     /// iPhone's) keeps the button concentric with that corner, as the button nests in an iPhone
     /// card's corner: a 4 pt inset put it out over the curve.
     func closeInset(radius: CGFloat, close: CGFloat) -> CGFloat {
-        guard wholePageCards else { return Self.closeInset }
+        guard largeCards else { return Self.closeInset }
         return max(Self.closeInset, radius - close / 2)
     }
     static let closeInset: CGFloat = 4
@@ -134,8 +135,11 @@ struct OverviewLayout: Equatable, Sendable {
     /// column width.
     var cardWidth: CGFloat { isLone ? (bandWidth * 2 / 3).rounded() : columnWidth }
     var cardHeight: CGFloat { cardWidth * cardAspect }
-    /// Page points (from the page's top) a card shows.
+    /// Page points a card shows, from `shownMinY` down.
     var cardPageHeight: CGFloat { shownWidth * cardAspect }
+    /// Where a card ends, in page points from the page's top: what a card's content takes as the
+    /// height it shows (`TabsDataSource.cardContentOffset(for:visibleHeight:)`, `tabsKitCardAspect`).
+    var cardPageBottom: CGFloat { shownMinY + cardPageHeight }
 
     /// How far a rect `width` wide is from full screen (0: what is seen of the page, `seenWidth`)
     /// to a grid card (1): a card's content anchor moves with the zoom, so it never jumps.

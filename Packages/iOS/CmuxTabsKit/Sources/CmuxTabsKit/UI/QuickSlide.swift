@@ -345,7 +345,7 @@ struct QuickSlideGeometry: Equatable {
     var safeLeading: CGFloat = 0
     var safeTrailing: CGFloat = 0
 
-    /// The dock's card is the page's band, as the grid's cards are (`OverviewLayout.wholePageCards`:
+    /// The dock's card is the page's band, as the grid's cards are (`OverviewLayout.shownWidth`:
     /// iPhone Duo's inner display, an iPad); else the whole page.
     var bandCards = false
     /// The page's leading points an opaque column covers (`OverviewLayout.coveredLeading`): the

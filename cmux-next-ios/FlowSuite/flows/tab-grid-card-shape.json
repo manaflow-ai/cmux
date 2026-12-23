@@ -1,0 +1,27 @@
+{
+  "id": "tab-grid-card-shape",
+  "title": "A tab grid card has the shape of the area its tab shows in (between the bars and the side insets), in portrait and landscape, with the Workspaces list shown and hidden",
+  "source": [
+    "aziz:2026-12-22-tab-grid-card-height"
+  ],
+  "kit": [
+    "CmuxMobileWorkspacesTests/TabGridCardShapeTests"
+  ],
+  "ui": [
+    "TabGridCardShapeUITests"
+  ],
+  "paths": [
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/Logic/OverviewLayout.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabOverview.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabsView.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalTabPage.swift",
+    "cmux-next-ios/UITests/TabGridCardShapeUITests.swift"
+  ],
+  "swift": [
+    {
+      "package": "Packages/iOS/CmuxTabsKit",
+      "filter": "OverviewLayoutTests"
+    }
+  ]
+}
