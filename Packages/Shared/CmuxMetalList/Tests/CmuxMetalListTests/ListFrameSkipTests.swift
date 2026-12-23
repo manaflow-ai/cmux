@@ -12,6 +12,8 @@ import Testing
     @MainActor private func surface() throws -> (ListSurface, CAMetalLayer) {
         let surface = try #require(ListSurface(presenter: ListFixturePresenter(), motion: .none, scale: 2))
         surface.engine.backgroundLayout = false
+        // iOS's behaviour (its default there); the Mac draws every due frame (`skipsAlikeFramesWhereTheyCameFrom`).
+        surface.skipsAlikeFrames = true
         surface.engine.setViewport(width: 240, height: 200, scale: 2)
         // No working rows: their spinners turn each frame (a host's Core Animation spinner does not).
         var fixture = ListFixture.make(count: 50)
@@ -54,6 +56,22 @@ import Testing
         surface.backgroundColor = ListColor(r: 1, g: 0, b: 0)
         surface.drawIfNeeded(layer: layer, now: 1.2)
         #expect(surface.stats.framesSkipped == 0)
+    }
+
+    /// Skipping is iOS's (msb-ios-metal); the Mac draws every due frame as before the engines merged, so its bench and
+    /// lost-frame handling (`ListSurface.frameLost`) see each one.
+    @MainActor @Test func skipsAlikeFramesWhereTheyCameFrom() throws {
+        #if os(iOS)
+        #expect(ListSurface.skipsAlikeFramesByDefault)
+        #else
+        #expect(!ListSurface.skipsAlikeFramesByDefault)
+        let (surface, layer) = try surface()
+        surface.skipsAlikeFrames = false
+        surface.drawIfNeeded(layer: layer, now: 1)
+        surface.engine.contentInsetBottom = 40
+        #expect(surface.drawIfNeeded(layer: layer, now: 1.1))
+        #expect(surface.stats.framesSkipped == 0)
+        #endif
     }
 
     private static func display() -> ListRowDisplay {

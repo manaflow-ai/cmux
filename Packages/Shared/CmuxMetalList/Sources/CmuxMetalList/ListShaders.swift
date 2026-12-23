@@ -22,6 +22,14 @@ struct ListQuad {
     var pad: UInt32 = 0
 
     static let noClip = SIMD4<Float>(-1e9, -1e9, 1e9, 1e9)
+    /// `corners`' bit for a continuous corner curve (`ListCornerCurve.continuous`); bits 1...8 name the corners.
+    static let continuousCorners: UInt32 = 1 << 16
+
+    /// `a` within `b`, both clips (minX, minY, maxX, maxY).
+    @inline(__always)
+    static func intersect(_ a: SIMD4<Float>, _ b: SIMD4<Float>) -> SIMD4<Float> {
+        SIMD4(Swift.max(a.x, b.x), Swift.max(a.y, b.y), Swift.min(a.z, b.z), Swift.min(a.w, b.w))
+    }
 
     enum Kind: UInt32 {
         case coverageGlyph = 0, colorGlyph = 1, rect = 2, image = 3, mask = 4, shadow = 5, spinner = 6
@@ -55,7 +63,7 @@ enum ListShaders {
         float rotation;     // radians around the quad's centre, clockwise on screen
         float param0;       // shadow: blur; spinner: line width
         float param1;       // spinner: sweep, a fraction of a turn
-        uint corners;       // 1 TL, 2 TR, 4 BR, 8 BL
+        uint corners;       // 1 TL, 2 TR, 4 BR, 8 BL; 16: continuous curve
         uint kind;          // 0 coverage glyph, 1 colour glyph, 2 rect, 3 image, 4 tinted mask, 5 shadow, 6 spinner
         uint pad;
     };
@@ -117,9 +125,45 @@ enum ListShaders {
         return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
     }
 
+    // Apple's continuous corner (ListContinuousCorner): the unit fields sampled in the corner's square, scaled by the
+    // radius; the straight edges past it are the box's. A corner that does not fit (1.528 r past half the shorter side)
+    // takes the measured shapes for its fit ratio, between the two nearest slices (a capsule is slice 0).
+    float continuous_distance(float2 local, float2 size, float radius, uint corners, texture2d_array<float> field) {
+        float2 center = size * 0.5;
+        float2 p = local - center;
+        bool right = p.x > 0;
+        bool bottom = p.y > 0;
+        uint bit = bottom ? (right ? 4u : 8u) : (right ? 2u : 1u);
+        float halfSide = min(size.x, size.y) * 0.5;
+        float r = (corners & bit) != 0 ? min(radius, halfSide) : 0.0;
+        float2 q = abs(p) - (center - r);
+        float circular = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+        if (r < 0.01) { return circular; }
+        float2 e = center - abs(p);
+        float extent = \(ListContinuousCorner.extent) * r;
+        if (e.x >= extent || e.y >= extent) { return circular; }
+        constexpr sampler fieldSampler(coord::normalized, filter::linear, address::clamp_to_edge);
+        const float side = \(Double(ListContinuousCorner.side));
+        const float last = \(Double(ListContinuousCorner.slices - 1));
+        float fit = clamp((halfSide / r - 1.0) / (\(ListContinuousCorner.extent) - 1.0), 0.0, 1.0) * last;
+        uint lower = uint(floor(fit));
+        uint upper = min(lower + 1u, uint(last));
+        float2 uv = (min(max(e, 0.0) / r, \(ListContinuousCorner.span)) / \(ListContinuousCorner.span)) * ((side - 1.0) / side) + 0.5 / side;
+        float low = field.sample(fieldSampler, uv, lower, level(0)).r;
+        float high = field.sample(fieldSampler, uv, upper, level(0)).r;
+        float unit = mix(low, high, fit - float(lower)) * \(2 * ListContinuousCorner.range) - \(ListContinuousCorner.range);
+        return unit * r + length(min(e, 0.0));
+    }
+
+    float shape_distance(float2 local, float2 size, float radius, uint corners, texture2d_array<float> field) {
+        return (corners & \(ListQuad.continuousCorners)u) != 0 ? continuous_distance(local, size, radius, corners, field)
+                                    : rounded_distance(local, size, radius, corners);
+    }
+
     fragment float4 list_fragment(Fragment in [[stage_in]],
                                   texture2d<float> mono [[texture(0)]],
-                                  texture2d<float> colorAtlas [[texture(1)]]) {
+                                  texture2d<float> colorAtlas [[texture(1)]],
+                                  texture2d_array<float> cornerField [[texture(2)]]) {
         constexpr sampler pixelLinear(coord::pixel, filter::linear, address::clamp_to_edge);
         float2 p = in.position.xy;
         float clipAlpha = saturate(p.x - in.clip.x + 0.5) * saturate(in.clip.z - p.x + 0.5)
@@ -141,7 +185,7 @@ enum ListShaders {
             break;
         }
         case 3: {
-            float coverage = saturate(0.5 - rounded_distance(in.local, in.size, in.radius, in.corners));
+            float coverage = saturate(0.5 - shape_distance(in.local, in.size, in.radius, in.corners, cornerField));
             out = colorAtlas.sample(pixelLinear, in.uv) * c.a * coverage;
             break;
         }
@@ -152,7 +196,7 @@ enum ListShaders {
         }
         case 5: {
             float blur = max(in.param0, 0.5);
-            float d = rounded_distance(in.local - blur, in.size - 2.0 * blur, in.radius, in.corners);
+            float d = shape_distance(in.local - blur, in.size - 2.0 * blur, in.radius, in.corners, cornerField);
             float a = c.a * (1.0 - smoothstep(-blur, blur, d));
             out = float4(c.rgb * a, a);
             break;
@@ -175,7 +219,7 @@ enum ListShaders {
             break;
         }
         default: {
-            float d = rounded_distance(in.local, in.size, in.radius, in.corners);
+            float d = shape_distance(in.local, in.size, in.radius, in.corners, cornerField);
             float outer = saturate(0.5 - d);
             float4 fill = float4(c.rgb * c.a, c.a);
             if (in.stroke > 0) {

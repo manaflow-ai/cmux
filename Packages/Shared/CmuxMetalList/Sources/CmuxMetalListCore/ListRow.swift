@@ -19,6 +19,10 @@ public struct ListRow: @unchecked Sendable {
     /// Whether a dragged row may be dropped *into* this row (a group header, a folder): its middle band is
     /// `ListDropRegion.into`.
     public var acceptsInto: Bool
+    /// The height that opens and closes when the row comes or goes (`ListMotion.insertGrows`, `removeShrinks`), from
+    /// the row's top: a host whose row stands in a taller slot (the sidebar's row view, short of the spacing below it)
+    /// grows exactly what it grew before. Nil: the row's height.
+    public var motionHeight: CGFloat?
 
     public init<Content: Hashable>(id: String, kind: Int = 0, content: Content, depth: Int = 0,
                                    isDraggable: Bool = true, acceptsInto: Bool = false) {
@@ -123,9 +127,6 @@ public struct ListRowAccessibility: Sendable {
     public var isExpanded: Bool
     /// A header (VoiceOver's headings rotor).
     public var isHeading: Bool
-    /// Activating it does something (a row that opens, a header that folds): VoiceOver says "button". A section's
-    /// title is only a header.
-    public var isButton = true
     /// The element's accessibility identifier (UI tests find rows by it); nil: none.
     public var identifier: String?
 

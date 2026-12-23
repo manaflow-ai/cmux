@@ -69,6 +69,7 @@ public final class MetalListView: NSView {
         surface.symbolSource = macSymbolImage
         surface.configure(metalLayer)
         surface.onFrame = { [weak self] _ in self?.frameDrawn() }
+        surface.onFrameDue = { [weak self] in self?.startLink() }
         engine.onNeedsDisplay = { [weak self] in self?.startLink() }
         updateAppearance()
     }
@@ -223,7 +224,7 @@ public final class MetalListView: NSView {
         super.setFrameSize(newSize)
         resizeDrawable(newSize)
         // A live resize draws in the same pass, so the list never shows a stretched frame.
-        if inLiveResize { surface.drawIfNeeded(layer: metalLayer, now: max(engine.now, CACurrentMediaTime())) }
+        if inLiveResize { surface.drawIfNeeded(layer: metalLayer, now: max(engine.now, CACurrentMediaTime()), synchronously: true) }
     }
 
     private func resizeDrawable(_ size: CGSize) {

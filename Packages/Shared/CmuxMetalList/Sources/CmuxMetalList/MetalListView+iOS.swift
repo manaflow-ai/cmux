@@ -63,8 +63,7 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
     public private(set) var refreshInterval: CFTimeInterval = 1.0 / 120
     /// Set while this view moves the scroll view itself, so the delegate does not read it as the person's scroll.
     private var settingOffset = false
-    private var accessibilityCache: [ListRowAccessibilityElement]?
-    private var accessibilityElementsByID: [String: ListRowAccessibilityElement] = [:]
+    private var accessibilityCache: [UIAccessibilityElement]?
     private lazy var menuInteraction = UIContextMenuInteraction(delegate: self)
     /// The row a system drag is lifting, and where the press was (`+SystemDrag`).
     var systemDragStart: (rowID: String, point: CGPoint)?
@@ -83,6 +82,7 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
         surface.symbolSource = iosSymbolImage
         surface.configure(metalView.metalLayer)
         surface.onFrame = { [weak self] _ in self?.frameDrawn() }
+        surface.onFrameDue = { [weak self] in self?.startLink() }
         engine.onNeedsDisplay = { [weak self] in self?.startLink() }
         engine.onGeometryChanged = { [weak self] in
             self?.syncScrollView()
@@ -422,34 +422,23 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
         set {}
     }
 
-    /// What VoiceOver walks: every row of the list, as a collection view's cells are all reachable, and the views a
-    /// host put over the list, in its scroll view or on the list (SwiftUI items standing in a row's room, a row's
-    /// swipe actions), in list order. A row with no label is only room under such a view and is no element. Without
-    /// the views, VoiceOver and UI tests could not reach a hosted item or a swipe action.
+    /// What VoiceOver walks: the drawn rows, and the views a host put over the list, in its scroll view or on the list
+    /// (SwiftUI items standing in a row's room, a row's swipe actions, an inline rename field), in list order. A row with no label is only room under such a
+    /// view and is left out. Without the views, VoiceOver and UI tests could not reach a hosted item or a swipe action.
     override public var accessibilityElements: [Any]? {
         get {
             let rows = accessibilityRows()
             let overlays = (scrollView.subviews + subviews.filter { $0 !== metalView && $0 !== scrollView })
                 .filter(Self.isAccessibilityOverlay)
             guard !overlays.isEmpty else { return rows }
-            // Each view goes before the first row whose slot starts below it (at one height a row comes before the
-            // view over it: a row, then its swipe actions). Rows are in list order: a binary search each.
-            var placed: [Any] = []
-            placed.reserveCapacity(rows.count + overlays.count)
-            let tops = rows.map { engine.slotFrame($0.index)?.minY ?? 0 }
-            var next = 0
-            for (y, view) in overlays.map({ ($0.convert($0.bounds, to: self).minY, $0) }).sorted(by: { $0.0 < $1.0 }) {
-                var low = next, high = rows.count
-                while low < high {
-                    let mid = (low + high) / 2
-                    if tops[mid] <= y { low = mid + 1 } else { high = mid }
-                }
-                placed.append(contentsOf: rows[next..<low].map { $0 as Any })
-                placed.append(view)
-                next = low
+            var placed: [(y: CGFloat, order: Int, element: Any)] = rows.enumerated().map { index, row in
+                (row.accessibilityFrameInContainerSpace.minY, index, row)
             }
-            placed.append(contentsOf: rows[next...].map { $0 as Any })
-            return placed
+            for (index, view) in overlays.enumerated() {
+                placed.append((view.convert(view.bounds, to: self).minY, rows.count + index, view))
+            }
+            // At one height a row comes before the view over it (a row, then its swipe actions).
+            return placed.sorted { ($0.y, $0.order) < ($1.y, $1.order) }.map(\.element)
         }
         set {}
     }
@@ -461,46 +450,38 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
             && !NSStringFromClass(type(of: view)).contains("ScrollIndicator")
     }
 
-    /// One element per row of the list, kept by row id (VoiceOver's focus stays on its element as rows change); each
-    /// reads its row's words, place and state when VoiceOver asks (`ListRowAccessibilityElement`).
-    func accessibilityRows() -> [ListRowAccessibilityElement] {
-        if let accessibilityCache { return accessibilityCache }
-        var kept: [String: ListRowAccessibilityElement] = [:]
-        kept.reserveCapacity(engine.items.count)
-        let elements = engine.items.enumerated().map { index, item -> ListRowAccessibilityElement in
-            let id = item.row.id
-            let element = accessibilityElementsByID[id] ?? ListRowAccessibilityElement(accessibilityContainer: self)
-            element.rowID = id
-            element.index = index
-            element.host = self
-            kept[id] = element
-            return element
+    private func accessibilityRows() -> [UIAccessibilityElement] {
+        do {
+            if let accessibilityCache { return accessibilityCache }
+            let presenter = engine.presenter
+            let elements = engine.drawnRows.compactMap { visible -> UIAccessibilityElement? in
+                guard let row = visible.row else { return nil }
+                let info = presenter.accessibility(for: row)
+                guard !info.label.isEmpty || !(info.identifier ?? "").isEmpty else { return nil }
+                let element = ListRowAccessibilityElement(accessibilityContainer: self)
+                element.rowID = row.id
+                element.host = self
+                element.accessibilityLabel = info.label
+                element.accessibilityValue = info.isExpandable ? [info.value, info.isExpanded ? "expanded" : "collapsed"]
+                    .compactMap { $0 }.joined(separator: ", ") : info.value
+                element.accessibilityHint = info.hint
+                element.accessibilityIdentifier = info.identifier
+                var traits: UIAccessibilityTraits = .button
+                if engine.selection.contains(row.id) { traits.insert(.selected) }
+                if info.isHeading { traits.insert(.header) }
+                element.accessibilityTraits = traits
+                element.accessibilityFrameInContainerSpace = visible.frame
+                element.accessibilityCustomActions = info.actions.map { name in
+                    UIAccessibilityCustomAction(name: name) { [weak self] _ in
+                        self?.onAccessibilityAction?(row.id, name)
+                        return true
+                    }
+                }
+                return element
+            }
+            accessibilityCache = elements
+            return elements
         }
-        accessibilityElementsByID = kept
-        accessibilityCache = elements
-        return elements
-    }
-
-    /// A row's VoiceOver element: a host moves VoiceOver to it (`UIAccessibility.post(notification: .layoutChanged,
-    /// argument:)`), as onto a collection view's cell.
-    public func accessibilityElement(forRow id: String) -> Any? {
-        accessibilityRows().first { $0.rowID == id }
-    }
-
-    /// The row's words and state for VoiceOver (`ListRowAccessibilityElement`).
-    func accessibilityInfo(_ id: String) -> ListRowAccessibility? {
-        engine.item(id).map { engine.presenter.accessibility(for: $0.row) }
-    }
-
-    /// VoiceOver moved to a row off screen: the list scrolls it into view, as a collection view does.
-    func accessibilityFocused(_ id: String) {
-        guard let index = engine.index(of: id), let slot = engine.slotFrame(index) else { return }
-        let clearTop = engine.contentInsetTop, clearBottom = Double(bounds.height) - engine.contentInsetBottom
-        guard slot.minY < clearTop || slot.maxY > clearBottom else { return }
-        engine.scrollToRow(id, position: .nearest, animated: false)
-        _ = engine.frame(at: max(engine.now, CACurrentMediaTime()))
-        syncScrollView()
-        setNeedsRedraw()
     }
 
     override public var accessibilityCustomRotors: [UIAccessibilityCustomRotor]? {
@@ -539,7 +520,8 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
             syncScrollView()
             accessibilityCache = nil
             setNeedsRedraw()
-            guard let element = accessibilityRows().first(where: { $0.rowID == id }) else { return nil }
+            guard let element = accessibilityRows().compactMap({ $0 as? ListRowAccessibilityElement }).first(where: { $0.rowID == id })
+            else { return nil }
             return UIAccessibilityCustomRotorItemResult(targetElement: element, targetRange: nil)
         }
         return nil
@@ -559,87 +541,10 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
     }
 }
 
-/// A row for VoiceOver, drawn or not: its words, traits and actions are the presenter's for the row as it is now, its
-/// frame the row's slot; activating it selects the row.
+/// A visible row for VoiceOver; activating it selects the row.
 final class ListRowAccessibilityElement: UIAccessibilityElement {
     var rowID = ""
-    var index = 0
     weak var host: MetalListView?
-
-    private var info: ListRowAccessibility? { host?.accessibilityInfo(rowID) }
-
-    override var isAccessibilityElement: Bool {
-        get { info.map { !$0.label.isEmpty || !($0.identifier ?? "").isEmpty } ?? false }
-        set {}
-    }
-
-    override var accessibilityLabel: String? {
-        get { info?.label }
-        set {}
-    }
-
-    override var accessibilityValue: String? {
-        get {
-            guard let info else { return nil }
-            return info.isExpandable ? [info.value, info.isExpanded ? "expanded" : "collapsed"].compactMap { $0 }
-                .joined(separator: ", ") : info.value
-        }
-        set {}
-    }
-
-    override var accessibilityHint: String? {
-        get { info?.hint }
-        set {}
-    }
-
-    override var accessibilityIdentifier: String? {
-        get { info?.identifier }
-        set {}
-    }
-
-    override var accessibilityTraits: UIAccessibilityTraits {
-        get {
-            guard let info else { return [] }
-            var traits: UIAccessibilityTraits = info.isButton ? .button : []
-            if host?.engine.selection.contains(rowID) == true { traits.insert(.selected) }
-            if info.isHeading { traits.insert(.header) }
-            return traits
-        }
-        set {}
-    }
-
-    override var accessibilityFrameInContainerSpace: CGRect {
-        get {
-            guard let host, let index = host.engine.index(of: rowID) else { return .zero }
-            return host.engine.slotFrame(index) ?? .zero
-        }
-        set {}
-    }
-
-    override var accessibilityFrame: CGRect {
-        get {
-            guard let host else { return .zero }
-            return UIAccessibility.convertToScreenCoordinates(accessibilityFrameInContainerSpace, in: host)
-        }
-        set {}
-    }
-
-    override var accessibilityCustomActions: [UIAccessibilityCustomAction]? {
-        get {
-            let id = rowID
-            return info?.actions.map { name in
-                UIAccessibilityCustomAction(name: name) { [weak host] _ in
-                    host?.onAccessibilityAction?(id, name)
-                    return true
-                }
-            }
-        }
-        set {}
-    }
-
-    override func accessibilityElementDidBecomeFocused() {
-        host?.accessibilityFocused(rowID)
-    }
 
     override func accessibilityActivate() -> Bool {
         host?.onSelect?(rowID)

@@ -12,14 +12,66 @@ public final class ListSurface {
     public let engine: ListLayoutEngine
     let renderer: ListRenderer
     public var stats: ListFrameStats { renderer.stats }
+    /// Frames that waited a tick because every drawable was in use (`ListDrawableGate`).
+    public private(set) var framesDeferred = 0
+    /// What every frame is drawn with (the renderer takes it with each frame, on whichever thread draws it).
+    var settings: ListRenderSettings
+    /// The queue that draws frames when `rendersOffMain` is on.
+    private(set) var renderQueue: ListRenderQueue?
+
+    /// Draws frames on a serial queue of the surface's own instead of the main thread (default off; the Mac sidebar
+    /// turns it on). The main thread makes each frame and hands it over; the queue builds the quads, encodes, takes a
+    /// drawable and presents. At most one frame waits: a newer one replaces it (`framesDropped`). Statistics then count
+    /// the main thread's part of each frame. Host images and symbols are still asked for on the main thread (so a host's
+    /// `imageProvider` runs there, as before), and `renderImage` draws on the queue and waits for it.
+    public var rendersOffMain = false {
+        didSet {
+            guard rendersOffMain != oldValue else { return }
+            if rendersOffMain {
+                let queue = ListRenderQueue(renderer: renderer)
+                queue.onLost = { [weak self] job in
+                    DispatchQueue.main.async { self?.frameLost(job.frame) }
+                }
+                renderQueue = queue
+            } else {
+                // The renderer is the main thread's again only once the queue has drawn what it holds.
+                renderQueue?.waitUntilIdle()
+                renderQueue = nil
+            }
+        }
+    }
+
+    /// Presents each frame drawn on the main thread inside its Core Animation transaction (default off): the frame then
+    /// shows in the same screen update as the views that turn moved. A host whose own views move with the list's rows
+    /// (the Mac sidebar's hovered, live and stuck rows) turns it on. Frames drawn on the render queue are presented by
+    /// their command buffer, out of step with the transaction.
+    public var presentsWithTransaction = false
+
+    /// Frames handed to the render queue that a newer one replaced before they were drawn.
+    public var framesDropped: Int { renderQueue?.framesDropped ?? 0 }
     /// Set while a bench or a gesture moves the list, so frame statistics count presented frames.
     public var inMotion = false
     /// After each drawn frame (accessibility, the host's overlays).
     public var onFrame: ((ListFrame) -> Void)?
+    /// A frame was lost and is due again: the view runs its frame loop (`frameLost`).
+    public var onFrameDue: (() -> Void)?
+    /// Frames the renderer took and could not draw, each then drawn again (`frameLost`).
+    public private(set) var framesLost = 0
+    /// The longest wait for a drawable and the waits over 50 ms since the last call (`ListDrawableGate.waited`).
+    public func takeDrawableWaits() -> (longestMs: Double, over50: Int) { renderer.drawables.takeWaits() }
     public private(set) var scale: CGFloat
     /// The renderer's own state changed (colour, glyphs, images, scale, layer) or the last frame was not presented:
     /// the next frame draws even when it places what the screen shows.
     private var mustDraw = true
+    /// Whether a frame that draws exactly what the screen shows (`drawsAlike`) is skipped. On for iOS, where it came
+    /// from (msb-ios-metal); off on the Mac, which draws every due frame as before the engines merged (its bench and
+    /// lost-frame handling count each one).
+    public var skipsAlikeFrames: Bool = ListSurface.skipsAlikeFramesByDefault
+    #if os(iOS)
+    public static let skipsAlikeFramesByDefault = true
+    #else
+    public static let skipsAlikeFramesByDefault = false
+    #endif
 
     /// Nil when the device has no Metal. `pipelines`: the host's shader cache, shared by its lists (one compile
     /// per device); by default the list compiles its own.
@@ -29,22 +81,23 @@ public final class ListSurface {
         self.renderer = renderer
         self.scale = scale
         engine = ListLayoutEngine(presenter: presenter, motion: motion, fonts: fonts)
-        renderer.debugOverlay = ProcessInfo.processInfo.environment["CMUX_METAL_LIST_DEBUG"] == "1"
+        settings = ListRenderSettings(background: nil,
+                                      debugOverlay: ProcessInfo.processInfo.environment["CMUX_METAL_LIST_DEBUG"] == "1",
+                                      fontSmoothing: renderer.atlas.fontSmoothing)
     }
 
     /// The clear colour; nil (the default) is transparent, for a list over a material.
     public var backgroundColor: ListColor? {
-        get { renderer.background }
-        set { renderer.background = newValue; mustDraw = true; engine.setNeedsDisplay() }
+        get { settings.background }
+        set { settings.background = newValue; mustDraw = true; engine.setNeedsDisplay() }
     }
 
     /// The Mac's font smoothing (AppKit's text weight); off on iOS. A change rasterizes glyphs again.
     public var fontSmoothing: Bool {
-        get { renderer.atlas.fontSmoothing }
+        get { settings.fontSmoothing }
         set {
-            guard newValue != renderer.atlas.fontSmoothing else { return }
-            renderer.atlas.fontSmoothing = newValue
-            renderer.atlas.reset()
+            guard newValue != settings.fontSmoothing else { return }
+            settings.fontSmoothing = newValue
             mustDraw = true
             engine.setNeedsDisplay()
         }
@@ -52,8 +105,8 @@ public final class ListSurface {
 
     /// Row bounds and synchronous layouts drawn over the list (`CMUX_METAL_LIST_DEBUG=1`).
     public var debugOverlay: Bool {
-        get { renderer.debugOverlay }
-        set { renderer.debugOverlay = newValue; mustDraw = true; engine.setNeedsDisplay() }
+        get { settings.debugOverlay }
+        set { settings.debugOverlay = newValue; mustDraw = true; engine.setNeedsDisplay() }
     }
 
     /// SF Symbol rasterizer (the hosts set the platform's).
@@ -92,7 +145,7 @@ public final class ListSurface {
     }
 
     func configure(_ layer: CAMetalLayer) {
-        renderer.configure(layer)
+        renderer.configure(layer, background: settings.background)
         mustDraw = true
     }
 
@@ -106,28 +159,66 @@ public final class ListSurface {
     /// Whether a frame is due: something changed or moves.
     public var wantsFrame: Bool { engine.needsDisplay || engine.isAnimating || inMotion }
 
-    /// Draws a frame when one is due. Returns whether it drew.
+    /// Draws a frame when one is due. Returns whether it drew. Off the main thread (`rendersOffMain`) the frame is
+    /// handed to the render queue; `synchronously` then waits for it to be presented (a live resize, which must not
+    /// show a stretched frame).
     @discardableResult
-    public func drawIfNeeded(layer: CAMetalLayer, now: CFTimeInterval) -> Bool {
+    public func drawIfNeeded(layer: CAMetalLayer, now: CFTimeInterval, synchronously: Bool = false) -> Bool {
         guard wantsFrame else { return false }
         let started = CACurrentMediaTime()
+        // Every drawable in use: the layer's next one would block until the screen lets one go. The frame waits a tick
+        // (still due, so the frame loop keeps running) and the main thread takes its events meanwhile.
+        guard renderer.drawables.isOpen(now: started) else {
+            framesDeferred += 1
+            return true
+        }
         let shown = engine.lastFrame
         let frame = engine.frame(at: now)
-        if !mustDraw, Self.drawsAlike(shown, frame) {
+        if skipsAlikeFrames, !mustDraw, Self.drawsAlike(shown, frame) {
             // Only what nobody sees changed (the content's height below the screen, an inset): the screen keeps the
             // frame it shows. The iPhone list's open drew such a frame (1.1 ms, its p95 frame, 2026-12-22).
             renderer.stats.recordSkipped()
             onFrame?(frame)
             return true
         }
-        mustDraw = !renderer.draw(frame, layer: layer, scale: scale, started: started, laidOut: CACurrentMediaTime(),
-                                  active: inMotion)
+        let laidOut = CACurrentMediaTime()
+        if let renderQueue {
+            let job = ListRenderJob(frame: frame, scale: scale, settings: settings, pictures: .resolved(pictures(for: frame)),
+                                    started: started, active: inMotion, recordsFrame: false, laidOut: laidOut)
+            if layer.presentsWithTransaction { layer.presentsWithTransaction = false }
+            mustDraw = false
+            renderQueue.submit(job, layer: layer)
+            if synchronously { renderQueue.waitUntilIdle() }
+            // The main thread's part of the frame: making it (the render queue builds, waits and encodes).
+            stats.recordFrame(started: started, cpuMs: (CACurrentMediaTime() - started) * 1000, frame: frame,
+                              quads: renderQueue.quadCount, steps: ListFrameSteps(layout: (laidOut - started) * 1000))
+        } else {
+            let inTransaction = presentsWithTransaction
+            if layer.presentsWithTransaction != inTransaction { layer.presentsWithTransaction = inTransaction }
+            let drew = renderer.draw(ListRenderJob(frame: frame, scale: scale, settings: settings, started: started,
+                                                   active: inMotion, inTransaction: inTransaction, laidOut: laidOut),
+                                     layer: layer)
+            mustDraw = !drew
+            if !drew { frameLost(frame) }
+        }
         onFrame?(frame)
         return true
     }
 
-    /// Whether `next` draws exactly what `shown` drew: the same rows with the same drawings at the same places, the
-    /// same highlights, nothing in motion or timed (a spinner).
+    /// A frame the renderer took found no drawable to draw into: the screen still shows the frame before it, and the
+    /// engine had marked it drawn, so nothing would draw it again until the next change. It is due again. (The r19
+    /// pins still, rows 4 pt up, was a probe eating the due frame, `ListLayoutEngine.probeFrame`, not a lost one.) A
+    /// list with no size draws nothing, and is not asked again.
+    func frameLost(_ frame: ListFrame) {
+        framesLost += 1
+        mustDraw = true
+        guard frame.viewportSize.width > 0, frame.viewportSize.height > 0 else { return }
+        engine.setNeedsDisplay()
+        onFrameDue?()
+    }
+
+    /// Whether `next` draws exactly what `shown` drew: the same rows with the same drawings at the same places and
+    /// clips, the same highlights, nothing in motion or timed (a spinner).
     static func drawsAlike(_ shown: ListFrame, _ next: ListFrame) -> Bool {
         guard !next.rows.isEmpty, shown.viewportSize == next.viewportSize, shown.offset == next.offset,
               !shown.hasSpinner, !next.hasSpinner, shown.reducedMotion == next.reducedMotion,
@@ -137,7 +228,7 @@ public final class ListSurface {
         }
         for (a, b) in zip(shown.rows, next.rows) {
             guard a.id == b.id, a.index == b.index, a.display === b.display, a.origin == b.origin, a.opacity == b.opacity,
-                  a.scale == b.scale, a.isLifted == b.isLifted, a.hidden == b.hidden, a.overrides.isEmpty,
+                  a.scale == b.scale, a.isLifted == b.isLifted, a.hidden == b.hidden, a.clip == b.clip, a.overrides.isEmpty,
                   b.overrides.isEmpty, a.fadingOut.isEmpty, b.fadingOut.isEmpty, a.under.isEmpty, b.under.isEmpty
             else { return false }
         }
@@ -146,14 +237,21 @@ public final class ListSurface {
 
     // MARK: Offscreen
 
-    /// Draws the current frame (or `frame`) offscreen at the surface's scale, as a CGImage (sRGB, premultiplied).
+    /// Draws the current frame (or `frame`) offscreen at the surface's scale, as a CGImage (sRGB, premultiplied). Off
+    /// the main thread it draws on the render queue, after the frames handed to it, and waits.
     public func renderImage(_ frame: ListFrame? = nil) -> CGImage? {
-        let frame = frame ?? engine.frame(at: engine.now)
+        let frame = frame ?? engine.probeFrame(at: engine.now)
         let width = Int((frame.viewportSize.width * scale).rounded()), height = Int((frame.viewportSize.height * scale).rounded())
-        guard let texture = renderer.renderOffscreen(frame, pixelWidth: width, pixelHeight: height, scale: scale) else {
-            return nil
+        var job = ListRenderJob(frame: frame, scale: scale, settings: settings)
+        let texture: MTLTexture?
+        if let renderQueue {
+            job.pictures = .resolved(pictures(for: frame))
+            let renderer = renderer
+            texture = renderQueue.sync { renderer.renderOffscreen(job, pixelWidth: width, pixelHeight: height) }
+        } else {
+            texture = renderer.renderOffscreen(job, pixelWidth: width, pixelHeight: height)
         }
-        return Self.image(texture)
+        return texture.flatMap(Self.image)
     }
 
     /// One row drawn alone at its own size (a context menu's preview, a drag image).
