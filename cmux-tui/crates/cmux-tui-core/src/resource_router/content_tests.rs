@@ -1308,3 +1308,123 @@ fn an_unconfirmed_terminal_input_reports_its_kind_but_no_private_detail() {
         "raw transport text reached the daemon log: {diagnostics:?}"
     );
 }
+
+/// A stand-in for the PTY input writer that records every byte a terminal
+/// input operation encodes, so a test can assert the exact report the
+/// application running in the terminal would read.
+#[derive(Clone, Default)]
+struct InputCapture(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for InputCapture {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The bytes one `terminal.input.mouse` dispatch writes to the terminal. The
+/// fixture is a fresh 12x4 grid with 7x13 pixel cells, and `mode_sequence`
+/// is terminal output that enables mouse tracking and the wire format under
+/// test before the input is dispatched.
+fn terminal_mouse_input_bytes(mode_sequence: &[u8], key: &str, fields: Value) -> Vec<u8> {
+    let (mux, surface, selectors) = terminal_fixture(None);
+    surface.set_cell_pixel_size(7, 13).unwrap();
+    let capture = InputCapture::default();
+    surface.replace_input_writer_for_test(Box::new(capture.clone()));
+    surface.apply_stream_output_for_test(mode_sequence).unwrap();
+    dispatch(&mux, parsed_request("terminal.input.mouse", &selectors, fields, Some(key))).unwrap();
+    capture.0.lock().unwrap().clone()
+}
+
+// Any-event tracking (1003) so press, release, motion and wheel all report,
+// plus the coordinate wire format under test: SGR-pixels (1016) or SGR (1006).
+const SGR_PIXEL_MODES: &[u8] = b"\x1b[?1003h\x1b[?1016h";
+const SGR_CELL_MODES: &[u8] = b"\x1b[?1003h\x1b[?1006h";
+
+// On the 12x4 fixture with 7x13 pixel cells, column 2 row 1 (zero based)
+// centers on pixel (17.5, 19.5) of an 84x52 pixel screen. SGR-pixels reports
+// that pixel center (rounded); SGR keeps reporting the 1-based cell 3;2.
+
+#[test]
+fn terminal_mouse_sgr_pixel_coordinates_down() {
+    let written = terminal_mouse_input_bytes(
+        SGR_PIXEL_MODES,
+        "terminal-mouse-sgr-pixels-down",
+        json!({"kind":"down","button":"left","column":2,"row":1}),
+    );
+    assert_eq!(written, b"\x1b[<0;18;20M");
+}
+
+#[test]
+fn terminal_mouse_sgr_pixel_coordinates_up() {
+    let written = terminal_mouse_input_bytes(
+        SGR_PIXEL_MODES,
+        "terminal-mouse-sgr-pixels-up",
+        json!({"kind":"up","button":"left","column":2,"row":1}),
+    );
+    assert_eq!(written, b"\x1b[<0;18;20m");
+}
+
+#[test]
+fn terminal_mouse_sgr_pixel_coordinates_move() {
+    let written = terminal_mouse_input_bytes(
+        SGR_PIXEL_MODES,
+        "terminal-mouse-sgr-pixels-move",
+        json!({"kind":"move","column":2,"row":1}),
+    );
+    assert_eq!(written, b"\x1b[<35;18;20M");
+}
+
+#[test]
+fn terminal_mouse_sgr_pixel_coordinates_wheel() {
+    let wheel_up = terminal_mouse_input_bytes(
+        SGR_PIXEL_MODES,
+        "terminal-mouse-sgr-pixels-wheel-up",
+        json!({"kind":"wheel","delta_rows":-1,"column":2,"row":1}),
+    );
+    assert_eq!(wheel_up, b"\x1b[<64;18;20M");
+    let wheel_down = terminal_mouse_input_bytes(
+        SGR_PIXEL_MODES,
+        "terminal-mouse-sgr-pixels-wheel-down",
+        json!({"kind":"wheel","delta_rows":1,"column":2,"row":1}),
+    );
+    assert_eq!(wheel_down, b"\x1b[<65;18;20M");
+}
+
+#[test]
+fn terminal_mouse_sgr_pixel_coordinates_preserves_sgr_cells() {
+    let down = terminal_mouse_input_bytes(
+        SGR_CELL_MODES,
+        "terminal-mouse-sgr-cells-down",
+        json!({"kind":"down","button":"left","column":2,"row":1}),
+    );
+    assert_eq!(down, b"\x1b[<0;3;2M");
+    let up = terminal_mouse_input_bytes(
+        SGR_CELL_MODES,
+        "terminal-mouse-sgr-cells-up",
+        json!({"kind":"up","button":"left","column":2,"row":1}),
+    );
+    assert_eq!(up, b"\x1b[<0;3;2m");
+    let motion = terminal_mouse_input_bytes(
+        SGR_CELL_MODES,
+        "terminal-mouse-sgr-cells-move",
+        json!({"kind":"move","column":2,"row":1}),
+    );
+    assert_eq!(motion, b"\x1b[<35;3;2M");
+    let wheel_up = terminal_mouse_input_bytes(
+        SGR_CELL_MODES,
+        "terminal-mouse-sgr-cells-wheel-up",
+        json!({"kind":"wheel","delta_rows":-1,"column":2,"row":1}),
+    );
+    assert_eq!(wheel_up, b"\x1b[<64;3;2M");
+    let wheel_down = terminal_mouse_input_bytes(
+        SGR_CELL_MODES,
+        "terminal-mouse-sgr-cells-wheel-down",
+        json!({"kind":"wheel","delta_rows":1,"column":2,"row":1}),
+    );
+    assert_eq!(wheel_down, b"\x1b[<65;3;2M");
+}
