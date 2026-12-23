@@ -46,6 +46,13 @@ public final class MetalListView: NSView {
     private let metalLayer = CAMetalLayer()
     private var link: CADisplayLink?
     private var idleTicks = 0
+    /// The owner draws each due frame at the end of the run loop turn, with the turn's commit (`drawDueFrame`): the
+    /// display link's tick only notes the frame due and its time. Off: the tick draws.
+    public var drawsAtTurnEnd = false
+    /// The target time of the tick that ran in this turn with a frame due, for the turn's draw.
+    private var dueTickTime: CFTimeInterval?
+    /// A tick in this turn left a frame due (motion) for the turn's draw.
+    public var hasDueTick: Bool { dueTickTime != nil }
     private var tracking: NSTrackingArea?
     private var press: (rowID: String, region: String?, point: CGPoint)?
     private var hoverRegion: String?
@@ -173,7 +180,15 @@ public final class MetalListView: NSView {
         lastTick = link.targetTimestamp
         onTick?(link)
         if engine.isDragging { engine.autoscroll(frameSeconds: dt) }
-        if surface.drawIfNeeded(layer: metalLayer, now: link.targetTimestamp) {
+        let drew: Bool
+        if drawsAtTurnEnd, surface.presentsWithTransaction, !surface.rendersOffMain {
+            // The turn's end draws it, after whatever else this turn moves (a scroll, the list's views).
+            drew = surface.wantsFrame
+            if drew { dueTickTime = link.targetTimestamp }
+        } else {
+            drew = surface.drawIfNeeded(layer: metalLayer, now: link.targetTimestamp)
+        }
+        if drew {
             idleTicks = 0
         } else {
             idleTicks += 1
@@ -183,6 +198,19 @@ public final class MetalListView: NSView {
                 lastTick = 0
             }
         }
+    }
+
+    /// Draws the frame due now and presents it with this turn's commit (`drawsAtTurnEnd`): one frame per turn, at the
+    /// turn's last scroll offset, so the rows reach the screen in the same update as the views the turn moved. Its time
+    /// is the target time of the tick that ran in this turn, else now. `waitsForDrawable`: the turn moved views that
+    /// show beside the rows, so a frame left for the next tick would show them apart (r20 n5000 over-list fling on
+    /// cmux23: the views about 100 pt from the rows); it takes the next drawable whatever the gate says.
+    @discardableResult
+    public func drawDueFrame(waitsForDrawable: Bool) -> Bool {
+        let now = dueTickTime ?? max(engine.now, CACurrentMediaTime())
+        dueTickTime = nil
+        startLink()
+        return surface.drawIfNeeded(layer: metalLayer, now: now, waitsForDrawable: waitsForDrawable)
     }
 
     override public func viewDidMoveToWindow() {

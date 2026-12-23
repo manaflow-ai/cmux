@@ -167,14 +167,15 @@ public final class ListSurface {
 
     /// Draws a frame when one is due. Returns whether it drew. Off the main thread (`rendersOffMain`) the frame is
     /// handed to the render queue; `synchronously` then waits for it to be presented (a live resize, which must not
-    /// show a stretched frame).
+    /// show a stretched frame). `waitsForDrawable`: the frame may not wait a tick (`MetalListView.drawDueFrame`).
     @discardableResult
-    public func drawIfNeeded(layer: CAMetalLayer, now: CFTimeInterval, synchronously: Bool = false) -> Bool {
+    public func drawIfNeeded(layer: CAMetalLayer, now: CFTimeInterval, synchronously: Bool = false,
+                             waitsForDrawable: Bool = false) -> Bool {
         guard wantsFrame else { return false }
         let started = CACurrentMediaTime()
         // Every drawable in use: the layer's next one would block until the screen lets one go. The frame waits a tick
         // (still due, so the frame loop keeps running) and the main thread takes its events meanwhile.
-        guard renderer.drawables.isOpen(now: started) else {
+        guard waitsForDrawable || renderer.drawables.isOpen(now: started) else {
             framesDeferred += 1
             return true
         }

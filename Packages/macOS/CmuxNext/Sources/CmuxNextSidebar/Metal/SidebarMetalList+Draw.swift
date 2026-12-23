@@ -91,12 +91,26 @@ extension SidebarMetalList {
     /// the Metal rows showed a frame apart from the views (r19, n5000 fling under a still pointer: a slot left empty and
     /// a row drawn twice). Motion between changes still draws at the tick. Not with the render thread, whose frames
     /// present on their own.
+    ///
+    /// Every main-thread frame draws here, once per turn (`MetalListView.drawsAtTurnEnd`): the display link's tick only
+    /// notes a frame due. Drawn at the tick too, a frame took a drawable in the tick's turn, and the scroll's turn found
+    /// every drawable in use (`ListDrawableGate`) and left its frame for the next tick, while the commit moved the views:
+    /// r20 n5000 over-list fling on cmux23 showed the hovered and live rows' views about 100 pt from the Metal rows,
+    /// rows over each other and empty slots. A turn that moved a shown view's rows takes its drawable whatever the gate.
     func presentDueFrame() {
-        guard view.surface.presentsWithTransaction, view.engine.needsDisplay, view.window != nil,
-              let layer = view.layer as? CAMetalLayer else { return }
-        if view.surface.drawIfNeeded(layer: layer, now: max(view.engine.now, CACurrentMediaTime())) {
+        guard view.surface.presentsWithTransaction, view.engine.needsDisplay || view.hasDueTick, view.window != nil else { return }
+        if view.drawDueFrame(waitsForDrawable: viewsMoveApart()) {
             counters.framesWithCommit += 1
         }
+    }
+
+    /// Whether this turn's frame is at another scroll offset than the frame on screen while one of the list's own
+    /// views shows (a hovered or live row, the stuck header, a block) on a window in sight: left for a later tick, the
+    /// commit would show that view apart from the Metal rows.
+    func viewsMoveApart() -> Bool {
+        guard let list, view.engine.offset != view.engine.lastFrame.offset,
+              view.window?.occlusionState.contains(.visible) == true else { return false }
+        return list.rowViews.values.contains { !$0.isHidden && $0.layer?.isHidden == false }
     }
 
     /// The Metal rows lay out as far past the clip as the list realizes its row views (`SidebarStyle.overscan`, three
