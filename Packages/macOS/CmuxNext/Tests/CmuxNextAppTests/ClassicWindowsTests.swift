@@ -16,7 +16,9 @@ import Testing
         let bar = NSMenu(title: "Classic")
         var parts: (app: [NSMenuItem], edit: NSMenu, window: [NSMenuItem])?
 
-        func openWindow() {}
+        var anotherCopyIsRunning = false
+        var opened = 0
+        func openWindow() { opened += 1 }
         func owns(_ window: NSWindow) -> Bool { window is ClassicWindow }
         var hasWindows: Bool { !windows.isEmpty }
         func bringForward() { broughtForward += 1 }
@@ -37,7 +39,7 @@ import Testing
     @MainActor final class Keys {
         var window: NSWindow?
         func classic() -> ClassicWindows {
-            ClassicWindows(plugIns: nil, menuTitles: { [:] }, keyWindow: { [self] in window }, otherCopyIsOpen: { false })
+            ClassicWindows(plugIns: nil, menuTitles: { [:] }, keyWindow: { [self] in window })
         }
     }
 
@@ -122,14 +124,14 @@ import Testing
         let plugIns = FileManager.default.temporaryDirectory.appending(path: "classic-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: plugIns.appending(path: "CmuxClassic.bundle"), withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: plugIns) }
-        var otherCopy = true
-        let classic = ClassicWindows(plugIns: plugIns, menuTitles: { [:] }, otherCopyIsOpen: { otherCopy })
+        let entry = Entry()
+        entry.anotherCopyIsRunning = true
+        let classic = ClassicWindows(plugIns: plugIns, menuTitles: { [:] }, load: { _ in entry })
         #expect(classic.unavailableReason == nil)
-        let refused = await classic.openWindow()
-        otherCopy = false
-        // Past the check, an empty bundle fails to load: another reason.
-        let failed = await classic.openWindow()
-        #expect(refused != nil && failed != nil && refused != failed)
+        #expect(await classic.openWindow() != nil && entry.opened == 0)
+        // The other copy quit: the same command works without a relaunch.
+        entry.anotherCopyIsRunning = false
+        #expect(await classic.openWindow() == nil && entry.opened == 1)
     }
 
     /// A Dock click brings back the window that was in front, whichever app version it belongs to.

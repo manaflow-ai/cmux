@@ -592,9 +592,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // The release push's socket closes and nothing reconnects (ReleasePushListener).
         services?.updater.stopReleasePush()
         AppProcessRoot.shared.hangReports?.applicationWillTerminate()
-        services?.viewers.diffPages.terminate()
-        services?.viewers.markdownPages.terminate()
-        services?.viewers.editorPages.terminate()
+        services?.viewers.terminate()
         // Design mode's Home composer files left by cards still in a draft (BrowserDesignModeTempFiles).
         BrowserDesignModeController.tempFiles.removeAll()
         services?.home.applicationWillTerminate()

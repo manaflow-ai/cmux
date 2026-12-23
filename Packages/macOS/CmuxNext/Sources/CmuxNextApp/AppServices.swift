@@ -764,25 +764,7 @@ final class AppServices {
         registry.dispatchingInputEvent = { inputDispatch.event }
         registry.isDispatchingKeyDown = { inputDispatch.isKeyDown }
         (NSApp as? CmuxApplication)?.assistiveClientsChanged = { [weak self] active in self?.cache.cef.setAssistiveClientActive(active) }
-        (NSApp as? CmuxApplication)?.keyDownInterceptor = { [weak self] event, window in
-            guard let self else { return false }
-            // Sleepy Mode and immersive onboarding consume key-downs before KeyRouter sees them.
-            if self.sleepyMode.consumesKeyDown() || self.onboarding.immersiveController?.interceptKeyDown(event) == true { return true }
-            return self.keyRouter.interceptKeyDown(event, in: window)
-        }
-        (NSApp as? CmuxApplication)?.isClassicWindow = { [weak self] in self?.classic.owns($0) ?? false }
-        (NSApp as? CmuxApplication)?.keyUpOrClickInterceptor = { [weak self] in self?.linkHints.inputWillDispatch($0) ?? false }
-        (NSApp as? CmuxApplication)?.crossWindowKeyGuard = { [weak self] event, keyWindow in
-            self?.onboarding.immersiveController?.takesKeyDown(event) == true ? false : CrossWindowInputGuard.drops(keyTypedInto: event.window, keyWindow: keyWindow, router: self?.keyRouter)
-        }
-        (NSApp as? CmuxApplication)?.dispatchScope = { [weak self] event, body in
-            guard let self else { return body() }
-            windows.dispatching(eventFrom: event.window, body)
-        }
-        (NSApp as? CmuxApplication)?.actionTargetOverride = { [weak self] action, found in
-            guard let self, !classic.owns(NSApp.keyWindow) else { return nil }
-            return keyRouter.pasteTarget(for: action, found: found, in: NSApp.keyWindow)
-        }
+        (NSApp as? CmuxApplication)?.sendEvents(to: self)
         surfaceInvariant.services = self
         surfaceInvariant.observeWindowOcclusion()
         cache.presentationChanges.subscribe("surface-invariant") { [weak self] in self?.surfaceInvariant.noteChange() }

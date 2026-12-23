@@ -22,7 +22,7 @@ package final class ClassicWindows {
     private var isQuitting = false
     private var hasTerminated = false
     private let keyWindow: () -> NSWindow?
-    private let otherCopyIsOpen: () -> Bool
+    private let load: @MainActor (URL) async throws -> (any ClassicEntryPoint)?
     private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "classic")
 
     struct MenuBar {
@@ -32,13 +32,13 @@ package final class ClassicWindows {
     }
 
     /// `menuTitles`: this app's own titles for `file`, `view`, `window` and `help`, read when Classic's menu bar is made.
-    /// `otherCopyIsOpen`: another cmux with this bundle id runs, which may be writing Classic's files.
+    /// `load`: Classic's entry point out of its bundle.
     package init(plugIns: URL? = Bundle.main.builtInPlugInsURL, menuTitles: @escaping () -> [String: String],
                  keyWindow: @escaping () -> NSWindow? = { NSApp?.keyWindow },
-                 otherCopyIsOpen: @escaping () -> Bool = ClassicWindows.otherCopyIsOpen) {
+                 load: @escaping @MainActor (URL) async throws -> (any ClassicEntryPoint)? = ClassicWindows.entryPoint) {
         self.menuTitles = menuTitles
         self.keyWindow = keyWindow
-        self.otherCopyIsOpen = otherCopyIsOpen
+        self.load = load
         let url = plugIns?.appendingPathComponent("CmuxClassic.bundle", isDirectory: true)
         bundleURL = url.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
     }
@@ -54,8 +54,6 @@ package final class ClassicWindows {
         // A second press while Classic loads waits for the same start.
         if let opening { return await opening.value }
         guard let bundleURL else { return ClassicStrings.notBundled }
-        // Two Classics would save over each other's session.
-        guard !otherCopyIsOpen() else { return ClassicStrings.otherCopy }
         let task = Task { await start(bundleURL) }
         opening = task
         let failure = await task.value
@@ -64,38 +62,34 @@ package final class ClassicWindows {
     }
 
     private func start(_ url: URL) async -> String? {
+        let entry: (any ClassicEntryPoint)?
         do {
-            // Mapping and checking the bundle's program takes longer than a frame: off the main thread.
-            try await Task.detached(priority: .userInitiated) { try Self.load(url) }.value
+            entry = try await load(url)
         } catch {
             logger.error("Classic did not load: \(String(describing: error), privacy: .public)")
             return ClassicStrings.didNotOpen
         }
         guard !isQuitting else { return nil }
-        guard let type = Bundle(url: url)?.principalClass as? NSObject.Type,
-              let entry = type.init() as? any ClassicEntryPoint else {
+        guard let entry else {
             logger.error("Classic's bundle has no entry point")
             return ClassicStrings.didNotOpen
         }
+        // Two Classics would save over each other's session.
+        guard !entry.anotherCopyIsRunning else { return ClassicStrings.otherCopy }
         begin(entry)
         entry.openWindow()
         return nil
     }
 
-    private nonisolated static func load(_ url: URL) throws {
-        guard let bundle = Bundle(url: url) else { throw CocoaError(.fileReadCorruptFile) }
-        try bundle.loadAndReturnError()
-    }
-
-    /// Whether another copy of this app runs (an older cmux from another folder shares Classic's files). Its helpers
-    /// carry its bundle id too, so only a copy's own main program counts.
-    package nonisolated static func otherCopyIsOpen() -> Bool {
-        guard let id = Bundle.main.bundleIdentifier else { return false }
-        return NSRunningApplication.runningApplications(withBundleIdentifier: id).contains { app in
-            guard app.processIdentifier != getpid(), let program = app.executableURL?.resolvingSymlinksInPath(),
-                  let main = app.bundleURL.flatMap(Bundle.init(url:))?.executableURL?.resolvingSymlinksInPath() else { return false }
-            return program == main
-        }
+    /// Loads the bundle and makes its principal class.
+    package static func entryPoint(in url: URL) async throws -> (any ClassicEntryPoint)? {
+        // Mapping and checking the bundle's program takes longer than a frame: off the main thread.
+        try await Task.detached(priority: .userInitiated) {
+            guard let bundle = Bundle(url: url) else { throw CocoaError(.fileReadCorruptFile) }
+            try bundle.loadAndReturnError()
+        }.value
+        let type = Bundle(url: url)?.principalClass as? NSObject.Type
+        return type?.init() as? any ClassicEntryPoint
     }
 
     /// Follows the key window from here on.

@@ -1530,10 +1530,10 @@ index 72962fa1b17c..7a25f613ad55 100644
                  publishCmuxWindowLifecycle(
                      name: "window.unkeyed",
 diff --git a/Sources/CmuxMain.swift b/Sources/CmuxMain.swift
-index b2b59ec9fade..336f9d52016d 100644
+index b2b59ec9fade..8687e46d7ee6 100644
 --- a/Sources/CmuxMain.swift
 +++ b/Sources/CmuxMain.swift
-@@ -1,73 +1,326 @@
+@@ -1,73 +1,330 @@
 -import Bonsplit
 +import AppKit
 +import CmuxAuthRuntime
@@ -1594,6 +1594,7 @@ index b2b59ec9fade..336f9d52016d 100644
 +@MainActor
 +@objc(CmuxClassicEntryPoint)
 +protocol ClassicEntryPoint: NSObjectProtocol {
++    var anotherCopyIsRunning: Bool { get }
 +    func openWindow()
 +    func owns(_ window: NSWindow) -> Bool
 +    var hasWindows: Bool { get }
@@ -1623,6 +1624,9 @@ index b2b59ec9fade..336f9d52016d 100644
 +
 +    /// Called when a window became key or closed, Classic's or the host's.
 +    var windowsChanged: (() -> Void)?
++
++    /// Another open cmux (an older one in another folder) holds Classic's session. Asked before the first window.
++    var anotherCopyIsRunning: Bool { GhosttyCrashBreadcrumb.anotherCopyIsRunning() }
 +
 +    /// Opens a Classic window: the first call starts Classic and reopens the windows it last had.
 +    func openWindow() {
@@ -1672,7 +1676,7 @@ index b2b59ec9fade..336f9d52016d 100644
 +        case .terminateNow: replyToQuit(true)
 +        case .terminateCancel: replyToQuit(false)
 +        default: break
-         }
++        }
 +    }
 +
 +    func replyToQuit(_ quits: Bool) {
@@ -1756,6 +1760,20 @@ index b2b59ec9fade..336f9d52016d 100644
 +    func userNotificationCenter(
 +        _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
 +        withCompletionHandler completionHandler: @escaping () -> Void
++    ) {
++        nonisolated(unsafe) let center = center, response = response, completionHandler = completionHandler
++        Task { @MainActor in
++            if self.owns(response.notification) {
++                self.classic.userNotificationCenter(center, didReceive: response, withCompletionHandler: completionHandler)
++            } else if self.host?.userNotificationCenter?(center, didReceive: response, withCompletionHandler: completionHandler) == nil {
++                completionHandler()
++            }
+         }
++    }
++
++    func userNotificationCenter(
++        _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
++        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
      ) {
 -        installCrashOnExceptionsPolicy(defaults: defaults)
 -        raiseFileDescriptorLimit()
@@ -1782,20 +1800,6 @@ index b2b59ec9fade..336f9d52016d 100644
 -        // Registering the default makes AppKit terminate at the throw instead.
 -        // `register(defaults:)` preserves an explicit user or test override.
 -        defaults.register(defaults: ["NSApplicationCrashOnExceptions": true])
-+        nonisolated(unsafe) let center = center, response = response, completionHandler = completionHandler
-+        Task { @MainActor in
-+            if self.owns(response.notification) {
-+                self.classic.userNotificationCenter(center, didReceive: response, withCompletionHandler: completionHandler)
-+            } else if self.host?.userNotificationCenter?(center, didReceive: response, withCompletionHandler: completionHandler) == nil {
-+                completionHandler()
-+            }
-+        }
-+    }
-+
-+    func userNotificationCenter(
-+        _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
-+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
-+    ) {
 +        nonisolated(unsafe) let center = center, notification = notification, completionHandler = completionHandler
 +        Task { @MainActor in
 +            if self.owns(notification) {
@@ -2027,6 +2031,34 @@ index 89be6d9be9a4..45fd5ad86162 100644
              let eventWindow = event.window ?? (event.windowNumber > 0 ? NSApp.window(withWindowNumber: event.windowNumber) : nil)
              guard let self,
                    eventWindow == nil || eventWindow === self.window,
+diff --git a/Sources/GhosttyCrashBreadcrumb.swift b/Sources/GhosttyCrashBreadcrumb.swift
+index c608b0334b62..837de1c172c1 100644
+--- a/Sources/GhosttyCrashBreadcrumb.swift
++++ b/Sources/GhosttyCrashBreadcrumb.swift
+@@ -158,6 +158,23 @@ enum GhosttyCrashBreadcrumb {
+             && !isDirectory.boolValue
+     }
+ 
++    /// Whether the process that wrote the sentinel still runs and is another copy of cmux: both would save over
++    /// one session. A process id used again after a crash is not that copy, since it started after the sentinel.
++    nonisolated static func anotherCopyIsRunning(
++        environment: [String: String] = ProcessInfo.processInfo.environment
++    ) -> Bool {
++        let url = sessionLaunchSentinelURL(environment: environment)
++        guard let text = try? String(contentsOf: url, encoding: .utf8),
++              let line = text.split(separator: "\n").first(where: { $0.hasPrefix("pid=") }),
++              let pid = pid_t(line.dropFirst(4)), pid > 1, pid != getpid(), kill(pid, 0) == 0,
++              let written = priorSessionLaunchStartDate(environment: environment) else { return false }
++        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
++        var info = kinfo_proc()
++        var size = MemoryLayout<kinfo_proc>.stride
++        guard sysctl(&mib, u_int(mib.count), &info, &size, nil, 0) == 0, size > 0 else { return false }
++        return TimeInterval(info.kp_proc.p_starttime.tv_sec) <= written.timeIntervalSince1970 + 2
++    }
++
+     /// Marks this process as running. Failure is deliberately ignored: launch
+     /// must continue even when the state directory is unavailable.
+     nonisolated static func markSessionLaunchRunning(
 diff --git a/Sources/GhosttyHostActionHandler.swift b/Sources/GhosttyHostActionHandler.swift
 index 242a20495b10..bd16fa494c2c 100644
 --- a/Sources/GhosttyHostActionHandler.swift

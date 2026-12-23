@@ -5,6 +5,8 @@ package import AppKit
 @MainActor
 @objc(CmuxClassicEntryPoint)
 package protocol ClassicEntryPoint: NSObjectProtocol {
+    /// Another open cmux (an older one in another folder) holds Classic's session. Asked before the first window.
+    var anotherCopyIsRunning: Bool { get }
     /// Opens a Classic window. The first call starts Classic and brings back the windows it last had.
     func openWindow()
     /// Whether Classic made `window`, or a window Classic made owns it (a sheet, popover or panel).
