@@ -79,10 +79,10 @@ function codeOf(row: MetalRow | undefined, at: string): Code | undefined {
   };
 }
 
-const ITALIC = 32;
-const BOLD = 64;
-
-/** A token's style as a number: its slot of the terminal palette from 1 (0 is the plain text), italic, bold. */
+/**
+ * A token's style as a number: its slot of the terminal palette from 1 (0 is the plain text). Pierre names a slant and a
+ * weight too, but by `light-dark()`, which CSS has for colours alone: no card draws them.
+ */
 class Styles {
   /** By the token's CSS, of which a theme has a few dozen (syntax-theme.ts). */
   private readonly known = new Map<string, number>();
@@ -118,8 +118,6 @@ class Styles {
     if (style === undefined) {
       const slot = /--diffs-token-dark:\s*var\(--agent-ansi-(\d+)/.exec(css)?.[1];
       style = slot === undefined ? 0 : Number(slot) + 1;
-      if (/--diffs-token-dark-font-style:\s*italic/.test(css)) style += ITALIC;
-      if (/--diffs-token-dark-font-weight:\s*bold/.test(css)) style += BOLD;
       this.known.set(css, style);
     }
     return style;
