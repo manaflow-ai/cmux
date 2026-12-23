@@ -3,8 +3,8 @@ import AppKit
 @testable import CmuxNextApp
 @testable import CmuxNextBrowserHost
 @testable import CmuxNextDaemon
-import CmuxNextDesign
-import CmuxNextSettings
+@testable import CmuxNextDesign
+@testable import CmuxNextSettings
 import Foundation
 import Testing
 
