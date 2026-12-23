@@ -563,7 +563,11 @@ public final class IPhoneHostService {
         allowedRead = true
         guard allowed != self.allowed else {
             // Read off at launch: the phones' records end too (``refreshPhones()``).
-            if first { refreshPhones() }
+            if first {
+                // The standby setting may already be waiting on this first connections read.
+                standby.apply()
+                refreshPhones()
+            }
             return
         }
         // Turning the setting on again is the person allowing connections again.
