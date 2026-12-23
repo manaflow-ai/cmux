@@ -73,7 +73,7 @@ fn string_bytes(s: &str) -> usize {
     s.len().saturating_add(2).saturating_add(extra)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 mod tests {
     use super::*;
     use serde_json::json;

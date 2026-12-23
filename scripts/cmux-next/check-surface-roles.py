@@ -29,6 +29,7 @@ TRANSIENT_FILE = "Packages/Shared/CmuxTheme/Sources/CmuxTheme/TransientMaterial.
 # code blocks and chips draw them (CmuxMobileDesign/ContentSurface.swift).
 LEVELS_FILE = "Packages/Shared/CmuxTheme/Sources/CmuxTheme/ContentSurfaceLevel.swift"
 # What this check reads. scripts/web_lint_prepush.py runs it alone when a push touches one (declared_inputs()).
+# guard-inputs: schemas/surface-roles/surface-roles.json schemas/design-scale/design-scale.json webviews/src/ui/glass/glass.css Packages/macOS/CmuxNext/Sources/CmuxNextDesign/FloatingGlass/SurfaceRole.swift Packages/Shared/CmuxTheme/Sources/CmuxTheme/TransientMaterial.swift Packages/Shared/CmuxTheme/Sources/CmuxTheme/ContentSurfaceLevel.swift
 INPUTS = (SOURCE, DESIGN_SCALE, CSS_FILE, SWIFT_FILE, TRANSIENT_FILE, LEVELS_FILE)
 BEGIN = "/* surface-roles:begin. Follows " + SOURCE + " (scripts/cmux-next/check-surface-roles.py checks it). */"
 END = "/* surface-roles:end */"

@@ -16,6 +16,7 @@
 // empty card (Lawrence, 2026-12-04: "can we handle videos better"). `never` shows its link only,
 // `always` loads every site at once. The host fetches it under its network rules and plays a
 // checked copy.
+import { observeElementResize } from "../../../ui/sharedResizeObserver";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Dialog } from "../../../ui/Dialog";
 
@@ -229,9 +230,7 @@ export function MediaPlayer({
     // If they cannot fit, reserve an action row above the player, including before playback.
     const update = () => setShort(video.getBoundingClientRect().height < 126);
     update();
-    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(update);
-    observer?.observe(video);
-    return () => observer?.disconnect();
+    return observeElementResize(video, update);
   }, [kind]);
   if (kind === "audio")
     return (

@@ -54,45 +54,62 @@ done
 # shipped as one xz tar, Resources/code-mode.tar.xz (3.5 MB in 54 files, about
 # 0.3 MB packed; CMUX-570): bin/cmux-code-mode-unpack unpacks it into the
 # user's cache on the first `cmux run` or code-mode MCP start.
-sha256_files() {
-  if command -v shasum >/dev/null 2>&1; then
-    shasum -a 256 "$@"
-  else
-    sha256sum "$@"
-  fi
-}
-sha256_stdin() {
-  sha256_files | awk '{print $1}'
-}
-hash_files_nul() {
-  if command -v shasum >/dev/null 2>&1; then
-    xargs -0 sh -c 'if [ "$#" -gt 0 ]; then exec shasum -a 256 "$@"; fi' _
-  else
-    xargs -0 sh -c 'if [ "$#" -gt 0 ]; then exec sha256sum "$@"; fi' _
-  fi
-}
-
 compact_json="$src/scripts/cmux-next/compact-json.py"
 pack_code_mode="$src/scripts/cmux-next/pack-code-mode.py"
 code_mode_cache=""
 if [[ -n "${TARGET_TEMP_DIR:-}" ]]; then
+  # Single-process code-mode cache key: replaces ~12 find/sort/xargs/shasum/awk
+  # forks on every warm incremental build with one python3 -I pass.
   code_mode_key="$(
-    {
-      printf 'v2\nscript %s\n' "$(sha256_stdin < "${BASH_SOURCE[0]}")"
-      (
-        cd "$src"
-        sha256_files \
-          scripts/cmux-next/compact-json.py \
-          scripts/cmux-next/pack-code-mode.py \
-          cmux-tui/spec/resource-operations-v2.json \
-          backend/catalog/cloud-operations.json \
-          backend/catalog/cloud-relay-operations.json
-      )
-      (
-        cd "$src/cmux-tui/bindings/typescript"
-        find src code-mode -type f ! -name '*.test.mjs' -print0 | LC_ALL=C sort -z | hash_files_nul
-      )
-    } | sha256_stdin
+    python3 -I - "${BASH_SOURCE[0]}" "$src" <<'PY'
+import hashlib
+import os
+import sys
+
+script_path, src = sys.argv[1], sys.argv[2]
+
+
+def sha_file(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+h = hashlib.sha256()
+h.update(f"v2\nscript {sha_file(script_path)}\n".encode())
+fixed = (
+    "scripts/cmux-next/compact-json.py",
+    "scripts/cmux-next/pack-code-mode.py",
+    "cmux-tui/spec/resource-operations-v2.json",
+    "backend/catalog/cloud-operations.json",
+    "backend/catalog/cloud-relay-operations.json",
+)
+for rel in fixed:
+    h.update(f"{sha_file(os.path.join(src, rel))}  {rel}\n".encode())
+
+ts_root = os.path.join(src, "cmux-tui", "bindings", "typescript")
+ts_files = []
+for top in ("src", "code-mode"):
+    top_path = os.path.join(ts_root, top)
+    if not os.path.isdir(top_path):
+        continue
+    stack = [(top, top_path)]
+    while stack:
+        rel_dir, abs_dir = stack.pop()
+        with os.scandir(abs_dir) as it:
+            for entry in it:
+                rel = f"{rel_dir}/{entry.name}"
+                if entry.is_dir(follow_symlinks=False):
+                    stack.append((rel, entry.path))
+                elif entry.is_file(follow_symlinks=False) and not entry.name.endswith(".test.mjs"):
+                    ts_files.append((rel, entry.path))
+ts_files.sort()
+for rel, full_path in ts_files:
+    h.update(f"{sha_file(full_path)}  {rel}\n".encode("utf-8", "surrogateescape"))
+print(h.hexdigest())
+PY
   )"
   code_mode_cache_dir="$TARGET_TEMP_DIR/code-mode-cache"
   code_mode_cache="$code_mode_cache_dir/code-mode-$code_mode_key.tar.xz"
@@ -100,7 +117,7 @@ fi
 
 if [[ -n "$code_mode_cache" && ! -L "$code_mode_cache" && -s "$code_mode_cache" ]]; then
   if ! cmp -s "$code_mode_cache" "$dest/code-mode.tar.xz" 2>/dev/null; then
-    cp "$code_mode_cache" "$dest/code-mode.tar.xz"
+    cp -c "$code_mode_cache" "$dest/code-mode.tar.xz" 2>/dev/null || cp "$code_mode_cache" "$dest/code-mode.tar.xz"
   fi
 else
   stage="${TARGET_TEMP_DIR:-${TMPDIR:-/tmp}}/cmux-code-mode-stage.$$"
@@ -124,7 +141,7 @@ else
   if [[ -n "$code_mode_cache" ]]; then
     mkdir -p "$code_mode_cache_dir"
     rm -f "$code_mode_cache_dir"/code-mode-*.tar.xz
-    cp "$dest/code-mode.tar.xz" "$code_mode_cache.tmp.$$" && mv -f "$code_mode_cache.tmp.$$" "$code_mode_cache"
+    { cp -c "$dest/code-mode.tar.xz" "$code_mode_cache.tmp.$$" 2>/dev/null || cp "$dest/code-mode.tar.xz" "$code_mode_cache.tmp.$$"; } && mv -f "$code_mode_cache.tmp.$$" "$code_mode_cache"
   fi
 fi
 # An unpacked folder from an older build of this bundle would shadow the archive.

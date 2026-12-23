@@ -1,0 +1,4 @@
+[[test]]
+path = "tests/test_ci_step_results_wave17.py"
+lane = "manual"
+reason = "Step-Results Wave 17 input-closure guard for ci-artifact-transport."

@@ -271,14 +271,36 @@ pub fn ditto(source: &Path, copy: &Path) -> Result<(), String> {
     if status.success() { Ok(()) } else { Err("cannot copy the bundle out of the app".into()) }
 }
 
-/// [`stage_with`] copying with [`ditto`].
+/// Pre-warms macOS Gatekeeper silently (`gktool scan <bundle>`) so spawning the newly copied
+/// helper bundle does not show CoreServicesUIAgent's focus-stealing "Verifying..." window.
+/// Same-volume atomic swap preserves `syspolicyd`'s assessment cache. Best-effort: never weakens
+/// signature checks (which run before this) and never fails staging if `gktool` is unavailable.
+#[cfg(target_os = "macos")]
+pub fn prewarm_gatekeeper(bundle: &Path) {
+    let gktool = Path::new("/usr/bin/gktool");
+    if !gktool.is_file() {
+        return;
+    }
+    let _ = Command::new(gktool)
+        .arg("scan")
+        .arg(bundle)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn prewarm_gatekeeper(_bundle: &Path) {}
+
+/// [`stage_with_prewarm`] copying with [`ditto`] and pre-warming macOS Gatekeeper silently.
 pub fn stage(
     source: &Path,
     folder: &Path,
     parts: &[String],
     check: impl Fn(&Path) -> Result<(), String>,
 ) -> Result<Staged, String> {
-    stage_with(source, folder, parts, ditto, check)
+    stage_with_prewarm(source, folder, parts, ditto, check, prewarm_gatekeeper)
 }
 
 /// The lock every stager of a folder takes, and how long one waits for another.
@@ -301,6 +323,19 @@ pub fn stage_with(
     copy: impl Fn(&Path, &Path) -> Result<(), String>,
     check: impl Fn(&Path) -> Result<(), String>,
 ) -> Result<Staged, String> {
+    stage_with_prewarm(source, folder, parts, copy, check, |_| {})
+}
+
+/// [`stage_with`] with an explicit post-verification, pre-swap `prewarm` hook (used by [`stage`]
+/// to run `gktool scan` silently before swapping the verified helper copy into place).
+pub fn stage_with_prewarm(
+    source: &Path,
+    folder: &Path,
+    parts: &[String],
+    copy: impl Fn(&Path, &Path) -> Result<(), String>,
+    check: impl Fn(&Path) -> Result<(), String>,
+    prewarm: impl Fn(&Path),
+) -> Result<Staged, String> {
     let name =
         source.file_name().filter(|name| Path::new(name).extension().is_some_and(|e| e == "app"));
     let name = name.ok_or("bad bundle name")?;
@@ -320,8 +355,10 @@ pub fn stage_with(
     let _ = std::fs::remove_dir_all(&temporary);
     std::fs::create_dir_all(&temporary).map_err(|e| format!("{}: {e}", temporary.display()))?;
     let copied = temporary.join(name);
-    let result = copy_checked(source, &copied, parts, &digest, &copy, &check)
-        .and_then(|()| replace(&copied, &app, &marker, &digest));
+    let result = copy_checked(source, &copied, parts, &digest, &copy, &check).and_then(|()| {
+        prewarm(&copied);
+        replace(&copied, &app, &marker, &digest)
+    });
     // After a swap the temporary folder holds the old copy: a process still running it keeps
     // its open files.
     let _ = std::fs::remove_dir_all(&temporary);
