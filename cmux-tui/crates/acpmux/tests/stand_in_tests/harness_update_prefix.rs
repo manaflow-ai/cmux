@@ -49,6 +49,22 @@ impl Drop for Scratch {
 }
 
 #[test]
+fn cmux_next_harness_health_npm_update_scratch_roots_are_isolated() {
+    let first = Scratch::new("same-name");
+    let marker = first.0.join("updated");
+    std::fs::write(&marker, "first").expect("write first fixture marker");
+
+    let second = Scratch::new("same-name");
+    assert_ne!(first.0, second.0, "same-name fixtures need distinct roots");
+    assert!(!second.0.join("updated").exists(), "a new root inherited a stale marker");
+    let second_root = second.0.clone();
+    drop(first);
+    assert!(second_root.is_dir(), "dropping one fixture removed another fixture");
+    drop(second);
+    assert!(!second_root.exists(), "fixture root was not cleaned up");
+}
+
+#[test]
 fn cmux_next_harness_health_npm_update_targets_the_detected_prefix_and_fork() {
     let root = Scratch::new("selected");
     let default = root.0.join("shell-default");
