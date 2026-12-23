@@ -69,6 +69,7 @@ import type { PullRequestAction } from "./usePullRequestActions";
 import type { MergeResult } from "./PullRequestMerge";
 import {
   QUICK_ACTION_DEFAULTS,
+  sameQuickActions,
   QUICK_ACTION_IDS,
   useQuickActions,
   withMode,
@@ -803,7 +804,7 @@ function customizeItems(
     id: "reset",
     label: t("header.quickActions.reset"),
     separatorBefore: true,
-    disabled: JSON.stringify(list) === JSON.stringify(QUICK_ACTION_DEFAULTS),
+    disabled: sameQuickActions(list, QUICK_ACTION_DEFAULTS),
     onSelect: () => save(QUICK_ACTION_DEFAULTS),
   });
   return items;

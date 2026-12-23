@@ -71,7 +71,7 @@ let current: readonly QuickAction[] = QUICK_ACTION_DEFAULTS;
 const listeners = new Set<() => void>();
 
 /// The host pushed `layout.json` (or `{}` when it was removed): the header follows at once.
-function sameQuickActions(a: readonly QuickAction[], b: readonly QuickAction[]): boolean {
+export function sameQuickActions(a: readonly QuickAction[], b: readonly QuickAction[]): boolean {
   if (a === b) return true;
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i += 1) {

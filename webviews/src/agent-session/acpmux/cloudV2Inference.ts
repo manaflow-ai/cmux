@@ -6,6 +6,7 @@
 // The answer arrives two ways: asked (`cloud_inference status|agree|revoke|team:on|team:off`, each answered on
 // `_meta["cmux.cloud"].inference`), and unasked when the bridge says it beside its machine list
 // (`_meta["cmux.cloud"].machines.inference`). `hear` takes either.
+import { sameJsonValue } from "../../sameJsonValue";
 import { useSyncExternalStore } from "react";
 import { CLOUD_INCLUDED_KEPT_KEY, keepCloudIncluded, keptCloudIncluded } from "./cloudIncludedKept";
 import { CLOUD_INFERENCE_OPTION, consentView, type ConsentPort, type InferenceTiers } from "./inferenceConsent";
@@ -740,68 +741,4 @@ export function useCloudInference(store: CloudInferenceStore = cloudInference): 
 }
 export function useInferenceConsentAsk(store: CloudInferenceStore = cloudInference): ConsentAsk | undefined {
   return useSyncExternalStore(store.subscribe, store.consent, store.consent);
-}
-
-function isOmittedJsonProp(value: unknown): boolean {
-  return value === undefined || typeof value === "function" || typeof value === "symbol";
-}
-
-function normalizeJsonValue(value: unknown, key: string): unknown {
-  let current = value;
-  if (current !== null && (typeof current === "object" || typeof current === "bigint")) {
-    const toJSON = (current as { toJSON?: unknown }).toJSON;
-    if (typeof toJSON === "function") current = toJSON.call(current, key);
-  }
-  if (current instanceof Number) return Number(current);
-  if (current instanceof String) return String(current);
-  if (current instanceof Boolean) return current.valueOf();
-  return current;
-}
-
-function sameNormalizedJsonValue(a: unknown, b: unknown, inArray: boolean): boolean {
-  if (typeof a === "bigint" || typeof b === "bigint") {
-    throw new TypeError("Do not know how to serialize a BigInt");
-  }
-  if (a === b) return true;
-  if (!inArray && (isOmittedJsonProp(a) || isOmittedJsonProp(b))) {
-    return isOmittedJsonProp(a) && isOmittedJsonProp(b);
-  }
-  const aNullish = a === null || (typeof a === "number" && !Number.isFinite(a)) || (inArray && isOmittedJsonProp(a));
-  const bNullish = b === null || (typeof b === "number" && !Number.isFinite(b)) || (inArray && isOmittedJsonProp(b));
-  if (aNullish || bNullish) return aNullish && bNullish;
-  if (typeof a !== "object" || typeof b !== "object") return false;
-  const aIsArr = Array.isArray(a);
-  if (aIsArr !== Array.isArray(b)) return false;
-  if (aIsArr) {
-    const arrA = a as readonly unknown[];
-    const arrB = b as readonly unknown[];
-    if (arrA.length !== arrB.length) return false;
-    for (let i = 0; i < arrA.length; i += 1) {
-      if (!sameJsonValue(arrA[i], arrB[i], String(i), true)) return false;
-    }
-    return true;
-  }
-  const objA = a as Record<string, unknown>;
-  const objB = b as Record<string, unknown>;
-  let aCount = 0;
-  for (const key in objA) {
-    if (!Object.prototype.hasOwnProperty.call(objA, key)) continue;
-    const va = normalizeJsonValue(objA[key], key);
-    if (isOmittedJsonProp(va)) continue;
-    aCount += 1;
-    if (!Object.prototype.hasOwnProperty.call(objB, key)) return false;
-    const vb = normalizeJsonValue(objB[key], key);
-    if (isOmittedJsonProp(vb) || !sameNormalizedJsonValue(va, vb, false)) return false;
-  }
-  let bCount = 0;
-  for (const key in objB) {
-    if (!Object.prototype.hasOwnProperty.call(objB, key)) continue;
-    if (!isOmittedJsonProp(normalizeJsonValue(objB[key], key))) bCount += 1;
-  }
-  return aCount === bCount;
-}
-
-function sameJsonValue(a: unknown, b: unknown, key = "", inArray = false): boolean {
-  if (a === b && (a === null || (typeof a !== "object" && typeof a !== "bigint"))) return true;
-  return sameNormalizedJsonValue(normalizeJsonValue(a, key), normalizeJsonValue(b, key), inArray);
 }

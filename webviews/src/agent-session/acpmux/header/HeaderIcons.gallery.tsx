@@ -1,6 +1,7 @@
 // l10n-allow-file: gallery fixtures (sample chat actions), not shipped UI.
 // The top-right thunderdome's contextual direction (headerRelevance.ts): today's row beside the two
 // contextual styles, in the moments that decide which icons are relevant.
+import { sameJsonValue } from "../../../sameJsonValue";
 import { createElement } from "react";
 import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
@@ -77,8 +78,7 @@ const expectShown =
   (...ids: string[]): Play =>
   async (ctx) => {
     const got = shown(ctx);
-    if (JSON.stringify(got) !== JSON.stringify(ids))
-      throw new Error(`expected ${ids.join(",")}, drew ${got.join(",")}`);
+    if (!sameJsonValue(got, ids)) throw new Error(`expected ${ids.join(",")}, drew ${got.join(",")}`);
   };
 
 // Peek at rest: the dormant icons hold their room, invisible; hovered: they fade in, nothing else moves.

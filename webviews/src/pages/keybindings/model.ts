@@ -1,5 +1,6 @@
 // Pure presentation model of the Keyboard Shortcuts page: sort, search, key filters, conflict
 // filter, selection and the Reset rule. The provider owns the table and the conflict facts.
+import { sameJsonValue } from "../../sameJsonValue";
 import type { Binding, BindingSource } from "./types";
 
 /** A filter on the keys: rows whose strokes start with (or equal) these strokes. */
@@ -564,29 +565,6 @@ export function keepUnchanged(previous: readonly Binding[], next: readonly Bindi
     out.push(old && sameBinding(old, paged) ? old : paged);
   }
   return out;
-}
-
-function sameJsonValue(a: unknown, b: unknown): boolean {
-  if (a === b) return true;
-  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
-  if (Array.isArray(a)) {
-    if (!Array.isArray(b) || a.length !== b.length) return false;
-    for (let i = 0; i < a.length; i += 1) if (!sameJsonValue(a[i], b[i])) return false;
-    return true;
-  }
-  if (Array.isArray(b)) return false;
-  const left = a as Record<string, unknown>;
-  const right = b as Record<string, unknown>;
-  let count = 0;
-  for (const key in left) {
-    if (!Object.prototype.hasOwnProperty.call(left, key) || left[key] === undefined) continue;
-    count += 1;
-    if (!Object.prototype.hasOwnProperty.call(right, key) || !sameJsonValue(left[key], right[key])) return false;
-  }
-  for (const key in right) {
-    if (Object.prototype.hasOwnProperty.call(right, key) && right[key] !== undefined) count -= 1;
-  }
-  return count === 0;
 }
 
 function sameBinding(a: Binding, b: Binding): boolean {

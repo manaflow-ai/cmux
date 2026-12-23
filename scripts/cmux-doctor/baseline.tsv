@@ -1,42 +1,5 @@
 # cmux-doctor baseline: one line per finding (rule, file, code). Only shrinks.
 # Rewrite with: python3 scripts/cmux-doctor/cmux-doctor.py --write-baseline
-json-stringify-equality	webviews/src/agent-session/acpmux/App.tsx	setRules((held) => (JSON.stringify(held) === JSON.stringify(next) ? held : next));
-json-stringify-equality	webviews/src/agent-session/acpmux/ComposerQueue.tsx	(now.images === entry.images || JSON.stringify(now.images) === JSON.stringify(entry.images)) &&
-json-stringify-equality	webviews/src/agent-session/acpmux/ComposerQueue.tsx	(now.inlineParts === entry.inlineParts || JSON.stringify(now.inlineParts) === JSON.stringify(entry.inlineParts));
-json-stringify-equality	webviews/src/agent-session/acpmux/chatDisplay.ts	const same = JSON.stringify(next) === JSON.stringify(current);
-json-stringify-equality	webviews/src/agent-session/acpmux/chatLayout.ts	if (JSON.stringify(next) === JSON.stringify(current)) return;
-json-stringify-equality	webviews/src/agent-session/acpmux/cloudChatRecovery.ts	JSON.stringify(value.account) !== JSON.stringify(identity.account)
-json-stringify-equality	webviews/src/agent-session/acpmux/cloudMachines.ts	if (JSON.stringify(next) === JSON.stringify(accountTeams)) return;
-json-stringify-equality	webviews/src/agent-session/acpmux/cloudMachines.ts	if (JSON.stringify(next) === JSON.stringify(machines)) return;
-json-stringify-equality	webviews/src/agent-session/acpmux/cloudV2Inference.ts	if (!tiers || JSON.stringify(tiers) === JSON.stringify(this.tiers)) return;
-json-stringify-equality	webviews/src/agent-session/acpmux/cloudV2Inference.ts	if (JSON.stringify(fresh) === JSON.stringify(shown.tiers)) return;
-json-stringify-equality	webviews/src/agent-session/acpmux/composer/extensionCommands.ts	if (!this.active || reading !== this.reading || JSON.stringify(next) === JSON.stringify(this.reply)) return;
-json-stringify-equality	webviews/src/agent-session/acpmux/direct/orderedRows.ts	return a.background === b.background || JSON.stringify(a.background) === JSON.stringify(b.background);
-json-stringify-equality	webviews/src/agent-session/acpmux/forkTail.ts	if (JSON.stringify(kept.msg) !== JSON.stringify(event.msg)) return false;
-json-stringify-equality	webviews/src/agent-session/acpmux/handoff/mock.ts	JSON.stringify(refs) !== JSON.stringify(record.capsule.memoryRefs) ||
-json-stringify-equality	webviews/src/agent-session/acpmux/header/ChatHeaderTools.tsx	disabled: JSON.stringify(list) === JSON.stringify(QUICK_ACTION_DEFAULTS),
-json-stringify-equality	webviews/src/agent-session/acpmux/header/HeaderIcons.gallery.tsx	if (JSON.stringify(got) !== JSON.stringify(ids))
-json-stringify-equality	webviews/src/agent-session/acpmux/header/headerState.ts	if (JSON.stringify(next) === JSON.stringify(current)) return;
-json-stringify-equality	webviews/src/agent-session/acpmux/header/quickActions.ts	if (JSON.stringify(next) === JSON.stringify(current)) return;
-json-stringify-equality	webviews/src/agent-session/acpmux/newtab/steadyRows.ts	return left === right || JSON.stringify(left) === JSON.stringify(right);
-json-stringify-equality	webviews/src/agent-session/acpmux/sessionAuth.ts	previous?.selection !== selection && before && JSON.stringify(before) === JSON.stringify(auth)
-json-stringify-equality	webviews/src/agent-session/acpmux/sessionList.ts	JSON.stringify(this.fields(before)) !== JSON.stringify(this.fields(entry))
-json-stringify-equality	webviews/src/agent-session/acpmux/sessionPages.ts	JSON.stringify({ ...a, updatedAt: 0 }) === JSON.stringify({ ...b, updatedAt: 0 });
-json-stringify-equality	webviews/src/agent-session/shared/harnessIcons.ts	a === b || (!!a && !!b && JSON.stringify(a) === JSON.stringify(b));
-json-stringify-equality	webviews/src/annotations/ViewerSendDock.tsx	setList((current) => (JSON.stringify(current) === JSON.stringify(next) ? current : next));
-json-stringify-equality	webviews/src/pages/artifacts/store.ts	return old && JSON.stringify(old) === JSON.stringify(commit) ? old : commit;
-json-stringify-equality	webviews/src/pages/chief-views/model.ts	if (previous === next || JSON.stringify(previous) === JSON.stringify(next)) return previous;
-json-stringify-equality	webviews/src/pages/cloud/environmentModel.ts	JSON.stringify(secretDelivery(row)) !==
-json-stringify-equality	webviews/src/pages/cloud/environmentModel.ts	if (JSON.stringify(network) !== JSON.stringify(original.network)) patch.network = network;
-json-stringify-equality	webviews/src/pages/cloud/environmentModel.ts	if (JSON.stringify(nextFiles) !== JSON.stringify(prevFiles)) patch.files = nextFiles;
-json-stringify-equality	webviews/src/pages/cloud/environmentModel.ts	if (JSON.stringify(variables) !== JSON.stringify(original.env_vars)) patch.env_vars = variables;
-json-stringify-equality	webviews/src/pages/cloud/mockProvider.ts	if (index >= 0 && JSON.stringify(this.machines[index]) === JSON.stringify(machine)) return;
-json-stringify-equality	webviews/src/pages/cloud/model.ts	return old && JSON.stringify(old) === JSON.stringify(machine) ? old : machine;
-json-stringify-equality	webviews/src/pages/debug-settings/mockProvider.ts	const same = (a: TunableValue, b: TunableValue) => JSON.stringify(a) === JSON.stringify(b);
-json-stringify-equality	webviews/src/pages/editor/view.ts	const languagesChanged = JSON.stringify(look.languages ?? null) !== JSON.stringify(this.look.languages ?? null);
-json-stringify-equality	webviews/src/pages/feed/store.ts	if (JSON.stringify(route) === JSON.stringify(before)) {
-json-stringify-equality	webviews/src/pages/home-channels/home-channels.gallery.tsx	if (JSON.stringify(host.actions) !== JSON.stringify([{ action: NEW_CLOUD_MACHINE }]))
-json-stringify-equality	webviews/src/pages/home-channels/home-channels.gallery.tsx	if (envelope.t !== "ok" || JSON.stringify(actual) !== JSON.stringify(expected))
 json-stringify-equality	webviews/src/pages/settings/appearanceHistory.ts	return a.customized === b.customized && JSON.stringify(a.value) === JSON.stringify(b.value);
 json-stringify-equality	webviews/src/pages/settings/components/CustomizeLibraryCard.tsx	return old && JSON.stringify(old) === JSON.stringify(entry) ? old : entry;
 json-stringify-equality	webviews/src/pages/settings/components/ExtensionsCard.tsx	const same = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
@@ -47,8 +10,6 @@ json-stringify-equality	webviews/src/pages/settings/mockProvider.ts	for (const [
 json-stringify-equality	webviews/src/pages/settings/queries.ts	customized: JSON.stringify(value) !== JSON.stringify(row.default),
 json-stringify-equality	webviews/src/pages/settings/queries.ts	return a === b || JSON.stringify(a) === JSON.stringify(b);
 json-stringify-equality	webviews/src/pages/settings/store.ts	if ((row?.customized ?? false) === was.customized && JSON.stringify(row?.value) === JSON.stringify(was.value))
-json-stringify-equality	webviews/src/pages/stash/model.ts	const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-json-stringify-equality	webviews/src/ui/highlightContrast.ts	if (stops.length && stops.every((stop) => stop && JSON.stringify(stop) === JSON.stringify(stops[0])))
 per-item-resize-observer	webviews/src/App.tsx	const observer = new ResizeObserver(([entry]) =>
 per-item-resize-observer	webviews/src/agent-session/acpmux/ComposerQueue.tsx	const observer = new ResizeObserver(() => {
 per-item-resize-observer	webviews/src/agent-session/acpmux/ComposerQueue.tsx	const rows = new ResizeObserver(() => fit(current));
