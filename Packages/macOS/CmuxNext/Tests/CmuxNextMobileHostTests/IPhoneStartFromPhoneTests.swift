@@ -106,6 +106,23 @@ import Testing
         #expect(login.calls == ["unregister"])
     }
 
+    @Test func explicitOffRemovesPendingApprovalBeforeAccountRestore() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let login = Login()
+        login.status = .requiresApproval
+        let host = Self.host(login: login, directory: directory)
+        defer { host.stop() }
+        host.follow(allowed: { true })
+        try await Self.until { host.allowedRead }
+        host.standby.follow({ false }, host: host)
+        try await Self.until { host.standby.applies == false }
+        host.accountChanged(Self.account)
+        host.accountChanged(nil)
+        #expect(login.calls == ["unregister"])
+        #expect(login.statusReads == 1)
+    }
+
     @Test func theLoginItemFollowsTheSettingOnlyWhileItApplies() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
