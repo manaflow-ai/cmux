@@ -744,7 +744,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
         // tab's title) does not re-run it (`DormantGate`).
         let hidden = zoomState.phase == .overview ? (staticCardID == activeID || gridDrawsActive ? nil : activeID) : (zoomTabId ?? activeID)
         DormantGate(dormant: !overviewVisible) {
-        TabOverview(source: source, selecting: $selectingTabs, layout: overviewLayout, shown: overviewShown, chrome: zoomDriver.chrome,
+        TabOverview(source: source, selecting: $selectingTabs, layout: overviewLayout, shown: overviewShown, chrome: zoomDriver,
                     swipes: cardSwipes,
                     // On phones the page layer normally draws the active
                     // tab's card live on the settled grid. On the

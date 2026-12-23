@@ -22,7 +22,7 @@ import UIKit
     private func context(_ source: ClosedPageFreedTests.PageSource, _ calls: Calls, selecting: Bool,
                          interactive: Bool, swipes: CardSwipeState) -> GridCardContext<ClosedPageFreedTests.PageSource> {
         GridCardContext(
-            source: source, swipes: swipes,
+            source: source, swipes: swipes, chrome: TabZoomDriver(),
             layout: OverviewLayout(size: CGSize(width: 402, height: 874), safeTop: 62, safeBottom: 34, count: 1),
             theme: TabsKitTheme(), selecting: selecting, gridInteractive: interactive, swipeInteractive: true,
             hiddenTabId: nil,

@@ -14,6 +14,8 @@ import UIKit
 struct GridCardContext<Source: TabsDataSource> {
     let source: Source
     let swipes: CardSwipeState
+    /// The cards' title and close button fade, read only by those views (`CardChromeSource`).
+    let chrome: any CardChromeSource
     let layout: OverviewLayout
     let theme: TabsKitTheme
     let selecting: Bool
@@ -131,8 +133,7 @@ extension GridCardContext {
         TabCard(title: tab.title, systemImage: tab.systemImage, pageSize: layout.size,
                 shownMinX: layout.shownMinX, shownWidth: layout.shownWidth, width: r.width, height: r.height,
                 radius: layout.cardRadius, closeInset: closeInset, showsClose: !m.selecting,
-                selected: m.selecting ? m.selected : nil, closeOpacity: m.closeOpacity,
-                titleOpacity: m.titleOpacity, titleOffset: m.titleOffset,
+                selected: m.selecting ? m.selected : nil, chrome: chrome,
                 contentHidden: m.contentHidden,
                 onOpen: { live.context?.cardOpened(id) },
                 onClose: { Task { _ = await live.context?.closeTapped(id) } }) {

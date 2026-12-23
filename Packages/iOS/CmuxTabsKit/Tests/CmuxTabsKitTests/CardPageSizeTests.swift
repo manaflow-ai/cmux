@@ -35,7 +35,7 @@ import UIKit
         let seen = Seen()
         let page = CGSize(width: 874, height: 402)
         let window = await host(TabCard(title: "t", systemImage: "doc", pageSize: page, width: 177, height: 249, radius: 12,
-                                        showsClose: true, closeOpacity: 1, titleOpacity: 1, onClose: {}) { Probe(seen: seen) },
+                                        showsClose: true, chrome: TabZoomDriver(), onClose: {}) { Probe(seen: seen) },
                                 size: CGSize(width: 402, height: 874))
         defer { window.isHidden = true }
         #expect(seen.sizes.last == page, "seen \(seen.sizes)")

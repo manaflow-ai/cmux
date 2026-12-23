@@ -14,7 +14,7 @@ struct GridCardModelTests {
                         selection: TabSelection = TabSelection()) -> [GridCardModel] {
         tabs.enumerated().map { i, tab in
             GridCardModel.make(tab: tab, index: i, departedRect: nil, layout: layout, hiddenTabId: hidden,
-                               chrome: CardChrome(), dragging: dragging, held: tab.id == hidden,
+                               dragging: dragging, held: tab.id == hidden,
                                selecting: selecting, selection: selection, canReorder: true)
         }
     }
