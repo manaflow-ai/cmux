@@ -10,6 +10,7 @@ import CmuxNextBridge
 import CmuxNextBrowser
 import CmuxNextBrowserHistory
 import CmuxNextChromiumWarmup
+import CmuxNextClassic
 import CmuxNextCloud
 import CmuxNextCloudUI
 import CmuxNextCompat
@@ -478,7 +479,7 @@ final class AppServices {
     /// Quit: origin, the keep-or-end sheet and the end of the local sessions.
     private(set) lazy var quit = QuitCoordinator(services: self)
     /// cmux Classic's windows in this process (File > New Classic Window); nothing loads before the first.
-    private(set) lazy var classic = ClassicWindows()
+    private(set) lazy var classic = ClassicWindows(menuTitles: { ["file": Strings.menuFile, "view": Strings.menuView, "window": Strings.menuWindow, "help": Strings.menuHelp] })
     /// Background mode (cx-ghagp): no window open means no Dock icon or Cmd-Tab entry, and a menu bar item instead.
     /// Only the process's own services drive it, and not while quitting (window teardown runs inside a quit).
     private(set) lazy var background = BackgroundActivation(registry: registry, icon: MenuBarIcon().image(), mayEnter: { [weak self] in

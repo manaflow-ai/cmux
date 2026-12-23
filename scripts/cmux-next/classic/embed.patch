@@ -1429,7 +1429,7 @@ index 968299938a47..f47b7b9d6599 100644
                FileManager.default.isExecutableFile(atPath: cliURL.path) else {
              if presentsFailureAlert {
 diff --git a/Sources/CmuxMain.swift b/Sources/CmuxMain.swift
-index b2b59ec9fade..2f7a80171386 100644
+index b2b59ec9fade..4e3f61f37f91 100644
 --- a/Sources/CmuxMain.swift
 +++ b/Sources/CmuxMain.swift
 @@ -1,73 +1,266 @@
@@ -1477,7 +1477,7 @@ index b2b59ec9fade..2f7a80171386 100644
 +    func owns(_ window: NSWindow) -> Bool
 +    var hasWindows: Bool { get }
 +    func bringForward()
-+    func menuBar(appItems: [NSMenuItem], editMenu: NSMenu, windowItems: [NSMenuItem]) -> NSMenu?
++    func menuBar(titles: [String: String], appItems: [NSMenuItem], editMenu: NSMenu, windowItems: [NSMenuItem]) -> NSMenu?
 +    func prepareToQuit(asking: Bool, reply: @escaping (Bool) -> Void)
 +    func willTerminate()
 +    func open(_ url: URL) -> Bool
@@ -1530,9 +1530,9 @@ index b2b59ec9fade..2f7a80171386 100644
 +
 +    /// The menu bar while a Classic window is key. `appItems` and `windowItems` are the host's own rows
 +    /// (About, Hide, Quit; Minimize, Zoom); `editMenu` is its standard Edit menu.
-+    func menuBar(appItems: [NSMenuItem], editMenu: NSMenu, windowItems: [NSMenuItem]) -> NSMenu? {
++    func menuBar(titles: [String: String], appItems: [NSMenuItem], editMenu: NSMenu, windowItems: [NSMenuItem]) -> NSMenu? {
 +        guard let app, #available(macOS 14.4, *) else { return nil }
-+        return ClassicMenuBar.make(app: app, appItems: appItems, editMenu: editMenu, windowItems: windowItems)
++        return ClassicMenuBar.make(app: app, titles: titles, appItems: appItems, editMenu: editMenu, windowItems: windowItems)
      }
  
 -    /// Runs the ordered startup steps shared by the process entry point and its
@@ -1663,7 +1663,7 @@ index b2b59ec9fade..2f7a80171386 100644
 +    private static var tracking: (any NSObjectProtocol)?
 +
 +    @available(macOS 14.4, *)
-+    static func make(app: cmuxApp, appItems: [NSMenuItem], editMenu: NSMenu, windowItems: [NSMenuItem]) -> NSMenu {
++    static func make(app: cmuxApp, titles: [String: String], appItems: [NSMenuItem], editMenu: NSMenu, windowItems: [NSMenuItem]) -> NSMenu {
 +        let bar = NSMenu()
 +        func add(_ title: String, _ menu: NSMenu) {
 +            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
@@ -1683,7 +1683,7 @@ index b2b59ec9fade..2f7a80171386 100644
 +            Divider()
 +            HostRows(items: Array(appItems.dropFirst()))
 +        })
-+        add(String(localized: "menu.file.title", defaultValue: "File"), rows {
++        add(titles["file"] ?? "", rows {
 +            app.classicNewItems
 +            Divider()
 +            app.classicCloseItems
@@ -1693,18 +1693,18 @@ index b2b59ec9fade..2f7a80171386 100644
 +        editMenu.addItem(.separator())
 +        editMenu.addItem(find)
 +        add(editMenu.title, editMenu)
-+        add(String(localized: "menu.view.title", defaultValue: "View"), rows { app.classicViewItems })
++        add(titles["view"] ?? "", rows { app.classicViewItems })
 +        add(String(localized: "menu.notifications.title", defaultValue: "Notifications"), rows { app.classicNotificationItems })
 +        add(String(localized: "menu.history.title", defaultValue: "History"), rows { app.classicHistoryItems })
 +        if CloudMenuModel.shared.isFeatureEnabled {
 +            add(String(localized: "menu.cloud.title", defaultValue: "Cloud"), rows { app.classicCloudItems })
 +        }
-+        add(String(localized: "menu.window.title", defaultValue: "Window"), rows {
++        add(titles["window"] ?? "", rows {
 +            HostRows(items: windowItems)
 +            Divider()
 +            app.classicWindowItems
 +        })
-+        add(String(localized: "menu.help.title", defaultValue: "Help"), rows { app.classicHelpItems })
++        add(titles["help"] ?? "", rows { app.classicHelpItems })
 +
 +        if tracking == nil {
 +            tracking = NotificationCenter.default.addObserver(

@@ -1,6 +1,6 @@
-import AppKit
-import CmuxNextNotifications
+package import AppKit
 import os
+package import UserNotifications
 
 /// cmux Classic's windows beside this app's own (File > New Classic Window; plans/cmux-next/classic-side-by-side.md).
 ///
@@ -9,8 +9,9 @@ import os
 /// window. From then on its windows get their events untouched, bring their own menu bar while one is key, and are
 /// asked before a quit.
 @MainActor
-final class ClassicWindows {
+package final class ClassicWindows {
     private let bundleURL: URL?
+    private let menuTitles: () -> [String: String]
     private var entry: (any ClassicEntryPoint)?
     private var opening: Task<String?, Never>?
     private var observers: [any NSObjectProtocol] = []
@@ -27,17 +28,19 @@ final class ClassicWindows {
         let help: NSMenu?
     }
 
-    init(plugIns: URL? = Bundle.main.builtInPlugInsURL) {
+    /// `menuTitles`: this app's own titles for `file`, `view`, `window` and `help`, read when Classic's menu bar is made.
+    package init(plugIns: URL? = Bundle.main.builtInPlugInsURL, menuTitles: @escaping () -> [String: String]) {
+        self.menuTitles = menuTitles
         let url = plugIns?.appendingPathComponent("CmuxClassic.bundle", isDirectory: true)
         bundleURL = url.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
     }
 
     /// Whether this build carries Classic.
-    var isBundled: Bool { bundleURL != nil }
-    var unavailableReason: String? { isBundled ? nil : ClassicStrings.notBundled }
+    package var isBundled: Bool { bundleURL != nil }
+    package var unavailableReason: String? { isBundled ? nil : ClassicStrings.notBundled }
 
     /// Opens a Classic window; the reason when it could not.
-    func openWindow() async -> String? {
+    package func openWindow() async -> String? {
         if let entry { entry.openWindow(); return nil }
         // A second press while Classic loads waits for the same start.
         if let opening { return await opening.value }
@@ -73,14 +76,8 @@ final class ClassicWindows {
     }
 
     /// Follows the key window from here on.
-    func begin(_ entry: any ClassicEntryPoint) {
+    package func begin(_ entry: any ClassicEntryPoint) {
         self.entry = entry
-        DesktopNotifier.otherOwner = { [weak self] response, completion in
-            guard let entry = self?.entry,
-                  entry.ownsNotification(category: response.notification.request.content.categoryIdentifier) else { return false }
-            entry.receive(response, completion: completion)
-            return true
-        }
         let center = NotificationCenter.default
         observers = [
             center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: nil) { [weak self] note in
@@ -95,9 +92,9 @@ final class ClassicWindows {
         becameKey(NSApp?.keyWindow)
     }
 
-    var hasWindows: Bool { entry?.hasWindows ?? false }
+    package var hasWindows: Bool { entry?.hasWindows ?? false }
 
-    func owns(_ window: NSWindow?) -> Bool {
+    package func owns(_ window: NSWindow?) -> Bool {
         guard let entry, let window else { return false }
         return entry.owns(window)
     }
@@ -120,7 +117,9 @@ final class ClassicWindows {
         guard hostMenus == nil, let entry, let app = NSApp, let host = app.mainMenu else { return }
         if classicMenus == nil {
             let parts = ClassicMenuParts(host: host, windows: app.windowsMenu)
-            guard let bar = entry.menuBar(appItems: parts.app, editMenu: parts.edit, windowItems: parts.window) else { return }
+            guard let bar = entry.menuBar(
+                titles: menuTitles(), appItems: parts.app, editMenu: parts.edit, windowItems: parts.window
+            ) else { return }
             classicMenus = MenuBar(main: bar, windows: bar.items.dropLast().last?.submenu, help: bar.items.last?.submenu)
         }
         guard let classicMenus else { return }
@@ -143,23 +142,30 @@ final class ClassicWindows {
     // MARK: The app's own events
 
     /// A Dock click: Classic's window when it was in front, or when this app has none to show.
-    func reopen(hostHasWindow: Bool) -> Bool {
+    package func reopen(hostHasWindow: Bool) -> Bool {
         guard let entry, entry.hasWindows, wasFront || !hostHasWindow else { return false }
         entry.bringForward()
         return true
     }
 
     /// Classic's question and last save, before this app's own quit steps. False: the person cancelled the quit.
-    func readyToQuit(asking: Bool) async -> Bool {
+    package func readyToQuit(asking: Bool) async -> Bool {
         guard let entry else { return true }
         return await withCheckedContinuation { continuation in
             entry.prepareToQuit(asking: asking) { continuation.resume(returning: $0) }
         }
     }
 
-    func willTerminate() { entry?.willTerminate() }
+    package func willTerminate() { entry?.willTerminate() }
 
-    func opens(_ url: URL) -> Bool { entry?.open(url) ?? false }
+    package func opens(_ url: URL) -> Bool { entry?.open(url) ?? false }
+
+    /// A click on a banner Classic posted: true when Classic took it and calls `completion` itself.
+    package func takes(_ response: UNNotificationResponse, completion: @escaping () -> Void) -> Bool {
+        guard let entry, entry.ownsNotification(category: response.notification.request.content.categoryIdentifier) else { return false }
+        entry.receive(response, completion: completion)
+        return true
+    }
 }
 
 /// This app's rows that Classic's menu bar shows too: About, Hide and Quit; Edit; Minimize and Zoom.

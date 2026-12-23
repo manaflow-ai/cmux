@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextActions
 @testable import CmuxNextApp
+import CmuxNextClassic
 import Testing
 import UserNotifications
 
@@ -20,7 +21,7 @@ import UserNotifications
         func owns(_ window: NSWindow) -> Bool { window is ClassicWindow }
         var hasWindows: Bool { !windows.isEmpty }
         func bringForward() { broughtForward += 1 }
-        func menuBar(appItems: [NSMenuItem], editMenu: NSMenu, windowItems: [NSMenuItem]) -> NSMenu? {
+        func menuBar(titles: [String: String], appItems: [NSMenuItem], editMenu: NSMenu, windowItems: [NSMenuItem]) -> NSMenu? {
             parts = (appItems, editMenu, windowItems)
             return bar
         }
@@ -48,7 +49,7 @@ import UserNotifications
         defer { (app.mainMenu, app.windowsMenu, app.helpMenu) = saved }
         let host = MainMenu.make(registry: .standard())
         app.mainMenu = host
-        let entry = Entry(), classic = ClassicWindows(plugIns: nil)
+        let entry = Entry(), classic = ClassicWindows(plugIns: nil, menuTitles: { [:] })
         classic.begin(entry)
         let old = Self.window(ClassicWindow.self), new = Self.window(NSWindow.self)
         entry.windows = [old]
@@ -74,7 +75,7 @@ import UserNotifications
         defer { (app.mainMenu, app.windowsMenu, app.helpMenu) = saved }
         let host = MainMenu.make(registry: .standard())
         app.mainMenu = host
-        let entry = Entry(), classic = ClassicWindows(plugIns: nil)
+        let entry = Entry(), classic = ClassicWindows(plugIns: nil, menuTitles: { [:] })
         classic.begin(entry)
         let old = Self.window(ClassicWindow.self)
         entry.windows = [old]
@@ -89,7 +90,7 @@ import UserNotifications
 
     /// Classic's Cancel refuses the whole quit; an app that never opened Classic is not held.
     @Test func classicCanRefuseAQuit() async {
-        let entry = Entry(), classic = ClassicWindows(plugIns: nil)
+        let entry = Entry(), classic = ClassicWindows(plugIns: nil, menuTitles: { [:] })
         #expect(await classic.readyToQuit(asking: true))
         classic.begin(entry)
         entry.quits = false
@@ -101,7 +102,7 @@ import UserNotifications
 
     /// A Dock click brings back the window that was in front, whichever app version it belongs to.
     @Test func aDockClickReturnsToTheFrontWindow() {
-        let entry = Entry(), classic = ClassicWindows(plugIns: nil)
+        let entry = Entry(), classic = ClassicWindows(plugIns: nil, menuTitles: { [:] })
         classic.begin(entry)
         let old = Self.window(ClassicWindow.self), new = Self.window(NSWindow.self)
         entry.windows = [old]
@@ -115,7 +116,7 @@ import UserNotifications
 
     /// A build without Classic says so and shows no menu row.
     @Test func aBuildWithoutClassicHasNoRow() async {
-        let registry = ActionRegistry.standard(), classic = ClassicWindows(plugIns: nil)
+        let registry = ActionRegistry.standard(), classic = ClassicWindows(plugIns: nil, menuTitles: { [:] })
         ClassicWindowHandlers.bind(into: registry, classic: classic)
         #expect(classic.unavailableReason != nil)
         #expect(await classic.openWindow() == classic.unavailableReason)
