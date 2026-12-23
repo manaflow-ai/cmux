@@ -1,0 +1,36 @@
+# ci-guards.yml (workflow-guard-source-lints + workflow-guard-tests) guard structure and
+# dispatch work-item lint unit suites: runs test_ci_source_lint_guard_structure.py,
+# test_lint_stored_dispatch_work_items.py, and test_ci_guard_check_isolation.py directly
+# in the step-table linux job and land gates.
+[step.ci-guard-structure-unit]
+job = "linux"
+# reads_diff = false: pure-tree Python unittest suites over ci-guards.yml, lint-stored-dispatch-work-items.py, and runner-guard isolation; never reads git diff or HEAD^1.
+reads_diff = false
+tier = "push"
+land_gate = true
+pr_scope = false
+alone = false
+timeout = 120
+title = "CI guard structure, dispatch lint, and check isolation unit tests"
+about = "run source-lint structure, stored dispatch work-item lint, and guard check isolation unit tests from ci-guards.yml"
+needs = []
+inputs = [
+  "ci/steps.d/ci-guard-structure-unit.toml",
+  ".github/workflows/ci-guards.yml",
+  "scripts/lint-stored-dispatch-work-items.py",
+  "scripts/ci/base_red_excuse.py",
+  "tests/guard_child_env.py",
+  "tests/test_ci_self_hosted_guard.sh",
+  "tests/test_ci_source_lint_guard_structure.py",
+  "tests/test_lint_stored_dispatch_work_items.py",
+  "tests/test_ci_guard_check_isolation.py",
+]
+ignore = [
+  "**/*.md",
+]
+run = '''
+set -euo pipefail
+python3 tests/test_ci_source_lint_guard_structure.py
+python3 tests/test_lint_stored_dispatch_work_items.py
+python3 tests/test_ci_guard_check_isolation.py
+'''
