@@ -1,5 +1,5 @@
 public import CmuxNextSettings
-public import Foundation
+import Foundation
 
 /// The owner side of one or more page namespaces: a relay to the daemon (`cmux.history.*` ->
 /// `history.*` v2 ops) or the app's native UI ops. Providers never see a call the page's

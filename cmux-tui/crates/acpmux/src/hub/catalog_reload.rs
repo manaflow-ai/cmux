@@ -71,6 +71,7 @@ impl Hub {
             let crate::config::Config {
                 harnesses,
                 default_harness,
+                default_machine,
                 defaults,
                 session,
                 presets,
@@ -265,6 +266,9 @@ impl Hub {
             // On starts its timer below (`start_auto_evacuate`); its next tick reads the new
             // setting, and off ends it there (`auto_evacuate.rs`).
             current.auto_evacuate = auto_evacuate;
+            *self.default_machine.lock().unwrap_or_else(|e| e.into_inner()) =
+                default_machine.clone();
+            current.default_machine = default_machine;
             let start_changed = current.default_permission_mode != default_permission_mode;
             current.default_permission_mode = default_permission_mode;
             if start_changed || harness_modes_changed {

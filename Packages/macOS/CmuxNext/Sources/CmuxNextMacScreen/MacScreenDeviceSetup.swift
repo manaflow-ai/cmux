@@ -1,4 +1,4 @@
-public import CmuxNextDaemon
+import CmuxNextDaemon
 public import CmuxNextDaemonService
 import Foundation
 public import Observation

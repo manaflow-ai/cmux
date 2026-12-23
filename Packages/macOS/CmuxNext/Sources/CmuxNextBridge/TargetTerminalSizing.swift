@@ -1,5 +1,5 @@
 public import CmuxNextDaemon
-public import CmuxNextDesign
+import CmuxNextDesign
 public import CmuxNextLayout
 import CmuxNextTabs
 public import CoreGraphics

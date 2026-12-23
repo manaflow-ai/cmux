@@ -1,3 +1,4 @@
+#if canImport(CoreGraphics)
 import CoreGraphics
 import CoreText
 import Foundation
@@ -9,7 +10,10 @@ import Foundation
 /// right, each a touch lower and turned outward. A thin ring is cut out of the side tiles around the
 /// middle one, so it reads on any surface. Two agents: the second behind, to the right; one is a
 /// single tile. Each tile is the agent's own colour (``Tile``), its logo drawn as vectors at the
-/// context's resolution. The iPhone app only (Aziz 2026-12-18: "its only for the ios app"; the Mac
+/// context's resolution. Every tile is the same rounded square (``tilePath(half:)``) with the same
+/// hairline border (``border(fill:dark:)``), whatever the brand: a brand's own tile is clipped to it, so
+/// no agent's tile reads bigger, smaller or squarer than another's (Aziz 2026-12-21: "all the squares
+/// should be equal dims but codex's is clearly smaller making it look so tight"). The iPhone app only (Aziz 2026-12-18: "its only for the ios app"; the Mac
 /// keeps its single icon): its views, system menus and SwiftUI all draw it through
 /// ``draw(in:size:dark:flipped:)``, so they all match.
 ///
@@ -23,8 +27,12 @@ import Foundation
 public struct AgentTrio: Equatable, Sendable {
     /// Shown before the daemon's `newChatTrio` arrives.
     public static let placeholder = ["claude", "codex", "gemini"]
-    /// The center-to-center distance between two tiles, as a share of a tile's side.
-    public static let step: CGFloat = 0.78
+    /// The center-to-center distance between two tiles, as a share of a tile's side. 0.86: a tile
+    /// behind shows 80% of its width past the front tile and its ring, so it reads as the same
+    /// square as the front one, not a sliver (at 0.78 it showed 72%, and Codex's knot touched both
+    /// of its edges). Aziz 2026-12-21 picked this over 0.92, with every logo centered in its whole
+    /// tile (``markRect(agent:size:)``).
+    public static let step: CGFloat = 0.86
     /// How far a side tile sits below the middle one, as a share of a tile's side.
     public static let drop: CGFloat = 0.13
     /// A side tile's turn outward, in degrees.
@@ -33,9 +41,12 @@ public struct AgentTrio: Equatable, Sendable {
     public static let corner: CGFloat = 0.24
     /// The logo's side inside its tile, as a share of the tile's.
     public static let markShare: CGFloat = 0.6
-    /// How far, as a share of a tile, a tile behind moves its logo away from the front tile, toward
-    /// the middle of the part that shows, so a wide mark (Amp's wordmark) is not cut by the front tile.
-    public static let nudge: CGFloat = 0.1
+    /// How far every tile's hairline is from its own fill, in CIE lightness (L*, 0 to 100):
+    /// lighter on a dark surface, darker on a light one. A fixed white line read as a thick grey
+    /// outline on Codex's black tile and vanished on Claude's orange one (Aziz 2026-12-21: "i feel
+    /// like the openai border is thicker than other borders"); the same step in L* reads the same
+    /// on every colour.
+    public static let borderContrast: CGFloat = 8
     /// The ring cut out of the tiles behind the middle one, as a share of a tile's side (at least 0.75 pt).
     public static let ring: CGFloat = 0.055
     /// A mark whose ink reads smaller than its box (Gemini's thin four-point star) is drawn this much
@@ -59,12 +70,11 @@ public struct AgentTrio: Equatable, Sendable {
     }
 
     /// How a tile is painted: its fill, and its logo in the brand's own colours or in one colour.
+    /// The border is not the brand's: every tile's is the same step from its fill (``border(fill:dark:)``).
     struct Tile {
         let fill: CGColor
         /// nil: the logo in its brand colours (a multicolour mark on a white tile); else this colour.
         let mark: CGColor?
-        /// Whether the tile wants a hairline to stand off a surface of its own lightness.
-        let edge: Bool
 
         /// The rule: a brand with its own tile keeps it; a multicolour mark (per-path tones or
         /// gradients) sits on white; a one-colour brand fills the tile with its colour under a white
@@ -72,17 +82,17 @@ public struct AgentTrio: Equatable, Sendable {
         init(agent: String, dark: Bool) {
             let white = CGColor(gray: 1, alpha: 1), black = CGColor(gray: 0, alpha: 1)
             guard let spec = AgentBrandCatalog.spec(forAgent: agent) else {
-                (fill, mark, edge) = (CGColor(gray: 0.56, alpha: 1), white, false)
+                (fill, mark) = (CGColor(gray: 0.56, alpha: 1), white)
                 return
             }
             if let tile = spec.tile {
-                (fill, mark, edge) = (Self.color(tile.tone.rgb(dark: dark)), nil, false)
+                (fill, mark) = (Self.color(tile.tone.rgb(dark: dark)), nil)
             } else if !spec.overlays.isEmpty || spec.paths.contains(where: { $0.tone != nil }) {
-                (fill, mark, edge) = (white, nil, !dark)
+                (fill, mark) = (white, nil)
             } else if spec.tone.light == spec.tone.dark, (0.08...0.92).contains(Self.luminance(spec.tone.light)) {
-                (fill, mark, edge) = (Self.color(spec.tone.light), white, false)
+                (fill, mark) = (Self.color(spec.tone.light), white)
             } else {
-                (fill, mark, edge) = (black, white, dark)
+                (fill, mark) = (black, white)
             }
         }
 
@@ -161,14 +171,16 @@ public struct AgentTrio: Equatable, Sendable {
         // One layer, so the ring clears only the tiles behind, never the surface under the trio.
         context.beginTransparencyLayer(auxiliaryInfo: nil)
         defer { context.endTransparencyLayer() }
-        let ring = max(0.75, size * Self.ring)
+        let ring = Self.ringWidth(size: size)
         let tiles = logos(size: size)
+        let line = Self.borderWidth(size: size)
         for (index, logo) in tiles.enumerated() {
             context.saveGState()
             context.translateBy(x: logo.center.x, y: logo.center.y)
             context.rotate(by: logo.tilt)
             let half = logo.side / 2
-            if index == tiles.count - 1, tiles.count > 1 {
+            let isFront = index == tiles.count - 1
+            if isFront, tiles.count > 1 {
                 context.saveGState()
                 context.setBlendMode(.clear)
                 context.addPath(Self.tilePath(half: half + ring))
@@ -176,24 +188,23 @@ public struct AgentTrio: Equatable, Sendable {
                 context.restoreGState()
             }
             let tile = Tile(agent: logo.agent, dark: dark)
-            context.addPath(Self.tilePath(half: half))
+            let square = Self.tilePath(half: half)
+            context.addPath(square)
             context.setFillColor(tile.fill)
             context.fillPath()
-            if tile.edge {
-                context.addPath(Self.tilePath(half: half - 0.25))
-                context.setStrokeColor(CGColor(gray: dark ? 1 : 0, alpha: dark ? 0.2 : 0.14))
-                context.setLineWidth(0.5)
-                context.strokePath()
-            }
-            let side = logo.side * Self.markShare * Self.optical(logo.agent)
-            let front = tiles[tiles.count - 1].center.x
-            let shift = index == tiles.count - 1 ? 0 : (logo.center.x < front ? -1 : 1) * logo.side * Self.nudge
-            let mark = CGRect(x: shift - side / 2, y: -side / 2, width: side, height: side)
-            if let spec = AgentBrandCatalog.spec(forAgent: logo.agent, pointSize: Double(side)) {
+            let mark = Self.markRect(agent: logo.agent, size: size)
+            context.saveGState()
+            // Whatever a brand draws stays inside the one square every tile shares.
+            context.addPath(square)
+            context.clip()
+            if let spec = AgentBrandCatalog.spec(forAgent: logo.agent, pointSize: Double(mark.width)) {
                 if spec.tile != nil {
-                    // A brand with its own tile is drawn whole, its tile filling ours.
+                    // A brand with its own tile: its art placed as its tile fills ours, on our square
+                    // in the tile's colour (``Tile``). Its own tile is left out: Kiro's and Groq's
+                    // corners are squarer than ours, and a second edge over ours grew every tile.
                     AgentBrandRenderer.draw(spec, in: context, rect: CGRect(x: -half, y: -half, width: logo.side, height: logo.side),
-                                            style: .brand, dark: dark, monoColor: CGColor(gray: 1, alpha: 1), flipped: true)
+                                            style: .brand, dark: dark, monoColor: CGColor(gray: 1, alpha: 1), flipped: true,
+                                            paintsTile: false)
                 } else {
                     AgentBrandRenderer.draw(spec, in: context, rect: mark, style: tile.mark == nil ? .brand : .mono, dark: dark,
                                             monoColor: tile.mark ?? CGColor(gray: 1, alpha: 1), flipped: true)
@@ -202,7 +213,79 @@ public struct AgentTrio: Equatable, Sendable {
                 Self.monogram(logo.agent, in: context, rect: mark, dark: true)
             }
             context.restoreGState()
+            // The same hairline on every tile, inside its edge, so each square's outline reads the
+            // same on any surface: before, only a black or white tile had one, and a black tile on
+            // a dark menu read smaller than the coloured tile beside it.
+            context.addPath(Self.tilePath(half: half - line / 2))
+            context.setStrokeColor(Self.border(fill: tile.fill, dark: dark))
+            context.setLineWidth(line)
+            context.strokePath()
+            context.restoreGState()
         }
+    }
+
+    /// The ring cut out of the tiles behind around the front one, in points.
+    static func ringWidth(size: CGFloat) -> CGFloat {
+        max(0.75, size * ring)
+    }
+
+    /// The share of a tile behind that shows past the front tile and its ring.
+    static func shown(size: CGFloat) -> CGFloat {
+        guard size > 0 else { return 1 }
+        return min(1, step - ringWidth(size: size) / size)
+    }
+
+    /// A tile's border colour: its fill mixed toward white (dark surface) or black (light) until it
+    /// is ``borderContrast`` lighter or darker in L*, or as far as it can go (a white tile on a
+    /// dark surface, a black one on a light surface, which stand out on their own).
+    static func border(fill: CGColor, dark: Bool) -> CGColor {
+        let rgb = components(fill), toward: CGFloat = dark ? 1 : 0
+        let want = lightness(rgb) + (dark ? borderContrast : -borderContrast)
+        var low: CGFloat = 0, high: CGFloat = 1
+        for _ in 0..<24 {
+            let mid = (low + high) / 2, l = lightness(mix(rgb, toward, mid))
+            if dark ? l < want : l > want { low = mid } else { high = mid }
+        }
+        let out = mix(rgb, toward, high)
+        return CGColor(srgbRed: out.r, green: out.g, blue: out.b, alpha: 1)
+    }
+
+    typealias RGB = (r: CGFloat, g: CGFloat, b: CGFloat)
+
+    /// A colour's sRGB components.
+    static func components(_ color: CGColor) -> RGB {
+        guard let srgb = CGColorSpace(name: CGColorSpace.sRGB),
+              let c = color.converted(to: srgb, intent: .defaultIntent, options: nil)?.components, c.count >= 3
+        else {
+            let gray = color.components?.first ?? 0
+            return (gray, gray, gray)
+        }
+        return (c[0], c[1], c[2])
+    }
+
+    static func mix(_ rgb: RGB, _ toward: CGFloat, _ amount: CGFloat) -> RGB {
+        (rgb.r + (toward - rgb.r) * amount, rgb.g + (toward - rgb.g) * amount, rgb.b + (toward - rgb.b) * amount)
+    }
+
+    /// CIE L* of an sRGB colour: 0 black, 100 white, even steps read as even.
+    static func lightness(_ rgb: RGB) -> CGFloat {
+        func linear(_ v: CGFloat) -> CGFloat { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+        let y = 0.2126 * linear(rgb.r) + 0.7152 * linear(rgb.g) + 0.0722 * linear(rgb.b)
+        return y > 216.0 / 24389 ? 116 * cbrt(y) - 16 : y * 24389 / 27
+    }
+
+    /// Every tile's border width: half a point, growing with large tiles.
+    static func borderWidth(size: CGFloat) -> CGFloat {
+        max(0.5, size / 30)
+    }
+
+    /// A tile's logo, in the tile's own upright frame (its center at the origin): centered and the
+    /// same size in every tile, in front or behind, left or right, so its margins are even (Aziz
+    /// 2026-12-21: "i dislike how the margins around the icon in the square differ based on
+    /// whether it's placed in the left or right"; centering it in the part that showed did that).
+    static func markRect(agent: String, size: CGFloat) -> CGRect {
+        let side = size * markShare * optical(agent)
+        return CGRect(x: -side / 2, y: -side / 2, width: side, height: side)
     }
 
     /// A tile's rounded square, centered on the origin, `half` its half side.
@@ -317,4 +400,5 @@ public extension AgentTrio {
         return out
     }
 }
+#endif
 #endif

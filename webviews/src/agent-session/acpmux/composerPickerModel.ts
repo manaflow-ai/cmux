@@ -1,5 +1,6 @@
 import type React from "react";
 import type { StringKey } from "./i18n";
+import { CLAUDE_STDIO_KIND } from "./modelPickerModel";
 
 /// Picker copy. English defaults until the host passes localized labels, as the rest of the pane does today.
 export const PICKER_LABELS = {
@@ -269,14 +270,26 @@ export function carriedEffortForModel(
 /// `modelId` (e.g. `agy acp` dropped `gemini-4-neon` mid-session after a background model refresh).
 /// Switching in place would fail with `Unknown model ID`; holding a same-harness fork lets the
 /// next message spawn a fresh process on that model with the transcript carried over.
+///
+/// `kind` is the harness's (`_acpmux/harnesses`). acpmux's own Claude adapter (`claude-stdio`) starts
+/// Claude Code on any model id, and its option lists only aliases and the releases its build knew: a
+/// newer release the menu offers (Opus 5.6) is missing there though the chat runs it. A pick of it
+/// forked the chat instead of switching it back, so its list never means a model was dropped.
 export function sessionDroppedModel(
   modelId: string | undefined,
   configOptions:
-    | readonly { id: string; category?: string | null; options?: readonly { value: string }[] }[]
+    | readonly {
+        id: string;
+        category?: string | null;
+        currentValue?: unknown;
+        options?: readonly { value: string }[];
+      }[]
     | undefined,
+  kind?: string,
 ): boolean {
-  if (!modelId || !configOptions) return false;
+  if (!modelId || !configOptions || kind === CLAUDE_STDIO_KIND) return false;
   const option = configOptions.find((candidate) => candidate.category === "model" || candidate.id === "model");
-  if (!option?.options?.length) return false;
+  // The model the session runs was not dropped, listed or not.
+  if (!option?.options?.length || option.currentValue === modelId) return false;
   return !option.options.some((choice) => choice.value === modelId);
 }

@@ -1,5 +1,5 @@
 import CmuxNextCompat
-public import Foundation
+import Foundation
 import CmuxNextSettings
 import CmuxNextWakeups
 import os

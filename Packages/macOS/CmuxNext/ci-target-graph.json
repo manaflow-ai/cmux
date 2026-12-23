@@ -624,6 +624,7 @@
         "CmuxNextProcessEnvironment",
         "CmuxNextRemote",
         "CmuxNextRemoteFetch",
+        "CmuxNextRemoteLayerPane",
         "CmuxNextRemoteLocalhostService",
         "CmuxNextRemoteViewSessions",
         "CmuxNextScreenshots",
@@ -2414,6 +2415,7 @@
         "CmuxNextDaemon",
         "CmuxNextDesign",
         "CmuxNextDevices",
+        "CmuxNextPages",
         "CmuxNextRemoteLayer",
         "CmuxNextScreenshots",
         "CmuxNextSettings",
@@ -2430,6 +2432,7 @@
       "targets": [
         "CmuxNextCompat",
         "CmuxNextControl",
+        "CmuxNextDesign",
         "CmuxNextRemoteLayerPane",
         "CmuxNextSettings",
         "CmuxNextWakeupsTestSupport"

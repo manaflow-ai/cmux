@@ -154,6 +154,24 @@ extension RemoteLayerMessage {
         public init(nodes: [AccessibilityNode]) { self.nodes = nodes }
     }
 
+    /// The count on the helper's tab and on its row in Settings > Helper Apps; 0 (or less) shows none. Pane-scoped:
+    /// a version 2 helper sends it inside the tab's `surface.message`.
+    public struct Badge: Codable, Equatable, Sendable {
+        public var count: Int
+        public init(count: Int) { self.count = count }
+    }
+
+    /// A notification the helper posts: `title` and `body`, as `cmux notify` takes them. Inside a version 2
+    /// `surface.message` it is that tab's; sent bare by a version 2 helper, cmux puts it on the helper's first open tab.
+    public struct Notify: Codable, Equatable, Sendable {
+        public var title: String
+        public var body: String
+        public init(title: String, body: String = "") {
+            self.title = title
+            self.body = body
+        }
+    }
+
     /// The tab's title.
     public struct Title: Codable, Equatable, Sendable {
         public var text: String

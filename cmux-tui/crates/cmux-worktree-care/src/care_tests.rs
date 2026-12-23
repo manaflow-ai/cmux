@@ -18,6 +18,7 @@ fn config(home: &Path, apply: bool) -> Config {
             only: Vec::new(),
             measure: true,
             guarded: Arc::new(|_: &Path| false),
+            made: None,
         },
         home: home.to_path_buf(),
         store: Store::open(home.join("store")).unwrap(),

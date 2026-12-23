@@ -1,5 +1,5 @@
 public import CmuxNextSettings
-public import Foundation
+import Foundation
 
 /// How an existing chat's page came to be, counted in every build (the Release NIGHTLY too; the DEBUG-only
 /// ``AgentPaneSpareOutcome/trace(note:why:into:)`` is the bench's per-open account). Each tab that opens an existing

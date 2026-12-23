@@ -1,6 +1,6 @@
-public import CmuxNextWakeups
-package import Darwin
-public import Foundation
+import CmuxNextWakeups
+import Darwin
+import Foundation
 
 /// Whether WebKit's setup answers on this host, asked off the main thread before a web view is
 /// made where nobody waits for it (the New Tab spare). A WKWebView's first load issues sandbox

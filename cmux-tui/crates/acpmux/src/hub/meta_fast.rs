@@ -14,7 +14,7 @@ use super::*;
 pub(super) fn is_speed(option: &Value) -> bool {
     let id = option.get("id").and_then(Value::as_str).unwrap_or("");
     let name = option.get("name").and_then(Value::as_str).unwrap_or("");
-    let named = matches!(id, "fast" | "fast_mode" | "fast-mode")
+    let named = crate::web_modes::speed_id(id)
         || name.eq_ignore_ascii_case("speed")
         || name.to_ascii_lowercase().contains("fast mode");
     let values = option.get("values").or_else(|| option.get("options")).and_then(Value::as_array);
@@ -53,4 +53,51 @@ pub(super) fn add_fast(models: &mut [Value], fast: &std::collections::HashMap<St
             model.set("fast", json!(found));
         }
     }
+}
+
+/// Resolve a portable speed pick after model selection. Never use an option's display
+/// name for routing: the CLI may only write known speed ids, even on a custom harness.
+pub(super) fn speed_pick(
+    meta: &SessionMeta,
+    requested: &str,
+    value: &Value,
+) -> Result<(String, Value), RpcError> {
+    let options = meta.config_options.as_deref().and_then(Value::as_array);
+    let speed = |row: &&Value| row["id"].as_str().is_some_and(crate::web_modes::speed_id);
+    let option = options.and_then(|rows| {
+        rows.iter().find(|row| row["id"] == requested).or_else(|| rows.iter().find(speed))
+    });
+    let Some(option) = option else {
+        // Codex can still be paging model/list. Its bridge holds and validates the pick.
+        if meta.family.as_deref().unwrap_or(&meta.harness) == "codex" {
+            let tier = match value.as_str() {
+                Some("on" | "true" | "enabled") => json!("fast"),
+                Some("off" | "false" | "disabled") => json!("default"),
+                _ => value.clone(),
+            };
+            return Ok(("service_tier".into(), tier));
+        }
+        return Err(RpcError::invalid_params("this model does not offer a speed option"));
+    };
+    let id = option["id"].as_str().unwrap_or(requested);
+    let choices = option.get("options").or_else(|| option.get("values")).and_then(Value::as_array);
+    let offered = |v: &str| choices.is_some_and(|rows| rows.iter().any(|r| r["value"] == v));
+    let pick = value.as_str().unwrap_or_default();
+    let aliases: &[&str] = match pick {
+        "fast" | "priority" | "on" | "true" | "enabled" => {
+            &["priority", "fast", "on", "true", "enabled"]
+        }
+        "default" | "standard" | "off" | "false" | "disabled" => {
+            &["default", "standard", "off", "false", "disabled"]
+        }
+        _ => &[],
+    };
+    let resolved = if offered(pick) {
+        pick
+    } else {
+        aliases.iter().copied().find(|v| offered(v)).ok_or_else(|| {
+            RpcError::invalid_params("this model does not offer the requested speed")
+        })?
+    };
+    Ok((id.to_owned(), json!(resolved)))
 }

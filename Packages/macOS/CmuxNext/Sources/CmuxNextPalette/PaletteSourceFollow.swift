@@ -1,4 +1,4 @@
-public import CmuxNextCompat
+import CmuxNextCompat
 
 /// One open palette page's follow of a source: it calls `changed` each time `listing` gives a new value.
 ///

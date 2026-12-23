@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="icon_light">淺色</string>
+    <string name="icon_dark">深色</string>
+    <string name="icon_mono">單色</string>
+    <string name="icon_tinted">著色</string>
+    <string name="icon_tinted_dark">深色著色</string>
+    <string name="icon_clear">透明</string>
+    <string name="icon_clear_dark">深色透明</string>
+    <string name="icon_note">自動模式使用系統圖像。啟動器可能會調整圖像的形狀和顏色。套用變更可能需要一點時間。</string>
+    <string name="icon_failed">無法更改 App 圖像。請再試一次。</string>
+    <string name="workspace_create_failure_title">無法建立工作區。</string>
+    <string name="action_dismiss">關閉</string>
+</resources>

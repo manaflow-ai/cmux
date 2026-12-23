@@ -192,14 +192,7 @@ impl Hub {
         self.rediscover_head(Some(retarget.harness.as_str()), None).await;
         let cfg = self.config.read().await;
         let remote = parent.remote_origin || retarget.remote;
-        let r = self.resolve_new(
-            &cfg,
-            Some(retarget.harness.clone()),
-            &None,
-            retarget.model.as_deref(),
-            remote,
-            Some(cwd),
-        )?;
+        let r = self.resolve_retarget(&cfg, parent, &retarget, cwd)?;
         let family = crate::config::derive_family(&r.agent, &r.profile);
         // `${model}` in the profile or in its defaults' env, as `session/new` decides it
         // (`lifecycle.rs`): the model is a spawn parameter there, not a set_model call.
@@ -739,8 +732,9 @@ impl Hub {
                 argv,
                 answer: Some(&answer),
             });
+            let stripped = self.remote_agent_tools_stripped(&parent_meta).await;
             let servers = crate::agent_tools::acp_servers_for(
-                parent_meta.remote_origin,
+                stripped,
                 &fork_env,
                 &id,
                 all,
@@ -751,11 +745,10 @@ impl Hub {
                 codex,
                 fork_family.as_deref(),
             );
-            // The person's own stdio `cmux` entry learns which chat starts it, where cmux gives none.
-            // With the parent's answer, for a chat another Mac started (`cmux_tools_answer.rs`).
+            // Person's stdio `cmux` entry inherits parent's answer (`cmux_tools_answer.rs`).
             let mut answer_env =
                 super::cmux_tools_answer::inherited(fork_env.clone(), &parent_meta.session_env);
-            crate::agent_tools::remote_origin_answer(&mut answer_env, parent_meta.remote_origin);
+            crate::agent_tools::remote_origin_answer(&mut answer_env, stripped);
             let entry_env = codex.and_then(|launch| {
                 crate::agent_tools::person_entry_env(&servers, launch, &answer_env, &id)
             });

@@ -1,5 +1,5 @@
 public import CmuxNextCompat
-public import Foundation
+import Foundation
 
 /// The result returned by the protected screen-capture keychain actions.
 /// It intentionally contains no service, account, identity or secret values.

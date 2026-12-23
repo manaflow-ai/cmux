@@ -70,6 +70,7 @@ extension DevSwitches {
         .chatStackStill,
         .composeIcons,
         .composeGlyphs,
+        .terminalKnob,
         .tabsWorkspacesIcon,
         .tabsChiefMark,
         .duoTeams,

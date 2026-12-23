@@ -787,44 +787,8 @@ pub fn make_worktree(folder: Dir<'_>, title: &str) -> Result<Worktree, String> {
     make_worktree_in(folder, title, &home()?, &Names::read())
 }
 
-/// The settings that place and name the worktrees made here, as
-/// `git.worktree.create` reads them (`cmux_config::worktree_names`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Names {
-    /// `worktrees.location`: None for `~/.cmux/worktrees`.
-    pub location: Option<serde_json::Value>,
-    /// `worktrees.branchPrefix`, default `cmux/`.
-    pub branch_prefix: String,
-}
-
-impl Default for Names {
-    fn default() -> Self {
-        Self {
-            location: None,
-            branch_prefix: cmux_config::worktree_names::DEFAULT_BRANCH_PREFIX.to_owned(),
-        }
-    }
-}
-
-impl Names {
-    /// The settings file's values now; the defaults when it is missing or unreadable.
-    pub fn read() -> Self {
-        match crate::user_settings::read() {
-            crate::user_settings::Settings::Parsed(doc) => Self::from_settings(&doc),
-            _ => Self::default(),
-        }
-    }
-
-    /// The values of the settings document `doc`.
-    pub fn from_settings(doc: &serde_json::Value) -> Self {
-        use cmux_config::worktree_names::{BRANCH_PREFIX_KEY, LOCATION_KEY, branch_prefix};
-        let value = |key: &str| crate::user_settings::value(doc, key);
-        Self {
-            location: value(LOCATION_KEY),
-            branch_prefix: branch_prefix(value(BRANCH_PREFIX_KEY).as_ref()),
-        }
-    }
-}
+mod names;
+pub use names::Names;
 
 fn home() -> Result<PathBuf, String> {
     std::env::var_os("HOME").map(PathBuf::from).ok_or_else(|| "no home folder for worktrees".into())
@@ -894,6 +858,12 @@ fn fill(
     // Through the folder made (held), never its path: a link put there writes nothing elsewhere.
     let held = made.root_held.clone();
     let at = Dir::held(&root, held.as_deref());
+    // Automatic cleanup may take only what cmux made; without the record it keeps this one.
+    if let Err(e) = git(at, &["rev-parse", "--absolute-git-dir"])
+        .and_then(|dir| cmux_git::worktree_made::record(Path::new(&dir)).map_err(|e| e.to_string()))
+    {
+        tracing::warn!(root = %root.display(), "not recorded as made by cmux: {e}");
+    }
     let filled = check_out_without_config(&layout.objects, &layout.format, at, commit, None)
         .and_then(|()| git(at, &["read-tree", commit]).map(drop))
         .and_then(|()| {
