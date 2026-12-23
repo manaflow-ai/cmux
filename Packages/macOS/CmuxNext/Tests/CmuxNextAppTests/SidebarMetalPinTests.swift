@@ -119,6 +119,14 @@ struct SidebarMetalPinTests {
         try #require(metal.templates.stockedFor != nil,
                      "the stock was not found full after \(turns) idle turns (\(Self.busy(metal)), spares \(metal.templates.spareCount))")
 
+        func stockState() -> String {
+            let clip = subject.list.enclosingScrollView?.contentView.bounds ?? .zero
+            let t = metal.templates
+            return "clip=\(clip) rows=\(subject.list.displayed.rows.count) height=\(subject.list.displayed.totalHeight) "
+                + "made=\(t.made) retaken=\(t.retaken) taken=\(t.sparesTaken) stockedFor=\(String(describing: t.stockedFor))"
+        }
+        print("METALSPAREDIAG before \(stockState())")
+        defer { print("METALSPAREDIAG after \(stockState())") }
         let looks = metal.templates.stockLooks, made = metal.templates.sparesMade
         let ids = subject.visibleWorkspaces().filter { !$0.pinned }.prefix(2).map(\.id)
         try #require(ids.count == 2, "the n500 pose shows \(ids.count) workspaces to change")

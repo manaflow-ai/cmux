@@ -141,8 +141,19 @@ struct SidebarMetalLiveRowsTests {
         slide.duration = 5
         inner.add(slide, forKey: "test.slide")
         let start = metal.counters.flushes
+        func slideState(_ stage: String) {
+            let own = list.rowViews[key]
+            print("METALLIVESLIDEDIAG \(stage) sameView=\(own?.layer === layer) innerKeys=\(inner.animationKeys() ?? []) "
+                  + "ownUntil=\(String(describing: own?.layer.flatMap { SidebarMetalList.liveUntil($0, now: CACurrentMediaTime(), skipsRowMotion: true) })) "
+                  + "kept=\(metal.keptKeys(list).contains(key)) leaves=\(metal.leavesSlot(key, in: list)) live=\(metal.liveRows.contains(key)) "
+                  + "fresh=\(metal.redrawsFresh.contains(key)) selected=\(list.selectedRowKey == key)")
+        }
+        slideState("added")
         metal.rowsChanged([key])
-        for _ in 0..<6 { await settle(metal, subject) }
+        for turn in 0..<6 {
+            await settle(metal, subject)
+            if turn < 2 { slideState("turn\(turn)") }
+        }
         let slid = metal.counters.flushes - start
         print("METALLIVESLIDE flushes=\(slid) live=\(metal.liveRows.contains(key))")
         #expect(metal.liveRows.contains(key), "a row moving inside did not turn live")

@@ -281,6 +281,10 @@ struct SidebarMetalTemplatesTests {
         metal.flush()
         _ = metal.view.surface.renderImage()
         let pointed = try #require(run.list.rowViews[w6] as? WorkspaceRowView, "w6 has no view of its own")
+        // The app lays the row out at the end of the turn, and a hover's marquee starts there (`startMarqueeAfterLayout`):
+        // the title has no width before that layout.
+        run.list.layoutSubtreeIfNeeded()
+        pointed.layoutSubtreeIfNeeded()
         // The title must be clipped, or the check below says nothing (it sat inside `if isTruncated`, verifier pass 1).
         try #require(pointed.title.isTruncated, "w6's title fits its row: the pointer's marquee check would be vacuous")
         #expect(pointed.title.isMarqueeActive, "a pointer's own hover on a clipped title started no marquee")
