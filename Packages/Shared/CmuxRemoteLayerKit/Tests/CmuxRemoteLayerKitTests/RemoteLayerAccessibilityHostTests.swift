@@ -152,25 +152,39 @@ struct RemoteLayerAccessibilityHostTests {
         try await pane.until { shows("second item") }
     }
 
+    /// The window number a client gets for `element`: AppKit asks it, then each parent, until one answers.
+    private func windowNumber(of element: NSObject) -> Int? {
+        let selector = NSSelectorFromString("accessibilityWindowNumber")
+        var next: NSObject? = element
+        while let object = next {
+            if object.responds(to: selector), let method = object.method(for: selector) {
+                return unsafeBitCast(method, to: (@convention(c) (NSObject, Selector) -> Int).self)(object, selector)
+            }
+            next = (object as? any NSAccessibilityProtocol)?.accessibilityParent() as? NSObject
+        }
+        return nil
+    }
+
     /// A computer-use tool finds an element's window by number. It got the helper's hidden window, took the elements for
-    /// another window's, and pressed a tab of cmux in place of a checkbox (Peekaboo 4.11.0, 2026-12-22).
+    /// another window's, and pressed a tab of cmux in place of a checkbox (Peekaboo 4.11.0, 2026-12-22). The helper's own
+    /// window keeps its own number: with cmux's, a tool aimed at the helper found no window of it and could read and
+    /// press nothing (cua-driver 0.40.2, 2026-12-22).
     @Test func anElementIsInCmuxsWindowByNumber() async throws {
-        let pane = try Pane(NSButton(title: "Add", target: nil, action: nil))
+        let button = NSButton(title: "Add", target: nil, action: nil)
+        let pane = try Pane(button)
         defer { pane.close() }
         try await pane.until { pane.surface != nil }
         let window = try #require(pane.surface).window
-        func number() -> Int? {
-            let selector = NSSelectorFromString("accessibilityWindowNumber")
-            guard NSWindow.instancesRespond(to: selector), let method = window.method(for: selector) else { return nil }
-            return unsafeBitCast(method, to: (@convention(c) (NSObject, Selector) -> Int).self)(window, selector)
-        }
-        #expect(number() == window.windowNumber, "this macOS has the method AppKit answers a client with")
+        try #require(NSWindow.instancesRespond(to: NSSelectorFromString("accessibilityWindowNumber")), "this macOS has the method AppKit answers a client with")
+        #expect(windowNumber(of: button) == window.windowNumber)
+        #expect(windowNumber(of: window) == window.windowNumber)
         try pane.offer(windowNumber: 91_006)
         try await pane.until { !pane.elements.isEmpty }
-        #expect(number() == 91_006)
+        #expect(windowNumber(of: button) == 91_006)
+        #expect(windowNumber(of: window) == window.windowNumber, "a tool aimed at the helper finds its window")
         try pane.offer()
         try await pane.until { pane.elements.count == 2 }
-        #expect(number() == window.windowNumber, "an older cmux names no number")
+        #expect(windowNumber(of: button) == window.windowNumber, "an older cmux names no number")
     }
 
     /// The same tool leaves out elements that say they are another process's, and pressed the nearest match of cmux's.
