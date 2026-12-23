@@ -23,7 +23,7 @@ struct ChiefHostIdleHandoffTests {
     @Test func aHostInAnOldLoginWaitsForItsTurnEvenIfAcpmuxIsAlreadyCurrent() throws {
         let home = try home(lockPID: 4242, handoffPID: 4242)
         var sent: [Int32] = []
-        let prepare: (pid_t) -> ((pid_t, Int32) -> Bool)? = { expected in
+        let prepare: (pid_t, UInt64) -> ((pid_t, Int32) -> Bool)? = { expected, _ in
             { pid, signal in
                 guard pid == expected else { return false }
                 sent.append(signal)
@@ -39,12 +39,25 @@ struct ChiefHostIdleHandoffTests {
         }
     }
 
+    @Test func aReusedPIDOrMissingStartTimeCannotAuthorizeHandoff() throws {
+        #expect(ChiefHostStop.startTime(lock: "4141\n2000\nflock\n", pid: 4242) == nil)
+        #expect(ChiefHostStop.startTime(lock: "4242\n\nflock\n", pid: 4242) == nil)
+        let home = try home(lockPID: 4242, handoffPID: 4242)
+        #expect(throws: (any Error).self) {
+            try ChiefHostStop.deferForLogin(home: home, daemonNeedsHandoff: false, isHost: { _ in true },
+                                             oldLogin: { _ in true }, prepare: { _, stamp in
+                #expect(stamp == 1)
+                return nil
+            })
+        }
+    }
+
     @Test func staleAcpmuxCannotSignalAnSSHOrUnknownHost() throws {
         let home = try home(lockPID: 4242, handoffPID: 4242)
         #expect(throws: (any Error).self) {
             try ChiefHostStop.deferForLogin(home: home, daemonNeedsHandoff: true,
                                            isHost: { _ in true }, oldLogin: { _ in nil },
-                                           prepare: { _ in Issue.record("unexpected signal preparation"); return nil })
+                                           prepare: { _, _ in Issue.record("unexpected signal preparation"); return nil })
         }
     }
 
@@ -58,7 +71,7 @@ struct ChiefHostIdleHandoffTests {
                     oldLogin: { _ in
                         probeCount += 1
                         return marker != 4242 || probeCount == 1
-                    }, prepare: { _ in { _, _ in signalled = true; return true } })
+                    }, prepare: { _, _ in { _, _ in signalled = true; return true } })
             }
             #expect(!signalled)
         }

@@ -42,8 +42,9 @@ extension ChiefConversationOwner {
     /// conversations on disk, as every owner handoff does; a busy owner keeps running until the
     /// returned restart, fed the owner's events, finds it idle. Nil when no handoff is needed.
     static func restartIfReplaced(launcher: DaemonLauncher, connection: DaemonConnection,
-                                  identity: DaemonIdentity, logger: Logger) async -> IdleOwnerRestart? {
-        let oldLogin = launcher.needsLoginHandoff(identity)
+                                  identity: DaemonIdentity, logger: Logger,
+                                  loginProbe: @escaping @Sendable (Int32) -> Bool = DaemonLoginSession.outlived(pid:)) async -> IdleOwnerRestart? {
+        let oldLogin = launcher.needsLoginHandoff(identity, probe: loginProbe)
         if !oldLogin {
             guard await ownerReplaced(identity: identity, launcher: launcher) else { return nil }
         }
@@ -54,7 +55,7 @@ extension ChiefConversationOwner {
             guard await connection.identity?.pid == pid else { return false }
             let started: Bool
             if oldLogin {
-                started = await launcher.handOffForLogin(identity: identity, using: connection)
+                started = await launcher.handOffForLogin(identity: identity, using: connection, probe: loginProbe)
             } else {
                 started = await launcher.handOffForUpdate(identity: identity, using: connection)
             }

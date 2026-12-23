@@ -43,17 +43,29 @@ public nonisolated enum ChiefHostStop {
     static func deferForLogin(home: ChiefHome, daemonNeedsHandoff: Bool,
                               isHost: (pid_t) -> Bool = isChiefHost,
                               oldLogin: (pid_t) -> Bool? = DaemonLoginSession.confirmedMismatch(pid:),
-                              prepare: (pid_t) -> ((pid_t, Int32) -> Bool)? = AcpmuxChiefHandoff.idleSignal(pid:)) throws -> pid_t? {
+                              prepare: (pid_t, UInt64) -> ((pid_t, Int32) -> Bool)? = AcpmuxChiefHandoff.idleSignal(pid:startedMs:)) throws -> pid_t? {
         guard let pid = runningHostPID(home: home, isChiefHost: isHost) else { return nil }
         let old = oldLogin(pid)
         guard old == true || daemonNeedsHandoff else { return nil }
-        guard old != nil, let signal = prepare(pid), oldLogin(pid) == old,
+        // A stale lock and marker can name a PID since assigned to another Chief.
+        // optchat-chief writes its start time (Unix ms) on the second lock line.
+        let lock = home.root.appendingPathComponent("state/host.lock")
+        // concurrency-allow: a small local read on the off-main host start path
+        guard old != nil, let text = try? String(contentsOf: lock, encoding: .utf8),
+              let started = startTime(lock: text, pid: pid), let signal = prepare(pid, started), oldLogin(pid) == old,
               askToHandOffWhenIdle(home: home, isChiefHost: isHost, signal: { target, value in
                   target == pid && signal(target, value)
               }) == pid else {
             throw DaemonError.launchFailed("Chief cannot hand off safely. Finish its work before using cmux chief shutdown.")
         }
         return pid
+    }
+
+    static func startTime(lock: String, pid: pid_t) -> UInt64? {
+        let fields = lock.split(separator: "\n", omittingEmptySubsequences: false)
+        guard fields.count >= 3, fields[0] == String(pid), fields[2] == "flock",
+              let ms = UInt64(fields[1]), ms > 0 else { return nil }
+        return ms
     }
 
     private nonisolated struct HandoffRequest: Encodable {

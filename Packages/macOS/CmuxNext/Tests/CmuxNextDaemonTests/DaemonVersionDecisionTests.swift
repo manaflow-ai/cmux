@@ -31,6 +31,7 @@ struct DaemonVersionDecisionTests {
         #expect(!DaemonLoginSession.outlived(app: nil, owner: 100023))
         #expect(!DaemonLoginSession.outlived(app: 100838, owner: nil))
         #expect(!DaemonLoginSession.outlived(app: 100838, owner: .max))
+        #expect(!DaemonLoginSession.outlived(app: 100838, owner: UInt32.max - 1))
         #expect(!DaemonLoginSession.outlived(app: 100838, owner: 0))
         for session in ["cmux-app", "cmux-chief-test"] {
             let launcher = DaemonLauncher(configuration: .init(binary: URL(fileURLWithPath: "/test/cmux"),

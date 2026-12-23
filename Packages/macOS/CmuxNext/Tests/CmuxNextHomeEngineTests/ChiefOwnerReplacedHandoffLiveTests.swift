@@ -24,12 +24,21 @@ private let chiefOwnerHandoffBinary: URL? = {
 @Suite(.enabled(if: chiefOwnerHandoffBinary != nil, "no cmux-tui binary available"))
 struct ChiefOwnerReplacedHandoffLiveTests {
     @Test func aReplacedOwnerHandsOffOnlyOnceTheChatDetaches() async throws {
+        try await checkHandoff(earlierLogin: false)
+    }
+
+    @Test func anOldLoginOnTheSameBuildWaitsForTheChiefChatToDetach() async throws {
+        try await checkHandoff(earlierLogin: true)
+    }
+
+    private func checkHandoff(earlierLogin: Bool) async throws {
         let binary = try #require(chiefOwnerHandoffBinary)
         let id = UUID().uuidString.prefix(8).lowercased()
         let root = URL(fileURLWithPath: "/tmp/che-upd-\(id)")
         defer { try? FileManager.default.removeItem(at: root) }
-        let environment = LoginEnvironment.shared.daemonEnvironment(login: nil, base: ProcessInfo.processInfo.environment,
-                                                                    overrides: [:])
+        let environment = earlierLogin
+            ? ["PATH": "/usr/bin:/bin", "SHELL": "/bin/sh", "HOME": root.path]
+            : LoginEnvironment.shared.daemonEnvironment(login: nil, base: ProcessInfo.processInfo.environment, overrides: [:])
         // `binaryIsBundled`, as the app's own launcher: an update handoff is refused for an external binary.
         let launcher = DaemonLauncher(
             configuration: .init(binary: binary, session: "che-upd-\(id)", stateDirectory: root.appendingPathComponent("state"),
@@ -57,9 +66,10 @@ struct ChiefOwnerReplacedHandoffLiveTests {
 
             // The same owner as an update leaves it: the file it says it runs is gone.
             var replaced = old
-            replaced.cliPath = root.appendingPathComponent("gone/cmux-tui").path
+            if !earlierLogin { replaced.cliPath = root.appendingPathComponent("gone/cmux-tui").path }
             let restart = try #require(await ChiefConversationOwner.restartIfReplaced(
-                launcher: launcher, connection: owner, identity: replaced, logger: logger))
+                launcher: launcher, connection: owner, identity: replaced, logger: logger,
+                loginProbe: { earlierLogin && $0 == old.pid }))
             #expect(await restart.outcome == .waiting, "handed off under an open chat")
             #expect(await owner.identity?.pid == old.pid)
 

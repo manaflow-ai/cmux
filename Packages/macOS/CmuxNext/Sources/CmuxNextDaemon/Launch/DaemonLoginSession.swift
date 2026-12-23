@@ -9,6 +9,7 @@ package nonisolated enum DaemonLoginSession {
         var attributes = SessionAttributeBits()
         guard SessionGetInfo(requested, &id, &attributes) == errSecSuccess,
               attributes.contains(.sessionHasGraphicAccess),
+              !attributes.contains(.sessionIsRemote), !attributes.contains(.sessionIsRoot),
               requested == .max || id == requested else { return nil }
         return id
     }
@@ -32,8 +33,8 @@ package nonisolated enum DaemonLoginSession {
                                   lookup: (UInt32) -> UInt32?) -> Bool? {
         let session = token.val.6
         guard pid > 1, token.val.5 == UInt32(pid), token.val.1 == uid,
-              session != 0, session != UInt32.max, lookup(session) == session,
-              let app = lookup(.max), app != 0, app != UInt32.max else { return nil }
+              session != 0, session < UInt32.max - 1, lookup(session) == session,
+              let app = lookup(.max), app != 0, app < UInt32.max - 1 else { return nil }
         return outlived(app: app, owner: session)
     }
 

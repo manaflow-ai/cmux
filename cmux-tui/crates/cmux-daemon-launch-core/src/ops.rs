@@ -369,7 +369,7 @@ pub fn call(op: &str, request: &Value) -> Result<Value, OpError> {
                 owner: Option<u32>,
             }
             let r: Login = de(request)?;
-            let valid = |id: &u32| *id != 0 && *id != u32::MAX;
+            let valid = |id: &u32| *id != 0 && *id < u32::MAX - 1;
             Ok(json!(matches!(
                 (r.app.filter(valid), r.owner.filter(valid)),
                 (Some(app), Some(owner)) if app != owner

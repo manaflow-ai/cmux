@@ -149,8 +149,9 @@ public nonisolated struct AcpmuxChiefHandoff: Sendable {
 
     /// Capture a process before the caller rechecks the Chief lock and handoff marker.
     /// Reuse acpmux's start-time, exit-watch and kernel audit-token signal fence.
-    package static func idleSignal(pid: Int32) -> ((Int32, Int32) -> Bool)? {
-        guard let process = AcpmuxDaemonStop.kernelProcess(pid: pid) else { return nil }
+    package static func idleSignal(pid: Int32, startedMs: UInt64) -> ((Int32, Int32) -> Bool)? {
+        guard let process = AcpmuxDaemonStop.kernelProcess(pid: pid),
+              process.startSeconds * 1000 + process.startMicroseconds / 1000 <= startedMs else { return nil }
         return { target, signal in
             guard target == pid, signal == SIGUSR1 else { return false }
             return AcpmuxDaemonStop.signal(process, signal, process: AcpmuxDaemonStop.kernelProcess(pid:)) == nil
@@ -188,7 +189,8 @@ public nonisolated struct AcpmuxChiefHandoff: Sendable {
             // Check every start, independently of the once-per-home build decision below.
             // The host must finish its turn before we can relinquish its daemon.
             let owned = URL(fileURLWithPath: chiefMuxHome).appendingPathComponent("acpmux")
-            guard environment.home.standardizedFileURL.path == owned.standardizedFileURL.path,
+            guard status.serves(home: owned),
+                  environment.home.standardizedFileURL.path == owned.standardizedFileURL.path,
                   environment.socketPath == AcpmuxEnvironment.socketPath(home: environment.home) else {
                 throw DaemonError.launchFailed("Chief uses a custom acpmux. Restart it from the current login.")
             }
