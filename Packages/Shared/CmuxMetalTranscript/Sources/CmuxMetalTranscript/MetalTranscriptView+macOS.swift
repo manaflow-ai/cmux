@@ -12,6 +12,10 @@ public final class MetalTranscriptNSView: NSView {
     /// A control in the transcript was pressed and released on (item id, action): the host runs the action the web
     /// pane runs for it.
     public var onControl: ((_ itemID: String, _ action: String) -> Void)?
+    /// A key the transcript has no use for, while it has the keyboard: true when the host took it.
+    public var onKey: ((NSEvent) -> Bool)?
+    /// A paste (its action and sender) while the transcript has the keyboard: the host's composer takes it, as a page's does.
+    public var onPaste: ((Selector, Any?) -> Void)?
     private let metalLayer = CAMetalLayer()
     private var link: CADisplayLink?
     private var idleTicks = 0
@@ -222,6 +226,12 @@ public final class MetalTranscriptNSView: NSView {
         setNeedsRedraw()
     }
     public func scrollToBottom() { surface.viewport.scrollToBottom(); setNeedsRedraw() }
+
+    /// Jump to latest: a glide to the chat's end, or at once under Reduce Motion.
+    public func rideToEnd() {
+        surface.viewport.rideToEnd(still: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        setNeedsRedraw()
+    }
 
     /// Shows note `number` of item `id` (its number was clicked): a glide, or at once under Reduce Motion.
     public func scrollToNote(_ number: String, inItem id: String) {

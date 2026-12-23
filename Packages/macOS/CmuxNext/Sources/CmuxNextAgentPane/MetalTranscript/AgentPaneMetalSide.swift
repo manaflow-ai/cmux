@@ -67,6 +67,7 @@ final class AgentPaneMetalSide {
     private(set) weak var pane: AgentPaneView?
     /// Keeps the reader's place while this view is the one they read (Metal only).
     let keeper = AgentPaneMetalPlaceKeeper()
+    let keys = AgentPaneMetalKeys()
     /// What happened since the last seed, ms after it (`place_steps`): the tail, the reset, the place, the frame.
     private(set) var seedTime = Date()
     private(set) var steps: [String] = []
@@ -132,6 +133,7 @@ final class AgentPaneMetalSide {
             if side.rows.owns { return side.rows.run(action, item: item, pane: pane) }
             AgentPaneMetalControls(pane: pane, view: side.view, feed: side.feed).run(action, item: item)
         }
+        side.keys.watch(side, pane)
         side.view.surface.onPicture = { [weak pane, weak side] src in
             if let pane, let side { AgentPaneMetalPictures(pane: pane, view: side.view).load(src) }
         }

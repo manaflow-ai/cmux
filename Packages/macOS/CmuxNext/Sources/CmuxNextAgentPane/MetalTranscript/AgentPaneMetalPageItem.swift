@@ -119,7 +119,7 @@ nonisolated struct AgentPaneMetalPageItem {
     private var detail: TranscriptItem {
         var page = MacAgentPanePageRow(kind: row.k == .field ? .field : .result)
         (page.head, page.label) = (row.head ?? "", row.label ?? "")
-        page.word = row.buttons?.first { $0.id == "copy" }?.label ?? ""
+        page.word = row.buttons?.first?.label ?? ""
         (page.joins, page.more, page.prose) = (row.joins == true, row.more == true, row.look == "prose")
         page.wraps = row.wrap
         let title = MacAgentPaneMarks.roomed(page.title, room, runs: (row.run ?? []).map(Self.plain)) + MacAgentPaneMarks.open

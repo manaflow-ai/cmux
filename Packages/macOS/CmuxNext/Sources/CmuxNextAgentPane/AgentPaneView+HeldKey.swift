@@ -50,7 +50,7 @@ extension AgentPaneView {
 
 /// The text `event` types: a key down with no Command, Control or Function modifier whose characters
 /// are all printable (no Return, Tab, Escape, Delete or arrow); nil for any other key.
-private func typedText(of event: NSEvent) -> String? {
+func typedText(of event: NSEvent) -> String? {
     guard event.type == .keyDown, event.modifierFlags.isDisjoint(with: [.command, .control, .function]),
           let text = event.characters, !text.isEmpty else { return nil }
     let printable = text.unicodeScalars.allSatisfy { scalar in

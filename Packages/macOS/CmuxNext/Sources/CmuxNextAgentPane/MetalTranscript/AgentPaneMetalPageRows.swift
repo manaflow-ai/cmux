@@ -35,6 +35,8 @@ final class AgentPaneMetalPageRows {
     private var made: [String: AgentPaneMetalPlace.Row] = [:]
     /// The rows of the page's list with something it asks for only once the reader is near, and those it was told of.
     private var asking: Set<String> = [], told: Set<String> = []
+    /// What the page was last told of whether the reader is at the chat's end, since its newest list.
+    private var following: Bool?
     /// How many of the page's changes the view drew, and what the last ones cost the main thread, ms (the debug state's).
     private(set) var changes = 0
     private(set) var costs: [Double] = []
@@ -73,8 +75,12 @@ final class AgentPaneMetalPageRows {
         }
         pane.pageEvents?.onMetalRows = nil
         if wants, let feed {
-            pane.pageEvents?.onMetalRows = { [weak pane] params in
-                guard let post = params["batch"]?.stringValue else { return .null }
+            pane.pageEvents?.onMetalRows = { [weak pane, weak keys = side?.keys] params in
+                guard let post = params["batch"]?.stringValue else {
+                    let says = { (what: String) in params[what]?.boolValue == true }
+                    keys?.hear(jump: says("jump"), copy: says("copy"), pressed: says("pressed"))
+                    return .null
+                }
                 let keeps = pane?.pageEvents?.keepsChatSnapshots() == true && AgentPaneTailCache.shared.acceptsTails
                 let lost = await feed.take(post, keeps: keeps)
                 return .object(["resync": .bool(lost)])
@@ -154,7 +160,7 @@ final class AgentPaneMetalPageRows {
             let document = side.view.surface.document
             let top = place.map { _ in document.items[Int(document.blocks[viewport.anchorBlock].item)].id }
             made = update.rows
-            if drawn != update.number { told = [] }
+            if drawn != update.number { (told, following) = ([], nil) }
             asking = []
             // The records path's rows give way to the page's: the same chat under other ids.
             let reader = drawn == nil && moves ? AgentPaneMetalPlace.Reader(viewport) : nil
@@ -207,8 +213,10 @@ final class AgentPaneMetalPageRows {
     /// asks what they need, and posts what the answers change.
     func drew() {
         if waiting != nil, side?.view.surface.viewport.followsBottom == true { takeAsItIs() }
-        guard !asking.isEmpty, let side, let pane = side.pane else { return }
+        guard let side, let pane = side.pane else { return }
         let viewport = side.view.surface.viewport, document = side.view.surface.document
+        tell(pane, viewport)
+        guard !asking.isEmpty else { return }
         guard document.blockCount > 0 else { return }
         let first = document.heights.block(at: max(0, viewport.offset - viewport.height)).index
         let last = document.heights.block(at: min(max(0, document.totalHeight - 1), viewport.offset + 2 * viewport.height)).index
@@ -217,6 +225,17 @@ final class AgentPaneMetalPageRows {
         asking.subtract(near)
         told.formUnion(near)
         pane.evaluateScript(near.map { Self.press("near", on: $0) }.joined(separator: "\n"))
+    }
+
+    /// Tells the page whether its Jump to latest shows (metalRows/AppJump.tsx), by its own rule: once the chat's end is past
+    /// ``AgentPaneMetalSolo/jumpDistance`` below the view, until the reader is there or on the way.
+    private func tell(_ pane: AgentPaneView, _ viewport: TranscriptViewport) {
+        guard let drawn, drawn != 0 else { return }
+        let near = viewport.maxOffset - viewport.offset <= AgentPaneMetalSolo.jumpDistance
+        let now = viewport.isEndBound || viewport.isAtBottom || near && following != false
+        guard now != following else { return }
+        following = now
+        pane.evaluateScript("window.dispatchEvent(new CustomEvent('\(Self.event)', { detail: { following: \(now) } }));")
     }
 
     private func note(_ cost: Duration) {

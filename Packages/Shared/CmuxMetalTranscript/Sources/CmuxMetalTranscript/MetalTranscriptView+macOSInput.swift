@@ -178,6 +178,7 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
         switch item.action {
         case #selector(copy(_:)), #selector(lookUpSelection(_:)): surface.selectedText != nil
         case #selector(selectAll(_:)): surface.document.blockCount > 0
+        case #selector(paste(_:)), #selector(pasteAsPlainText(_:)), #selector(pasteAsRichText(_:)): onPaste != nil
         default: true
         }
     }

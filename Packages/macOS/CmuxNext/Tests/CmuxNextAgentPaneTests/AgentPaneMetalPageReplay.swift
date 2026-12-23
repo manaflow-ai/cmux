@@ -139,8 +139,10 @@ final class AgentPaneMetalPageReplay {
             for line in script.split(separator: "\n") {
                 guard line.contains("CustomEvent('cmux-metal-rows'"), let start = line.range(of: "detail: "),
                       let end = line.range(of: " }));", options: .backwards) else { continue }
-                let detail = try JSONSerialization.jsonObject(with: Data(line[start.upperBound..<end.lowerBound].utf8))
-                let press = try #require(detail as? [String: String])
+                let detail = line[start.upperBound..<end.lowerBound]
+                // Whether the reader is at the chat's end is no press.
+                guard !detail.hasPrefix("{ following:") else { following.append(detail.contains("true")); continue }
+                let press = try #require(try JSONSerialization.jsonObject(with: Data(detail.utf8)) as? [String: String])
                 guard press["action"] == "near" else { return press }
                 near.append(press["id"] ?? "")
             }
@@ -148,8 +150,8 @@ final class AgentPaneMetalPageReplay {
         return [:]
     }
 
-    /// The rows the page was told the reader is near, up to the last press.
-    private(set) var near: [String] = []
+    /// The rows the page was told the reader is near, and whether they are at the chat's end, up to the last press.
+    private(set) var near: [String] = [], following: [Bool] = []
 
     /// The rows that draw something, top to bottom.
     var rows: [Row] {

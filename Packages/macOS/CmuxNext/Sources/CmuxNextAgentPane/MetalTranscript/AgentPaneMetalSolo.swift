@@ -20,6 +20,8 @@ struct AgentPaneMetalSolo {
     static let attribute = "metal-transcript"
     /// Space kept above a prompt Previous and Next Turn step to, as the page's thread minimap leaves it.
     static let promptInset = 16.0
+    /// How far under the view the chat's end is once Jump to latest shows (VirtualTranscript `JUMP_LATEST_DISTANCE`).
+    static let jumpDistance = 80.0
 
     /// The frame the pane last laid its page out at (``AgentPaneMetalSide/split(_:_:)``).
     var frame: NSRect?
@@ -193,6 +195,12 @@ extension AgentPaneMetalSide {
         if place != nil, !awaitingReset { decide(at: nil, how: "end") }
         view.surface.viewport.followEnd()
         view.setNeedsRedraw()
+    }
+
+    /// Jump to latest: they ride to the chat's end and follow it.
+    func rideToEnd() {
+        if place != nil, !awaitingReset { decide(at: nil, how: "end") }
+        view.rideToEnd()
     }
 
     // MARK: Previous and Next Turn

@@ -159,6 +159,8 @@ nonisolated struct AgentPaneMetalPageList {
         let marks = ["undo": "action.undo", "dismiss": "action.close", "open-changes": "link.external"]
         if verb == "toggle" || verb == "toggle-file" { return row.toggle }
         if verb == "wrap" || verb == "wrap-diff" { return row.wrap.map { _ in "wrap" } }
+        // Its one button is Copy, by another id when the page read the row from its component (`b<n>`).
+        if row.k == .result, verb == "copy" { return row.buttons?.first?.id }
         if let button = row.buttons?.first(where: { $0.id == verb }) { return button.id }
         return marks[verb].flatMap { icon in row.buttons?.first { $0.icon == icon }?.id }
     }
