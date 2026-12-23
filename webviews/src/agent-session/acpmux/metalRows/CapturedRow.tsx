@@ -23,6 +23,7 @@ const WATCHED: MutationObserverInit = {
     "open",
     "disabled",
     "title",
+    "data-open-session",
     "data-undo",
     "data-wrap",
   ],

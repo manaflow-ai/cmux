@@ -227,6 +227,8 @@ export type MetalRow = {
   tone?: number;
   /** Of a `received` whose name opens its chat (action `sender`): what is read out for the name. */
   sender?: string;
+  /** That chat, once the page knows which it is: what a right-click or a hover card on the name is of. */
+  session?: string;
   /** When a `received` came, a `prompt` was sent or a turn ended, in epoch ms: its age is said by its buttons. */
   at?: number;
   /** Of a `line` or a `note`: the part of its `label` that Find reads, from and to. The rest, and any other line, says what is

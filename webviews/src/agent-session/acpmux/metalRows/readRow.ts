@@ -546,7 +546,9 @@ class Reader {
     const name = words(node.querySelector(".cv-received__from, .cv-agentmsg__name, .cv-received__sender"));
     const about = tipOf(node.querySelector(".cv-received__mark[title], .cv-received__from[title]"));
     const { message } = this.from.row.incoming?.kind === "message" ? this.from.row.incoming : { message: undefined };
-    const sender = node.querySelector("button.cv-agent-tag.is-open")?.getAttribute("aria-label");
+    const opens = node.querySelector<HTMLElement>("button.cv-agent-tag.is-open");
+    const sender = opens?.getAttribute("aria-label");
+    const session = opens?.dataset.openSession;
     const answers = node.querySelector(".cv-received__reply, .cv-message__reply") !== null;
     this.add({
       k: "received",
@@ -557,6 +559,7 @@ class Reader {
       tone: agentTone(message?.sessionId ?? message?.name ?? name),
       at: this.from.row.at,
       ...(sender && { sender }),
+      ...(session && { session }),
       ...(answers && { buttons: [{ id: REPLY, label: this.from.t("message.reply") }] }),
       ...(toggle && { toggle }),
       ...(open && { open }),

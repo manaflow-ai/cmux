@@ -9,15 +9,19 @@ import {
 } from "../../../../test/support/metalRowsHarness";
 import { sentMessages } from "../../../../test/support/metalRowsPosts";
 import type { IncomingMessage } from "../conversation/incomingMessage";
+import { installMessageMenuReporter } from "../conversation/messageMenu";
+import { resetSessionRefs, setSessionRefResolver } from "../conversation/sessionRefs";
 import type { AcpmuxRow } from "../model";
 import type { AcpmuxSessionEntry } from "../sessionList";
 import { SimBuilder, type SimScenario } from "../sim/script";
 import { SubsessionContext, SubsessionStore } from "../subagents/subsessions";
 
 let open: MetalRowsHarness | undefined;
+const undo: (() => void)[] = [];
 afterEach(async () => {
   await open?.close();
   open = undefined;
+  for (const back of undo.splice(0)) back();
 });
 
 const last = (scenario: SimScenario) => scenario.steps.length - 1;
@@ -91,8 +95,8 @@ const TEXT = "The pump is off.";
 const RAW = `<message from="shed">${TEXT}</message>`;
 
 /** A chat with a message from chat "shed", opened. */
-async function received(options: HarnessOptions = {}) {
-  const message = { name: "shed", sessionId: "s-shed", msgId: "m-1", threadId: "t-1", text: TEXT, raw: RAW };
+async function received(options: HarnessOptions = {}, from: Partial<IncomingMessage> = { sessionId: "s-shed" }) {
+  const message = { name: "shed", msgId: "m-1", threadId: "t-1", text: TEXT, raw: RAW, ...from };
   const incoming = { kind: "message", message: message as IncomingMessage } as const;
   const rows: AcpmuxRow[] = [{ id: "m1", kind: "user", version: 1, at: 0, text: TEXT, incoming }];
   const store = new SubsessionStore();
@@ -128,6 +132,42 @@ test("a message from another chat has its sender to open, and opens to its words
   expect(row("m1:details")).not.toHaveProperty("text");
   await open!.press("m1:details", row("m1:details").toggle);
   expect(row("m1:details")).toMatchObject({ open: true, text: RAW });
+});
+
+test("a sender's name is of the chat it opens, which the page finds by the name when the message has no id", async () => {
+  undo.push(() => (setSessionRefResolver(undefined), resetSessionRefs()));
+  const chats = [
+    { from: {}, session: "s-shed" },
+    { from: { name: "pond" }, session: "s-pond", found: { sessionId: "s-pond", name: "pond" } },
+    { from: { name: "gate" }, found: null },
+  ];
+  for (const { from, session, found } of chats) {
+    let answer: (session: object | null) => void = () => {};
+    const asked = new Promise<void>((heard) =>
+      setSessionRefResolver(() => {
+        heard();
+        return new Promise((resolve) => (answer = (session) => resolve({ session })));
+      }),
+    );
+    const reports: unknown[] = [];
+    await received({}, from);
+    const handler = { postMessage: (body: unknown) => void reports.push(body) };
+    const back = installMessageMenuReporter(document, () => handler);
+    await open!.at(last(scenario));
+    if (found !== undefined) {
+      expect(row("m1")).toMatchObject({ sender: expect.any(String) });
+      expect(row("m1")).not.toHaveProperty("session");
+      await act(async () => asked);
+      await act(async () => answer(found));
+      await open!.settle();
+    }
+    expect(row("m1").session).toBe(session);
+    await open!.say({ menu: { id: "m1", at: "", press: "sender" } });
+    expect(reports.pop()).toEqual(session ? { part: { session, sender: true } } : null);
+    back();
+    await open!.close();
+    open = undefined;
+  }
 });
 
 test("an answer to another chat's message is written over the app's rows, and says what came of it", async () => {
