@@ -31,7 +31,7 @@ extension CEFPaneHost {
         host.add(tab)
         runtime.register(tab, browser: browser)
         // The fork copied the opener's WebAuthn refusal (InheritWebAuthnMode): the person's input takes it back.
-        tab.inheritWebAuthnRefusal(from: opener)
+        CEFTabPasskeyRoute(tab: tab).inherit(from: opener)
         tab.historyActorMarked = opener?.historyActorMarked ?? false // the fork copies it too (API 37)
         tab.adoptPageBackground()
         tab.replayEarlyEvents()

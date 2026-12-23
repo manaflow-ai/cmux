@@ -92,7 +92,7 @@ public actor MobileHostSupervisor {
     var siteDataReads = MobileHostSiteDataReads()
     /// The person's `mobile.phoneFolderAccess` switch (on by default), replayed to each hostd launch.
     var phoneFolderAccess = true
-    /// Whether an iPhone may answer passkey requests, and the asks in flight (`MobileHostPasskeys.swift`).
+    /// The passkey asks in flight (`MobileHostPasskeys.swift`).
     var passkeys = MobileHostPasskeyAsks()
     /// `mobile.startFromPhone` as it applies (nil until the app says), replayed to each hostd launch.
     var standbyEnabled: Bool?
@@ -506,11 +506,6 @@ public actor MobileHostSupervisor {
         if let standbyEnabled { child.send(MobileHostLaunch.standbyLine(enabled: standbyEnabled)) }
         await tokens.request()
         await sendAcpmux(child, inputs: inputs)
-    }
-
-    private func sendAcpmux(_ child: MobileHostProcess, inputs: Inputs) async {
-        guard let endpoint = await inputs.acpmux() else { return }
-        child.send(MobileHostLaunch.acpmuxLine(url: endpoint.url, token: endpoint.token))
     }
 
     private func publish(_ change: (inout MobileHostState) -> Void) {

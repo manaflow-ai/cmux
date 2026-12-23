@@ -33,9 +33,8 @@ extension AppServices {
     /// Publishes `signedIn` / `signedOut` to the action registry.
     func cloudContextDidChange() {
         var context = registry.context
-        let signedIn = cloud.isSignedIn
         context.remove([.signedIn, .signedOut, .cloudWorkspace])
-        context.insert(signedIn ? .signedIn : .signedOut)
+        context.insert(cloud.isSignedIn ? .signedIn : .signedOut)
         if registry.context != context { registry.context = context }
     }
 
@@ -53,7 +52,7 @@ extension AppServices {
                     siteData: { @MainActor [weak self] in try await MobileSiteDataExporter.read($0, in: self) },
                     settings: { [weak self] in self?.settings },
                     bundleID: environment.launch.bundleID, computerName: { await MacName().computerName() })
-        cache.cef.followPhonePasskeys(PhonePasskeyBridge(host: iphone))
+        CEFPhonePasskeyRoute.follow(PhonePasskeyBridge(host: iphone))
         iphone.pairWindow = { [weak self] in self?.windows.active?.window }
         iphone.pairNotices = IPhonePairNotices(post: { [weak self] in self?.notifications.desktop.post(id: IPhonePairNotices.id, title: $0,
             body: $1, surface: nil, workspace: nil, defaultSound: true, category: IPhonePairNotices.category) },

@@ -1,21 +1,24 @@
 import AppKit
+import CmuxNextCompat
 import CmuxNextDesign
 import Security
 
 /// The passkey requests Chromium hands to cmux (fork API 45; cef_cmux.h `cmux_set_webauthn_delegate`):
-/// those of tabs in `CMUX_WEBAUTHN_MODE_DELEGATE` (``CEFTab/applyPasskeyRoute()``) and of pages nobody
+/// those of tabs in `CMUX_WEBAUTHN_MODE_DELEGATE` (``CEFTabPasskeyRoute``) and of pages nobody
 /// sees. Chromium sends a page's `navigator.credentials.create` / `get` here after its own origin, RP ID
 /// and TLS checks. cmux asks the person first, in the visible cmux window that holds the tab: the real
 /// origin and RP ID, create or sign in, and whether the page asked by itself. "Use iPhone" then shows it
 /// on the approved iPhone (``CEFPhonePasskeys``); Continue runs the system passkey sheet in that window
 /// (`CEFWebAuthnCeremony`, signed builds only). The credential goes back through `cmux_webauthn_complete`,
-/// which checks it against the request first. The engine owns the one instance (`CEFEngine.webAuthn`).
+/// which checks it against the request first. One instance per process, as ``CEFRuntime``.
 ///
 /// The delegate is set the first time a phone listens, never before: without a phone, and on a fork
 /// without the two calls, every page keeps Chromium's behavior. Conditional (autofill) requests stay
 /// refused (`conditional_mediation` 0) until cmux offers passkeys in its own autofill.
 @MainActor
 final class CEFWebAuthnPrompts {
+    static let shared = CEFWebAuthnPrompts()
+
     /// The dialog's identifier: only the person answers it (`DebugDialog.userOnly` in the App lists it).
     static let dialogIdentifier = "browser.webauthnRequest"
     static let entitlement = "com.apple.developer.web-browser.public-key-credential"
@@ -30,11 +33,20 @@ final class CEFWebAuthnPrompts {
     private var pending: [Int32: Stage] = [:]
     private var installed = false
     private var phone: (any CEFPhonePasskeys)?
+    private var following: Task<Void, Never>?
+    /// A phone listens and the delegate is set: person-driven tabs send their requests to cmux.
+    private(set) var asksPhone = false
 
-    /// The phone that listens now, nil when none does.
-    func setPhone(_ phone: (any CEFPhonePasskeys)?) {
-        self.phone = phone
-        route()
+    /// Offers `phone` in the dialog while it listens.
+    func follow(_ phone: any CEFPhonePasskeys) {
+        following?.cancel()
+        // task-owner: kept for the life of the process; one pass each time the phone starts or stops listening.
+        following = Task {
+            for await listening in ObservationStream({ phone.isListening }) {
+                self.phone = listening ? phone : nil
+                route()
+            }
+        }
     }
 
     /// Points every person-driven tab at cmux while a phone listens, else at Chromium. Runs at each change
@@ -44,12 +56,12 @@ final class CEFWebAuthnPrompts {
         guard runtime.state == .ready else { return }
         if phone != nil { install() }
         let asks = phone != nil && installed
-        guard asks != runtime.passkeysAskPhone else { return }
-        runtime.passkeysAskPhone = asks
-        runtime.tabsByBrowser.values.forEach { $0.applyPasskeyRoute() }
+        guard asks != asksPhone else { return }
+        asksPhone = asks
+        runtime.tabsByBrowser.values.forEach { CEFTabPasskeyRoute(tab: $0).apply() }
     }
 
-    /// The delegate's context holds this object for the rest of the process (the engine owns it too).
+    /// The delegate's context holds this object for the rest of the process.
     private func install() {
         let runtime = CEFRuntime.shared
         guard !installed, let set = runtime.shim?.webAuthnSetDelegate else { return }

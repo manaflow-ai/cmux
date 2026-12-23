@@ -230,7 +230,7 @@ nonisolated struct CEFShimLibrary: @unchecked Sendable {
     let passkeysList: @convention(c) (UnsafePointer<CChar>?, Int32) -> Int32
     let passkeyDelete: @convention(c) (UnsafePointer<CChar>?, UnsafePointer<CChar>?, Int32) -> Int32
     /// WebAuthn in the embedder (fork API 45, `CEFWebAuthnPrompts`): set the delegate, answer a request,
-    /// send a tab's requests to it (``CEFTab/applyPasskeyRoute()``).
+    /// send a tab's requests to it (``CEFTabPasskeyRoute``).
     let webAuthnSetDelegate: (@convention(c) (WebAuthnRequestFn?, WebAuthnCancelFn?, UnsafeMutableRawPointer?, Int32) -> Int32)?
     let webAuthnComplete: (@convention(c) (Int32, UnsafePointer<CChar>?, UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Int32)?
     let webAuthnDelegateTab: (@convention(c) (Int32) -> Int32)?

@@ -26,8 +26,7 @@ extension CEFTab {
         // The page is the person's until the agent acts again; the agent's reads keep it so (``markAgentReading()``).
         webAuthnAgentActs = false
         guard webAuthnRefused else { return }
-        webAuthnRefused = !setWebAuthnMode(0)
-        if runtime.passkeysAskPhone { applyPasskeyRoute() }
+        CEFTabPasskeyRoute(tab: self).allowPerson()
     }
 
     /// An agent acts in the page again: a person's hand-over ends and WebAuthn is refused. The same as
@@ -51,16 +50,8 @@ extension CEFTab {
         try await trigger()
     }
 
-    /// A popup keeps the refusal of the pane's tab too, whether or not Chromium named its opener
-    /// (``CEFOrphanTabs/takePasskeyRefusal(_:)``). The fork copied the mode, but the passkey route set at attach
-    /// (``applyPasskeyRoute()``) may have replaced it, so it is set again.
-    func inheritWebAuthnRefusal(from opener: CEFTab?) {
-        guard !webAuthnRefused, let opener, opener.webAuthnRefused else { return }
-        webAuthnRefused = runtime.passkeysAskPhone ? setWebAuthnMode(1) : true
-    }
-
     /// Sets the fork's WebAuthn mode of this tab's browser; true when the fork took it.
-    private func setWebAuthnMode(_ mode: Int32) -> Bool {
+    func setWebAuthnMode(_ mode: Int32) -> Bool {
         guard let browserID, runtime.state == .ready, let shim = runtime.shim else { return false }
         guard shim.setWebAuthnMode(browserID, mode) == 1 else {
             // Fails open only on a fork without the call; say so (no URL in the line).

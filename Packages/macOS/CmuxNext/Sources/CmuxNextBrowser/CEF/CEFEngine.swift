@@ -31,9 +31,6 @@ public final class CEFEngine: BrowserEngine {
     let contextMenus: BrowserContextMenuBuilder
     /// The framework load ``beginEarlyLoad(_:)`` begins, from any thread; the runtime takes it with the stores (`adoptStores`).
     nonisolated let earlyLoad = CEFEarlyLoad(loader: { CEFRuntime.loadLibrary($0) })
-    /// Passkey requests of pages nobody sees and of delegate-mode tabs (fork API 45).
-    let webAuthn = CEFWebAuthnPrompts()
-    var followingPhonePasskeys: Task<Void, Never>?
 
     /// The runtime to start, nil while none is available.
     var layout: CEFRuntimeLayout? { runtimeSource.layout }
@@ -293,7 +290,7 @@ public final class CEFEngine: BrowserEngine {
     /// (`setDefaultSearch`) and the passkey delegate (`CEFWebAuthnPrompts`) reach Chromium.
     public var onReady: (() -> Void)? {
         get { CEFRuntime.shared.onReady }
-        set { CEFRuntime.shared.onReady = { [webAuthn] in CEFPasswordPolicy.apply(); CEFDefaultSearch.apply(); webAuthn.route(); newValue?() } }
+        set { CEFRuntime.shared.onReady = { CEFPasswordPolicy.apply(); CEFDefaultSearch.apply(); CEFWebAuthnPrompts.shared.route(); newValue?() } }
     }
 
     /// Runs when starting CEF fails in this process (process-wide). A failed

@@ -33,31 +33,30 @@ public enum MobileHostPasskeyOutcome: Sendable, Equatable {
     case failed(reason: String)
 }
 
-/// The supervisor's passkey state: the switch and the asks hostd has not ended yet.
+/// The passkey asks hostd has not ended yet.
 struct MobileHostPasskeyAsks {
-    /// Off until the app says, replayed to each hostd launch.
-    var enabled = false
+    /// DEBUG builds only: the iPhone signs with test keys until Apple gives its app the browser passkey
+    /// entitlement. hostd's own switch is off until it hears this, so in a release build no phone gets the service.
+    #if DEBUG
+    static let available = true
+    #else
+    static let available = false
+    #endif
+
     /// Never reused, across hostd launches too: a late line of an old hostd names no newer ask.
     var last: UInt64 = 0
     var waiting: [UInt64: CheckedContinuation<MobileHostPasskeyOutcome, Never>] = [:]
 }
 
 extension MobileHostSupervisor {
-    /// Whether an approved iPhone may answer this Mac's passkey requests: kept for each new hostd and
-    /// sent to the running one now. Off, hostd ends a live request and every phone's channel.
-    public func setPasskeyApproval(enabled: Bool) {
-        passkeys.enabled = enabled
-        process?.send(MobileHostLaunch.passkeyApprovalLine(enabled: enabled))
-    }
-
     func sendPasskeyApproval(to child: MobileHostProcess) {
-        child.send(MobileHostLaunch.passkeyApprovalLine(enabled: passkeys.enabled))
+        child.send(MobileHostLaunch.passkeyApprovalLine(enabled: MobileHostPasskeyAsks.available))
     }
 
     /// Shows `ask` on the approved iPhones that listen, and returns how it ended. Cancelling the task
     /// withdraws it: the phone's sheet closes.
     public func askPasskey(_ ask: MobileHostPasskeyAsk) async -> MobileHostPasskeyOutcome {
-        guard passkeys.enabled, let process else { return .failed(reason: "no_phone") }
+        guard MobileHostPasskeyAsks.available, let process else { return .failed(reason: "no_phone") }
         passkeys.last &+= 1
         let request = passkeys.last
         guard let line = MobileHostLaunch.passkeyRequestLine(request: request, ask: ask) else { return .failed(reason: "bad_request") }
