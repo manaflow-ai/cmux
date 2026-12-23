@@ -38,8 +38,9 @@ final class TerminalKeyGlassSpillUITests: XCTestCase {
         try spill(look: "dark", appearance: .dark, keyboard: false, start: nil)
     }
 
-    /// The app in light appearance. The terminal draws its key row dark in both appearances
-    /// (`TerminalViewController`), so this row looks as in dark; it shows light brings no spill back.
+    /// The app in light appearance. The key row takes the terminal theme's light or dark, not the app's
+    /// (`TerminalViewController.applyDockInterfaceStyle`); the demo's theme is dark, so this row looks as in
+    /// dark; it shows light brings no spill back.
     @MainActor
     func testArmedKeysDoNotSpillLight() throws {
         try spill(look: "light", appearance: .light, keyboard: true, start: nil)

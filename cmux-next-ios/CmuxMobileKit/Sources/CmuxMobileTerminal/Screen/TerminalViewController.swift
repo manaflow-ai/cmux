@@ -117,6 +117,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     private var composerHost: UIHostingController<TerminalComposer>!
     /// The Jump to bottom row, the stack's top row (CMUX-10).
     private var jumpRowHost: UIHostingController<TerminalJumpToBottomRow>!
+    /// The cursor joystick's dragged thumb, drawn over the page (`JoystickThumbOverlay`).
+    private weak var joystickThumbHost: UIViewController?
     private var tuiHeight: NSLayoutConstraint!
     /// The terminal's background from the area's last row down to the
     /// composer: while the keyboard hides, the gap that opens below the old
@@ -642,6 +644,21 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         surface.hostTheme?.interfaceStyle ?? CmuxMobileGhosttyApp.interfaceStyle
     }
 
+    /// The dock (key row, composer, jump pill, the joystick's dragged thumb) takes the terminal
+    /// theme's light or dark, as the page under it does, never the phone's appearance: in light mode
+    /// inside a workspace the phone's look drew light glass over a black grid. It was forced dark
+    /// while every terminal was dark; on a light theme (the Mac in light mode) that drew dark glass
+    /// over the light page, gray keys with white labels, and the knob's white dot white on white
+    /// (Aziz, 2026-12-22). On the stack's own view too: once rows are scrolled under the dock the
+    /// scroll view's bottom edge effect shows, and from then on the glass over it took the
+    /// window's look, not its hosting controller's.
+    private func applyDockInterfaceStyle(_ style: UIUserInterfaceStyle) {
+        bottomStack.overrideUserInterfaceStyle = style
+        for host in [keyBarHost as UIViewController?, composerHost, jumpRowHost, joystickThumbHost] {
+            host?.overrideUserInterfaceStyle = style
+        }
+    }
+
     /// The Mac sent a new terminal theme: the page around the surface takes its background and look.
     private func terminalThemeDidChange(_ theme: CmuxMobileTerminalTheme) {
         model.hostTheme = theme
@@ -649,6 +666,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         let base = theme.backgroundColor
         view.backgroundColor = base
         overrideUserInterfaceStyle = theme.interfaceStyle
+        applyDockInterfaceStyle(theme.interfaceStyle)
         bottomBacking.backgroundColor = base
         tuiBelowCover.backgroundColor = base
         bottomFade.gradient.colors = [base.withAlphaComponent(0).cgColor, base.cgColor]
@@ -730,18 +748,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         keyBar.safeAreaRegions = []
         composer.safeAreaRegions = []
         jumpRow.safeAreaRegions = []
-        // The terminal is dark in both appearances; so are its key bar and
-        // composer (in light mode inside a workspace they drew light glass
-        // over the black grid).
-        keyBar.overrideUserInterfaceStyle = .dark
-        composer.overrideUserInterfaceStyle = .dark
-        jumpRow.overrideUserInterfaceStyle = .dark
-        // On the stack's own view too: once rows are scrolled under the dock
-        // the scroll view's bottom edge effect shows, and from then on the
-        // glass over it took the window's look, not its hosting controller's
-        // (light appearance: gray keys, composer and pill on the black grid
-        // from the first scroll up until the page was left).
-        bottomStack.overrideUserInterfaceStyle = .dark
         composer.sizingOptions = [.intrinsicContentSize]
         jumpRow.sizingOptions = [.intrinsicContentSize]
         bottomStack.addSubview(keyBarClip)
@@ -755,6 +761,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         keyBarHost = keyBar
         composerHost = composer
         jumpRowHost = jumpRow
+        applyDockInterfaceStyle(terminalInterfaceStyle)
         JumpPillRise.set(jumpRow.view, shown: false)
         // Not clipped: the keys' glass lifts past the row on touch. Hide
         // Toolbar folds the row by hiding it, and unfolding fades it in
@@ -829,7 +836,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         thumb.view.backgroundColor = .clear
         thumb.view.isUserInteractionEnabled = false
         thumb.view.translatesAutoresizingMaskIntoConstraints = false
-        thumb.overrideUserInterfaceStyle = .dark
+        joystickThumbHost = thumb
+        applyDockInterfaceStyle(terminalInterfaceStyle)
         addChild(thumb)
         view.addSubview(thumb.view)
         thumb.didMove(toParent: self)

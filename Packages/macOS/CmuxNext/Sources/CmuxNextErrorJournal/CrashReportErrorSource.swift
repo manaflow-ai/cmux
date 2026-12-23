@@ -57,9 +57,9 @@ public struct CrashReportErrorSource: ErrorHarvestSource {
         case let other?: "report \(other)"
         case nil: "report"
         }
-        let exception = Self.first(#""exception"\s*:\s*\{[^}]*"type"\s*:\s*"([^"]+)""#, in: text)
-        let signal = Self.first(#""signal"\s*:\s*"([^"]+)""#, in: text)
-        let frame = Self.first(#""symbol"\s*:\s*"([^"]+)""#, in: text)
+        let exception = Self.first(Self.exceptionPattern, in: text)
+        let signal = Self.first(Self.signalPattern, in: text)
+        let frame = Self.first(Self.framePattern, in: text)
         let message = ["\(kind) \(app)", exception, signal].compactMap { $0 }.joined(separator: " ")
         var context = ["report": url.path]
         if let version = header["app_version"] as? String { context["version"] = version }
@@ -67,8 +67,12 @@ public struct CrashReportErrorSource: ErrorHarvestSource {
                           date: modified)
     }
 
-    private static func first(_ pattern: String, in text: String) -> String? {
-        guard let regex = try? NSRegularExpression(pattern: pattern),
+    private static let exceptionPattern = try? NSRegularExpression(pattern: #""exception"\s*:\s*\{[^}]*"type"\s*:\s*"([^"]+)""#)
+    private static let signalPattern = try? NSRegularExpression(pattern: #""signal"\s*:\s*"([^"]+)""#)
+    private static let framePattern = try? NSRegularExpression(pattern: #""symbol"\s*:\s*"([^"]+)""#)
+
+    private static func first(_ regex: NSRegularExpression?, in text: String) -> String? {
+        guard let regex,
               let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
               let range = Range(match.range(at: 1), in: text) else { return nil }
         return String(text[range])
