@@ -73,9 +73,11 @@ final class RemoteLayerPageService: InternalPageProvider {
     /// `remoteLayer.open` with `fullWindow`, its helper admitted. The creation runs over several turns: each keeps the caller's word about the person's view.
     func openWindow(_ source: RemoteLayerHelperSource, focus: Bool, once: RemoteLayerHelperSigner?) async -> [String: Any] {
         // concurrency-allow: an async method always runs in a task, so the binding never sits in the thread's fallback storage
-        await ActionRunScope.$current.withValue(ActionRunScope(origin: ActionRunScope.current?.origin ?? .cli, allowsViewChange: focus)) {
+        let reply = await ActionRunScope.$current.withValue(ActionRunScope(origin: ActionRunScope.current?.origin ?? .cli, allowsViewChange: focus)) {
             await fullWindows.open(source, focus: focus, once: once)
         }
+        if focus, let id = reply["workspace"] as? String { services?.windows.controllers.first { $0.state.workspaceID == id }?.leaveTopPage() }
+        return reply
     }
 
     /// `remoteLayer.open`, its helper admitted: the tab after the pane's selected tab (a store tab where its daemon holds them); no pane named: the focused one, or beside its dock (``WorkspaceContentController/pageTabPane``).

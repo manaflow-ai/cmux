@@ -14,12 +14,14 @@ public protocol RemoteLayerWindowHost: AnyObject {
     func windowHomeHold(_ workspace: String, _ create: () async throws -> Bool?) async throws
     func windowHomeClose(_ workspace: String)
     func windowHomeWorkspace(_ id: String) -> WorkspaceModel?
+    func windowHomeShow(_ workspace: String, in window: String)
     func windowHomeDock(_ tab: TabModel, _ anchor: PaneModel, _ respawn: SplitRespawn?, _ pinned: Bool,
                         _ done: @escaping @MainActor (Bool) -> Void)
 
     var helperWindowDaemon: any DaemonServiceEndpoint { get }
-    /// The window a new row goes to: the active one, never an incognito one, whose workspaces end with it.
-    var helperWindowTarget: String? { get }
+    /// The open windows, the active one first, and whether one is incognito: its workspaces end with it.
+    var helperWindows: [String] { get }
+    func helperWindowIsIncognito(_ window: String) -> Bool
     /// Makes workspace `key` with its first tab from `firstTab`; a failure closes it.
     func helperWindowCreate(_ key: WorkspaceKey, name: String, on connection: DaemonConnection,
                             firstTab: (WorkspaceMutationResult) async throws -> String) async throws -> String
@@ -28,8 +30,6 @@ public protocol RemoteLayerWindowHost: AnyObject {
     func helperWindowAdopt(_ id: String, key: String)
     /// Makes `tab`'s page, shown or not.
     func helperWindowLoad(_ tab: TabModel)
-    /// Shows `workspace` in `window`, in front of any page over it.
-    func helperWindowShow(_ workspace: String, in window: String)
 }
 
 /// Helper apps that fill a window (`cmux helper open --full-window`): a workspace whose one tab is the helper's page in a
@@ -77,7 +77,8 @@ public final class RemoteLayerWindows {
         guard Self.needs.allSatisfy({ daemon.supports($0.rawValue) }) else {
             return ["error": "this cmux daemon cannot fill a window with a helper", "code": "unsupported"]
         }
-        guard let window = host.helperWindowTarget else { return RemoteLayerControlMethods.noPane(nil) }
+        // A window that keeps its workspaces.
+        guard let window = host.helperWindows.first(where: { !host.helperWindowIsIncognito($0) }) else { return RemoteLayerControlMethods.noPane(nil) }
         let tab = LocalPageTab.makeKey(Self.page), key = WorkspaceKey.generate(), id = key.rawValue
         panes.prepare(tab, source: source, once: once)
         let name = await Self.name(of: source)
@@ -96,7 +97,7 @@ public final class RemoteLayerWindows {
         }
         // Its helper starts now, shown or not, as an open without focus starts one.
         if let made = host.windowHomeStore.workspace(id: id)?.windowHelperTab { host.helperWindowLoad(made) }
-        if focus { host.helperWindowShow(id, in: window) }
+        if focus { host.windowHomeShow(id, in: window) }
         return ["tab": tab, "workspace": id]
     }
 
