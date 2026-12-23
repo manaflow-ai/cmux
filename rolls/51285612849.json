@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51285612849",
+  "recorded_at": "2026-12-23T08:34:12Z",
+  "reason": "cmux-tui a677269f67d1 changes the image's cmux-tui (pinned fb0be4a5f71d)",
+  "dry_run": false,
+  "cmux_tui": "a677269f67d167381b59d2603e2c322e42ea2276",
+  "fixes": [
+    {
+      "sha": "a677269f67d167381b59d2603e2c322e42ea2276",
+      "mergedAt": "2026-12-23T00:05:43-08:00",
+      "subject": "build(bundle): compress bundled symbol maps with XZ/LZMA (CMXSYM3, -3.81 MiB) (#88025)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-23T08:34:12Z",
+    "snapshot_id": "sh-8f22f84423d44476951b45aa3b231309",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51285612849): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "49941b40424411ee2bdda90b7245ff2c3096fea0",
+    "image": "cloud-native-auto-a677269f-51285612849-1",
+    "revision": "ci-51285612849-1",
+    "at": "2026-12-23T08:34:12Z"
+  },
+  "rolled_back": false
+}
