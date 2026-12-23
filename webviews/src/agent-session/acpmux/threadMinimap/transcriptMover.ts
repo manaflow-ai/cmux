@@ -7,8 +7,9 @@
 
 import type { CubicBezier } from "../../../ui/cubicBezier";
 
-/// How a jump rides to its row: over `ms(distance)` on `curve`.
-export type MoverRide = { ms: (distance: number) => number; curve: CubicBezier };
+/// How a jump rides to its row: over `ms(distance)` on `curve`. `kind`: which of the rail's two rides it is, for a list that
+/// is drawn by another view with its own clock (metalRows/moveApp.ts).
+export type MoverRide = { kind: "step" | "jump"; ms: (distance: number) => number; curve: CubicBezier };
 
 export type TranscriptMover = {
   /// Puts the top of row `rowId` `under` px below the foot of a floating tab row (the scroller's

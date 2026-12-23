@@ -113,24 +113,55 @@ struct AgentPaneMetalPageReaderTests {
         let surface = chat.side.view.surface
         surface.setOffset(0, byReader: true)
         chat.frame()
-        #expect(try await chat.said("top") as? String == "user-11")
+        let opened = try await chat.told("top")
+        #expect(opened["top"] as? String == "user-11" && opened["within"] as? Double == 0)
         let before = try Kept.top(chat.side)
         let splice: [String: Any] = ["op": "splice", "at": 0, "remove": 0, "rows": older]
         await chat.takes(try AgentPaneMetalStreamReplay.frame(["s": chat.session, "g": 1, "n": 1, "count": older.count + last.count, "ops": [splice]]))
         chat.frame()
         let after = try Kept.top(chat.side)
         #expect(after.text == before.text && abs(after.y - before.y) < 0.5, "\(after) was \(before)")
-        // A line of a run is the transcript row it is of.
-        let line = try #require(chat.document.items.firstIndex { $0.id == "row:bed-6-2" })
-        surface.setOffset(chat.document.top(of: chat.document.firstBlock(ofItem: line)) + 10, byReader: true)
+        // A line of a run is the transcript row it is of. The view is at its top or the room over it, 32 px over where a chat's first
+        // row stands.
+        let line = try #require(chat.document.items.firstIndex { $0.id == "run:bed-6" })
+        let top = chat.document.top(of: chat.document.firstBlock(ofItem: line))
+        surface.setOffset(top, byReader: true)
         chat.frame()
-        #expect(try await chat.said("top") as? String == "activity-8")
-        // From the chat's end, where the page went too, the same row is news again.
+        let run = try await chat.told("top")
+        let within = try #require(run["within"] as? Double)
+        #expect(run["top"] as? String == "activity-8" && within > 0 && within <= 32, "\(run)")
+        // From the chat's end, where the page went too, the same place is news again.
         surface.viewport.followEnd()
         chat.frame()
-        surface.setOffset(chat.document.top(of: chat.document.firstBlock(ofItem: line)) + 10, byReader: true)
+        surface.setOffset(top, byReader: true)
         chat.frame()
         #expect(try await chat.said("top") as? String == "activity-8")
+    }
+
+    /// Metal only, the page's prompt rail and what it hears the wheel over ask the app to go (metalRows/moveApp.ts): a prompt to its
+    /// place under the view's top and lit, and the reader so far on from there. Neither leaves them following the chat's end.
+    @Test(.timeLimit(.minutes(1))) func thePagesRailMovesTheAppsReader() async throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: "metal-rail-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let chat = try Replay(nil, solo: AgentPaneMetalSoloTests.store(file: file))
+        let rows = Self.turn(1, reply: Kept.guide) + Self.turn(6, reply: Kept.guide) + Self.turn(11, reply: Kept.guide) + [Self.end]
+        await chat.takes(try Self.whole(rows, session: chat.session, list: 1))
+        chat.frame()
+        let viewport = chat.side.view.surface.viewport
+        #expect(viewport.followsBottom)
+        func goes(_ go: [String: Any], _ n: Int) async throws {
+            await chat.takes(try AgentPaneMetalStreamReplay.frame(["s": chat.session, "g": 1, "n": n, "count": rows.count, "ops": [[String: Any]](), "go": go]))
+            chat.frame()
+        }
+        try await goes(["row": "user-6", "under": 35, "flash": true], 1)
+        let place = try await chat.told("top")
+        // 35 under the view's top is 3 over where the first row of a chat stands.
+        #expect(place["top"] as? String == "user-6" && place["within"] as? Double == -3 && !viewport.followsBottom)
+        let landed = viewport.offset
+        try await goes(["by": 25.5], 2)
+        #expect(abs(viewport.offset - landed - 25.5) < 0.01)
+        let later = try await chat.told("top")
+        #expect(later["top"] as? String == "user-6" && later["within"] as? Double == 22.5, "\(later)")
     }
 
     /// A page far up a long chat holds the turns around its reader. The last of them is not the chat's end: what comes next lands under

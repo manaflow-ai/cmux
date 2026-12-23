@@ -22,7 +22,8 @@ import {
   type MetalTurnEnv,
 } from "./drawn";
 import type { Looking } from "./find";
-import { goNow, type Reveal } from "./go";
+import { goNow, withMove, type Reveal } from "./go";
+import type { AppMove } from "./moveApp";
 import { Equations } from "./equations";
 import { spaced, under, type Older, type Spaced } from "./gaps";
 import { Replies, type Words } from "./md/replies";
@@ -161,8 +162,8 @@ export class RowSource {
   private looking: Looking | undefined;
   private finds: MetalFind = CLOSED;
   /** The row to bring into view, until the app is told, and the one it was told of last. */
-  private going: Reveal | undefined;
-  private gone: Reveal | undefined;
+  private going: Reveal | AppMove | undefined;
+  private gone: Reveal | AppMove | undefined;
   private room = transcriptGapScale();
   /** The equations its rows have. */
   readonly equations: Equations;
@@ -237,6 +238,12 @@ export class RowSource {
     // A chat's first list may take longer than the page waits.
     if (!reveal && !this.went) return;
     this.going = reveal;
+    this.flushSoon();
+  }
+
+  /** Metal only: what would move the page's transcript moves the app's. */
+  move(move: AppMove): void {
+    this.going = withMove(this.going, move);
     this.flushSoon();
   }
 

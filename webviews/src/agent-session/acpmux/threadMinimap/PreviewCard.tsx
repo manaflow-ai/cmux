@@ -15,6 +15,7 @@ import React, { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useT } from "../i18n";
 import { Icon } from "../icons/Icon";
+import { moveApp } from "../metalRows/moveApp";
 import { forwardWheel } from "../wheelPassThrough";
 import { BookmarkIcon } from "./BookmarkIcon";
 import { CARD_LOOK, threadMinimapCard } from "./card.experiment";
@@ -98,7 +99,7 @@ function forwardScrollKey(scroller: HTMLElement, event: React.KeyboardEvent): vo
   if (by === undefined) return;
   event.preventDefault();
   scroller.dispatchEvent(new KeyboardEvent("keydown", { key: event.key, bubbles: false }));
-  writeScrollBy(scroller, by, "keys");
+  if (!moveApp({ by })) writeScrollBy(scroller, by, "keys");
 }
 
 /// What the card covers when it draws in the scroller's parent: the transcript scroller alone, never

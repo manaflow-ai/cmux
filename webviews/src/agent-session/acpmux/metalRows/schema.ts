@@ -243,9 +243,14 @@ export type MetalPic = {
 /**
  * What the page brings into view, once the rows of its batch are in the list: a row of the list, or every one of the transcript
  * row `row`. In view whole it stays where it is, else it goes a third of the way down and the view leaves the chat's end. `land`:
- * the chat was opened with news, for a reader who is at its end only.
+ * the chat was opened with news, for a reader who is at its end only. `under`: its top goes that many px below the view's
+ * wherever it was, over a glide with a `ride` when it is near, and with `flash` its bubble lights up for a moment (a jump of the
+ * prompt rail or of its keys). `by`: nothing is brought into view, the reader scrolls so far, eased with `glide`.
  */
-export type MetalGo = { row: string; land?: true };
+export type MetalGo =
+  | { row: string; land?: true }
+  | { row: string; under: number; ride?: "step" | "jump"; flash?: true }
+  | { by: number; glide?: true };
 
 /** What Find in Chat looks for. The app marks it in every row it draws, and goes to the current match at each new `step`. */
 export type MetalFind = {

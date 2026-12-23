@@ -74,7 +74,7 @@ public struct HoverReveal {
     }
 
     /// CSS `ease-out`, or another `cubic-bezier`, at `time` of its way.
-    static func eased(_ time: Double, _ x1: Double = 0, _ y1: Double = 0, _ x2: Double = 0.58, _ y2: Double = 1) -> Double {
+    public static func eased(_ time: Double, _ x1: Double = 0, _ y1: Double = 0, _ x2: Double = 0.58, _ y2: Double = 1) -> Double {
         guard time > 0 else { return 0 }
         guard time < 1 else { return 1 }
         func at(_ step: Double, _ one: Double, _ two: Double) -> Double {

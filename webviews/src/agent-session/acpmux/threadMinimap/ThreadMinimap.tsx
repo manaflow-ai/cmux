@@ -135,8 +135,8 @@ function keyboardFocused(node: HTMLElement): boolean {
 type Jump = "click" | "step" | "scrub" | "bookmark";
 /// A step's and a bookmark jump's ride as the list's own mover takes them (`TranscriptMover`): the
 /// durations and curves of the rides `jump` gives the shipped list.
-const STEP_RIDE: MoverRide = { ms: () => STEP_MS, curve: STEP_CURVE };
-const JUMP_RIDE: MoverRide = { ms: jumpDuration, curve: JUMP_CURVE };
+const STEP_RIDE: MoverRide = { kind: "step", ms: () => STEP_MS, curve: STEP_CURVE };
+const JUMP_RIDE: MoverRide = { kind: "jump", ms: jumpDuration, curve: JUMP_CURVE };
 /// A jump to a prompt not held yet, run once it is (ThreadMinimap `jump`). `row` is set for a pending
 /// tick (model.ts `pendingCount`); `loading` while a requested page is under way; `asked` is the
 /// oldest held prompt's seq at its last page request; `indexed` once it asked for `loadPromptIndex`;
@@ -1902,6 +1902,8 @@ function ThreadMinimapView({
           data-hovering={hovered !== undefined || undefined}
           data-text-press={textPress || undefined}
           data-occluded={railState.occluded || undefined}
+          // Where the text begins, from the rail's edge of the view (metalRows/overTranscript.ts).
+          data-gutter={placement.gutter}
           // The `dimmed` gutter arm (gutter.experiment.ts) draws the occluded rail faint, not hidden.
           data-dim={(placement.gutterArm === "dimmed" && !railVisible) || undefined}
           // Whether a short gutter shortens resting ticks (restTick.experiment.ts, threadMinimap.css).

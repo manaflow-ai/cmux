@@ -89,14 +89,45 @@ public final class TranscriptViewport {
     /// Scrolls by `way` for a key (down: more of the end), what a glide of the last one still has to go included, as Chromium's
     /// key scrolls add up. Of a long way only the last screen is ridden. `still`: at once.
     public func glide(by way: Double, still: Bool, now: Double = ProcessInfo.processInfo.systemUptime) {
-        var left = 0.0
-        if let jump, case .way(let whole) = jump.goal { left = jump.from + whole - offset }
-        let goal = min(max(0, offset + left + way), maxOffset)
+        let goal = goal(after: way)
         guard !still, abs(goal - offset) > 0.5 else { setOffset(goal, byReader: true); return }
         readerMoves &+= 1
         followsBottom = false
         offset = min(max(offset, goal - height), goal + height)
         jump = JumpGlide(.way(goal - offset), from: offset, distance: goal - offset, now: now, still: false)
+    }
+
+    /// Where the view is once it has gone `way` more than what a glide by the last one still has to.
+    private func goal(after way: Double) -> Double {
+        var left = 0.0
+        if let jump, case .way(let whole) = jump.goal { left = jump.from + whole - offset }
+        return min(max(0, offset + left + way), maxOffset)
+    }
+
+    /// Scrolls by `way` for a notch of a mouse's wheel, eased, with what the last one still has to go, as the page eases one
+    /// (webviews `installWheelGlide`). `still`: at once.
+    public func notch(by way: Double, still: Bool, now: Double = ProcessInfo.processInfo.systemUptime) {
+        let goal = goal(after: way), spins = isJumping
+        guard !still, abs(goal - offset) > 0.5 else { setOffset(goal, byReader: true); return }
+        readerMoves &+= 1
+        followsBottom = false
+        jump = JumpGlide(.way(goal - offset), from: offset, distance: goal - offset, now: now, still: false, pace: spins ? .spin : .notch)
+    }
+
+    /// Puts the top of item `item` `under` points below the view's, as the page's prompt rail and its keys do (webviews
+    /// `TranscriptMover.toRow`). With a `ride` it glides there when that is no more than a view away; else it is there at once. The
+    /// view stops following the chat's end.
+    public func show(item: Int, under: Double, ride: RowRide? = nil, now: Double = ProcessInfo.processInfo.systemUptime) {
+        guard document.items.indices.contains(item), height > 0 else { return }
+        let goal = JumpGlide.Goal.item(document.items[item].id, under: under)
+        if let ride, let place = target(goal, from: offset), abs(place - offset) <= height {
+            readerMoves &+= 1
+            followsBottom = false
+            jump = JumpGlide(goal, from: offset, distance: place - offset, now: now, still: false, pace: ride == .step ? .step : .jump)
+        } else {
+            land { self.document.head(ofItem: item) - under }
+            stay()
+        }
     }
 
     /// Rides to note `number` of item `id`, just far enough to show it whole (`scrollIntoView`'s "nearest"), as the page does
@@ -120,10 +151,13 @@ public final class TranscriptViewport {
         return (top + room)...max(top + room, top + document.heights.height(block))
     }
 
-    private func target(_ ride: JumpGlide) -> Double? {
-        switch ride.goal {
+    private func target(_ goal: JumpGlide.Goal, from: Double) -> Double? {
+        switch goal {
         case .end: return maxOffset
-        case .way(let way): return min(max(0, ride.from + way), maxOffset)
+        case .way(let way): return min(max(0, from + way), maxOffset)
+        case .item(let id, let under):
+            guard let index = document.items.firstIndex(where: { $0.id == id }) else { return nil }
+            return min(max(0, document.head(ofItem: index) - under), maxOffset)
         case .leaf(let leaf, let id, let above):
             guard let index = document.items.firstIndex(where: { $0.id == id }) else { return nil }
             return place(ofLeaf: leaf, in: index).map { target($0, above: above) }
@@ -140,11 +174,17 @@ public final class TranscriptViewport {
     func ride(now: Double = ProcessInfo.processInfo.systemUptime) {
         guard var ride = jump else { return }
         ride.settle(at: offset)
-        guard let goal = target(ride) else { jump = nil; return }
+        guard let goal = target(ride.goal, from: ride.from) else { jump = nil; return }
         let next = ride.step(to: goal, now: now)
         offset = min(max(0, next.offset), maxOffset)
         jump = next.done ? nil : ride
-        if next.done { followsBottom = ride.goal == .end ? isAtBottom : isAtEnd }
+        guard next.done else { return }
+        switch ride.goal {
+        case .end: followsBottom = isAtBottom
+        // A row asked for stays where it was put.
+        case .item: followsBottom = false
+        case .way, .leaf: followsBottom = isAtEnd
+        }
     }
 
     /// The control the reader pressed last, which ``keeping(itemID:inRowOf:_:)`` may hold in its place.

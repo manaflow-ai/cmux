@@ -48,6 +48,14 @@ export function overlayRect(element: Element): OverlayRect | undefined {
   };
 }
 
+/// Elements that stay where they are while they show, so a frame loop for them would never stop: found as popups are, and
+/// measured when one's box, its scroller's or an attribute of its own changes. `rects` gives their boxes, and whether those
+/// move now, in which case the next frame reads them again.
+export type StillOverlays = {
+  selector: string;
+  rects(elements: Iterable<Element>): { rects: OverlayRect[]; moving: boolean };
+};
+
 /**
  * Sends `post(rects)` whenever the set of shown popups or their boxes change, starting with the ones
  * already open; an empty list once none shows. Returns the stop, which sends an empty list if the
@@ -57,10 +65,12 @@ export function reportOverlays(
   doc: Document,
   post: (rects: OverlayRect[]) => void,
   selector = OVERLAY_SELECTOR,
+  still?: StillOverlays,
 ): () => void {
   const view = doc.defaultView;
   if (!view) return () => undefined;
   const mounted = new Set<Element>();
+  const fixed = new Set<Element>();
   let frame = 0;
   let sent = "[]";
   const send = (rects: OverlayRect[]) => {
@@ -80,45 +90,75 @@ export function reportOverlays(
       const rect = overlayRect(element);
       if (rect && rects.length < OVERLAY_RECTS_MAX) rects.push(rect);
     }
+    for (const element of fixed) if (!element.isConnected) letGo(element);
+    const kept = fixed.size > 0 ? still?.rects(fixed) : undefined;
+    if (kept) rects.push(...kept.rects.slice(0, OVERLAY_RECTS_MAX - rects.length));
     send(rects);
     // Placed and animated by their own code: read again next frame while any is mounted.
-    if (mounted.size > 0) frame = view.requestAnimationFrame(measure);
+    if (mounted.size > 0 || kept?.moving) frame = view.requestAnimationFrame(measure);
   };
   const schedule = () => {
     if (!frame) frame = view.requestAnimationFrame(measure);
+  };
+  const sizes = still && view.ResizeObserver ? new view.ResizeObserver(schedule) : undefined;
+  const changes = still && new view.MutationObserver(schedule);
+  const hold = (element: Element) => {
+    if (fixed.has(element)) return;
+    fixed.add(element);
+    sizes?.observe(element);
+    const scroller = element.closest(".acpmux-scroll");
+    if (scroller) sizes?.observe(scroller);
+    changes?.observe(element, { attributes: true });
+  };
+  // Its attributes are no longer looked at once it is collected; its scroller may hold another.
+  const letGo = (element: Element) => {
+    fixed.delete(element);
+    sizes?.unobserve(element);
   };
   const collect = (node: Node) => {
     if (node.nodeType !== 1) return;
     const element = node as Element;
     if (element.matches(selector)) mounted.add(element);
+    if (still && element.matches(still.selector)) hold(element);
+    if (!element.firstElementChild) return;
     // A portal mounts its positioner with the popup inside.
-    if (element.firstElementChild) for (const inner of element.querySelectorAll(selector)) mounted.add(inner);
+    for (const inner of element.querySelectorAll(selector)) mounted.add(inner);
+    if (still) for (const inner of element.querySelectorAll(still.selector)) hold(inner);
   };
+  const found = () => mounted.size + fixed.size;
   const observer = new view.MutationObserver((records) => {
-    const before = mounted.size;
+    const before = found();
     let removed = false;
     for (const record of records) {
       for (const node of record.addedNodes) collect(node);
-      if (record.removedNodes.length > 0 && mounted.size > 0) removed = true;
+      if (record.removedNodes.length > 0 && before > 0) removed ||= mounted.size > 0 || goes(fixed);
     }
-    if (mounted.size !== before || removed) schedule();
+    if (found() !== before || removed) schedule();
   });
   observer.observe(doc.body ?? doc.documentElement, { childList: true, subtree: true });
-  for (const element of doc.querySelectorAll(selector)) mounted.add(element);
-  if (mounted.size > 0) schedule();
+  collect(doc.documentElement);
+  if (found() > 0) schedule();
   return () => {
     observer.disconnect();
+    sizes?.disconnect();
+    changes?.disconnect();
     if (frame) view.cancelAnimationFrame(frame);
     frame = 0;
     mounted.clear();
+    fixed.clear();
     send([]);
   };
 }
 
+const goes = (elements: Iterable<Element>): boolean => {
+  for (const element of elements) if (!element.isConnected) return true;
+  return false;
+};
+
 /// While the App's Session Info panel shows, keeps it told where the page's popups are. An App that
 /// does not know the call ends the reports. `selector`: other surfaces to report, for the app's Metal
-/// transcript (metalRows/overTranscript.ts).
-export function useNativeOverlayReport(shown: boolean, selector = OVERLAY_SELECTOR): void {
+/// transcript (metalRows/overTranscript.ts); `still`: those of them that stay in their place.
+export function useNativeOverlayReport(shown: boolean, selector = OVERLAY_SELECTOR, still?: StillOverlays): void {
   useEffect(() => {
     if (!shown || typeof document === "undefined") return;
     let live = true;
@@ -135,7 +175,8 @@ export function useNativeOverlayReport(shown: boolean, selector = OVERLAY_SELECT
         void postNative("pane.sessionInfo.overlays", { rects }).catch(end);
       },
       selector,
+      still,
     );
     return end;
-  }, [shown, selector]);
+  }, [shown, selector, still]);
 }

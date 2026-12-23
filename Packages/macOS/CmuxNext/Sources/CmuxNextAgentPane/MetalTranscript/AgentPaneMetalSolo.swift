@@ -18,8 +18,6 @@ import CmuxNextCompat
 struct AgentPaneMetalSolo {
     /// `data-metal-transcript` on the page's `<html>`: `solo` hides React's transcript, `split` shows it.
     static let attribute = "metal-transcript"
-    /// Space kept above a prompt Previous and Next Turn step to, as the page's thread minimap leaves it.
-    static let promptInset = 16.0
     /// How far under the view the chat's end is once Jump to latest shows (VirtualTranscript `JUMP_LATEST_DISTANCE`).
     static let jumpDistance = 80.0
 
@@ -36,16 +34,6 @@ struct AgentPaneMetalSolo {
     static func transcript(in frame: NSRect, stack: CGFloat, flipped: Bool) -> NSRect {
         let height = max(0, frame.height - max(0, stack))
         return NSRect(x: frame.minX, y: flipped ? frame.minY : frame.maxY - height, width: frame.width, height: height)
-    }
-
-    /// The prompt top (document points) a step from a view whose top is at `offset` goes to, nil for none.
-    static func stepTarget(prompts: [Double], offset: Double, step: AgentTranscriptStep) -> Double? {
-        let at = offset + promptInset
-        switch step {
-        case .previousTurn: return prompts.last { $0 < at - 1 }
-        case .nextTurn: return prompts.first { $0 > at + 1 }
-        case .previousBookmarkedPrompt, .nextBookmarkedPrompt: return nil
-        }
     }
 }
 
@@ -217,24 +205,6 @@ extension AgentPaneMetalSide {
         if place != nil, !awaitingReset { decide(at: nil, how: "end") }
         view.rideToEnd()
     }
-
-    // MARK: Previous and Next Turn
-
-    /// Previous and Next Turn (Ctrl-Opt-Up and Down, wherever the pane's keyboard is, its composer too) in Metal only:
-    /// the Metal transcript steps to the prompt above or below the one at its top. False when the page should take it
-    /// (side by side, or the bookmarked prompts, which only the page knows).
-    func stepPrompt(_ step: AgentTranscriptStep) -> Bool {
-        guard on, isSolo, !yields else { return false }
-        let surface = view.surface, document = surface.document
-        let prompts = document.items.indices.filter { document.items[$0].role == .user }
-            .map { document.top(of: document.firstBlock(ofItem: $0)) }
-        guard let target = AgentPaneMetalSolo.stepTarget(prompts: prompts, offset: surface.viewport.offset, step: step) else {
-            return step == .previousTurn || step == .nextTurn
-        }
-        surface.setOffset(max(0, target - AgentPaneMetalSolo.promptInset), byReader: true)
-        view.setNeedsRedraw()
-        return true
-    }
 }
 #endif
 
@@ -287,15 +257,6 @@ extension AgentPaneView {
     func metalStackMoved() {
         #if DEBUG || CMUX_BENCH_HOOKS
         AgentPaneMetalSide.side(of: self, create: false)?.stackMoved(self)
-        #endif
-    }
-
-    /// Previous and Next Turn step the Metal transcript in Metal only (DEBUG); false: the page steps.
-    func metalStep(_ step: AgentTranscriptStep) -> Bool {
-        #if DEBUG || CMUX_BENCH_HOOKS
-        AgentPaneMetalSide.side(of: self, create: false)?.stepPrompt(step) == true
-        #else
-        false
         #endif
     }
 }

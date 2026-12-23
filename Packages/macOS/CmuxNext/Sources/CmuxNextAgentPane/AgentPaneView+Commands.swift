@@ -67,10 +67,7 @@ extension AgentPaneView {
     public func showCreateCheckpoint() { if model.checkpointAvailable { send("createCheckpoint") } }
     /// Previous and Next Turn (Ctrl-Opt-Up, Ctrl-Opt-Down) and Previous and Next Bookmarked Prompt
     /// (palette only): the page steps its transcript to that prompt, as the thread minimap does.
-    public func step(_ step: AgentTranscriptStep) {
-        if metalStep(step) { return } // DEBUG: Metal only steps the Metal transcript
-        send(step.pageCommand)
-    }
+    public func step(_ step: AgentTranscriptStep) { send(step.pageCommand) }
     /// Runs a grouped-permission action from the app shortcut registry. The
     /// page keeps the decision scoped to its selected session and refuses
     /// stale, collecting, or unavailable groups before sending anything.

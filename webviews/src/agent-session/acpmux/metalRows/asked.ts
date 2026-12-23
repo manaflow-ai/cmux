@@ -2,7 +2,7 @@
 // bench build): `data-metal-rows="page"` on the document, which the app sets before the page loads or
 // while it runs, then sends `cmux-metal-rows`; `"page md"` when it draws a reply's parsed Markdown
 // (md/schema.ts), else a reply is its source. The same event with a detail is a press in the app, `{id, action, from?}`,
-// where its reader is, `{following}`, `{reader}` and `{top}`, the blocks of code it wants the colours of, `{ink}`, the pictures it wants, `{pics}`,
+// where its reader is, `{following}`, `{reader}` and `{top, within}`, the blocks of code it wants the colours of, `{ink}`, the pictures it wants, `{pics}`,
 // the equations, `{math}`, a right-click, `{menu}`, the box it left for the editor of a prompt, `{editing}`, or where the unread line is, `{unread}`.
 import { appRect, type AppRect } from "./appRect";
 
@@ -70,11 +70,13 @@ export const onMetalPress = (run: (press: MetalPress) => void): (() => void) =>
     if (typeof id === "string" && typeof action === "string") run({ id, action, ...(at && { from: at }) });
   });
 
-/// Where the app's view is as its reader moves it: the transcript's row at its top, `null` once it is at the chat's end.
-export const onMetalView = (run: (rowId: string | null) => void): (() => void) =>
-  onAsk(({ top, following }) => {
+/// Where the app's view is as its reader moves it: how far its top is under the layout's top of a row of the transcript (less than
+/// nothing: over it), `null` once it is at the chat's end.
+export type AppView = { rowId: string; within: number };
+export const onMetalView = (run: (view: AppView | null) => void): (() => void) =>
+  onAsk(({ top, within, following }) => {
     if (following === true) run(null);
-    else if (typeof top === "string") run(top);
+    else if (typeof top === "string") run({ rowId: top, within: typeof within === "number" ? within : 0 });
   });
 
 /// The blocks the app wants the colours of now, the nearest to its reader first.

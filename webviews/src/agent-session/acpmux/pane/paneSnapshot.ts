@@ -445,7 +445,7 @@ export type PaneSnapshotArgs = {
   pendingWake: React.RefObject<ComposerWake | undefined>;
   transcriptAnchor: React.RefObject<(() => ScrollAnchor | null | undefined) | undefined>;
   /// The transcript's Toggle Terminal and Chat placement (VirtualTranscript `placeNow`).
-  placeTranscript: React.RefObject<((rowId: string | null, byReader?: boolean) => boolean) | null>;
+  placeTranscript: React.RefObject<((rowId: string | null, within?: number) => boolean) | null>;
   setSends: React.Dispatch<React.SetStateAction<number>>;
   followingTranscript: React.RefObject<boolean>;
   setHostError: React.Dispatch<React.SetStateAction<string | undefined>>;

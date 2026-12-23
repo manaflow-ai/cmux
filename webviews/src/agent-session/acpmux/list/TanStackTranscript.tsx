@@ -82,6 +82,7 @@ import { holdMomentum, installMomentumHold } from "../threadMinimap/momentumHold
 import { railOwnsWheel } from "../threadMinimap/railWheel";
 import { animateScroll, stopScroll } from "../threadMinimap/scrollMotion";
 import { type TranscriptMover } from "../threadMinimap/transcriptMover";
+import { moveApp } from "../metalRows/moveApp";
 import { drawnHeightOf, type QueueDrawn } from "../transcript/drawnHeight";
 import { type TranscriptReferences } from "../transcript/references";
 import { THREAD_TOP } from "../transcript/RowFrame";
@@ -3383,6 +3384,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         leaveFind();
         railDrawnRef.current = undefined;
         pendingRailJumpRef.current = null;
+        // The app's transcript goes there, and this one after it (`placeNow`).
+        if (moveApp({ rowId, under, ...(ride && { ride: ride.kind }), ...(drawn && { flash: true as const }) })) return true;
         const host = thread.current;
         const existingNode = host?.querySelector<HTMLElement>(`.acpmux-row[data-row-id="${cssEscape(rowId)}"]`);
         // A step or bookmark jump rides to a row that is drawn, and cuts to one that is not.
@@ -3480,14 +3483,17 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
 
   useImperativeHandle(
     placeNow,
-    () => (rowId: string | null, byReader?: boolean) => {
+    () => (rowId: string | null, within?: number) => {
       if (rowId === null) {
         jumpToLatest(false, "auto");
         return true;
       }
       const from = scroller.current?.scrollTop ?? 0;
-      if (!scrollToRowById(rowId, undefined, 0, "auto")) return false;
-      if (!byReader) return true;
+      const at = within === undefined ? undefined : rowIndexOf(rowsRef.current, rowId);
+      // A row that is not measured yet may be shorter here than where it is drawn: the reader is in it, not in the next one.
+      const most = at === undefined ? 0 : placedLayoutRef.current.geometry.heightAt(at);
+      if (!scrollToRowById(rowId, undefined, Math.min(within ?? 0, most), "auto")) return false;
+      if (within === undefined) return true;
       // Our own write is no reader's move to `syncScrollVisuals`, which asks for the chat's other pages only after one.
       const moved = (scroller.current?.scrollTop ?? 0) - from;
       if (Math.abs(moved) > 0.5) {

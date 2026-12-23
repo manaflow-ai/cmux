@@ -82,7 +82,7 @@ extension TranscriptViewport {
 
     /// Puts the view's top where `place` says, with what shows there laid out: `place` is read again as the heights over it
     /// come in.
-    private func land(_ place: () -> Double) {
+    func land(_ place: () -> Double) {
         var top = place()
         for _ in 0..<4 {
             layOut(from: document.heights.block(at: max(0, top)).index, to: top + height + bottomSlack, most: Self.placeReach)
@@ -91,5 +91,38 @@ extension TranscriptViewport {
             top = now
         }
         setOffset(top, byReader: true)
+    }
+}
+
+/// How the view goes to a row that is near: over a step's glide, or a jump's.
+public enum RowRide: String, Sendable { case step, jump }
+
+/// Where a view of the transcript is, for a host with another view of the same rows: its top is `within` points under where the
+/// first row of an empty page would have it over `row` (less than nothing: over that).
+public struct RowPlace: Equatable, Sendable {
+    public var row: String
+    public var within: Double
+}
+
+extension TranscriptViewport {
+    /// The place by the host's rows: `row` names the one an item is of, or a part of. By the first that begins in view, which stays
+    /// put when what is over it turns out taller there; inside one longer than the view, by that.
+    public func place(_ row: (String) -> String?) -> RowPlace? {
+        let items = document.items, room = document.presenter.pageHead
+        func begins(_ item: Int) -> Bool { item == 0 || row(items[item - 1].id) != row(items[item].id) }
+        func place(_ item: Int, _ id: String) -> RowPlace { RowPlace(row: id, within: offset + room - document.head(ofItem: item)) }
+        var first: Int?, last = -1
+        for block in lastFrameVisible where block.index < document.blockCount && block.y + Double(block.block.height) > 0 {
+            let item = Int(document.blocks[block.index].item)
+            guard item != last else { continue }
+            last = item
+            guard let id = row(items[item].id) else { continue }
+            first = first ?? item
+            let top = document.head(ofItem: item) - offset
+            if top >= 0, top < height, begins(item) { return place(item, id) }
+        }
+        guard var item = first, let id = row(items[item].id) else { return nil }
+        while !begins(item) { item -= 1 }
+        return place(item, id)
     }
 }

@@ -291,7 +291,7 @@ final class AgentPaneMetalPageRows {
         // At the end Find starts from the end, whatever row that is.
         if !now { readerRow.drew(viewport) { [weak self, weak pane] in pane?.evaluateScript(Self.at(self?.made[$0]?.row ?? $0)) } }
         guard !now, side?.isSolo == true else { return topRow.forget() }
-        topRow.drew(viewport) { [weak self, weak pane] in pane?.evaluateScript(Self.at(top: self?.made[$0]?.row ?? $0)) }
+        topRow.drew(viewport, row: { [weak self] in self?.made[$0]?.row }) { [weak pane] in pane?.evaluateScript(Self.at($0)) }
     }
 
     private func note(_ cost: Duration) {

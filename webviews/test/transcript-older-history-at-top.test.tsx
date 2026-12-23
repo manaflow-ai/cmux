@@ -177,7 +177,7 @@ test("a reader who scrolls up in the app's transcript gets older pages, and at i
     working: false,
     now: at,
   });
-  const place: { current: ((rowId: string | null, byReader?: boolean) => boolean) | null } = { current: null };
+  const place: { current: ((rowId: string | null, within?: number) => boolean) | null } = { current: null };
   const following: boolean[] = [];
   let asked = 0;
   function Pane() {
@@ -239,7 +239,7 @@ test("a reader who scrolls down in the app's transcript gets the pages after a w
     working: false,
     now: at,
   });
-  const place: { current: ((rowId: string | null, byReader?: boolean) => boolean) | null } = { current: null };
+  const place: { current: ((rowId: string | null, within?: number) => boolean) | null } = { current: null };
   let asked = 0;
   function Pane() {
     useAppReader(place);

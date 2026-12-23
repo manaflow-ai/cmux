@@ -20,8 +20,8 @@ extension AgentPaneMetalPageRows {
     /// The reader is on the transcript's row `id`: Find starts there (`appFindAnchor`).
     static func at(_ id: String) -> String { says(["reader": id]) }
 
-    /// The first row in view is the transcript's row `id`: the page's own transcript goes there (`useAppReader`).
-    static func at(top id: String) -> String { says(["top": id]) }
+    /// Where the view is, by a row of the transcript: the page's own goes there (`useAppReader`).
+    static func at(_ place: RowPlace) -> String { says(Top(top: place.row, within: place.within)) }
 
     /// A press in the page on row `id`'s `action` (`onMetalPress`).
     static func press(_ action: String, on id: String) -> String { says(["id": id, "action": action]) }
@@ -58,5 +58,6 @@ extension AgentPaneMetalPageRows {
 }
 
 private nonisolated struct Pressed: Encodable { var id: String, action: String, from: [Double] }
+private nonisolated struct Top: Encodable { var top: String, within: Double }
 private nonisolated struct AskedEquation: Encodable { var tex: String, block: Bool? }
 #endif

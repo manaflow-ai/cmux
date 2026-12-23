@@ -37,6 +37,7 @@ import { readLook, watchLook } from "./look";
 import { useRightClick } from "./rightClick";
 import { RowSource } from "./RowSource";
 import { useOverTranscriptReport } from "./overTranscript";
+import { useAppMoves } from "./useAppMoves";
 import { useAppReader, type PlaceTranscript } from "./useAppReader";
 import { Pictures } from "./pictures";
 import { pressCaptured } from "./press";
@@ -168,6 +169,7 @@ export default function Source(props: SourceProps) {
   useLayoutEffect(() => source.look(looking), [source, looking]);
   useOverTranscriptReport();
   useAppReader(props.place);
+  useAppMoves(source);
   useAppKeys();
   useEffect(() => {
     source.resume();

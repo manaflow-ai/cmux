@@ -86,6 +86,7 @@ const { turnView } = await import("../conversation/turns");
 const { bookmarksHeard, setBookmarkTransport } = await import("../threadMinimap/bookmarks");
 const { scrollRunning } = await import("../threadMinimap/scrollMotion");
 const { LANDING_OFFSET, STEP_MS } = await import("../threadMinimap/model");
+const { takeMoves } = await import("../metalRows/moveApp");
 const { THREAD_TOP } = await import("../transcript/RowFrame");
 const { TRANSCRIPT_ROW } = await import("../transcriptSelectors");
 const { promptIndexOf } = await import("../../../../test/support/promptIndex");
@@ -402,6 +403,41 @@ test("the shipped list gets no mover: the rail writes the offset itself, as befo
   expect(writers()).toContain("minimap");
   await settle();
   expect(view.drawn("user-6")).toBe(true);
+});
+
+test("while the app draws the transcript the rail's jumps are the app's to make, and the page's own list stays", async () => {
+  const place: { current: ((rowId: string | null, within?: number) => boolean) | null } = { current: null };
+  const view = await mount({ rows: rowsOf(22), placeNow: place }, "shipped");
+  await act(async () => bookmarksHeard(SESSION, [8]));
+  const at = view.scroller.scrollTop;
+  const moves: unknown[] = [];
+  const give = takeMoves((move) => void moves.push(move));
+  const writers = traceWrites();
+  try {
+    await act(async () => tick(5).click());
+    expect(moves.splice(0)).toEqual([{ rowId: "user-6", under: LANDING_OFFSET, flash: true }]);
+    await settle();
+    expect(writers()).toEqual([]);
+    expect(view.scroller.scrollTop).toBe(at);
+    // The app is there, and the page's after it (metalRows/useAppReader.ts).
+    await act(async () => void place.current!("user-6", THREAD_TOP - LANDING_OFFSET));
+    await settle();
+    expect(view.screenY("user-6")).toBe(LANDING_OFFSET);
+    const there = view.scroller.scrollTop;
+    // A step rides, and lights nothing; a bookmark's jump rides longer.
+    await command("nextTurn");
+    expect(moves.splice(0)).toEqual([{ rowId: "user-7", under: LANDING_OFFSET, ride: "step" }]);
+    await command("nextBookmarkedPrompt");
+    expect(moves.splice(0)).toEqual([{ rowId: "user-8", under: LANDING_OFFSET, ride: "jump", flash: true }]);
+    await settle();
+    expect(view.scroller.scrollTop).toBe(there);
+  } finally {
+    give();
+  }
+  await act(async () => tick(2).click());
+  await settle();
+  expect(moves).toEqual([]);
+  expect(view.screenY("user-3")).toBe(LANDING_OFFSET);
 });
 
 test("a drag on the rail cuts to each row it crosses, and only the pressed row highlights", async () => {

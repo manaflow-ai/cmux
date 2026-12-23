@@ -162,6 +162,8 @@ final class TranscriptRenderer {
         var notes: NoteBoard?
         var tips: TipBoard?
         var rests: TranscriptSelection?
+        /// The blocks whose bubble is lit, and how much of the text's colour lies over it.
+        var lit: (blocks: Range<Int>, ink: Float)?
         /// Points to move every block down by (the phone's rubber band).
         var shift: Float = 0
     }
@@ -484,6 +486,11 @@ final class TranscriptRenderer {
                     uv: .zero, color: color(rect.color), radius: rect.radius * scale, corners: cutShort && rect.corners == 12 ? 0 : UInt32(rect.corners),
                     kind: 2 | (rect.fades ? faded : cut), stroke: rect.strokeWidth > 0 ? max(1, rect.strokeWidth * scale) : 0, strokeColor: color(rect.strokeColor),
                     clip: rect.fades ? mask : slide.clip))
+                if let lit = overlay.lit, rect.color == MacColor.bubble.index, lit.blocks.contains(block.index), var wash = instances.last {
+                    wash.color = color(MacColor.text.index)
+                    wash.color.w = lit.ink
+                    instances.append(wash)
+                }
             }
             // Its ring there, around the corners.
             for foot in block.feet {

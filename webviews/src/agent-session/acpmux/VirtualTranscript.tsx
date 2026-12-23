@@ -906,9 +906,10 @@ function TranscriptView({
   anchorNow?: React.MutableRefObject<(() => ScrollAnchor | null | undefined) | undefined>;
   /// Fill with the placement Toggle Terminal and Chat makes before the pane shows (togglePlace.ts):
   /// row `rowId` at the view's top, or latest for null, in one frame without glide. False if the row
-  /// is not loaded. With no height yet, it places on first layout. `byReader`: a reader's own scroll took
-  /// them there (metalRows/useAppReader.ts), so the pages of the chat past either end are asked for.
-  placeNow?: React.Ref<(rowId: string | null, byReader?: boolean) => boolean>;
+  /// is not loaded. With no height yet, it places on first layout. `within`: a reader's own scroll took
+  /// them there, the view's top so far under the row's (metalRows/useAppReader.ts), so the pages of the chat past
+  /// either end are asked for.
+  placeNow?: React.Ref<(rowId: string | null, within?: number) => boolean>;
   /// Ids of the rows in the reader's view now, or null while following the latest message (a turn's
   /// end keeps those rows open, conversation/turnEndHold.ts).
   inViewNow?: React.MutableRefObject<(() => readonly string[] | null) | undefined>;

@@ -8721,15 +8721,15 @@ a.cv-sha:focus-visible {
    transcript natively over this page above the bottom stack, and sets `data-metal-transcript="solo"`. The transcript
    stays mounted and laid out (its scroll, its kept place, the history it asks for) but draws nothing and takes no
    pointer, so no row shows or answers a click beside the composer's card, where the host's view does not reach. Find's bar
-   is in the scroller too, and the host leaves it its place. */
+   and the prompt rail are in the scroller too, and the host leaves them their places. */
 :root[data-metal-transcript="solo"] .acpmux-scroll {
   visibility: hidden;
   pointer-events: none;
 }
-:root[data-metal-transcript="solo"] .acpmux-scroll > :not(.acpmux-find) {
+:root[data-metal-transcript="solo"] .acpmux-scroll > :not(.acpmux-find, .acpmux-minimap) {
   opacity: 0;
 }
-:root[data-metal-transcript="solo"] .acpmux-scroll > .acpmux-find {
+:root[data-metal-transcript="solo"] .acpmux-scroll > :is(.acpmux-find, .acpmux-minimap) {
   visibility: visible;
   pointer-events: auto;
 }

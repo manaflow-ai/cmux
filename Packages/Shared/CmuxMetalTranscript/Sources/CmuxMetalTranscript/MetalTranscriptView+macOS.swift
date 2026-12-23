@@ -299,6 +299,20 @@ public final class MetalTranscriptNSView: NSView {
     /// Brings items `row` into view (``TranscriptViewport/show(row:)``).
     public func show(row: ClosedRange<Int>) { surface.viewport.show(row: row); surface.needsDraw = true; setNeedsRedraw() }
 
+    /// Puts the top of item `item` `under` points below the view's (``TranscriptViewport/show(item:under:ride:now:)``), over a `ride` unless
+    /// the reader wants less motion. `flash`: the prompt's bubble lights up for a moment.
+    public func show(item: Int, under: Double, ride: RowRide?, flash: Bool) {
+        let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        surface.show(item: item, under: under, ride: still ? nil : ride, flash: flash && !still)
+        setNeedsRedraw()
+    }
+
+    /// The reader's wheel or key over something the host draws beside the transcript. `notch`: of a mouse's wheel, which is eased.
+    public func scroll(by delta: Double, notch: Bool) {
+        if notch { surface.scroll(byNotch: delta, still: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion) } else { surface.scroll(by: delta) }
+        setNeedsRedraw()
+    }
+
     public func scrollToBottom() { surface.viewport.scrollToBottom(); setNeedsRedraw() }
 
     /// Jump to latest: a glide to the chat's end, or at once under Reduce Motion.
