@@ -95,7 +95,6 @@ import Testing
         let press = NSSelectorFromString("accessibilityPerformPress")
         switch act {
         case .keysOnly: sendKeys()
-        case .appKitPress: _ = push.cell?.perform(press)
         case .swiftUIPress:
 for button in pressable(hosted) {
                 pressed += 1
