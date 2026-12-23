@@ -69,6 +69,10 @@ struct RemoteLayerAccessibilityHostTests {
         accessor.perform(NSSelectorFromString("setAttribute:"), with: attribute)
         let name = NSSelectorFromString("setSetter:")
         unsafeBitCast(try #require(accessor.method(for: name)), to: (@convention(c) (NSObject, Selector, Selector) -> Void).self)(accessor, name, setter)
+        if value is Bool {  // else AppKit hands the setter the number object's address for a BOOL
+            let typed = NSSelectorFromString("setReturnType:")
+            unsafeBitCast(try #require(accessor.method(for: typed)), to: (@convention(c) (NSObject, Selector, Int) -> Void).self)(accessor, typed, 1)
+        }
         accessor.perform(#selector(RemoteLayerAttributeAccessorMethods.setAttributeValue(for:withValue:)), with: element, with: value)
     }
 
@@ -226,6 +230,26 @@ struct RemoteLayerAccessibilityHostTests {
         pane.host?.send(.surface(id: "a", message: .ping(.init(seq: 9))))
         try await pane.until { pane.messages.contains(.surface(id: "a", message: .ack(.init(seq: 9)))) }
         #expect(pane.focusAsked == 1)
+    }
+
+    @Test func aFocusRequestMovesTheFocusFromAnotherField() async throws {
+        let content = NSView(), first = NSTextField(string: ""), second = NSTextField(string: "")
+        first.frame = NSRect(x: 0, y: 0, width: 100, height: 24)
+        second.frame = NSRect(x: 0, y: 40, width: 100, height: 24)
+        content.addSubview(first)
+        content.addSubview(second)
+        let pane = try Pane(content)
+        defer { pane.close() }
+        try await pane.until { pane.surface != nil }
+        try pane.offer()
+        try await pane.until { !pane.elements.isEmpty }
+        try #require(pane.surface?.window.makeFirstResponder(first) == true)
+        #expect(first.currentEditor() != nil)
+        let setter = #selector(NSAccessibilityProtocol.setAccessibilityFocused(_:))
+        try set("AXFocused", setter, to: true, on: try #require(second.cell))
+        #expect(second.currentEditor() != nil && first.currentEditor() == nil)
+        try set("AXFocused", setter, to: true, on: first)
+        #expect(first.currentEditor() != nil && second.currentEditor() == nil)
     }
 
     /// As SwiftUI's elements are: the methods, without declaring `NSAccessibilityProtocol`.
