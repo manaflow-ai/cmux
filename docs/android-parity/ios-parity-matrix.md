@@ -382,6 +382,7 @@ Several comparisons still need more than the linked tests cover.
 | `terminal-loading-cover-above-composer` | TE-01 | `TerminalDeviceTest#loadingCoverEndsAboveComposer` |
 | `terminal-new-tab-attaches` | TE-01 | `TerminalProtocolTest#newTabBecomesAttachableOnlyWhenListed` |
 | `terminal-oldest-rows-stay` | TE-02 | Missing |
+| `terminal-older-rows-one-frame` | TE-02 | Missing |
 | `terminal-open-no-false-shell-ended` | TE-01 | `TerminalProtocolTest#aParkedShellCanStartWhenShown` |
 | `terminal-parses-at-its-size` | TE-02 | `TerminalDeviceTest#rendererParsesReplayAtItsDeclaredGrid` |
 | `terminal-scroll-while-streaming` | TE-02 | `TerminalDeviceTest#scrollingWhileStreamingKeepsPaintedRowsAndCanReturnToTheTail` |
