@@ -140,9 +140,9 @@ final class AgentPaneMetalPageReplay {
                 guard line.contains("CustomEvent('cmux-metal-rows'"), let start = line.range(of: "detail: "),
                       let end = line.range(of: " }));", options: .backwards) else { continue }
                 let detail = line[start.upperBound..<end.lowerBound]
-                // Whether the reader is at the chat's end is no press, nor what code to colour.
+                // Whether the reader is at the chat's end is no press, nor what code to colour or which pictures to send.
                 guard !detail.hasPrefix("{ following:") else { following.append(detail.contains("true")); continue }
-                guard !detail.hasPrefix("{ ink:") else { continue }
+                guard !detail.hasPrefix("{ ink:"), !detail.hasPrefix("{ pics:") else { continue }
                 let press = try #require(try JSONSerialization.jsonObject(with: Data(detail.utf8)) as? [String: String])
                 guard press["action"] == "near" else { return press }
                 near.append(press["id"] ?? "")
@@ -157,6 +157,15 @@ final class AgentPaneMetalPageReplay {
             guard let start = script.range(of: "{ ink: "), let end = script.range(of: " } }));", options: .backwards) else { continue }
             let list = try JSONSerialization.jsonObject(with: Data(script[start.upperBound..<end.lowerBound].utf8))
             return try #require(list as? [[String: String]]).map { "\($0["id"] ?? "") \($0["at"] ?? "")" }
+        }
+        return []
+    }
+
+    /// The pictures of prompts the page is next asked for, by id.
+    func pictureAsk() async throws -> [String] {
+        for await script in scripts {
+            guard let start = script.range(of: "{ pics: "), let end = script.range(of: " } }));", options: .backwards) else { continue }
+            return try #require(try JSONSerialization.jsonObject(with: Data(script[start.upperBound..<end.lowerBound].utf8)) as? [String])
         }
         return []
     }

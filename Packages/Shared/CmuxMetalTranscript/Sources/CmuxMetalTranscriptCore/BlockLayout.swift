@@ -459,6 +459,18 @@ enum BlockLayout {
         }
     }
 
+    /// The boxes among a line's words, in a block whose own font is `font`.
+    static func boxes(of line: LaidLine, font: CTFont) -> [(index: Int, rect: CGRect)] {
+        ((CTLineGetGlyphRuns(line.line) as? [CTRun]) ?? []).compactMap { run in
+            guard let room = (CTRunGetAttributes(run) as NSDictionary)[TranscriptAttribute.room.rawValue] as? InlineRoom,
+                  let box = room.box else { return nil }
+            var at = CGPoint.zero
+            CTRunGetPositions(run, CFRange(location: 0, length: 1), &at)
+            let top = box.hangs ? line.top + box.margin.height : line.origin.y - PageLineBox.lift(font) - box.size.height / 2
+            return (index: CTRunGetStringRange(run).location, rect: CGRect(x: line.origin.x + at.x + box.margin.width, y: top, width: box.size.width, height: box.size.height))
+        }
+    }
+
     /// Room for inline code's padding, as CSS padding takes room: the character before a code span and the span's
     /// last character each get `pad` more advance (`kCTKern`), so the chip's fill sits between its neighbours rather
     /// than over the spaces beside it (verifier on bc01a06: Metal drew "Step[on]more" where React has room).

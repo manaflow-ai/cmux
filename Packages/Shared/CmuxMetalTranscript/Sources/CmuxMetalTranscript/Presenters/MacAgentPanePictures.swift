@@ -21,7 +21,7 @@ extension MacAgentPanePresenter {
     }
 
     /// How large `picture` draws in `share` points, and whether that is its own shape.
-    private static func size(_ picture: RichPicture, share: CGFloat, alone: Bool, context: BlockLayoutContext) -> (size: CGSize, sized: Bool) {
+    static func size(_ picture: RichPicture, share: CGFloat, alone: Bool, context: BlockLayoutContext) -> (size: CGSize, sized: Bool) {
         if picture.state == .shown, let own = context.pictures[picture.src] ?? picture.size, own.width > 0, own.height > 0 {
             let width = min(share, own.width, Thumb.tallest * own.width / own.height)
             return (CGSize(width: width, height: width * own.height / own.width), true)
@@ -48,8 +48,7 @@ extension MacAgentPanePresenter {
 
     func richPictures(_ pictures: [RichPicture], y: CGFloat, left: CGFloat, width: CGFloat, context: BlockLayoutContext) -> LaidBlock {
         let alone = pictures.count == 1, plan = picturesHeight(pictures, width: width, context: context)
-        var glyphs: [PlacedGlyph] = [], rects: [PlacedRect] = [], icons: [PlacedIcon] = [], lines: [LaidLine] = []
-        var controls: [PlacedControl] = [], placed: [PlacedPicture] = []
+        var drawn = DrawnPieces(), lines: [LaidLine] = []
         var captions = DisplayBuilder(), ranges: [NSRange?] = []
         for picture in pictures {
             guard let caption = picture.caption else { ranges.append(nil); continue }
@@ -64,42 +63,51 @@ extension MacAgentPanePresenter {
             let (size, sized) = Self.size(picture, share: place.width, alone: alone, context: context)
             let x = left + place.x + (alone ? 0 : (place.width - size.width) / 2)
             let frame = CGRect(x: x, y: top, width: size.width, height: size.height)
-            if picture.state == .shown {
-                placed.append(PlacedPicture(src: picture.src, frame: frame, radius: 8, outline: MacColor.mediaOutline.index, sized: sized))
-            }
-            if sized {
-                controls.append(PlacedControl(rect: frame, action: "picture:\(picture.src)", label: picture.alt.isEmpty ? "Image" : picture.alt, radius: 10))
-            } else {
-                rects.append(PlacedRect(rect: frame, color: MacColor.card.index, radius: 10, strokeWidth: 1, strokeColor: MacColor.cardRing.index))
-                self.frame(picture, in: frame, context: context, glyphs: &glyphs, rects: &rects, icons: &icons, controls: &controls)
-            }
+            thumb(picture, in: frame, sized: sized, context: context, into: &drawn)
             guard let range = ranges[index], let caption = picture.caption else { continue }
             let under = frame.maxY + (alone ? Thumb.over : 0) + Thumb.captionGap, room = Self.lineWidth(caption, faces.captions.regular)
             if room <= place.width {
                 let laid = TextLayoutEngine.layout(words, range: range, fonts: context.fonts, left: left + place.x + (place.width - room) / 2, top: under,
                                                    width: room + 1, lineHeight: .page(Thumb.caption), wrap: false)
-                glyphs += laid.glyphs
+                drawn.glyphs += laid.glyphs
                 lines += laid.lines
             } else {
                 // Cut to its share, it draws other words than it holds: no line a selection could go by.
-                glyphs += ellipsized(caption, font: faces.captions.regular, color: MacColor.muted.index, left: left + place.x, top: under, width: place.width,
+                drawn.glyphs += ellipsized(caption, font: faces.captions.regular, color: MacColor.muted.index, left: left + place.x, top: under, width: place.width,
                                      line: Thumb.caption, context: context).glyphs
             }
         }
-        return LaidBlock(height: y + plan.height, glyphs: glyphs, rects: rects, icons: icons, lines: lines, text: captions.string.string, links: [], linkRanges: [],
-                         imageFrame: nil, controls: controls, pictures: placed)
+        return LaidBlock(height: y + plan.height, glyphs: [], rects: [], lines: lines, text: captions.string.string, links: [], linkRanges: [],
+                         imageFrame: nil).with(drawn)
+    }
+
+    /// How large `picture`, in the middle of a line `width` wide, draws there: as one alone in its paragraph.
+    func thumbSize(_ picture: RichPicture, width: CGFloat, context: BlockLayoutContext) -> CGSize {
+        Self.size(picture, share: width, alone: true, context: context).size
+    }
+
+    /// `sized`: `frame` has the picture's own shape.
+    func thumb(_ picture: RichPicture, in frame: CGRect, sized: Bool, context: BlockLayoutContext, into drawn: inout DrawnPieces) {
+        if picture.state == .shown {
+            drawn.pictures.append(PlacedPicture(src: picture.src, frame: frame, radius: 8, outline: MacColor.mediaOutline.index, sized: sized))
+        }
+        if sized {
+            drawn.controls.append(PlacedControl(rect: frame, action: "picture:\(picture.src)", label: picture.alt.isEmpty ? "Image" : picture.alt, radius: 10))
+        } else {
+            drawn.rects.append(PlacedRect(rect: frame, color: MacColor.card.index, radius: 10, strokeWidth: 1, strokeColor: MacColor.cardRing.index))
+            self.frame(picture, in: frame, context: context, into: &drawn)
+        }
     }
 
     /// What a frame says in its middle: an icon, then a waiting picture's name under it, or beside it what the picture is and the
     /// button that opens or loads it.
-    private func frame(_ picture: RichPicture, in frame: CGRect, context: BlockLayoutContext, glyphs: inout [PlacedGlyph], rects: inout [PlacedRect],
-                       icons: inout [PlacedIcon], controls: inout [PlacedControl]) {
+    private func frame(_ picture: RichPicture, in frame: CGRect, context: BlockLayoutContext, into drawn: inout DrawnPieces) {
         let name = [picture.name, picture.alt].compactMap(\.self).first { !$0.isEmpty } ?? (picture.src.hasPrefix("data:") ? "" : (picture.src as NSString).lastPathComponent)
         func words(_ text: String, _ font: CTFont, _ ink: MacColor, _ x: CGFloat, _ top: CGFloat, _ width: CGFloat) {
-            glyphs += ellipsized(text, font: font, color: ink.index, left: x, top: top, width: width, line: Thumb.caption, context: context).glyphs
+            drawn.glyphs += ellipsized(text, font: font, color: ink.index, left: x, top: top, width: width, line: Thumb.caption, context: context).glyphs
         }
         func icon(_ size: CGFloat, _ x: CGFloat, _ top: CGFloat) {
-            icons.append(PlacedIcon(rect: CGRect(x: x, y: top, width: size, height: size), name: MacAgentPaneMarks.icon("site.permission.images"), color: MacColor.muted.index))
+            drawn.icons.append(PlacedIcon(rect: CGRect(x: x, y: top, width: size, height: size), name: MacAgentPaneMarks.icon("site.permission.images"), color: MacColor.muted.index))
         }
         let inner = frame.insetBy(dx: 4, dy: 4)
         guard picture.state == .card || picture.state == .load else {
@@ -122,8 +130,8 @@ extension MacAgentPanePresenter {
         if noteWidth > 0 { words(note, faces.captions.regular, .link, x, frame.midY - 8, noteWidth); x += noteWidth + 8 }
         guard let button, let press = picture.press else { return }
         let box = CGRect(x: x, y: frame.midY - 11, width: buttonWidth, height: 22)
-        rects.append(PlacedRect(rect: box, color: TranscriptPalette.clear, radius: 6, strokeWidth: 1, strokeColor: MacColor.controlLine.index))
+        drawn.rects.append(PlacedRect(rect: box, color: TranscriptPalette.clear, radius: 6, strokeWidth: 1, strokeColor: MacColor.controlLine.index))
         words(button, faces.captions.regular, .text, box.minX + 9, frame.midY - 8, buttonWidth)
-        controls.append(PlacedControl(rect: box, action: press, label: "\(button) \(name)", radius: 6))
+        drawn.controls.append(PlacedControl(rect: box, action: press, label: "\(button) \(name)", radius: 6))
     }
 }

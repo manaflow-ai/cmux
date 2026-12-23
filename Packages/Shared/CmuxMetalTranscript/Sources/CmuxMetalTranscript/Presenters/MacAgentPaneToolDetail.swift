@@ -82,35 +82,14 @@ extension MacAgentPanePresenter {
     func fieldOverflows(_ item: TranscriptItem, _ page: MacAgentPanePageRow, lines: Int, context: BlockLayoutContext) -> Bool {
         // Ten lines are, and more than any nine hold.
         if item.leaves == nil, lines > 9 || item.text.count > 9_000 { return true }
-        let col = Self.fieldColumn(column(context.width), boxed: false)
-        var height: CGFloat = 0
-        func add(_ kind: BlockKind, _ range: Range<Int>, flags: BlockFlags = [], _ measure: (Block) -> CGFloat) -> Bool {
-            height += measure(Block(item: 0, kind: kind, flags: flags, start: Int32(range.lowerBound), end: Int32(range.upperBound)))
-            return height > Self.fieldBox + 0.5
-        }
-        guard let leaves = item.leaves else {
-            var from = 0
-            for line in item.text.split(separator: 10, omittingEmptySubsequences: false).prefix(lines) {
-                if add(.toolLine, from..<(from + line.count), { fieldWords($0, item: item, prose: page.prose, col: col, context: context).height }) { return true }
-                from += line.count + 1
-            }
-            return false
-        }
-        for leaf in leaves {
-            var one = item
-            one.leaves = [leaf]
-            switch leaf.kind {
-            case .paragraph, .heading, .note:
-                if add(.paragraph, leaf.start..<leaf.end, { fieldWords($0, item: one, prose: true, col: col, context: context).height }) { return true }
-            case .code:
-                let more = item.text[leaf.start..<min(leaf.end, item.text.count)].reduce(0) { $0 + ($1 == 10 ? 1 : 0) }
-                height += CGFloat(more) * 20
-                fallthrough
-            case .rule, .table, .pictures:
-                if add(.codeLine, leaf.start..<leaf.end, flags: [.firstInGroup, .lastInGroup], {
-                    CGFloat(estimate(leaf, $0, item: one, width: col.right - col.left, context: context))
-                }) { return true }
-            }
+        let col = Self.fieldColumn(column(context.width), boxed: false), most = Self.fieldBox + 0.5
+        if let leaves = item.leaves { return richHeight(item, leaves, col: col, most: most, context: context) > most }
+        var height: CGFloat = 0, from = 0
+        for line in item.text.split(separator: 10, omittingEmptySubsequences: false).prefix(lines) {
+            let block = Block(item: 0, kind: .toolLine, flags: [], start: Int32(from), end: Int32(from + line.count))
+            height += fieldWords(block, item: item, prose: page.prose, col: col, context: context).height
+            if height > most { return true }
+            from += line.count + 1
         }
         return false
     }

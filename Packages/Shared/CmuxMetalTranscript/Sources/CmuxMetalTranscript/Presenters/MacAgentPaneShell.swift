@@ -166,6 +166,7 @@ extension MacAgentPanePresenter {
     }
 
     public func overflowsBox(_ item: TranscriptItem, lines: Int, context: BlockLayoutContext) -> Bool {
+        if item.role == .user { return promptOverflows(item, context: context) }
         guard item.kind == .tool, opened(item), !MacAgentPaneMarks.isCard(item), !MacAgentPaneMarks.isHidden(item),
               MacAgentPanePageRow(item)?.thought != true else { return false }
         if let page = MacAgentPanePageRow(item), page.kind == .field { return fieldOverflows(item, page, lines: lines, context: context) }
@@ -188,6 +189,7 @@ extension MacAgentPanePresenter {
     /// card's keeps a swipe at its end to itself and stays at its newest line while its command runs. An `Edited` card
     /// shows its files' lines whole.
     public func lineBox(_ item: TranscriptItem, context: BlockLayoutContext) -> ScrollBoxRule? {
+        if item.role == .user { return promptBox(item, context: context) }
         guard opened(item), !MacAgentPaneMarks.isCard(item), !MacAgentPaneMarks.isHidden(item) else { return nil }
         let col = column(context.width)
         var rule = ScrollBoxRule(height: 8 * 18)

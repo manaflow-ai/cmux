@@ -69,7 +69,11 @@ nonisolated struct AgentPaneMetalPageItem {
 
     private func text(role: TranscriptItem.Role, title: String) -> TranscriptItem {
         let title = MacAgentPaneMarks.roomed(title, room, runs: (row.run ?? []).map(Self.plain))
-        if let md = row.md { return TranscriptItem(id: row.id, role: role, kind: .text, title: title, rich: md.rich) }
+        if let rich = row.rich {
+            var item = TranscriptItem(id: row.id, role: role, kind: .text, title: title, rich: rich)
+            item.fold = row.fold.map { RichFold(more: $0.more, less: $0.less, open: row.open == true, cut: $0.head == true && row.open != true) }
+            return item
+        }
         return TranscriptItem(id: row.id, role: role, kind: .text, title: title, string: row.text ?? "")
     }
 

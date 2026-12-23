@@ -32,6 +32,8 @@ public struct TranscriptItem: Sendable {
     public var imageSize: CGSize
     /// A `.text` item read already, by leaf; nil: its `text` is Markdown.
     public var leaves: [RichLeaf]?
+    /// Of a prompt that may be too long to show whole.
+    public var fold: RichFold?
     /// A `.diff` item's colours, once its host read them.
     public var ink: CodeInk?
 

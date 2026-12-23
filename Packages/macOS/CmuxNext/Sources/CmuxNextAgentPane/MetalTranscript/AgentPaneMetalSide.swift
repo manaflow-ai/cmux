@@ -135,7 +135,9 @@ final class AgentPaneMetalSide {
         }
         side.keys.watch(side, pane)
         side.view.surface.onPicture = { [weak pane, weak side] src in
-            if let pane, let side { AgentPaneMetalPictures(pane: pane, view: side.view).load(src) }
+            guard let pane, let side else { return }
+            if let id = RichPicture.sentID(src) { return side.rows.want(picture: id) }
+            AgentPaneMetalPictures(pane: pane, view: side.view).load(src)
         }
         objc_setAssociatedObject(pane, &key, side, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         return side

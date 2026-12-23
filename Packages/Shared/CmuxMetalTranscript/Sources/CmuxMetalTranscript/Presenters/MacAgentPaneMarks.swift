@@ -56,11 +56,24 @@ public enum MacAgentPaneMarks {
     /// The pack icons the chips in `text` draw.
     public static func packIcons(in text: RichText) -> Set<String> {
         var icons: Set<String> = []
+        func add(_ icon: String?) { if let icon, icon.hasPrefix(iconPrefix) { icons.insert(String(icon.dropFirst(iconPrefix.count))) } }
+        func see(_ piece: RichPiece?) {
+            switch piece {
+            case .chip(let chip): add(chip.icon)
+            case .pick(let pick): add(pick.icon)
+            case .clip: icons.insert("media.play")
+            case .notes: icons.insert("agent.chat")
+            case .sent(let picture): if picture.state == .load { icons.insert("site.permission.images") }
+            case .thumb, nil: break
+            }
+        }
         func read(_ runs: [RichRun]) {
-            for run in runs { if let icon = run.link?.icon, icon.hasPrefix(iconPrefix) { icons.insert(String(icon.dropFirst(iconPrefix.count))) } }
+            for run in runs { add(run.link?.icon); see(run.piece) }
         }
         for leaf in text.leaves {
             read(leaf.runs)
+            for case .paste in leaf.marks.map(\.kind) { icons.insert("agent.bot") }
+            if case .strip(let strip) = leaf.kind { strip.pieces.forEach { see($0) } }
             if case .table(let table) = leaf.kind { for row in table.rows { row.forEach(read) } }
         }
         return icons

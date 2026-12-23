@@ -68,12 +68,29 @@ public struct PageReply: Sendable {
     }
 
     /// The room over block `index`: the column's gap and the margins of a card or a table (0 for the first and the last block).
+    /// What was typed and what was pasted follow each other as lines do.
     private func gap(over index: Int) -> CGFloat {
-        guard index > 0 else { return 0 }
+        guard index > 0, !blocks[index - 1].isLiteral, !blocks[index].isLiteral else { return 0 }
         var room: CGFloat = 12
         if index > 1 { room += blocks[index - 1].isTable ? 14 : blocks[index - 1].isCard ? 19 : 0 }
         if index < blocks.count - 1, blocks[index].isTable { room += 6.5 }
         return isField ? room + blocks[index - 1].fieldMargins.under + blocks[index].fieldMargins.over : room
+    }
+
+    /// The leaves of a prompt: what stands over its bubble (`bands`), then these blocks in the bubble.
+    public func prompt(under bands: [PageBand]) -> RichText {
+        var text = RichText()
+        for band in bands {
+            var leaf = RichLeaf(.strip(band.rich(over: true)))
+            // `--cv-user-attachment-gap`; what has its own 2 under it keeps 2 less, and the notes' chip 8.
+            leaf.tail = band.pieces.contains { $0.p == "notes" } ? 8 : band.look == RichStrip.Look.placed.rawValue ? 4 : 6
+            text.leaves.append(leaf)
+        }
+        let first = text.leaves.count
+        text.append(rich)
+        if first > 0, first < text.leaves.count { text.leaves[first].opens = true }
+        if text.leaves.last?.isUnder == true, let words = text.leaves.lastIndex(where: { !$0.isUnder && !$0.isOver }) { text.leaves[words].endsWords = true }
+        return text
     }
 
     /// Whether its last block ends in a code card.
@@ -94,6 +111,8 @@ private extension PageBlock {
     var isCard: Bool { if case .code = self { true } else { false } }
     var isList: Bool { if case .list = self { true } else { false } }
     var isMath: Bool { if case .math = self { true } else { false } }
+    /// Words of a prompt as typed or pasted, in no Markdown, or what stands under them.
+    var isLiteral: Bool { switch self { case .typed, .paste, .strip: true; default: false } }
     /// A `<p>`: words, or a row of pictures.
     var isParagraph: Bool { switch self { case .paragraph, .pictures: true; default: false } }
     /// Its own margins in an argument, whatever it is in; none where it keeps a message's.
@@ -101,7 +120,7 @@ private extension PageBlock {
         switch self {
         case .paragraph, .pictures, .list, .quote: (0, 4)
         case .heading: (8, 4)
-        case .rule, .table, .code, .math, .notes: (0, 0)
+        case .rule, .table, .code, .math, .notes, .typed, .paste, .strip: (0, 0)
         }
     }
 }
@@ -185,7 +204,7 @@ private struct PageLeaves {
         case .table: (over, under) = (6.5, 14)
         case .code: (over, under) = (0, 19)
         case .math: (over, under) = (last?.isParagraph == true ? 12 : last?.isMath == true ? -1 : 0, 13.5)
-        case .notes: (over, under) = (0, 0)
+        case .notes, .typed, .paste, .strip: (over, under) = (0, 0)
         }
         return (over, parent == .quote && next == nil ? 0 : under)
     }
@@ -225,8 +244,57 @@ private struct PageLeaves {
             let pictures = items.map(RichPicture.init)
             emit(.pictures(pictures), left: left) { $1 += Array(pictures.compactMap(\.caption).joined(separator: "\n").utf8) }
         case .notes(let notes): self.notes(notes, left: left)
+        case .typed(let words): typed(words, left: left)
+        case .paste(let words, let from):
+            if let from {
+                // `.cv-user__pasted-from`: 20 tall, 4 over the text.
+                marks.append((.paste(from), left, fixed + high + low))
+                room(24)
+            }
+            typed(PageWords([PageSpan(words)]), left: left)
+        case .strip(let band):
+            let strip = band.rich(over: false), picks = strip.look == .picks
+            room(picks ? 4 : 6)
+            emit(.strip(strip), left: left)
+            if picks { text.leaves[text.leaves.count - 1].tail += 4 }
         }
         margin(margins.under)
+    }
+
+    /// Words as typed (pre-wrap): a leaf for every two thousand bytes or so, each to the end of a line.
+    private mutating func typed(_ words: PageWords, left: CGFloat) {
+        for part in Self.parts(words) {
+            let typed: RichLeaf.Typed = text.leaves.contains { $0.typed != nil } ? .goesOn : .starts
+            emit(.paragraph, left: left) {
+                $0.runs = PageLeaves.runs(part, into: &$1)
+                $0.typed = typed
+            }
+        }
+    }
+
+    private static func parts(_ words: PageWords) -> [PageWords] {
+        let most = 2_000
+        var parts = [PageWords([])], size = 0
+        func add(_ span: PageSpan) {
+            parts[parts.count - 1].spans.append(span)
+            size += span.t.utf8.count
+        }
+        for span in words.spans {
+            guard span.isPlain, size + span.t.utf8.count > most else { add(span); continue }
+            let bytes = Array(span.t.utf8)
+            var start = 0, at = max(1, most - size)
+            while at < bytes.count - 1 {
+                // Not beside an empty line, whose room the end of a leaf would lose.
+                guard bytes[at] == 10, bytes[at - 1] != 10, bytes[at + 1] != 10 else { at += 1; continue }
+                add(PageSpan(String(decoding: bytes[start..<at], as: UTF8.self)))
+                parts.append(PageWords([]))
+                size = 0
+                start = at + 1
+                at = start + most
+            }
+            add(PageSpan(String(decoding: bytes[start...], as: UTF8.self)))
+        }
+        return parts
     }
 
     /// `.cv-quote`: 21 in, its bar from its first leaf's top to its last one's foot. A child's margin runs out through its
@@ -303,7 +371,7 @@ private struct PageLeaves {
 
     // MARK: Words
 
-    /// A picture in the middle of a line, by its name.
+    /// A picture in the middle of a line that is not one to show: by its name.
     private static func name(_ picture: PagePicture) -> PageSpan {
         let name = [picture.name, picture.alt].compactMap(\.self).first { !$0.isEmpty } ?? (picture.src.hasPrefix("data:") ? "Image" : (picture.src as NSString).lastPathComponent)
         var span = PageSpan(name, href: picture.src.hasPrefix("http") ? picture.src : nil, chip: "image", press: picture.press)
@@ -319,12 +387,14 @@ private struct PageLeaves {
             guard !words.isEmpty else { return }
             let bytes = Array(words.utf8)
             text += bytes
-            if let last = runs.last, last.style == style, last.link == link { runs[runs.count - 1].length += bytes.count }
+            if let last = runs.last, last.piece == nil, last.style == style, last.link == link { runs[runs.count - 1].length += bytes.count }
             else { runs.append(RichRun(length: bytes.count, style: style, link: link)) }
         }
         for span in words.spans {
             let style = RichRun.Style(span.f)
-            if let picture = span.pic {
+            if let piece = span.piece?.rich ?? span.pic.flatMap({ $0.kind == nil && $0.as == nil ? RichPiece.thumb(RichPicture($0)) : nil }) {
+                runs.append(RichRun(piece))
+            } else if let picture = span.pic {
                 let name = name(picture)
                 add(name.t, style.subtracting([.bold, .code]).union(.regular), PageChip.link(name))
             } else if let tex = span.tex {
@@ -386,6 +456,39 @@ private enum PageChip {
         case "github", "arxiv": MacAgentPaneMarks.icon("brand." + name)
         case _ where name.hasPrefix("agent:"): MacAgentPaneMarks.icon("task.ai")
         default: MacAgentPaneMarks.icon(name)
+        }
+    }
+}
+
+private extension PageBand {
+    func rich(over: Bool) -> RichStrip { RichStrip(RichStrip.Look(rawValue: look) ?? .files, pieces.compactMap(\.rich), over: over) }
+}
+
+private extension PagePiece {
+    var rich: RichPiece? {
+        let press = self.press.map { "press:" + $0 }, badge = self.badge.map { RichBadge(src: RichPicture.sent($0.id), title: $0.title) }
+        switch p {
+        case "pic", "clip":
+            // A frame with nothing to ask for waits: the row comes again with its id.
+            var picture = RichPicture(src: id.map(RichPicture.sent) ?? "", alt: label ?? "", state: self.as == "failed" ? .load : self.as == "wait" || id == nil ? .waiting : .shown)
+            if let w, let h, w > 0, h > 0 { picture.size = CGSize(width: w, height: h) }
+            (picture.word, picture.press, picture.badge) = (word, press, badge)
+            return p == "clip" ? .clip(picture, time: time) : .sent(picture)
+        case "file":
+            let icon = switch self.icon {
+            case "folder": MacAgentPaneMarks.icon("folder")
+            case "key": GlyphAtlas.keyFile
+            case "archive": GlyphAtlas.archiveFile
+            default: MacAgentPaneMarks.icon("file")
+            }
+            var chip = RichChip(icon: icon, head: head ?? "", tail: tail ?? "", after: after, title: title, press: press, open: open == true)
+            chip.badge = badge
+            return .chip(chip)
+        case "pick":
+            return .pick(RichPick(icon: n == nil ? MacAgentPaneMarks.icon("computeruse.click") : nil, number: n, name: head ?? "", rest: tail ?? "", label: after ?? "",
+                                  press: press, open: report, less: less ?? ""))
+        case "notes": return .notes(label ?? "")
+        default: return nil
         }
     }
 }

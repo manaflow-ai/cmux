@@ -17,6 +17,8 @@ public struct ScrollBoxRule: Sendable, Equatable {
     public var fadesAll = false
     /// A box at its end stays there as its run grows (a call that still runs).
     public var follows = false
+    /// It only cuts its run short: nothing scrolls it.
+    public var still = false
     /// A swipe at the box's end does not go on to the transcript (`overscroll-behavior: contain`).
     public var contains = false
     /// Where the box stands across the pane: a wheel beside it scrolls the transcript.
@@ -480,7 +482,7 @@ public struct PageHeights: Sendable {
         guard !levels.isEmpty, y >= 0, y < total else { return [] }
         let block = block(at: y).index
         return levels.indices.compactMap { hit(block, $0) }
-            .filter { y >= $0.top && y < $0.bottom && x >= $0.rule.left && x < $0.rule.right }
+            .filter { !$0.rule.still && y >= $0.top && y < $0.bottom && x >= $0.rule.left && x < $0.rule.right }
     }
 
     /// The innermost box block `block` scrolls in.
@@ -505,7 +507,7 @@ public struct PageHeights: Sendable {
     public mutating func scroll(_ key: String, by delta: Double) -> Bool {
         guard let (level, at) = place(of: key) else { return false }
         let placed = levels[level].boxes[at], offset = min(max(0, placed.offset + delta), placed.reach)
-        guard offset != placed.offset else { return false }
+        guard offset != placed.offset, !placed.box.rule.still else { return false }
         levels[level].boxes[at].offset = offset
         return true
     }
@@ -518,7 +520,8 @@ public struct PageHeights: Sendable {
     /// Scrolls the innermost box around `block`, as far as it goes, so the block stands `y` under the box's top.
     mutating func hold(_ block: Int, at y: Double) {
         for level in levels.indices {
-            guard block < folded, let at = levels[level].box(holding: block), case let placed = levels[level].boxes[at], placed.scrolls else { continue }
+            guard block < folded, let at = levels[level].box(holding: block), case let placed = levels[level].boxes[at], placed.scrolls,
+                  !placed.box.rule.still else { continue }
             let within = top(block, under: level) - under(level).top(placed.box.blocks.lowerBound) - placed.box.rule.head
             levels[level].boxes[at].offset = min(max(0, within - y), placed.reach)
             return
@@ -543,7 +546,8 @@ public struct PageHeights: Sendable {
         guard block < folded else { return false }
         var moved = false
         for level in levels.indices {
-            guard let at = levels[level].box(holding: block), case let placed = levels[level].boxes[at], placed.scrolls else { continue }
+            guard let at = levels[level].box(holding: block), case let placed = levels[level].boxes[at], placed.scrolls,
+                  !placed.box.rule.still else { continue }
             let rule = placed.box.rule, within = top(block, under: level) - under(level).top(placed.box.blocks.lowerBound) - rule.head
             // A block held at the box's top shows already, and the others show from its foot on.
             let section = rule.pins == nil ? nil : placed.box.section(holding: block)

@@ -31,6 +31,7 @@ actor AgentPaneMetalPageFeed {
     private static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "metal-transcript")
     private let snapshots: AgentPaneMetalRowSnapshots
     private let apply: @Sendable (Update) -> Void
+    private let pictures: @Sendable ([AgentPaneMetalPageBatch.Picture]) -> Void
     private var list: AgentPaneMetalPageList
     /// Whether the view was given the whole of ``list``: only then do its later changes mean anything there.
     private var given = false
@@ -39,8 +40,11 @@ actor AgentPaneMetalPageFeed {
     /// The reader sent a prompt that the view was not told of yet.
     private var sent = false
 
-    init(snapshots: AgentPaneMetalRowSnapshots, apply: @escaping @Sendable (Update) -> Void) {
+    /// `pictures`: takes the ones the page was asked for, whatever list the view draws.
+    init(snapshots: AgentPaneMetalRowSnapshots, apply: @escaping @Sendable (Update) -> Void,
+         pictures: @escaping @Sendable ([AgentPaneMetalPageBatch.Picture]) -> Void = { _ in }) {
         self.snapshots = snapshots
+        self.pictures = pictures
         self.apply = apply
         list = AgentPaneMetalPageList(inks: snapshots.inks)
     }
@@ -53,6 +57,7 @@ actor AgentPaneMetalPageFeed {
             Self.logger.error("a post of the page's rows does not read (\(post.utf8.count, privacy: .public) bytes)")
             return false
         }
+        if let sent = batch.pics, !sent.isEmpty { pictures(sent) }
         if batch.g != list.number || batch.s != list.session { given = false }
         if batch.s != list.session { wanted = nil; sent = false }
         if batch.sent == true { sent = true; wanted = nil }
@@ -139,7 +144,7 @@ actor AgentPaneMetalPageFeed {
         rows.reduce(into: []) { icons, row in
             if let icon = row.icon { icons.insert(icon) }
             for button in row.buttons ?? [] { if let icon = button.icon { icons.insert(icon) } }
-            if let md = row.md { icons.formUnion(MacAgentPaneMarks.packIcons(in: md.rich)) }
+            if let rich = row.rich { icons.formUnion(MacAgentPaneMarks.packIcons(in: rich)) }
         }
     }
 

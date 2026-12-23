@@ -41,6 +41,11 @@ enum MacColor: UInt8, CaseIterable {
     case askedBar
     /// Shiki's roles for Markdown written in a fence (ANSI slots 10 to 14): code, bold, a heading, italic, a link.
     case inkRaw, inkStrong, inkHeading, inkSlant, inkLink
+    /// What a prompt was sent with: a file's plate and ring, a picture's plate and outline, a plate under the pointer.
+    case chipFill, chipLine, pieceBack, pieceOutline, pieceHover
+    /// Its quiet words (68 % of the text), a pick's (88 %) and the ink on its number; the notes' plate; a clip's length and what
+    /// that stands on.
+    case softInk, strongInk, pageInk, notesFill, scrim, scrimInk
 
     var index: ColorIndex { rawValue }
 }
@@ -64,6 +69,7 @@ enum MacAgentPanePalette {
             .actionFill: 0xFFFFFF, .actionFillHover: 0xFFFFFF, .actionInk: 0x1E1E1E, .controlLine: 0x424242, .listMark: 0xFF5F56,
             .messageRing: 0x414141, .messageCopy: 0x626262,
             .inkRaw: 0x32D74B, .inkStrong: 0xFFD60A, .inkHeading: 0x3198FF, .inkSlant: 0xC76EF4, .inkLink: 0x76D6FF,
+            .chipLine: 0x505050, .pageInk: 0x1E1E1E, .notesFill: 0x323232, .scrimInk: 0xFFFFFF,
         ] : [
             .text: 0x000000, .muted: 0x616161, .activity: 0x6B6B6B, .inlineCodeBackground: 0xEAEBEB, .card: 0xF4F5F5,
             .cardRing: 0xDBDCDC, .codeText: 0x191A1A, .codeActions: 0x383838, .bubble: 0xDADBDB, .link: 0x0A66D7,
@@ -76,6 +82,7 @@ enum MacAgentPanePalette {
             .actionFill: 0x000000, .actionFillHover: 0x000000, .actionInk: 0xFFFFFF, .controlLine: 0xD5D6D6, .listMark: 0xD13930,
             .messageRing: 0xD7D8D8, .messageCopy: 0xB2B3B3,
             .inkRaw: 0x1E812D, .inkStrong: 0x897100, .inkHeading: 0x0972DB, .inkSlant: 0xA04CCB, .inkLink: 0x3F7991,
+            .chipLine: 0xC6C7C7, .pageInk: 0xFEFFFF, .notesFill: 0xE7E8E8, .scrimInk: 0xFFFFFF,
         ]
         for (color, hex) in table { colors[Int(color.rawValue)] = RGBA(hex: hex) }
         // Solved from the page's pixels over the card and over its ring (verify on 26550e7).
@@ -119,7 +126,8 @@ enum MacAgentPanePalette {
     private static func words(text: UInt32, muted: UInt32, link: UInt32) -> [(MacColor, UInt32, Float)] {
         [(.linkLine, link, 0.4), (.dots, text, 0.55), (.halo, text, 0.14), (.mutedDots, muted, 0.55), (.mutedHalo, muted, 0.14),
          (.badgeHover, text, 0.087), (.quietInk, text, 0.78), (.noteInk, text, 0.79), (.notesRule, text, 0.045), (.taskFill, muted, 0.1),
-         (.taskLine, muted, 0.45), (.askedBar, muted, 0.58)]
+         (.taskLine, muted, 0.45), (.askedBar, muted, 0.58), (.pieceBack, text, 0.08), (.pieceOutline, text, 0.16),
+         (.chipFill, text, 0.02), (.pieceHover, 0x828282, 0.08), (.softInk, text, 0.68), (.strongInk, text, 0.88), (.scrim, 0x000000, 0.55)]
     }
 
     /// The palette entry of the selection fill over surface set `set` (bit 0 page, 1 bubble, 2 card).

@@ -17,6 +17,8 @@ public struct PlacedControl: Sendable {
     /// Fills drawn under the control's content while hovered and while pressed (`TranscriptPalette.clear`: none).
     public var hover: ColorIndex
     public var pressed: ColorIndex
+    /// The part of it `hover` and `pressed` fill, when that is not all of it (a Show more row's words).
+    public var plate: CGRect?
     /// The ink of the glyphs and icons inside the control while it is hovered (a button's `:hover { color }`;
     /// `TranscriptPalette.clear`: their own).
     public var hoverInk: ColorIndex
@@ -38,6 +40,8 @@ public struct TranscriptControlRef: Equatable, Sendable {
 
 extension PlacedControl {
     public var rects: [CGRect] { [rect] + others }
+    /// Where its fill goes.
+    public var filled: [CGRect] { plate.map { [$0] } ?? rects }
     func contains(_ point: CGPoint) -> Bool { rect.contains(point) || others.contains { $0.contains(point) } }
 }
 
