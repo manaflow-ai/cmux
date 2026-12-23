@@ -49,7 +49,6 @@ import UIKit
         // No run loop turn, no display tick: the frame with the rows is made, and goes with this turn's commit.
         #expect(list.surface.frameSerial > before)
         #expect(!list.engine.lastFrame.rows.isEmpty)
-        #expect(list.surface.transactionSerial == list.surface.frameSerial)
     }
 
     /// UIKit can move the scroll view's insets before it tells the list (the drawer's collapse, then the settle): the

@@ -53,6 +53,31 @@ public final class MetalListView: NSView {
     private var dueTickTime: CFTimeInterval?
     /// A tick in this turn left a frame due (motion) for the turn's draw.
     public var hasDueTick: Bool { dueTickTime != nil }
+    /// Draws in AppKit's display pass too (`onDisplay`): each frame made due marks `displayPass` for display, so the
+    /// owner can draw it inside the update cycle, after its layout and before it flushes the transaction. The pass runs
+    /// on a plain layer-backed subview: AppKit reaches `updateLayer` through the layer's `display`, which the Metal
+    /// layer does not forward (r22 on cmux19, display pass only: 0 frames drawn in the cycle of 2,060 ticks, and still 0
+    /// of 1,913 with this view's redraw policy asking for the pass).
+    public var displayDraws = false {
+        didSet {
+            guard displayDraws != oldValue else { return }
+            if displayDraws {
+                displayPass.onDisplay = { [weak self] in self?.onDisplay?() }
+                addSubview(displayPass)
+            } else {
+                displayPass.removeFromSuperview()
+            }
+        }
+    }
+    /// Carries AppKit's display pass for this view (`displayDraws`): empty, 1 pt, draws nothing.
+    let displayPass = ListDisplayPassView(frame: NSRect(x: 0, y: 0, width: 1, height: 1))
+    /// Whether a frame made due waits for this cycle's display pass.
+    public var displayPassPending: Bool { displayDraws && displayPass.needsDisplay }
+    /// From AppKit's display pass while `displayDraws` (the owner draws its due frame).
+    public var onDisplay: (() -> Void)?
+    /// Each time a frame is made due (a change, a scroll, a tick in motion): the owner may arrange to draw it in the
+    /// update cycle (`FrameScheduler.afterNextFrame`).
+    public var onFrameMadeDue: (() -> Void)?
     private var tracking: NSTrackingArea?
     private var press: (rowID: String, region: String?, point: CGPoint)?
     private var hoverRegion: String?
@@ -164,6 +189,13 @@ public final class MetalListView: NSView {
     }
 
     func startLink() {
+        resumeLink()
+        frameMadeDue()
+    }
+
+    /// Keeps the frame loop running without making a frame due: a frame just drawn (from the display pass, which must
+    /// not mark the view for display again inside itself).
+    private func resumeLink() {
         if link == nil, window != nil {
             let link = displayLink(target: self, selector: #selector(tick(_:)))
             link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
@@ -172,6 +204,11 @@ public final class MetalListView: NSView {
         }
         link?.isPaused = false
         idleTicks = 0
+    }
+
+    private func frameMadeDue() {
+        if displayDraws { displayPass.needsDisplay = true }
+        onFrameMadeDue?()
     }
 
     @objc private func tick(_ link: CADisplayLink) {
@@ -184,7 +221,10 @@ public final class MetalListView: NSView {
         if drawsAtTurnEnd, surface.presentsWithTransaction, !surface.rendersOffMain {
             // The turn's end draws it, after whatever else this turn moves (a scroll, the list's views).
             drew = surface.wantsFrame
-            if drew { dueTickTime = link.targetTimestamp }
+            if drew {
+                dueTickTime = link.targetTimestamp
+                frameMadeDue()
+            }
         } else {
             drew = surface.drawIfNeeded(layer: metalLayer, now: link.targetTimestamp)
         }
@@ -209,7 +249,10 @@ public final class MetalListView: NSView {
     public func drawDueFrame(waitsForDrawable: Bool) -> Bool {
         let now = dueTickTime ?? max(engine.now, CACurrentMediaTime())
         dueTickTime = nil
-        startLink()
+        resumeLink()
+        // The next frame's hook stays armed whichever display link fires first in a cycle; the display pass is not
+        // marked again from inside itself.
+        onFrameMadeDue?()
         return surface.drawIfNeeded(layer: metalLayer, now: now, waitsForDrawable: waitsForDrawable)
     }
 
@@ -428,5 +471,26 @@ func macSymbolImage(_ symbol: ListSymbol, _ scale: CGFloat) -> CGImage? {
     image.draw(in: CGRect(origin: .zero, size: size), from: .zero, operation: .sourceOver, fraction: 1)
     NSGraphicsContext.restoreGraphicsState()
     return context.makeImage()
+}
+
+/// A view that only carries AppKit's display pass for a Metal list (`MetalListView.displayDraws`): its layer is a plain
+/// one, whose `display` reaches `updateLayer`, and it draws nothing into it. It takes no clicks and is no accessibility
+/// element.
+final class ListDisplayPassView: NSView {
+    var onDisplay: (() -> Void)?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layerContentsRedrawPolicy = .onSetNeedsDisplay
+        setAccessibilityElement(false)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() { onDisplay?() }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 #endif
