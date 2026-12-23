@@ -106,6 +106,57 @@ import UIKit
     }
 
     /// The tab view's slot: a source while it shows, nil once it is taken out; and whether its grid shows.
+    /// A tab view under a page pushed over it: SwiftUI has sent its disappear, and it is still in
+    /// the hierarchy and runs again when its source changes.
+    @Observable @MainActor final class CoveredSlot { var source: PageSource?; var pushed = false }
+
+    struct Covered: View {
+        @Bindable var slot: CoveredSlot
+        var body: some View {
+            NavigationStack {
+                if let source = slot.source {
+                    TabsView(source: source, isShowingOverview: .constant(false))
+                        .navigationDestination(isPresented: $slot.pushed) { Color.red }
+                }
+            }
+        }
+    }
+
+    /// A run of the tabs screen after its disappear (a pop still on its way, a change arriving
+    /// while a page covers it) leaves nothing that holds the screen once it is gone: what that
+    /// run hands the grid is not kept by the screen's own state.
+    @Test func aTabsViewThatRunsAfterItsDisappearFreesItsSource() async throws {
+        let slot = CoveredSlot()
+        weak var weakSource: PageSource?
+        do {
+            let source = PageSource()
+            weakSource = source
+            slot.source = source
+        }
+        var window: UIWindow? = host(Covered(slot: slot))
+        await settle(window!) { (weakSource?.contentCalls ?? 0) > 0 }
+        #expect((weakSource?.contentCalls ?? 0) > 0, "the tab view never rendered its page")
+        // Covered: its disappear runs.
+        slot.pushed = true
+        for _ in 0 ..< 60 {
+            window!.rootViewController?.view.layoutIfNeeded()
+            try? await Task.sleep(for: .milliseconds(10)) // test: lets the push and the disappear run
+        }
+        // A change the screen reads: its body runs again, after its disappear.
+        weakSource?.tabs.append(TabsKitTab(id: "late", kind: .web, title: "Late", address: .title("Late"), features: [.pageMenu]))
+        for _ in 0 ..< 30 {
+            window!.rootViewController?.view.layoutIfNeeded()
+            try? await Task.sleep(for: .milliseconds(10)) // test: lets the late run happen
+        }
+        // Gone: the stack and its window.
+        slot.source = nil
+        window!.isHidden = true
+        window!.rootViewController = nil
+        window = nil
+        for _ in 0 ..< 100 where weakSource != nil { try? await Task.sleep(for: .milliseconds(10)) } // test: lets teardown run
+        #expect(weakSource == nil, "a tab view that ran after its disappear still holds its source")
+    }
+
     @Observable @MainActor final class Slot {
         var source: PageSource?
         var grid = false
