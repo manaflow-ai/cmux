@@ -115,7 +115,8 @@ struct ColdBrowserFocusKeysTests {
             // before checking that the browser's line did not reach this shell. A control-connection read alone
             // does not establish that ordering because attachment input is fire-and-forget.
             let barrier = "n5x-barrier-\(nonce)"
-            await leftEntry.io.write(Data("echo \(barrier)\r".utf8))
+            let leftIO = try #require(leftEntry.io as? DaemonTerminalIO)
+            await leftIO.write(Data("echo \(barrier)\r".utf8))
             let barrierSeen = try? await connection.request(
                 WaitForTextRequest(surface: leftSurface, pattern: barrier, timeoutMs: 20_000), timeout: .seconds(25))
             let screen = (try? await connection.request(ReadScreenRequest(surface: leftSurface), timeout: .seconds(5)))?.text ?? "unreadable"
