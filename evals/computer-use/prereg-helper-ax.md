@@ -247,3 +247,11 @@ If lease time runs short, this step on both builds comes before everything else.
 to call, the cell is "undecided", never "not worse": 20 more trials a side on the same Mac, then judged on all 30 with the same test. If still
 fewer and still not enough to call, it stays "undecided" with both counts. And any "offered but didn't move" on 5ab04db5 goes to the coordinator as a
 problem to decide on, whatever the base does, because a tool would believe the focus moved.
+
+**The deciding run of step 1, asked for by the author, 2026-12-23, before any result** (`requests`). Two bare AppKit fields, in the pane on 5ab04db5, then on
+46308ec582e8, then in the own window. Only AXFocused requests: no click, no key, no reset between them. Four fresh starts per build; in each the first
+request is the first anyone makes after the pane opens, then ten more go back and forth, so 20 per direction and 4 first requests. The focus is
+read from the helper's own first responder, not from typed text, so a late key cannot be taken for a focus that stayed. The error code, what the
+field offers, and macOS are in each row. A request that starts from the field it asks for, because the one before failed, is marked and not counted.
+"Not offered" or an error on the base is a result. The first "offered but didn't move" in the pane keeps that helper running, and the author gets the row.
+The same rules for "worse than the base", "undecided" and what goes to the coordinator hold here.
