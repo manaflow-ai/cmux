@@ -16,7 +16,7 @@ import os
 final class AppBrowserHost {
     let provider: BrowserHostProvider
     let driver: WebKitDriver
-    private let credentials: AppProviderCredentials
+    private let credentials: any ProviderCredentialsSource
     let tabs: AppBrowserHostTabs
     private let relay: AppDevToolsRelay
     private weak var services: AppServices?
@@ -33,7 +33,10 @@ final class AppBrowserHost {
     /// The agent cursor of `cmux browser <tab>` page commands.
     let pageInputCursor: AppPageInputCursor
 
-    init(services: AppServices, installID: String = AppBrowserHost.installID()) {
+    /// - Parameter credentials: the provider's credentials source; tests pass a recording one.
+    ///   The app uses the daemon's browser-host provider endpoint.
+    init(services: AppServices, installID: String = AppBrowserHost.installID(),
+         credentials: (any ProviderCredentialsSource)? = nil) {
         self.services = services
         pageInputCursor = AppPageInputCursor(services: services)
         let tabs = AppBrowserHostTabs(services: services)
@@ -42,7 +45,7 @@ final class AppBrowserHost {
         relay.renderWindows = tabs.renderWindows
         let driver = WebKitDriver(provider: tabs)
         driver.cookieBackups = CookieBackups.app(bundleID: services.environment.launch.bundleID, loginKeychain: services.loginKeychain)
-        let credentials = AppProviderCredentials(daemon: services.daemon)
+        let credentials: any ProviderCredentialsSource = credentials ?? AppProviderCredentials(daemon: services.daemon)
         self.credentials = credentials
         self.tabs = tabs
         self.relay = relay

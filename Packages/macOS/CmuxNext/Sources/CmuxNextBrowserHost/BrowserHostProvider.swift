@@ -82,6 +82,9 @@ public final class BrowserHostProvider {
     @ObservationIgnored var connection: ProviderConnection?
     @ObservationIgnored var currentCredentials: ProviderCredentials?
     @ObservationIgnored var started = false
+    /// Set by ``stop()``: the browser is disabled, so neither ``credentialsChanged()`` nor a retry
+    /// reconnects it until ``resume()`` (or a new ``start()``) turns it back on.
+    @ObservationIgnored var suspended = false
 
     // Tab and access state of the current connection (`+Tabs`), kept while the source is followed (a host linked).
     /// The listed tabs by id, as the source reported them last.
@@ -158,6 +161,7 @@ public final class BrowserHostProvider {
     public func start() {
         guard !started else { return }
         started = true
+        suspended = false
         if let driver {
             let events = driver.events
             eventsTask = Task { [weak self] in
@@ -167,8 +171,10 @@ public final class BrowserHostProvider {
         connect()
     }
 
-    /// Disconnects and stays idle until `start()` or `credentialsChanged()`.
+    /// Disconnects and suspends: stays idle, also across daemon reconnects
+    /// (`credentialsChanged()`), until ``resume()`` or a new ``start()``.
     public func stop() {
+        suspended = true
         generation += 1
         cycle?.cancel()
         cycle = nil
@@ -178,13 +184,15 @@ public final class BrowserHostProvider {
         status = .idle
     }
 
-    /// Connects again after ``stop()`` (the browser turned back on), as ``start()`` would, without
-    /// following driver events a second time. Idempotent; also a no-op while a connection is up.
+    /// Lifts the suspension ``stop()`` set and connects again (the browser turned back on), as
+    /// ``start()`` would, without following driver events a second time. Idempotent; also a no-op
+    /// while a connection is up.
     public func resume() {
         guard started else {
             start()
             return
         }
+        suspended = false
         guard status != .connected else { return }
         backoff.reset()
         connect()
@@ -192,8 +200,9 @@ public final class BrowserHostProvider {
 
     /// The daemon connection changed or the host restarted: reconnect now
     /// when not connected, or when the credentials differ from the link's.
+    /// A stopped (disabled) provider stays idle until ``resume()``.
     public func credentialsChanged() {
-        guard started else { return }
+        guard started, !suspended else { return }
         guard status == .connected else {
             backoff.reset()
             connect()
