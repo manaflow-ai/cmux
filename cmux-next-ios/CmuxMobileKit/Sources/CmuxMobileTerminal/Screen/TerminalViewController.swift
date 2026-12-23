@@ -496,6 +496,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         return (number, CGFloat(index) * cell.height - top)
     }
 
+    /// The frame on screen as it was presented, for the probe.
+    private var probeFrame: (presents: Int, rows: [UInt64])?
+
     /// How far rebuilds have moved the content under the page (`placeRebuiltRows`), for the probe.
     private var probeContentMoved: CGFloat = 0
 
@@ -537,6 +540,15 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // The first frames after a rebuild's still show the rows it showed.
         if let held = probeHeldRows, freezeView == nil, let now = sample.signatures {
             if CACurrentMediaTime() > held.until { probeHeldRows = nil } else { sample.otherRows = held.rows.shown(by: now, top: presentedTop) == false }
+        }
+        // The rows changed since the frame was presented: Ghostty drew its next frame into the buffer on screen.
+        if let now = sample.signatures {
+            if let frame = probeFrame, frame.presents == surface.presents {
+                let read = zip(frame.rows, now).filter { $0 != TerminalPresentMatch.unread && $1 != TerminalPresentMatch.unread }
+                sample.redrawn = read.count >= 4 && read.filter { $0 != $1 }.count * 10 > read.count * 3
+            } else {
+                probeFrame = (surface.presents, now)
+            }
         }
         // By the order of the draws, whatever its rows look like: a frame from before the viewport it is placed at.
         sample.olderFrame = !model.isTUI && freezeView == nil && surface.frameOrder.shows(viewportAt: presentedTop) == .no
@@ -4264,6 +4276,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                 #endif
             }
             presentedRows = rows
+            #if DEBUG
+            probeFrame = (surface.presents, rows)
+            #endif
             presentReads += 1
             probeCount("present-read")
         }

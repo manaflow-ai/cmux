@@ -110,6 +110,9 @@ public final class TerminalScrollProbe {
         public var otherRows = false
         /// The frame on screen was drawn before the viewport it is placed at was asked for.
         public var olderFrame = false
+        /// The frame shows other rows than when it was presented: Ghostty drew its next frame into the
+        /// buffer on screen (it takes its buffers in turn once the GPU is done with them, on screen or not).
+        public var redrawn = false
         /// How far up the rows are drawn from where UIKit has the page (a bounce past the oldest row).
         public var topLift: CGFloat = 0
         /// How far above the bar's bottom edge the scroll indicator's thumb is drawn (negative: below
@@ -282,6 +285,8 @@ public final class TerminalScrollProbe {
     /// Frames placed at a viewport asked for after they were drawn.
     private var olderFrames = 0
     private var olderFramesLog: [String] = []
+    /// Frames of other rows that were right as they were presented (`Sample.redrawn`).
+    private var redrawnFrames = 0
     private var replaysHeld = 0
 
     /// Whether this replay's count is one from inside it (`midReplayReports`). Not the first
@@ -801,7 +806,8 @@ public final class TerminalScrollProbe {
             bucket.compared += compared
             let misplaced = compared >= 4 && differs * 10 > compared * 3
             if misplaced {
-                bucket.misplaced += 1
+                // (Not a frame the page put at the wrong place, and none it could have placed better.)
+                if sample.redrawn { redrawnFrames += 1 } else { bucket.misplaced += 1 }
                 if misplacedLog.count < 24 {
                     // With how the screen placed it, and the frames before the first of a run.
                     let before = lastMisplaced ? "" : " after: " + recentTexts.dropLast().joined(separator: " / ")
@@ -813,7 +819,7 @@ public final class TerminalScrollProbe {
                     let shows = votes.max { $0.value < $1.value }.map { String(format: " shows%+d(%d)", $0.key, $0.value) } ?? " shows-"
                     misplacedLog.append(String(format: "%@ top=%d rows=%d..<%d differs=%d/%d off=%.1f%@%@ %@%@", key, sample.presentedTop,
                                                rows.lowerBound, rows.upperBound, differs, compared, sample.offsetY,
-                                               shows, sample.displaced ? " off its rows" : "", sample.note, before))
+                                               shows, (sample.displaced ? " off its rows" : "") + (sample.redrawn ? " redrawn" : ""), sample.note, before))
                 }
             }
             lastMisplaced = misplaced
@@ -1117,7 +1123,7 @@ public final class TerminalScrollProbe {
                 "firstRow": ["rests": firstRow.rests, "restFrames": firstRow.restFrames],
                 "jumpRowMissingFrames": jumpRowMissing.frames, "jumpRowBlinks": jumpRowBlinks.frames,
                 "otherRowsAfterRebuild": otherRows, "otherRows": otherRowsLog,
-                "olderFramesShown": olderFrames, "olderFrames": olderFramesLog,
+                "olderFramesShown": olderFrames, "olderFrames": olderFramesLog, "redrawnFrames": redrawnFrames,
                 "hitched": hitchLog, "trace": traceLog, "followBack": followBackLog, "readerMoved": readerMovedLog, "topGap": topGapLog,
                 "followLag": followLagLog]
     }
