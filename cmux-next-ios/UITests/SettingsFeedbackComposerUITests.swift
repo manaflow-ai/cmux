@@ -203,3 +203,41 @@ final class SettingsFeedbackComposerUITests: XCTestCase {
         add(attachment)
     }
 }
+
+/// Focused regression coverage for the system Photos sheet. Keeping this separate from the
+/// state gallery suite lets fleet jobs diagnose a presentation crash without replaying every
+/// composer state.
+final class SettingsFeedbackPhotosPickerCrashUITests: XCTestCase {
+    override func setUp() {
+        continueAfterFailure = false
+    }
+
+    @MainActor func testLightPhotosPickerOpens() { verify(appearance: "light") }
+    @MainActor func testDarkPhotosPickerOpens() { verify(appearance: "dark") }
+
+    @MainActor
+    private func verify(appearance: String) {
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        app.launchEnvironment["CMUX_MOBILE_FEEDBACK_DEMO"] = "sending"
+        app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmux-mobile-no-restore",
+                                "-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "settings",
+                                "-cmuxMobile.settings.appearance", appearance]
+        app.launch()
+        app.passFirstRunSetup(appearTimeout: 1)
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 30))
+        let attach = app.buttons["settings.feedback.attach"].firstMatch
+        XCTAssertTrue(attach.waitForExistence(timeout: 8), app.debugDescription)
+        attach.tap()
+        let photos = app.buttons["settings.feedback.photos"].firstMatch
+        XCTAssertTrue(photos.waitForExistence(timeout: 5), app.debugDescription)
+        photos.tap()
+        let pickerChrome = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == 'Collections' OR label BEGINSWITH 'Select up to'"))
+            .firstMatch
+        XCTAssertTrue(pickerChrome.waitForExistence(timeout: 12),
+                      "Photos picker did not open and the app may have crashed.\n\(app.debugDescription)")
+        app.terminate()
+    }
+}
