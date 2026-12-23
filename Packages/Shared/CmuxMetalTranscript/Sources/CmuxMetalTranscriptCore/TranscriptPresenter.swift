@@ -164,10 +164,10 @@ public enum TextLayoutEngine {
                               width: CGFloat, lineHeight: LineHeight, wrap: Bool = true,
                               inlineCode: InlineCodeStyle? = nil, hanging: CGFloat = 0, asPage: Bool = false,
                               strut: CTFont? = nil) -> TextLayout {
-        let text = TypesetText(builder, inlineCode: inlineCode)
+        let breaks = asPage ? PageLineBreaks(builder.string) : nil, text = TypesetText(builder, inlineCode: inlineCode, breaks: breaks)
         return layout(text, range: NSRange(location: 0, length: text.length), fonts: fonts, left: left, top: top,
                       width: width, lineHeight: lineHeight, wrap: wrap, inlineCode: inlineCode, hanging: hanging,
-                      breaks: asPage && wrap ? PageLineBreaks(builder.string) : nil, strut: strut)
+                      breaks: wrap ? breaks : nil, strut: strut)
     }
 
     /// Lays out `range` of `text` alone at its own place (a table's cell): its lines keep their indices into the
@@ -303,9 +303,11 @@ public struct TypesetText {
     let typesetter: CTTypesetter?
     public let length: Int
 
-    public init(_ builder: DisplayBuilder, inlineCode: InlineCodeStyle?) {
+    /// `breaks`: where the page may end its lines, whose long words are then in the page's pieces (``PageLineBreaks/apart(_:)``).
+    public init(_ builder: DisplayBuilder, inlineCode: InlineCodeStyle?, breaks: PageLineBreaks? = nil) {
         self.builder = builder
-        let attributed = BlockLayout.paddingInlineCode(builder.string, pad: inlineCode?.led == true ? 0 : inlineCode?.padX ?? 0) as CFAttributedString
+        let string = breaks?.apart(builder.string) ?? builder.string
+        let attributed = BlockLayout.paddingInlineCode(string, pad: inlineCode?.led == true ? 0 : inlineCode?.padX ?? 0) as CFAttributedString
         length = CFAttributedStringGetLength(attributed)
         typesetter = length > 0 ? CTTypesetterCreateWithAttributedString(attributed) : nil
     }

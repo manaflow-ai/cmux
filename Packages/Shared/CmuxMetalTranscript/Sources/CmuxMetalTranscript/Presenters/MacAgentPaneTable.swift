@@ -70,7 +70,7 @@ struct MacAgentPaneTable {
         let columns = cells.map(\.count).max() ?? 0
         var result = Result(bottom: top)
         guard columns > 0 else { return result }
-        let text = TypesetText(builder, inlineCode: inlineCode), breaks = PageLineBreaks(builder.string)
+        let breaks = PageLineBreaks(builder.string), text = TypesetText(builder, inlineCode: inlineCode, breaks: breaks)
         func cell(_ range: NSRange, left: CGFloat, top: CGFloat, width: CGFloat, align: CGFloat = 0) -> TextLayout {
             TextLayoutEngine.layout(text, range: range, fonts: fonts, left: left, top: top, width: width,
                                     lineHeight: .page(Self.line), wrap: true, inlineCode: inlineCode, breaks: breaks,

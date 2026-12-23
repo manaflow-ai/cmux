@@ -73,9 +73,9 @@ extension MacAgentPanePresenter {
         if leaf.isEquation { words.margin = 0 }
         words.asked = asked
         words.append(leaf.runs[...], bytes, from: start, heavy: faces.heavy)
-        let style = words.codeStyle, text = TypesetText(words.builder, inlineCode: style)
+        let style = words.codeStyle, breaks = PageLineBreaks(words.builder.string), text = TypesetText(words.builder, inlineCode: style, breaks: breaks)
         let laid = TextLayoutEngine.layout(text, range: NSRange(location: 0, length: text.length), fonts: context.fonts, left: left, top: y, width: width,
-                                           lineHeight: .page(faces.line), inlineCode: style, breaks: PageLineBreaks(words.builder.string), strut: faces.own)
+                                           lineHeight: .page(faces.line), inlineCode: style, breaks: breaks, strut: faces.own)
         var rects: [PlacedRect] = [], controls: [PlacedControl] = []
         words.decorate(laid.lines, into: &rects, controls: &controls)
         var equations = words.equations(laid.boxes, right: left + width, fonts: context.fonts)
@@ -121,7 +121,7 @@ extension MacAgentPanePresenter {
                     var words = RichWords(faces, equations: context.equations) { self.pieceBox($0, width: most - leaf.left, context: context) }
                     words.append(leaf.runs[...], bytes, from: leaf.start, heavy: faces.heavy)
                     let laid = TextLayoutEngine.layout(words.builder, fonts: context.fonts, left: 0, top: 0, width: most, lineHeight: .page(faces.line), wrap: false,
-                                                       inlineCode: words.codeStyle)
+                                                       inlineCode: words.codeStyle, asPage: true)
                     widest = max(widest, leaf.left + laid.maxLineWidth)
                 }
             }

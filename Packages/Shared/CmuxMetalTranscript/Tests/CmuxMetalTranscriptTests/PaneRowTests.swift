@@ -35,7 +35,8 @@ struct PaneRowTests {
         let block = try Self.block(item)
         func run(_ color: MacColor) throws -> (from: CGFloat, count: Int) {
             let glyphs = block.glyphs.filter { $0.color == color.index }
-            return (try #require(glyphs.first).x, glyphs.count)
+            let first = try #require(glyphs.first)
+            return (CGFloat(first.x), glyphs.count)
         }
         let added = try run(.diffAddCount), removed = try run(.diffDeleteCount), failed = try run(.failure)
         let row = MacAgentPanePresenter.system(13, bold: false), figures = MacAgentPanePresenter.tabular(13, bold: false)

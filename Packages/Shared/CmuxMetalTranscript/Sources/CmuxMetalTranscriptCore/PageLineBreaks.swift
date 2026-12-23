@@ -18,6 +18,8 @@ public struct PageLineBreaks {
     private let boxes: [NSRange], within: Set<Int>
     /// The equations, which run past their line's end when they are wider than it.
     private let wholes: [NSRange]
+    /// The places a long word got for its marks, in order (the page's `<wbr>`s).
+    private let soft: [Int]
     private let text: NSString
 
     public init(_ string: NSAttributedString) {
@@ -30,7 +32,7 @@ public struct PageLineBreaks {
             guard let room = room as? InlineRoom, room.keeps != .neither else { return }
             held += (range.location..<NSMaxRange(range)).map { ($0, room.keeps) }
         }
-        guard !held.isEmpty else { (may, boxes, within) = Self.places(string); return }
+        guard !held.isEmpty else { (may, boxes, within, soft) = Self.places(string); return }
         let clean = NSMutableAttributedString(attributedString: string)
         for room in held.reversed() { clean.deleteCharacters(in: NSRange(location: room.index, length: 1)) }
         let places = Self.places(clean)
@@ -50,13 +52,14 @@ public struct PageLineBreaks {
             return NSRange(location: start, length: whole[NSMaxRange(box)] - start)
         }
         within = Set(places.within.map { whole[$0] })
+        soft = places.soft.map { whole[$0] }
     }
 
-    private static func places(_ string: NSAttributedString) -> (may: [Bool], boxes: [NSRange], within: Set<Int>) {
+    private static func places(_ string: NSAttributedString) -> (may: [Bool], boxes: [NSRange], within: Set<Int>, soft: [Int]) {
         let text = string.string as NSString, length = text.length
         var may = [Bool](repeating: false, count: length + 1)
-        var boxes: [NSRange] = [], within: Set<Int> = []
-        guard length > 0 else { return (may, boxes, within) }
+        var boxes: [NSRange] = [], within: Set<Int> = [], soft: [Int] = []
+        guard length > 0 else { return (may, boxes, within, soft) }
         let tokens = CFStringTokenizerCreate(nil, text as CFString, CFRange(location: 0, length: length),
                                              kCFStringTokenizerUnitLineBreak, nil)
         while !CFStringTokenizerAdvanceToNextToken(tokens).isEmpty {
@@ -70,7 +73,7 @@ public struct PageLineBreaks {
         }
         string.enumerateAttributes(in: NSRange(location: 0, length: length)) { attributes, range, _ in
             guard attributes[TranscriptAttribute.breaks] == nil else { return }
-            words(text, range) { breakWord(text, $0, code: attributes[TranscriptAttribute.inlineCode] != nil, into: &may) }
+            words(text, range) { breakWord(text, $0, code: attributes[TranscriptAttribute.inlineCode] != nil, into: &may, &soft) }
         }
         for (range, breaks) in ranges(string, .never).map({ ($0, true) }) + ranges(string, .whole).map({ ($0, false) }) {
             if breaks { boxes.append(range) }
@@ -85,7 +88,7 @@ public struct PageLineBreaks {
             let next = text.character(at: end)
             if !isSpace(next) { may[end] = !staysWithLast.contains(next) && next != 0x22 && next != 0x27 }
         }
-        return (may, boxes, within)
+        return (may, boxes, within, soft)
     }
 
     private static func ranges(_ string: NSAttributedString, _ breaks: DisplayBuilder.Breaks) -> [NSRange] {
@@ -154,7 +157,7 @@ public struct PageLineBreaks {
         return (1...12).contains(kind.count) && kind.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) }
     }
 
-    private static func breakWord(_ text: NSString, _ word: NSRange, code: Bool, into may: inout [Bool]) {
+    private static func breakWord(_ text: NSString, _ word: NSRange, code: Bool, into may: inout [Bool], _ soft: inout [Int]) {
         if word.length > 3, isPath(text.substring(with: word)) { return }
         let end = NSMaxRange(word)
         let hyphenated = code && (word.location..<end).contains { text.character(at: $0) == hyphen }
@@ -176,9 +179,40 @@ public struct PageLineBreaks {
             guard after < end else { break }
             close(after)
             may[after] = true
+            soft.append(after)
             index = after
         }
         close(end)
+    }
+
+    // MARK: Kerning
+
+    /// `string` with the pieces of its long words set apart. The page shapes such a word a piece at a time, from one `<wbr>`
+    /// to the next, so the letters on either side of one are never kerned together (verify on 5df53f70: a line of 92
+    /// characters with five of them ran 8 px short, and one more word went on it). Core Text never kerns two fonts
+    /// together: every other piece gets a copy of its font that asks for the ligatures it has anyway.
+    func apart(_ string: NSAttributedString) -> NSAttributedString {
+        guard !soft.isEmpty else { return string }
+        let apart = NSMutableAttributedString(attributedString: string)
+        var copies: [(font: CTFont, copy: CTFont)] = []
+        for first in stride(from: 0, to: soft.count, by: 2) {
+            let start = soft[first], end = first + 1 < soft.count ? soft[first + 1] : string.length
+            string.enumerateAttributes(in: NSRange(location: start, length: end - start)) { attributes, range, _ in
+                guard let font = runFont(attributes as NSDictionary) else { return }
+                let copy = copies.first { $0.font === font }?.copy ?? Self.twin(font)
+                if !copies.contains(where: { $0.font === font }) { copies.append((font, copy)) }
+                apart.addAttribute(NSAttributedString.Key(kCTFontAttributeName as String), value: copy, range: range)
+            }
+        }
+        return apart
+    }
+
+    /// A font that draws as `font` does and is not equal to it. What it asks for already (figures of one width) it keeps.
+    private static func twin(_ font: CTFont) -> CTFont {
+        let common: [CFString: Any] = [kCTFontFeatureTypeIdentifierKey: kLigaturesType, kCTFontFeatureSelectorIdentifierKey: kCommonLigaturesOnSelector]
+        let asked = CTFontCopyFeatureSettings(font) as? [Any] ?? []
+        let attributes = [kCTFontFeatureSettingsAttribute: asked + [common]] as CFDictionary
+        return CTFontCreateCopyWithAttributes(font, 0, nil, CTFontDescriptorCreateWithAttributes(attributes))
     }
 
     // MARK: Lines
