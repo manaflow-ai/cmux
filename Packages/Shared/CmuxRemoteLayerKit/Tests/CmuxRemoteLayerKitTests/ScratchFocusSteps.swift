@@ -1,0 +1,129 @@
+import AppKit
+import ObjectiveC
+import SwiftUI
+import Testing
+@testable import CmuxRemoteLayerKit
+@testable import CmuxRemoteLayerWire
+
+/// Which of the SDK's steps keeps an assistive app's request from moving the focus from one field to another.
+@MainActor @Suite("Scratch focus steps", .serialized) struct FocusStepsScratchTests {
+    @MainActor static var calls: [String] = []
+    final class Field: NSTextField {
+        override func setAccessibilityFocused(_ focused: Bool) { FocusStepsScratchTests.calls.append("\(placeholderString ?? "").setFocused(\(focused))"); super.setAccessibilityFocused(focused) }
+        override func becomeFirstResponder() -> Bool { let done = super.becomeFirstResponder(); FocusStepsScratchTests.calls.append("\(placeholderString ?? "").become \(done)"); return done }
+        override var acceptsFirstResponder: Bool { let yes = super.acceptsFirstResponder; FocusStepsScratchTests.calls.append("\(placeholderString ?? "").accepts \(yes)"); return yes }
+    }
+
+    /// Notes each change of the first responder with the calls that led to it.
+    static let watching: Bool = {
+        let selector = #selector(NSWindow.makeFirstResponder(_:)), method = class_getInstanceMethod(NSWindow.self, selector)!
+        typealias Make = @convention(c) (NSWindow, Selector, NSResponder?) -> Bool
+        let original = unsafeBitCast(method_getImplementation(method), to: Make.self)
+        let block: @convention(block) (NSWindow, NSResponder?) -> Bool = { window, responder in
+            let done = original(window, selector, responder)
+            MainActor.assumeIsolated {
+                let name = responder.map { ($0 as? NSTextField)?.placeholderString ?? "\(type(of: $0))" } ?? "nil"
+                let from = Thread.callStackSymbols.dropFirst(2).prefix(9).map { $0.split(separator: " ", maxSplits: 3).last.map(String.init)?.prefix(70) ?? "" }
+                calls.append("MAKE \(name) \(done) < " + from.joined(separator: " < "))
+            }
+            return done
+        }
+        method_setImplementation(method, imp_implementationWithBlock(block))
+        return true
+    }()
+
+    /// The request as the failing tests send it.
+    static func performed(_ element: NSObject) -> Bool {
+        let kind = NSClassFromString("NSAccessibilityAttributeAccessorInfo") as! NSObject.Type
+        let accessor = kind.init(), set = NSSelectorFromString("setSetter:"), typed = NSSelectorFromString("setReturnType:")
+        accessor.perform(NSSelectorFromString("setAttribute:"), with: "AXFocused")
+        unsafeBitCast(accessor.method(for: set)!, to: (@convention(c) (NSObject, Selector, Selector) -> Void).self)(accessor, set, #selector(NSAccessibilityProtocol.setAccessibilityFocused(_:)))
+        unsafeBitCast(accessor.method(for: typed)!, to: (@convention(c) (NSObject, Selector, Int) -> Void).self)(accessor, typed, 1)
+        let value: Any = true
+        accessor.perform(#selector(RemoteLayerAttributeAccessorMethods.setAttributeValue(for:withValue:)), with: element, with: value)
+        return true
+    }
+
+    static func request(_ element: NSObject) -> Bool {
+        let kind = NSClassFromString("NSAccessibilityAttributeAccessorInfo") as! NSObject.Type
+        let accessor = kind.init(), set = NSSelectorFromString("setSetter:"), typed = NSSelectorFromString("setReturnType:")
+        accessor.perform(NSSelectorFromString("setAttribute:"), with: "AXFocused")
+        unsafeBitCast(accessor.method(for: set)!, to: (@convention(c) (NSObject, Selector, Selector) -> Void).self)(accessor, set, #selector(NSAccessibilityProtocol.setAccessibilityFocused(_:)))
+        unsafeBitCast(accessor.method(for: typed)!, to: (@convention(c) (NSObject, Selector, Int) -> Void).self)(accessor, typed, 1)
+        let send = #selector(RemoteLayerAttributeAccessorMethods.setAttributeValue(for:withValue:))
+        return unsafeBitCast(accessor.method(for: send)!, to: (@convention(c) (NSObject, Selector, AnyObject?, AnyObject?) -> Bool).self)(accessor, send, element, NSNumber(value: true))
+    }
+
+    static func who(_ window: NSWindow) -> String {
+        guard let responder = window.firstResponder else { return "nobody" }
+        return ((responder as? NSTextView)?.delegate as? NSTextField)?.placeholderString ?? "\(type(of: responder))"
+    }
+
+    static func fields(in view: NSView) -> [NSTextField] {
+        let made: [NSTextField] = [Field(string: ""), Field(string: ""), NSTextField(string: ""), NSTextField(string: "")]
+        for (n, field) in made.enumerated() {
+            field.placeholderString = ["first", "second", "plain first", "plain second"][n]
+            field.frame = NSRect(x: 0, y: 40 * n, width: 100, height: 24)
+            view.addSubview(field)
+        }
+        return made
+    }
+
+    static func tell(_ step: String, _ window: NSWindow, _ fields: [NSTextField]) {
+        _ = watching
+        for (kind, from, to) in [("subclass", fields[0], fields[1]), ("NSTextField", fields[2], fields[3])] {
+            for (way, ask) in [("called", request), ("performed", performed)] {
+                let start = window.makeFirstResponder(from), before = who(window)
+                calls = []
+                let done = ask(to.cell!)
+                let moved = who(window) == to.placeholderString
+                print("STEP \(step), \(kind), \(way): \(moved ? "MOVED" : "STAYED") from \(before) (\(start)) to \(who(window)), answered \(done), class \(NSStringFromClass(object_getClass(NSApp)!)), app key window \(NSApp.keyWindow.map { "\(type(of: $0))" } ?? "none")")
+                if !moved || step.hasPrefix("0") || step.hasPrefix("7") { for call in calls where call.hasPrefix("MAKE") { print("STEP      \(call)") } }
+            }
+        }
+    }
+
+    static func plain() -> (NSWindow, [NSTextField]) {
+        let window = NSWindow(contentRect: NSRect(x: -5000, y: -5000, width: 300, height: 200), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let made = fields(in: window.contentView!)
+        window.orderBack(nil)
+        return (window, made)
+    }
+
+    @Test func steps() async throws {
+        _ = NSApplication.shared
+        let (window, made) = Self.plain()
+        func tell(_ step: String) { Self.tell(step, window, made) }
+        tell("0 plain")
+        RemoteLayerApplication.adopt(NSApp)
+        tell("1 adopt")
+        RemoteLayerScrolling.useMainThreadScrolling()
+        tell("2 scrolling")
+        RemoteLayerAccessibility.enableClientAccessibility(NSApp)
+        tell("3 client accessibility")
+        print("STEP serve \(RemoteLayerRemoteElement.serveRemotely())")
+        tell("4 remote app")
+        print("STEP listening \(RemoteLayerAccessibilityRequests.listening)")
+        tell("5 listener")
+        let content = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 200)), inside = Self.fields(in: content)
+        let pane = try RemoteLayerAccessibilityHostTests.Pane(content)
+        try await pane.until { pane.surface != nil }
+        tell("6 a pane open, plain window")
+        Self.tell("6 a pane open, in the pane", try #require(pane.surface?.window), inside)
+        try pane.offer()
+        try await pane.until { !pane.elements.isEmpty }
+        tell("7 offered, plain window")
+        Self.tell("7 offered, in the pane", try #require(pane.surface?.window), inside)
+        // The same requests from a turn of the run loop's own, not in this task.
+        try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, any Error>) in
+            RunLoop.main.add(Timer(timeInterval: 0.05, repeats: false) { _ in MainActor.assumeIsolated {
+                tell("8 from a timer, plain window")
+                if let shown = pane.surface?.window { Self.tell("8 from a timer, in the pane", shown, inside) }
+                done.resume()
+            } }, forMode: .common)
+        }
+        pane.close()
+        window.close()
+    }
+}
