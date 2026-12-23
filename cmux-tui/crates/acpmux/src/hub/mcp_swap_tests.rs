@@ -88,3 +88,65 @@ fn only_the_exact_shadowed_child_ends() {
     keep.kill().ok();
     keep.wait().ok();
 }
+
+#[tokio::test(start_paused = true)]
+async fn mcp_swap_loop_parks_when_no_live_sessions_exist_and_wakes_on_live_session() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let mut cfg = Config::default();
+    cfg.store.mode = crate::config::StoreMode::Memory;
+    let store = crate::store::open(&cfg.store, Path::new("/nonexistent")).unwrap();
+    let hub = Hub::new(cfg, store);
+    let passes = Arc::new(AtomicUsize::new(0));
+    let weak = Arc::downgrade(&hub);
+    let looped = {
+        let passes = passes.clone();
+        tokio::spawn(async move {
+            mcp_swap_loop_with(weak, SWEEP_EVERY, move |hub, seen| {
+                let passes = passes.clone();
+                async move {
+                    passes.fetch_add(1, Ordering::SeqCst);
+                    hub.swap_moved_servers(seen).await
+                }
+            })
+            .await;
+        })
+    };
+
+    // 0 live sessions: 5 sweep intervals pass with zero wakeups.
+    tokio::time::sleep(SWEEP_EVERY * 5).await;
+    assert_eq!(passes.load(Ordering::SeqCst), 0, "idle hub must not run mcp-swap sweeps");
+
+    // Adding a live session wakes the loop immediately.
+    let m: SessionMeta = serde_json::from_value(json!({
+        "schema": META_SCHEMA,
+        "id": "swap-live",
+        "name": "swap-live",
+        "harness": "fake",
+        "cwd": "/tmp",
+        "status": "idle",
+        "createdAt": 1,
+        "updatedAt": 1
+    }))
+    .unwrap();
+    let _s = hub.insert_test_session(m);
+    tokio::time::sleep(SWEEP_EVERY + std::time::Duration::from_secs(1)).await;
+    assert!(passes.load(Ordering::SeqCst) >= 1, "live session must wake mcp-swap loop");
+
+    // Removing the live session parks the loop back to zero wakeups.
+    hub.remove_live_session_index("swap-live");
+    tokio::time::sleep(SWEEP_EVERY * 2).await;
+    let settled = passes.load(Ordering::SeqCst);
+    tokio::time::sleep(SWEEP_EVERY * 5).await;
+    assert_eq!(
+        passes.load(Ordering::SeqCst),
+        settled,
+        "mcp-swap loop must park again once no live sessions remain"
+    );
+
+    hub.stop_idle_reaper();
+    tokio::time::timeout(std::time::Duration::from_secs(1), looped)
+        .await
+        .expect("shutdown wakes and ends parked mcp-swap loop")
+        .unwrap();
+}

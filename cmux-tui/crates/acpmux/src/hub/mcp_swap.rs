@@ -78,28 +78,15 @@ pub(crate) struct SwapPlan {
 }
 
 impl Hub {
-    /// Every [`SWEEP_EVERY`] from now, move live Claude Code chats onto their user servers' new
-    /// registrations.
+    /// Every [`SWEEP_EVERY`] while live sessions exist (parked with zero wakeups while none
+    /// exist), move live Claude Code chats onto their user servers' new registrations.
     pub(super) fn sweep_mcp_swaps(self: &Arc<Self>) {
         let hub = Arc::downgrade(self);
         self.scope.spawn_until_cancelled("mcp-swap-sweep", async move {
-            let mut every = tokio::time::interval(SWEEP_EVERY);
-            every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-            let mut seen = HashMap::new();
-            loop {
-                every.tick().await;
-                let Some(hub) = hub.upgrade() else { return };
-                let pass = hub.swap_moved_servers(&mut seen).await;
-                if pass != SwapPass::default() {
-                    tracing::info!(
-                        swapped = pass.swapped,
-                        ended = pass.ended,
-                        busy = pass.busy,
-                        old_hosts = pass.old_hosts,
-                        "live chats moved onto their MCP servers' new registrations"
-                    );
-                }
-            }
+            mcp_swap_loop_with(hub, SWEEP_EVERY, |hub, seen| async move {
+                hub.swap_moved_servers(seen).await
+            })
+            .await;
         });
     }
 
@@ -328,6 +315,62 @@ fn end_shadowed(pid: u32, argvs: &[Vec<String>]) -> usize {
         }
     }
     ended
+}
+
+pub(super) async fn mcp_swap_loop_with<F, Fut>(
+    weak: std::sync::Weak<Hub>,
+    period: std::time::Duration,
+    mut run_pass: F,
+) where
+    F: FnMut(Arc<Hub>, &mut HashMap<String, SwapSeen>) -> Fut,
+    Fut: std::future::Future<Output = SwapPass>,
+{
+    let mut every = tokio::time::interval(period);
+    every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut seen = HashMap::new();
+    loop {
+        let parked_wake = {
+            let Some(hub) = weak.upgrade() else { return };
+            if hub.stopping.load(Ordering::SeqCst) {
+                return;
+            }
+            (!hub.has_live_sessions()).then(|| hub.live_session_wake.clone())
+        };
+        if let Some(wake) = parked_wake {
+            let notified = wake.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            let still_idle = {
+                let Some(hub) = weak.upgrade() else { return };
+                !hub.stopping.load(Ordering::SeqCst) && !hub.has_live_sessions()
+            };
+            if still_idle {
+                seen.clear();
+                notified.await;
+                every.reset_immediately();
+                continue;
+            }
+        }
+        every.tick().await;
+        let Some(hub) = weak.upgrade() else { return };
+        if hub.stopping.load(Ordering::SeqCst) {
+            return;
+        }
+        if !hub.has_live_sessions() {
+            seen.clear();
+            continue;
+        }
+        let pass = run_pass(hub, &mut seen).await;
+        if pass != SwapPass::default() {
+            tracing::info!(
+                swapped = pass.swapped,
+                ended = pass.ended,
+                busy = pass.busy,
+                old_hosts = pass.old_hosts,
+                "live chats moved onto their MCP servers' new registrations"
+            );
+        }
+    }
 }
 
 #[cfg(all(test, acpmux_tests_hub))]

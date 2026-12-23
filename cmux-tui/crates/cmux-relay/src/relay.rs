@@ -76,9 +76,19 @@ struct RelayInner {
     waker: Option<Arc<dyn wake::Waker>>,
     /// Woken each time a daemon registers, for Connects waiting on a wake.
     registered: tokio::sync::Notify,
+    /// Woken when expirable relay state is added or the relay drops (`spawn_cleanup`).
+    cleanup_wake: Arc<tokio::sync::Notify>,
+    #[cfg(test)]
+    cleanup_ticks: AtomicU64,
     /// Mux sockets open now, and the streams they carry (`relay_mux.rs`), for `/healthz`.
     mux_sockets: AtomicUsize,
     mux_streams: AtomicUsize,
+}
+
+impl Drop for RelayInner {
+    fn drop(&mut self) {
+        self.cleanup_wake.notify_waiters();
+    }
 }
 
 struct UpgradedConnectionPermit {
@@ -115,6 +125,54 @@ struct RelayState {
     /// open without sending a close/error frame that would wake a paused VM. Bounded FIFO; drained
     /// when the slot registers again or when the peer speaks/closes.
     silent_peers: VecDeque<(String, Peer)>,
+}
+
+enum CleanupSchedule {
+    /// Active controls, circuits, or standbys: sweep on the steady 1 s cadence.
+    Active,
+    /// Only passive TTL maps (`lapsed`, `gone`, `wake_sent`, `slot_usage`) hold entries: sleep
+    /// until the earliest expiry or wake early when active work arrives or the relay drops.
+    Passive(Duration),
+    /// Nothing in `RelayState` can expire: park with zero wakeups until work arrives or drop.
+    Idle,
+}
+
+impl RelayState {
+    fn cleanup_schedule(&self, now: Instant, wake_wait: Duration) -> CleanupSchedule {
+        if !self.controls.is_empty() || !self.circuits.is_empty() || !self.standbys.is_empty() {
+            return CleanupSchedule::Active;
+        }
+        let mut earliest: Option<Instant> = None;
+        let mut consider = |deadline: Instant| {
+            earliest = Some(match earliest {
+                Some(current) => current.min(deadline),
+                None => deadline,
+            });
+        };
+        for at in self.lapsed.values() {
+            consider(*at + LAPSE_REMEMBERED);
+        }
+        for at in self.gone.values() {
+            consider(*at + wake::GONE_REMEMBERED);
+        }
+        for at in self.wake_sent.values() {
+            consider(*at + wake_wait);
+        }
+        for usage in self.slot_usage.values() {
+            if let Some(oldest) = usage.recent_allocations.front() {
+                consider(*oldest + ALLOCATION_RATE_WINDOW);
+            } else if usage.control_sockets == 0
+                && usage.pending_circuits == 0
+                && usage.active_circuits == 0
+            {
+                consider(now);
+            }
+        }
+        match earliest {
+            Some(deadline) => CleanupSchedule::Passive(deadline.saturating_duration_since(now)),
+            None => CleanupSchedule::Idle,
+        }
+    }
 }
 
 /// How long a daemon control socket stays open after a Ping that says its VM pauses
@@ -358,6 +416,9 @@ impl Relay {
                 active_connections: AtomicUsize::new(0),
                 waker,
                 registered: tokio::sync::Notify::new(),
+                cleanup_wake: Arc::new(tokio::sync::Notify::new()),
+                #[cfg(test)]
+                cleanup_ticks: AtomicU64::new(0),
                 mux_sockets: AtomicUsize::new(0),
                 mux_streams: AtomicUsize::new(0),
             }),
@@ -386,14 +447,49 @@ impl Relay {
 
     pub fn spawn_cleanup(&self) -> JoinHandle<()> {
         let weak = Arc::downgrade(&self.inner);
+        let wake = Arc::clone(&self.inner.cleanup_wake);
         tokio::spawn(async move {
             let mut interval = tokio::time::interval(Duration::from_secs(1));
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
-                interval.tick().await;
+                let notified = wake.notified();
+                tokio::pin!(notified);
+                notified.as_mut().enable();
+                let schedule = {
+                    let Some(inner) = Weak::upgrade(&weak) else {
+                        return;
+                    };
+                    let state = inner.state.lock().await;
+                    state.cleanup_schedule(Instant::now(), inner.config.wake_wait)
+                };
+                match schedule {
+                    CleanupSchedule::Idle => {
+                        notified.await;
+                        interval.reset();
+                        continue;
+                    }
+                    CleanupSchedule::Passive(delay) => {
+                        if !delay.is_zero() {
+                            let sleep = tokio::time::sleep(delay);
+                            tokio::pin!(sleep);
+                            tokio::select! {
+                                () = &mut sleep => {}
+                                () = &mut notified => {
+                                    interval.reset();
+                                    continue;
+                                }
+                            }
+                        }
+                    }
+                    CleanupSchedule::Active => {
+                        interval.tick().await;
+                    }
+                }
                 let Some(inner) = Weak::upgrade(&weak) else {
                     return;
                 };
+                #[cfg(test)]
+                inner.cleanup_ticks.fetch_add(1, Ordering::Relaxed);
                 Self { inner }.cleanup_expired(Instant::now()).await;
             }
         })
@@ -991,6 +1087,7 @@ impl Relay {
             state.attachments.insert(peer.id, Attachment::Control { slot: slot.clone() });
         }
 
+        self.inner.cleanup_wake.notify_one();
         if self.inner.waker.is_some() {
             self.inner.registered.notify_waiters();
         }
@@ -1027,7 +1124,10 @@ impl Relay {
         };
         match decision {
             wake::WakeDecision::Online | wake::WakeDecision::NotWakeable => return,
-            wake::WakeDecision::Send => waker.wake(slot, ticket),
+            wake::WakeDecision::Send => {
+                self.inner.cleanup_wake.notify_one();
+                waker.wake(slot, ticket);
+            }
             wake::WakeDecision::Waiting => {}
         }
         loop {
@@ -1157,6 +1257,7 @@ impl Relay {
                     now,
                 )? {
                     drop(state);
+                    self.inner.cleanup_wake.notify_one();
                     return self.answer_inline(client_control, paired, lane, generation).await;
                 }
             }
@@ -1239,6 +1340,7 @@ impl Relay {
             );
             (circuit, daemon, client_join_ticket, daemon_join_ticket)
         };
+        self.inner.cleanup_wake.notify_one();
 
         let incoming = RelayControl::Incoming {
             circuit: circuit.clone(),
@@ -2089,3 +2191,7 @@ fn validate_ticket_size(ticket: &str) -> Result<(), RelayError> {
 #[cfg(test)]
 #[path = "relay_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "relay_cleanup_tests.rs"]
+mod cleanup_tests;
