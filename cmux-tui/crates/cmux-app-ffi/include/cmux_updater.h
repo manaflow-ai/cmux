@@ -14,7 +14,7 @@
 /*
  Bumped on any change to a type, a function or an op.
  */
-#define CMUX_UPDATER_ABI_VERSION 5
+#define CMUX_UPDATER_ABI_VERSION 6
 
 /*
  The op ran; `*out` holds its reply.

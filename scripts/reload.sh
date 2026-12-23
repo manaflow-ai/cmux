@@ -2821,6 +2821,13 @@ elif [[ -n "${CMUX_NEXT_SCREEN_HELPER_BIN:-}" && -x "$PWD/scripts/cmux-next/bund
     EXPANDED_CODE_SIGN_IDENTITY="${CMUX_DEV_SIGN_IDENTITY:-}" CMUX_TIMESTAMP=none \
     "$PWD/scripts/cmux-next/bundle-screen-sharing-helper.sh" --app "$APP_PATH" || exit 1
 fi
+# cmux Classic beside this app (plans/cmux-next/classic-side-by-side.md). 230 MB few dev builds need: a build
+# carries it when CMUX_NEXT_CLASSIC=1 asks, or when its tag starts with classic- (a fleet build gets no environment).
+if [[ "${CMUX_NEXT_CLASSIC:-}" == 1 || "${TAG_SLUG:-}" == classic-* ]]; then
+  echo "==> cmux-next: bundling cmux Classic into $APP_PATH"
+  CMUX_TIMESTAMP=none "$PWD/scripts/cmux-next/bundle-classic.sh" --app "$APP_PATH" \
+    --identity "${CMUX_DEV_SIGN_IDENTITY:--}" || exit 1
+fi
 # The Bundle cmux-tui phase already placed the same-tree cmux-tui (or the pin
 # with CMUX_NEXT_TUI_MODE=pin, or CMUX_NEXT_TUI_BIN); refuse anything else.
 cmux_next_tui_version="$APP_PATH/Contents/Resources/bin/cmux-tui.version"

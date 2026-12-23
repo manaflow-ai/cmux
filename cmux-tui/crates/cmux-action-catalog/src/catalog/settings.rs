@@ -391,6 +391,20 @@ pub static ACTIONS: &[Action] = &[
         ..Action::DEFAULT
     },
     Action {
+        id: "updates.openClassic",
+        group: GROUP,
+        title: t("ActionCatalog", "action.updates.openClassic", "Open cmux Classic"),
+        keywords: &["classic", "old", "previous", "legacy", "v1", "side by side", "migrate", "migration"],
+        category: "settings",
+        symbol: "macwindow.on.rectangle",
+        surfaces: PALETTE | MENU,
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("noObject"), ..SurfacePlan::DEFAULT },
+        cli_name: "settings open-classic",
+        main_menu: Some("app"),
+        waits_for_result: true,
+        ..Action::DEFAULT
+    },
+    Action {
         id: "updates.snooze",
         group: GROUP,
         title: t("ActionCatalog", "action.updates.snooze", "Snooze Update Card…"),

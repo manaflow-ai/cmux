@@ -54,6 +54,8 @@
 #      signed the same way (scripts/sign-cmux-tui-ssh-payloads.sh).
 #   2. The Screen Sharing helper app under Contents/Library, stamped for the
 #      app's final bundle id and name, hardened runtime, no entitlements.
+#   2b. cmux Classic under Contents/Library, when the app carries it, as its
+#      own app (scripts/cmux-next/bundle-classic.sh --sign).
 #   3. Each nested plugin under Contents/PlugIns/* with --deep.
 #   4. The embedded Chromium engine (CEF framework, its libraries, the shim
 #      and the five helper apps with their own entitlements) through
@@ -200,6 +202,14 @@ if [[ "$SIGN_MODE" == "all" ]]; then
     cmux_codesign_parallel_run "screen-helper:$(basename "$screen_helper")" \
       "$SCRIPT_DIR/codesign-retry.sh" "${COMMON[@]}" "$screen_helper"
   done
+
+  # 2b. cmux Classic, an app of its own beside this one (bundle-classic.sh;
+  # plans/cmux-next/classic-side-by-side.md): stamped for this app's final bundle id, then signed inside out.
+  if [[ -d "$APP_PATH/Contents/Library/cmux Classic.app" ]]; then
+    echo "==> signing cmux Classic"
+    cmux_codesign_parallel_run "classic" \
+      "$SCRIPT_DIR/cmux-next/bundle-classic.sh" --sign "$APP_PATH" --identity "$IDENTITY"
+  fi
 
   # 3. Plugins. The Share extension (bundle-share-extension.sh) was stamped above for this app's
   # final bundle id, name and version, then signed with the App Sandbox, without which macOS does

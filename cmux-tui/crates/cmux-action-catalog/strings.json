@@ -17943,7 +17943,30 @@
     "zh-Hans": "安装较早的 Nightly…",
     "zh-Hant": "安裝較早的 Nightly…"
    },
-   "action.updates.rollback": {
+   "action.updates.openClassic": {
+    "ar": "فتح cmux Classic",
+    "bs": "Otvori cmux Classic",
+    "da": "Åbn cmux Classic",
+    "de": "cmux Classic öffnen",
+    "en": "Open cmux Classic",
+    "es": "Abrir cmux Classic",
+    "fr": "Ouvrir cmux Classic",
+    "it": "Apri cmux Classic",
+    "ja": "cmux Classic を開く",
+    "km": "បើក cmux Classic",
+    "ko": "cmux Classic 열기",
+    "nb": "Åpne cmux Classic",
+    "pl": "Otwórz cmux Classic",
+    "pt-BR": "Abrir o cmux Classic",
+    "ru": "Открыть cmux Classic",
+    "th": "เปิด cmux Classic",
+    "tr": "cmux Classic'i Aç",
+    "uk": "Відкрити cmux Classic",
+    "vi": "Mở cmux Classic",
+    "zh-Hans": "打开 cmux Classic",
+    "zh-Hant": "開啟 cmux Classic"
+   },
+  "action.updates.rollback": {
     "ar": "الرجوع إلى الإصدار السابق…",
     "bs": "Vrati na prethodnu verziju…",
     "da": "Gå tilbage til forrige version…",
