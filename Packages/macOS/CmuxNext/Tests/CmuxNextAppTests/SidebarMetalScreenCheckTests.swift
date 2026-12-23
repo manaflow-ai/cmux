@@ -110,6 +110,8 @@ struct SidebarMetalScreenCheckTests {
         print("SCREENCHECK committed=\(onScreen) transaction=\(surface.transactionSerial) presented=\(surface.presents.newestPresented)")
         #expect(!onScreen.lagging && !onScreen.viewLagging, "the frame sent with the commit reads as lagging: \(onScreen)")
         #expect(onScreen.doubled == 0, "\(onScreen)")
+        // r21's meter, on the same state, reads the frame before the commit's (the `v1*` counters keep it).
+        #expect(bench.calledBackScreenCheck().lagging, "r21's meter reads the called-back frame, at the old offset")
     }
 
     private func settle(_ metal: SidebarMetalList, _ subject: SidebarListBenchSubject) {

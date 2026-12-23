@@ -52,6 +52,11 @@ final class ListBenchFrames {
         var procCpuP50 = 0.0, procCpuP95 = 0.0, procCpuMax = 0.0, procCpuTotalMs = 0.0
         var renderCpuP95 = 0.0, renderCpuTotalMs = 0.0, renderFrames = 0
         var gpuP95 = 0.0, gpuMax = 0.0, gpuTotalMs = 0.0, gpuFrames = 0
+        /// The same frames through r21's meter (66c1ef3f): each frame placed at its present callback and checked
+        /// against the newest frame called back (``ListBenchSubject/calledBackScreenCheck()``). Equal to the above
+        /// for a list of views; for a Metal list the difference is the meter's alone.
+        var v1 = Intervals(), v1Source = 0
+        var v1Blank = 0, v1Doubled = 0, v1Lag = 0, v1ViewLag = 0
     }
 
     /// One series of frame intervals' numbers.
@@ -109,6 +114,7 @@ final class ListBenchFrames {
     private var actionFrames: [Int] = []
     private var blankFrames = 0
     private var doubledFrames = 0, lagFrames = 0, viewLagFrames = 0
+    private var v1Screen = (blank: 0, doubled: 0, lag: 0, viewLag: 0)
     private var lastProcCPU: UInt64 = 0
     private var procCpu: [Double] = []
     private var commits: [Commit] = []
@@ -179,6 +185,7 @@ final class ListBenchFrames {
         actionFrames.removeAll(keepingCapacity: true)
         blankFrames = 0
         (doubledFrames, lagFrames, viewLagFrames) = (0, 0, 0)
+        v1Screen = (0, 0, 0, 0)
         procCpu.removeAll(keepingCapacity: true)
         commits.removeAll(keepingCapacity: true)
         gridStart = nil
@@ -203,6 +210,11 @@ final class ListBenchFrames {
         let unreported = presents.contains { !$0.reported }
         let withCommits = commits.contains { $0.withTransaction }
         let source = screenIntervals.count < 2 ? -1 : presents.isEmpty || (unreported && withCommits) ? 0 : unreported ? 2 : 1
+        let v1Commits = commits.map { Commit(time: $0.time, due: $0.due, serial: $0.serial) }
+        let v1Slots = Self.screenSlots(commits: v1Commits, presents: presents, grid: gridStart ?? 0, refresh: refresh,
+                                       until: gridEnd + refresh)
+        let v1Intervals = zip(v1Slots.dropFirst(), v1Slots).map { Double($0 - $1) * refreshMs }
+        let v1Source = v1Intervals.count < 2 ? -1 : presents.isEmpty ? 0 : unreported ? 2 : 1
         let gpu = taken?.gpuMs ?? [], render = taken?.renderCpuMs ?? []
         return Summary(
             frames: screen.frames, p50: screen.p50, p95: screen.p95, p99: screen.p99, max: screen.max,
@@ -218,7 +230,9 @@ final class ListBenchFrames {
             procCpuP50: Self.percentile(procCpu, 0.5), procCpuP95: Self.percentile(procCpu, 0.95),
             procCpuMax: procCpu.max() ?? 0, procCpuTotalMs: procCpu.reduce(0, +),
             renderCpuP95: Self.percentile(render, 0.95), renderCpuTotalMs: render.reduce(0, +), renderFrames: render.count,
-            gpuP95: Self.percentile(gpu, 0.95), gpuMax: gpu.max() ?? 0, gpuTotalMs: gpu.reduce(0, +), gpuFrames: gpu.count)
+            gpuP95: Self.percentile(gpu, 0.95), gpuMax: gpu.max() ?? 0, gpuTotalMs: gpu.reduce(0, +), gpuFrames: gpu.count,
+            v1: v1Intervals.count >= 2 ? Intervals(v1Intervals, refreshMs: refreshMs) : ticks, v1Source: v1Source,
+            v1Blank: v1Screen.blank, v1Doubled: v1Screen.doubled, v1Lag: v1Screen.lag, v1ViewLag: v1Screen.viewLag)
     }
 
     /// The refreshes (as indices on the grid from `grid`, one each `refresh` seconds) at which the screen showed the list
@@ -275,6 +289,11 @@ final class ListBenchFrames {
                 if screen.doubled > 0 { doubledFrames += 1 }
                 if screen.lagging { lagFrames += 1 }
                 if screen.viewLagging { viewLagFrames += 1 }
+                let v1 = subject.calledBackScreenCheck()
+                if v1.blank > 0 { v1Screen.blank += 1 }
+                if v1.doubled > 0 { v1Screen.doubled += 1 }
+                if v1.lagging { v1Screen.lag += 1 }
+                if v1.viewLagging { v1Screen.viewLag += 1 }
             }
             if firstReady == nil, let readyCheck, readyCheck() { firstReady = tick.targetTimestamp }
             // The check is the meter's work, not the frame's: the next frame's CPU starts after it.
@@ -381,6 +400,17 @@ extension ListBenchRecord {
             counters["gpuTotalMs"] = summary.gpuTotalMs
         }
         counters["mainCpuTotalMs"] = summary.cpuTotalMs
+        let v1 = summary.v1
+        counters["v1P50"] = v1.p50
+        counters["v1P95"] = v1.p95
+        counters["v1Max"] = v1.max
+        counters["v1Frames"] = Double(v1.frames)
+        counters["v1Hitches"] = Double(v1.hitches)
+        counters["v1Source"] = Double(summary.v1Source)
+        counters["v1BlankFrames"] = Double(summary.v1Blank)
+        counters["v1DoubledFrames"] = Double(summary.v1Doubled)
+        counters["v1LagFrames"] = Double(summary.v1Lag)
+        counters["v1ViewLagFrames"] = Double(summary.v1ViewLag)
         counters["mainCpuOver16"] = Double(summary.cpuOver16)
         for (offset, ms) in summary.actionCpu.enumerated() { counters["actionCpu\(offset)"] = ms }
         if !summary.actionCpu.isEmpty { counters["actionCpuMax"] = summary.actionCpuMax }

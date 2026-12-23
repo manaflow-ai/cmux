@@ -64,6 +64,12 @@ public final class SidebarMetalListBenchSubject: ListBenchSubject {
         return screenCheck(of: shown[onScreen] == nil ? surface.frameSerial : onScreen)
     }
 
+    public func calledBackScreenCheck() -> ListBenchScreen {
+        guard let surface = base.list.metal?.view.surface else { return ListBenchScreen(blank: base.blankSlots()) }
+        let presented = surface.presents.newestPresented
+        return screenCheck(of: shown[presented] == nil ? surface.frameSerial : presented)
+    }
+
     /// The check against the frame of `serial` (one of the last 16 made; else today's subject's blank slots).
     func screenCheck(of serial: Int) -> ListBenchScreen {
         guard let metal = base.list.metal, let clip = base.list.enclosingScrollView?.contentView,

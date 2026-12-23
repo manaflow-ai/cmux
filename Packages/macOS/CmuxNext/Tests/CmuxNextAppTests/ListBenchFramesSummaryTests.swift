@@ -116,6 +116,8 @@ struct ListBenchFramesSummaryTests {
         summary.renderCpuTotalMs = 12
         summary.gpuFrames = 10
         summary.gpuTotalMs = 4
+        summary.v1 = ListBenchFrames.Intervals([16.7, 16.6, 8.3], refreshMs: 8.33)
+        summary.v1Lag = 5
         var record = ListBenchRecord(platform: "mac", renderer: "metal", fixture: "n50", appearance: "light", phase: "collapse")
         record.take(summary)
         #expect(record.p95 == 41.7)
@@ -127,6 +129,8 @@ struct ListBenchFramesSummaryTests {
         #expect(record.counters["procCpuTotalMs"] == 900)
         #expect(record.counters["renderCpuTotalMs"] == 12)
         #expect(record.counters["gpuTotalMs"] == 4)
+        #expect(record.counters["v1P95"] == 16.7, "r21's meter's numbers ride beside the screen's")
+        #expect(record.counters["v1LagFrames"] == 5)
         var views = ListBenchRecord(platform: "mac", renderer: "old", fixture: "n50", appearance: "light", phase: "collapse")
         views.take(ListBenchFrames.Summary())
         #expect(views.counters["gpuTotalMs"] == nil, "a list of views has no GPU time of its own to report")

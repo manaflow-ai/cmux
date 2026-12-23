@@ -60,6 +60,9 @@ public protocol ListBenchSubject: AnyObject {
     /// What the screen shows now: the visible slots no shown view or presented Metal row fills, the rows both draw,
     /// and whether the presented Metal frame sits at another scroll offset than the views (`ListBenchScreen`).
     func screenCheck() -> ListBenchScreen
+    /// The check as r21's meter made it (66c1ef3f): against the newest frame whose present callback came back. Kept
+    /// beside `screenCheck` (the `v1*` counters) so one run shows what the meter alone changes.
+    func calledBackScreenCheck() -> ListBenchScreen
     /// Whether a frame the list owes the screen is still not drawn (the Metal list's next frame is due).
     var frameDue: Bool { get }
     /// The serial of the newest frame the list made (`ListSurface.frameSerial`), 0 for a list of views.
@@ -94,6 +97,7 @@ public struct ListBenchScreen: Equatable, Sendable {
 
 public extension ListBenchSubject {
     func screenCheck() -> ListBenchScreen { ListBenchScreen(blank: blankSlots()) }
+    func calledBackScreenCheck() -> ListBenchScreen { screenCheck() }
     var frameDue: Bool { false }
     var madeSerial: Int { 0 }
     var presentsWithCommit: Bool { false }
