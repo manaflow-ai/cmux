@@ -279,7 +279,7 @@ struct PageReplyTests {
             try check(step)
         }
         for (step, add) in ["south)\nw", "ait()\n", "\n", "water(north)"].enumerated() {
-            let change = try #require(reply.addCode(add))
+            let added = reply.addCode(add), change = try #require(added)
             view.replaceLeaves(ofItem: 0, change.range, with: change.text)
             try check(10 + step)
         }

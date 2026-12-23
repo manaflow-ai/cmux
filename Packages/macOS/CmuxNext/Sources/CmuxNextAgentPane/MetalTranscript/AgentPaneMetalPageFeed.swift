@@ -3,6 +3,7 @@ import CmuxNextCompat
 import Foundation
 import os
 #if DEBUG || CMUX_BENCH_HOOKS
+import CmuxMetalTranscript
 
 /// Reads the rows the agent page posts (``AgentPaneMetalPageBatch``) off the main thread, in order, and hands the view's
 /// changes to the main actor. The page waits for each post's answer before its next, so a slow app gets fewer, larger

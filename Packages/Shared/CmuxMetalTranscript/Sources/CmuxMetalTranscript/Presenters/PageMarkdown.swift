@@ -65,7 +65,7 @@ public struct PagePicture: Codable, Equatable, Sendable {
 }
 
 /// Words in one style: a chip, a link, bold words, inline code.
-public struct PageSpan: Equatable, Sendable {
+public struct PageSpan: Equatable, Sendable, ExpressibleByStringLiteral {
     public var t: String
     /// The label's own spans, when it is not all plain.
     public var l: [PageSpan]?
@@ -82,6 +82,8 @@ public struct PageSpan: Equatable, Sendable {
     public init(_ t: String, f: Int? = nil, href: String? = nil, chip: String? = nil, icon: String? = nil, press: String? = nil) {
         self.t = t; self.f = f; self.href = href; self.chip = chip; self.icon = icon; self.press = press
     }
+
+    public init(stringLiteral value: String) { self.init(value) }
 }
 
 /// Inline text: a string when all of it is plain, else its spans in order.
