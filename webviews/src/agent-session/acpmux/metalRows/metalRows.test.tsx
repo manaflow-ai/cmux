@@ -9,7 +9,7 @@ import {
   type MetalRowsHarness,
   type HarnessOptions,
 } from "../../../../test/support/metalRowsHarness";
-import { call, diff } from "../../../../test/support/metalCalls";
+import { call, diff, says } from "../../../../test/support/metalCalls";
 import { answersAlone, workshop, threeFiles } from "../../../../test/support/metalRowsPosts";
 import { RunInBackgroundContext } from "../conversation/runInBackground";
 import { translate } from "../i18n";
@@ -29,9 +29,6 @@ const chat = async (scenario: SimScenario, options?: HarnessOptions) =>
 const lastStep = (scenario: SimScenario) => scenario.steps.length - 1;
 const stepOf = (scenario: SimScenario, label: string, nth = 0) =>
   scenario.steps.flatMap((step, at) => (step.label.startsWith(label) ? [at] : []))[nth]!;
-
-/** What a call answers. */
-const says = (text: string) => ({ content: [{ type: "content", content: { type: "text", text } }] });
 
 /** A turn that ran three commands and runs a fourth. */
 const busyTurn = () =>

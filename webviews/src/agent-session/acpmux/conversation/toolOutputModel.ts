@@ -10,8 +10,8 @@ const ANSI = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()*
 export const stripAnsi = (text: string) => text.replace(ANSI, "");
 
 /// The end a long output shows: its last lines, and no more than this many characters of them.
-const TAIL_LINES = 400;
-const TAIL_CHARS = 40_000;
+export const TAIL_LINES = 400;
+export const TAIL_CHARS = 40_000;
 
 /// The end of `text` a closed-up output shows, or undefined when all of it fits.
 export function outputTail(text: string): string | undefined {

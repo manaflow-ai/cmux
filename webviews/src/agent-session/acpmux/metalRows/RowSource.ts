@@ -413,8 +413,11 @@ export class RowSource {
       .map((drawn) => {
         const row: MetalRow = { ...drawn, ...(drawn.id !== from && { row: from }), ...(seq !== undefined && { seq }) };
         const reply = replies?.get(drawn.id);
+        // One read from its component does not say it while its Markdown shows.
+        if (row.raw !== undefined) row.wrap ??= this.env?.wraps.output(row.text);
         if (reply) {
-          delete row.text;
+          // An output's text is what its Raw shows.
+          if (row.raw === undefined) delete row.text;
           const { md = [], over } = reply;
           const [only] = md;
           // A prompt's plain words are its `text`; one with no words has no bubble.

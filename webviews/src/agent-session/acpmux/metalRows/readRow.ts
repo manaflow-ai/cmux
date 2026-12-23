@@ -9,7 +9,8 @@ import { agentTone } from "../subagents/agentTones";
 import { filePatch } from "./fileChange";
 import type { TakeMarkdown } from "../conversation/markdownReads";
 import type { Words } from "./md/replies";
-import { detailRows, type CallDetail } from "./callDetail";
+import type { Translate } from "../i18n";
+import { detailRows, outputFold, renderedOutput, resultId, type CallDetail } from "./callDetail";
 import type { InputField } from "../conversation/toolInputFields";
 import type { MetalButton, MetalClock, MetalRow } from "./schema";
 
@@ -84,6 +85,7 @@ type Reading = {
   id: string;
   last: ReadonlyMap<string, MetalRow>;
   now: number;
+  t: Translate;
   /** What each `Markdown` in it was drawn from; without it a card's Markdown is its words. */
   markdown?: { get(host: Element): Parameters<TakeMarkdown>[1] | undefined };
 };
@@ -210,7 +212,7 @@ class Reader {
     const [folder, took, exit] = [said("folder"), said("time"), said("exit")];
     Object.assign(line, {
       cmd: commandFolder(command).rest,
-      ...(output && { text: output }),
+      ...(output && { text: output, fold: outputFold(this.from.t) }),
       ...(folder && { folder }),
       ...(took && { took }),
       ...(exit && { exit }),
@@ -225,6 +227,7 @@ class Reader {
     const line = this.rows.filter(({ k }) => k === "line").at(-1)?.id ?? this.from.id;
     const parts = [...node.children].filter((child) => child.matches(".cv-tool-detail__part"));
     const head = (part: Element) => words(part.querySelector(".cv-tool-detail__head"), `${SKIPPED}, button`);
+    const { t, markdown } = this.from;
     const values = new Map<string, Element>();
     const detail: CallDetail = {};
     for (const part of parts) {
@@ -232,8 +235,8 @@ class Reader {
         const key = field.querySelector(".cv-tool-detail__key")?.textContent ?? "";
         const value = field.querySelector(".cv-tool-detail__value")!;
         const look = LOOKS.find((one) => value.matches(`.is-${one}`)) ?? "prose";
-        const markdown = value.querySelector(".cv-md");
-        if (markdown) values.set(key, markdown);
+        const rendered = value.querySelector(".cv-md");
+        if (rendered) values.set(`${line}:in:${key}`, rendered);
         return { key, text: value.textContent ?? "", look };
       });
       if (fields.length) detail.input = { head: head(part), fields };
@@ -241,8 +244,21 @@ class Reader {
         const card = part.querySelector(".cv-tool-output-card");
         const text = card ? menuPartAt(card)?.output : undefined;
         const [copy] = this.buttons(part.querySelector(".cv-tool-detail__head")!);
-        const look = card?.querySelector(".cv-tool-output__markdown") ? { look: "markdown" as const } : wrapped(part);
-        detail.output = { head: head(part), text, ...look, copy };
+        const rendered = card?.querySelector(".cv-tool-output__markdown .cv-md");
+        const all = rendered && card!.querySelector(".cv-output-more");
+        if (rendered) values.set(resultId(line), rendered);
+        detail.output = {
+          head: head(part),
+          ...(text && {
+            text,
+            fold: {
+              ...outputFold(t),
+              ...(all && { press: this.action(all), ...(isOpen(all) && { open: true as const }) }),
+            },
+          }),
+          ...(rendered ? renderedOutput(t) : wrapped(part)),
+          copy,
+        };
       }
     }
     let placed = false;
@@ -253,9 +269,9 @@ class Reader {
         for (const row of detailRows(line, detail)) this.add(row);
       }
     }
-    for (const [key, host] of values) {
-      const drawn = this.from.markdown?.get(host);
-      if (drawn) this.words.push({ ...drawn, id: `${line}:in:${key}` });
+    for (const [id, host] of values) {
+      const drawn = markdown?.get(host);
+      if (drawn) this.words.push({ ...drawn, id });
     }
   }
 

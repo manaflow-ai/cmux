@@ -1198,6 +1198,14 @@
          "open": true,
          "cmd": "ls -la boxes",
          "text": "box-1\nbox-2",
+         "fold": {
+          "more": "Show all output",
+          "less": "Show less",
+          "tail": [
+           400,
+           40000
+          ]
+         },
          "took": "900ms",
          "wrap": true,
          "run": [
@@ -1282,6 +1290,14 @@
          "open": true,
          "cmd": "measure oak | tail -3",
          "text": "4.2 m",
+         "fold": {
+          "more": "Show all output",
+          "less": "Show less",
+          "tail": [
+           400,
+           40000
+          ]
+         },
          "folder": "shed",
          "took": "900ms",
          "wrap": true,
@@ -1327,6 +1343,14 @@
          "open": true,
          "cmd": "nail box-1 --to oak",
          "text": "nail: box-1: no such nail",
+         "fold": {
+          "more": "Show all output",
+          "less": "Show less",
+          "tail": [
+           400,
+           40000
+          ]
+         },
          "took": "900ms",
          "exit": "Exit code 2",
          "wrap": true,
@@ -1626,7 +1650,17 @@
          "k": "result",
          "head": "Output",
          "text": "Robins nest in April.",
+         "fold": {
+          "more": "Show all output",
+          "less": "Show less",
+          "tail": [
+           400,
+           40000
+          ]
+         },
+         "wrap": true,
          "look": "markdown",
+         "raw": "Raw",
          "buttons": [
           {
            "id": "copy",
@@ -1680,6 +1714,7 @@
         {
          "k": "note",
          "label": "mcp__weather__forecast",
+         "look": "name",
          "id": "activity-24:fold|mcp-1:1",
          "v": 0,
          "run": [
@@ -1706,6 +1741,14 @@
          "k": "result",
          "head": "Output",
          "text": "Dry until Friday",
+         "fold": {
+          "more": "Show all output",
+          "less": "Show less",
+          "tail": [
+           400,
+           40000
+          ]
+         },
          "wrap": true,
          "buttons": [
           {
@@ -1722,6 +1765,8 @@
         {
          "k": "note",
          "label": "Raw",
+         "look": "raw",
+         "icon": "code",
          "toggle": "b3",
          "id": "activity-24:fold|mcp-1:4",
          "v": 0,

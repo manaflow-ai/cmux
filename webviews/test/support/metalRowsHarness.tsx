@@ -90,6 +90,7 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
   const { SubagentClockContext } = await import("../../src/agent-session/acpmux/subagents/subagentGroupModel");
   const { MetalRowSource } = await import("../../src/agent-session/acpmux/metalRows/MetalRowSource");
   await import("../../src/agent-session/acpmux/metalRows/Source");
+  const { translate } = await import("../../src/agent-session/acpmux/i18n");
   const { readRow } = await import("../../src/agent-session/acpmux/metalRows/readRow");
   const { isBubble } = await import("../../src/agent-session/acpmux/metalRows/projectRow");
   const { rowKind } = await import("../../src/agent-session/acpmux/virtualTranscriptModel");
@@ -145,6 +146,7 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
   let last: ReturnType<typeof turnViewFrom> | undefined;
   let shape = "";
   let found: string[][] = [];
+  let rendered: string[] = [];
   let step = -1;
   let working = false;
   let since: number | undefined;
@@ -273,6 +275,8 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
     shape: () => shape,
     /** The cards of what a read or a search found among them, as `foundWords` says the app's. */
     found: () => found,
+    /** The words of each output among them that is drawn as Markdown. */
+    rendered: () => rendered,
     /** Every row as its own component draws it, read off the page (readRow.ts), in drawnWords' form. */
     async drawn(): Promise<string[]> {
       const page = dom.window.document.createElement("section");
@@ -305,7 +309,7 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
         const node = page.children[at]!;
         if (row.kind === "date")
           return isBubble(rows[at + 1]) ? [] : [{ id: "", v: 0, k: "note", date: node.textContent ?? "" }];
-        const read = readRow(node, { row, id: row.id, last: new Map(), now: Date.now() }).rows;
+        const read = readRow(node, { row, id: row.id, last: new Map(), now: Date.now(), t: translate }).rows;
         const date = rows[at - 1]?.kind === "date" ? page.children[at - 1]!.textContent : undefined;
         const text = shownWords(node.querySelector(".cv-reply, .cv-user__text"));
         const open = node.querySelector(".cv-user__more")?.getAttribute("aria-expanded") === "true";
@@ -330,6 +334,7 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
         .map((block) => block.getAttribute("data-wrap"));
       shape = `boxes ${boxes.join()}; files ${files.join()}; outputs wrap ${wraps.join()}`;
       found = [...page.querySelectorAll(".cv-filematches, .cv-filepeek")].map(cardWords);
+      rendered = [...page.querySelectorAll(".cv-tool-output__markdown")].map((output) => output.textContent);
       await act(async () => shown.unmount());
       return drawnWords(out);
     },

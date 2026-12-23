@@ -12,6 +12,7 @@ import { commandFolder } from "../conversation/commandFolder";
 import { useEditTotals as editTotalsOf } from "../conversation/editCountsModel";
 import { cleanText, mcpCall } from "../conversation/mcpCalls";
 import { copyTextResult } from "../conversation/clipboard";
+import { wholeBlocksAfter } from "../conversation/markdownCut";
 import { visibleToolItems } from "../conversation/mcpPresentation";
 import { readPath } from "../conversation/readPath";
 import { RUNNING_TIME_FROM_MS } from "../conversation/RunningTime";
@@ -41,10 +42,10 @@ import { toolResult } from "../conversation/toolResult";
 import { isMixedToolRun, mainToolRunCategory, toolRunSummary } from "../conversation/toolRunSummary";
 import { callDisclosureKey, callDisclosureKeys, type DisclosureLinks } from "../conversation/transcriptDisclosureModel";
 import { groupDisclosureKey, runDisclosureKey, runLinks, thoughtIds } from "../conversation/turnRowsModel";
-import { stripAnsi } from "../conversation/toolOutputModel";
+import { outputTail, stripAnsi } from "../conversation/toolOutputModel";
 import { writeCall } from "../conversation/writeLabelModel";
-import { detailRows, resultId, type CallDetail } from "./callDetail";
-import { isCapture, lineDisclosure, TOGGLE, type Drawn, type MetalEnv, type Tool } from "./drawn";
+import { detailRows, outputFold, renderedOutput, resultId, type CallDetail } from "./callDetail";
+import { disclosure, isCapture, lineDisclosure, TOGGLE, type Drawn, type MetalEnv, type Tool } from "./drawn";
 import { counts, fileRow } from "./fileChange";
 import { foundCard, foundRow, type Found } from "./foundCard";
 import type { MetalRow } from "./schema";
@@ -73,6 +74,9 @@ const CALL_ICONS: Record<string, string> = {
   execute: "tool.shell",
   fetch: "link.web",
 };
+
+/** The action that shows all of a cut output that is Markdown, or its end again. */
+const ALL = "all";
 
 /** A picture over this many characters stays on the page. */
 const IMAGE_CHARS = 1_500_000;
@@ -330,15 +334,30 @@ class ToolProjection {
       (this.drawn.words ??= []).push(words);
       return;
     }
-    if (!("under" in card)) return void Object.assign(line, card);
+    if (!("under" in card)) return this.rendered(Object.assign(line, card));
     const { under, copies } = card;
     const rows = detailRows(line.id, under);
     this.drawn.parts.push(...rows);
     if (copies !== undefined) this.drawn.press.set(resultId(line.id), () => void copyTextResult(copies));
-    if (!markdown) return;
-    for (const { id, k, look, text = "" } of rows)
-      if (k === "field" && look === "markdown")
-        (this.drawn.words ??= []).push({ id, text, streaming: false, plain: true, options: markdown.reply });
+    for (const row of rows) this.rendered(row);
+  }
+
+  /** The Markdown of an argument or an output drawn as it is: a long output's only from the first whole block of its end. */
+  private rendered(row: MetalRow): void {
+    const { markdown } = this.env;
+    const { id, fold, text = "" } = row;
+    if (!markdown || row.look !== "markdown") return;
+    const tail = fold && outputTail(text);
+    let shown = text;
+    if (tail !== undefined) {
+      const { open, press } = disclosure(this.env, this.row.id, `${id}:all`, false);
+      const others = this.drawn.press.get(id);
+      this.drawn.press.set(id, (action) => (action === ALL ? press(action) : others?.(action)));
+      row.fold = { ...fold!, press: ALL, ...(open && { open: true as const }) };
+      if (!open) shown = wholeBlocksAfter(tail) || tail;
+    }
+    const words = { id, text: shown, streaming: false, plain: true, options: markdown.reply };
+    (this.drawn.words ??= []).push(words);
   }
 
   private backgroundWord(tool: Tool): string {
@@ -414,7 +433,7 @@ function shellCard({ t, wraps }: MetalEnv, tool: Tool, failure: ToolFailure | un
     const code = failure?.exitCode ?? tool.exitCode ?? tool.background?.exitCode;
     return {
       ...(tool.command !== undefined && { cmd: rest }),
-      ...(text && { text }),
+      ...(text && { text, fold: outputFold(t) }),
       ...(folder && { folder }),
       ...(took && { took }),
       ...(code && { exit: t("shell.exit", { code }) }),
@@ -460,14 +479,18 @@ function callDetails(
     // What a read or a search found stands alone, with no input over it.
     const card = failure ? undefined : foundCard(tool, result?.text, cwd);
     if (card) return markdown ? { found: card } : { text };
-    // A result shown as Markdown has no Wrap lines button.
-    const kind = found?.lang === "markdown" ? { look: "markdown" as const } : { wrap: wraps.output(text) };
-    if (!fields) return { text, ...kind };
+    const output = {
+      text,
+      fold: outputFold(t),
+      wrap: wraps.output(text),
+      ...(found?.lang === "markdown" && renderedOutput(t)),
+    };
+    if (!fields) return output;
     const copy = { id: "copy", label: t("tools.detail.copyOutput"), icon: "action.copy" };
     return {
       under: {
         input: { head: t("tools.detail.input"), fields },
-        ...(text && { output: { head: t("tools.detail.output"), text, ...kind, copy } }),
+        ...(text && { output: { head: t("tools.detail.output"), ...output, copy } }),
       },
       ...(found && { copies: found.text }),
     };
