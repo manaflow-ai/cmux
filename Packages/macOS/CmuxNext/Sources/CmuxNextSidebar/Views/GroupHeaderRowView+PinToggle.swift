@@ -22,7 +22,7 @@ extension GroupHeaderRowView {
             let toggle = SidebarPinToggle(over: pin, label: GroupEditorStrings.unpin)
             toggle.onUnpin = { [weak self] in self?.onUnpin?() }
             toggle.button.tintOverride = pinButton.tintOverride
-            toggle.button.hover.onStateChange = { [weak self] _ in self?.controlsLitChanged() }
+            _ = toggle
             addSubview(toggle.button)
             pinToggle = toggle
         }

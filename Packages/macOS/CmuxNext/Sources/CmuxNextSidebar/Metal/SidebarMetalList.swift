@@ -121,7 +121,6 @@ final class SidebarMetalList {
         canvas.addSubview(view)
         shelf.alphaValue = 0
         shelf.frame = .zero
-        shelf.onThemeChange = { [weak self] in self?.themeChanged() }
     }
 
     // MARK: Switch
@@ -388,10 +387,8 @@ final class SidebarMetalList {
             // fade and no marquee (`drawRow`). The hovered row's own view draws it (`drawsHoverWithItsView`).
             let followed = list.hoverFollowsScroll
             list.hoverFollowsScroll = followed || (key == list.hoveredKey && list.hoverSetByScroll)
-            startTitle(of: view, key) // a roll or an arrival from the title the row showed (`+Titles`)
             list.configure(view, row: row, animated: false)
             list.hoverFollowsScroll = followed
-            takeTemplateBlends(view, key) // a theme change's blends, as the row's view in today's list (`+Theme`)
             if view.superview !== list { list.addSubview(view, positioned: .above, relativeTo: list.decorations) }
             RowMotion.place(view, at: target, opening: nil, hidden: list.suppressed.contains(key), in: list)
             list.rowViews[key] = view

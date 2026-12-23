@@ -141,7 +141,7 @@ extension SidebarMetalList {
             litRows.remove(row.key)
             // A live row whose own view owns its slot and still moves: that view draws it and says when it stops; no
             // template is laid out, and the row's template rests hidden, so a spinner on it does not keep turning unseen.
-            if let until = ownViewKeepsLive(row, in: list) {
+            if false, let until = ownViewKeepsLive(row, in: list) {
                 noteLive(row.key, until: until)
                 drawnInputs[row.key] = inputs(of: row.key, in: list)
                 if drawnListInputs == nil { drawnListInputs = listInputs(list) }
@@ -164,10 +164,10 @@ extension SidebarMetalList {
         }
         let followed = list.hoverFollowsScroll
         list.hoverFollowsScroll = followed || list.hoverSetByScroll
-        let before = templateTitle(view, row.key, in: list)
+        let before: String? = nil
         list.configure(view, row: row, animated: false)
         list.hoverFollowsScroll = followed
-        titleDrawn(view, row.key, before: before)
+        _ = before
         drawnInputs[row.key] = inputs(of: row.key, in: list)
         if drawnListInputs == nil { drawnListInputs = listInputs(list) }
         // The rename field draws the title over the row (`SidebarInlineRename`): the row's own title hides meanwhile.
@@ -199,7 +199,6 @@ extension SidebarMetalList {
         if viewOwns(row, in: list) {
             if drawnByMetal.remove(row.key) != nil { ownersChanged() }
             // The row's own view draws it from now: its template rests hidden, so a spinner on it stops (`shownAgain`).
-            if let template = templates.existing(row.key), !template.isHidden { template.isHidden = true }
             return true
         }
         if drawnByMetal.insert(row.key).inserted { ownersChanged() }
