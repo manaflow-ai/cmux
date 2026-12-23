@@ -88,6 +88,7 @@ import UIKit
         var activeTabID: TabsKitTab.ID? = "t0"
         var newTabOptions = [TabsKitNewTabOption(id: "web", title: "New Tab", systemImage: "plus", kind: .web)]
         @ObservationIgnored var cardRuns: [String: Int] = [:]
+        @ObservationIgnored var times: [Double] = []
 
         func activate(_ id: TabsKitTab.ID) { activeTabID = id }
         func close(_ id: TabsKitTab.ID) async -> Bool { false }
@@ -95,6 +96,7 @@ import UIKit
         func content(for tab: TabsKitTab, context: TabsKitContentContext) -> some View { Color.clear }
         func card(for tab: TabsKitTab) -> some View {
             cardRuns[tab.id, default: 0] += 1
+            if tab.id == "t1" { times.append(CACurrentMediaTime()) }
             return Color.clear
         }
     }
@@ -105,6 +107,42 @@ import UIKit
         let source: CardSource
         @Bindable var grid: Grid
         var body: some View { TabsView(source: source, isShowingOverview: $grid.shows) }
+    }
+
+    struct ThemedScreen: View {
+        let source: CardSource
+        @Bindable var grid: Grid
+        let theme: TabsKitTheme
+        var body: some View { TabsView(source: source, isShowingOverview: $grid.shows).tabsKitTheme(theme) }
+    }
+
+    /// DIAGNOSTIC: how often each card runs while the grid opens, with the default theme and a set one.
+    @Test(arguments: ["default", "set"]) func diagCardRuns(_ kind: String) async {
+        let source = CardSource(), grid = Grid()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = kind == "set"
+            ? UIHostingController(rootView: ThemedScreen(source: source, grid: grid, theme: TabsKitTheme()))
+            : UIHostingController(rootView: Screen(source: source, grid: grid))
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        func rest() async {
+            var quiet = 0, last = -1
+            for _ in 0 ..< 1500 where quiet < 60 {
+                window.rootViewController?.view.layoutIfNeeded()
+                try? await Task.sleep(for: .milliseconds(16)) // test: lets the zoom's frames run
+                let now = source.cardRuns.values.reduce(0, +)
+                quiet = now == last ? quiet + 1 : 0
+                last = now
+            }
+        }
+        await rest()
+        let before = source.cardRuns["t1"] ?? 0
+        source.cardRuns = [:]; source.times = []
+        let start = CACurrentMediaTime()
+        grid.shows = true
+        await rest()
+        let at = source.times.map { String(Int((($0 - start) * 1000).rounded())) }.joined(separator: ",")
+        Issue.record("DIAG \(kind): before \(before), opening \(source.cardRuns.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " ")), t1 at ms \(at)")
     }
 
     /// The zoom to the grid fades the cards' titles and close buttons in, frame by frame: the
