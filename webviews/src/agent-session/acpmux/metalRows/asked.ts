@@ -2,12 +2,15 @@
 // bench build): `data-metal-rows="page"` on the document, which the app sets before the page loads or
 // while it runs, then sends `cmux-metal-rows`; `"page md"` when it draws a reply's parsed Markdown
 // (md/schema.ts), else a reply is its source. The same event with a detail is a press in the app, `{id, action}`,
-// where its reader is, `{following}` and `{reader}`, the blocks of code it wants the colours of, `{ink}`, or the pictures it wants, `{pics}`.
+// where its reader is, `{following}` and `{reader}`, the blocks of code it wants the colours of, `{ink}`, the pictures it wants,
+// `{pics}`, or the equations, `{math}`.
 export const METAL_ROWS_EVENT = "cmux-metal-rows";
 
 export type MetalPress = { id: string; action: string };
 /** A block of code: row `id`'s at place `at` of its Markdown, "" for the whole of a `diff`. */
 export type InkAsk = { id: string; at: string };
+/** An equation as a row has it; `block`: on a line of its own. */
+export type MathAsk = { tex: string; block?: true };
 
 const asked = (): string[] => globalThis.document?.documentElement.dataset.metalRows?.split(" ") ?? [];
 
@@ -66,4 +69,12 @@ export const onMetalInk = (run: (wanted: InkAsk[]) => void): (() => void) =>
 export const onMetalPics = (run: (wanted: string[]) => void): (() => void) =>
   onAsk(({ pics }) => {
     if (Array.isArray(pics)) run(pics.filter((id): id is string => typeof id === "string"));
+  });
+
+/// The equations the app wants laid out now, the nearest first.
+export const onMetalMath = (run: (wanted: MathAsk[]) => void): (() => void) =>
+  onAsk(({ math }) => {
+    if (!Array.isArray(math)) return;
+    const asks = math as { tex?: unknown; block?: unknown }[];
+    run(asks.flatMap(({ tex, block }) => (typeof tex === "string" ? [{ tex, ...(block === true && { block }) }] : [])));
   });

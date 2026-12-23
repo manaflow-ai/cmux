@@ -214,6 +214,49 @@ export type MetalFind = {
   colors?: number[][];
 };
 
+/**
+ * An equation as KaTeX lays it out, for an ask (`{math: [{tex, block?}]}`) or with the rows it came in; it changes no row, and
+ * holds for as long as the page. With no layout it cannot be typeset: its source is what is drawn.
+ */
+export type MetalMath = {
+  /** As the row has it: `block` of a `m` or of a span on a line of its own. */
+  tex: string;
+  block?: true;
+} & Partial<MetalMathLayout>;
+
+/** Every length is in thousandths of the size of the text the equation stands in: x from its left, y down from the baseline. */
+export type MetalMathLayout = {
+  w: number;
+  /** The line it stands in reaches this far over and under the baseline at least. */
+  up: number;
+  down: number;
+  /** The names of the fonts its glyphs are in, for their places in `g`. */
+  fonts: string[];
+  /** Drawn in its order. */
+  ink: MetalMathInk[];
+  /** The numbers of an equation on a line of its own, at the right edge of the column: x is from their own left. */
+  tag?: { w: number; ink: MetalMathInk[] };
+};
+
+/** In one colour: `#rrggbb` or `#rrggbbaa`, or the text's own. */
+export type MetalMathInk = {
+  c?: string;
+  /**
+   * Rules and fills, drawn as whole device pixels: the two ends of the longer side each rounded, the shorter side rounded
+   * down, one at least, from its rounded top or left. `1`: dashed along its longer side. `2`: a box's lower or right border,
+   * whose shorter side is from its rounded bottom or right.
+   */
+  r?: (readonly [x: number, y: number, w: number, h: number, how?: 1 | 2])[];
+  /** Outlines to fill: only what is in the box is seen of the svg path `d`, scaled by `sx` and `sy`, then moved by `dx`, `dy`. */
+  p?: [x: number, y: number, w: number, h: number, sx: number, sy: number, dx: number, dy: number, d: string][];
+  /** Text in font `font` at `size`: its baseline, and the left of each of its characters (code points). */
+  g?: [font: number, size: number, y: number, text: string, ...x: number[]][];
+};
+
+/** A font of the page's, WOFF2 in base64, before or with the first equation of a list that draws with it. Its name is its
+ * family, then `bold`, `italic` or both. */
+export type MetalFont = { name: string; data: string };
+
 export type MetalBatch = {
   /** The chat. */
   s: string;
@@ -228,11 +271,13 @@ export type MetalBatch = {
   ops: MetalOp[];
   /** The reader sent a prompt since the last batch: the app goes to the chat's end, even from far up. */
   sent?: true;
-  /** Colours and pictures the app asked for; a batch may have nothing else. */
+  /** Colours, pictures and equations the app asked for, or equations that are in `ops`; a batch may have nothing else. */
   ink?: MetalInk[];
   pics?: MetalPic[];
   /** Find in Chat from this batch on, when it changed; a new list starts with it closed. */
   find?: MetalFind;
+  math?: MetalMath[];
+  fonts?: MetalFont[];
 };
 
 /**

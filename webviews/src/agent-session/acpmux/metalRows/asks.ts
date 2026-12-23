@@ -34,6 +34,14 @@ export class Asks<Ask> {
     this.start();
   }
 
+  /** One it will want: before what it wants now. */
+  add(one: Ask): void {
+    const key = this.key(one);
+    if (this.stopped || this.inWork.has(key)) return;
+    this.wanted = [one, ...this.wanted.filter((other) => this.key(other) !== key)];
+    this.start();
+  }
+
   stop(): void {
     this.stopped = true;
     this.wanted = [];
