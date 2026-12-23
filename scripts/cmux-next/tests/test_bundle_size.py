@@ -10,6 +10,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import lzma
 import zlib
 from pathlib import Path
 
@@ -298,6 +299,50 @@ def test_real_budget_caps_the_stub_executable_and_the_framework(tmp: Path) -> No
         caps = json.loads(REAL_BUDGET.read_text())["variants"][variant]["components"]
         assert caps["Contents/MacOS/cmux"] <= 1_000_000, (variant, caps)
         assert caps["Contents/Frameworks/CmuxNextApp.framework"] >= 100_000_000, (variant, caps)
+
+
+def symbol_map_v3(functions: list[tuple[str, int]]) -> bytes:
+    """A CMXSYM3 (XZ/LZMA + shared-prefix) symbol map matching write-app-symbol-map.py."""
+    def leb(n: int) -> bytes:
+        out = bytearray()
+        while True:
+            byte, n = n & 0x7F, n >> 7
+            out.append(byte | (0x80 if n else 0))
+            if not n:
+                return bytes(out)
+
+    deltas, names, at, previous = [], [], 0x1000, 0
+    for name, size in functions + [("", 0)]:
+        names.append(name.encode())
+        deltas.append(leb(at - previous))
+        previous, at = at, at + size
+    shared, rests, prev = bytearray(), bytearray(), b""
+    for name in names:
+        n = 0
+        while n < min(len(name), len(prev), 255) and name[n] == prev[n]:
+            n += 1
+        shared.append(n)
+        rests += name[n:] + b"\0"
+        prev = name
+    payload = struct.pack("<I", len(names)) + b"".join(deltas) + bytes(shared) + bytes(rests)
+    body = lzma.compress(payload, format=lzma.FORMAT_XZ, preset=6)
+    return b"CMXSYM3\0" + struct.pack("<I", 1) + b"\x11" * 16 + struct.pack("<I", len(body)) + body
+
+
+def test_tree_decodes_cmxsym3_lzma_symbol_map(tmp: Path) -> None:
+    app = make_app(tmp)
+    (app / "Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleExecutable": "cmux"}))
+    (app / "Contents/Resources/cmux-symbols.bin").write_bytes(symbol_map_v3([
+        ("$s10CmuxNextApp4mainyyF", 700),
+        ("$s10CmuxNextApp5startyyF", 300),
+        ("_RNvCsfLfy6EI15iL_7___rustc12___rust_alloc", 50),
+    ]))
+    out = tmp / "t3.json"
+    r = run("tree", str(app), "--json", str(out), "--jobs", "1")
+    assert r.returncode == 0, r.stderr
+    t = json.loads(out.read_text())
+    assert t["code_by_language"]["bytes"]["Swift"] == 1000, t["code_by_language"]
+    assert t["code_by_language"]["bytes"]["Rust"] == 50, t["code_by_language"]
 
 
 def test_tree_without_a_symbol_map_has_no_language_split(tmp: Path) -> None:

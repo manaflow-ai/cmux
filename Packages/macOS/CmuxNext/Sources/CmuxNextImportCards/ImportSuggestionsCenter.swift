@@ -4,7 +4,6 @@ public import CmuxNextBrowserImport
 import CmuxNextCompat
 import CmuxNextDesign
 public import CmuxNextImportSuggestions
-import CmuxNextOnboarding
 public import CmuxNextSettings
 import CmuxNextWakeups
 import Observation

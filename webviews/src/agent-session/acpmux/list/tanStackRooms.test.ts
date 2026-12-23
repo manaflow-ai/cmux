@@ -1,15 +1,24 @@
 import { describe, expect, test } from "bun:test";
 import { type VirtualItem } from "@tanstack/react-virtual";
 import { type AcpmuxRow } from "../model";
-import { LIVE_THINKING, THINKING, WORKED } from "../conversation/turns";
+import { DATE, LIVE_THINKING, THINKING, WORKED } from "../conversation/turns";
+import { nextOpenedState, type OpenedState } from "../transcript/openFade";
 import {
+  SCROLL_PREVIOUS_ITEM_PEEK,
   StackRoomTracker,
   TailRoomTracker,
+  computeFootRoom,
+  computeLiveTailRoom,
+  computeSendTopPlan,
+  didTakeSession,
   geometryFromMeasurements,
   isLiveLineRow,
+  isSameSendTopPrompt,
   promptLandedInRows,
+  reconcileClampedScrollTop,
   snapshotGeometryFromMeasurements,
 } from "./tanStackRooms";
+import { initialSentPromptsState, reconcileSentPrompts } from "./useSentPrompts";
 
 function row(id: string, kind: AcpmuxRow["kind"], extra: Partial<AcpmuxRow> = {}): AcpmuxRow {
   return { id, version: 1, at: 1000, kind, text: id, ...extra };
@@ -619,5 +628,485 @@ describe("TailRoomTracker", () => {
       running: true,
     });
     expect(t1?.hold).toBeCloseTo(100, 1);
+  });
+});
+
+describe("send-top, footRoom, liveTailFloor, scrollTop clamp, session adoption, and sentPromptIds", () => {
+  test("didTakeSession adopts session when first prompt and sessionId land together, but not on existing-chat click", () => {
+    const firstPromptRows = [row("local-p1", "user", { pending: true, text: "hi" }), row(LIVE_THINKING, "thinking")];
+    // First prompt + sessionId land together in one render with sends rising (shownHadRows === false).
+    expect(
+      didTakeSession({
+        switched: true,
+        shownSessionKey: "",
+        shownHadRows: false,
+        shownSends: 0,
+        sessionKey: "sess-new",
+        positionedIsSessionless: false,
+        openAt: false,
+        canLoadOlder: false,
+        canLoadNewer: false,
+        sends: 1,
+        rows: firstPromptRows,
+      }),
+    ).toBe(true);
+
+    // Pending first prompt + live line landing together even before sends increments.
+    expect(
+      didTakeSession({
+        switched: true,
+        shownSessionKey: "",
+        shownHadRows: false,
+        shownSends: 0,
+        sessionKey: "sess-new",
+        positionedIsSessionless: false,
+        openAt: false,
+        canLoadOlder: false,
+        canLoadNewer: false,
+        sends: 0,
+        rows: firstPromptRows,
+      }),
+    ).toBe(true);
+
+    // Clicking an existing historical chat from an empty New Tab must NOT adopt (needs pendingScroll).
+    expect(
+      didTakeSession({
+        switched: true,
+        shownSessionKey: "",
+        shownHadRows: false,
+        shownSends: 2,
+        sessionKey: "sess-existing",
+        positionedIsSessionless: false,
+        openAt: false,
+        canLoadOlder: false,
+        canLoadNewer: false,
+        sends: 2,
+        rows: [row("u1", "user"), row("a1", "assistant")],
+      }),
+    ).toBe(false);
+  });
+
+  test("reconcileSentPrompts survives session adoption and optimistic local-<promptId> -> canonical user-<seq> settlement", () => {
+    const prevRows = [row("u1", "user"), row("a1", "assistant")];
+    let state = initialSentPromptsState(prevRows, 0);
+
+    // User sends a follow-up prompt; optimistic local-p42 lands.
+    const optimisticRow = row("local-p42", "user", {
+      pending: true,
+      delivery: { state: "sending", promptId: "p42", sessionId: "s1", sentAt: 1000 },
+    });
+    const rowsWithOptimistic = [...prevRows, optimisticRow, row(LIVE_THINKING, "thinking")];
+    state = reconcileSentPrompts(state, rowsWithOptimistic, prevRows, 1, false);
+    expect(state.ids.has("local-p42")).toBe(true);
+    expect(state.pendingCount).toBe(0);
+    expect(state.unsettledCanonical.has("p42")).toBe(true);
+
+    // Session adoption passes switched: false so sentPromptIds survives intact.
+    state = reconcileSentPrompts(state, rowsWithOptimistic, rowsWithOptimistic, 1, false);
+    expect(state.ids.has("local-p42")).toBe(true);
+
+    // Optimistic row settles to canonical user-7 with promptId: "p42" while pendingCount === 0.
+    const settledRows = [
+      ...prevRows,
+      row("user-7", "user", { promptId: "p42" }),
+      row(LIVE_THINKING, "thinking", { verbKey: "user-7" }),
+    ];
+    state = reconcileSentPrompts(state, settledRows, rowsWithOptimistic, 1, false);
+    expect(state.ids.has("user-7")).toBe(true);
+    expect(state.unsettledCanonical.size).toBe(0);
+
+    // computeSendTopPlan stays anchored on user-7 after settlement (sendTopRoom does not collapse to 0).
+    const measurements = [
+      { start: 0, end: 200 },
+      { start: 200, end: 400 },
+      { start: 400, end: 460 },
+      { start: 460, end: 500 },
+    ];
+    const plan = computeSendTopPlan({
+      sendTop: true,
+      sessionId: "s1",
+      rows: settledRows,
+      sentPromptIds: state.ids,
+      measurements,
+      canLoadNewer: false,
+      boxHeight: 800,
+      topInset: 0,
+      contentStart: 0,
+      origin: 0,
+      baseBottomPadding: 100,
+      prevState: { session: "s1", promptId: "local-p42", room: 544 },
+    });
+    expect(plan.promptId).toBe("user-7");
+    expect(plan.room).toBeGreaterThan(0);
+
+    // Settlement in the same render as a second send does not steal the second send's pending slot.
+    let s2 = initialSentPromptsState(prevRows, 0);
+    s2 = reconcileSentPrompts(s2, rowsWithOptimistic, prevRows, 1, false);
+    const settledPlusSecondSend = [
+      ...prevRows,
+      row("user-7", "user", { promptId: "p42" }),
+      row("local-p43", "user", {
+        pending: true,
+        delivery: { state: "sending", promptId: "p43", sessionId: "s1", sentAt: 2000 },
+      }),
+    ];
+    s2 = reconcileSentPrompts(s2, settledPlusSecondSend, rowsWithOptimistic, 2, false);
+    expect(s2.ids.has("user-7")).toBe(true);
+    expect(s2.ids.has("local-p43")).toBe(true);
+    expect(s2.pendingCount).toBe(0);
+
+    // Real session switch clears sentPromptIds and unsettledCanonical.
+    const switchedState = reconcileSentPrompts(state, [row("other-1", "user")], settledRows, 1, true);
+    expect(switchedState.ids.size).toBe(0);
+    expect(switchedState.unsettledCanonical.size).toBe(0);
+  });
+
+  test("nextOpenedState suppresses cold fade-in on session adoption, pending-only rows with live lines, and account-switch forks", () => {
+    // 1. Session adoption from "" -> "s1" never sets cold: true.
+    const fromEmpty: OpenedState = { shown: "", open: 0, cold: false, forkSwitching: false };
+    const adopted = nextOpenedState(fromEmpty, {
+      shownSessionId: "s1",
+      drewKeptTail: false,
+      chatRead: true,
+      freshView: false,
+      rows: [row("local-p1", "user", { pending: true }), row(LIVE_THINKING, "thinking")],
+      forkSwitching: false,
+    });
+    expect(adopted.cold).toBe(false);
+
+    // 2. Account-switch / model-switch fork (forkSwitching was true on prior chat) never sets cold: true.
+    let state: OpenedState = { shown: "s1", open: 0, cold: false, forkSwitching: false };
+    state = nextOpenedState(state, {
+      shownSessionId: "s1",
+      drewKeptTail: false,
+      chatRead: true,
+      freshView: false,
+      rows: [row("u1", "user"), row("a1", "assistant")],
+      forkSwitching: true,
+    });
+    expect(state.forkSwitching).toBe(true);
+    const forked = nextOpenedState(state, {
+      shownSessionId: "s2-fork",
+      drewKeptTail: false,
+      chatRead: true,
+      freshView: false,
+      rows: [row("u1", "user"), row("a1", "assistant")],
+      forkSwitching: false,
+    });
+    expect(forked.cold).toBe(false);
+
+    // 3. Pending prompt + DATE + running WORKED + LIVE_THINKING clears cold even if chatRead is true.
+    const pendingRows = [
+      row("date-p1", DATE),
+      row("local-p1", "user", { pending: true }),
+      row("worked-p1", WORKED, { turnPhase: "running" }),
+      row(LIVE_THINKING, "thinking"),
+    ];
+    const cleared = nextOpenedState(
+      { shown: "s2", open: 1, cold: true, forkSwitching: false },
+      {
+        shownSessionId: "s2",
+        drewKeptTail: false,
+        chatRead: true,
+        freshView: false,
+        rows: pendingRows,
+        forkSwitching: false,
+      },
+    );
+    expect(cleared.cold).toBe(false);
+
+    // 4. Normal switch to another unread chat still sets cold: true.
+    const normalSwitch = nextOpenedState(
+      { shown: "s1", open: 0, cold: false, forkSwitching: false },
+      {
+        shownSessionId: "s3",
+        drewKeptTail: false,
+        chatRead: false,
+        freshView: false,
+        rows: [],
+        forkSwitching: false,
+      },
+    );
+    expect(normalSwitch.cold).toBe(true);
+  });
+
+  test("computeSendTopPlan honors prevState.released so streaming or tool-call expansion while scrolled up does not shrink room", () => {
+    const rows = [row("u1", "user"), row("a1", "assistant"), row("u2", "user"), row("t1", "activity")];
+    const sentPromptIds = new Set(["u2"]);
+    const baseInput = {
+      sendTop: true,
+      sessionId: "s1",
+      rows,
+      sentPromptIds,
+      canLoadNewer: false,
+      boxHeight: 800,
+      topInset: 0,
+      contentStart: 0,
+      origin: 0,
+      baseBottomPadding: 100,
+    };
+    const initialMeasurements = [
+      { start: 0, end: 200 },
+      { start: 200, end: 400 },
+      { start: 400, end: 460 },
+      { start: 460, end: 500 },
+    ];
+    const initial = computeSendTopPlan({
+      ...baseInput,
+      measurements: initialMeasurements,
+      prevState: { session: "s1", promptId: undefined, room: 0 },
+    });
+    expect(initial.room).toBe(544);
+
+    // Reader scrolls up (released: true); then tool call expands by +300 px.
+    const expandedMeasurements = [
+      { start: 0, end: 200 },
+      { start: 200, end: 400 },
+      { start: 400, end: 460 },
+      { start: 460, end: 800 },
+    ];
+    const whileReleased = computeSendTopPlan({
+      ...baseInput,
+      measurements: expandedMeasurements,
+      prevState: { session: "s1", promptId: "u2", room: initial.room, released: true },
+    });
+    expect(whileReleased.room).toBe(544);
+
+    // Part A: When the reader scrolls back down to bottom and re-engages follow (clearing released),
+    // computeSendTopPlan immediately recomputes the updated room (244 instead of frozen 544) so
+    // stale dead space is not kept forever and followOnAppend can re-enable once the turn fills the view.
+    const refollowed = computeSendTopPlan({
+      ...baseInput,
+      measurements: expandedMeasurements,
+      prevState: { session: "s1", promptId: "u2", room: initial.room },
+    });
+    expect(refollowed.room).toBe(244);
+
+    // Part B: Optimistic local-<promptId> -> canonical user-<seq> settlement while scrolled up
+    // preserves released: true and keeps room frozen via canonicalPromptId matching.
+    const optimisticRows = [
+      row("u1", "user"),
+      row("a1", "assistant"),
+      row("local-p42", "user", {
+        pending: true,
+        delivery: { state: "sending", promptId: "p42", sessionId: "s1", sentAt: 1000 },
+      }),
+      row("t1", "activity"),
+    ];
+    const optInitial = computeSendTopPlan({
+      ...baseInput,
+      rows: optimisticRows,
+      sentPromptIds: new Set(["local-p42"]),
+      measurements: initialMeasurements,
+      prevState: { session: "s1", promptId: undefined, room: 0 },
+    });
+    expect(optInitial.promptId).toBe("local-p42");
+    expect(optInitial.canonicalPromptId).toBe("p42");
+    expect(optInitial.room).toBe(544);
+
+    const settledRows = [
+      row("u1", "user"),
+      row("a1", "assistant"),
+      row("user-7", "user", { promptId: "p42" }),
+      row("t1", "activity"),
+    ];
+    const releasedPrev = {
+      session: "s1",
+      promptId: optInitial.promptId,
+      canonicalPromptId: optInitial.canonicalPromptId,
+      room: optInitial.room,
+      released: true,
+    };
+    const settledWhileReleased = computeSendTopPlan({
+      ...baseInput,
+      rows: settledRows,
+      sentPromptIds: new Set(["local-p42", "user-7"]),
+      measurements: expandedMeasurements,
+      prevState: releasedPrev,
+    });
+    expect(settledWhileReleased.promptId).toBe("user-7");
+    expect(settledWhileReleased.canonicalPromptId).toBe("p42");
+    expect(settledWhileReleased.room).toBe(544);
+    expect(
+      isSameSendTopPrompt(releasedPrev, settledWhileReleased.promptId, settledWhileReleased.canonicalPromptId),
+    ).toBe(true);
+
+    // A new prompt starts fresh even if the previous prompt was released.
+    const nextRows = [...rows, row("u3", "user"), row(LIVE_THINKING, "thinking")];
+    const nextPlan = computeSendTopPlan({
+      ...baseInput,
+      rows: nextRows,
+      sentPromptIds: new Set(["u2", "u3"]),
+      measurements: [...expandedMeasurements, { start: 800, end: 860 }, { start: 860, end: 900 }],
+      prevState: { session: "s1", promptId: "u2", room: initial.room, released: true },
+    });
+    expect(nextPlan.promptId).toBe("u3");
+    expect(nextPlan.room).toBe(544);
+  });
+
+  test("computeSendTopPlan subtracts origin and computeFootRoom enforces footRoom/sendTopRoom mutual exclusion", () => {
+    // 1. Short foot-seated chat with [DATE, USER, THINKING] and footRoom = 400 (origin = 400):
+    // promptItem.start is 400, so subtracting origin gives 0 <= PEEK*2 -> sendTopRoom stays 0.
+    const shortRows = [row("d1", DATE), row("u1", "user"), row(LIVE_THINKING, "thinking")];
+    const shortMeasurements = [
+      { start: 400, end: 400 },
+      { start: 400, end: 460 },
+      { start: 460, end: 500 },
+    ];
+    const shortPlan = computeSendTopPlan({
+      sendTop: true,
+      sessionId: "s1",
+      rows: shortRows,
+      sentPromptIds: new Set(["u1"]),
+      measurements: shortMeasurements,
+      canLoadNewer: false,
+      boxHeight: 800,
+      topInset: 0,
+      contentStart: 0,
+      origin: 400,
+      baseBottomPadding: 100,
+      prevState: { session: "s1", promptId: undefined, room: 0 },
+    });
+    expect(shortPlan.room).toBe(0);
+
+    // 2. When olderRoomPx = 2000 (origin = 2000) and prompt is near top of loaded rows (offset <= PEEK*2):
+    const olderPlan = computeSendTopPlan({
+      sendTop: true,
+      sessionId: "s1",
+      rows: [row("u0", "user"), row("u1", "user"), row(LIVE_THINKING, "thinking")],
+      sentPromptIds: new Set(["u1"]),
+      measurements: [
+        { start: 2000, end: 2080 },
+        { start: 2080, end: 2140 },
+        { start: 2140, end: 2180 },
+      ],
+      canLoadNewer: false,
+      boxHeight: 800,
+      topInset: 0,
+      contentStart: 0,
+      origin: 2000,
+      baseBottomPadding: 100,
+      prevState: { session: "s1", promptId: undefined, room: 0 },
+    });
+    expect(80).toBeLessThanOrEqual(SCROLL_PREVIOUS_ITEM_PEEK * 2);
+    expect(olderPlan.room).toBe(0);
+
+    // 3. footRoom and sendTopRoom can never coexist (> 0 simultaneously).
+    expect(
+      computeFootRoom({
+        shouldSeatAtFoot: true,
+        sendTopRoom: 0,
+        boxHeight: 800,
+        rowCount: 3,
+        rawContentHeight: 400,
+      }),
+    ).toBe(400);
+    expect(
+      computeFootRoom({
+        shouldSeatAtFoot: true,
+        sendTopRoom: 544,
+        boxHeight: 800,
+        rowCount: 3,
+        rawContentHeight: 400,
+      }),
+    ).toBe(0);
+    // Even with a frozen footHoldRoom, sendTopRoom > 0 forces footRoom to 0.
+    expect(
+      computeFootRoom({
+        shouldSeatAtFoot: true,
+        sendTopRoom: 200,
+        boxHeight: 800,
+        rowCount: 3,
+        rawContentHeight: 400,
+        footHoldRoom: 400,
+      }),
+    ).toBe(0);
+  });
+
+  test("computeLiveTailRoom subtracts holdOffset from lastItemEnd to match liveTailFloor DOM coordinates", () => {
+    // Visual last row bottom is lastItemEnd - holdOffset = 1500 - 300 = 1200; plus baseBottomPadding (100) = 1300.
+    // With liveTailFloor = 1600, compensating room must be 300 (not 0 from raw 1500 + 100 = 1600).
+    expect(
+      computeLiveTailRoom({
+        liveTailFloor: 1600,
+        lastItemEnd: 1500,
+        holdOffset: 300,
+        baseBottomPadding: 100,
+        sendTopRoom: 0,
+      }),
+    ).toBe(300);
+
+    // Negative holdOffset shifts visual end downward: 1500 - (-200) + 100 = 1800 >= 1600 -> 0 room.
+    expect(
+      computeLiveTailRoom({
+        liveTailFloor: 1600,
+        lastItemEnd: 1500,
+        holdOffset: -200,
+        baseBottomPadding: 100,
+        sendTopRoom: 0,
+      }),
+    ).toBe(0);
+
+    // Yields to sendTopRoom when sendTopRoom > 0.
+    expect(
+      computeLiveTailRoom({
+        liveTailFloor: 1600,
+        lastItemEnd: 1500,
+        holdOffset: 300,
+        baseBottomPadding: 100,
+        sendTopRoom: 250,
+      }),
+    ).toBe(0);
+  });
+
+  test("reconcileClampedScrollTop syncs to real DOM scrollTop on shrink clamp without false-clamping when totalSize underestimates scrollHeight", () => {
+    // Real clamp: paddingEnd shrank so domScrollHeight = 1900 (domMaxTop = 1100), browser clamped domScrollTop to 1100.
+    expect(
+      reconcileClampedScrollTop({
+        lastScrollTop: 1400,
+        domScrollTop: 1100,
+        domScrollHeight: 1900,
+        totalSize: 1900,
+        placedTotalHeight: 1900,
+        viewHeight: 800,
+      }),
+    ).toBe(1100);
+
+    // Temporary underestimate: totalSize/placedTotalHeight dipped to 1900 while real DOM scrollHeight is still 2300
+    // and domScrollTop is still 1400 -> must NOT overwrite lastScrollTopRef or desync virtualizer.
+    expect(
+      reconcileClampedScrollTop({
+        lastScrollTop: 1400,
+        domScrollTop: 1400,
+        domScrollHeight: 2300,
+        totalSize: 1900,
+        placedTotalHeight: 1900,
+        viewHeight: 800,
+      }),
+    ).toBeUndefined();
+
+    // User scrolled up to 1200 while realMaxTop is 1500 (not a bottom clamp) -> do not intercept.
+    expect(
+      reconcileClampedScrollTop({
+        lastScrollTop: 1400,
+        domScrollTop: 1200,
+        domScrollHeight: 2300,
+        totalSize: 2300,
+        placedTotalHeight: 2300,
+        viewHeight: 800,
+      }),
+    ).toBeUndefined();
+
+    // Content shorter than viewport clamped domScrollTop to 0 -> syncs to 0.
+    expect(
+      reconcileClampedScrollTop({
+        lastScrollTop: 200,
+        domScrollTop: 0,
+        domScrollHeight: 500,
+        totalSize: 500,
+        placedTotalHeight: 500,
+        viewHeight: 800,
+      }),
+    ).toBe(0);
   });
 });
