@@ -74,7 +74,9 @@ public nonisolated struct SidebarFavicon: Hashable, @unchecked Sendable {
     /// a monochrome mark (`SidebarFaviconInk`), and tinted it would be a blank square.
     public let isAppIcon: Bool
 
-    public init(_ image: CGImage, isAppIcon: Bool = false) {
+    public init(_ image: CGImage) { self.init(image, isAppIcon: false) }
+
+    public init(_ image: CGImage, isAppIcon: Bool) {
         self.image = image
         self.isAppIcon = isAppIcon
     }
