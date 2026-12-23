@@ -35,10 +35,9 @@ nonisolated public struct AnnouncementFilter: Sendable {
 
     /// At most `limit`, feed order, for this build and time, not dismissed.
     public static func visible(_ all: [Announcement], build: String, now: Date, dismissed: Set<String>, limit: Int = 3) -> [Announcement] {
-        let dates = ISO8601DateFormatter()
         func atOrAfter(_ text: String?, _ open: Bool) -> Bool? {
             guard let text else { return open }
-            guard let date = dates.date(from: text) else { return nil }
+            guard let date = try? Date(text, strategy: .iso8601) else { return nil }
             return now >= date
         }
         let shown = all.filter { item in

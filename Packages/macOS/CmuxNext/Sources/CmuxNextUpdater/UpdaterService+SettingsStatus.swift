@@ -101,11 +101,10 @@ extension UpdaterService {
 
     /// "Today at 9:41 PM", "Yesterday at 8:02 AM", "Nov 20, 2026 at 6:15 PM", in the person's locale.
     nonisolated static func scheduleDate(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .short
-        formatter.doesRelativeDateFormatting = true
-        return formatter.string(from: date)
+        let dict = Thread.current.threadDictionary, key = "cmux.UpdaterService.scheduleDate"
+        let f = (dict[key] as? DateFormatter) ?? { let f = DateFormatter(); f.locale = .autoupdatingCurrent; f.timeZone = .autoupdatingCurrent
+            f.dateStyle = .medium; f.timeStyle = .short; f.doesRelativeDateFormatting = true; dict[key] = f; return f }()
+        return f.string(from: date)
     }
 
     /// `card` with a measured download's bytes rounded down to whole percent, so neither the bar

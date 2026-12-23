@@ -77,9 +77,8 @@ public nonisolated enum PairInviteFrame: Sendable, Equatable {
             return Date(timeIntervalSince1970: number.doubleValue / 1000)
         }
         guard let text = value as? String else { return nil }
-        let full = ISO8601DateFormatter()
-        full.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return full.date(from: text) ?? ISO8601DateFormatter().date(from: text)
+        return (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(text))
+            ?? (try? Date(text, strategy: .iso8601))
     }
 }
 

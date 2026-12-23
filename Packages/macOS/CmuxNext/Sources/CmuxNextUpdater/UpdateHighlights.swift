@@ -167,16 +167,16 @@ nonisolated public struct UpdateHighlights: Codable, Equatable, Sendable {
     /// it was, and a day shown as a time would read as the evening before west of UTC; an
     /// appcast time of exactly 00:00:00 only falls back to its day.
     static func instant(_ date: Date) -> String? {
-        let formatter = ISO8601DateFormatter()
-        let text = formatter.string(from: date)
+        let text = date.formatted(.iso8601)
         return text.hasSuffix("T00:00:00Z") ? nil : text
     }
 
     static func day(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(identifier: "UTC")
-        formatter.dateFormat = "yyyy-MM-dd"
+        let dict = Thread.current.threadDictionary, key = "cmux.UpdateHighlights.day"
+        let formatter = (dict[key] as? DateFormatter) ?? {
+            let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(identifier: "UTC")
+            f.dateFormat = "yyyy-MM-dd"; dict[key] = f; return f
+        }()
         return formatter.string(from: date)
     }
 }

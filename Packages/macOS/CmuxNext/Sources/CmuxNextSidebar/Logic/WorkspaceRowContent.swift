@@ -206,9 +206,12 @@ public nonisolated struct WorkspaceRowContent: Hashable, Sendable {
             let minutes = max(1, Int(elapsed / 60))
             let shown = minutes < 60 ? minutes : minutes / 60 * 60
             return ages.label(elapsedMinutes: shown, locale: .current) {
-                let formatter = DateComponentsFormatter()
-                formatter.unitsStyle = .abbreviated
-                formatter.allowedUnits = shown < 60 ? [.minute] : [.hour]
+                let dict = Thread.current.threadDictionary, key = "cmux.WorkspaceRowContent.relativeAge"
+                let formatter = (dict[key] as? DateComponentsFormatter) ?? {
+                    let f = DateComponentsFormatter(); f.unitsStyle = .abbreviated; dict[key] = f; return f
+                }()
+                let units: NSCalendar.Unit = shown < 60 ? [.minute] : [.hour]
+                if formatter.allowedUnits != units { formatter.allowedUnits = units }
                 return formatter.string(from: TimeInterval(shown) * 60) ?? ""
             }
         }
@@ -217,10 +220,11 @@ public nonisolated struct WorkspaceRowContent: Hashable, Sendable {
         return ages.label(days: days <= 0 ? nil : days, minute: minute, locale: .current, timeZone: calendar.timeZone) {
             if days <= 0 { return date.formatted(date: .omitted, time: .shortened) }
             // One unit, from whole days, like All chats' ages (`SidebarChatsDesign.age`): no timer.
-            let formatter = DateComponentsFormatter()
-            formatter.unitsStyle = .abbreviated
-            formatter.maximumUnitCount = 1
-            formatter.allowedUnits = [.day, .weekOfMonth, .month]
+            let dict = Thread.current.threadDictionary, key = "cmux.WorkspaceRowContent.dayAge"
+            let formatter = (dict[key] as? DateComponentsFormatter) ?? {
+                let f = DateComponentsFormatter(); f.unitsStyle = .abbreviated; f.maximumUnitCount = 1
+                f.allowedUnits = [.day, .weekOfMonth, .month]; dict[key] = f; return f
+            }()
             return formatter.string(from: TimeInterval(days) * 86_400) ?? ""
         }
     }

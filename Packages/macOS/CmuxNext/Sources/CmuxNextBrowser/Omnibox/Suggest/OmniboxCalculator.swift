@@ -18,12 +18,12 @@ public nonisolated struct OmniboxCalculator {
     /// up to 10 significant digits ("0.3333333333").
     public static func format(_ value: Double) -> String {
         if value == value.rounded(), abs(value) < 1e15 { return String(Int64(value)) }
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .decimal
-        formatter.usesGroupingSeparator = false
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.usesSignificantDigits = true
-        formatter.maximumSignificantDigits = 10
+        let dict = Thread.current.threadDictionary, key = "cmux.OmniboxCalculator.numberFormatter"
+        let formatter = (dict[key] as? NumberFormatter) ?? {
+            let f = NumberFormatter(); f.numberStyle = .decimal; f.usesGroupingSeparator = false
+            f.locale = Locale(identifier: "en_US_POSIX"); f.usesSignificantDigits = true; f.maximumSignificantDigits = 10
+            dict[key] = f; return f
+        }()
         return formatter.string(from: NSNumber(value: value)) ?? String(value)
     }
 

@@ -43,14 +43,15 @@ package nonisolated struct DERElement: Hashable, Sendable {
     /// UTCTime or GeneralizedTime.
     package var date: Date? {
         guard let text = String(data: content, encoding: .ascii) else { return nil }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(identifier: "UTC")
-        switch tag {
-        case 0x17: formatter.dateFormat = text.count > 11 && text.dropLast().count == 12 ? "yyMMddHHmmss" : "yyMMddHHmm"
-        case 0x18: formatter.dateFormat = "yyyyMMddHHmmss"
-        default: return nil
+        let format = switch tag {
+        case 0x17: text.count > 11 && text.dropLast().count == 12 ? "yyMMddHHmmss" : "yyMMddHHmm"
+        case 0x18: "yyyyMMddHHmmss"
+        default: ""
         }
+        guard !format.isEmpty else { return nil }
+        let dict = Thread.current.threadDictionary, key = "cmux.DERElement.date"
+        let formatter = (dict[key] as? DateFormatter) ?? { let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(identifier: "UTC"); dict[key] = f; return f }()
+        if formatter.dateFormat != format { formatter.dateFormat = format }
         let trimmed = text.hasSuffix("Z") ? String(text.dropLast()) : text
         guard var date = formatter.date(from: trimmed) else { return nil }
         // RFC 5280: UTCTime years 50...99 are 19xx; DateFormatter may pick 20xx.

@@ -35,12 +35,13 @@ nonisolated extension BrowserCookie {
         !text.unicodeScalars.contains { $0.value == 0x3B || $0.value < 0x20 || $0.value == 0x7F }
     }
 
-    /// An RFC 1123 date (a formatter is not Sendable, so one per call).
+    /// An RFC 1123 date (cached per thread since DateFormatter is not Sendable).
     package static func httpDate(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
+        let dict = Thread.current.threadDictionary, key = "cmux.BrowserCookie.httpDate"
+        let formatter = (dict[key] as? DateFormatter) ?? {
+            let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(secondsFromGMT: 0)
+            f.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"; dict[key] = f; return f
+        }()
         return formatter.string(from: date)
     }
 }

@@ -153,7 +153,7 @@ public nonisolated struct AppStoreDetail: Sendable, Hashable, Identifiable {
             guard let version = row["version"]?.stringValue, !version.isEmpty else { return nil }
             let millis = row["date_ms"]?.numberValue ?? row["published_at_ms"]?.numberValue
             let date = millis.map { Date(timeIntervalSince1970: $0 / 1000) }
-                ?? row["date"]?.stringValue.flatMap { ISO8601DateFormatter().date(from: $0) }
+                ?? row["date"]?.stringValue.flatMap { try? Date($0, strategy: .iso8601) }
             return AppStoreVersionRow(version: version, tag: row["tag"]?.stringValue, commit: row["commit"]?.stringValue,
                                       date: date, engines: row["engines"]?.stringValue, yanked: row["yanked"]?.boolValue ?? false)
         }

@@ -99,10 +99,11 @@ nonisolated public struct UpdateChangelog: Codable, Equatable, Sendable {
 
     /// "2026-10-10" as a date.
     static func day(_ text: String) -> Date? {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(identifier: "UTC")
-        formatter.dateFormat = "yyyy-MM-dd"
+        let dict = Thread.current.threadDictionary, key = "cmux.UpdateChangelog.day"
+        let formatter = (dict[key] as? DateFormatter) ?? {
+            let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(identifier: "UTC")
+            f.dateFormat = "yyyy-MM-dd"; dict[key] = f; return f
+        }()
         return formatter.date(from: text)
     }
 }

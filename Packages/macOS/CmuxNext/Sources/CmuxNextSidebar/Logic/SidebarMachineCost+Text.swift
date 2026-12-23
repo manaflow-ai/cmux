@@ -33,14 +33,16 @@ nonisolated extension SidebarMachine.Cost {
 
     /// Time running in at most two units ("2h 14m", "3d 4h"); under a minute reads as one.
     static func duration(_ seconds: TimeInterval, locale: Locale) -> String {
-        let formatter = DateComponentsFormatter()
-        formatter.unitsStyle = .abbreviated
-        formatter.allowedUnits = [.day, .hour, .minute]
-        formatter.maximumUnitCount = 2
-        formatter.zeroFormattingBehavior = .dropAll
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.locale = locale
-        formatter.calendar = calendar
+        let dict = Thread.current.threadDictionary, key = "cmux.SidebarMachineCost.duration"
+        let formatter = (dict[key] as? DateComponentsFormatter) ?? {
+            let f = DateComponentsFormatter(); f.unitsStyle = .abbreviated; f.allowedUnits = [.day, .hour, .minute]
+            f.maximumUnitCount = 2; f.zeroFormattingBehavior = .dropAll; dict[key] = f; return f
+        }()
+        if formatter.calendar?.locale != locale {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.locale = locale
+            formatter.calendar = calendar
+        }
         return formatter.string(from: max(60, seconds)) ?? ""
     }
 }

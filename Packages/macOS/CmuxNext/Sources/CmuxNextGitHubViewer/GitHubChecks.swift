@@ -154,8 +154,8 @@ public nonisolated struct GitHubChecks: Equatable, Sendable {
 
     /// Seconds from `start` to `end` (ISO 8601), nil unless both parse.
     static func duration(_ start: Any?, _ end: Any?) -> Double? {
-        let format = ISO8601DateFormatter()
-        guard let start = (start as? String).flatMap(format.date(from:)), let end = (end as? String).flatMap(format.date(from:)),
+        guard let start = (start as? String).flatMap({ try? Date($0, strategy: .iso8601) }),
+              let end = (end as? String).flatMap({ try? Date($0, strategy: .iso8601) }),
               end >= start else { return nil }
         return end.timeIntervalSince(start)
     }

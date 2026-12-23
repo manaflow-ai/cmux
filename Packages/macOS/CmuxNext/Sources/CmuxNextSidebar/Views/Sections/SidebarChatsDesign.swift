@@ -38,10 +38,11 @@ public nonisolated enum SidebarChatsDesign: String, Sendable, CaseIterable, Hash
 
     /// "2m", "3h", "2d" (localized, one unit).
     static func age(from date: Date, to now: Date) -> String {
-        let formatter = DateComponentsFormatter()
-        formatter.unitsStyle = .abbreviated
-        formatter.maximumUnitCount = 1
-        formatter.allowedUnits = [.minute, .hour, .day, .weekOfMonth]
+        let dict = Thread.current.threadDictionary, key = "cmux.SidebarChatsDesign.age"
+        let formatter = (dict[key] as? DateComponentsFormatter) ?? {
+            let f = DateComponentsFormatter(); f.unitsStyle = .abbreviated; f.maximumUnitCount = 1
+            f.allowedUnits = [.minute, .hour, .day, .weekOfMonth]; dict[key] = f; return f
+        }()
         return formatter.string(from: max(60, now.timeIntervalSince(date))) ?? ""
     }
 }

@@ -6,11 +6,12 @@ public import Foundation
 public struct ResourceFormat {
     public init() {}
     public static func cpu(_ share: Double, locale: Locale = .current) -> String {
-        let formatter = NumberFormatter()
-        formatter.locale = locale
-        formatter.numberStyle = .percent
-        formatter.minimumFractionDigits = 1
-        formatter.maximumFractionDigits = 1
+        let dict = Thread.current.threadDictionary, key = "cmux.ResourceFormat.cpu"
+        let formatter = (dict[key] as? NumberFormatter) ?? {
+            let f = NumberFormatter(); f.numberStyle = .percent; f.minimumFractionDigits = 1; f.maximumFractionDigits = 1
+            dict[key] = f; return f
+        }()
+        if formatter.locale != locale { formatter.locale = locale }
         return formatter.string(from: NSNumber(value: max(share, 0))) ?? "\(max(share, 0) * 100)%"
     }
 
@@ -19,10 +20,11 @@ public struct ResourceFormat {
     /// "Zero KB" (ask-3729c9c563, Leo 2026-11-27: "the memory line... it should be the ram usage").
     public static func memory(_ bytes: UInt64) -> String {
         guard bytes > 0 else { return Strings.pending }
-        let formatter = ByteCountFormatter()
-        formatter.countStyle = .memory
-        formatter.allowedUnits = [.useKB, .useMB, .useGB, .useTB]
-        formatter.includesActualByteCount = false
+        let dict = Thread.current.threadDictionary, key = "cmux.ResourceFormat.memory"
+        let formatter = (dict[key] as? ByteCountFormatter) ?? {
+            let f = ByteCountFormatter(); f.countStyle = .memory; f.allowedUnits = [.useKB, .useMB, .useGB, .useTB]
+            f.includesActualByteCount = false; dict[key] = f; return f
+        }()
         return formatter.string(fromByteCount: Int64(clamping: bytes))
     }
 
