@@ -48,6 +48,7 @@ const base: MetalEnv = {
     reading: undefined,
     times: true,
     editing: undefined,
+    chief: { id: "chief", face: undefined },
   },
   recordOf: () => undefined,
   now: Date.now,

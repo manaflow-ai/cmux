@@ -1,5 +1,7 @@
 // The buttons under a prompt and a footer's Pin for the app, as UserBubble.tsx and MessageActions.tsx draw them, and what
 // they are drawn from besides their row: as a turn ends or a mark is set, only the rows it is about are drawn again.
+import type { ChiefFace } from "../chiefFace";
+import { chiefPrompt } from "../conversation/chiefEnvelope";
 import { forkWithFeedback } from "../conversation/messageActionsModel";
 import { openForkMenu } from "../conversation/messageMenu";
 import { promptActions, type ActionTurns, type PromptActions } from "../conversation/promptActions";
@@ -22,6 +24,8 @@ export type MetalActions = {
   times: boolean;
   /** What is laid over the rows. */
   editing: EditBox | undefined;
+  /** The Chief that sent this chat's prompts for the person, and what is known of it. */
+  chief: { id: string; face: ChiefFace | undefined };
 };
 
 const OFFERS = [
@@ -45,6 +49,7 @@ export function sameActions(row: AcpmuxRow, was: MetalActions, now: MetalActions
   const [box, next] = [was, now].map(({ editing }) => (editing?.of === row.id ? editing.h : undefined));
   if (box !== next) return false;
   if (row.kind === "turnSummary") return (was.reading === row.id) === (now.reading === row.id);
+  if (was.chief !== now.chief && chiefPrompt(row)) return false;
   if (was.turns === now.turns) return true;
   const [before, after] = [promptActions(row, was.turns), promptActions(row, now.turns)];
   return OFFERS.every((key) => before[key] === after[key]);
@@ -119,6 +124,14 @@ export function promptButtons(row: AcpmuxRow, text: string, env: MetalEnv): Butt
     else if (forksLater) addFork(buttons, env, undefined, t("turn.forkLatestOnly"));
     else if (keepsFork) addFork(buttons, env, undefined, t("turn.afterTurnEnds"));
   }
+  addMark(buttons, env, row.id);
+  return buttons;
+}
+
+/** Those under a prompt the Chief sent (MessageActions.tsx `PromptActions`). */
+export function chiefButtons(row: AcpmuxRow, text: string, env: MetalEnv): Buttons {
+  const buttons = new Buttons();
+  buttons.add({ id: "copy", icon: "action.copy", label: env.t("turn.copy") }, () => copyMarkdownResult(text));
   addMark(buttons, env, row.id);
   return buttons;
 }

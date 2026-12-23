@@ -3,6 +3,7 @@ import { parseAnnotatedPrompt } from "../annotations/annotationModel";
 import { experimentArm } from "../../../experiments/experiment";
 import type { AttachmentView } from "../composerSettings";
 import { bubbleContent } from "../conversation/bubbleContent";
+import { promptFoldKey } from "../conversation/chiefPromptBubbleModel";
 import type { WordOptions } from "../conversation/markdownReads";
 import {
   blockText,
@@ -24,7 +25,7 @@ import type { SkillWords } from "../conversation/skillWords";
 import { typedLook } from "../conversation/typedText";
 import { withoutDataUris } from "../inlineImages";
 import type { AcpmuxRow, PromptContentPart } from "../model";
-import { disclosure, TOGGLE, type MetalEnv, type Press, type PromptWords } from "./drawn";
+import { messageDisclosure, TOGGLE, type MetalEnv, type Press, type PromptWords } from "./drawn";
 import type { LinePart, PromptBand, PromptContent, SentPiece } from "./md/prompt";
 import { bandFile, filePiece, pickBlock, sentPiece, type Opens, type PieceEnv } from "./promptPieces";
 import type { MetalRow } from "./schema";
@@ -187,9 +188,9 @@ export function drawWords(
   { drawn }: PromptWords,
   env: MetalEnv,
 ): { content: PromptContent; press: Press } {
-  const key = `prompt:${row.id}`;
-  const fold = () => disclosure(env, row.id, key, false);
-  const chip = (part: string) => disclosure(env, row.id, `${key}:${part}`, false);
+  const key = promptFoldKey(row.id);
+  const fold = () => messageDisclosure(row.id, key);
+  const chip = (part: string) => messageDisclosure(row.id, `${key}:${part}`);
   const { folds, content } = drawn((part) => chip(part).open);
   const press = (action: string) => {
     if (action === TOGGLE) return fold().press(action);

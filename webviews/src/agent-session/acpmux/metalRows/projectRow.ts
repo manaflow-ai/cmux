@@ -2,7 +2,7 @@
 // `undefined` is a kind with a card or context of its own: it is read from that component instead
 // (captureRow.ts), so no component's rules are written twice here.
 import { experimentArm } from "../../../experiments/experiment";
-import { chiefEnvelope } from "../conversation/chiefEnvelope";
+import { chiefPrompt } from "../conversation/chiefEnvelope";
 import { renderCall } from "../conversation/renderCall";
 import { hasTimestamp, timestampText } from "../conversation/timestamps";
 import { toolRunSummary } from "../conversation/toolRunSummary";
@@ -32,6 +32,7 @@ import { copyMarkdownResult } from "../richClipboard";
 import { rowKind } from "../virtualTranscriptModel";
 import { addFork, addMark, Buttons, promptButtons } from "./actions";
 import { standIn } from "./appRect";
+import { chiefRows } from "./chiefPrompt";
 import { nothing, pressShown, TOGGLE, type Drawn, type MetalEnv } from "./drawn";
 import { drawWords } from "./promptWords";
 import { projectTools } from "./projectTools";
@@ -40,11 +41,9 @@ import type { MetalNews, MetalRow } from "./schema";
 
 const rows = (...parts: MetalRow[]): Drawn => ({ parts, press: new Map() });
 
-/** Whether a prompt draws as the person's bubble, which holds the date line over it. */
+/** Whether a prompt draws as a bubble at the right, which holds the date line over it. */
 export const isBubble = (row: AcpmuxRow | undefined): boolean =>
-  row?.kind === "user" &&
-  !(row.received || row.incoming || row.inboxThread || row.from === "chief" || chiefEnvelope(row.text)) &&
-  !isVisiblyEmptyMessage(row);
+  row?.kind === "user" && !(row.received || row.incoming || row.inboxThread) && !isVisiblyEmptyMessage(row);
 
 /** `date`: the date row right before a bubble, drawn as part of it. */
 /** `date`: the one over a prompt; `news`: what the unread line `row` says, `own` right under a message of the person's. */
@@ -136,9 +135,14 @@ const dateText = (row: AcpmuxRow, env: MetalEnv) => timestampText(row.at, { now:
 function prompt(row: AcpmuxRow, env: MetalEnv, date: AcpmuxRow | undefined): Drawn | undefined {
   if (isVisiblyEmptyMessage(row)) return nothing();
   if (!isBubble(row)) return undefined;
-  const bubble: MetalRow = { id: row.id, v: 0, k: "prompt", text: row.text ?? "" };
-  if (date && hasTimestamp(date.at)) bubble.date = dateText(date, env);
   const under = underBubble(row, env);
+  const dated = date && hasTimestamp(date.at) ? { date: dateText(date, env) } : {};
+  const chief = chiefPrompt(row);
+  if (chief) {
+    const { rows: own, press } = chiefRows(row, chief, env, dated);
+    return { parts: [...own, ...under], press };
+  }
+  const bubble: MetalRow = { id: row.id, v: 0, k: "prompt", text: row.text ?? "", ...dated };
   const { editing } = env.actions;
   if (editing?.of === row.id)
     return { parts: [{ ...bubble, text: "", editing: { h: editing.h } }, ...under], press: new Map() };

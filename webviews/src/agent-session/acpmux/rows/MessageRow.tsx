@@ -1,6 +1,6 @@
 import { memo, useContext, useState } from "react";
 import { AuthorChip } from "../multiplayer/Faces";
-import { chiefEnvelope } from "../conversation/chiefEnvelope";
+import { chiefPrompt } from "../conversation/chiefEnvelope";
 import { type AcpmuxRow } from "../model";
 import { isVisiblyEmptyMessage } from "../conversation/visibleMessage";
 import { SteerWaitingActions, WaitingMessageMenu } from "../conversation/QueuedMessageCard";
@@ -11,9 +11,7 @@ import { IncomingMessageLine, IncomingNotice } from "../conversation/IncomingMes
 import { TurnActionsContext } from "../conversation/turnActions";
 import { useTranscriptReadOnly } from "../conversation/readOnly";
 import { UserBubble } from "../conversation/UserBubble";
-import { ChiefPromptBubble } from "../conversation/ChiefPromptBubble";
-import { ChevronRight } from "../conversation/icons";
-import { CopyButton } from "../conversation/CopyButton";
+import { ChiefContext, ChiefPromptBubble } from "../conversation/ChiefPromptBubble";
 import { Slot } from "../../../slots/Slot";
 import { receiveTransitionSlot } from "../../../slots/receiveTransition";
 import { InboxNoticeCard } from "../conversation/InboxNoticeCard";
@@ -128,50 +126,30 @@ export const MessageRow = memo(
     if (row.kind === "user") {
       // A Chief subagent's first message: the Chief's view as one collapsed line, the task as
       // the message (the session keeps the whole text).
-      const envelope = chiefEnvelope(row.text);
+      const chief = chiefPrompt(row);
       return (
         <div className="cv-user">
-          {envelope && (
-            // The view's Copy sits outside the disclosure, over the space the summary keeps free at
-            // its trailing end, so it never covers the label; a long label ends in an ellipsis.
-            <div className="cv-user__context">
-              <details>
-                <summary>
-                  <ChevronRight size={12} className="cv-user__context-chevron" />
-                  <span className="cv-user__context-label">
-                    {t("transcript.chiefContext", { count: envelope.lines })}
-                  </span>
-                </summary>
-                <pre className="cv-user__context-text selectable">{envelope.context}</pre>
-              </details>
-              <CopyButton
-                text={envelope.context}
-                label={t("turn.copy")}
-                className="cv-iconbtn cv-iconbtn--compact cv-user__context-copy"
-              />
-            </div>
-          )}
-          {envelope || row.from === "chief" ? (
-            <>
-              <ChiefPromptBubble
-                text={envelope ? envelope.task : (row.text ?? "")}
-                actions={
-                  <PromptActions
-                    row={row}
-                    text={envelope ? envelope.task : (row.text ?? "")}
-                    pending={
-                      !readOnly && steerControls(row)
-                        ? (actions, queued) => (
-                            <PendingSteer row={row} send={editQueued} queued={queued}>
-                              {actions}
-                            </PendingSteer>
-                          )
-                        : undefined
-                    }
-                  />
-                }
-              />
-            </>
+          {chief?.envelope && <ChiefContext rowId={row.id} envelope={chief.envelope} />}
+          {chief ? (
+            <ChiefPromptBubble
+              rowId={row.id}
+              text={chief.task}
+              actions={
+                <PromptActions
+                  row={row}
+                  text={chief.task}
+                  pending={
+                    !readOnly && steerControls(row)
+                      ? (actions, queued) => (
+                          <PendingSteer row={row} send={editQueued} queued={queued}>
+                            {actions}
+                          </PendingSteer>
+                        )
+                      : undefined
+                  }
+                />
+              }
+            />
           ) : (
             // An unread steer shows only queue controls; accepted or read prompts show normal hover actions.
             <>

@@ -1,9 +1,11 @@
 // What the buttons under the app's prompts and in its footers are drawn from (actions.ts), as the page's rows read it.
 import { useContext, useMemo, useSyncExternalStore } from "react";
 import { subscribeChatDisplay } from "../chatDisplay";
+import { knownChiefFace, subscribeChiefFaces } from "../chiefFace";
 import type { ActionTurns } from "../conversation/promptActions";
 import { useReadAloud } from "../conversation/readAloud";
 import { useTranscriptReadOnly } from "../conversation/readOnly";
+import { useTranscriptChief } from "../conversation/sentFrom";
 import { TurnActionsContext } from "../conversation/turnActions";
 import { useBookmarks } from "../threadMinimap/bookmarks";
 import { markedSession } from "../threadMinimap/promptMarks";
@@ -27,5 +29,11 @@ export function useMetalActions(
   const edits = edit?.seqs;
   const turns = useMemo(() => ({ edits, turns: promptTurns, forks }), [edits, promptTurns, forks]);
   const marks = useMemo(() => (session ? { session, on } : undefined), [session, on]);
-  return useMemo(() => ({ turns, marks, reading, times, editing }), [turns, marks, reading, times, editing]);
+  const chiefId = useTranscriptChief();
+  const face = useSyncExternalStore(subscribeChiefFaces, () => (readOnly ? undefined : knownChiefFace(chiefId)));
+  const chief = useMemo(() => ({ id: chiefId, face }), [chiefId, face]);
+  return useMemo(
+    () => ({ turns, marks, reading, times, editing, chief }),
+    [turns, marks, reading, times, editing, chief],
+  );
 }
