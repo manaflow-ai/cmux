@@ -152,12 +152,20 @@ await requireBrowserLane("metal-face.browser.test.ts", async () => {
       await page.close();
       const tool = "mcp__garden__video_frames";
       const looked = { title: tool, kind: "other", rawInput: { path: "/shed/door.mov" }, _meta: { claude: { tool } } };
-      const facts = "/shed/door.mov: 12.40 s, 1280x720, 30 fps, no audio. 2 frames below, each after its time.\n1. 0:01\n2. 0:09";
+      const facts =
+        "/shed/door.mov: 12.40 s, 1280x720, 30 fps, no audio. 2 frames below, each after its time.\n1. 0:01\n2. 0:09";
       const pane = await open(browser, [
         { call: [looked, { content: [text(facts), frame("teal"), frame("gold")] }] },
-        { call: [{ title: '"when to sow"', kind: "fetch" }, { content: [text(`Links: ${JSON.stringify(links)}\n\nIn May.`)] }] },
+        {
+          call: [
+            { title: '"when to sow"', kind: "fetch" },
+            { content: [text(`Links: ${JSON.stringify(links)}\n\nIn May.`)] },
+          ],
+        },
       ]);
-      for (const { id } of await inPage(pane, (ink) => ink.rows().filter(({ k, toggle, open: is }) => k === "head" && toggle && !is)))
+      for (const { id } of await inPage(pane, (ink) =>
+        ink.rows().filter(({ k, toggle, open: is }) => k === "head" && toggle && !is),
+      ))
         await pane.evaluate((head) => (window as any).__metalInk.press(head), id);
       const placed = async () => {
         await take(pane);
@@ -167,7 +175,11 @@ await requireBrowserLane("metal-face.browser.test.ts", async () => {
         expect(await off(pane, face), what).toBeLessThan(EDGES);
         for (const spot of face.face.spots?.keys() ?? []) {
           const place = free(face, spot);
-          if (place) expect(await off(pane, face, spot, place), `${what}, ${JSON.stringify(face.face.spots![spot])}`).toBeLessThan(EDGES);
+          if (place)
+            expect(
+              await off(pane, face, spot, place),
+              `${what}, ${JSON.stringify(face.face.spots![spot])}`,
+            ).toBeLessThan(EDGES);
         }
       };
       const [frames, sources] = await placed();
@@ -178,8 +190,14 @@ await requireBrowserLane("metal-face.browser.test.ts", async () => {
       await check(sources!, "the sources");
 
       const chip = sources!.face.spots!.find(({ press }) => press)!;
-      await pane.evaluate(({ id, action }) => (window as any).__metalInk.tell({ id, action }), { id: sources!.id, action: chip.press });
-      await pane.waitForFunction(({ id, h }) => (window as any).__metalInk.rows().find((row: any) => row.id === id).face.h > h, { id: sources!.id, h: sources!.face.h });
+      await pane.evaluate(({ id, action }) => (window as any).__metalInk.tell({ id, action }), {
+        id: sources!.id,
+        action: chip.press,
+      });
+      await pane.waitForFunction(
+        ({ id, h }) => (window as any).__metalInk.rows().find((row: any) => row.id === id).face.h > h,
+        { id: sources!.id, h: sources!.face.h },
+      );
       // The page's own list is opened by itself.
       await pane.click(".acpmux-row .cv-web-sources__chip");
       const [, opened] = await placed();

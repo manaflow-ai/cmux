@@ -16,12 +16,21 @@ await requireBrowserLane("metal-hover.browser.test.ts", async () => {
   const MORE = "The rest of the paragraph goes on for long enough to take a second line under the first one. ".repeat(
     3,
   );
+  /** 8 by 6, one green. */
+  const DRAWN =
+    "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAIAAABxZ0isAAAAEUlEQVR42mOw6QnAihgGUgIAXzc0gbfgIh0AAAAASUVORK5CYII=";
   const SAID: InkSaid[] = [
     `Read [how oaks drink](${SITE}) and [the plan](${PULL}). ${MORE}`,
     `Water the north bed is under way. ${MORE}`,
     "- Water the north bed\n- The shed",
     { message: "The shed is tidy." },
     { read: "/garden/plans/beds.md" },
+    {
+      call: [
+        { title: "Draw the beds", kind: "other" },
+        { content: [{ type: "content", content: { type: "image", mimeType: "image/png", data: DRAWN } }] },
+      ],
+    },
   ];
   /** What to hover, and what the App calls a press there. */
   const NAMES: [what: string, element: string, press: string, words: string][] = [
@@ -31,6 +40,7 @@ await requireBrowserLane("metal-hover.browser.test.ts", async () => {
     ["a chat's name on the last line", "li .acpmux-started-chip", "session:chat-north-bed", "Water the north bed"],
     ["a sender's name", ".cv-received__from--open", "sender", "shed-lane"],
     ["a file's name", ".cv-tool__file", "facts:0", "/garden/plans/beds.md"],
+    ["a call's picture", ".cv-tool-visual", "pic", "Draw the beds"],
   ];
 
   const { createServer } = await import("vite");
@@ -62,20 +72,23 @@ await requireBrowserLane("metal-hover.browser.test.ts", async () => {
     await page.goto(`http://127.0.0.1:${port}/test/browser/metal-ink.html`);
     await page.waitForFunction(() => "__metalInk" in window);
     await page.evaluate((said) => (window as any).__metalInk.show([], ...said), SAID);
-    // The turn that read a file, whose calls are folded.
-    await inPage(page, (ink) => {
-      const heads = ink.rows().filter(({ k }) => k === "head");
-      return ink.press(heads.at(-1)!.id);
+    // The turns that read a file and drew, whose calls are folded.
+    await inPage(page, async (ink) => {
+      for (const { id } of ink.rows().filter(({ k }) => k === "head").slice(-2)) await ink.press(id);
     });
     await page.locator(".cv-tool__file").waitFor();
+    await page.locator(".cv-tool-visual img").waitFor();
     await page.mouse.move(NOWHERE.x, NOWHERE.y);
     return page;
   }
 
   /** Where the page has `element`, as the App says where it has its own. */
-  async function place(page: Page, element: string, press: string): Promise<HoverPlace> {
+  async function place(page: Page, element: string, name: string): Promise<HoverPlace> {
     const rows = await inPage(page, (ink) => ink.rows());
-    const row = rows.find(({ k, facts }) => (press === "sender" ? k === "received" : facts && press === "facts:0"));
+    const row = rows.find(({ k, facts, pictures }) =>
+      name === "sender" ? k === "received" : name === "pic" ? pictures : facts && name === "facts:0",
+    );
+    const press = name === "pic" ? row!.pictures![0]!.press! : name;
     const at = await page
       .locator(element)
       .first()

@@ -107,7 +107,10 @@ export function useRightClick(source: RowSource, pictures: Pictures, stage: Stag
     // A prompt's opens by its own click only.
     const prompts = kind === "pic" && !drawn.pictures?.some((one) => one.id === id);
     if (prompts || !openImage) return pictureAt(prompts ? { ...picture, path: undefined } : picture);
-    return pictureAt(picture, () => void (kind === "pic" ? pictures.open(id, t, openImage) : openPicture(id, from, openImage)));
+    return pictureAt(
+      picture,
+      () => void (kind === "pic" ? pictures.open(id, t, openImage) : openPicture(id, from, openImage)),
+    );
   };
 
   return ({ id, at, press, selected }) => {

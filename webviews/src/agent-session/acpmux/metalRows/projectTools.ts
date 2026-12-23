@@ -50,7 +50,16 @@ import { fetchedPage, webSources, withoutLinks } from "../conversation/webSource
 import { WebSources } from "../conversation/WebSources";
 import { writeCall } from "../conversation/writeLabelModel";
 import { detailRows, resultId, type CallDetail, outputFold, renderedOutput } from "./callDetail";
-import { isCapture, lineDisclosure, TOGGLE, type Capture, type Drawn, type MetalEnv, type Tool, disclosure } from "./drawn";
+import {
+  isCapture,
+  lineDisclosure,
+  TOGGLE,
+  type Capture,
+  type Drawn,
+  type MetalEnv,
+  type Tool,
+  disclosure,
+} from "./drawn";
 import { commandWords } from "./cmdInk";
 import { counts, fileRow } from "./fileChange";
 import { foundCard, foundRow, type Found } from "./foundCard";

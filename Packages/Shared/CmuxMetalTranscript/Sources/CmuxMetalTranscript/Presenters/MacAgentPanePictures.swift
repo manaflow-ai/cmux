@@ -115,6 +115,8 @@ extension MacAgentPanePresenter {
             var placed = PlacedPicture(src: picture.src, frame: frame, radius: 8, outline: MacColor.mediaOutline.index, sized: true)
             placed.fills = true
             drawn.pictures.append(placed)
+            // The page shows it larger under the pointer (`.cv-tool-visual-card`).
+            drawn.cards.append(drawn.controls.count)
             drawn.controls.append(Self.opener(picture, in: frame, radius: 4))
         case .waiting, .card, .load:
             drawn.rects.append(PlacedRect(rect: frame, color: MacColor.card.index, radius: 4, strokeWidth: 1, strokeColor: MacColor.cardRing.index))

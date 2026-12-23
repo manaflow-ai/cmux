@@ -4,7 +4,7 @@
 // CmuxNextAgentPane `MetalTranscript/AgentPaneMetalPageRow.swift`.
 
 import type { HoverFact } from "../chips/FactsHoverCard";
-import type { MetalBand, MetalBlock } from "./md/schema";
+import type { MetalBand, MetalBlock, MetalPicture } from "./md/schema";
 
 /** The page's one call of the native host for these rows (`postNative`): a `batch` of them, or one of what the page tells the
  * app besides: `jump`, `gaveUp` (`MetalReply`), or `copied: {id, action, word}`, once the clipboard took what that press

@@ -19,6 +19,7 @@ import { UrlChip } from "../chips/LinkChips";
 import { cmuxLinkTarget } from "../conversation/cmuxLinks";
 import { linkIcon } from "../conversation/inlineMarkdown";
 import { linkKind } from "../conversation/markdownModel";
+import { ToolVisualPreview } from "../conversation/ToolVisualPreview";
 import { postNative } from "../native";
 import { useStartedMentions } from "../started/startedSessionCardModel";
 import { useSessionHover } from "../started/useSessionHover";
@@ -27,6 +28,7 @@ import { onMetalHover, type HoverAsk, type HoverPlace } from "./asked";
 import type { Capture } from "./drawn";
 import { rowClass, spotAt, type Stage } from "./face";
 import { useMetalOnly } from "./overTranscript";
+import type { Pictures } from "./pictures";
 import { SENDER } from "./press";
 import type { RowSource } from "./RowSource";
 import { METAL_ROWS_OP, type MetalFact } from "./schema";
@@ -151,6 +153,7 @@ class Pointer {
 type HoverProps = {
   source: RowSource;
   stage: Stage;
+  pictures: Pictures;
   /** The transcript's own row of `capture`. */
   row: (capture: Capture) => ReactNode;
 };
@@ -176,7 +179,7 @@ function Hovering(props: HoverProps) {
 
 type ChipProps = HoverProps & { place: HoverPlace; pointer: Pointer };
 
-function Chip({ place, pointer, source, stage, row }: ChipProps) {
+function Chip({ place, pointer, source, stage, pictures, row }: ChipProps) {
   const { id, key, press, from, foot } = place;
   const page = usePortalContainer() ?? document.body;
   const ui = { dir: useUiDirection(), overlayPosition: useOverlayPosition(), popupHost: usePopupHost() };
@@ -195,7 +198,7 @@ function Chip({ place, pointer, source, stage, row }: ChipProps) {
   }, [cards, key, pointer]);
   const chip = useMemo(
     () => (node: HTMLElement | null) =>
-      void (node ? pointer.chips.set(key, () => node.querySelector("a, button")) : pointer.chips.delete(key)),
+      void (node ? pointer.chips.set(key, () => node.querySelector(".cv-tool-visual, a, button")) : pointer.chips.delete(key)),
     [key, pointer],
   );
   const spot = spotAt(press);
@@ -206,7 +209,7 @@ function Chip({ place, pointer, source, stage, row }: ChipProps) {
     return (
       <>
         <UiProvider container={cards} {...ui}>
-          <Standing place={place} pointer={pointer} source={source} stage={stage} row={row} spot={spot} />
+          <Standing {...{ place, pointer, source, stage, pictures, row, spot }} />
         </UiProvider>
         {createPortal(layer, page)}
       </>
@@ -216,7 +219,7 @@ function Chip({ place, pointer, source, stage, row }: ChipProps) {
       {/* The paragraph it is in, from there on down: which side of it a chat's card takes (`hoverCardSide`). */}
       <p ref={chip} className="metal-hover" aria-hidden="true" style={box as CSSProperties}>
         <UiProvider container={cards} {...ui}>
-          <Named id={id} press={press} source={source} />
+          <Named id={id} press={press} source={source} pictures={pictures} />
         </UiProvider>
       </p>
       {layer}
@@ -253,7 +256,7 @@ function Standing({ place, pointer, source, stage, row, spot }: ChipProps & { sp
 }
 
 /** What `press` names, as the transcript's own component of it. */
-function Named({ id, press, source }: { id: string; press: string; source: RowSource }) {
+function Named({ id, press, source, pictures }: Pick<HoverProps, "source" | "pictures"> & { id: string; press: string }) {
   const subsessions = useContext(SubsessionContext);
   const { mentions } = useStartedMentions();
   const open = subsessions?.openSender ?? subsessions?.open;
@@ -265,6 +268,10 @@ function Named({ id, press, source }: { id: string; press: string; source: RowSo
     return <Chat session={rest} open={started ? undefined : open} />;
   }
   if (kind === "facts") return <Fact fact={source.drawn(id)?.facts?.[Number(rest)]} />;
+  if (kind === "pic" || kind === "picture") {
+    const src = kind === "pic" ? pictures.bytes(rest) : rest;
+    return src ? <ToolVisualPreview source={src} label={source.drawn(id)?.pictures?.[0]?.alt ?? ""} /> : null;
+  }
   return kind === "link" ? <Link href={rest} /> : null;
 }
 

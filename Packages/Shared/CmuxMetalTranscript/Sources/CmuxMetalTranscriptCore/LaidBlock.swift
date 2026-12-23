@@ -167,11 +167,11 @@ public final class LaidBlock {
     public func with(height: CGFloat, under: [PlacedRect] = [], glyphs more: [PlacedGlyph] = [], icons moreIcons: [PlacedIcon] = [],
                      controls moreControls: [PlacedControl] = [], pictures morePictures: [PlacedPicture] = [],
                      equations drawn: LaidEquations? = nil, changesAt changes: Double? = nil, reach moreReach: [CGRect] = [],
-                     tips moreTips: [PlacedTip] = []) -> LaidBlock {
+                     tips moreTips: [PlacedTip] = [], anchors moreAnchors: [PlacedAnchor] = []) -> LaidBlock {
         LaidBlock(height: height, glyphs: glyphs + more, rects: under + rects, icons: icons + moreIcons, lines: lines, text: text, links: links,
                   linkRanges: linkRanges, imageFrame: imageFrame, controls: controls + moreControls, imageRadius: imageRadius,
                   imageFills: imageFills, imageOutline: imageOutline, changesAt: [changesAt, changes].compactMap(\.self).min(), sideways: sideways,
-                  pictures: pictures + morePictures, equations: drawn ?? equations, reach: reach + moreReach, tips: tips + moreTips, anchors: anchors,
+                  pictures: pictures + morePictures, equations: drawn ?? equations, reach: reach + moreReach, tips: tips + moreTips, anchors: anchors + moreAnchors,
                   face: face)
     }
 }

@@ -23,7 +23,9 @@ import type { MetalBand, MetalBlock } from "./schema";
 import type { At } from "./spans";
 
 /** Markdown, or the `content` of a prompt, of which `text` is what a copy writes, of what a call found, of its card or its pictures. */
-export type Source = DrawnMarkdown & { content?: readonly (PromptContent[number] | FoundPart | CallPart | ShotsPart)[] };
+export type Source = DrawnMarkdown & {
+  content?: readonly (PromptContent[number] | FoundPart | CallPart | ShotsPart)[];
+};
 export type ReplySource = Source & { env: MarkdownEnv };
 
 /** A block to read; one of a Markdown part has the part's options and folders. `key`: its place, when that is not its index. */
