@@ -159,11 +159,17 @@ fi
 # at launch and simctl takes seconds to record; old's n500 clip at 69ac7ef7 began at the fling).
 rec="$root/list-bench-rec"
 if [[ "$video" == 1 ]]; then
+  # A recorder an interrupted run left on this slot's phone holds it ("A recording is already in progress"), and the
+  # spawn truncates the log only after it forks: both go first, so the wait below reads this recording's own words.
+  # ([r]: the pattern must not match the shell that runs it.)
+  recorder="$root/sims io cmux-ios-live-$slot [r]ecordVideo"
+  on_host "pkill -INT -f $(printf '%q' "$recorder"); for i in \$(seq 1 20); do pgrep -f $(printf '%q' "$recorder") >/dev/null || break; sleep 1; done; rm -f ~/$rec.log ~/$rec.mov ~/$rec.mp4 ~/$rec.pid" >/dev/null 2>&1 || true
   detached "$rec.log" "echo \$\$ > ~/$rec.pid; exec xcrun simctl --set ~/$root/sims io cmux-ios-live-$slot recordVideo --codec h264 --force ~/$rec.mov" \
     || echo "list-bench-ios: the recording did not start" >&2
   recording=""
   for i in $(seq 1 30); do
     on_host "grep -q 'Recording started' ~/$rec.log" 2>/dev/null && { recording=1; break; }
+    on_host "grep -q -e 'Error' -e 'already in progress' ~/$rec.log" 2>/dev/null && break
     sleep 1
   done
   [[ -n "$recording" ]] || die "the recording never started: a clip without the open is refused ($(on_host "tail -n 2 ~/$rec.log" 2>/dev/null | tr '\n' ' '))"
