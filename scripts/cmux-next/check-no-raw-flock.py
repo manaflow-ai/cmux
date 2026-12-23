@@ -80,7 +80,7 @@ def _rg_candidate_paths(src_dirs: list[str]) -> list[str] | None:
     if not src_dirs or shutil.which("rg") is None:
         return None
     cmd = [
-        "rg", "--no-ignore", "--hidden", "-a", "-l", "-F", "-0",
+        "rg", "--no-config", "--no-ignore", "--hidden", "--case-sensitive", "-a", "-l", "-F", "-0",
         "-g", "*.rs",
         "-g", "!target/**", "-g", "!**/target/**",
         "-g", "!.build/**", "-g", "!**/.build/**",

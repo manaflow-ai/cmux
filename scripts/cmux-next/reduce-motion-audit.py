@@ -71,7 +71,7 @@ def _rg_matched_paths(base: Path, suffixes: tuple[str, ...], needles_b: tuple[by
     if needles_b is None or shutil.which("rg") is None:
         return None
     cmd = [
-        "rg", "--no-ignore", "--hidden", "-a", "-l", "-F", "-0",
+        "rg", "--no-config", "--no-ignore", "--hidden", "--case-sensitive", "-a", "-l", "-F", "-0",
         "-g", "!node_modules/**", "-g", "!**/node_modules/**",
         "-g", "!.git/**", "-g", "!**/.git/**",
         "-g", "!.build/**", "-g", "!**/.build/**",

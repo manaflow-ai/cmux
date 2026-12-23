@@ -115,6 +115,7 @@ import importlib.util
 import json
 import atexit
 import multiprocessing
+import signal
 import subprocess
 import os
 import re
@@ -988,6 +989,7 @@ def _spawn_sub_check(mod_name, script_name, roots):
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
+        start_new_session=True,
     )
     _sub_procs.append(proc)
     return proc
@@ -1004,9 +1006,24 @@ def _cleanup_sub_procs():
     for proc in _sub_procs:
         if proc.poll() is None:
             try:
-                proc.terminate()
+                os.killpg(proc.pid, signal.SIGTERM)
             except OSError:
-                pass
+                try:
+                    proc.terminate()
+                except OSError:
+                    pass
+    for proc in _sub_procs:
+        if proc.poll() is None:
+            try:
+                proc.wait(timeout=3)
+            except Exception:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except OSError:
+                    try:
+                        proc.kill()
+                    except OSError:
+                        pass
 
 
 atexit.register(_cleanup_sub_procs)

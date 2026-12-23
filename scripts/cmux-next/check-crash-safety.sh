@@ -58,7 +58,7 @@ fi
 root="${1:-$(git rev-parse --show-toplevel)/Packages/macOS/CmuxNext}"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 exec python3 - "$root" "$range" "$here" <<'PY'
-import atexit, os, re, subprocess, sys, threading
+import atexit, os, re, signal, subprocess, sys, threading
 
 root = sys.argv[1]
 changed_range = sys.argv[2]
@@ -131,7 +131,7 @@ def _drain(idx, proc):
 
 
 for _idx, _cmd in enumerate(sub_cmds):
-    _proc = subprocess.Popen(_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    _proc = subprocess.Popen(_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
     sub_procs.append(_proc)
     _t = threading.Thread(target=_drain, args=(_idx, _proc), daemon=True)
     _t.start()
@@ -142,11 +142,27 @@ def _stop_children():
     for _proc in sub_procs:
         if _proc.poll() is None:
             try:
-                _proc.terminate()
+                os.killpg(_proc.pid, signal.SIGTERM)
             except OSError:
-                pass
+                try:
+                    _proc.terminate()
+                except OSError:
+                    pass
     for _t in sub_threads:
         _t.join(timeout=5)
+    for _proc in sub_procs:
+        if _proc.poll() is None:
+            try:
+                os.killpg(_proc.pid, signal.SIGKILL)
+            except OSError:
+                try:
+                    _proc.kill()
+                except OSError:
+                    pass
+            try:
+                _proc.wait(timeout=2)
+            except OSError:
+                pass
 
 
 atexit.register(_stop_children)
@@ -154,7 +170,7 @@ atexit.register(_stop_children)
 
 def _git_grep_swift(cwd, args):
     try:
-        res = subprocess.run(["git", "-c", "core.quotePath=false", "-C", cwd, "grep", "-alF", "-z", *args],
+        res = subprocess.run(["git", "-c", "core.quotePath=false", "-c", "grep.fullName=false", "-C", cwd, "grep", "-alF", "-z", *args],
                              capture_output=True)
     except OSError as error:
         _stop_children()
