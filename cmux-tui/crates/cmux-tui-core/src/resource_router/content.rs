@@ -965,7 +965,14 @@ fn terminal_mouse(surface: &Surface, fields: &Map<String, Value>) -> Result<(), 
     // One consistent read of the grid and cell metrics: resizes and
     // cell-metric changes commit all four fields under the same geometry
     // lock, so the position and screen size below never mix generations.
-    let ((cols, rows), (cell_width, cell_height)) = surface.geometry_snapshot();
+    // Terminal mouse input is only dispatched for PTY surfaces.
+    let Some(((cols, rows), (cell_width, cell_height))) = surface.geometry_snapshot() else {
+        return Err(ActionFailure::Known(ResourceError::operation_failed(
+            "terminal.input.mouse",
+            "terminal mouse input requires a PTY surface",
+            json!({}),
+        )));
+    };
     // The encoder takes surface pixels: the center of the target cell on the
     // real cell metrics, and the screen size in pixels. SGR 1006 divides the
     // position back down to a cell by the cell size, while SGR-pixels 1016

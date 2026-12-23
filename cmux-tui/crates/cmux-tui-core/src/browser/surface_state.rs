@@ -215,17 +215,6 @@ impl BrowserSurface {
         self.state.lock().unwrap().size
     }
 
-    /// One consistent read of the settled grid size and the desired cell
-    /// pixel metrics, so a caller never mixes a resize with a cell-metric
-    /// change. Takes `state` before `cell_pixels`: no existing path holds
-    /// `cell_pixels` across another lock acquisition, so this order cannot
-    /// deadlock.
-    pub(crate) fn geometry_snapshot(&self) -> ((u16, u16), (u16, u16)) {
-        let state = self.state.lock().unwrap();
-        let cell_pixels = *self.cell_pixels.lock().unwrap();
-        (state.size, cell_pixels)
-    }
-
     pub(super) fn pixel_size(&self) -> (u32, u32) {
         self.state.lock().unwrap().capture_pixels
     }

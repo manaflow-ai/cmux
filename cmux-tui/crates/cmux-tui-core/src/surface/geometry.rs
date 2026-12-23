@@ -247,18 +247,21 @@ impl Surface {
         }
     }
 
-    /// Grid size and cell pixel metrics from one consistent read. The PTY
-    /// arm takes all four fields under the single geometry lock that
-    /// resizes and cell-metric changes commit under, so a resize cannot mix
-    /// generations between the two metrics.
-    pub(crate) fn geometry_snapshot(&self) -> ((u16, u16), (u16, u16)) {
+    /// Grid size and cell pixel metrics from one consistent read, for PTY
+    /// surfaces only. All four fields come from the single geometry lock
+    /// that resizes and cell-metric changes commit under, so a resize cannot
+    /// mix generations between the two metrics. Browser surfaces never
+    /// receive terminal mouse input, so they have no snapshot.
+    pub(crate) fn geometry_snapshot(&self) -> Option<((u16, u16), (u16, u16))> {
         match self {
             Surface::Pty(pty) => {
                 let geometry =
                     *pty.geometry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                ((geometry.cols, geometry.rows), (geometry.cell_width, geometry.cell_height))
+                let grid = (geometry.cols, geometry.rows);
+                let cell = (geometry.cell_width, geometry.cell_height);
+                Some((grid, cell))
             }
-            Surface::Browser(browser) => browser.geometry_snapshot(),
+            Surface::Browser(_) => None,
         }
     }
 

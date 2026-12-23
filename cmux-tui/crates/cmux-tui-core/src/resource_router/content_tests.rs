@@ -1452,10 +1452,10 @@ fn terminal_mouse_geometry_snapshot_reads_one_consistent_generation() {
     // cell metrics of one geometry generation, before and after changes.
     let (_mux, surface, _selectors) = terminal_fixture(None);
     surface.set_cell_pixel_size(7, 13).unwrap();
-    assert_eq!(surface.geometry_snapshot(), ((12, 4), (7, 13)));
+    assert_eq!(surface.geometry_snapshot(), Some(((12, 4), (7, 13))));
     surface.resize(20, 10).unwrap();
     surface.set_cell_pixel_size(9, 17).unwrap();
-    assert_eq!(surface.geometry_snapshot(), ((20, 10), (9, 17)));
+    assert_eq!(surface.geometry_snapshot(), Some(((20, 10), (9, 17))));
 }
 
 #[test]
