@@ -54,7 +54,7 @@ struct RemoteLayerHelperLinkTests {
 
     @Test func theHostedViewsOpenURLGoesToCmux() async throws {
         let (helper, record) = Self.helper()
-        let action = RemoteLayerHelper.openURLAction { helper.open($0, background: $1) }
+        let action = RemoteLayerHelper.openURLAction { helper }
         action(try #require(URL(string: "https://github.com/manaflow-ai/cmux/pull/1")))
         let mail = try #require(URL(string: "mailto:a@b.c"))
         action(mail)

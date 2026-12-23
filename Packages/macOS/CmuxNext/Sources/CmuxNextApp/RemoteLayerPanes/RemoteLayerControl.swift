@@ -11,8 +11,8 @@ enum RemoteLayerControl {
         tabs.fullWindows.startWithApp()
         return RemoteLayerControlMethods.make(tabs.panes, appBundle: Bundle.main.bundleURL, helpersFolder: RemoteLayerPanes.helpersFolder(), caller: { [server] call in
             server?.callerProcess(call.connection)
-        }, hasPane: { [weak services, weak tabs] pane in
-            services.flatMap { tabs?.has(pane, $0) } ?? true
+        }, target: { [weak services, weak tabs] params in
+            services.flatMap { tabs?.target(params, services: $0) }
         }, openWindow: { [weak tabs] source, focus, once in
             await tabs?.openWindow(source, focus: focus, once: once) ?? ["error": "cmux is closing"]
         }, open: { [weak services, weak tabs] params, source in

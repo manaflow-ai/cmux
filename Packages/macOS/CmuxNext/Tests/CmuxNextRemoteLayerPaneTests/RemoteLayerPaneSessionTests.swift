@@ -62,8 +62,7 @@ struct RemoteLayerPaneSessionTests {
 
         /// The app each start reports its code is (nil: a bare executable).
         let app: String?
-
-        /// What each start reports the helper may use of cmux, and the key its storage has.
+        /// Which helper each start reports it is, and what it may use of cmux.
         let standing: RemoteLayerHelperStanding
 
         /// `pid` 0 is an attached helper (no process); another pid is only reported, never signalled by the test.
@@ -481,7 +480,7 @@ struct RemoteLayerPaneSessionTests {
     }
 
     /// The daemon refuses a tab's route with a control character (`conversation_tabs_store.rs`), and the tab was then the
-    /// app's alone: a helper opened with arguments had no id, no link and nothing kept.
+    /// app's alone: a helper opened with arguments had no id and no link.
     @Test func aRouteWithArgumentsIsOneTheDaemonKeeps() {
         for arguments in [["--glass"], ["", "a b", "50%&more", "tab\there", "line\nbreak", "é日本"]] {
             let source = RemoteLayerHelperSource.launch(path: "/Applications/A & B.app", arguments: arguments)

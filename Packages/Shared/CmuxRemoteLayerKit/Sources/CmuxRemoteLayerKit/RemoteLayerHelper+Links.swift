@@ -5,15 +5,19 @@ import CmuxRemoteLayerWire
 /// Links the app opens go to cmux (PROTOCOL.md, "Links"): an `http` or `https` link opens as a link clicked in the
 /// helper's pane does, by the person's link settings (a cmux browser tab beside the pane, or the default browser).
 extension RemoteLayerHelper {
-    /// A SwiftUI helper with one pane, hosted as ``RemoteLayerSurface/init(rootView:open:)`` hosts a tab: sized by the
-    /// pane, its ``CmuxStorage`` values kept with the tab, every `Link` and `openURL` call opened in cmux.
+    /// A SwiftUI helper: hosts `rootView` in an `NSHostingView` sized by the pane, with `openURL` set so every `Link`
+    /// and `openURL` call in it opens through ``open(_:background:)``.
     ///
     /// ```swift
     /// RemoteLayerHelper(name: "Dashboard", rootView: ContentView()).run()
     /// ```
     public convenience init<Content: View>(name: String, rootView: Content) {
         _ = RemoteLayerApplication.shared  // the SDK's application, before any view
-        self.init(name: name, pane: RemoteLayerSurface(rootView: rootView))
+        let box = HelperBox()
+        let view = NSHostingView(rootView: rootView.environment(\.openURL, Self.openURLAction { box.helper }))
+        view.sizingOptions = []  // the pane sets the size, not the SwiftUI content
+        self.init(name: name, view: view)
+        box.helper = self
     }
 
     /// Opens `url` as a link clicked in the helper's pane: an `http` or `https` link in cmux, by the person's link
@@ -30,11 +34,11 @@ extension RemoteLayerHelper {
         if !sendLink(url, background: background, from: surface) { openOutside(url) }
     }
 
-    /// A hosted view's `openURL`: every link goes to `open` (its pane's ``RemoteLayerSurface/open(_:background:)``) on
-    /// the main actor, which sends a web link to cmux and opens any other with the system, as SwiftUI would.
-    static func openURLAction(_ open: @escaping @MainActor (URL, Bool) -> Void) -> OpenURLAction {
+    /// The hosted view's `openURL`: every link goes through ``open(_:background:)`` on the main actor, which sends a web
+    /// link to cmux and opens any other with the system, as SwiftUI would.
+    static func openURLAction(_ helper: @escaping @MainActor () -> RemoteLayerHelper?) -> OpenURLAction {
         OpenURLAction { url in
-            Task { @MainActor in open(url, clickOpensInBackground) }
+            Task { @MainActor in helper()?.open(url, background: clickOpensInBackground) }
             return .handled
         }
     }
@@ -55,9 +59,33 @@ extension RemoteLayerHelper {
 }
 
 extension RemoteLayerSurface {
+    /// A SwiftUI pane of a helper that serves several panes (``RemoteLayerHelper/init(name:makeSurface:)``): hosts
+    /// `rootView` sized by the pane, with `openURL` set so every `Link` and `openURL` call in it opens as a link clicked
+    /// in this pane (``open(_:background:)``).
+    public convenience init<Content: View>(rootView: Content) {
+        let box = SurfaceBox()
+        let view = NSHostingView(rootView: rootView.environment(\.openURL, OpenURLAction { url in
+            Task { @MainActor in box.surface?.open(url, background: RemoteLayerHelper.clickOpensInBackground) }
+            return .handled
+        }))
+        view.sizingOptions = []  // the pane sets the size, not the SwiftUI content
+        self.init(view: view)
+        box.surface = self
+    }
+
     /// Opens `url` as a link clicked in this pane (``RemoteLayerHelper/open(_:background:)``): a web link in cmux, any
     /// other with the system, as is any link before the pane is connected.
     public func open(_ url: URL, background: Bool = false) {
         if let linkHelper { linkHelper.open(url, background: background, from: self) } else { _ = NSWorkspace.shared.open(url) }
     }
+}
+
+/// Lets a surface's hosted view reach the surface made after it.
+@MainActor private final class SurfaceBox {
+    weak var surface: RemoteLayerSurface?
+}
+
+/// Lets the hosted view's `openURL` reach the helper made after it.
+@MainActor private final class HelperBox {
+    weak var helper: RemoteLayerHelper?
 }

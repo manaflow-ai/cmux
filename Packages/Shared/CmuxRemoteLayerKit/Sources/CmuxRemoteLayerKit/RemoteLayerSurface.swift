@@ -1,20 +1,11 @@
 public import AppKit
-public import CmuxRemoteLayerWire
+import CmuxRemoteLayerWire
 
 /// One independent pane, including its context, input, layout and deferred replies.
 @MainActor
 public final class RemoteLayerSurface {
     public typealias Theme = RemoteLayerHelper.Theme
     public let view: NSView
-    /// The tab this pane is, in cmux: the same after the helper restarts, after cmux relaunches and when the closed tab
-    /// is reopened, and new for each new tab. Nil when the tab has no lasting identity, or from an older cmux.
-    public internal(set) var instance: String?
-    /// The tab's `cmux://tab/` link: opening it shows the tab, and reopens it when it is closed. Nil as ``instance``.
-    public internal(set) var link: URL?
-    /// What cmux keeps for this tab (``RemoteLayerStorage``). It holds the saved values from ``init(view:open:)`` on, or,
-    /// made without the `open`, as the factory returns.
-    public let storage: RemoteLayerStorage
-    let shared: SharedStorage
     /// The pane's look changed (and once when cmux connects). The app's `NSApp.appearance` already follows it.
     public var onTheme: ((Theme) -> Void)?
     /// The pane got or lost cmux's keyboard.
@@ -73,16 +64,8 @@ public final class RemoteLayerSurface {
     /// When the accessibility tree was last sent (``RemoteLayerAccessibilityPacing``).
     var accessibilitySent: DispatchTime?
 
-    /// `open`: what the factory got. With it, ``instance``, ``link`` and the saved values of ``storage`` are there at
-    /// once, for the factory to show; without it they come as the factory returns, before anything is drawn.
-    public convenience init(view: NSView, open: RemoteLayerMessage.SurfaceOpen? = nil) {
-        self.init(view: view, storage: RemoteLayerStorage(scope: .instance), shared: SharedStorage(), open: open)
-    }
-
-    init(view: NSView, storage: RemoteLayerStorage, shared: SharedStorage, open: RemoteLayerMessage.SurfaceOpen?) {
+    public init(view: NSView) {
         self.view = view
-        self.storage = storage
-        self.shared = shared
         window = RemoteLayerWindow(size: NSSize(width: 400, height: 300))
         input = RemoteLayerInput(window: window)
         accessibility = RemoteLayerAccessibility(window: window)
@@ -100,7 +83,6 @@ public final class RemoteLayerSurface {
         window.initialFirstResponder = view
         stage.onChange = { [weak self] in self?.contentChanged() }
         input.hover.onCursor = { [weak self] in self?.send(.cursor($0)) }
-        if let open { take(open) }
     }
 
     /// A view that lays itself out with constraints (`translatesAutoresizingMaskIntoConstraints` off) ignores its
@@ -122,14 +104,11 @@ public final class RemoteLayerSurface {
         lastTextState = nil
         accessibilitySent = nil
         pause(false)
-        storage.connect(emit)
         if let title { send(.title(.init(text: title))) }
         if badge > 0 { send(.badge(.init(count: badge))) }
     }
 
     func close() {
-        storage.flush()
-        storage.disconnect()
         emit = nil
         fenceInbox = nil
         pause(true)
@@ -224,7 +203,6 @@ public final class RemoteLayerSurface {
     }
 
     func handle(_ message: RemoteLayerMessage) {
-        if storage.handle(message) { return }
         if drawingPaused {
             switch message {
             case .geometry, .snapshot: return

@@ -579,6 +579,7 @@ Ops no app may call:
 - `client.metadata.update`
 - `client.sizing.release`
 - `client.sizing.set`
+- `closed.lookup`
 - `cloud.allotment.set`
 - `cloud.artifacts.read`
 - `cloud.billing.checkout`
@@ -669,9 +670,6 @@ Ops no app may call:
 - `frontend_projection.put`
 - `grant.create`
 - `grant.revoke`
-- `helper_storage.delete`
-- `helper_storage.open`
-- `helper_storage.write`
 - `history.backups.purge`
 - `history.clear`
 - `history.entries.list`

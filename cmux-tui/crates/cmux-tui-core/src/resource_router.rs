@@ -16,7 +16,6 @@ mod config;
 mod content;
 mod credential;
 mod effects;
-mod helper_storage;
 mod mouse;
 mod open_url;
 mod owner;
@@ -274,7 +273,6 @@ fn dispatch_resource_request(
         OperationOwner::History => crate::history_ops::dispatch(mux, request),
         OperationOwner::BrowserProfile => crate::browser_profile_ops::dispatch(mux, request),
         OperationOwner::Credential => credential::dispatch(mux, request),
-        OperationOwner::HelperStorage => helper_storage::dispatch(mux, request),
         OperationOwner::Config => config::dispatch(mux, request),
         OperationOwner::OpenUrl => open_url::dispatch(mux, request),
         OperationOwner::Stash => crate::state::stash_router::dispatch(mux, request),
@@ -738,7 +736,7 @@ fn finish_notification_effect(
                 "notification.create",
                 crate::resource_api::EARLIER_ATTEMPT_CAUSE,
             );
-            Err(effects::indeterminate_error(idempotency_key, "notification.create"))
+            Err(indeterminate_error(idempotency_key, "notification.create"))
         }
         ResourceEffectPreparation::Execute { .. } => {
             let intent = mux
@@ -815,7 +813,7 @@ fn execute_notification_effect(
                 &format!("the failure outcome commit failed: {commit_error:#}"),
             );
             let _ = mux.mark_resource_effect_indeterminate(idempotency_key);
-            return Err(effects::indeterminate_error(idempotency_key, "notification.create"));
+            return Err(indeterminate_error(idempotency_key, "notification.create"));
         }
         return Err(error);
     }
@@ -922,7 +920,7 @@ fn execute_notification_effect(
                 &format!("the outcome commit failed: {error:#}"),
             );
             let _ = mux.mark_resource_effect_indeterminate(idempotency_key);
-            return Err(effects::indeterminate_error(idempotency_key, "notification.create"));
+            return Err(indeterminate_error(idempotency_key, "notification.create"));
         }
     };
     mux.prune_evicted_notification_reads();
@@ -1042,6 +1040,19 @@ fn workspace_exists(mux: &Mux, workspace: &WorkspacePublicId) -> bool {
     mux.with_state(|state| {
         state.workspaces.iter().any(|candidate| candidate.public_id == *workspace)
     })
+}
+
+fn indeterminate_error(idempotency_key: &str, operation: &str) -> ResourceError {
+    ResourceError::new(
+        "mutation.indeterminate",
+        "the external effect may have run before its outcome was recorded",
+        json!({
+            "idempotency_key":idempotency_key,
+            "operation":operation,
+            "recovery":"inspect_state_then_retry_with_new_key",
+        }),
+        false,
+    )
 }
 
 pub(super) fn mutation_result(

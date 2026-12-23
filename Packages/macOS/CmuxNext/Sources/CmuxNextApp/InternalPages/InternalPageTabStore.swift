@@ -18,7 +18,7 @@ final class InternalPageTabStore {
     @ObservationIgnored let pictures = PageTabPictures()  // the tabs' hover-card pictures
     @ObservationIgnored let closedPictures = ClosedPagePictures() // closed file tabs' last frames, for Reopen Closed Tab
     /// The main window each tab opened in, for its provider's theme scope.
-    @ObservationIgnored private var windows: [String: WindowController] = [:]
+    @ObservationIgnored private(set) var windows: [String: WindowController] = [:]
     /// The daemon tree each pane with page tabs belongs to; watched so the
     /// tabs of a pane closed out of sight close once the tree drops it.
     @ObservationIgnored private var paneStores: [String: DaemonStore] = [:]
@@ -43,13 +43,13 @@ final class InternalPageTabStore {
     }
     /// Store page tabs: each store (or provisional) tab id and the provider
     /// key its view and state live under.
-    @ObservationIgnored private var storeKeys: [String: String] = [:] // written by setKey only: observed per tab, so a shown tab is named again
+    @ObservationIgnored private(set) var storeKeys: [String: String] = [:] // written by setKey only: observed per tab, so a shown tab is named again
     private let observedKeys = ObservedMap<String, String>(sparse: true)
     let documentTitles = PageTabDocumentTitles() // file and folder tabs' names
     /// The daemon tree a store tab is in and whether it is this Mac's (the app sets it; tests leave nil).
     @ObservationIgnored var place: @MainActor (TabModel) -> (store: DaemonStore, local: Bool)? = { _ in nil }
     /// The daemon tree each store page tab belongs to.
-    @ObservationIgnored private var storeTabStores: [String: DaemonStore] = [:]
+    @ObservationIgnored private(set) var storeTabStores: [String: DaemonStore] = [:]
     /// Store page tabs a live tree has listed; gone from it, they closed.
     @ObservationIgnored private var seenLive: Set<String> = []
 

@@ -94,7 +94,9 @@ struct RemoteLayerControlMethodsTests {
         let router = ControlRouter(identity: ControlIdentity(version: "test", build: "1", bundleID: nil, tag: nil, processID: 0),
                                    executor: NoActions(), configuration: .init(requestDeadline: .seconds(30)))
         router.register(RemoteLayerControlMethods.make(panes, appBundle: URL(filePath: "/nonexistent.app"), caller: { _ in nil },
-                                                       hasPane: { $0 != "nowhere" },
+                                                       target: { params in
+                                                           params["pane"] as? String == "nowhere" ? ["error": "no pane nowhere", "code": "not_found"] : nil
+                                                       },
                                                        open: { params, _ in
                                                            opens.panes.append(params["pane"] as? String ?? "")
                                                            return ["tab": "t"]

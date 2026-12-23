@@ -59,7 +59,6 @@ impl ResourceOperation {
                 | Self::ParticipantAvatarGet
                 | Self::CredentialVerify
                 | Self::CredentialMint
-                | Self::HelperStorageOpen
                 | Self::ConversationList
                 | Self::ConversationGet
                 | Self::ConversationHistory
@@ -105,6 +104,7 @@ impl ResourceOperation {
                 | Self::ChatList
                 | Self::SidebarViewGet
                 | Self::ClosedList
+                | Self::ClosedLookup
                 | Self::WindowRecordList
                 | Self::SettingsSchema
                 | Self::SettingsList

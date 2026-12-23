@@ -28,18 +28,19 @@ final class RemoteLayerPageService: InternalPageProvider {
     init(services: AppServices) {
         self.services = services
         panes = RemoteLayerPanes(approvals: RemoteLayerHelperApprovals(storage: .keychain(bundleID: Bundle.main.bundleIdentifier ?? "", login: services.loginKeychain)),
-                                 ownCode: .of(.main), sourcePolicy: .init(settings: { [weak services] in services?.settings }))
+                                 ownCode: .of(.main), sourcePolicy: .init(settings: { [weak services] in services?.settings }), helperTabs: RemoteLayerHelperTabs(defaults: .standard))
         fullWindows = RemoteLayerWindows(panes: panes, host: services)
         panes.onSurfaceRequest = { [weak self, weak services] source in
             guard let self, let services else { return }
             _ = self.open(["focus": false], source: source, services: services)
         }
         panes.onTabChange = { [weak self] key in self?.looks[key, default: 0] += 1; self?.services?.paneController(showingTab: key).map { $0.apply($0.snapshot()) } }
-        panes.tabLink = { [weak services] in services?.linkText(DeepLink(.tab($0))) }
-        panes.storageBackend = .daemon(link: services.daemon.cloudAPILink)
         // A helper's notification goes as `cmux notify`'s, on its tab (PROTOCOL.md, "Notifications and badges").
         panes.onNotify = { [weak services] key, name, title, body in guard let services else { return }; let pane = services.paneController(showingTab: key), note = RemoteLayerPanes.notification(name: name, title: title, body: body), surface = pane.flatMap { pane in services.pages.stripID(showing: key, in: pane).flatMap(pane.tab) }?.surface
             (pane?.daemon ?? services.daemon).send("helper notification") { _ = try await $0.notify(title: note.title, body: note.body, surface: surface, source: "cli") } }
+        panes.tabLink = { [weak services] in services?.linkText(DeepLink(.tab($0))) }
+        panes.isIncognito = { [weak services] key in services.map { $0.pages.isIncognito(key, $0.windows) } ?? true }
+        panes.findTabs = RemoteLayerPanes.findTabs(link: services.daemon.cloudAPILink)
         panes.prompt.isPersonEvent = { [person = PersonInputCheck(sources: services.personInput.sources)] in person.isPerson($0) }
         panes.prompt.anchor = { [weak services] in services?.windows.active?.window ?? services?.windows.controllers.first?.window }
         panes.embedded.startIfAsked(whenShown: { services.launchReveal.whenReady(.tabs, orAfter: .seconds(10), $0) }) { [weak services] in services?.windows.controllers.first?.window }
@@ -67,8 +68,11 @@ final class RemoteLayerPageService: InternalPageProvider {
         services.windows.controllers.lazy.compactMap { $0.content?.paneController(key: key) }.first
     }
 
-    /// Whether a workspace has the `pane` `remoteLayer.open` names, read before the person is asked.
-    func has(_ pane: String, _ services: AppServices) -> Bool { mounted(pane, services) != nil || services.machines.daemons.uniquePane(pane) != nil }
+    /// `remoteLayer.open`'s refusal of a `pane` no workspace has, read before the person is asked; nil when it has a place.
+    func target(_ params: [String: Any], services: AppServices) -> [String: Any]? {
+        guard let key = params["pane"] as? String, mounted(key, services) == nil, services.machines.daemons.uniquePane(key) == nil else { return nil }
+        return RemoteLayerControlMethods.noPane(key)
+    }
 
     /// `remoteLayer.open` with `fullWindow`, its helper admitted. The creation runs over several turns: each keeps the caller's word about the person's view.
     func openWindow(_ source: RemoteLayerHelperSource, focus: Bool, once: RemoteLayerHelperSigner?) async -> [String: Any] {
@@ -101,7 +105,9 @@ final class RemoteLayerPageService: InternalPageProvider {
         if let window, services.pages.openStoreTab(.remoteLayer, in: pane, window: window, focus: focus, key: key, created: nil) != nil {
             return ["tab": key]
         }
-        services.pages.openAppTab(.remoteLayer, key, in: pane, focus: focus)
+        services.pages.open(.remoteLayer, in: pane.paneKey, of: pane.daemon.store, after: pane.stripModel.selectedID?.rawValue, window: window, key: key)
+        pane.apply(pane.snapshot())
+        if focus { services.pages.reveal(key, in: pane) }
         return ["tab": key]
     }
 }

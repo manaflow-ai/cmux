@@ -470,31 +470,57 @@ pub(crate) fn group_member_holding_tab(
     Ok(None)
 }
 
-/// Whether `tab` is live in an ephemeral (incognito) workspace. Its content
-/// never moves to a normal one (`ephemeral_moves`), so the answer lasts.
-pub(crate) fn tab_is_incognito(connection: &Connection, tab: &str) -> anyhow::Result<bool> {
-    Ok(connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM resource_tabs AS t
-                       JOIN resource_panes AS p ON p.public_id = t.pane_id
-                       JOIN resource_screens AS s ON s.public_id = p.screen_id
-                       JOIN workspace_state AS w ON w.workspace_id = s.workspace_id
-                       WHERE t.public_id = ?1 AND t.deleted_revision IS NULL AND w.ephemeral != 0)",
-        [tab],
-        |row| row.get(0),
-    )?)
-}
-
-/// Whether `tab` is live, or a closed group or a stash still names it. Reads
-/// the records' text, so it errs on the side of yes.
-pub(crate) fn tab_can_come_back(connection: &Connection, tab: &str) -> anyhow::Result<bool> {
-    // A `tab_` id is lowercase hex after its prefix: no LIKE wildcard in it.
-    anyhow::ensure!(crate::helper_storage::is_tab_id(tab), "bad request: not a tab id");
-    Ok(connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM resource_tabs
-                       WHERE public_id = ?1 AND deleted_revision IS NULL)
-             OR EXISTS(SELECT 1 FROM closed_groups WHERE record_json LIKE '%' || ?1 || '%')
-             OR EXISTS(SELECT 1 FROM stashed_groups WHERE record_json LIKE '%' || ?1 || '%')",
-        [tab],
-        |row| row.get(0),
-    )?)
+/// Where each of `tabs` (`tab_` ids) is, for `closed.lookup`:
+/// - `open`: a live tab;
+/// - `reopenable`: closed, and a closed group or a stash still names it. Only
+///   those give a tab its id back (`tab_strip::reopen_identity`);
+/// - `gone`: this registry retired it and nothing names it, so nothing can
+///   bring it back;
+/// - `unknown`: this registry never had it.
+///
+/// The records are read as text, once for all of `tabs`: a mention anywhere
+/// keeps a tab from being `gone`, and so does a record that cannot be read
+/// (the whole lookup fails).
+pub(crate) fn tab_statuses(connection: &Connection, tabs: &[&str]) -> anyhow::Result<Vec<Value>> {
+    let mut live = connection
+        .prepare("SELECT deleted_revision IS NULL FROM resource_tabs WHERE public_id = ?1")?;
+    let mut statuses = Vec::with_capacity(tabs.len());
+    let mut retired = HashSet::new();
+    for tab in tabs {
+        let status = match live.query_row([tab], |row| row.get::<_, bool>(0)).optional()? {
+            Some(true) => "open",
+            Some(false) => {
+                retired.insert(*tab);
+                "gone"
+            }
+            None => "unknown",
+        };
+        statuses.push((*tab, status));
+    }
+    let mut reopenable = HashSet::new();
+    if !retired.is_empty() {
+        let mut records = connection.prepare(
+            "SELECT record_json FROM closed_groups UNION ALL SELECT record_json FROM stashed_groups",
+        )?;
+        let mut rows = records.query([])?;
+        while let Some(row) = rows.next()? {
+            let record = row.get::<_, String>(0)?;
+            for (start, _) in record.match_indices("tab_") {
+                let named = &record[start..];
+                let end = named[4..]
+                    .find(|c: char| !c.is_ascii_hexdigit())
+                    .map_or(named.len(), |i| i + 4);
+                if let Some(tab) = retired.get(&named[..end]) {
+                    reopenable.insert(*tab);
+                }
+            }
+        }
+    }
+    Ok(statuses
+        .into_iter()
+        .map(|(tab, status)| {
+            let status = if reopenable.contains(tab) { "reopenable" } else { status };
+            json!({"tab": tab, "status": status})
+        })
+        .collect())
 }

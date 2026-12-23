@@ -43,10 +43,11 @@ pub(super) const SEE: [&str; 35] = [
 ];
 
 /// Refused at every level: only a person in cmux may. Sorted (binary search).
-pub(super) const NEVER: [&str; 76] = [
+pub(super) const NEVER: [&str; 74] = [
     "browser_import.read",
     "classic_import.plan",
     "classic_import.record",
+    "closed.lookup",
     "cloud.machine.chat_access",
     "cloud.machine.chat_secrets",
     "cloud.machine.share_chat",
@@ -98,9 +99,6 @@ pub(super) const NEVER: [&str; 76] = [
     "credential.verify",
     "frontend_projection.put",
     "git.review.post",
-    "helper_storage.delete",
-    "helper_storage.open",
-    "helper_storage.write",
     "history.backups.purge",
     "history.trail.record",
     "history.visit.import",

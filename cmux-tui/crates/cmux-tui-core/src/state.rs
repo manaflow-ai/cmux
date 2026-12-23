@@ -45,6 +45,8 @@ mod closed_history_tests;
 #[cfg(test)]
 mod closed_layout_tests;
 mod closed_page_first;
+#[cfg(test)]
+mod closed_lookup_tests;
 pub(crate) mod closed_pane_chain;
 #[cfg(test)]
 mod closed_pane_chain_tests;
@@ -80,8 +82,6 @@ mod group_pin_tests;
 mod group_reuse_tests;
 #[cfg(test)]
 mod group_update_latency_tests;
-#[cfg(test)]
-mod helper_storage_lifetime_tests;
 pub(crate) mod home;
 pub(crate) mod home_store;
 #[cfg(test)]

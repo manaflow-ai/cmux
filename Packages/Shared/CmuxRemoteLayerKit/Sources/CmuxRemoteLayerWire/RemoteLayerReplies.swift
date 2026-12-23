@@ -6,21 +6,17 @@ extension RemoteLayerMessage {
     /// The helper is up: its protocol version, pid and a display name for the tab. `fenceInbox` (optional) is the
     /// bootstrap name where the helper takes resize fences with deadlines (``RemoteLayerFenceInbox``); without it cmux
     /// resizes the pane without fences. (An earlier draft named an inbox for fences without deadlines `fenceService`:
-    /// cmux sends that one nothing.) `storage` (optional): the helper takes what it saved through cmux
-    /// (``StorageContents``), so cmux opens its surfaces with it and sends ``RemoteLayerMessage/storage(_:)``.
+    /// cmux sends that one nothing.)
     public struct Ready: Codable, Equatable, Sendable {
         public var version: Int
         public var pid: Int32
         public var name: String
         public var fenceInbox: String?
-        public var storage: Bool?
-        public init(version: Int = remoteLayerProtocolVersion, pid: Int32, name: String, fenceInbox: String? = nil,
-                    storage: Bool? = nil) {
+        public init(version: Int = remoteLayerProtocolVersion, pid: Int32, name: String, fenceInbox: String? = nil) {
             self.version = version
             self.pid = pid
             self.name = name
             self.fenceInbox = fenceInbox
-            self.storage = storage
         }
     }
 

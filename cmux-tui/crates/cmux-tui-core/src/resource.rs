@@ -166,12 +166,6 @@ pub enum ResourceOperation {
     CredentialMint,
     #[serde(rename = "credential.rotate")]
     CredentialRotate,
-    #[serde(rename = "helper_storage.open")]
-    HelperStorageOpen,
-    #[serde(rename = "helper_storage.write")]
-    HelperStorageWrite,
-    #[serde(rename = "helper_storage.delete")]
-    HelperStorageDelete,
     #[serde(rename = "conversation.list")]
     ConversationList,
     #[serde(rename = "conversation.get")]
@@ -462,6 +456,8 @@ pub enum ResourceOperation {
     OriginConfirmationIssue,
     #[serde(rename = "closed.list")]
     ClosedList,
+    #[serde(rename = "closed.lookup")]
+    ClosedLookup,
     #[serde(rename = "closed.delete")]
     ClosedDelete,
     #[serde(rename = "closed.reopen")]
@@ -890,7 +886,6 @@ pub use name_index::{PublicSlotIndexes, resolve_name};
 #[path = "resource/wire_name_tests.rs"]
 mod resource_operation_wire_name_tests;
 mod scope;
-mod tab_identity;
 mod wire_decimal;
 mod wire_name;
 
@@ -900,7 +895,6 @@ pub use envelope::{
 };
 use hex::encode_hex;
 pub use journal::{ResourceDelta, ResourceDeltaBatch, ResourceJournal};
-pub use tab_identity::TabResourceIdentity;
 pub use wire_decimal::WireDecimal;
 
 macro_rules! public_id {
@@ -983,6 +977,39 @@ public_id!(FrontendProjectionPublicId, "projection");
 public_id!(PairingRequestPublicId, "pairing");
 public_id!(SidebarViewPublicId, "sidebar_view");
 public_id!(SidebarPluginPublicId, "sidebar_plugin");
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TabResourceIdentity {
+    pub tab_id: TabPublicId,
+    pub content_id: ContentPublicId,
+}
+
+impl TabResourceIdentity {
+    pub fn new(tab_id: TabPublicId, content_id: ContentPublicId) -> Self {
+        Self { tab_id, content_id }
+    }
+
+    pub fn persisted_terminal(tab_id: TabPublicId, terminal_id: TerminalPublicId) -> Self {
+        Self::new(tab_id, ContentPublicId::Terminal(terminal_id))
+    }
+
+    pub fn persisted_browser(tab_id: TabPublicId, browser_id: BrowserPublicId) -> Self {
+        Self::new(tab_id, ContentPublicId::Browser(browser_id))
+    }
+
+    pub fn terminal(terminal_id: Option<TerminalPublicId>) -> Result<Self, ResourceError> {
+        let terminal_id = match terminal_id {
+            Some(terminal_id) => terminal_id,
+            None => TerminalPublicId::random()?,
+        };
+        Ok(Self::persisted_terminal(TabPublicId::random()?, terminal_id))
+    }
+
+    pub fn browser() -> Result<Self, ResourceError> {
+        Ok(Self::persisted_browser(TabPublicId::random()?, BrowserPublicId::random()?))
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "id", rename_all = "lowercase")]

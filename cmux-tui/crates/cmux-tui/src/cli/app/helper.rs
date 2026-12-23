@@ -66,11 +66,10 @@ With --full-window the helper gets a row of its own in the sidebar and fills
 the window, with no tabs, as Chief does; what you open there opens beside it.
 The row and its helper come back when cmux starts again; close it as any
 workspace (`cmux workspace close <workspace>`, the id `open` prints).
-Opening a helper again adds a tab with a state of its own; `state` prints each
-tab's `link`, which shows that tab again and reopens it once closed, with what
-the helper saved for it. `remove` asks nothing; the helper's tabs stop showing
-it, and what it saved stays for the day you add it again (delete it in
-Settings > Extensions > Helper Apps). `reload` restarts a helper's tabs on the build you just made on
+`state` prints each tab's `link`, which shows that tab again and reopens it once
+closed.
+`remove` asks nothing; the helper's tabs stop
+showing it. `reload` restarts a helper's tabs on the build you just made on
 this Mac (it grants nothing: a new build shows in Preview, which none of your
 input reaches, until you choose Use This Build). `access` prints what an added
 helper may do with cmux itself: `none`, `see` (read workspaces, panes, tabs,

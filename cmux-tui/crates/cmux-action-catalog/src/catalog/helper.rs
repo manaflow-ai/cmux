@@ -134,7 +134,7 @@ pub static ACTIONS: &[Action] = &[
         id: "helper.remove",
         group: GROUP,
         title: t("ActionCatalog", "action.helper.remove", "Remove Helper App…"),
-        description: Some("Removes an added helper app (helper: its id, name or path) from cmux; its open tabs stop showing it. Removing only narrows what cmux trusts, so it asks nothing; the app stays on disk, and so does what it saved in cmux, which only the person deletes, in Settings."),
+        description: Some("Removes an added helper app (helper: its id, name or path) from cmux; its open tabs stop showing it. Removing only narrows what cmux trusts, so it asks nothing; the app stays on disk."),
         keywords: &["helper", "app", "remove", "forget", "untrust", "pane"],
         category: "pane",
         symbol: "xmark.app",

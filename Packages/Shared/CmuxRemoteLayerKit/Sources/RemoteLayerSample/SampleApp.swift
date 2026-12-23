@@ -15,7 +15,7 @@ import CmuxRemoteLayerKit
 // It is a v2 helper: one process serves every pane opened on it (Open Another Pane asks cmux for one more), declares
 // CMUXHelperBackground in its embedded Info.plist (Info.plist beside Package.swift), and logs its lifecycle to
 // ~/Library/Logs/cmux-helper-sample/<pid>.log (SampleLifecycleLog.swift).
-// Each pane keeps its own presses, checkbox, slider and text, and all share the menu's choice (SampleState.swift).
+// Each pane keeps its presses, checkbox, slider and text in a file of the sample's own, named by its tab (SampleState.swift).
 
 @main
 enum SampleMain {
@@ -28,6 +28,7 @@ enum SampleMain {
         }
         if let delay = argument("--start-delay").flatMap(Double.init) { Thread.sleep(forTimeInterval: delay) }
         var panes = 0
+        let files = SampleFiles()
         weak var running: RemoteLayerHelper?
         let helper = RemoteLayerHelper(name: "Sample Helper") { open, cmux in
             panes += 1
@@ -35,9 +36,9 @@ enum SampleMain {
             func has(_ flag: String) -> Bool { flags.has(flag) }
             if has("--glass"), let glass = SampleGlass.surface(opaqueCanvas: has("--opaque-canvas")) { return glass }
             let view = SampleView(frame: NSRect(x: 0, y: 0, width: 640, height: 480))
-            view.showPane(open.id, number: panes, instance: open.instance)
+            view.showPane(open.id, number: panes, tab: open.instance)
             view.onOpenAnother = { running?.requestSurface(args: ["--from", open.id]) }
-            let surface = RemoteLayerSurface(view: view, open: open)
+            let surface = RemoteLayerSurface(view: view)
             surface.onTheme = { view.apply($0) }
             surface.onFocus = { view.log($0 ? "focus: pane has the keyboard" : "focus: keyboard left the pane") }
             if open.args.contains("--resize-markers") { view.showResizeMarkers() }
@@ -55,12 +56,16 @@ enum SampleMain {
             view.attentionRow.follow(surface)
             view.onTitle = { [weak surface] in surface?.setTitle($0) }
             view.onContent = { [weak surface] in surface?.contentDidChange() }
-            if let running { view.keep(in: surface, shared: running.storage) }
+            view.keep(open.instance, link: open.link.flatMap(URL.init), temporary: open.temporary, in: files)
             return surface
         }
         running = helper
         let lifecycle = SampleLifecycleLog()
         lifecycle.follow(helper)
+        helper.cleanUpTabs(saved: { files.links }, delete: { link in
+            files.delete(link)
+            lifecycle.write("tab gone \(link.absoluteString)")
+        })
         helper.run()
     }
 }
@@ -82,7 +87,7 @@ final class SampleView: NSView, NSTextFieldDelegate {
     let button = NSButton(title: "Press Me", target: nil, action: nil)
     let checkbox = NSButton(checkboxWithTitle: "Checkbox", target: nil, action: nil)
     let slider = NSSlider(value: 0.5, minValue: 0, maxValue: 1, target: nil, action: nil)
-    let popup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let popup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let canvas = GestureCanvas()
     private let dropZone = DropZone()
     private let hoverZone = HoverZone()
@@ -274,8 +279,8 @@ final class SampleView: NSView, NSTextFieldDelegate {
     }
 
     /// Which pane of this process this view is: every pane shows the same pid, each its own id.
-    func showPane(_ id: String, number: Int, instance: String?) {
-        subtitle.stringValue = "Pane \(number) of process \(getpid()), \(instance ?? "no lasting tab")"
+    func showPane(_ id: String, number: Int, tab: String?) {
+        subtitle.stringValue = "Pane \(number) of process \(getpid()), \(tab ?? "no lasting tab")"
         log("pane \(number): surface \(id)")
     }
 
@@ -298,7 +303,7 @@ final class SampleView: NSView, NSTextFieldDelegate {
 
     @objc private func toggled() { log("checkbox: \(checkbox.state == .on ? "on" : "off")"); save?() }
     @objc private func slid() { log(String(format: "slider: %.2f", slider.doubleValue)); save?() }
-    @objc private func picked() { log("popup: \(popup.titleOfSelectedItem ?? "")"); save?() }
+    @objc private func picked() { log("popup: \(popup.titleOfSelectedItem ?? "")") }
 
     @objc private func crashNow() {
         log("crash: raising SIGSEGV")

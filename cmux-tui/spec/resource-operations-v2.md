@@ -35,13 +35,12 @@ correlation, and idempotency metadata.
 | `browser_profile` | 2 | `browser.profile.create`, `browser.profile.list` |
 | `chief` | 15 | `chief.automation.list`, `chief.automation.update`, `chief.engine.get`, `chief.engine.set`, `chief.profile.adopt`, `chief.profile.avatar.get`, `chief.profile.avatar.set`, `chief.profile.create`, `chief.profile.delete`, `chief.profile.get`, `chief.profile.history`, `chief.profile.list`, `chief.profile.undo`, `chief.profile.update`, `chief.stop` |
 | `client` | 8 | `client.cell_pixels.set`, `client.detach`, `client.get`, `client.list`, `client.metadata.update`, `client.sizing.release`, `client.sizing.set`, `origin.confirmation.issue` |
-| `closed` | 3 | `closed.delete`, `closed.list`, `closed.reopen` |
+| `closed` | 4 | `closed.delete`, `closed.list`, `closed.lookup`, `closed.reopen` |
 | `conversation` | 8 | `conversation.draft`, `conversation.events`, `conversation.get`, `conversation.history`, `conversation.list`, `conversation.search`, `conversation.send`, `conversation.typing` |
 | `credential` | 3 | `credential.mint`, `credential.rotate`, `credential.verify` |
 | `diff` | 5 | `diff.comments.delete`, `diff.comments.list`, `diff.comments.save`, `diff.comments.send`, `diff.comments.thread` |
 | `frontend_projection` | 2 | `frontend_projection.get`, `frontend_projection.put` |
 | `git` | 21 | `git.branches`, `git.checkpoint.create`, `git.checkpoint.diff`, `git.checkpoint.get`, `git.checkpoint.list`, `git.checkpoint.pin`, `git.checkpoint.unpin`, `git.commit`, `git.diff`, `git.files.list`, `git.files.search`, `git.fingerprint`, `git.push`, `git.review.comment`, `git.review.post`, `git.review.start`, `git.status`, `git.worktree.apply`, `git.worktree.create`, `git.worktree.remove`, `git.worktree.setup` |
-| `helper_storage` | 3 | `helper_storage.delete`, `helper_storage.open`, `helper_storage.write` |
 | `keybinding` | 4 | `keybindings.get`, `keybindings.remove`, `keybindings.reset`, `keybindings.set` |
 | `machine` | 2 | `machine.get`, `machine.list` |
 | `notification` | 4 | `notification.ack`, `notification.clear`, `notification.create`, `notification.list` |

@@ -49,7 +49,6 @@ extension RemoteLayerPanes {
         let launcher = RemoteLayerHelperLauncher(running: helpers, approvals: approvals, ownCode: ownCode, sourcePolicy: sourcePolicy)
         let runtime = RemoteLayerHelperRuntime(source: source, launcher: launcher)
         runtime.owner = self
-        runtime.storage = storage
         runtime.quitting = shuttingDown
         lifecycle.configure(runtime)
         runtime.onSurfaceRequest = { [weak self, weak runtime] request in

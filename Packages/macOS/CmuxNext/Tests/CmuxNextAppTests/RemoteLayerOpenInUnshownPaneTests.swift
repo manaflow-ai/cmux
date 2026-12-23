@@ -36,7 +36,7 @@ struct RemoteLayerOpenInUnshownPaneTests {
                 return
             }
 
-            #expect(pages.has(pane.id, services), "the pane has a place for the tab")
+            #expect(pages.target(["pane": pane.id], services: services) == nil, "the pane has a place for the tab")
             let reply = pages.open(["pane": pane.id, "empty": true, "focus": true], source: nil, services: services)
             let tab = try #require(reply["tab"] as? String, "the open was refused: \(reply)")
             #expect(reply["parked"] as? Bool == true, "a focus asked for a pane no window shows is said to be parked: \(reply)")
@@ -53,14 +53,15 @@ struct RemoteLayerOpenInUnshownPaneTests {
 
             // Named by its resource id, the same pane takes a second tab.
             if let resource = pane.resourceID?.rawValue {
-                #expect(pages.has(resource, services))
+                #expect(pages.target(["pane": resource], services: services) == nil)
                 let second = pages.open(["pane": resource, "empty": true], source: nil, services: services)
                 #expect(second["tab"] is String)
                 #expect(second["parked"] as? Bool == true, "parked whether or not a focus was asked for")
                 try await PasswordManagerRouteTests.until { pane.tabs.count == before + 2 }
             }
 
-            #expect(!pages.has("no-such-pane", services))
+            let nowhere = pages.target(["pane": "no-such-pane"], services: services)
+            #expect(nowhere?["code"] as? String == "not_found")
             #expect(pages.open(["pane": "no-such-pane", "empty": true], source: nil, services: services)["code"] as? String == "not_found")
 
             // A pane a window shows takes the tab where the person is: not parked.

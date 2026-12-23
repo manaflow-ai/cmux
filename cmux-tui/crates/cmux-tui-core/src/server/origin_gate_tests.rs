@@ -164,44 +164,21 @@ fn only_the_verified_app_mints_and_rotates() {
     mux.shutdown();
 }
 
-/// The app names the helper it verified, so no other connection may name one:
-/// not a plain local one (an agent, a script, a helper's own), not a request
-/// that carries a credential.
+/// The app asks where a tab is for a helper, only about tabs it gave that
+/// helper; any other connection could ask about any tab.
 #[test]
-fn only_the_verified_app_opens_a_helpers_storage() {
-    let mux = mux("helper-storage-owner");
-    let helper = "h0123456789abcdef0123456789abcdef";
-    let request = |operation: &str, key: Option<&str>| {
-        let mut params = json!({"machine": "current", "session": "current", "helper": helper});
-        if operation == "helper_storage.write" {
-            params["changes"] = json!({"a": 1});
-        }
-        v2(operation, params, key, None)
-    };
-    let requests = [
-        request("helper_storage.open", None),
-        request("helper_storage.write", Some("helper-storage-write")),
-        request("helper_storage.delete", Some("helper-storage-delete")),
-    ];
-    let (plain, app) = (connect(&mux), verified_app(&mux, "token:20.2"));
-    for request in &requests {
-        assert_forbidden(&send(&mux, &plain, request));
-        assert_eq!(send(&mux, &app, request)["ok"], true, "{request}");
-    }
-    let minted = send(
-        &mux,
-        &app,
-        &v2(
-            "credential.mint",
-            json!({"machine": "current", "session": "current", "helper": "hk", "access": "control"}),
-            None,
-            None,
-        ),
+fn only_the_verified_app_looks_up_tabs() {
+    let mux = mux("closed-lookup-owner");
+    let tab = format!("tab_{}", "0".repeat(32));
+    let lookup = v2(
+        "closed.lookup",
+        json!({"machine": "current", "session": "current", "tabs": [tab]}),
+        None,
+        None,
     );
-    let mut credentialed = requests[0].clone();
-    credentialed["credential"] = minted["result"]["credential"].clone();
-    assert!(credentialed["credential"].is_string(), "{minted}");
-    assert_eq!(send(&mux, &app, &credentialed)["ok"], false);
+    assert_forbidden(&send(&mux, &connect(&mux), &lookup));
+    let answer = send(&mux, &verified_app(&mux, "token:20.2"), &lookup);
+    assert_eq!(answer["ok"], true, "{answer}");
     mux.shutdown();
 }
 

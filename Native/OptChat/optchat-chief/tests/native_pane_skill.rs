@@ -31,10 +31,9 @@ fn the_native_pane_skill_ships_to_every_chief() {
     // waits for the person's click, then a look at the pane's picture and the iteration.
     let steps = [
         ".package(path: \"CmuxRemoteLayerKit\")",
-        // Several tabs of one app, each with its own saved state, by default.
-        "@CmuxStorage(\"count\")",
-        "RemoteLayerHelper(name: \"$NAME\") { open, cmux in",
-        "RemoteLayerSurface(rootView: ContentView())",
+        "RemoteLayerApplication.shared",
+        "NSHostingView(rootView: ContentView())",
+        "RemoteLayerHelper(name: \"$NAME\", view: view)",
         "--version | awk '$1 == \"app\"",
         "sparse-checkout set --no-cone /Packages/Shared/CmuxRemoteLayerKit/",
         "--depth 1 --filter=blob:none origin \"$COMMIT\"",
@@ -67,9 +66,6 @@ fn the_native_pane_skill_ships_to_every_chief() {
         "not_responding",
         "protocol",
         "onLiveResize",
-        "scope: .shared",
-        "surface.storage",
-        "surface.link",
         "sizingOptions = []",
         // The pane sizes the view: never a minimum past a pane's, and the shot shows the result.
         "Never give the view a minimum size larger",

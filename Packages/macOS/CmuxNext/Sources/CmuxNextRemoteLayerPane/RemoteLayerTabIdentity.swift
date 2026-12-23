@@ -7,14 +7,16 @@ public final class RemoteLayerTabIdentity {
         /// The daemon makes the tab: its id comes with the reply.
         case creating
         /// The daemon's tab `id`. `lasting`: on this Mac's daemon, so this cmux finds it again; a tab of another
-        /// machine's workspace never starts this Mac's program again, so nothing is kept for it.
+        /// machine's workspace never starts this Mac's program again.
         case tab(String, lasting: Bool)
         /// A tab of this app only, gone when it closes.
         case appOnly
     }
 
     public private(set) var place: Place = .appOnly
-    private var waiters: [CheckedContinuation<String?, Never>] = []
+    /// Whether the tab is in an incognito window, read as its pane opens.
+    var isIncognito: @MainActor () -> Bool = { false }
+    private var waiting: [@MainActor () -> Void] = []
 
     /// The id `cmux tab` commands know the tab by; nil when it has none (yet).
     var storeTab: String? {
@@ -31,14 +33,13 @@ public final class RemoteLayerTabIdentity {
     func set(_ place: Place) {
         self.place = place
         guard place != .creating else { return }
-        let waiting = waiters
-        waiters = []
-        for waiter in waiting { waiter.resume(returning: instance) }
+        let ready = waiting
+        waiting = []
+        for body in ready { body() }
     }
 
-    /// The tab's lasting id once the daemon made the tab.
-    func settled() async -> String? {
-        guard place == .creating else { return instance }
-        return await withCheckedContinuation { waiters.append($0) }
+    /// Runs `body` once the daemon made the tab: now, unless it still does.
+    func whenSettled(_ body: @escaping @MainActor () -> Void) {
+        if place == .creating { waiting.append(body) } else { body() }
     }
 }

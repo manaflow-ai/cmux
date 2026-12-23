@@ -126,7 +126,9 @@ final class MacScreenPageService: InternalPageProvider {
         if let window, services.pages.openStoreTab(.macScreen, in: pane, window: window, focus: focus, key: key, created: onCreated) != nil {
             return key
         }
-        services.pages.openAppTab(.macScreen, key, in: pane, focus: focus)
+        services.pages.open(.macScreen, in: pane.paneKey, of: pane.daemon.store, after: pane.stripModel.selectedID?.rawValue, window: window, key: key)
+        pane.apply(pane.snapshot())
+        if focus { services.pages.reveal(key, in: pane) }
         made?()
         return key
     }

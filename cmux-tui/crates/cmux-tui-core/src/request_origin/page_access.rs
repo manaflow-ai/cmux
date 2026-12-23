@@ -387,10 +387,8 @@ const fn access(operation: Op) -> Access {
         | Op::CredentialVerify
         | Op::CredentialMint
         | Op::CredentialRotate
-        // Nor what a helper app saved.
-        | Op::HelperStorageOpen
-        | Op::HelperStorageWrite
-        | Op::HelperStorageDelete
+        // Nor asks where a tab is by its id: the app does, for a helper's own.
+        | Op::ClosedLookup
         // A page never controls the Chief (including owner-only Continue and
         // Retry turn actions).
         | Op::ChiefEngineGet

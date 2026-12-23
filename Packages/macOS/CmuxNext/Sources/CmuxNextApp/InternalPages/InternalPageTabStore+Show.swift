@@ -72,13 +72,6 @@ extension InternalPageTabStore {
         return window.topPages.views[route] as? InternalPageView
     }
 
-    /// Adds `key`, an app-only tab of `page` its provider set up, after `pane`'s selected tab (its daemon holds no page tabs); `focus` selects and focuses it.
-    func openAppTab(_ page: InternalPageID, _ key: String, in pane: PaneController, focus: Bool) {
-        open(page, in: pane.paneKey, of: pane.daemon.store, after: pane.stripModel.selectedID?.rawValue, window: pane.services.windowController(showing: pane), key: key)
-        pane.apply(pane.snapshot())
-        if focus { reveal(key, in: pane) }
-    }
-
     func reveal(_ key: String, in pane: PaneController) {
         pane.select(StripTabID(key))
         pane.focusContent()

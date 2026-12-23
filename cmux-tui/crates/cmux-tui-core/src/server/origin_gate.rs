@@ -207,7 +207,7 @@ pub(super) fn peer_session_id(_pid: u32) -> Option<u32> {
     None
 }
 
-/// `credential.mint`, `credential.rotate` and `helper_storage.*` require the verified frontend.
+/// `credential.mint`, `credential.rotate` and `closed.lookup` require the verified frontend.
 /// Unknown, terminal-bound and other local peers fail closed. Acpmux treats a
 /// mint refusal as non-fatal until the frontend can delegate mint authority.
 fn check_credential_owner(
@@ -221,11 +221,9 @@ fn check_credential_owner(
         ResourceOperation::CredentialMint | ResourceOperation::CredentialRotate => {
             "minting and rotating launch credentials is for the owner's own connection only"
         }
-        // The app names the helper it verified; a helper never names itself.
-        ResourceOperation::HelperStorageOpen
-        | ResourceOperation::HelperStorageWrite
-        | ResourceOperation::HelperStorageDelete => {
-            "what helper apps saved is for the cmux app's own connection only"
+        // The app asks for a helper, and only about tabs it gave that helper.
+        ResourceOperation::ClosedLookup => {
+            "looking up tabs by id is for the cmux app's own connection only"
         }
         _ => return Ok(()),
     };

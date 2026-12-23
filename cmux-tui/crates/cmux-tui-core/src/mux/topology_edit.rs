@@ -2,7 +2,6 @@
 //! control protocol and the in-process TUI (moved out of mux.rs for P8
 //! landing 3a): each names the actor it acts as.
 
-use super::focus::ring_step;
 use super::*;
 
 impl Mux {
