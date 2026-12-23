@@ -124,7 +124,8 @@ export function helperChipWords(
   const detail = helper.detail && helper.detail !== helper.label ? helper.detail : undefined;
   const named = helperDisplayTitle(helper);
   const title = written !== undefined && named !== undefined && isHelperIdText(written, helper) ? named : undefined;
-  const words = title === undefined ? { tip: helper.label, under: detail } : { title, tip: helper.label, under: detail };
+  const words =
+    title === undefined ? { tip: helper.label, under: detail } : { title, tip: helper.label, under: detail };
   return (title ?? written?.trim()) === helper.label ? { ...words, tip: detail, under: undefined } : words;
 }
 

@@ -28,7 +28,10 @@ export function HelperLinkChip({
   const accessibleName = detail ? `${helper.label} — ${detail}` : helper.label;
 
   // The tooltip shows only when it adds what the chip does not already show (role/title or task detail).
-  const { title, tip, under } = helperChipWords(helper, written ?? (typeof children === "string" ? children : undefined));
+  const { title, tip, under } = helperChipWords(
+    helper,
+    written ?? (typeof children === "string" ? children : undefined),
+  );
 
   return (
     // tooltip-allow: disabled when the chip already displays the helper's title with no extra detail; otherwise names the helper role/title or task detail

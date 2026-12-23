@@ -555,13 +555,13 @@ export function chooseDisclosure(choice: {
   links?: DisclosureLinks;
   around?: readonly string[];
 }): void {
-  const { key, next, rowId, links = NO_LINKS, around = NONE } = choice;
+  const { key, next, rowId, links = NO_LINKS, around = [] } = choice;
   const sessionId = choice.sessionId || DEFAULT_SESSION;
   for (const fold of around)
     if (read(sessionId, fold) === undefined) save(sessionId, fold, true, rowId === undefined ? undefined : [rowId]);
-  const joined = (keys: readonly string[] | undefined) => (keys ?? NONE).join("\n");
-  const { passesDown, members, closedBy, thoughts } = links;
-  applyChoice(sessionId, key, next, rowId, joined(passesDown), joined(members), joined(closedBy), joined(thoughts));
+  const down = joinLinks(links.passesDown);
+  const thoughts = joinLinks(links.thoughts);
+  applyChoice(sessionId, key, next, rowId, down, joinLinks(links.members), joinLinks(links.closedBy), thoughts);
 }
 
 /**
