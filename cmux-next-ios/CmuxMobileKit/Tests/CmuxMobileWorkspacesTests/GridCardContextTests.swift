@@ -1,6 +1,8 @@
 #if os(iOS)
+import Observation
 import SwiftUI
 import Testing
+import UIKit
 @testable import CmuxMobileWorkspaces
 @testable import CmuxTabsKit
 
@@ -78,6 +80,81 @@ import Testing
         #expect(weakSource != nil)
         live.context = nil
         #expect(weakSource == nil)
+    }
+
+    // MARK: The lifted card
+
+    static let page = CGSize(width: 402, height: 874)
+
+    /// A tab whose card is a picture drawn at the page's size, as a chat's is: 40 pt of red at its
+    /// left edge, 40 pt of blue at its right, and a green row 100 pt down, which `offset` 100 puts
+    /// at the card's top.
+    @Observable @MainActor final class PictureSource: TabsDataSource {
+        var tabs = [TabsKitTab(id: "t", kind: .web, title: "T", address: .title("T"), features: [.pageMenu])]
+        var activeTabID: TabsKitTab.ID? = "t"
+        var newTabOptions = [TabsKitNewTabOption(id: "web", title: "New Tab", systemImage: "plus", kind: .web)]
+        @ObservationIgnored var offset: CGFloat = 0
+
+        func activate(_ id: TabsKitTab.ID) { activeTabID = id }
+        func close(_ id: TabsKitTab.ID) async -> Bool { false }
+        func createTab(_ option: TabsKitNewTabOption) async -> TabsKitTab.ID? { nil }
+        func content(for tab: TabsKitTab, context: TabsKitContentContext) -> some View { Color.clear }
+        func cardContentOffset(for id: TabsKitTab.ID, visibleHeight: CGFloat) -> CGFloat { offset }
+        func card(for tab: TabsKitTab) -> some View {
+            ZStack(alignment: .topLeading) {
+                Color.white
+                Color.green.frame(height: 40).offset(y: 100)
+                Color.red.frame(width: 40)
+                Color.blue.frame(width: 40).offset(x: GridCardContextTests.page.width - 40)
+            }
+            .frame(width: GridCardContextTests.page.width, height: GridCardContextTests.page.height)
+        }
+    }
+
+    private enum Ink { case red, green, blue, white, other }
+
+    /// The preview of a card 177 x 249, drawn, and the color at `points`.
+    private func lifted(_ source: PictureSource, at points: [CGPoint]) throws -> [Ink] {
+        let card = CGRect(x: 0, y: 0, width: 177, height: 249)
+        let context = GridCardContext(
+            source: source, swipes: CardSwipeState(),
+            layout: OverviewLayout(size: Self.page, safeTop: 62, safeBottom: 34, count: 1),
+            theme: TabsKitTheme(), selecting: false, gridInteractive: true, swipeInteractive: true, hiddenTabId: nil,
+            selection: .constant(TabSelection()), dragging: .constant(nil), selectingMode: .constant(false),
+            onSelect: { _ in }, onClose: { _ in false }, onQueueSelect: { _ in })
+        let image = try #require(TabsKitStill.image(context.cardMenuPreview(source.tabs[0], card: card, scale: 1),
+                                                    layout: card.size, scale: 1))
+        let cg = try #require(image.cgImage)
+        return try points.map { point in
+            var pixel = [UInt8](repeating: 0, count: 4)
+            let bitmap = try #require(CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                                space: CGColorSpaceCreateDeviceRGB(),
+                                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            bitmap.draw(cg, in: CGRect(x: -point.x, y: point.y + 1 - CGFloat(cg.height),
+                                       width: CGFloat(cg.width), height: CGFloat(cg.height)))
+            let (r, g, b) = (pixel[0], pixel[1], pixel[2])
+            if r > 200, g > 200, b > 200 { return .white }
+            if r > 150, g < 130, b < 130 { return .red }
+            if b > 150, r < 130 { return .blue }
+            if g > 150, r < 130 { return .green }
+            return .other
+        }
+    }
+
+    /// Long press: the lifted card shows what the card showed, the whole width of the page scaled
+    /// down. It was laid out at the card's own size, so a picture drawn at the page's size showed at
+    /// full size, cut at both sides.
+    @Test func theLiftedCardShowsThePageScaledDown() throws {
+        let inks = try lifted(PictureSource(), at: [CGPoint(x: 8, y: 125), CGPoint(x: 88, y: 125), CGPoint(x: 169, y: 125)])
+        #expect(inks == [.red, .white, .blue])
+    }
+
+    /// The page's offset on its card is in page points: the lifted card's first row is the card's.
+    @Test func theLiftedCardKeepsTheCardsFirstRow() throws {
+        let source = PictureSource()
+        source.offset = 100
+        let inks = try lifted(source, at: [CGPoint(x: 88, y: 8), CGPoint(x: 88, y: 25)])
+        #expect(inks == [.green, .white])
     }
 }
 #endif
