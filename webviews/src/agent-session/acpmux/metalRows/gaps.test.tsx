@@ -155,3 +155,93 @@ test("a row of a chat that streams keeps its gap, and the words that come cost i
     if (ops.some(({ op }) => op === "md")) expect(ops.filter(({ op }) => op === "splice")).toEqual([]);
   }
 });
+
+test("what stands under a message says how far under it, and whether the row under it makes room for it", async () => {
+  const text = "Water the beds.";
+  const waiting = { steer: "waiting", steerPromptId: "s-1" } as const;
+  const from = { promptId: "s", harness: "claude", label: "Shed desk", sessionId: "s-1", confirmed: false };
+  const rows = [
+    row("cli", "user", { text, viaCli: "gate", agentText: { from: "Fern" }, status: "Starting" }),
+    row("desk", "user", { text, viaCli: "gate", sentFrom: from, status: "Starting" } as Partial<AcpmuxRow>),
+    row("refused", "user", { text, failed: true, error: "The tap is shut.", viaCli: "gate" }),
+    row("waits", "user", { text, ...waiting, viaCli: "gate" }),
+    row("picture", "user", { ...waiting, images: [{ id: "bed-1", width: 20, height: 20 }] } as Partial<AcpmuxRow>),
+  ];
+  const scenario = new SimBuilder("under", "messages with notes").prompt(text).build();
+  open = await metalRowsHarness(scenario, { rows: () => rows, markdown: true });
+  const app = await open.at(scenario.steps.length - 1, 12);
+  const under = (id: string) =>
+    app
+      .filter((one) => one.row === id)
+      .map(({ k, label, above, quiet, trailing }) => [`${k}${trailing ? "" : "!"}: ${label}`, above, quiet]);
+  const cli = "note: you · via CLI on gate";
+  expect(under("cli")).toEqual([
+    [cli, 4, undefined],
+    ["note: Part of this reads as Fern's message, pasted in", 4, undefined],
+    ["note: Starting", 4, undefined],
+  ]);
+  expect(under("desk")).toEqual([
+    ["note: Shed desk gate self-reported", 4, undefined],
+    ["note: Starting", 4, undefined],
+  ]);
+  expect(under("refused")).toEqual([
+    ["error: The tap is shut.", 4, undefined],
+    [cli, 4, undefined],
+  ]);
+  expect(under("waits")).toEqual([
+    [cli, 4, undefined],
+    ["note: Send now", 8, true],
+  ]);
+  // A picture alone has no bubble, and its buttons a line of their own.
+  expect(under("picture")).toEqual([["note: Send now", 6, undefined]]);
+  // A note keeps its name once its message is read.
+  const [note] = app.filter((one) => one.row === "waits");
+  rows[3] = { ...rows[3]!, version: 2, steer: undefined };
+  const read = await open.at(scenario.steps.length - 1, 12);
+  expect(read.filter((one) => one.row === "waits").map(({ id }) => id)).toEqual([note!.id]);
+});
+
+test("a date with no message of the person's under it is in the middle of its gap, whatever comes over or under it", async () => {
+  const day = row("day", "date", { at: 1_700_000_000_000 });
+  const all = [prompt("p1"), reply("a1"), footer("f1", buttons), day, message("m1"), reply("a2"), prompt("p2")];
+  let rows = all;
+  const scenario = new SimBuilder("days", "a chat over two days").prompt("Water the beds.").build();
+  open = await metalRowsHarness(scenario, { rows: () => rows, markdown: true });
+  const gap = async (next: AcpmuxRow[]) => {
+    rows = next;
+    const app = await open!.at(scenario.steps.length - 1, 12);
+    const at = app.findIndex(({ id }) => id === "day");
+    const { quiet, above } = app[at]!;
+    expect({ quiet, above }).toEqual({ quiet: true, above: app[at + 1]!.above! / 2 - 8 });
+    return app[at + 1]!.above!;
+  };
+  const under = await gap(all);
+  // The rows around it change, it does not.
+  expect(await gap(all.filter(({ id }) => id !== "f1"))).not.toBe(under);
+  expect(await gap(all)).toBe(under);
+  const over = async (one: AcpmuxRow) => await gap(all.map((was) => (was.id === "m1" ? one : was)));
+  expect(await over(run("r1"))).not.toBe(await over(reply("a3")));
+});
+
+test("a message that waits over the line of the turn it starts has its buttons in that gap", async () => {
+  const waits = row("p1", "user", { text: "Water the beds.", steer: "waiting", steerPromptId: "s-1" });
+  let rows = [prompt("p0"), reply("a0"), waits];
+  const scenario = new SimBuilder("starts", "a message on its way").prompt("Water the beds.").build();
+  open = await metalRowsHarness(scenario, { rows: () => rows, markdown: true });
+  const note = async () => {
+    const app = await open!.at(scenario.steps.length - 1, 12);
+    const { quiet, above } = app.find(({ label }) => label === "Send now")!;
+    return [quiet, above, app[app.length - 2]!.above];
+  };
+  expect(await note()).toEqual([true, 8, 8]);
+  const over = async (...next: AcpmuxRow[]) => {
+    rows = [prompt("p0"), reply("a0"), waits, ...next];
+    return await note();
+  };
+  // The live line and a running turn's header have the buttons 2 px higher, each with a gap of its own.
+  expect(await over(row("live", "thinking"))).toEqual([true, 4, 24]);
+  expect(await over(row("worked-p1", "working"))).toEqual([true, 4, 32]);
+  expect(await over(worked("p1"))).toEqual([true, 8, 32]);
+  await over(row("live", "thinking"));
+  expect(await over()).toEqual([true, 8, 8]);
+});

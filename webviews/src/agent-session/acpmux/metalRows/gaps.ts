@@ -4,7 +4,7 @@
 import { transcriptGapScale } from "../chatDisplay";
 import { DATE } from "../conversation/turns";
 import { gridMark, isOverlayFooter, SINCE_DIVIDER, type AcpmuxRow } from "../model";
-import { MARK_FOOTER, rowMark, tailGap, transcriptGap } from "../transcriptGrid";
+import { MARK_FOOTER, MARK_INDICATOR, rowMark, tailGap, transcriptGap } from "../transcriptGrid";
 import type { MetalRow } from "./schema";
 
 /** What one transcript row draws in the app. */
@@ -13,7 +13,8 @@ export type Spaced = {
   rows: MetalRow[];
   /** Some of its rows are still to be read. */
   waits: boolean;
-  /** What it is to the rows around it, and the gap over it; undefined while it takes no room. */
+  /** What it is to the rows around it, and the gap over it; undefined while it takes no room. A date in a gap has the room
+   * over it there. */
   mark: number | undefined;
   above: number | undefined;
 };
@@ -43,6 +44,21 @@ function overAll({ rows, end }: Older): Room[] {
   return found.slice(0, 2).map((row, at) => ({ row, mark: gridMark(row, found[at + 1], found[at + 2]) }));
 }
 
+/** Where its words stand in the gap over `next`, if one is under it; whether they stood elsewhere. */
+function hang(piece: Spaced, gap?: number, next?: AcpmuxRow): boolean {
+  const at = piece.row.kind === DATE ? 0 : piece.rows.length - 1;
+  const row = piece.rows[at];
+  if (row?.k !== "note" || !row.quiet) return false;
+  // A date is in the middle, its line 16 tall. A waiting prompt's buttons are 28, in the middle of a turn's gap, or of a
+  // block's over a running turn's line, whatever gap that has (conversation.css `.acpmux-row--before-indicator`).
+  const date = gap === undefined ? undefined : gap / 2 - 8;
+  const above = at === 0 ? date : next && rowMark(next) === MARK_INDICATOR ? 4 : 8;
+  if (row.above === above) return false;
+  if (at === 0) piece.above = above;
+  piece.rows = piece.rows.map((one) => (one === row ? lifted(row, above) : one));
+  return true;
+}
+
 function over(pieces: readonly Spaced[], at: number, older: Older): Over {
   const found: Room[] = [];
   for (let up = at - 1; up >= 0 && found.length < 2; up -= 1) if (takesRoom(pieces[up]!)) found.push(pieces[up]!);
@@ -54,6 +70,7 @@ function over(pieces: readonly Spaced[], at: number, older: Older): Over {
 function put(piece: Spaced, above: Over): Over {
   const [last, before] = above;
   const room = takesRoom(piece);
+  if (!room && piece.row.kind === DATE) return above;
   piece.mark = room ? gridMark(piece.row, last?.row, before?.row) : undefined;
   piece.above = room && last ? transcriptGap(last.mark!, piece.mark!) * transcriptGapScale() : undefined;
   const [first] = piece.rows;
@@ -66,31 +83,56 @@ export function lifted(row: MetalRow, above: number | undefined): MetalRow {
   return above === undefined ? rest : { ...rest, above };
 }
 
-/** `parts`, which take the place of some of `pieces`, with the gaps of theirs and with the pieces under them whose own changed. */
+/** `parts`, which take the place of some of `pieces`, with the gaps of theirs, and with the pieces around them whose own changed:
+ * under them, and what stands in the gap over them. */
 export function spaced<One extends Spaced>(
   pieces: readonly One[],
   parts: readonly Part<One>[],
   older: Older,
 ): Part<One>[] {
   let above: Over | undefined;
+  /** The last that takes room, and those in the gap under it. */
+  let hung: Spaced[] = [];
+  const place = (piece: Spaced): boolean => {
+    above = put(piece, above!);
+    if (above[0] !== piece) {
+      hung.push(piece);
+      return false;
+    }
+    const moved = hung.filter((one) => hang(one, piece.above, piece.row));
+    hung = [piece];
+    return moved.length > 0;
+  };
+  let end = 0;
   return parts.map((part, at) => {
-    above ??= over(pieces, part.from, older);
-    for (const piece of part.pieces) above = put(piece, above);
+    let first = part.from - 1;
+    while (first > end && !takesRoom(pieces[first]!)) first -= 1;
+    let up = pieces.slice(Math.max(first, end), part.from);
+    const were = up.map(({ rows }) => rows);
+    if (!above) {
+      above = over(pieces, part.from, older);
+      hung = [...up];
+    }
+    for (const piece of part.pieces) place(piece);
     const until = parts[at + 1]?.from ?? pieces.length;
-    let end = part.to;
+    end = part.to;
     // Two that take room and are as they were leave the ones under them so.
     let same = 0;
     for (let next = part.to; next < until && same < 2; next += 1) {
       const piece = pieces[next]!;
       const { mark, above: gap } = piece;
-      above = put(piece, above);
-      if (piece.mark !== mark || piece.above !== gap) {
+      if (place(piece) || piece.mark !== mark || piece.above !== gap) {
         same = 0;
         end = next + 1;
       } else if (mark !== undefined) same += 1;
     }
     if (same === 2) above = undefined;
-    return end === part.to ? part : { ...part, to: end, pieces: [...part.pieces, ...pieces.slice(part.to, end)] };
+    // None is under these any more.
+    else if (until === pieces.length && hung.filter((one) => hang(one)).length) end = until;
+    const moved = up.findIndex(({ rows }, one) => rows !== were[one]);
+    up = moved < 0 ? [] : up.slice(moved);
+    if (end === part.to && !up.length) return part;
+    return { from: part.from - up.length, to: end, pieces: [...up, ...part.pieces, ...pieces.slice(part.to, end)] };
   });
 }
 

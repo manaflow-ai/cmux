@@ -204,7 +204,12 @@ const files = (): [SimScenario, Go[]] => {
 
 export const POSTS = { running, "mid-text": midText, stopped, alone, workshop: opened, files };
 
-/** Records fixture `name`: the page's own posts, its list numbered from 1. */
+/** `posts` of a list as a fixture has them: numbered from 1, and without the theme's colours and the chat's look, which a page
+ * with no stylesheet does not know (test/metal-colors.browser.test.ts records those). */
+export const numbered = (posts: readonly MetalBatch[], first: number): MetalBatch[] =>
+  posts.map(({ colors: _colors, look: _look, ...post }) => ({ ...post, g: post.g - first + 1 }));
+
+/** Records fixture `name`: the page's own posts. */
 export async function recordPosts(name: keyof typeof POSTS): Promise<PostsFixture> {
   const [scenario, goes] = POSTS[name]();
   const pane = await metalRowsHarness(scenario);
@@ -225,7 +230,7 @@ export async function recordPosts(name: keyof typeof POSTS): Promise<PostsFixtur
       steps.push({ label: go.label, ...press, records, posts: pane.app.batches.slice(from) });
     }
     const first = pane.app.batches[0]!.g;
-    for (const step of steps) step.posts = step.posts.map((post) => ({ ...post, g: post.g - first + 1 }));
+    for (const step of steps) step.posts = numbered(step.posts, first);
     return { session: scenario.sessionId, steps };
   } finally {
     await pane.close();

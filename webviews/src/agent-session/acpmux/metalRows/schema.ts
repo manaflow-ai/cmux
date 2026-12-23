@@ -68,7 +68,8 @@ export type MetalRow = {
   /** The transcript row it is a line of, when that is not its `id`: what the reader's place is kept by. */
   row?: string;
   /** The gap over the first row a transcript row makes, in px at Interface Size 1, not its own height or padding; the chat's
-   * first has none, nor one that stands in the gap of the row under it. Of the `end`: the room it is. */
+   * first has none, nor one that stands in the gap of the row under it. Of the `end`: the room it is. Of what stands under a
+   * prompt's bubble: from the bottom of the one over it to its own 16 px line, or to the `error`'s card. */
   above?: number;
   /** The record that row was made by, for the page of history a reopened chat reads first. */
   seq?: number;
@@ -150,8 +151,10 @@ export type MetalRow = {
   image?: string;
   buttons?: MetalButton[];
   date?: string;
-  /** A `note` under a prompt's bubble, at its right edge: how it was sent, or its Send now. */
+  /** A `note` or an `error` under a prompt's bubble, at its right edge: how it was sent, its Send now, or why it was not. */
   trailing?: true;
+  /** It takes no room: it is in the gap under the row over it. */
+  quiet?: true;
   /** A `diff` or a `field` in the card of the row above it, and one that another follows in the same card. */
   joins?: true;
   more?: true;

@@ -28,10 +28,10 @@ import { hasMessageMenuHost } from "../conversation/messageMenu";
 import { onlyQuietThoughts, type AcpmuxRow } from "../model";
 import { copyMarkdownResult } from "../richClipboard";
 import { rowKind } from "../virtualTranscriptModel";
-import { resendsItself } from "../conversation/promptDeliveryModel";
 import { nothing, pressShown, TOGGLE, type Drawn, type MetalEnv } from "./drawn";
 import { drawWords } from "./promptWords";
 import { projectTools } from "./projectTools";
+import { noteUnder } from "./readRow";
 import type { MetalButton, MetalRow } from "./schema";
 
 const rows = (...parts: MetalRow[]): Drawn => ({ parts, press: new Map() });
@@ -52,7 +52,9 @@ export function projectRow(row: AcpmuxRow, env: MetalEnv, date?: AcpmuxRow): Dra
     case "activity":
       return onlyQuietThoughts(row) ? nothing() : projectTools(row, env);
     case DATE:
-      return hasTimestamp(row.at) ? rows({ id: row.id, v: 0, k: "note", date: dateText(row, env) }) : nothing();
+      return hasTimestamp(row.at)
+        ? rows({ id: row.id, v: 0, k: "note", quiet: true, date: dateText(row, env) })
+        : nothing();
     case WORKED:
       return row.turnPhase === "running" ? running(row, env) : worked(row, env);
     case WORKING:
@@ -83,31 +85,32 @@ function prompt(row: AcpmuxRow, env: MetalEnv, date: AcpmuxRow | undefined): Dra
   if (!isBubble(row)) return undefined;
   const bubble: MetalRow = { id: row.id, v: 0, k: "prompt", text: row.text ?? "" };
   if (date && hasTimestamp(date.at)) bubble.date = dateText(date, env);
-  const status =
-    row.steer === "waiting" || row.failed || row.delivery !== undefined || resendsItself(row.delivery)
-      ? [{ capture: `${row.id}|status`, row, whole: true }]
-      : [];
-  const { t } = env;
-  const notes = [
-    row.viaCli && !row.sentFrom && t("transcript.viaCli", { host: row.viaCli }),
-    row.agentText &&
-      (row.agentText.from
-        ? t("transcript.agentTextNote", { name: row.agentText.from })
-        : t("transcript.agentTextNoteUnknown")),
-    row.status,
-  ];
-  const under = notes.flatMap((label, at) =>
-    label ? [{ id: `${row.id}:note:${at}`, v: 0, k: "note", label, trailing: true } as MetalRow] : [],
-  );
+  const under = underBubble(row, env);
   const words = env.markdown?.prompt(row);
-  if (!words) return { parts: [bubble, ...status, ...under], press: new Map() };
+  if (!words) return { parts: [bubble, ...under], press: new Map() };
   const { text, options } = words;
   const { content, press } = drawWords(bubble, row, words, env);
   return {
-    parts: [bubble, ...status, ...under],
+    parts: [bubble, ...under],
     press: new Map([[row.id, press]]),
     words: [{ id: row.id, text, content, options, streaming: false, messageAt: row.at }],
   };
+}
+
+/** What stands under a prompt's bubble (MessageRow.tsx), read from its component where that says more than the row does. */
+function underBubble(row: AcpmuxRow, { t }: MetalEnv): Drawn["parts"] {
+  if (row.sentFrom || row.steer === "waiting" || row.failed || row.delivery !== undefined)
+    return [{ capture: `${row.id}|status`, row, whole: true }];
+  const { viaCli, agentText, status } = row;
+  const notes = [
+    viaCli && t("transcript.viaCli", { host: viaCli }),
+    agentText &&
+      (agentText.from ? t("transcript.agentTextNote", { name: agentText.from }) : t("transcript.agentTextNoteUnknown")),
+    status,
+  ];
+  return notes
+    .flatMap((label) => label || [])
+    .map((label, at) => ({ v: 0, k: "note", ...noteUnder(row.id, at), label }));
 }
 
 /** "Working for 32s" over a running turn's work, its time ticked by the app (WorkingFor.tsx). */

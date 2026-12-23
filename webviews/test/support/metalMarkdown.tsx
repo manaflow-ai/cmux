@@ -3,9 +3,10 @@
 import type { ReactNode } from "react";
 import { SimBuilder, type SimScenario } from "../../src/agent-session/acpmux/sim/script";
 import type { MetalBlock, MetalInline, MetalPiece } from "../../src/agent-session/acpmux/metalRows/md/schema";
-import type { MetalBatch, MetalRow } from "../../src/agent-session/acpmux/metalRows/schema";
+import type { MetalRow } from "../../src/agent-session/acpmux/metalRows/schema";
 import { call } from "./metalCalls";
 import { metalRowsHarness, openAll } from "./metalRowsHarness";
+import { numbered } from "./metalRowsPosts";
 
 const PLACE = "0123456789abcdef0123456789abcdef";
 const HELPER = "3fa85f64-5717-4562-b3fc-2c963f66afa6";
@@ -643,10 +644,6 @@ async function recordFound(): Promise<Named[]> {
   }
 }
 
-/** `posts` with the list numbered from 1. */
-const numbered = (posts: readonly MetalBatch[]): MetalBatch[] =>
-  posts.map((post) => ({ ...post, g: post.g - posts[0]!.g + 1 }));
-
 async function recordStream() {
   const scenario = streamedChat(STREAMED);
   const pane = await markdownPane(scenario, new Set(["/meadow/late.txt"]));
@@ -659,7 +656,7 @@ async function recordStream() {
       await pane.settle();
     }
     const rows = await pane.at(last(scenario));
-    return { posts: numbered(pane.app.batches), rows };
+    return { posts: numbered(pane.app.batches, pane.app.batches[0]!.g), rows };
   } finally {
     await pane.close();
   }

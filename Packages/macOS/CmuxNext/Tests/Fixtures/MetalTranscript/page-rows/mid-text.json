@@ -230,6 +230,8 @@
          "label": "Send now",
          "toggle": "b1",
          "trailing": true,
+         "quiet": true,
+         "above": 8,
          "id": "user-5#2",
          "v": 0,
          "seq": 5

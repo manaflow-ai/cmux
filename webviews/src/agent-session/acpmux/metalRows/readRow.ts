@@ -27,6 +27,13 @@ const NOTES = {
   raw: ".cv-cmux-exec__raw .cv-subsession__toggle",
 } as const;
 
+/** From what is over a status line under a bubble to its words (conversation.css `.cv-user__status`). */
+const STATUS_GAP = 4;
+
+/** The nth such line that says how the prompt came. */
+export const noteUnder = (row: string, at: number) =>
+  ({ id: `${row}:note:${at}`, above: STATUS_GAP, trailing: true }) as const;
+
 const PREVIEW = ".cv-agentmsg__preview:not(:empty), .cv-received__preview, .cv-msgline__preview";
 
 export const pressables = (root: ParentNode): HTMLElement[] => [...root.querySelectorAll<HTMLElement>(PRESSABLE)];
@@ -40,7 +47,7 @@ function words(node: Element | null | undefined, without = SKIPPED): string {
     if (!(at instanceof Element) || at.matches(without)) return;
     // A live line's time and counts stand off its words by a gap, not by a character.
     if (at.matches(".cv-worked__count")) out += " · ";
-    else if (at.matches(".cv-worked__own, .cv-worked__time, .cv-command__elapsed")) out += " ";
+    else if (at.matches(".cv-worked__own, .cv-worked__time, .cv-command__elapsed, .acpmux-sender__host")) out += " ";
     at.childNodes.forEach(visit);
   };
   node.childNodes.forEach(visit);
@@ -432,16 +439,35 @@ class Reader {
     });
   }
 
-  /** What stands under a prompt's bubble: waiting to be read, or not sent and why. */
+  /** What stands under a prompt's bubble: why it was not sent, where it is from, and that it waits to be read. */
   private status(node: Element): void {
-    for (const failure of node.querySelectorAll(".cv-user__status--failed"))
-      this.add({
-        k: "error",
-        label: words(failure.querySelector(".cv-user__failure-text")) || words(failure, `${SKIPPED}, button`),
-        buttons: this.buttons(failure),
-      });
+    let notes = 0;
+    for (const line of node.querySelectorAll(".cv-user__status"))
+      if (line.matches(".cv-user__status--failed"))
+        this.add({
+          k: "error",
+          above: STATUS_GAP,
+          trailing: true,
+          label: words(line.querySelector(".cv-user__failure-text")) || words(line, `${SKIPPED}, button`),
+          buttons: this.buttons(line),
+        });
+      else {
+        const press = this.action(line.querySelector("button"));
+        const parts = [...line.children].filter((part) => !part.matches("[hidden]"));
+        const label = parts.map((part) => words(part)).join(" ") || words(line);
+        this.add({ k: "note", ...noteUnder(this.from.row.id, notes++), label, ...(press && { toggle: press }) });
+      }
     const waiting = node.querySelector(".cv-user__send-now, .cv-user__pending-words");
-    if (waiting) this.add({ k: "note", label: words(waiting), toggle: this.action(waiting), trailing: true });
+    // Its row of buttons is 28 tall, 2 into the gap under the message; the one under pictures alone has room of its own.
+    const quiet = !node.matches("[data-steer-pending]") || node.querySelector(".cv-user__bubble") !== null;
+    if (waiting)
+      this.add({
+        k: "note",
+        label: words(waiting),
+        toggle: this.action(waiting),
+        trailing: true,
+        ...(quiet ? { quiet, above: 8 } : { above: 6 }),
+      });
   }
 }
 
