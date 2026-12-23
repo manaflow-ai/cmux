@@ -86,6 +86,7 @@ import { railOwnsWheel } from "../threadMinimap/railWheel";
 import { animateScroll, stopScroll } from "../threadMinimap/scrollMotion";
 import { type TranscriptMover } from "../threadMinimap/transcriptMover";
 import { moveApp } from "../metalRows/moveApp";
+import { useCoveredRows } from "../metalRows/useCoveredRows";
 import { drawnHeightFromEntry, drawnHeightOf, type QueueDrawn } from "../transcript/drawnHeight";
 import { type TranscriptReferences } from "../transcript/references";
 import { THREAD_TOP } from "../transcript/RowFrame";
@@ -602,7 +603,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     if (!rehearsed.current) noteTranscriptMount();
   }, []);
 
-  const { rows, livePulse } = useLiveRows(paneRows, streams);
+  const { rows: liveRows, livePulse } = useLiveRows(paneRows, streams);
+  const rows = useCoveredRows(liveRows);
   const registry = givenRegistry ?? (readOnly ? readOnlyRegistry : defaultRegistry);
   const t = useT();
   const scroller = useRef<HTMLDivElement>(null);

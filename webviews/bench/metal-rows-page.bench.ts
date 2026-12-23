@@ -3,7 +3,8 @@
 // test/browser/metal-rows.harness.tsx): a chat of about 1,000 and 10,000 transcript rows, folded and with every turn
 // open, then a reply streamed into it, without the app asking for the rows, asking for them with a reply's source, and
 // asking for them with its Markdown as drawn (`page md`). `page md, bare`: the page has let go of its own rows by then, as a
-// hidden page does (transcript/useHiddenRelease.ts): what the rows under the app's cost it while they stay.
+// hidden page does (transcript/useHiddenRelease.ts): what the rows under the app's cost it while they stay. `page md, covered`:
+// the app alone draws the transcript, and the page's rows take a streaming reply on a slow beat (metalRows/useCoveredRows.ts).
 //   open     the tasks from the ask until the app has the whole list;
 //   stream   the tasks while the reply streams (its commits and layout are the page's in both arms).
 // `task` is every task of the page's main thread (Chromium trace); `own` the source's own code in the tasks it ran in.
@@ -101,8 +102,8 @@ const browser = await chromium.launch({ headless: true });
 try {
   for (const turns of TURNS)
     for (const everyTurn of [false, true])
-      for (const arm of ["", "page", "page md", "page md, bare"]) {
-        const asks = arm.replace(", bare", "");
+      for (const arm of ["", "page", "page md", "page md, bare", "page md, covered"]) {
+        const asks = arm.replace(/, .*/, "");
         const page = await browser.newPage({ viewport: { width: 900, height: 700 } });
         await gotoBenchPage(page, served);
         await requireProductionReact(page, { dev: served.dev });
@@ -137,7 +138,11 @@ try {
             `${name}: open own: ${line(app.own)}; ${app.rows} drawn rows, ${app.posts} posts, ${app.bytes >> 10} KB`,
           );
         }
-        if (arm !== asks) {
+        if (arm.endsWith("covered"))
+          await page.evaluate(() => {
+            document.documentElement.dataset.metalTranscript = "solo";
+          });
+        if (arm.endsWith("bare")) {
           await page.evaluate(() => {
             Object.defineProperty(document, "visibilityState", { get: () => "hidden" });
             document.dispatchEvent(new Event("visibilitychange"));

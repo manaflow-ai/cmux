@@ -6,7 +6,8 @@
 // for the chat copy's writer and keeps its offset; shown, the rows the view shows are back in the same
 // task, fewer than before, with the same top row at the same place and no entrance; the rest come back
 // in the frames after. A focused row, selected text and a page the host keeps drawn keep the rows.
-// The last cases are the anchored list's own: what its client hears while the rows are let go.
+// The last cases are the anchored list's own: what its client hears while the rows are let go, and what it draws of a
+// streaming reply under the app's own transcript (metalRows/useCoveredRows.ts).
 //
 // In a browser, with painted frames: test/agent-pane-hidden-release-anchor.test.ts.
 import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
@@ -104,9 +105,10 @@ const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../VirtualTranscript");
 const { TRANSCRIPT_ROWS_RELEASED_ATTRIBUTE } = await import("../chatSnapshot/shared");
-const { turnView } = await import("../conversation/turns");
+const { turnView, turnViewFrom } = await import("../conversation/turns");
 const { releaseReaderScroll } = await import("../summary/heldWhileScrolling");
 const { TRANSCRIPT_ROW } = await import("../transcriptSelectors");
+const { drawnNow } = await import("../transcript/drawnNow");
 
 afterAll(async () => {
   performance.now = pageClock;
@@ -440,4 +442,55 @@ describe("what the anchored list tells the chat's client while its rows are let 
     expect(seen.length).toBeGreaterThan(told.seen);
     expect(seen.at(-1)).toContain(`t${TURNS + 1}-answer`);
   });
+});
+
+test("a list under the app's transcript takes a streaming reply's text on a slow beat and the rest at once, and the app each chunk", async () => {
+  const said = ["The ferns", " need water", " twice a week", " in summer."];
+  // What did not move is the same row at each chunk, as the pane keeps it.
+  const before = [...turnsOf(TURNS), row("ferns-user", "user", "And the ferns?")];
+  const over = { ...row("ferns-end", "turnSummary"), status: "completed", durationMs: 1_000 };
+  let last: ReturnType<typeof turnViewFrom> | undefined;
+  const ferns = (chunks: number, ended = false) => {
+    const answer = { ...row("ferns-answer", "assistant", said.slice(0, chunks).join("")), version: chunks };
+    const rows = [...before, ...(ended ? [answer, over] : [{ ...answer, streaming: true }])];
+    last = turnViewFrom(rows, new Set(), { working: !ended }, last);
+    return last.rows;
+  };
+  const mode = (value: string) =>
+    act(async () => {
+      doc.documentElement.dataset.metalTranscript = value;
+      await task();
+    });
+  try {
+    await mode("solo");
+    const chat = await mount("anchored", { rows: ferns(1) });
+    /// The reply as the page draws it once the frames that bring its words in have run.
+    const drawn = async () => {
+      await settle();
+      return chat.rowNode("ferns-answer")?.textContent ?? "";
+    };
+    const forApp = (rows: readonly AcpmuxRow[]) => drawnNow(rows).find((each) => each.id === "ferns-answer")?.text;
+    const first = await drawn();
+    for (const chunks of [2, 3]) {
+      const rows = ferns(chunks);
+      await chat.render({ rows });
+      expect([await drawn(), forApp(rows)]).toEqual([first, said.slice(0, chunks).join("")]);
+    }
+    // fixed-wait: the beat runs on the real clock (useCoveredRows.ts BEAT_MS).
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 600)));
+    const second = await drawn();
+    expect(second).toContain("need water twice");
+    await chat.render({ rows: ferns(4) });
+    expect(await drawn()).toBe(second);
+    // The turn's end brings another row: the whole reply with it.
+    await chat.render({ rows: ferns(4, true) });
+    expect(await drawn()).toBe(said.join(""));
+    // Side by side the page's transcript is one the reader sees.
+    await mode("split");
+    await chat.render({ rows: ferns(1) });
+    await chat.render({ rows: ferns(2) });
+    expect(await drawn()).toContain("need");
+  } finally {
+    delete doc.documentElement.dataset.metalTranscript;
+  }
 });
