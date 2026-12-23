@@ -235,7 +235,11 @@ struct CardCloseButton: View {
     var body: some View {
         let closeOpacity = chrome.chrome.closeOpacity
         Button(action: onClose) {
+            // Hidden, and the button named below: a card drawn while the grid was still arriving is
+            // not run again when it settles (`GridCardView`), and its button then kept the glyph as a
+            // second "Close" element inside it (TabGridEdgesUITests).
             CardCloseGlyph()
+                .accessibilityHidden(true)
                 .padding(OverviewLayout.closeInset)
                 .contentShape(.rect)
         }
