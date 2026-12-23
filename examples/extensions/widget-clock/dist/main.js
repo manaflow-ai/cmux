@@ -2317,6 +2317,7 @@
       "client.metadata.update",
       "client.sizing.release",
       "client.sizing.set",
+      "closed.lookup",
       "cloud.allotment.set",
       "cloud.artifacts.read",
       "cloud.billing.checkout",
