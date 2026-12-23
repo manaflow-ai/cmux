@@ -57,7 +57,8 @@ extension ListRenderer {
             }
             for fading in row.fadingOut where fading.display.items.indices.contains(fading.item) {
                 emit(fading.display.items[fading.item], index: fading.item, display: fading.display, place: &place,
-                     override: nil, opacity: Float(fading.opacity), time: frame.time)
+                     override: fading.scale == 1 ? nil : ListPrimitiveOverride(scale: fading.scale),
+                     opacity: Float(fading.opacity), time: frame.time)
             }
             for (index, item) in row.display.items.enumerated() {
                 if item.tag != .none, row.hidden.contains(item.tag) { continue }
@@ -277,7 +278,7 @@ extension ListRenderer {
         case .symbol:
             guard let symbol = item.symbol, let entry = atlas.symbol(symbol, source: symbolImage) else { return }
             let center = topLeft + size / 2
-            let entrySize = SIMD2(Float(entry.width), Float(entry.height)) * s
+            let entrySize = SIMD2(Float(entry.width), Float(entry.height)) * s * Float(override?.scale ?? 1)
             var origin = center - entrySize / 2
             if s == 1 { origin = origin.rounded(.toNearestOrAwayFromZero) }
             var quad = ListQuad(origin: origin, size: entrySize, color: Self.rgba(item.color, opacity: opacity), kind: .mask)
