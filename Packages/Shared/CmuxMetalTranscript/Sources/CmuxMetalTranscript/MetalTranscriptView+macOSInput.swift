@@ -42,6 +42,7 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
     /// transcript again (``TranscriptViewport/splitWheel(_:over:)``). `begins`: a new gesture, or a wheel's `notch` (Shift
     /// turns those sideways). `eases`: a mouse's wheel, whose notches move the transcript over a glide.
     func wheel(by delta: CGVector, at point: CGPoint, begins: Bool, notch: Bool = false, eases: Bool = false) {
+        if delta != .zero { onPointer?(.scrolled) }
         if begins { wheelTarget = nil }
         if wheelTarget == nil, delta != .zero {
             let box = abs(delta.dx) > abs(delta.dy) ? surface.viewport.sidewaysBox(at: point) : nil
@@ -82,6 +83,7 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
         dismissTip()
         let point = point(event)
         pointer = point
+        onPointer?(.pressed(point))
         if takesPress(at: point) { return }
         window?.makeFirstResponder(self)
         surface.hover(at: point)
@@ -248,6 +250,7 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
     override public func mouseMoved(with event: NSEvent) {
         let point = point(event)
         pointer = point
+        defer { tellPointer(point) }
         if hoverNote(at: point) {
             rest(at: nil)
             NSCursor.arrow.set()
@@ -265,6 +268,7 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
 
     override public func mouseExited(with event: NSEvent) {
         pointer = nil
+        onPointer?(.left(point(event)))
         rest(at: nil)
         hoverNote(at: nil)
         if surface.hoveredControl != nil, !surface.controlPressed {

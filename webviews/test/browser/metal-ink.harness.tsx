@@ -1,9 +1,11 @@
 // l10n-allow-file: test fixture prompts and replies, not shipped UI.
 // The page's transcript with the app's row source beside it, as App.tsx mounts them, for what the app asks of a real
-// browser (metal-ink.browser.test.ts, metal-charts.browser.test.ts): `show` draws a chat of some edits and replies,
+// browser (metal-ink.browser.test.ts, metal-charts.browser.test.ts, metal-hover.browser.test.ts): `show` draws a chat of some
+// edits, replies and messages of the chat `SENDER`, in a page that lists it and `CHAT`, which the open one started,
 // `press` is a press in the app, `ink` asks for colours and waits for them, and `drawn` reads the colours the page's own
 // cards have; `math` asks for equations, and `sheet` shows one large, the page's own or as the app draws an answer;
-// `pictures` asks for charts, and `swap` puts one in the place of the page's own.
+// `pictures` asks for charts, and `swap` puts one in the place of the page's own; `card` is the hover card that is up, at rest,
+// and `hovering` what the app was told of the page's.
 import { useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { VirtualTranscript } from "../../src/agent-session/acpmux/App";
@@ -22,7 +24,12 @@ import type {
 import type { AcpmuxSnapshot } from "../../src/agent-session/acpmux/model";
 import { setNativeHost } from "../../src/agent-session/acpmux/native";
 import { defaultRegistry } from "../../src/agent-session/acpmux/rows/registry";
+import { sessionEntry } from "../../src/agent-session/acpmux/sessionList";
 import { SimBuilder } from "../../src/agent-session/acpmux/sim/script";
+import { SessionHoverStore } from "../../src/agent-session/acpmux/started/sessionHover";
+import { SessionHoverContext } from "../../src/agent-session/acpmux/started/sessionHoverCardModel";
+import { StartedMentionsContext } from "../../src/agent-session/acpmux/started/startedSessionCardModel";
+import { SubsessionContext, SubsessionStore } from "../../src/agent-session/acpmux/subagents/subsessions";
 import { call, diff } from "../support/metalCalls";
 import { appFont, drawMath } from "../support/drawMath";
 import "../../src/pages/shared/desktop.css";
@@ -31,6 +38,20 @@ import "../../src/agent-session/acpmux/styles.css";
 import "../../src/agent-session/acpmux/conversation/conversation.css";
 
 export type InkEdit = { path: string; from: string | null; to: string };
+/// A reply, or a message of the chat `SENDER`.
+export type InkSaid = string | { message: string };
+
+const CHAT = { sessionId: "chat-north-bed", title: "Water the north bed", cwd: "/garden", branch: "north" };
+const SENDER = { sessionId: "sim-0000-0000-0000-0000000000aa", name: "shed-lane", title: "Tidy the shed", cwd: "/shed" };
+const listed = [CHAT, SENDER].map((one) => sessionEntry(one));
+const hover = { store: new SessionHoverStore(), open: () => undefined };
+hover.store.set(listed);
+const subsessions = { store: new SubsessionStore(), open: () => undefined };
+subsessions.store.set(listed);
+const started = {
+  mentions: [{ text: CHAT.title, sessionId: CHAT.sessionId, title: CHAT.title, state: "idle" as const }],
+  open: () => undefined,
+};
 
 const listeners = new Set<() => void>();
 const say = () => {
@@ -56,10 +77,16 @@ const equationOf = ({ tex, block }: MathAsk) => `${block ? "block " : ""}${tex}`
 const pictures = new Map<string, MetalPic>();
 /// The files the page had the host save.
 const files: Record<string, unknown>[] = [];
+/// The card the page says is up, each time it says so: its link's key, or that none is.
+const hovering: unknown[] = [];
 /// The fonts the app was sent, once each can draw.
 const fonts = new Map<string, Promise<FontFace>>();
 setNativeHost((method, params) => {
   if (method === "pane.saveFile") return Promise.resolve(files.push(params) > 0);
+  if (method === "pane.metalRows" && "hovering" in params) {
+    hovering.push(params.hovering);
+    say();
+  }
   if (method !== "pane.metalRows" || typeof params.batch !== "string") return Promise.resolve(undefined);
   const batch = JSON.parse(params.batch) as MetalBatch;
   if (batch.g !== app.list) Object.assign(app, { rows: [], held: [], list: batch.g });
@@ -119,14 +146,15 @@ const tell = (detail?: Record<string, unknown>) =>
 
 /// Draws a chat of a turn for each reply, the edits in the first, and has the app ask for its rows. Shown again, it has
 /// the replies it had and more: a row that is new to the page is what draws.
-async function show(edits: InkEdit[], ...replies: string[]): Promise<void> {
+async function show(edits: InkEdit[], ...replies: InkSaid[]): Promise<void> {
   const b = new SimBuilder("ink", "edits and a reply with code").prompt("Plan the beds.");
   edits.forEach(({ path, from, to }, at) =>
     call(b, `edit-${at}`, { title: `Edit ${path}`, kind: "edit" }, { content: [diff(path, from, to)] }),
   );
   replies.forEach((reply, at) => {
-    if (at > 0) b.prompt("And then?");
-    b.say(reply, { chunks: 1 }).turnEnd();
+    if (typeof reply !== "string") b.incoming(reply.message, { kind: "agent_message", fromName: SENDER.name });
+    else if (at > 0) b.prompt("And then?");
+    b.say(typeof reply === "string" ? reply : "Heard.", { chunks: 1 }).turnEnd();
   });
   const { sessionId, events } = b.build();
   const client = AcpmuxDirectClient.replay(sessionId, events, (next) => (snapshot = next));
@@ -135,7 +163,7 @@ async function show(edits: InkEdit[], ...replies: string[]): Promise<void> {
   say();
   document.documentElement.dataset.metalRows = "page md";
   tell();
-  const turns = () => app.rows.filter((row) => row.k === "prompt").length;
+  const turns = () => app.rows.filter((row) => row.k === "prompt" || row.k === "received").length;
   await until(() => turns() === Math.max(1, replies.length) && app.rows.at(-1)!.k === "end" && !app.open);
 }
 
@@ -229,11 +257,36 @@ function drawn(): string[][] {
   );
 }
 
+/// The hover card that is up, once it stands still: its box and its words.
+async function card(): Promise<{ box: number[]; words: string }> {
+  await until(() => hoverCard() !== null);
+  const up = hoverCard()!;
+  // A wait that never ends (a card that is still loading) is no part of how it comes in.
+  const coming = up.getAnimations({ subtree: true }).filter((one) => one.effect?.getComputedTiming().endTime !== Infinity);
+  await Promise.all(coming.map((one) => one.finished.catch(() => undefined)));
+  await new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn)));
+  const { x, y, width, height } = up.getBoundingClientRect();
+  return { box: [x, y, width, height], words: up.innerText };
+}
+
+/// Resolves once no hover card is up.
+const noCard = () => until(() => hoverCard() === null);
+const hoverCard = () => document.querySelector<HTMLElement>(".ui-tooltip");
+new MutationObserver(say).observe(document.body, { childList: true, subtree: true });
+
 const root = document.getElementById("root")!;
 document.documentElement.style.height = document.body.style.height = "100%";
 document.body.style.margin = "0";
 Object.assign(root.style, { height: "100%", display: "flex", flexDirection: "column" });
-createRoot(root).render(<Pane />);
+createRoot(root).render(
+  <SubsessionContext.Provider value={subsessions}>
+    <SessionHoverContext.Provider value={hover}>
+      <StartedMentionsContext.Provider value={started}>
+        <Pane />
+      </StartedMentionsContext.Provider>
+    </SessionHoverContext.Provider>
+  </SubsessionContext.Provider>,
+);
 
 const page = {
   show,
@@ -246,6 +299,9 @@ const page = {
   pictures: chartsOf,
   swap,
   files: () => files,
+  card,
+  noCard,
+  hovering: () => hovering,
   /// The equations the app was sent, asked for or not.
   equations: () => [...equations.values()],
   rows: () => app.rows,

@@ -26,6 +26,7 @@ import { SessionCwdContext } from "../turnChanges/sessionRows";
 import { useAppKeys } from "./appKeys";
 import { AppCharts } from "./AppCharts";
 import { AppEdit, AppTimeline } from "./AppEdit";
+import { AppHover } from "./AppHover";
 import { AppNotes } from "./AppNotes";
 import { onMetalPress, onMetalInk, onMetalPics, onMetalMath, onMetalMenu } from "./asked";
 import { CapturedRow, type Reads } from "./CapturedRow";
@@ -281,6 +282,7 @@ export default function Source(props: SourceProps) {
       {editing?.kind === "edit" && <AppEdit key={editing.id} {...editing} />}
       {editing?.kind === "timeline" && <AppTimeline key={editing.id} {...editing} />}
       <AppNotes source={source} sessionId={sessionId} />
+      <AppHover source={source} />
       <AppCharts charts={charts} view={chart} onClose={() => setChart(undefined)} />
       {playing && (
         <VideoViewer

@@ -182,7 +182,8 @@ struct MetalTranscriptTests {
         viewport.restore(reading)
         for _ in 0..<3 { _ = viewport.frame() }
         #expect(document.totalHeight != estimated)
-        #expect(abs(try place() - before) < 0.01, "from \(before) to \(try place())")
+        let after = try place()
+        #expect(abs(after - before) < 0.01, "from \(before) to \(after)")
         // Once the reader moves, what is at the view's top holds again.
         viewport.setOffset(viewport.offset - 60, byReader: true)
         #expect(viewport.standingBlock == viewport.anchorBlock)

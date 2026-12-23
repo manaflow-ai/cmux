@@ -20,7 +20,11 @@ import type { RowSource } from "./RowSource";
 import type { MetalRow } from "./schema";
 
 /** The name of the chat a `received` row came from, as a press: it is a part of its line (IncomingMessageCard.tsx). */
-const SENDER = "sender";
+export const SENDER = "sender";
+
+/** That chat. */
+export const senderOf = (row: AcpmuxRow | undefined): string | undefined =>
+  row?.incoming?.kind === "message" ? row.incoming.message.sessionId : undefined;
 
 /** The card at `at` of what `drawn` draws, or the card it is. */
 function cardPart(row: AcpmuxRow, drawn: MetalRow, at: string | undefined): MenuPart | undefined {
@@ -77,7 +81,7 @@ export function useRightClick(source: RowSource, pictures: Pictures): (asked: Me
   });
   const pressPart = (row: AcpmuxRow, press: string): MenuPart | undefined => {
     if (press === SENDER) {
-      const session = row.incoming?.kind === "message" ? row.incoming.message.sessionId : undefined;
+      const session = senderOf(row);
       return session ? { session, sender: true } : undefined;
     }
     const [, kind = "", rest = ""] = /^(\w+):([\s\S]*)$/.exec(press) ?? [];

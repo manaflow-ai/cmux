@@ -1,0 +1,86 @@
+#if os(macOS)
+import AppKit
+@testable import CmuxMetalTranscript
+@testable import CmuxMetalTranscriptCore
+import Testing
+
+/// Where the links and chips are that a page's hover card stands beside: the boxes a browser has for them (webviews
+/// metalRows/AppHover.tsx puts its own there), and what a host with such cards hears of the pointer.
+@MainActor @Suite("Links and chips a card stands beside")
+struct HoverAnchorTests {
+    private static let more = String(repeating: "The rest of the paragraph goes on for long enough to take another line. ", count: 3)
+    private static let site = PageSpan("how oaks drink", href: "https://example.com/oaks", chip: "web")
+    private static let plan = PageSpan("the plan", href: "https://github.com/example-org/garden/pull/12", chip: "ref", icon: "github")
+    private static let chat = PageSpan("Water the beds", chip: "session", press: "session:chat-beds")
+
+    /// The items' anchors, top to bottom, as the pointer in the middle of each finds it.
+    private func found(_ view: MetalTranscriptNSView) throws -> [TranscriptAnchor] {
+        let viewport = view.surface.viewport
+        return try viewport.frame().blocks.flatMap { visible in
+            try visible.block.anchors.map { placed in
+                try #require(viewport.anchor(at: CGPoint(x: placed.rect.midX, y: CGFloat(visible.y) + placed.rect.midY)))
+            }
+        }
+    }
+
+    /// 14 px letters are 17 tall in a line of 22.75, a wash a pixel more over and under them, and a box kept whole as tall as its line.
+    /// Each one's words go on to the paragraph's end.
+    @Test func eachBoxIsTheOneABrowserHasForIt() throws {
+        let view = try PageReplyTests.view([.paragraph([PageSpan("Read "), Self.site, PageSpan(" and "), Self.plan, PageSpan(" by "), Self.chat, PageSpan(". " + Self.more)])])
+        let anchors = try found(view), visible = try #require(view.surface.viewport.frame().blocks.first)
+        #expect(anchors.map(\.pointed.link) == ["https://example.com/oaks", "https://github.com/example-org/garden/pull/12", nil])
+        #expect(anchors.map(\.pointed.action) == [nil, nil, "press:session:chat-beds"])
+        #expect(anchors.map(\.rect.height) == [17, 22.75, 19])
+        let line = try #require(visible.block.lines.first), foot = try #require(visible.block.lines.last).bottom, top = CGFloat(visible.y)
+        #expect(visible.block.lines.count > 1)
+        #expect(anchors.map(\.rect.minY) == [top + line.origin.y - 14, top + line.top, top + line.origin.y - 15])
+        #expect(anchors.map(\.foot) == [top + foot, top + foot, top + foot])
+    }
+
+    /// One that wraps has the box of all its lines, as `getBoundingClientRect` gives it.
+    @Test func aLinkOnTwoLinesHasOneBox() throws {
+        let long = PageSpan(String(repeating: "how oaks drink in a dry summer ", count: 5) + "and after", href: "https://example.com/oaks", chip: "web")
+        let view = try PageReplyTests.view([.paragraph([PageSpan("Read "), long])])
+        let block = try #require(view.surface.viewport.frame().blocks.first).block
+        try #require(block.lines.count == 2)
+        let box = try #require(block.anchors.first).rect
+        #expect(block.anchors.count == 1 && box.height == 22.75 + 17)
+        #expect(abs(box.minX - 30) < 0.01, "its second line starts at the column's left: \(box)")
+    }
+
+    /// A chip in a table that scrolls sideways is where its words are now, for a press too: it kept the place it had before.
+    @Test func aChipGoesSidewaysWithItsTable() throws {
+        let names: [PageWords] = SidewaysScrollTests.names.map { [PageSpan($0)] }
+        let row: [PageWords] = names.dropLast() + [[Self.chat]]
+        let view = try PageReplyTests.view([.table(PageTable(align: nil, head: names, rows: [row]))], width: 520)
+        let viewport = view.surface.viewport, visible = try #require(viewport.frame().blocks.first), top = CGFloat(visible.y)
+        let sideways = try #require(visible.block.sideways), chip = try #require(visible.block.anchors.first).rect.offsetBy(dx: 0, dy: top)
+        try #require(chip.minX > sideways.rect.maxX, "it is past the table's edge")
+        #expect(viewport.control(at: CGPoint(x: chip.midX, y: chip.midY)) == nil)
+        view.wheel(by: CGVector(dx: -100_000, dy: 0), at: CGPoint(x: sideways.rect.midX, y: top + sideways.rect.midY), begins: true)
+        let now = chip.offsetBy(dx: -sideways.reach, dy: 0), at = CGPoint(x: now.midX, y: now.midY)
+        let ref = try #require(viewport.control(at: at)), anchor = try #require(viewport.anchor(at: at))
+        #expect(view.surface.document.control(ref)?.control.action == "press:session:chat-beds")
+        #expect(abs(anchor.rect.minX - now.minX) < 0.01 && anchor.rect.minY == now.minY && abs(anchor.foot - now.maxY - 8) < 0.01)
+        #expect(viewport.anchor(anchor.id) == anchor)
+        #expect(abs((viewport.frame(of: ref)?.midX ?? 0) - now.midX) < 0.01)
+    }
+
+    /// The host hears where the pointer goes on the transcript, that it left it for what shows through it, and of a press and a scroll.
+    @Test func theHostHearsOfThePointer() throws {
+        let host = try PaneHost(items: [TranscriptItem(id: "a", role: .assistant, kind: .text, rich: PageReply([.paragraph([PageSpan("Read "), Self.site])]).rich)])
+        let view = host.view, box = try #require(try found(view).first).rect, at = CGPoint(x: box.midX.rounded(), y: box.midY.rounded())
+        var heard: [TranscriptPointer] = []
+        view.onPointer = { heard.append($0) }
+        func mouse(_ type: NSEvent.EventType) throws -> NSEvent {
+            try #require(NSEvent.mouseEvent(with: type, location: view.convert(view.inView(at), to: nil), modifierFlags: [], timestamp: 0,
+                                            windowNumber: host.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        }
+        view.mouseMoved(with: try mouse(.mouseMoved))
+        view.wheel(by: CGVector(dx: 0, dy: -10), at: at, begins: true)
+        view.openings = [.init(rect: view.inView(box))]
+        view.mouseMoved(with: try mouse(.mouseMoved))
+        #expect(heard == [.moved(at), .scrolled, .left(at)])
+    }
+}
+#endif

@@ -72,6 +72,11 @@ export function onWheel(listener: (target: EventTarget | null) => void): () => v
   return () => wheelListeners.delete(listener);
 }
 
+/** What a wheel does to the page's cards, for one that went to what the App draws over the page: they are put away. */
+export function scrolledOverPage() {
+  for (const listener of Array.from(wheelListeners)) listener(null);
+}
+
 /** @internal Tests: forget the pointer and the document. */
 export function resetPointerRestForTests() {
   last = undefined;

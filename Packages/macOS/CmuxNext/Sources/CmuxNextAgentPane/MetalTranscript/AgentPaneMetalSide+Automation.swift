@@ -61,4 +61,16 @@ extension AgentPaneMetalSide {
     static var views: [MetalTranscriptNSView] { panes.compactMap { side(of: $0, create: false) }.filter(\.on).map(\.view) }
     static var paneCount: Int { views.count }
 }
+
+extension AgentPaneMetalPageRows {
+    /// Where each live side's rows come from, for `debug.metal_transcript`'s state.
+    static var states: [String] {
+        AgentPaneMetalSide.panes.compactMap { AgentPaneMetalSide.side(of: $0, create: false)?.rows }.map { rows in
+            guard let drawn = rows.drawn else { return "records" }
+            let sorted = rows.costs.sorted(), at = { (part: Double) in sorted.isEmpty ? 0 : sorted[Int(Double(sorted.count - 1) * part)] }
+            return String(format: "page list %d, %d rows, %d changes, ms p50 %.2f p95 %.2f max %.2f", drawn, rows.side?.view.surface.document.items.count ?? 0,
+                          rows.changes, at(0.5), at(0.95), at(1))
+        }
+    }
+}
 #endif

@@ -81,15 +81,16 @@ extension MacAgentPanePresenter {
         }
         var controls = [PlacedControl(rect: CGRect(x: col.left - 4, y: top + 2, width: chevron.rect.maxX + 4 - (col.left - 4), height: 28),
                                       action: "toggle", label: shown ? "\(name) \(first)" : name, radius: 6)]
-        var plates = [PlacedRect(rect: chip, color: MacColor.agentTag.index, radius: 4)]
+        var plates = [PlacedRect(rect: chip, color: MacColor.agentTag.index, radius: 4)], anchors: [PlacedAnchor] = []
         if fields.count > 5, !fields[5].isEmpty {
             plates = opensChat(chip, control: controls.count)
+            anchors.append(PlacedAnchor(on: .control(controls.count), rect: chip))
             var opens = PlacedControl(rect: chip, action: "sender", label: fields[5], radius: plates[0].radius, hoverInk: MacColor.text.index)
             opens.isAlone = true
             controls.append(opens)
         }
         if reply != nil { controls.append(PlacedControl(rect: replyAt, action: fields[7], label: fields[6], hoverInk: MacColor.text.index)) }
-        return finish(text, height: top + 32, rects: plates, icons: icons, controls: controls, changesAt: changesAt)
+        return finish(text, height: top + 32, rects: plates, icons: icons, controls: controls, changesAt: changesAt, anchors: anchors)
     }
 
     /// A name that opens a chat: the name's chip with a button's corners, or under the pointer a stronger one with a ring inside its edge.

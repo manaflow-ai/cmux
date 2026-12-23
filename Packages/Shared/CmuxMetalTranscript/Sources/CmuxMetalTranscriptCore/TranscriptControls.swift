@@ -112,8 +112,18 @@ extension TranscriptViewport {
             let local = CGPoint(x: point.x, y: CGFloat(offset + Double(point.y) - document.top(of: head)))
             if let index = document.cachedBlock(head)?.controlIndex(at: local) { return TranscriptControlRef(block: head, index: index) }
         }
-        guard let index = document.cachedBlock(hit.index)?.controlIndex(at: hit.local) else { return nil }
-        return TranscriptControlRef(block: hit.index, index: index)
+        guard let laid = document.cachedBlock(hit.index), !laid.controls.isEmpty else { return nil }
+        // A chip scrolls sideways with the words it is among, a button does not.
+        let on = onContent(hit.index, laid, hit.local)
+        let index = laid.controls.lastIndex { $0.isWords ? on.shows && $0.contains(on.point) : $0.contains(hit.local) }
+        return index.map { TranscriptControlRef(block: hit.index, index: $0) }
+    }
+
+    /// Where a control is, in the transcript's points from the view's top left corner.
+    public func frame(of ref: TranscriptControlRef) -> CGRect? {
+        guard let laid = document.cachedBlock(ref.block), laid.controls.indices.contains(ref.index) else { return nil }
+        let control = laid.controls[ref.index]
+        return (control.isWords ? onScreen(ref.block, laid, control.rect) : control.rect).offsetBy(dx: 0, dy: CGFloat(document.top(of: ref.block) - offset))
     }
 
     /// What says more where the pointer is: the block, and which of that one's.

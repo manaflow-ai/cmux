@@ -39,14 +39,16 @@ public final class LaidBlock {
     public let reach: [CGRect]
     /// What more it says where the pointer rests, beside what its controls do (``PlacedControl/tip``).
     public let tips: [PlacedTip]
+    /// Where its links and chips are that a card of the host's can stand beside.
+    public let anchors: [PlacedAnchor]
 
     public init(height: CGFloat, glyphs: [PlacedGlyph], rects: [PlacedRect], icons: [PlacedIcon] = [],
                 lines: [LaidLine], text: String, links: [String], linkRanges: [(NSRange, Int)], imageFrame: CGRect?,
                 controls: [PlacedControl] = [], imageRadius: CGFloat = 8, imageFills: Bool = false,
                 imageOutline: ColorIndex = TranscriptPalette.clear, changesAt: Double? = nil,
                 sideways: SidewaysBox? = nil, pictures: [PlacedPicture] = [], equations: LaidEquations = LaidEquations(),
-                reach: [CGRect] = [], tips: [PlacedTip] = []) {
-        self.reach = reach; self.tips = tips
+                reach: [CGRect] = [], tips: [PlacedTip] = [], anchors: [PlacedAnchor] = []) {
+        self.reach = reach; self.tips = tips; self.anchors = anchors
         self.sideways = sideways; self.pictures = pictures; self.equations = equations
         self.controls = controls; self.changesAt = changesAt
         self.imageRadius = imageRadius; self.imageFills = imageFills; self.imageOutline = imageOutline
@@ -155,7 +157,7 @@ public final class LaidBlock {
         }
         return LaidBlock(height: height, glyphs: glyphs, rects: rects, icons: icons, lines: lines, text: text, links: links, linkRanges: linkRanges,
                          imageFrame: imageFrame, controls: controls, imageRadius: imageRadius, imageFills: imageFills, imageOutline: imageOutline,
-                         changesAt: changesAt, sideways: sideways, pictures: pictures, equations: equations, reach: reach, tips: tips)
+                         changesAt: changesAt, sideways: sideways, pictures: pictures, equations: equations, reach: reach, tips: tips, anchors: anchors)
     }
 
     /// The same block `height` tall, over `under` and with more over it.
@@ -166,6 +168,6 @@ public final class LaidBlock {
         LaidBlock(height: height, glyphs: glyphs + more, rects: under + rects, icons: icons + moreIcons, lines: lines, text: text, links: links,
                   linkRanges: linkRanges, imageFrame: imageFrame, controls: controls + moreControls, imageRadius: imageRadius,
                   imageFills: imageFills, imageOutline: imageOutline, changesAt: [changesAt, changes].compactMap(\.self).min(), sideways: sideways,
-                  pictures: pictures + morePictures, equations: drawn ?? equations, reach: reach + moreReach, tips: tips + moreTips)
+                  pictures: pictures + morePictures, equations: drawn ?? equations, reach: reach + moreReach, tips: tips + moreTips, anchors: anchors)
     }
 }

@@ -250,4 +250,10 @@ extension TranscriptViewport {
         let x = min(max(point.x, box.rect.minX), box.rect.maxX)
         return (CGPoint(x: x + sideways.offset(sidewaysKey(index, box), box), y: point.y), x == point.x)
     }
+
+    /// Where `rect` of the content of block `index` is, as that is scrolled.
+    func onScreen(_ index: Int, _ laid: LaidBlock, _ rect: CGRect) -> CGRect {
+        guard let box = box(index, laid), box.scrolls, box.moves else { return rect }
+        return rect.offsetBy(dx: -sideways.offset(sidewaysKey(index, box), box), dy: 0)
+    }
 }

@@ -26,6 +26,8 @@ public final class MetalTranscriptNSView: NSView {
     public var onKey: ((NSEvent) -> Bool)?
     /// A paste (its action and sender) while the transcript has the keyboard: the host's composer takes it, as a page's does.
     public var onPaste: ((Selector, Any?) -> Void)?
+    /// The pointer over the transcript, as it moves, presses and scrolls.
+    public var onPointer: ((TranscriptPointer) -> Void)?
     private let metalLayer = CAMetalLayer()
     private var link: CADisplayLink?
     private var idleTicks = 0
@@ -265,7 +267,7 @@ public final class MetalTranscriptNSView: NSView {
             surface.swapped = itemID
             surface.hover(at: pointer)
         }
-        controlFrame = control.rect.offsetBy(dx: 0, dy: CGFloat(surface.document.top(of: ref.block) - surface.viewport.offset))
+        controlFrame = surface.viewport.frame(of: ref)
         onControl?(itemID, control.action)
     }
 

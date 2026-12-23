@@ -113,5 +113,23 @@ struct AgentPaneMetalPageMessageTests {
         chat.frame()
         #expect(try await chat.said("editing") is NSNull)
     }
+
+    /// The transcript has the keyboard back from an editor that closed. A turn's Timeline, which has the same room, never had it: closed
+    /// while a person typed in the composer, it took the keyboard from them.
+    @Test(.timeLimit(.minutes(1)), arguments: [("m:reply", true), ("m:timeline", false)])
+    func onlyAnEditorGivesTheKeyboardBack(_ id: String, _ gives: Bool) async throws {
+        let (chat, file) = try await open([Self.line, Self.words, Room.row(id, "note", ["editing": ["h": 62.5], "above": 6]), Self.after])
+        defer { try? FileManager.default.removeItem(at: file) }
+        let window = NSWindow(contentRect: Solo.frame, styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView = chat.pane
+        chat.frame()
+        try #require(window.makeFirstResponder(chat.pane.focusTarget) && window.firstResponder === chat.pane.focusTarget)
+        let gone: Json = ["op": "splice", "at": 2, "remove": 1, "rows": []]
+        await chat.takes(try AgentPaneMetalStreamReplay.frame(["s": chat.session, "g": 1, "n": 1, "count": 3, "ops": [gone]]))
+        chat.frame()
+        #expect((window.firstResponder === chat.side.view) == gives)
+        #expect((window.firstResponder === chat.pane.focusTarget) == !gives)
+    }
 }
 #endif
