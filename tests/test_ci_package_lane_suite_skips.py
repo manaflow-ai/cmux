@@ -162,6 +162,16 @@ Test Suite 'Selected tests' passed at 2026-10-28 12:12:06.153.
 \t Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
 """
 
+# A filter whose second test process ended partway and still exited 0 (cmux-ci step 8ecab187, 2026-12-21): the first
+# run finished, the second started and printed no result, and the row read "passed".
+ENDED_PARTWAY_SUITE = """\
+◇ Test run started.
+✔ Test aFinishedCheck() passed after 0.010 seconds.
+✔ Test run with 1 test in 1 suite passed after 0.011 seconds.
+◇ Test run started.
+◇ Test aPressAnswersThatItWorkedAndIsDoneOnce(_:) started.
+"""
+
 PARTLY_SKIPPED_SUITE = """\
 ◇ Test run started.
 ✔ Test aGalleryIndependentCheck() passed after 0.010 seconds.
@@ -269,7 +279,8 @@ class SuiteSkipTest(unittest.TestCase):
                              ("DaemonRanTests", DAEMON_RAN_SUITE), ("PartlyDaemonTests", PARTLY_NO_DAEMON_SUITE),
                              ("ZeroExecutedTests", ZERO_EXECUTED), ("FailedDaemonTests", FAILED_AND_NO_DAEMON_SUITE),
                              ("MotionRootSpeedProbeTests", TEST_SKIPPED_SUITE_PASSED),
-                             ("TitlebarDoubleClickTests", TITLEBAR_NO_SCREEN_SUITE)):
+                             ("TitlebarDoubleClickTests", TITLEBAR_NO_SCREEN_SUITE),
+                             ("EndedPartwayTests", ENDED_PARTWAY_SUITE)):
             (self.outputs / f"{name}.out").write_text(output, encoding="utf-8")
         (self.outputs / "FailedDaemonTests.status").write_text("1")
         (self.tmp / "sdk").mkdir()
@@ -286,6 +297,13 @@ class SuiteSkipTest(unittest.TestCase):
         rows = [line for line in out.splitlines() if line.startswith(suite + " ")]
         self.assertEqual(len(rows), 1, out)
         return " ".join(rows[0].split()[1:-1])
+
+    def test_a_test_process_that_ends_partway_with_status_0_fails(self):
+        done = self.suite("EndedPartwayTests", "SidebarMultiViewPressTests")
+        self.assertNotEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(self.row(done.stdout, "EndedPartwayTests"), "failed (exit 1)")
+        self.assertEqual(self.row(done.stdout, "SidebarMultiViewPressTests"), "passed")
+        self.assertIn("aPressAnswersThatItWorkedAndIsDoneOnce(_:)", done.stdout + done.stderr)
 
     def test_a_suite_that_ran_none_of_its_tests_is_no_result_and_fails(self):
         (self.outputs / "NoReasonTests.out").write_text("↷ Test a() skipped.\n✔ Test run with 1 test passed after 0.1 seconds.\n")

@@ -191,6 +191,39 @@ class TreeCheck(Fixture):
               "      - run: swift test --package-path Packages/Shared/Owned --filter OwnedTests\n")
         self.assertEqual(coverage.check_tree(self.root), [])
 
+    STEP = """[step.owned-swift]
+job = "mac"
+inputs = ["ci/steps.d/owned-swift.toml", "Packages/Shared/Owned/**"]
+run = '''
+bash scripts/ci/package-test-lane.sh suite Packages/Shared/Owned OtherTests,OwnedTests
+'''
+"""
+
+    def test_run_by_may_be_a_step_file_that_runs_the_target(self):
+        """Pull requests into feat-cmux-next run Mac package tests from ci/steps.d, not from a workflow."""
+        self.registry([{"package": "Packages/Shared/Filtered", "target": "FilteredTests", "not_run": "a b c d e"},
+                       {"package": "Packages/Shared/Owned", "target": "OwnedTests", "run_by": "ci/steps.d/owned-swift.toml"}])
+        self.assertIn("does not exist", coverage.check_tree(self.root)[0])
+        lane = "bash scripts/ci/package-test-lane.sh suite Packages/Shared/Owned OtherTests,OwnedTests"
+        whole = "swift test --package-path Packages/Shared/Owned"
+        for run in (lane, whole, whole + " --filter OwnedTests"):
+            with self.subTest(run=run):
+                write(self.root, "ci/steps.d/owned-swift.toml", self.STEP.replace(lane, run))
+                self.assertEqual(coverage.check_tree(self.root), [])
+        for old, new, why in (("OtherTests,OwnedTests", "OtherTests", "with --filter OwnedTests"),
+                              ("OtherTests,OwnedTests", "OwnedTestsMore", "with --filter OwnedTests"),
+                              ("suite Packages/Shared/Owned ", "suite Packages/Shared/Laned ", "with --filter OwnedTests"),
+                              ("bash scripts", "# bash scripts", "with --filter OwnedTests"),
+                              (', "Packages/Shared/Owned/**"', "", "does not run when the package changes"),
+                              ('job = "mac"', 'job = "mac"\nblocks = false', "does not block a pull request"),
+                              ("[step.owned-swift]", "[other]", "is not a step file"),
+                              ("[step.owned-swift]", "[step.owned-swift", "is not a step file")):
+            with self.subTest(new=new):
+                write(self.root, "ci/steps.d/owned-swift.toml", self.STEP.replace(old, new))
+                errors = coverage.check_tree(self.root)
+                self.assertEqual(len(errors), 1, errors)
+                self.assertIn(why, errors[0])
+
     def test_a_malformed_registry_is_exit_2(self):
         self.registry([{"package": "Packages/Shared/Owned", "target": "OwnedTests"}])
         result = subprocess.run([sys.executable, "-I", str(SCRIPT), "--root", str(self.root)], capture_output=True,

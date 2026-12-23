@@ -18,8 +18,10 @@ it. This script finds that class in two places:
              docs/findings/2026-11-25-ci-value.md).
          A registry entry either names the workflow that runs the whole package on its pull requests
          (`run_by`, checked: it triggers on pull_request and runs `swift test --package-path DIR`
-         with no filter, or with `--filter` naming only that target) or says why no PR check runs it
-         (`not_run`).
+         with no filter, or with `--filter` naming only that target; or it is a step file,
+         ci/steps.d/NAME.toml, a blocking step whose inputs hold the package and which runs that
+         `swift test` or `package-test-lane.sh suite DIR` naming the target) or says why no PR check
+         runs it (`not_run`).
   diff   (--base REV) a CmuxNext test target the change adds that no fast-tier.json swift entry
          covers is a warning: its first run is the tip suite on feat-cmux-next after merge, whose red
          base-red watch hands to the culprit. A new test file in an existing CmuxNext target that no
@@ -35,6 +37,7 @@ import json
 import re
 import subprocess
 import sys
+import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -45,6 +48,7 @@ PACKAGE_LANE = "scripts/ci/package-test-lane.sh"
 CMUXNEXT = "Packages/macOS/CmuxNext"
 GRAPH = f"{CMUXNEXT}/ci-target-graph.json"
 FAST_TIER = "scripts/cmux-next/fast-tier.json"
+STEP_FILES = "ci/steps.d/"  # one pull request step per file, scripts/ci/ci_steps.py
 LINUX_PACKAGES = "scripts/ci/swift-linux-packages.txt"
 
 # `.testTarget(` then its `name:` argument, comments allowed between them.
@@ -54,7 +58,7 @@ SWIFT_TESTS = re.compile(r"^\s*(?:@Test\b|func\s+test[A-Za-z0-9_]*\s*\()", re.M)
 
 FIX = ("add it to a runner (scripts/ci/swift-linux-packages.txt for Linux, PACKAGES in "
        "scripts/ci/package-test-lane.sh for the owned-Mac package lane) or list it in "
-       f"{REGISTRY} with run_by (the workflow that runs it on pull requests) or not_run (why none does)")
+       f"{REGISTRY} with run_by (the workflow or ci/steps.d/ step file that runs it on pull requests) or not_run (why none does)")
 
 
 @dataclass(frozen=True)
@@ -149,7 +153,7 @@ def load_registry(root: Path) -> list[dict]:
         if not entry.get("package") or not entry.get("target"):
             problems.append(f"{label}: package and target are required")
         if bool(entry.get("run_by")) == bool(entry.get("not_run")):
-            problems.append(f"{label}: exactly one of run_by (a workflow) or not_run (a reason) is required")
+            problems.append(f"{label}: exactly one of run_by (a workflow or step file) or not_run (a reason) is required")
         if label in seen:
             problems.append(f"{label}: listed twice")
         seen.add(label)
@@ -167,7 +171,21 @@ def runs_whole_package_on_pr(root: Path, workflow: str, package: str, target: st
         text = (root / workflow).read_text(encoding="utf-8")
     except OSError:
         return f"{workflow} does not exist"
-    if not re.search(r"^\s*pull_request:", text, re.M):
+    if workflow.startswith(STEP_FILES):
+        try:
+            (step,) = tomllib.loads(text)["step"].values()
+        except (KeyError, ValueError):  # TOMLDecodeError is a ValueError
+            return f"{workflow} is not a step file (one [step.NAME])"
+        if step.get("blocks") is False:
+            return f"{workflow} does not block a pull request (blocks = false)"
+        if f"{package}/**" not in step.get("inputs", ()):
+            return f"{workflow} does not run when the package changes (no `{package}/**` in its inputs)"
+        text = step.get("run", "")
+        for line in text.splitlines():
+            suite = re.match(rf"\s*(?:bash\s+)?(?:\./)?{re.escape(PACKAGE_LANE)}\s+suite\s+{re.escape(package)}\s+(.+)", line)
+            if suite and target in re.split(r"[\s,]+", suite.group(1)):
+                return None
+    elif not re.search(r"^\s*pull_request:", text, re.M):
         return f"{workflow} does not run on pull requests"
     for line in text.splitlines():
         if line.lstrip().startswith("#"):

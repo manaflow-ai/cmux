@@ -3369,14 +3369,14 @@ class MacJobTest(unittest.TestCase):
         own_files = {"head-compile-verdicts-macos", "proof-video-frame-timing"}
         own_inputs = {"ci-target-graph", "zsh-head-watch"}
         # The stable Assets.car check (#72876), measure Swift probe typecheck, CmuxVNC Apple integration
-        # tests, CmuxAgentBrands build, Apple-only auth refresh suites, and terminal hang phase attribution
-        # run on a Mac routed by their own files/globs, with no fast-tier Swift build setup.
+        # tests, CmuxAgentBrands build, Apple-only auth refresh suites, the helper SDK's suites and terminal hang
+        # phase attribution run on a Mac routed by their own files/globs, with no fast-tier Swift build setup.
         own_catalog = {"agent-brands-swift", "auth-refresh-tests", "cmux-vnc", "ios-stable-assets-car",
-                       "measure-swift-typecheck", "terminal-hang-phase-attribution"}
+                       "measure-swift-typecheck", "remote-layer-kit-swift", "terminal-hang-phase-attribution"}
         self.assertEqual(sorted(step.name for step in steps),
                          ["agent-brands-swift", "auth-refresh-tests", "ci-target-graph", "cmux-vnc",
                           "head-compile-verdicts-macos", "ios-stable-assets-car", "mac-fast-tier",
-                          "measure-swift-typecheck", "proof-video-frame-timing",
+                          "measure-swift-typecheck", "proof-video-frame-timing", "remote-layer-kit-swift",
                           "terminal-hang-phase-attribution", "zsh-head-watch"])
         for step in [step for step in named if step.name in named_only]:
             with self.subTest(step=step.name):

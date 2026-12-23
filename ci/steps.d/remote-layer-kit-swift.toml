@@ -1,0 +1,30 @@
+# The helper SDK's three Swift test targets (CmuxRemoteLayerWireTests, CmuxRemoteLayerKitTests, RemoteLayerSampleTests).
+# On the Mac: the package imports Darwin, AppKit and QuartzCore, so none of it builds on Linux. The macOS package lane
+# (ci-macos.yml swift-package-tests) does not run for pull requests into feat-cmux-next, so the step table runs them.
+# Tests that need a display skip themselves on a Mac without one; the lane names each skip in the log.
+[step.remote-layer-kit-swift]
+job = "mac"
+# reads_diff = false: pure-tree SwiftPM tests of CmuxRemoteLayerKit (no local path deps); never reads git diff or HEAD^1.
+reads_diff = false
+pr_scope = false
+timeout = 600
+# Alone: its tests read run loop wakes and wall-clock deadlines, and the job's shared slots have no time budget left.
+alone = true
+title = "Helper SDK Swift tests (CmuxRemoteLayerKit)"
+about = "package-test-lane.sh suite Packages/Shared/CmuxRemoteLayerKit: its three test targets on macOS"
+inputs = [
+  "ci/steps.d/remote-layer-kit-swift.toml",
+  "Packages/Shared/CmuxRemoteLayerKit/**",
+  "scripts/ci/package-test-lane.sh",
+  "scripts/ci/package-test-lane/**",
+  "scripts/ci/require_swift_test_execution.py",
+  "scripts/ci/hung_test_watchdog.py",
+  "scripts/select-ci-xcode.sh",
+  "scripts/ci/xcode-pins.txt",
+  ".xcode-version",
+]
+ignore = ["**/*.md"]
+run = '''
+set -euo pipefail
+bash scripts/ci/package-test-lane.sh suite Packages/Shared/CmuxRemoteLayerKit CmuxRemoteLayerWireTests,CmuxRemoteLayerKitTests,RemoteLayerSampleTests
+'''
