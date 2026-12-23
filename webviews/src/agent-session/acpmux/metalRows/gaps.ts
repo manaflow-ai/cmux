@@ -4,7 +4,7 @@
 import { transcriptGapScale } from "../chatDisplay";
 import { DATE } from "../conversation/turns";
 import { gridMark, isOverlayFooter, SINCE_DIVIDER, type AcpmuxRow } from "../model";
-import { MARK_FOOTER, MARK_INDICATOR, rowMark, tailGap, transcriptGap } from "../transcriptGrid";
+import { MARK_FOOTER, MARK_INDICATOR, rowMark, tailGap, transcriptGap, transcriptLineRow } from "../transcriptGrid";
 import type { MetalRow } from "./schema";
 
 /** What one transcript row draws in the app. */
@@ -20,7 +20,7 @@ export type Spaced = {
 };
 
 type Part<One> = { from: number; to: number; pieces: readonly One[] };
-type Room = Pick<Spaced, "row" | "mark">;
+type Room = Pick<Spaced, "row" | "mark"> & Partial<Pick<Spaced, "above">>;
 /** The last two that take room over a place. */
 type Over = readonly [last: Room | undefined, before: Room | undefined];
 /** The chat's rows over the pieces, not looked at yet: `rows` up to `end`. */
@@ -29,9 +29,16 @@ export type Older = { rows: readonly AcpmuxRow[]; end: number };
 /** A date and the unread line stand in the gap of the row under them. */
 const standsInGap = ({ kind, since }: AcpmuxRow) => kind === DATE || (kind === SINCE_DIVIDER && !since?.recap);
 
+/** The line of a turn that the agent started by itself, with no words yet (direct.ts `typing`, rows/NoticeRow.tsx). */
+const isBlank = ({ kind }: AcpmuxRow) => kind === "typing";
+
+/** The room of blank lines right over a row, which the app has no row for: it is over that one. */
+const blankOver = (last: Room | undefined): number =>
+  last && isBlank(last.row) ? (last.above ?? 0) + transcriptLineRow() : 0;
+
 /** The layout takes a footer with nothing to show at rest for no line, one that draws its Retry all the same too. */
 const takesRoom = ({ row, rows, waits }: Spaced): boolean =>
-  !standsInGap(row) && !isOverlayFooter(row) && (waits || rows.length > 0);
+  !standsInGap(row) && !isOverlayFooter(row) && (waits || rows.length > 0 || isBlank(row));
 
 /** What a row not looked at yet is likely to do: where it does not, the rows under it are sent again. */
 const seemsToTakeRoom = (row: AcpmuxRow) =>
@@ -79,7 +86,8 @@ function put(piece: Spaced, above: Over): Over {
   const room = takesRoom(piece);
   if (!room && standsInGap(piece.row)) return above;
   piece.mark = room ? gridMark(piece.row, last?.row, before?.row) : undefined;
-  piece.above = room && last ? transcriptGap(last.mark!, piece.mark!) * transcriptGapScale() : undefined;
+  piece.above =
+    room && last ? blankOver(last) + transcriptGap(last.mark!, piece.mark!) * transcriptGapScale() : undefined;
   const [first, second] = piece.rows;
   // The words over a recap are in the gap over its card, and end 4 over that (unread.css `[data-recap]`).
   const words = second && first?.look === "new";
@@ -155,5 +163,5 @@ export function under(pieces: readonly Spaced[], older: Older): number {
   let footer = false;
   for (let at = pieces.length - 1; !footer && at >= 0 && pieces[at] !== last; at -= 1)
     footer = rowMark(pieces[at]!.row) === MARK_FOOTER;
-  return tailGap(last?.mark ?? 0, before?.mark ?? 0, footer);
+  return blankOver(last) + tailGap(last?.mark ?? 0, before?.mark ?? 0, footer);
 }
