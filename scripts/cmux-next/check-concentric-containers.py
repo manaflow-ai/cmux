@@ -45,6 +45,8 @@ list may only shrink: a listed site that is fixed must leave it (the guard says 
 """
 import os
 import re
+import shutil
+import subprocess
 import sys
 
 SWIFT_ROOT = "Packages/macOS/CmuxNext/Sources"
@@ -181,10 +183,65 @@ def css_findings(text):
     return out
 
 
-def walk(root, base, suffix):
+_SKIP_DIRS = frozenset((
+    "node_modules", "dist", "build", "__tests__", "test", "tests",
+    "gallery", "prototypes", "prototype", "Playground", "Debug",
+))
+_SWIFT_ANY_NEEDLES = (
+    "buttonContainer(", "cornerRadius", "Glass.make",
+    "CardSurfaceView(", "OverlaySurfaceView(", "GlassPanelView(",
+)
+
+
+def _rg_walk(root, base, suffix, needles):
+    search_dir = os.path.join(root, base)
+    if not os.path.isdir(search_dir) or shutil.which("rg") is None:
+        return None
+    cmd = [
+        "rg", "--no-ignore", "--hidden", "-a", "-l", "-F", "-0",
+        "-g", f"*{suffix}",
+        "-g", "!node_modules/**", "-g", "!**/node_modules/**",
+        "-g", "!dist/**", "-g", "!**/dist/**",
+        "-g", "!build/**", "-g", "!**/build/**",
+    ]
+    for needle in needles:
+        cmd.extend(["-e", needle])
+    cmd.extend(["--", search_dir])
+    try:
+        res = subprocess.run(cmd, capture_output=True)
+    except OSError:
+        return None
+    if res.returncode not in (0, 1):
+        return None
+    search_norm = os.path.normpath(search_dir)
+    search_prefix = search_norm.rstrip(os.sep) + os.sep
+    items = []
+    for path in res.stdout.decode("utf-8", errors="surrogateescape").split("\0"):
+        if not path:
+            continue
+        name = os.path.basename(path)
+        if not (name.endswith(suffix) and ".test." not in name and ".gallery" not in name
+                and "Gallery" not in name and "Playground" not in name):
+            continue
+        norm_path = os.path.normpath(path)
+        if norm_path.startswith(search_prefix):
+            sub_dirs = norm_path[len(search_prefix):].split(os.sep)[:-1]
+            if _SKIP_DIRS & set(sub_dirs):
+                continue
+        rel = os.path.relpath(path, root).replace(os.sep, "/")
+        items.append((rel, path))
+    items.sort(key=lambda pair: pair[0])
+    return items
+
+
+def walk(root, base, suffix, needles=None):
+    if needles:
+        rg_items = _rg_walk(root, base, suffix, needles)
+        if rg_items is not None:
+            yield from rg_items
+            return
     for directory, dirs, files in os.walk(os.path.join(root, base)):
-        dirs[:] = [d for d in dirs if d not in ("node_modules", "dist", "build", "__tests__", "test", "tests",
-                                                 "gallery", "prototypes", "prototype", "Playground", "Debug")]
+        dirs[:] = [d for d in dirs if d not in _SKIP_DIRS]
         for name in sorted(files):
             if name.endswith(suffix) and ".test." not in name and ".gallery" not in name and "Gallery" not in name \
                     and "Playground" not in name:
@@ -200,7 +257,7 @@ def findings(root):
     found = []
     derived_set = set()
     candidates = []
-    for rel, path in walk(root, SWIFT_ROOT, ".swift"):
+    for rel, path in walk(root, SWIFT_ROOT, ".swift", _SWIFT_ANY_NEEDLES):
         with open(path, "rb") as handle:
             raw = handle.read()
         has_token_decl = b"buttonContainer(" in raw
@@ -229,7 +286,7 @@ def findings(root):
             found += [f"{rel}: {line}" for line in close_swift_findings(text)]
         if may_keycap:
             found += [f"{rel}: {line}" for line in keycap_swift_findings(text)]
-    for rel, path in walk(root, WEB_ROOT, ".css"):
+    for rel, path in walk(root, WEB_ROOT, ".css", ("-radius",)):
         with open(path, "rb") as handle:
             raw = handle.read()
         if b"border" not in raw or b"-radius" not in raw:
