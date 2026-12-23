@@ -1982,14 +1982,14 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     if (
       before.sessionId === next.sessionId &&
       el &&
-      el.clientHeight > 0 &&
       !releasedRef.current &&
       !pendingScrollRef.current &&
       !followingRef.current &&
       !draggingThumbRef.current &&
       !activeGlideRef.current &&
       !pendingRailJumpRef.current &&
-      (committedRowsRef.current.length > 0 || placedLayoutRef.current.geometry.count > 0)
+      (committedRowsRef.current.length > 0 || placedLayoutRef.current.geometry.count > 0) &&
+      el.clientHeight > 0
     ) {
       const placed = placedLayoutRef.current;
       const fallback =
@@ -2027,19 +2027,38 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       const el = scroller.current;
       const curRows = rowsRef.current;
       if (!el || curRows.length === 0) return;
-      const viewH = measured ? measured.viewH : el.clientHeight > 0 ? el.clientHeight : box.height;
+      if (!canLoadOlder || !onLoadOlder) {
+        olderAsk.check({ ask: undefined, under: 0, viewHeight: 0, fill: false, key: "" }, byReader, up);
+        return;
+      }
+      const useTracked =
+        !measured && !byReader && boxMeasuredRef.current && boxHeightRef.current > 0 && lastClientSizeRef.current.h > 0;
+      const viewH = measured
+        ? measured.viewH
+        : useTracked
+          ? boxHeightRef.current
+          : el.clientHeight > 0
+            ? el.clientHeight
+            : box.height;
       if (viewH <= 0) return;
-      const rawScrollH = measured ? measured.scrollH : el.scrollHeight;
+      const rawScrollH = measured
+        ? measured.scrollH
+        : useTracked
+          ? Math.max(virtualApi.getTotalSize(), placedLayoutRef.current.totalHeight)
+          : el.scrollHeight;
       const scrollH = Math.max(rawScrollH, placedLayoutRef.current.totalHeight);
       const loadedHeight = Math.max(0, scrollH - origin - newerRoomPx);
       const fill = loadedHeight <= viewH + 1;
       const visualOrigin = Math.max(0, origin - holdOffsetRef.current);
-      const under = Math.max(0, (measured ? measured.top : el.scrollTop) - visualOrigin);
+      const under = Math.max(
+        0,
+        (measured ? measured.top : useTracked ? lastScrollTopRef.current : el.scrollTop) - visualOrigin,
+      );
       const firstId = curRows[0]?.id ?? "";
       const key = `${firstId}:${historyFrom ?? ""}`;
       olderAsk.check(
         {
-          ask: canLoadOlder && onLoadOlder ? (rising, isFill) => onLoadOlder(isFill, rising, isFill) : undefined,
+          ask: (rising, isFill) => onLoadOlder(isFill, rising, isFill),
           under,
           viewHeight: viewH,
           fill,
@@ -2049,7 +2068,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         up,
       );
     },
-    [olderAsk, canLoadOlder, onLoadOlder, historyFrom, box.height, origin, newerRoomPx],
+    [olderAsk, canLoadOlder, onLoadOlder, historyFrom, box.height, origin, newerRoomPx, virtualApi],
   );
   useLayoutEffect(() => {
     olderAskBox.setRetry(checkOlder);
@@ -2217,6 +2236,21 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
 
     const el = scroller.current;
     if (!el) return;
+
+    if (positionedSessionRef.current === sessionKey) {
+      const applied = appliedOpenAtRef.current;
+      const needsLateOpenAt =
+        Boolean(
+          openAt &&
+          !readerActedRef.current &&
+          (!applied ||
+            (applied.sessionId ?? "") !== sessionKey ||
+            applied.rowId !== openAt.rowId ||
+            applied.offset !== openAt.offset),
+        ) && rowIndexOf(rows, openAt!.rowId) !== undefined;
+      if (!needsLateOpenAt) return;
+    }
+
     if (el.clientHeight <= 0 && el.ownerDocument.visibilityState === "hidden") return;
 
     const viewH = el.clientHeight > 0 ? el.clientHeight : box.height;
@@ -2984,9 +3018,9 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   // `adapter.noteMove(true)`, or drop live-edge following; echoes of our own programmatic writes
   // never suppress `playSendMorph` or cause false unfollows.
   const syncScrollVisuals = useCallback(
-    (fromScrollEvent = false) => {
+    (fromScrollEvent = false): boolean => {
       const el = scroller.current;
-      if (!el) return;
+      if (!el) return false;
       // Never let hidden-tab layout clamps or zero-height background frames corrupt scroll tracking
       // or disengage live-edge following (e.g., rapid Chat <-> Terminal tab switching).
       // During React layout commits (`!fromScrollEvent`), reading `clientHeight`/`scrollTop`/`scrollHeight`
@@ -2996,7 +3030,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         !fromScrollEvent && boxMeasuredRef.current && boxHeightRef.current > 0 && lastClientSizeRef.current.h > 0;
       const clientH = useTrackedGeometry ? boxHeightRef.current : el.clientHeight;
       if (fromScrollEvent && (releasedRef.current || clientH <= 0 || el.ownerDocument.visibilityState === "hidden")) {
-        return;
+        return false;
       }
       let top = useTrackedGeometry ? lastScrollTopRef.current : el.scrollTop;
       const prevTop = lastScrollTopRef.current;
@@ -3190,6 +3224,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         }
         restTimerRef.current.push(ANCHOR_REST_MS);
       }
+      return readerMoved;
     },
     [
       box.height,
@@ -3235,8 +3270,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   }, [stopFollowing]);
 
   const handleScroll = useCallback(() => {
-    syncScrollVisuals(true);
-    if (pendingScrollSyncRafRef.current !== 0) return;
+    const readerMoved = syncScrollVisuals(true);
+    if (!readerMoved || pendingScrollSyncRafRef.current !== 0) return;
     pendingScrollSyncRafRef.current = requestAnimationFrame(() => {
       pendingScrollSyncRafRef.current = 0;
       const checkAfterPaint = () => {

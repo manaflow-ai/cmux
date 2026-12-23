@@ -114,10 +114,22 @@ function refreshItemSizesInInstance(
   changes: Iterable<{ index: number; size: number }>,
   getItemGap: ((index: number) => number) | undefined,
   gapHolder: GapSyncHolder,
+  beforeResize?: () => void,
 ): void {
+  const elements = (instance as unknown as { elementsCache?: Map<VirtualItem["key"], Element> }).elementsCache;
+  let pending: Array<{ index: number; key: VirtualItem["key"]; size: number }> | undefined;
+  for (const { index, size } of changes) {
+    if (!Number.isFinite(size) || index < 0 || index >= instance.options.count) continue;
+    const key = instance.options.getItemKey(index);
+    if (elements?.get(key)?.isConnected) continue;
+    if (instance.itemSizeCache.get(key) !== size) {
+      (pending ??= []).push({ index, key, size });
+    }
+  }
+  if (!pending) return;
+  beforeResize?.();
   const prevAdjust = instance.shouldAdjustScrollPositionOnItemSizeChange;
   const prevOnChange = instance.options.onChange;
-  const elements = (instance as unknown as { elementsCache?: Map<VirtualItem["key"], Element> }).elementsCache;
   instance.shouldAdjustScrollPositionOnItemSizeChange = () => false;
   // This path runs from TanStackTranscript's layout effect. Keep the refresh notification out of
   // the synchronous lane while the effect is committing, just like remeasureMounted.
@@ -125,14 +137,9 @@ function refreshItemSizesInInstance(
     instance.options.onChange = (inst, _sync) => prevOnChange(inst, false);
   }
   try {
-    for (const { index, size } of changes) {
-      if (!Number.isFinite(size) || index < 0 || index >= instance.options.count) continue;
-      const key = instance.options.getItemKey(index);
-      if (elements?.get(key)?.isConnected) continue;
-      if (instance.itemSizeCache.get(key) !== size) {
-        if (getItemGap) gapHolder.noteMeasured(key, getItemGap(index));
-        instance.resizeItem(index, size);
-      }
+    for (const { index, key, size } of pending) {
+      if (getItemGap) gapHolder.noteMeasured(key, getItemGap(index));
+      instance.resizeItem(index, size);
     }
   } finally {
     instance.shouldAdjustScrollPositionOnItemSizeChange = prevAdjust;
@@ -344,6 +351,11 @@ const skipResizeAdjustmentDuringScroll = (): false => false;
 export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtualizerHandle {
   const syncOffsetRef = useRef<((offset: number) => void) | null>(null);
   const readOffsetRef = useRef<((offset: number) => void) | null>(null);
+  // True only after user scroll-initiating input (`wheel`/`touch`/`pointerdown`/`keydown`) until
+  // the browser delivers its `scroll` event or `readOffsetIn` consumes it, so streaming chunks
+  // with no user scroll never force synchronous `el.scrollTop` reads.
+  const scrollInputPendingRef = useRef(false);
+  const pointerHeldRef = useRef(false);
   // One offset read per ResizeObserver batch (`measureElement` below), cleared after the batch's task.
   const offsetReadRef = useRef(false);
   const visibleSizeChange = useRef(false);
@@ -414,7 +426,10 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
           offsetReadRef.current = false;
           visibleSizeChange.current = false;
         });
-        readOffsetIn(instance, readOffsetRef.current);
+        if (scrollInputPendingRef.current || pointerHeldRef.current) {
+          scrollInputPendingRef.current = false;
+          readOffsetIn(instance, readOffsetRef.current);
+        }
       }
       const size = measureElement(element, entry, instance);
       if (entry && !visibleSizeChange.current && instance.range) {
@@ -479,10 +494,88 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
       };
       syncOffsetRef.current = (offset: number) => reportOffset(offset, false);
       readOffsetRef.current = (offset: number) => reportOffset(offset, true);
-      const cleanup = observeElementOffset(instance, reportOffset);
+      const el = instance.scrollElement;
+      const win = el?.ownerDocument?.defaultView ?? null;
+      const onScrollInput = () => {
+        scrollInputPendingRef.current = true;
+      };
+      const onPointerDown = () => {
+        scrollInputPendingRef.current = true;
+        pointerHeldRef.current = true;
+      };
+      const onPointerMove = (event: Event) => {
+        // A native scrollbar drag can release outside the window without firing `pointerup`;
+        // clear `pointerHeldRef` on the first `pointermove` reporting `buttons === 0`.
+        if (pointerHeldRef.current && (event as PointerEvent).buttons === 0) {
+          pointerHeldRef.current = false;
+        }
+      };
+      const onPointerEnd = () => {
+        pointerHeldRef.current = false;
+      };
+      const onNativeScroll = (offset: number, scrolling: boolean) => {
+        const hadScrollInput = scrollInputPendingRef.current || pointerHeldRef.current;
+        scrollInputPendingRef.current = false;
+        if (scrolling && !hadScrollInput && !instance.isScrolling) {
+          const state = instance as unknown as {
+            _lastElementOffset?: number;
+            pendingWrite?: { target: number; smooth?: boolean } | null;
+            scrollState?: unknown;
+          };
+          if (state.scrollState === null) {
+            if (
+              state.pendingWrite === null &&
+              state._lastElementOffset !== undefined &&
+              Math.abs(offset - state._lastElementOffset) <= 0.5
+            ) {
+              return;
+            }
+            if (
+              state.pendingWrite &&
+              !state.pendingWrite.smooth &&
+              Math.abs(offset - state.pendingWrite.target) <= 1.5
+            ) {
+              reportOffset(offset, false);
+              return;
+            }
+          }
+        }
+        reportOffset(offset, scrolling);
+      };
+      const capturePassive = { capture: true, passive: true } as const;
+      const passive = { passive: true } as const;
+      if (el && typeof el.addEventListener === "function") {
+        el.addEventListener("wheel", onScrollInput, capturePassive);
+        el.addEventListener("touchstart", onScrollInput, capturePassive);
+        el.addEventListener("touchmove", onScrollInput, capturePassive);
+        el.addEventListener("touchend", onScrollInput, capturePassive);
+        el.addEventListener("keydown", onScrollInput, capturePassive);
+        el.addEventListener("pointerdown", onPointerDown, capturePassive);
+        win?.addEventListener("pointermove", onPointerMove, passive);
+        win?.addEventListener("pointerup", onPointerEnd, passive);
+        win?.addEventListener("pointercancel", onPointerEnd, passive);
+        win?.addEventListener("lostpointercapture", onPointerEnd, passive);
+        win?.addEventListener("blur", onPointerEnd, passive);
+      }
+      const cleanup = observeElementOffset(instance, onNativeScroll);
       return () => {
         syncOffsetRef.current = null;
         readOffsetRef.current = null;
+        scrollInputPendingRef.current = false;
+        pointerHeldRef.current = false;
+        if (el && typeof el.removeEventListener === "function") {
+          el.removeEventListener("wheel", onScrollInput, true);
+          el.removeEventListener("touchstart", onScrollInput, true);
+          el.removeEventListener("touchmove", onScrollInput, true);
+          el.removeEventListener("touchend", onScrollInput, true);
+          el.removeEventListener("keydown", onScrollInput, true);
+          el.removeEventListener("pointerdown", onPointerDown, true);
+          win?.removeEventListener("pointermove", onPointerMove);
+          win?.removeEventListener("pointerup", onPointerEnd);
+          win?.removeEventListener("pointercancel", onPointerEnd);
+          win?.removeEventListener("lostpointercapture", onPointerEnd);
+          win?.removeEventListener("blur", onPointerEnd);
+        }
         if (instance.shouldAdjustScrollPositionOnItemSizeChange === skipResizeAdjustmentDuringScroll) {
           instance.shouldAdjustScrollPositionOnItemSizeChange = undefined;
         }
@@ -554,8 +647,17 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
   }, [gapHolder, virtualizer, options.count, getItemKey]);
 
   const latestRef = useRef(virtualizer);
+  const prevCommittedTotalSizeRef = useRef(-1);
   useLayoutEffect(() => {
     latestRef.current = virtualizer;
+    const total = virtualizer.getTotalSize();
+    if (prevCommittedTotalSizeRef.current === total) {
+      const state = virtualizer as unknown as { _clampedAdjustment?: unknown; scrollState?: unknown };
+      if (state._clampedAdjustment !== null && state.scrollState === null) {
+        state._clampedAdjustment = null;
+      }
+    }
+    prevCommittedTotalSizeRef.current = total;
   });
 
   const [api] = useState<ChatVirtualizerApi>(() => ({
@@ -596,8 +698,12 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
     syncOffset: (offset) => syncOffsetRef.current?.(offset),
     refreshItemSizes: (changes) => {
       const instance = latestRef.current;
-      readOffsetIn(instance, readOffsetRef.current);
-      refreshItemSizesInInstance(instance, changes, getItemGapRef.current, gapHolder);
+      refreshItemSizesInInstance(instance, changes, getItemGapRef.current, gapHolder, () => {
+        if (scrollInputPendingRef.current || pointerHeldRef.current) {
+          scrollInputPendingRef.current = false;
+          readOffsetIn(instance, readOffsetRef.current);
+        }
+      });
     },
     cancelScroll: () => latestRef.current.cancelScroll(),
     disableEndAnchor: () => {
