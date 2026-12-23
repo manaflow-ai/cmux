@@ -44,7 +44,8 @@ final class ListBenchFrames {
         var refreshMs = 0.0
         /// The display-link ticks' own intervals (the numbers before the screen's).
         var tick = Intervals()
-        /// Where the intervals came from: 0 commits (a list of views), 1 the display's present times, 2 the present
+        /// Where the intervals came from: 0 commits (a list of views, or a Metal list whose frames go out in the commit's
+        /// transaction on a display that reports no present time), 1 the display's present times, 2 the present
         /// callbacks' times; -1 too few screen frames, so the ticks' numbers stand in.
         var screenSource = 0
         var doubledFrames = 0, lagFrames = 0, viewLagFrames = 0
@@ -86,6 +87,8 @@ final class ListBenchFrames {
         var time: Double
         var due: Bool
         var serial: Int
+        /// The list's frames go out in the commit's transaction (``ListBenchSubject/presentsWithCommit``).
+        var withTransaction = false
     }
 
     private let view: NSView
@@ -150,7 +153,8 @@ final class ListBenchFrames {
         guard tickTurn else { return }
         tickTurn = false
         guard recording else { return }
-        commits.append(Commit(time: CACurrentMediaTime(), due: subject?.frameDue ?? false, serial: subject?.madeSerial ?? 0))
+        commits.append(Commit(time: CACurrentMediaTime(), due: subject?.frameDue ?? false, serial: subject?.madeSerial ?? 0,
+                              withTransaction: subject?.presentsWithCommit ?? false))
     }
 
     /// Runs `step` once per tick (elapsed seconds since the first tick it ran on, and the tick's timestamp) until it
@@ -196,7 +200,9 @@ final class ListBenchFrames {
                                      until: gridEnd + refresh)
         let screenIntervals = zip(slots.dropFirst(), slots).map { Double($0 - $1) * refreshMs }
         let screen = screenIntervals.count >= 2 ? Intervals(screenIntervals, refreshMs: refreshMs) : ticks
-        let source = screenIntervals.count < 2 ? -1 : presents.isEmpty ? 0 : presents.contains(where: { !$0.reported }) ? 2 : 1
+        let unreported = presents.contains { !$0.reported }
+        let withCommits = commits.contains { $0.withTransaction }
+        let source = screenIntervals.count < 2 ? -1 : presents.isEmpty || (unreported && withCommits) ? 0 : unreported ? 2 : 1
         let gpu = taken?.gpuMs ?? [], render = taken?.renderCpuMs ?? []
         return Summary(
             frames: screen.frames, p50: screen.p50, p95: screen.p95, p99: screen.p99, max: screen.max,
@@ -219,23 +225,32 @@ final class ListBenchFrames {
     /// current, sorted and distinct, up to `until`. A commit shows at the first refresh after it; one that left a frame
     /// due shows nothing new. A present shows at its refresh: the display's own time is on the grid (rounded), the
     /// callback's comes just after it (floored). A commit with no frame due shows once its newest frame was presented
-    /// (`serial` 0, a list of views, needs no present); a frame never presented never shows.
+    /// (`serial` 0, a list of views, needs no present); a frame never presented never shows. A frame presented in the
+    /// commit's transaction (`withTransaction`) shows with the commit, as views do, unless the display reports a later
+    /// present time: a present callback's own time places nothing then, since on a display that reports none it comes
+    /// a refresh or more after the screen showed the frame. (A frame the transaction lost leaves its frame due.)
+    /// Regression: on r21 (66c1ef3f, cmux19) callbacks one or two refreshes late put two commits' frames on one refresh,
+    /// and the n5000 over-list fling's Metal p95 read 16.7 ms against the views' 8.3.
     static func screenSlots(commits: [Commit], presents: [ListPresentLog.Present], grid: Double, refresh: Double,
                             until: Double) -> [Int] {
         guard refresh > 0 else { return [] }
         func position(_ time: Double) -> Double { (time - grid) / refresh }
-        var presentedAt: [Int: Int] = [:]
+        let withCommits = commits.contains { $0.withTransaction }
+        var presentedAt: [Int: Int] = [:], reportedAt: [Int: Int] = [:]
         var slots = Set<Int>()
         for present in presents where present.time >= grid && present.time <= until {
             let x = position(present.time)
             let slot = Int(present.reported ? x.rounded() : (x + 1e-6).rounded(.down))
             presentedAt[present.serial] = min(presentedAt[present.serial] ?? .max, slot)
-            slots.insert(slot)
+            if present.reported { reportedAt[present.serial] = min(reportedAt[present.serial] ?? .max, slot) }
+            if present.reported || !withCommits { slots.insert(slot) }
         }
         for commit in commits where !commit.due && commit.time >= grid && commit.time <= until {
             let shown = Int((position(commit.time) - 1e-6).rounded(.up))
             if commit.serial == 0 {
                 slots.insert(shown)
+            } else if commit.withTransaction {
+                slots.insert(max(shown, reportedAt[commit.serial] ?? shown))
             } else if let present = presentedAt[commit.serial] {
                 slots.insert(max(shown, present))
             }

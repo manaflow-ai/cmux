@@ -51,13 +51,17 @@ public final class SidebarMetalListBenchSubject: ListBenchSubject {
         shown[serial - 16] = nil
     }
 
-    /// The frame on screen (the newest presented; the newest made before any present) against the list's views: a
-    /// visible slot neither fills is blank, one both fill is doubled (r19 over-list fling: a slot under the pointer
-    /// showed nothing and the row "unread menu" showed twice, while the built frame counted no blank row).
+    /// The frame on screen against the list's views: a visible slot neither fills is blank, one both fill is doubled
+    /// (r19 over-list fling: a slot under the pointer showed nothing and the row "unread menu" showed twice, while the
+    /// built frame counted no blank row). The frame on screen is the one presented with the views' last commit when
+    /// frames go out in the transaction (`ListSurface.transactionSerial`), else the newest presented; the newest made
+    /// before either. Regression: r21 (66c1ef3f) took the newest whose present callback had come back, which on cmux19's
+    /// display (no present time) came after the next tick, so the check read the frame before the commit's and counted
+    /// lag on 2185 of 2227 ticks of the n5000 over-list fling, the hover row doubled and entering rows blank.
     public func screenCheck() -> ListBenchScreen {
         guard let surface = base.list.metal?.view.surface else { return ListBenchScreen(blank: base.blankSlots()) }
-        let presented = surface.presents.newestPresented
-        return screenCheck(of: shown[presented] == nil ? surface.frameSerial : presented)
+        let onScreen = presentsWithCommit ? surface.transactionSerial : surface.presents.newestPresented
+        return screenCheck(of: shown[onScreen] == nil ? surface.frameSerial : onScreen)
     }
 
     /// The check against the frame of `serial` (one of the last 16 made; else today's subject's blank slots).
@@ -88,6 +92,10 @@ public final class SidebarMetalListBenchSubject: ListBenchSubject {
 
     public var frameDue: Bool { base.list.metal?.view.surface.wantsFrame ?? false }
     public var madeSerial: Int { base.list.metal?.view.surface.frameSerial ?? 0 }
+    public var presentsWithCommit: Bool {
+        guard let surface = base.list.metal?.view.surface else { return false }
+        return surface.presentsWithTransaction && !surface.rendersOffMain
+    }
     public func beginPresents() { base.list.metal?.view.surface.presents.begin() }
     public func endPresents() -> ListPresentLog.Taken? { base.list.metal?.view.surface.presents.end() }
 

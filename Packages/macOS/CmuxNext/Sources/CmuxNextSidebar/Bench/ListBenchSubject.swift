@@ -64,6 +64,9 @@ public protocol ListBenchSubject: AnyObject {
     var frameDue: Bool { get }
     /// The serial of the newest frame the list made (`ListSurface.frameSerial`), 0 for a list of views.
     var madeSerial: Int { get }
+    /// Whether the list's frames are presented inside the main thread's commit (a Metal list drawing on the main
+    /// thread with `presentsWithTransaction`): a frame made before a commit shows with it, as the views do.
+    var presentsWithCommit: Bool { get }
     /// Starts and ends logging the frames that reached the screen (a Metal list's presents); nil for a list of views,
     /// whose frames reach the screen with the main thread's commits.
     func beginPresents()
@@ -93,6 +96,7 @@ public extension ListBenchSubject {
     func screenCheck() -> ListBenchScreen { ListBenchScreen(blank: blankSlots()) }
     var frameDue: Bool { false }
     var madeSerial: Int { 0 }
+    var presentsWithCommit: Bool { false }
     func beginPresents() {}
     func endPresents() -> ListPresentLog.Taken? { nil }
 }

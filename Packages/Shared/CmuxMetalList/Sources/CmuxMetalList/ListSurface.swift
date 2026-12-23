@@ -52,6 +52,11 @@ public final class ListSurface {
     /// (the Mac sidebar's hovered, live and stuck rows) turns it on. Frames drawn on the render queue are presented by
     /// their command buffer, out of step with the transaction.
     public var presentsWithTransaction = false
+    /// The serial of the newest frame presented inside the main thread's transaction (`presentsWithTransaction`), 0
+    /// before any: it shows in the same screen update as the views that turn committed, before its present callback
+    /// comes back (a refresh or more later on a display that reports no present time). A bench reads it as the frame on
+    /// screen beside the views.
+    public private(set) var transactionSerial = 0
 
     /// Frames handed to the render queue that a newer one replaced before they were drawn.
     public var framesDropped: Int { renderQueue?.framesDropped ?? 0 }
@@ -211,7 +216,11 @@ public final class ListSurface {
                                                    serial: frameSerial),
                                      layer: layer)
             mustDraw = !drew
-            if !drew { frameLost(frame) }
+            if !drew {
+                frameLost(frame)
+            } else if inTransaction {
+                transactionSerial = frameSerial
+            }
         }
         onFrame?(frame)
         return true
