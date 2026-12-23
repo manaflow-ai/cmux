@@ -4,7 +4,7 @@
 use super::*;
 
 impl Hub {
-    pub(super) fn route_child_is_idle(&self, session: &Session) -> bool {
+    pub(in crate::hub) fn route_child_is_idle(&self, session: &Session) -> bool {
         // A confirmed switch ends whatever runs below the chat; only the turn (being cancelled) is
         // waited for. Not a compaction: a Stop leaves `compacting` set until the next turn starts
         // (`turns.rs` `start_turn`), so waiting for it ran that turn on the old account. One cut
@@ -23,18 +23,18 @@ impl Hub {
     /// Restart the harness on its current binding and resume the same agent
     /// session; the new process starts now (prewarm), so the next prompt does
     /// not wait for it.
-    pub(super) async fn restart_on_route(
+    pub(in crate::hub) async fn restart_on_route(
         self: &Arc<Self>,
         session: &Arc<Session>,
     ) -> Result<(), RpcError> {
         // A shutdown began: no agent starts here any more, and the one it left running is the
         // next daemon's to adopt (`shutdown.rs`). The binding is written; nothing moved yet.
         if self.shutting_down() {
-            return Err(super::shutdown::shutting_down_error());
+            return Err(crate::hub::shutdown::shutting_down_error());
         }
         {
             let _spawn = self.spawn_lease(session).await;
-            if session.read_meta(super::credentials::claude_login_needs_restart) {
+            if session.read_meta(crate::hub::credentials::claude_login_needs_restart) {
                 if !self.end_previous_claude_host(session).await? {
                     return Ok(());
                 }
@@ -55,7 +55,7 @@ impl Hub {
 
     /// Takes a pending restart, and with it whether it may end the work below the chat: one
     /// switch's confirmation never carries over to a later restart. Whether one was pending.
-    pub(super) fn take_route_switch(session: &Session) -> bool {
+    pub(in crate::hub) fn take_route_switch(session: &Session) -> bool {
         if session.route_switch_stops_work.swap(false, Ordering::SeqCst) {
             // Whatever compaction ran ends with its agent.
             session.compacting.store(false, Ordering::SeqCst);
@@ -65,7 +65,10 @@ impl Hub {
 
     /// Defer a route switch or harness update at turn end while its child still hosts work.
     /// The quiet reaper can take over once the work ends, or a later turn can finish the switch.
-    pub(super) fn restart_waits_for_work_below(self: &Arc<Self>, session: &Session) -> bool {
+    pub(in crate::hub) fn restart_waits_for_work_below(
+        self: &Arc<Self>,
+        session: &Session,
+    ) -> bool {
         if session.route_switch_stops_work.load(Ordering::SeqCst) || !self.holds_work_below(session)
         {
             return false;

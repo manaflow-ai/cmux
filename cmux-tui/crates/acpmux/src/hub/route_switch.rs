@@ -6,6 +6,9 @@
 
 use super::*;
 
+#[path = "route_restart.rs"]
+mod restart;
+
 use crate::{route_account, routes, subscriptions::LOCAL_SUBSCRIPTION_ROUTE};
 use cmux_json::JsonSet as _;
 
