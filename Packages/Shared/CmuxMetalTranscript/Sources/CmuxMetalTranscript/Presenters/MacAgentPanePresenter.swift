@@ -51,6 +51,8 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
     let ageFont = MacAgentPanePresenter.system(11, bold: false)
     /// An argument's name, at the same size (MacAgentPaneToolDetail).
     let keyFont = MacAgentPanePresenter.mono(11)
+    /// A call's machine name, in the page's own mono face (`--font-mono`).
+    let callFace = MacAgentPanePresenter.systemMono(11)
 
     /// The theme's selection colour (`--cmux-text-selection`) in light and dark. The host sets it from the pane's own
     /// theme (``setSelectionBase(_:)``), the value its page gets, then redraws with the palette.
@@ -528,6 +530,11 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         let name = bold ? "Menlo-Bold" : "Menlo-Regular"
         let menlo = CTFontCreateWithName(name as CFString, size, nil)
         if (CTFontCopyPostScriptName(menlo) as String) == name { return menlo }
+        return systemMono(size, bold: bold)
+    }
+
+    /// `ui-monospace`.
+    static func systemMono(_ size: CGFloat, bold: Bool = false) -> CTFont {
         #if os(macOS)
         return NSFont.monospacedSystemFont(ofSize: size, weight: bold ? .semibold : .regular) as CTFont
         #else

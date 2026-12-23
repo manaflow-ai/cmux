@@ -62,12 +62,15 @@ public struct MacAgentPanePageRow: Equatable, Sendable {
     public var heading = false, gap = false
     /// A field in the card of the one over it, and one that another follows in it; its value is prose.
     public var joins = false, more = false, prose = false
+    /// Of a `note` around an opened call's cards: the call's machine name over them, and under them the button that shows the call as
+    /// it came.
+    public var names = false, raw = false
 
     public init(kind: Kind) { self.kind = kind }
 
     private static let flags: [(Character, WritableKeyPath<MacAgentPanePageRow, Bool>)] = [
         ("t", \.toggles), ("a", \.alone), ("h", \.thought), ("e", \.trailing), ("l", \.follows), ("s", \.step), ("d", \.heading),
-        ("g", \.gap), ("j", \.joins), ("m", \.more), ("p", \.prose),
+        ("g", \.gap), ("j", \.joins), ("m", \.more), ("p", \.prose), ("n", \.names), ("r", \.raw),
     ]
 
     /// The item's title, without the open mark.

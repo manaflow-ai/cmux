@@ -33,6 +33,7 @@ nonisolated struct AgentPaneMetalPageItem {
                 self = .text(fenced: end.count >= 3)
             case .head: self = .head(open: row.open == true)
             case .note where row.trailing == true: self = .trailing
+            case .note where row.look != nil: self = .detail
             case .line, .live, .received, .body, .note: self = .line
             case .diff: self = row.joins == true ? .card(file: true) : .file
             case .edit: self = .card(file: false)
@@ -104,7 +105,8 @@ nonisolated struct AgentPaneMetalPageItem {
         let kinds: [AgentPaneMetalPageRow.Kind: MacAgentPanePageRow.Kind] = [.line: .line, .head: .head, .live: .live]
         var page = MacAgentPanePageRow(kind: kinds[row.k] ?? (row.date == nil ? .note : .date))
         page.label = row.date ?? row.label ?? ""
-        page.icon = row.icon ?? "tool.group"
+        page.icon = row.icon ?? (row.k == .note ? "" : "tool.group")
+        (page.names, page.raw) = (row.k == .note && row.look == "name", row.k == .note && row.look == "raw")
         page.word = row.word ?? ""
         page.counts = row.counts ?? []
         page.clock = row.clock.map { .init(before: $0.before, after: $0.after, base: $0.base, from: $0.from ?? 0) }
@@ -256,6 +258,8 @@ nonisolated struct AgentPaneMetalPageItem {
         case (.live, .line), (.live, .file), (.live, .detail), (.live, .card): 8
         // An opened call's cards stand 2 under its line, and 8 apart, which the one over keeps.
         case (.field, .line), (.result, .line), (.found, .line): 2
+        // So do the call's machine name over them, and its Raw under them.
+        case (.note, .line) where row.look != nil, (.note, .detail) where row.look != nil: 2
         default: 0
         }
     }

@@ -54,6 +54,32 @@ struct ToolDetailTests {
         #expect(blocks.flatMap(\.laid.icons).contains { $0.name == MacAgentPaneMarks.icon("action.copy") && $0.isDrawn(hovered: false) })
     }
 
+    /// An MCP call's machine name stands over its cards and Raw under them (McpCallRows.tsx), each in its own small type: up to
+    /// 65217beb both were rows of the reply's size, 32 tall.
+    @Test func aCallsNameAndRawStandAroundItsCards() throws {
+        func note(_ id: String, _ label: String, _ change: (inout Row) -> Void) -> TranscriptItem {
+            var row = Row(kind: .note)
+            row.label = label
+            change(&row)
+            return TranscriptItem(id: id, role: .assistant, kind: .tool, title: MacAgentPaneMarks.roomed(row.title, 2), string: "")
+        }
+        var items = [PageLineTests.line("call", "Create a bed", open: true), note("name", "mcp__garden__create_bed") { $0.names = true }]
+        items.append(Self.item("in:path", .field, "north") { ($0.head, $0.label) = ("Input", "bed") })
+        items.append(Self.item("out", .result, "12") { ($0.head, $0.word, $0.wraps) = ("Output", "Copy output", true) })
+        items.append(note("raw", "Raw") { ($0.raw, $0.toggles, $0.icon) = (true, true, "code") })
+        items.append(PageLineTests.line("next", "Read"))
+        let view = try PageLineTests.view(items), name = try #require(Self.blocks(view, item: 1).first), input = try #require(Self.blocks(view, item: 2).first)
+        // The call's line and 4 under it; 2, the name, and 12 to the heading.
+        #expect(name.top == 68 && name.laid.lines.first?.origin.x == 32 && input.top == 68 + 2 + 14 + 12)
+        #expect(name.laid.text == "mcp__garden__create_bed" && name.laid.lines.first?.top == 2)
+        let output = Self.blocks(view, item: 3), raw = try #require(Self.blocks(view, item: 4).first), next = try #require(Self.blocks(view, item: 5).first)
+        let card = try #require(output.flatMap { block in block.laid.rects.filter { $0.color == MacColor.cardRing.index }.map { $0.rect.maxY + block.top } }.max())
+        let button = try #require(raw.laid.controls.first)
+        #expect(raw.top + button.rect.minY == card + 18 && button.rect.height == 16 && next.top == raw.top + button.rect.maxY + 8)
+        #expect(raw.laid.icons.map(\.name) == ["code", "disclosure.collapsed"].map(MacAgentPaneMarks.icon) && raw.laid.icons.first?.rect.minX == 30)
+        #expect(button.action == "toggle" && button.hoverInk == MacColor.text.index && button.rect.minX == 30)
+    }
+
     /// An argument taller than 168 px scrolls in a box that tall, and what follows stands as if it were no longer.
     @Test func aLongArgumentScrollsInItsOwnBox() throws {
         func value(_ lines: Int) -> String { (1...lines).map { "bed \($0)" }.joined(separator: "\n") }

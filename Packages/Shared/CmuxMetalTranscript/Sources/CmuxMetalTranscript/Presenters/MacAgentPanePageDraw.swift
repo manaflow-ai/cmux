@@ -11,6 +11,8 @@ extension MacAgentPanePresenter {
         case .line: toolRow(item, page: page, top: top, col: col, context: context)
         case .head: foldRow(item, page: page, top: top, col: col, context: context)
         case .note where page.trailing: trailingRow(page, top: top, col: col, context: context)
+        case .note where page.names: callName(page, top: top, col: col, context: context)
+        case .note where page.raw: rawRow(item, page, top: top, col: col, context: context)
         case .live, .note: wordsRow(item, page, top: top, col: col, context: context)
         case .date: dateRow(page.label, top: top, col: col, context: context)
         case .field: fieldTop(item, page, top: top, col: col, context: context)

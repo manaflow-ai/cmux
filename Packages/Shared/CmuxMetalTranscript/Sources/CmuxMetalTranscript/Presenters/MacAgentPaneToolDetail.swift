@@ -23,6 +23,33 @@ extension MacAgentPanePresenter {
                                        lineHeight: .page(14), wrap: false)
     }
 
+    // MARK: Around the cards
+
+    /// A call's machine name over its cards (`.cv-mcp-call__name`): 11/14 mono muted, 2 in, and the 12 under it.
+    func callName(_ page: MacAgentPanePageRow, top: CGFloat, col: Column, context: BlockLayoutContext) -> LaidBlock {
+        var builder = DisplayBuilder()
+        builder.append(page.label, font: callFace, color: MacColor.muted.index)
+        let text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: col.left + 2, top: top, width: col.right - col.left - 2, lineHeight: .page(14))
+        return finish(text, height: text.bottom + 12)
+    }
+
+    /// Raw under a call's cards (SentMessageLine.tsx `RawToggle`): its icon, 12/16 words and a chevron, 8 apart, muted until the
+    /// pointer is on them; the cards' 8 under it.
+    func rawRow(_ item: TranscriptItem, _ page: MacAgentPanePageRow, top: CGFloat, col: Column, context: BlockLayoutContext) -> LaidBlock {
+        let font = faces.captions.regular, width = Self.lineWidth(page.label, font), left = col.left + (page.icon.isEmpty ? 0 : 24)
+        var drawn = DrawnPieces()
+        drawn.glyphs = ellipsized(page.label, font: font, color: MacColor.muted.index, left: left, top: top, width: .infinity, line: 16, context: context).glyphs
+        if !page.icon.isEmpty {
+            drawn.icons.append(PlacedIcon(rect: CGRect(x: col.left, y: top, width: 16, height: 16), name: MacAgentPaneMarks.icon(page.icon), color: MacColor.muted.index))
+        }
+        let chevron = CGRect(x: left + width + 8, y: top + 2, width: 12, height: 12)
+        drawn.icons.append(PlacedIcon(rect: chevron, name: MacAgentPaneMarks.icon(MacAgentPaneMarks.isOpen(item) ? "disclosure.expanded" : "disclosure.collapsed"),
+                                      color: MacColor.muted.index))
+        drawn.controls = [PlacedControl(rect: CGRect(x: col.left, y: top, width: chevron.maxX - col.left, height: 16), action: "toggle", label: page.label,
+                                        hoverInk: MacColor.text.index)]
+        return Self.empty.with(height: top + 24).with(drawn)
+    }
+
     // MARK: An argument
 
     /// A field down to its value: the card's heading and top over the first one, a line over any other, its key.
