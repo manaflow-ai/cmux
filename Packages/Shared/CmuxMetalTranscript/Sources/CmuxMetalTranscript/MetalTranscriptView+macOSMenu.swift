@@ -15,25 +15,30 @@ extension MetalTranscriptNSView {
             menuTaken = event.timestamp
             return nil
         }
-        return ownMenu(at: selectForMenu(event))
+        return ownMenu(at: selectForMenu(event).point)
     }
 
     /// Whether the host opens its own menu for `event`.
     private func offersMenu(_ event: NSEvent) -> Bool {
         guard let onMenu else { return false }
-        let pointed = surface.viewport.pointed(at: selectForMenu(event), selection: surface.selection)
-        return onMenu(pointed, convert(event.locationInWindow, from: nil))
+        let (point, onSelection) = selectForMenu(event)
+        return onMenu(surface.viewport.pointed(at: point, selection: onSelection ? surface.selection : nil), convert(event.locationInWindow, from: nil))
     }
 
-    /// Selects what a right click there does; where it is, in the transcript's points.
-    private func selectForMenu(_ event: NSEvent) -> CGPoint {
+    /// Selects what a right click there does; where it is, in the transcript's points, and whether that was selected before it.
+    private func selectForMenu(_ event: NSEvent) -> (point: CGPoint, onSelection: Bool) {
         let point = inPage(convert(event.locationInWindow, from: nil))
-        if let selection = surface.viewport.menuSelection(at: point, now: surface.selection) {
+        switch surface.viewport.menuSelection(at: point, now: surface.selection) {
+        case .stays(let onIt): return (point, onIt)
+        case .takes(let selection):
             surface.selection = selection
-            selectionRests = false
-            setNeedsRedraw()
+            selectionRests = true
+        case .clears(let position):
+            surface.selection = nil
+            surface.caret = position.map { TranscriptSelection(anchor: $0, focus: $0) }
         }
-        return point
+        setNeedsRedraw()
+        return (point, false)
     }
 
     private func ownMenu(at point: CGPoint) -> NSMenu {

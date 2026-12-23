@@ -39,7 +39,7 @@ final class AgentPaneMetalPageRows {
     private var following: Bool?
     private lazy var ink = AgentPaneMetalPageAsk("agent-pane.metal.page-ink", AgentPaneMetalPageInkless.places) { [weak self] in self?.drew() }
     private lazy var equations = AgentPaneMetalPageAsk("agent-pane.metal.page-equations", AgentPaneMetalPageEquations.wanted) { [weak self] in self?.drew() }
-    private let readerRow = AgentPaneMetalReaderRow(), reply = AgentPaneMetalPageReplyChip(), editor = AgentPaneMetalPageEditor(), unread = AgentPaneMetalPageUnread()
+    private let readerRow = AgentPaneMetalReaderRow(), editor = AgentPaneMetalPageEditor(), unread = AgentPaneMetalPageUnread()
     /// How many of the page's changes the view drew, and what the last ones cost the main thread, ms (the debug state's).
     private(set) var changes = 0
     private(set) var costs: [Double] = []
@@ -71,7 +71,6 @@ final class AgentPaneMetalPageRows {
         let first = asked == nil
         asked = wants
         drawn = nil
-        reply.forget()
         editor.forget()
         unread.forget()
         guard wants || !first else { return }
@@ -89,7 +88,7 @@ final class AgentPaneMetalPageRows {
                 guard let post = params["batch"]?.stringValue else {
                     let says = { (what: String) in params[what]?.boolValue == true }
                     if says("gaveUp") { side?.giveUp() }
-                    keys?.hear(jump: says("jump"), copy: says("copy"), pressed: says("pressed") || says("quoted"))
+                    keys?.hear(jump: says("jump"), copy: says("copy"), pressed: says("pressed"))
                     return .null
                 }
                 let keeps = pane?.pageEvents?.keepsChatSnapshots() == true && AgentPaneTailCache.shared.acceptsTails
@@ -232,7 +231,6 @@ final class AgentPaneMetalPageRows {
         guard let side, let pane = side.pane else { return }
         let viewport = side.view.surface.viewport, document = side.view.surface.document
         tell(pane, viewport)
-        reply.drew(side, pane)
         editor.drew(side, pane)
         if side.isSolo { unread.drew(side.view, pane) }
         if drawn.map({ $0 != 0 }) == true {

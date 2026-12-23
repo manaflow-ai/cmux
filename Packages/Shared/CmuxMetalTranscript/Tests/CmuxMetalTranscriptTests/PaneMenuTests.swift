@@ -4,8 +4,8 @@ import AppKit
 @testable import CmuxMetalTranscriptCore
 import Testing
 
-/// A right click and what stands beside a selection, at the pane's event boundary: a browser selects the word or the link under a
-/// right click before its menu opens, and the page's Reply chip stands by the words of a selection, never over any.
+/// A right click and what stands beside a selection, at the pane's event boundary. The rules are the page's, measured in Chromium
+/// (verify react-menu.md).
 @MainActor @Suite("Pane menu and selection place")
 struct PaneMenuTests {
     private static let text = "Plan the bed by [the seed guide](https://example.com/seeds), then water it.\n\n```swift\nlet rows = 4\n```\n\nThe last bed waits."
@@ -27,22 +27,33 @@ struct PaneMenuTests {
     @Test func aRightClickSelectsTheWordOrLinkUnderIt() throws {
         let host = try PaneHost(text: Self.text), surface = host.view.surface
         let word = try rightClick(host, try host.point(host.find("water", offset: 2)))
-        #expect(surface.selectedText == "water" && word == TranscriptPointed(item: "a", selected: "water"))
+        // The menu is that of a click on nothing selected: only one on a selection made before has its actions.
+        #expect(surface.selectedText == "water" && word == TranscriptPointed(item: "a"))
+        #expect(try rightClick(host, try host.point(host.find("water", offset: 2)))?.selected == "water")
 
         let link = try rightClick(host, try host.point(host.find("seed guide", offset: 2)))
         #expect(surface.selectedText == "the seed guide")
-        #expect(link?.selected == "the seed guide" && link?.link == "https://example.com/seeds")
+        #expect(link?.selected == nil && link?.link == "https://example.com/seeds")
 
         // On what is selected already nothing changes, however much that is.
         try host.drag(from: host.find("Plan"), to: host.end(of: "water"))
         let all = surface.selectedText
         #expect(try rightClick(host, try host.point(host.find("bed", offset: 1)))?.selected == all && surface.selectedText == all)
 
-        // Beside the words nothing is selected anew, and past the rows there is no row.
-        let last = try host.point(host.end(of: "waits."))
+        // Beside the words nothing is selected any more, and a shift-click goes on from there; past the rows there is no row.
+        let end = try host.end(of: "waits."), last = try host.point(end)
         let beside = try rightClick(host, CGPoint(x: last.x + 200, y: last.y))
-        #expect(beside?.item == "a" && surface.selectedText == all)
+        #expect(beside == TranscriptPointed(item: "a") && surface.selectedText == nil)
+        #expect(surface.caret?.lower == end)
         #expect(try rightClick(host, CGPoint(x: 4, y: last.y)) == nil)
+    }
+
+    /// Of a file's chip it selects the word under it, and the menu is the file's.
+    @Test func aRightClickOnAChipSelectsAWordOfIt() throws {
+        let reply = PageReply([.paragraph(["See ", PageReplyTests.path("notes.md"), "."])])
+        let host = try PaneHost(items: [TranscriptItem(id: "a", role: .assistant, kind: .text, rich: reply.rich)])
+        let chip = try rightClick(host, try host.point(host.find("notes", offset: 2)))
+        #expect(host.view.surface.selectedText == "notes" && chip?.action == "press:path::/garden/notes.md" && chip?.selected == nil)
     }
 
     /// Without a host of its own the view's menu copies, and a link's address too.
@@ -87,7 +98,7 @@ struct PaneMenuTests {
         #expect(up.column.lowerBound == (try #require(list.block.lines.first).origin.x) && up.column.lowerBound > place.column.lowerBound)
     }
 
-    /// A selection that starts or ends in code has no chip, nor one whose end is off screen.
+    /// A selection that starts or ends in code has no place, nor one whose end is off screen.
     @Test func codeAndWordsOffScreenHaveNoPlace() throws {
         let host = try PaneHost(text: Self.text)
         try host.drag(from: host.find("water"), to: host.end(of: "rows"))
@@ -104,7 +115,7 @@ struct PaneMenuTests {
         #expect(end.first.maxY <= 0 && end.last.maxY > 0)
     }
 
-    /// No chip follows a drag: it comes once the button is let go, or with a key.
+    /// Nothing stands beside a selection while it is dragged: only once the button is let go, or a key has made it.
     @Test func aSelectionRestsOnceItsDragEnds() throws {
         let host = try PaneHost(text: Self.text)
         try host.click(host.find("water", offset: 1), count: 2)

@@ -219,6 +219,7 @@ struct RichWords {
                 let words = InlineRoom.words((builder.string.string as NSString).substring(with: mark.whole))
                 var control = PlacedControl(rect: first, action: "press:" + press, label: words, radius: 4)
                 control.others = Array(boxes.dropFirst())
+                control.isWords = true
                 controls.append(control)
             }
             let ascent = CTFontGetAscent(faces.regular).rounded(), descent = CTFontGetDescent(faces.regular).rounded()

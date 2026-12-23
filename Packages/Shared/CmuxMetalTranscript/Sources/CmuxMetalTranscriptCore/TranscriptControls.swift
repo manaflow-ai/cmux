@@ -24,6 +24,8 @@ public struct PlacedControl: Sendable {
     public var hoverInk: ColorIndex
     /// Shown dimmed: under the pointer it says why it cannot be pressed.
     public var isOff = false
+    /// It is words of its line (a chip in a sentence), which a selection takes as any others.
+    public var isWords = false
 
     public init(rect: CGRect, action: String, label: String, radius: Float = 6,
                 hover: ColorIndex = TranscriptPalette.clear, pressed: ColorIndex = TranscriptPalette.clear,

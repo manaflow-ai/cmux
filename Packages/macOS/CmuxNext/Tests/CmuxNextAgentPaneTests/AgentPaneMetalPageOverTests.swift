@@ -7,8 +7,8 @@ import Foundation
 import Testing
 
 #if DEBUG || CMUX_BENCH_HOOKS
-/// What the page draws over the Metal transcript by what the app tells it: the menu of a right click, the Reply chip over a
-/// selection, a button's menu and the editor of a sent prompt. Metal had none of them.
+/// What the page draws over the Metal transcript by what the app tells it: the menu of a right click, a button's menu and
+/// the editor of a sent prompt. Metal had none of them.
 @MainActor @Suite("Metal transcript, what the page puts over it", .serialized)
 struct AgentPaneMetalPageOverTests {
     private typealias Replay = AgentPaneMetalPageReplay
@@ -62,8 +62,10 @@ struct AgentPaneMetalPageOverTests {
         let view = chat.side.view, viewport = view.surface.viewport
         let row = try #require(chat.rows.first { $0.text.hasPrefix("The beds") })
         let point = CGPoint(x: 40, y: row.top - viewport.offset + row.height - 10)
-        view.surface.selection = viewport.menuSelection(at: point, now: nil)
+        guard case .takes(let word) = viewport.menuSelection(at: point, now: nil) else { throw CocoaError(.featureUnsupported) }
+        view.surface.selection = word
         let words = try #require(view.surface.selectedText)
+        #expect(viewport.menuSelection(at: point, now: word) == .stays(onIt: true))
         let pointed = try #require(viewport.pointed(at: point, selection: view.surface.selection))
         let (shown, show) = AsyncStream.makeStream(of: [String].self)
         chat.side.rows.showMenu = { show.yield($0.items.map(\.title)) }
@@ -89,30 +91,6 @@ struct AgentPaneMetalPageOverTests {
         #expect(asked(nil, link: "https://example.com") == ["link:https://example.com", nil])
         #expect(asked("block:4:open") == [nil, "4"] && asked("copy-code", place: "20") == [nil, "20"])
         #expect(asked("picture:a:b") == ["picture:a:b", nil] && asked("toggle") == [nil, nil])
-    }
-
-    /// The page is told what is selected and where after each frame that changed it, and that nothing is.
-    @Test(.timeLimit(.minutes(1))) func aSelectionIsSaidWithItsPlace() async throws {
-        let (chat, file) = try await open()
-        defer { try? FileManager.default.removeItem(at: file) }
-        let view = chat.side.view, surface = view.surface
-        view.selectAll(nil)
-        chat.frame()
-        let said = try #require(try await chat.said("selected") as? Json)
-        #expect(said["id"] as? String == "r" && said["text"] as? String == "Water the beds.\n\nThe beds are watered." && said["backward"] == nil)
-        let rects = try #require(said["rects"] as? [[Double]]), drawn = surface.lastVisible
-        let texts = drawn.filter { !$0.block.text.isEmpty }
-        let expected = texts.compactMap { visible in visible.block.markRects(0..<visible.block.text.utf16.count).first.map { view.inView($0.offsetBy(dx: 0, dy: visible.y)) } }
-        try #require(rects.count == 2 && expected.count == 2)
-        for (rect, box) in zip(rects, expected) { #expect(near(try inView(rect, chat), box), "\(rect) \(box)") }
-        // The chip covers no words, the footer's neither.
-        #expect((said["lines"] as? [[Double]])?.count ?? 0 >= 2)
-        let column = try #require(said["column"] as? [Double])
-        #expect(column.first == rects[1][0] && column[1] > rects[0][0] + rects[0][2])
-
-        surface.selection = nil
-        chat.frame()
-        #expect(try await chat.said("selected") is NSNull)
     }
 
     /// A button with a menu says where it is, as does Fork with Option down; no other does.
