@@ -93,6 +93,8 @@ print('Test run with 4 tests in 1 suite passed after 0.1 seconds.')
             env = dict(
                 os.environ,
                 PATH=f"{bindir}:{os.environ['PATH']}",
+                # A home of its own: the lane adds the checkout to the global git config's safe.directory.
+                HOME=str(root), GIT_CONFIG_GLOBAL=str(root / ".gitconfig"),
                 CALLS=str(calls),
                 FAILING_PACKAGE=failing_package,
                 RUNNER_TEMP=str(runner_temp),

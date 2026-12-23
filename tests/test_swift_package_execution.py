@@ -148,6 +148,8 @@ class SwiftPackageExecutionTests(unittest.TestCase):
             selected.write_text("".join(f"{selected_package}\n" for selected_package in selected_packages))
             env = {
                 **os.environ,
+                # A home of its own: the lane may add the checkout to the global git config's safe.directory.
+                "HOME": str(root), "GIT_CONFIG_GLOBAL": str(root / ".gitconfig"),
                 "PATH": str(cls._shared_bin) + os.pathsep + os.environ["PATH"],
                 "FAKE_SWIFT_OUTPUT": str(log),
                 "FAKE_SWIFT_STATUS": str(status),
