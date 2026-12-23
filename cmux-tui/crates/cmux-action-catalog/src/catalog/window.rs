@@ -114,6 +114,20 @@ pub static ACTIONS: &[Action] = &[
         ..Action::DEFAULT
     },
     Action {
+        id: "newClassicWindow",
+        group: GROUP,
+        title: t("ActionCatalog", "action.newClassicWindow", "New Classic Window"),
+        keywords: &["classic", "old", "previous", "legacy", "v1", "side by side", "migrate", "migration"],
+        category: "window",
+        symbol: "macwindow.on.rectangle",
+        surfaces: PALETTE | MENU,
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("noObject"), ..SurfacePlan::DEFAULT },
+        cli_name: "app new-classic-window",
+        main_menu: Some("file"),
+        waits_for_result: true,
+        ..Action::DEFAULT
+    },
+    Action {
         id: "closeWindow",
         group: GROUP,
         title: t("ActionCatalog", "action.closeWindow", "Close Window"),

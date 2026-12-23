@@ -30,9 +30,6 @@
 //!   `channels.pr_list`, `channels.page`: each ring's builds, the way back
 //!   from a faster ring and the Settings > Updates Channels card
 //!   (src/updater/channels.rs).
-//! - `classic_app.inspect`, `classic_app.copy_data`, `classic_app.preferences`,
-//!   `classic_app.finish_copy`, `classic_app.stage`: the cmux Classic this app carries, its data's
-//!   one copy and the app to launch (src/updater/classic_app.rs). Copying and staging block.
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -43,8 +40,6 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 pub mod appcast;
 /// cbindgen:ignore
 pub mod channels;
-/// cbindgen:ignore
-pub mod classic_app;
 /// cbindgen:ignore
 pub mod health;
 /// cbindgen:ignore
@@ -57,7 +52,7 @@ pub mod update_flow;
 pub mod web_updates;
 
 /// Bumped on any change to a type, a function or an op.
-pub const CMUX_UPDATER_ABI_VERSION: u32 = 6;
+pub const CMUX_UPDATER_ABI_VERSION: u32 = 5;
 /// The op ran; `*out` holds its reply.
 pub const CMUX_UPDATER_OK: i32 = 0;
 /// A null pointer where one is required.
@@ -168,7 +163,6 @@ pub fn call(op: &str, request: &Value) -> Result<Value, OpError> {
         }
         op if op.starts_with("appcast.") => appcast::call(op, request),
         op if op.starts_with("channels.") => channels::call(op, request),
-        op if op.starts_with("classic_app.") => classic_app::call(op, request),
         op if op.starts_with("health.") => health::call(op, request),
         op if op.starts_with("rollback.") => rollback::call(op, request),
         op if op.starts_with("web_updates.") => web_updates::call(op, request),

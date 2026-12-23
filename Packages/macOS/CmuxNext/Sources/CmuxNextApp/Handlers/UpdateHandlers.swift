@@ -60,18 +60,6 @@ enum UpdateHandlers {
                 Task { [weak registry] in if let why = await work.value { registry?.refuse(why) } }
             }
         })
-        // Classic opens beside this app; a menu of a build without it leaves the row out.
-        registry.bind("updates.openClassic", unavailable: { updater.openClassicUnavailableReason }, invoke: { [weak registry] _ in
-            guard let registry else { return }
-            let work = Task { await updater.openClassic() }
-            // task-owner: a palette or menu run nobody waits on shows a refusal; a CLI run returns it.
-            if registry.isCapturingWork {
-                registry.track(Task { await work.value.map { ActionWorkFailure(refusal: .unavailable, reason: $0) } })
-            } else {
-                Task { [weak registry] in if let why = await work.value { registry?.refuse(why) } }
-            }
-        })
-        ActionTargetVisibility.hideFromMenus("updates.openClassic", in: registry) { !UpdaterService.carriesClassic }
         registry.bind("palette.switchAppChannel", unavailable: { updater.channelSwitchUnavailableReason }, invoke: { [weak registry] invocation in
             do {
                 let work = try updater.switchChannel(named: invocation["channel"]?.stringValue)

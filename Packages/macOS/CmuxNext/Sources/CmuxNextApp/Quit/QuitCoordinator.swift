@@ -157,7 +157,8 @@ final class QuitCoordinator {
             services.windows.recordSaver.layoutCache.flushNow() // the layout as seen, before anything leaves the screen
             let choice = QuitPolicy.decide(origin, behavior: behavior)
             // Unsaved documents (R96 quit hook) are the only question a quit can ask.
-            guard await reply.holding({ await resolveUnsaved(origin) }) else { // the person may be asked
+            // cmux Classic's windows come after them, with Classic's own question and last save.
+            guard await reply.holding({ await resolveUnsaved(origin) && services.classic.readyToQuit(asking: asksClassic(origin)) }) else { // the person may be asked
                 isQuitting = false
                 reply.send(false)
                 quitRefused()
@@ -181,6 +182,11 @@ final class QuitCoordinator {
         let window = services.onboarding.immersiveController?.isPresented == true ? nil : sheetWindow()
         return await QuitUnsavedStep.resolve(origin, registry: unsaved, scope: window.map { .window($0) } ?? .app,
                                              writeDrafts: { [drafts = services.recoveryDrafts] in await drafts.writePending() })
+    }
+
+    /// Classic may ask about its busy terminals only when a person quits here, and not for an update's relaunch.
+    private func asksClassic(_ origin: QuitOrigin) -> Bool {
+        origin == .interactive && !services.updater.relaunchingForUpdate
     }
 
     private func complete(_ choice: QuitSessionsChoice, _ reply: QuitReplyWatchdog) async {

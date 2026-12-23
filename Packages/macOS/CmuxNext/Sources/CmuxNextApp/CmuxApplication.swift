@@ -53,6 +53,8 @@ final class CmuxApplication: NSApplication, CEFAppProtocol, ActivationRefusing {
     var keyDownInterceptor: ((NSEvent, NSWindow?) -> Bool)?
     /// A key-up or a mouse-down before AppKit dispatches it: true when it is taken (link hints hold a key-up behind its key-down).
     var keyUpOrClickInterceptor: ((NSEvent) -> Bool)?
+    /// Set once by `AppServices`: true for a cmux Classic window (`ClassicWindows`), whose events go straight to AppKit.
+    var isClassicWindow: ((NSWindow) -> Bool)?
     /// Set once by `AppServices`: sees every event first (input journal).
     var inputObserver: ((NSEvent) -> Void)?
     /// Set once by `AppServices`: true when a key-down typed into one cmux window would reach
@@ -108,6 +110,11 @@ final class CmuxApplication: NSApplication, CEFAppProtocol, ActivationRefusing {
     }
 
     private func route(_ event: NSEvent) {
+        if let window = event.window ?? keyWindow, isClassicWindow?(window) == true {
+            let previous = handlingSendEvent; handlingSendEvent = true
+            defer { handlingSendEvent = previous }
+            return super.sendEvent(event)
+        }
         if event.type == .keyDown {
             let terminal = (keyWindow ?? event.window)?.firstResponder is TerminalSurfaceView
             KeyFrameSignpost().begin(target: terminal ? .terminal : .view, eventTimestamp: event.timestamp)
