@@ -43,12 +43,27 @@ public final class AgentSubagentPanes {
 
     public init() {}
 
+    /// Maximum cached per-session trackers before oldest idle trackers evict.
+    public static let maxSessions = 512
+    private static var touchClock: UInt64 = 0
     private static var sessions: [String: AgentSubagentPanes] = [:]
+    private var lastTouch: UInt64 = 0
+    private var lastIsOpen: ((String) -> Bool)?
+
+    private func touch() {
+        Self.touchClock &+= 1
+        lastTouch = Self.touchClock
+    }
 
     /// The tracker identified by `id` (the app scopes this to the acpmux session and source chat).
     public static func session(_ id: String) -> AgentSubagentPanes {
-        if let panes = sessions[id] { return panes }
+        if let panes = sessions[id] {
+            panes.touch()
+            return panes
+        }
+        evictIdleSessionsIfNeeded()
         let panes = AgentSubagentPanes()
+        panes.touch()
         sessions[id] = panes
         return panes
     }
@@ -161,6 +176,8 @@ public final class AgentSubagentPanes {
     /// focus throughout. `asked` (default: `focus`): the person asked for it; an open nobody asked for skips a
     /// subagent this chat already showed, and hands its turn to the next waiting request. False when nothing opened.
     public func open(_ agent: String, focus: Bool, asked: Bool? = nil, chat: String, hooks: Hooks) -> Bool {
+        lastIsOpen = hooks.isOpen
+        touch()
         if let open = tab(for: agent, isOpen: hooks.isOpen) {
             // Every open shows the subagent in its tab, not only that tab: its page may show the chat by now (Escape,
             // a page built again), and a focus alone left the click looking like it did nothing (Leo, 2026-12-08: "me

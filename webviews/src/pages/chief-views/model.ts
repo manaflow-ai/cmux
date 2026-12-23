@@ -209,20 +209,83 @@ export function branchPRs(prs: readonly FleetPR[] | undefined): Map<string, numb
  * the repo's name alone says nothing ("work-needsyou/cmux" for ~/Projects/work-needsyou/cmux). */
 export function folderName(folder: string | null | undefined): string | undefined {
   if (!folder) return undefined;
-  const parts = folder.replace(/\/+$/, "").split("/").filter(Boolean);
-  return parts.slice(-2).join("/") || folder;
+  let part2End = folder.length;
+  while (part2End > 0 && folder.charCodeAt(part2End - 1) === 47) part2End -= 1;
+  if (part2End === 0) return folder;
+  const slash2 = folder.lastIndexOf("/", part2End - 1);
+  const part2Start = slash2 + 1;
+  let part1End = slash2;
+  while (part1End > 0 && folder.charCodeAt(part1End - 1) === 47) part1End -= 1;
+  if (part1End <= 0) {
+    return part2Start === 0 && part2End === folder.length ? folder : folder.slice(part2Start, part2End);
+  }
+  const part1Start = folder.lastIndexOf("/", part1End - 1) + 1;
+  if (part1End + 1 === part2Start) {
+    return part1Start === 0 && part2End === folder.length ? folder : folder.slice(part1Start, part2End);
+  }
+  return `${folder.slice(part1Start, part1End)}/${folder.slice(part2Start, part2End)}`;
 }
 
 export type MachineGroup = { id: string; name?: string; agents: ChiefAgent[]; attention: number };
 
+type AgentSearchFields = {
+  title: string;
+  name: string;
+  task: string | null | undefined;
+  folder: string | null | undefined;
+  machineText: string;
+  error: string | null | undefined;
+  titleLower: string;
+  nameLower: string;
+  taskLower: string;
+  folderLower: string;
+  machineLower: string;
+  errorLower: string;
+};
+
+const agentSearchCache = new WeakMap<ChiefAgent, AgentSearchFields>();
+
+function agentSearchFields(agent: ChiefAgent): AgentSearchFields {
+  const machineText = agent.machineName ?? agent.machine;
+  const cached = agentSearchCache.get(agent);
+  if (
+    cached &&
+    cached.title === agent.title &&
+    cached.name === agent.name &&
+    cached.task === agent.task &&
+    cached.folder === agent.folder &&
+    cached.machineText === machineText &&
+    cached.error === agent.error
+  ) {
+    return cached;
+  }
+  const entry: AgentSearchFields = {
+    title: agent.title,
+    name: agent.name,
+    task: agent.task,
+    folder: agent.folder,
+    machineText,
+    error: agent.error,
+    titleLower: agent.title.toLocaleLowerCase(),
+    nameLower: agent.name.toLocaleLowerCase(),
+    taskLower: agent.task ? agent.task.toLocaleLowerCase() : "",
+    folderLower: agent.folder ? agent.folder.toLocaleLowerCase() : "",
+    machineLower: machineText.toLocaleLowerCase(),
+    errorLower: agent.error ? agent.error.toLocaleLowerCase() : "",
+  };
+  agentSearchCache.set(agent, entry);
+  return entry;
+}
+
 function matches(agent: ChiefAgent, needle: string): boolean {
+  const fields = agentSearchFields(agent);
   return (
-    agent.title.toLocaleLowerCase().includes(needle) ||
-    agent.name.toLocaleLowerCase().includes(needle) ||
-    (agent.task ? agent.task.toLocaleLowerCase().includes(needle) : false) ||
-    (agent.folder ? agent.folder.toLocaleLowerCase().includes(needle) : false) ||
-    (agent.machineName ?? agent.machine).toLocaleLowerCase().includes(needle) ||
-    (agent.error ? agent.error.toLocaleLowerCase().includes(needle) : false)
+    fields.titleLower.includes(needle) ||
+    fields.nameLower.includes(needle) ||
+    (fields.taskLower !== "" && fields.taskLower.includes(needle)) ||
+    (fields.folderLower !== "" && fields.folderLower.includes(needle)) ||
+    fields.machineLower.includes(needle) ||
+    (fields.errorLower !== "" && fields.errorLower.includes(needle))
   );
 }
 
@@ -230,28 +293,38 @@ function matches(agent: ChiefAgent, needle: string): boolean {
 export function byMachine(agents: readonly ChiefAgent[], filter = ""): MachineGroup[] {
   const needle = filter.trim().toLocaleLowerCase();
   const groups = new Map<string, MachineGroup>();
-  for (const agent of agents) {
+  for (let i = 0; i < agents.length; i += 1) {
+    const agent = agents[i]!;
     if (needle && !matches(agent, needle)) continue;
-    const group = groups.get(agent.machine) ?? {
-      id: agent.machine,
-      name: agent.machineName ?? undefined,
-      agents: [],
-      attention: 0,
-    };
+    let group = groups.get(agent.machine);
+    if (!group) {
+      group = {
+        id: agent.machine,
+        name: agent.machineName ?? undefined,
+        agents: [],
+        attention: 0,
+      };
+      groups.set(agent.machine, group);
+    }
     group.agents.push(agent);
     if (needsYou(agent)) group.attention += 1;
-    groups.set(agent.machine, group);
   }
-  const collator = intl.Collator();
   const list: MachineGroup[] = [];
+  let collator: Intl.Collator | undefined;
   for (const group of groups.values()) {
-    if (group.agents.length > 1) group.agents.sort((a, b) => compareAgents(a, b, collator));
+    if (group.agents.length > 1) {
+      collator ??= intl.Collator();
+      const cmp = collator;
+      group.agents.sort((a, b) => compareAgents(a, b, cmp));
+    }
     list.push(group);
   }
   if (list.length > 1) {
+    collator ??= intl.Collator();
+    const cmp = collator;
     list.sort((a, b) => {
       if ((a.id === LOCAL_MACHINE) !== (b.id === LOCAL_MACHINE)) return a.id === LOCAL_MACHINE ? -1 : 1;
-      return collator.compare(a.name ?? a.id, b.name ?? b.id);
+      return cmp.compare(a.name ?? a.id, b.name ?? b.id);
     });
   }
   return list;
