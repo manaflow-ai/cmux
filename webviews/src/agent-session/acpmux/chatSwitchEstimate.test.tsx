@@ -158,6 +158,27 @@ describe("rich Markdown & roughAbove height estimates", () => {
     expect(rough.rough).toBe(true);
     // Row 0 is above roughAbove: 20 short lines must estimate ~20 lines (~455px), not ~2 lines (~46px).
     expect(rough.heights[0]!).toBeGreaterThan(380);
+
+    // Multi-paragraph prose separated by blank lines (\n\n) must use blockGap(), not a full text line,
+    // so roughAbove refinement produces 0px drift on two-paragraph replies.
+    const twoPara = Array.from({ length: 60 }, (_, i) =>
+      reply(`p${i}`, `Answer ${i}.\n\nWith a second paragraph so the turn has height.`),
+    );
+    const roughPara = layoutConversation(
+      twoPara,
+      720,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      "s-rough-para",
+      undefined,
+      undefined,
+      400,
+    );
+    const exactPara = layoutConversation(twoPara, 720, undefined, undefined, undefined, undefined, "s-exact-para");
+    expect(roughPara.rough).toBe(true);
+    expect(Math.abs(roughPara.heights[0]! - exactPara.heights[0]!)).toBeLessThanOrEqual(1);
   });
 });
 
@@ -345,6 +366,7 @@ describe("TanStackTranscript chat-switch batch measurement & spacer sync", () =>
       await act(async () => root.unmount());
       stage.remove();
       await teardownDom(saved, { window: dom.window, scope });
+      delete scope.__maxOffStats;
     }
   });
 });

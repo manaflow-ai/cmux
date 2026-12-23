@@ -3224,16 +3224,32 @@ function fallbackRowHeight(
       : height + TURN_GAP - (row.kind === "activity" || isLineRow(row) ? TOOL_RUN_BOTTOM : MESSAGE_GAP);
   const fallbackPerLine = Math.max(24, Math.floor(width / 8));
   let textLines = 1;
+  let paragraphGaps = 0;
   const fallbackText = row.text;
   if (fallbackText && fallbackText.length > 0) {
     textLines = 0;
     let lineStart = 0;
+    let sawContent = false;
+    let blankRun = false;
     for (let i = 0; i <= fallbackText.length; i += 1) {
       if (i === fallbackText.length || fallbackText.charCodeAt(i) === 10) {
-        textLines += Math.max(1, Math.ceil((i - lineStart) / fallbackPerLine));
+        const len = i - lineStart;
+        if (len === 0) {
+          // Blank line between paragraphs is a block gap (`blockGap()`), not a full text line;
+          // trailing newlines draw nothing.
+          if (sawContent) blankRun = true;
+        } else {
+          if (blankRun) {
+            paragraphGaps += 1;
+            blankRun = false;
+          }
+          sawContent = true;
+          textLines += Math.max(1, Math.ceil(len / fallbackPerLine));
+        }
         lineStart = i + 1;
       }
     }
+    if (textLines === 0) textLines = 1;
   }
   if (row.kind === "activity") {
     const items = visibleToolItems(row.items) ?? [];
@@ -3462,7 +3478,12 @@ function fallbackRowHeight(
   )
     // A standalone note is one `.cv-tools` grid line (conversation.css), no frame.
     return finish(toolRowHeight());
-  return finish(messageBelow(beforeFooter) + chromeHeight(row, actions) + textLines * metrics().lineHeight);
+  return finish(
+    messageBelow(beforeFooter) +
+      chromeHeight(row, actions) +
+      textLines * metrics().lineHeight +
+      paragraphGaps * blockGap(),
+  );
 }
 
 /// A link target the page opens: absolute http and https only (replyHref.ts).
