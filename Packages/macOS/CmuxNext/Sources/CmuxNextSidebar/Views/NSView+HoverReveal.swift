@@ -16,8 +16,9 @@ extension NSView {
     /// frame and takes no clicks (`hitTest` skips clear buttons); it hides
     /// once the fade ends, unless it came back.
     /// `onHidden` runs once the view is hidden: at once, or when its fade out ends.
-    func setHoverShown(_ view: NSView, _ shown: Bool, fades requested: Bool, token: MotionFade = .hover,
+    func setHoverShown(_ view: NSView, _ shown: Bool, fades requested: Bool, token: MotionFade? = nil,
                        onHidden: (@MainActor () -> Void)? = nil) {
+        let token = token ?? (shown ? .hover : .hoverOut)
         // An instant token (Reduce Motion, animations off) shows or hides at once, not after a 0 s fade.
         let fades = requested && Motion.sidebar.duration(token) > 0
         let appears = shown && view.isHidden
@@ -110,8 +111,12 @@ extension NSView {
 
     /// Sets `view`'s alpha, fading when `fades` from `from` or else from what
     /// is on screen, so a reversal mid-fade never jumps.
-    func fadeOpacity(_ view: NSView, to alpha: CGFloat, fades: Bool, from: CGFloat? = nil, token: MotionFade = .hover) {
-        guard view.alphaValue != alpha || from != nil else { return }
+    func fadeOpacity(_ view: NSView, to alpha: CGFloat, fades: Bool, from: CGFloat? = nil, token: MotionFade? = nil) {
+        let token = token ?? (alpha > 0 ? .hover : .hoverOut)
+        if view.alphaValue == alpha && from == nil {
+            if !fades { view.layer?.removeAnimation(forKey: "opacity") }
+            return
+        }
         let shown = from.map { Float($0) } ?? view.layer.map { (Motion.presentationValue($0, "opacity") as? NSNumber)?.floatValue ?? $0.opacity }
         view.alphaValue = alpha
         guard let layer = view.layer else { return }
@@ -121,15 +126,17 @@ extension NSView {
 }
 
 extension SidebarRowView {
-    /// Shows or clears a hover control by paint only (HOVER COMMIT; Chrome's model: a hover changes style, never the
+    /// Shows or clears a hover control by paint only (HOVER COMMIT: a hover changes style, never the
     /// tree). The control's first show unhides it; from then on it stays in the view tree, unhidden, and a hover only
-    /// sets its layer's opacity, fading with `token` when `fades` (instant under Reduce Motion). An `isHidden` flip in
+    /// sets its layer's opacity, fading with `token` when `fades` (`.hover` on entry, `.hoverOut` on exit by default;
+    /// instant under Reduce Motion). An `isHidden` flip in
     /// every crossing made AppKit rebuild the window's layer tree, walk the window for its default button and repaint
     /// the control (its `viewDidHide`) in the frame's commit: the sweep stalls of steps f105684e and 909bfc85.
     /// A clear control takes no click (`SidebarRowView.hitTest` skips clear buttons), answers accessibility as a hidden
     /// one (`SidebarRowView.hoverPaintedControls`: no child, a layout change posted as it clears or shows) and
     /// shows no tooltip (`TooltipPresenter`). A control that never showed stays hidden.
-    func setHoverPainted(_ view: NSView, _ shown: Bool, fades requested: Bool, token: MotionFade = .hover) {
+    func setHoverPainted(_ view: NSView, _ shown: Bool, fades requested: Bool, token: MotionFade? = nil) {
+        let token = token ?? (shown ? .hover : .hoverOut)
         let reached = !view.isHidden && view.alphaValue > 0
         let appears = shown && view.isHidden
         if appears {
