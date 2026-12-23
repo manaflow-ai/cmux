@@ -124,7 +124,7 @@ public struct TerminalPresentMatch: Equatable, Sendable {
         return lower..<upper
     }
 
-    private static func mostCommon(_ values: [UInt64]) -> UInt64 {
+    static func mostCommon(_ values: [UInt64]) -> UInt64 {
         // The blank row: the most common read value (unread rows excluded).
         // Sorted runs, no dictionary: this runs for every presented frame.
         var sorted = values.filter { $0 != unread }

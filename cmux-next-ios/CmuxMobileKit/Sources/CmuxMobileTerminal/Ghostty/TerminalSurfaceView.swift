@@ -720,10 +720,34 @@ final class TerminalSurfaceView: UIView {
     /// is its top row. The frame for it is presented asynchronously (`onPresent`).
     func scroll(toRow row: Int) {
         guard let surface else { return }
+        #if DEBUG
+        if lateScroll != nil {
+            lateScroll?.row = row
+            lateScroll?.asked(row)
+            return
+        }
+        #endif
         pinnedRow = row
         scrollViewport(row)
         ghostty_surface_refresh(surface)
     }
+
+    #if DEBUG
+    private var lateScroll: (row: Int?, asked: (Int) -> Void)?
+
+    /// The bench's: the requests of the next 50 ms reach Ghostty after them, as the last one
+    /// (`TerminalViewController.benchReportsFirst`).
+    func scrollsAreLate(asked: @escaping (Int) -> Void, then: @escaping () -> Void) {
+        guard lateScroll == nil else { return }
+        lateScroll = (nil, asked)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+            let row = self?.lateScroll?.row
+            self?.lateScroll = nil
+            if let row { self?.scroll(toRow: row) }
+            then()
+        }
+    }
+    #endif
 
     /// Asks Ghostty for the viewport that ends at the newest row and stays there as rows arrive
     /// (its active area), through the same path as `scroll(toRow:)` so the two keep their order.

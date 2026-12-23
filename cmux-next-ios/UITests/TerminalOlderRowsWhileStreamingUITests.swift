@@ -589,6 +589,49 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
         XCTAssertNotNil(echoMax, "the key's echo was never on screen")
     }
 
+    /// Older rows come in under a reader and the phone's copy is rebuilt: the still over the page goes
+    /// on the first frame of the reader's rows. A frame drawn before those rows were asked for, still
+    /// in the GPU when the terminal reported them, was taken for theirs: a reader 12,500 rows up
+    /// saw the newest rows for one frame. Here every rebuild's frames come in that order.
+    @MainActor
+    func testOlderRowsNeverBringAFrameOfOtherRows() throws {
+        let app = XCUIApplication()
+        app.launchArguments += [
+            "-CmuxMobileFloodBench", "-CmuxMobileFloodBenchScroll", "touch", "-CmuxMobileFloodBenchSeconds", "28",
+            "-CmuxMobileFloodBenchHost", "tab", "-CmuxMobileFloodBenchHistoryRows", "20000", "-CmuxMobileFloodBenchLinkMs", "90",
+            "-CmuxMobileFloodBenchMode", "agent", "-CmuxMobileFloodBenchAgentLines", "2", "-CmuxMobileFloodBenchAgentHz", "60",
+            "-CmuxMobileFloodBenchReportsFirst",
+        ]
+        app.launch()
+        defer { app.terminate() }
+        let phase = app.staticTexts["flood-bench.phase"]
+        XCTAssertTrue(phase.waitForExistence(timeout: 60), "the bench never started")
+        let reached = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "flood"), object: phase)
+        XCTAssertEqual(XCTWaiter.wait(for: [reached], timeout: 60), .completed, "the bench never reached the flood")
+        func hold(_ seconds: TimeInterval) { _ = XCTWaiter.wait(for: [XCTestExpectation(description: "hold")], timeout: seconds) }
+        func drag(_ velocity: XCUIGestureVelocity, holding: TimeInterval = 0) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)),
+                       withVelocity: velocity, thenHoldForDuration: holding)
+        }
+        // The first older rows come under a finger kept down, the next ones between and under flings.
+        drag(.slow, holding: 1.5)
+        hold(1)
+        Self.withoutIdleWaits { for _ in 0..<12 { drag(XCUIGestureVelocity(9000)); hold(0.4) } }
+        let result = app.staticTexts["flood-bench.result"]
+        XCTAssertTrue(result.waitForExistence(timeout: 120), "no bench result")
+        let summary = XCTAttachment(string: result.label)
+        summary.name = "other-rows-bench-result"
+        summary.lifetime = .keepAlways
+        add(summary)
+        let object = try XCTUnwrap(try? JSONSerialization.jsonObject(with: Data(result.label.utf8)) as? [String: Any], "no JSON in \(result.label)")
+        let scroll = try XCTUnwrap(object["scroll"] as? [String: Any], "no scroll report in \(result.label)")
+        let counters = scroll["counters"] as? [String: Int] ?? [:]
+        let ordered = counters.filter { $0.key.hasPrefix("bench-report-first.") }.values.reduce(0, +)
+        XCTAssertGreaterThanOrEqual(ordered, 2, "rebuilds whose frames came behind the reader's report: \(counters)")
+        XCTAssertEqual(scroll["otherRowsAfterRebuild"] as? Int, 0, "frames of other rows than the reader's after a rebuild: \(scroll["otherRows"] ?? "-")")
+    }
+
     /// A reader on the oldest rows of a full copy had no Jump to bottom for the 20 s they stayed (a
     /// run of the test above): a page that is clamped to its end and moved back in one step hides the
     /// row and shows it again, and the row heard only that nothing had changed. It stayed away until

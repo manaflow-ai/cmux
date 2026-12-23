@@ -111,6 +111,8 @@ public final class TerminalScrollProbe {
         public var drawsSinceShown = 0
         public var pictureChanged = false
         public var pictureCleared = false
+        /// A rebuild's still is gone and the page shows other rows than it did.
+        public var otherRows = false
         /// How far up the rows are drawn from where UIKit has the page (a bounce past the oldest row).
         public var topLift: CGFloat = 0
         /// How far above the bar's bottom edge the scroll indicator's thumb is drawn (negative: below
@@ -217,6 +219,13 @@ public final class TerminalScrollProbe {
     private func trackBuffers(_ sample: Sample) {
         phaseNow = sample.phase.rawValue
         let key = "\(phaseNow)\(flooding ? "+flood" : "")"
+        if sample.otherRows {
+            otherRows += 1
+            if otherRowsLog.count < 24 {
+                otherRowsLog.append(String(format: "%.3f %@ [%@] off=%.1f top=%d %@", CACurrentMediaTime() - startedAt, key, step,
+                                           sample.offsetY, sample.presentedTop, sample.note))
+            }
+        }
         commitAges["\(key) \(min(sample.drawsSinceShown, 9))", default: 0] += 1
         guard sample.pictureChanged else { return }
         pictures[key + (sample.pictureCleared ? " cleared" : " other rows"), default: 0] += 1
@@ -278,6 +287,12 @@ public final class TerminalScrollProbe {
     /// replay's own. Ghostty reports from its renderer's thread, in no order with the feed's
     /// batches: seen once in thirty rebuilds.
     public var midReplayReports = false
+    /// `-CmuxMobileFloodBenchReportsFirst`: after a rebuild the frames of the viewport before the
+    /// reader's come behind the reader's report (`TerminalViewController.benchReportsFirst`).
+    public var reportsFirst = false
+    /// Frames of other rows than the still's after a rebuild.
+    private var otherRows = 0
+    private var otherRowsLog: [String] = []
     private var replaysHeld = 0
 
     /// Whether this replay's count is one from inside it (`midReplayReports`). Not the first
@@ -801,9 +816,15 @@ public final class TerminalScrollProbe {
                 if misplacedLog.count < 24 {
                     // With how the screen placed it, and the frames before the first of a run.
                     let before = lastMisplaced ? "" : " after: " + recentTexts.dropLast().joined(separator: " / ")
-                    misplacedLog.append(String(format: "%@ top=%d rows=%d..<%d differs=%d/%d off=%.1f%@ %@%@", key, sample.presentedTop,
+                    // Which rows it shows, by the ones seen before (rows further down; "-": none of them).
+                    var votes: [Int: Int] = [:]
+                    let shown = rows.compactMap { signatures[$0] == blank || signatures[$0] == TerminalPresentMatch.unread ? nil : (signatures[$0], $0) }
+                    let byRow = Dictionary(shown, uniquingKeysWith: { first, _ in first })
+                    for (absolute, signature) in known { if let row = byRow[signature] { votes[absolute - sample.presentedTop - row, default: 0] += 1 } }
+                    let shows = votes.max { $0.value < $1.value }.map { String(format: " shows%+d(%d)", $0.key, $0.value) } ?? " shows-"
+                    misplacedLog.append(String(format: "%@ top=%d rows=%d..<%d differs=%d/%d off=%.1f%@%@ %@%@", key, sample.presentedTop,
                                                rows.lowerBound, rows.upperBound, differs, compared, sample.offsetY,
-                                               sample.displaced ? " off its rows" : "", sample.note, before))
+                                               shows, sample.displaced ? " off its rows" : "", sample.note, before))
                 }
             }
             lastMisplaced = misplaced
@@ -1106,6 +1127,7 @@ public final class TerminalScrollProbe {
                               "thumbOverBarMaxPt": topBounce.thumbFrames > 0 ? tenth(topBounce.thumbOverBarPt) : 0] as [String: Any],
                 "firstRow": ["rests": firstRow.rests, "restFrames": firstRow.restFrames],
                 "jumpRowMissingFrames": jumpRowMissing.frames, "jumpRowBlinks": jumpRowBlinks.frames,
+                "otherRowsAfterRebuild": otherRows, "otherRows": otherRowsLog,
                 "buffers": ["replaced": replacedAges, "commit": commitAges, "pictures": pictures, "log": pictureLog] as [String: Any],
                 "hitched": hitchLog, "trace": traceLog, "followBack": followBackLog, "readerMoved": readerMovedLog, "topGap": topGapLog,
                 "followLag": followLagLog]

@@ -72,6 +72,8 @@ import SwiftUI
 ///   `-CmuxMobileFloodBenchMidReplayReport`: after a replay's last batch (the first one's apart)
 ///   the screen hears a row count taken inside it first (7/8 of its rows), as the renderer's
 ///   report can come.
+///   `-CmuxMobileFloodBenchReportsFirst`: after each rebuild under a reader, the viewport of their
+///   rows is reported 50 ms before Ghostty has it: the frames drawn before it come behind its report.
 /// - `-CmuxMobileFloodBenchSeconds 10`: flood length (26 with a scroll script).
 /// - `-CmuxMobileFloodBenchIdleSeconds 12`: the idle phase's length (3), and the phase label
 ///   reads `ready` once it began (the history is in, nothing arrives): time for a gesture from
@@ -353,6 +355,7 @@ final class TerminalFloodBench {
             scrollProbe.sample = { [weak model] in model?.benchScrollSample(readRows: readRows) }
             scrollProbe.tracksTop = CommandLine.arguments.contains("-CmuxMobileFloodBenchScrollTrackTop")
             scrollProbe.midReplayReports = CommandLine.arguments.contains("-CmuxMobileFloodBenchMidReplayReport")
+            scrollProbe.reportsFirst = CommandLine.arguments.contains("-CmuxMobileFloodBenchReportsFirst")
             scrollProbe.start()
         }
         let thumbs = scrollMode != nil && UserDefaults.standard.bool(forKey: "CmuxMobileFloodBenchThumb") ? Task { [weak self] in

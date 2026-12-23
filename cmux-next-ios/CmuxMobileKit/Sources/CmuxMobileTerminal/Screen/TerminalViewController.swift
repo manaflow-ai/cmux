@@ -534,6 +534,10 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                 : surface.presentedRowSignatures(rowHeight: Int((cell.height * scale).rounded()), band: band))
         sample.replaying = replayGate.isReplaying
         sample.held = freezeView != nil
+        // The first frames after a rebuild's still show the rows it showed.
+        if let held = probeHeldRows, freezeView == nil, let now = sample.signatures {
+            if CACurrentMediaTime() > held.until { probeHeldRows = nil } else { sample.otherRows = held.rows.shown(by: now, top: presentedTop) == false }
+        }
         // The pixels on screen now against the ones the frame was placed by.
         sample.drawsSinceShown = surface.drawsSinceShown
         if let placedRows = presentedRows, let now = sample.signatures {
@@ -2861,6 +2865,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         presentedRows = nil
         steadyViewport = nil
         placedSinceHold = false
+        // (Found by their text: counted from the end they can be other rows.)
+        if found == "by text" { heldRowsMoved(by: rowShift) } else { heldRows = nil }
         rebuildTouched = false
         measured("place-measure") { updateDocument() }
         placingRebuild = false
@@ -3153,6 +3159,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         probePlaced = (Array(placed.rows[placed.anchorIndex..<min(placed.rows.count, placed.anchorIndex + TerminalReadingMark.length)]),
                        anchor.row, screen?.count ?? -1, total)
         #endif
+        if let held = heldRows { heldRowsMoved(by: anchor.row - held.readerRow) }
         scroll.restoreReading(anchor)
         restoredMark = (placed, anchor)
     }
@@ -3376,6 +3383,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     private func surfaceEvent(_ event: TerminalSurfaceEvent) {
         switch event {
         case .scrollbar(let total, let offset, let visible):
+            #if DEBUG
+            if benchReportsWait { return }
+            #endif
             measured("scrollbar") { scrollbarReported(total: total, offset: offset, visible: visible) }
         case .cellSize:
             view.setNeedsLayout()
@@ -3535,6 +3545,10 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // first show, a source frame of 5 ms).
         measured("hold-frame-flush") { CATransaction.flush() }
         freezeView = snapshot
+        // A reader's rows are the same rows after the rebuild (the newest ones are not).
+        let readerRow = model.isTUI ? nil : readingAnchor()?.row
+        heldRows = readerRow.flatMap { row in presentedRows.map { (TerminalHeldRows(rows: $0, top: presentedTop), row) } }
+        heldRowsPlaced = false
         #if DEBUG
         freezeCount &+= 1
         // The rows the area shows as the still is taken (the Mac's new grid
@@ -4202,6 +4216,45 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // (This frame can be the one that says the reader left the oldest rows.)
         readerHoldMayEnd()
     }
+
+    /// The rows the held still shows, and whether they have their numbers in the new mirror
+    /// (`heldRowsMoved`): the reader's rows, which the first frame after the still has to show.
+    /// (`readerRow`: the row at the top of the page, in the same numbering.)
+    private var heldRows: (rows: TerminalHeldRows, readerRow: Int)?
+    private var heldRowsPlaced = false
+
+    /// A rebuild put the reader's rows `shift` further down.
+    private func heldRowsMoved(by shift: Int) {
+        guard freezeView != nil, heldRows != nil else { return }
+        heldRows?.rows.top += shift
+        heldRows?.readerRow += shift
+        heldRowsPlaced = true
+        #if DEBUG
+        probeHeldRows = heldRows.map { ($0.rows, CACurrentMediaTime() + 1) }
+        benchReportsFirst()
+        #endif
+    }
+
+    #if DEBUG
+    /// The still's rows for a second after they were placed: the probe holds the frames that follow against them.
+    private var probeHeldRows: (rows: TerminalHeldRows, until: CFTimeInterval)?
+    /// The bench's (`TerminalScrollProbe.reportsFirst`): reports wait while a request is late.
+    private var benchReportsWait = false
+
+    /// The bench's: after a rebuild the viewport asked for is reported at once and reaches Ghostty
+    /// 50 ms later. The frames drawn meanwhile are of the viewport before it, presented behind its
+    /// report, as a frame still in the GPU when the report is sent is (seen once in a few hundred rebuilds).
+    private func benchReportsFirst() {
+        guard TerminalScrollProbe.shared?.reportsFirst == true else { return }
+        benchReportsWait = true
+        surface.scrollsAreLate { [weak self] row in
+            guard let self else { return }
+            self.scrollbar.offset = row
+            self.viewportTracker.report()
+            self.probeCount("bench-report-first")
+        } then: { [weak self] in self?.benchReportsWait = false }
+    }
+    #endif
 
     /// A frame was placed since the frame was held (`presentedTop` is in
     /// the replay's numbering).
