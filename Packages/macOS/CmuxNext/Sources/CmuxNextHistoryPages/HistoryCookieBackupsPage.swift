@@ -23,30 +23,6 @@ import os
 /// page lists; a remove or clear also drops the pages
 /// from every profile's omnibar suggestions. A remove or clear (``gestureOperations``) goes only on
 /// the person's own click, each click once, whatever the daemon checks (cmux#37302).
-/// Metadata of one saved cookie backup shown on the History page.
-public nonisolated struct CookieBackupSummary: Equatable, Sendable {
-    public let restoreID: String
-    public let createdAt: Date
-    public let site: String?
-
-    public init(restoreID: String, createdAt: Date, site: String?) {
-        self.restoreID = restoreID
-        self.createdAt = createdAt
-        self.site = site
-    }
-}
-
-/// Narrow closure seam over the browser automation driver's `CookieBackups` store.
-public nonisolated struct CookieBackupStore: Sendable {
-    public let list: @Sendable () -> [CookieBackupSummary]
-    public let remove: @Sendable (String) -> Bool
-
-    public init(list: @escaping @Sendable () -> [CookieBackupSummary], remove: @escaping @Sendable (String) -> Bool) {
-        self.list = list
-        self.remove = remove
-    }
-}
-
 @MainActor
 public final class HistoryCookieBackupsPageProvider: PageProvider {
     public static let prefix = "cmux.history.cookie_backups."
