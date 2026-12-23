@@ -37,6 +37,7 @@ pub(crate) mod closed_history;
 pub(crate) mod closed_history_delete;
 pub(crate) mod closed_history_privacy;
 pub(crate) mod closed_history_query;
+mod closed_history_route;
 #[cfg(test)]
 mod closed_history_scrub_tests;
 pub(crate) mod closed_history_store;
