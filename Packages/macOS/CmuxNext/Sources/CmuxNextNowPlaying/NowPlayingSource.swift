@@ -1,6 +1,5 @@
 public import CmuxNextActions
-public import CmuxNextAgentPane
-import CmuxNextCompat
+public import CmuxNextCompat
 public import CmuxNextSettings
 public import CmuxNextSidebar
 
@@ -36,11 +35,13 @@ extension SidebarModel {
     /// that key and opens its row in Settings through `registry` (`NewTabNowPlaying.page`).
     public func followNowPlaying(_ source: any NowPlayingSource, dismissal: NowPlayingCardDismissal? = nil,
                                  settings: @escaping @MainActor () -> SettingsController?,
-                                 registry: ActionRegistry?) -> Task<Void, Never> {
+                                 registry: ActionRegistry?,
+                                 player: (any NewTabNowPlayingSink)? = nil) -> Task<Void, Never> {
         NewTabNowPlaying.page = NewTabNowPlaying.liveActions(settings: settings, registry: registry)
         return followNowPlaying(source, dismissal: dismissal,
                                 enabled: { settings()?.snapshot.nowPlaying.enabled ?? NowPlayingSettings.enabledDefault },
-                                onNewTab: { settings()?.snapshot.nowPlaying.newTab ?? NowPlayingSettings.newTabDefault })
+                                onNewTab: { settings()?.snapshot.nowPlaying.newTab ?? NowPlayingSettings.newTabDefault },
+                                player: player)
     }
 
     /// Shows `source` on the Now Playing card while `enabled` and `dismissal` does not hide it,
@@ -51,7 +52,7 @@ extension SidebarModel {
     public func followNowPlaying(_ source: any NowPlayingSource, dismissal: NowPlayingCardDismissal? = nil,
                                  enabled: @escaping @MainActor () -> Bool,
                                  onNewTab: @escaping @MainActor () -> Bool = { false },
-                                 player: AgentPaneNowPlaying = .shared) -> Task<Void, Never> {
+                                 player: (any NewTabNowPlayingSink)? = nil) -> Task<Void, Never> {
         Task { [weak self] in
             // The hide state is read with the source, so a Hide or a Show reaches the card at once.
             for await (followed, _) in ObservationStream({

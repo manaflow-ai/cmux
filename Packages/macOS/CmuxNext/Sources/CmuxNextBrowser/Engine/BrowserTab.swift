@@ -8,7 +8,7 @@ public import Observation
 /// Conforming types are `@Observable`, so `state`, `favicon`, and
 /// `pendingPrompts` can be tracked with Observation.
 @MainActor
-public protocol BrowserTab: AnyObject, Observable, Sendable {
+public protocol BrowserTab: AnyObject, Observable, Sendable, FaviconTabSource {
     var id: BrowserTabID { get }
     var engineKind: BrowserEngineKind { get }
     var profileID: BrowserProfileID { get }
@@ -170,6 +170,12 @@ public protocol BrowserTab: AnyObject, Observable, Sendable {
 
 extension BrowserTab {
     public var loadProgress: Double { state.progress }
+    public var keepsOriginFavicon: Bool {
+        switch state.phase {
+        case .committed, .finished: return true
+        case .idle, .provisional, .failed: return false
+        }
+    }
     public func thumbnail() async throws -> CGImage { try await snapshot() }
 
     public func beginThumbnail() -> BrowserPictureRequest { BrowserPictureRequest { try await self.thumbnail() } }
