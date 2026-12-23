@@ -248,6 +248,28 @@ static void ACommandClicksTabTakesItsLinkOpenAtItsInsertion() {
   Check(unmatched.empty(), "and leaves the noted tabs");
 }
 
+// SECURITY: a Shift-click's tab names its page (the App refuses passkeys in a tab a refused page opened) and no
+// disposition: its window request says how it opens. With no tab made, its record goes with no later tab of that URL.
+static void AShiftClicksTabNamesItsPageOnly() {
+  PendingPopups popups;
+  std::map<int, int64_t> unmatched;
+  popups.Remember(5, Popup(PendingPopups::kLinkOpen, "https://a.example/", 0, true, 1000));
+  std::string features, url;
+  unmatched[8] = 1000;
+  const int64_t packed = TakeInsertedCreatedBy(popups, unmatched, 8, 0, "https://a.example/", 1050, &features, &url);
+  Check(packed >> 32 == 5 && (packed & 0xffff) == 0, "the page and no disposition");
+
+  popups.Remember(5, Popup(PendingPopups::kLinkOpen, "https://a.example/", 4, true, 1000));
+  popups.Remember(5, Popup(PendingPopups::kLinkOpen, "https://a.example/", 0, true, 1010));
+  popups.ForgetWindowLinkOpen(6, "https://a.example/");
+  Check(popups.size() == 2, "another page's request forgets nothing");
+  popups.ForgetWindowLinkOpen(5, "https://a.example/");
+  popups.ForgetWindowLinkOpen(5, "https://a.example/");
+  unmatched[9] = 1020;
+  const int64_t command = TakeInsertedCreatedBy(popups, unmatched, 9, 0, "https://a.example/", 1050, &features, &url);
+  Check(popups.size() == 0 && (command & 0xffff) == 4, "the Command-click's record stays for its own tab");
+}
+
 // Only a tab noted at its creation, once, and only by its own URL.
 static void OnlyANotedTabTakesALinkOpenAtItsInsertion() {
   PendingPopups popups;
@@ -380,6 +402,7 @@ int main() {
   ALinkOpenGoesWithTheTabItMade();
   ALinkOpenTakesNoOtherTab();
   ACommandClicksTabTakesItsLinkOpenAtItsInsertion();
+  AShiftClicksTabNamesItsPageOnly();
   OnlyANotedTabTakesALinkOpenAtItsInsertion();
   ACommandClicksWindowOpenTakesItsPopupAtItsInsertion();
   TwoPopupsAndNoURLTakeNothing();
