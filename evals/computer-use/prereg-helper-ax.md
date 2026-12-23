@@ -283,3 +283,15 @@ moves the menu's choice ("g" to Gamma, "m" to Mark), so the choice shows whether
 - **The fault** is: the letter is in the field while the menu is still up. A trial passes when the menu stayed up, the letter went to neither field nor terminal, and AXFocused was true with the menu up. A letter in the field while the menu is up on 5ab04db5 but not on 75463f51 is the fix shown live; none on 5ab04db5 means the fault was not reproduced live and only the author's package test shows it (3 of 3 without the fix, 0 of 3 with it).
 - What step 3 already had of this: 12 pop-up trials each on 5ab04db5 and 75463f51 with the keyboard in the terminal and a letter ("g") and the arrow after the request: the menu stayed up, the letter was in neither field nor terminal, 12 of 12 on both. AXFocused was not read while the menu was up. In the context-menu trials the right click had already moved the keyboard to the pane, so they are not this case.
 - Step 4 was paused after its first arm to run this, and goes on with the arms that are left.
+
+**Result of step `3f`, and the final head's short run** (written 2026-12-23 08:09 PST; the build is being submitted, nothing has run on it).
+- `3f`: 20 of 20 pass on 5ab04db5, 75463f51 and the own window; the fault was not reproduced live.
+- Build efh: commit 788ecc05833a (the candidate, #88088 at 67855b43, base 71ff2cc6cb2c, no stand-ins) with the same test helper, which now also names the field its first responder edits (`values.extra.focus`). Step `fh`, in this order:
+  1. `fields bare edited`, 40, then `first`, 12. Rule as before.
+  2. `requests`, 4 starts: the first request after opening, then ten from field to field each (20 each way). Rule as before.
+  3. `menufocus`, 20. Rule as in `3f`; the helper's own word on the field is recorded beside AXFocused.
+  4. `menu`, 1 round: every case of step 3 once. A press that says it worked and did nothing is a failure.
+  5. `pids`, 2 rounds = 48 presses. Rule as in step 2.
+  6. `launch`, 10 fresh starts. Screen pictures 0, 0.5, 1, 2, 4 and 8 s after cmux says the helper runs, and one when the start is over. Judged on the box round six of the helper's own controls: **blank** when more than 98.5% of its pixels are one colour. A start fails when it is blank at 2 s or later; it "stays blank" when it is blank at 8 s and at the end.
+  7. `cover`, 3 rounds of front, covered by another app's window, uncovered, other app in front that covers nothing. Fails when a press does not act exactly once in any state, or, in any state but covered, the pane is blank after 1.5 s or shows no new frame in 2 s while its list scrolls. The frames while covered are recorded only.
+- `launch` and `cover` are new and are tried once on 5ab04db5 first (`ft`, not counted; the 98.5% may change then, and only then). For comparison they also run on 5ab04db5 (`fc`), which does not have #88088: without that, ten good starts would not say whether this Mac shows the fault at all.
