@@ -543,6 +543,35 @@ test("an opened call, run or thought opens in the app as it does in the transcri
   expect(wrong.join("\n")).toBe("");
 }, 120_000);
 
+test("a long prompt folds as the transcript folds it, and opens from the app", async () => {
+  const list = Array.from({ length: 24 }, (_, at) => `Row ${at + 1}: tulips, then a path`).join("\n");
+  const log = "seed counted, tray turned\n".repeat(9_000).trimEnd();
+  const b = new SimBuilder("long", "a short prompt, a long one, and one past what is ever drawn at once");
+  for (const words of ["Water the ferns.", list, log]) b.prompt(words).say("Done.").turnEnd();
+  const scenario = b.build();
+  const pane = await chat(scenario, { markdown: true });
+  const prompts = () => pane.app.rows.filter((row) => row.k === "prompt");
+  await pane.at(lastStep(scenario));
+  const words = { more: "Show more", less: "Show less" };
+  expect(prompts().map(({ fold, open: shown }) => [fold, shown])).toEqual([
+    [undefined, undefined],
+    [words, undefined],
+    [{ ...words, head: true }, undefined],
+  ]);
+  // Only the start of the longest is sent, as the page draws it.
+  expect(prompts()[2]!.text!.length).toBeLessThan(5_000);
+  const said = () => drawnWords(pane.app.rows).filter((line) => line.startsWith("prompt"));
+  const onPage = async () => (await pane.drawn()).filter((line) => line.startsWith("prompt"));
+  expect(said()).toEqual(await onPage());
+
+  for (const { id, toggle } of prompts().slice(1)) await pane.press(id, toggle);
+  expect(prompts().map((row) => row.open)).toEqual([undefined, true, true]);
+  expect(prompts()[2]!.text).toBe(log);
+  expect(said()).toEqual(await onPage());
+  await pane.press(prompts()[1]!.id, prompts()[1]!.toggle);
+  expect(prompts().map((row) => row.open)).toEqual([undefined, undefined, true]);
+});
+
 test("a prompt the reader sends takes the app to the chat's end at once, and only then", async () => {
   const scenario = busyTurn().build();
   const pane = await chat(scenario);

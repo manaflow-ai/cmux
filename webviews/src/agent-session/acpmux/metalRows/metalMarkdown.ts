@@ -22,7 +22,7 @@ import { SubsessionContext } from "../subagents/subsessions";
 import { drawnReferences } from "../transcript/drawnReferences";
 import { metalMarkdownAsked, subscribeMetalRows } from "./asked";
 import type { MetalEnv, MetalMarkdown } from "./drawn";
-import { promptMarkdown } from "./promptWords";
+import { promptWords } from "./promptWords";
 
 type Props = {
   rows: readonly AcpmuxRow[];
@@ -84,7 +84,7 @@ export function useMetalMarkdown(props: Props): Pick<MetalEnv, "markdown" | "sco
     return {
       env: { t, readOnly, subsessions, sessions, opensPanel, fileIcon },
       reply,
-      prompt: (row) => promptMarkdown(row, skills, reply),
+      prompt: (row) => promptWords(row, t, skills, reply),
     };
   }, [asked, t, readOnly, subsessions, sessions, opensPanel, fileIcon, started, helpers, skills]);
   const repositories = useRowRepositories(rows, githubRepository, fallbackRepository);

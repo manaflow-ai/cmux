@@ -30,6 +30,7 @@ import { copyMarkdownResult } from "../richClipboard";
 import { rowKind } from "../virtualTranscriptModel";
 import { resendsItself } from "../conversation/promptDeliveryModel";
 import { nothing, pressShown, TOGGLE, type Drawn, type MetalEnv } from "./drawn";
+import { drawWords } from "./promptWords";
 import { projectTools } from "./projectTools";
 import type { MetalButton, MetalRow } from "./schema";
 
@@ -99,8 +100,14 @@ function prompt(row: AcpmuxRow, env: MetalEnv, date: AcpmuxRow | undefined): Dra
     label ? [{ id: `${row.id}:note:${at}`, v: 0, k: "note", label, trailing: true } as MetalRow] : [],
   );
   const words = env.markdown?.prompt(row);
-  if (words) delete bubble.text;
-  return { parts: [bubble, ...status, ...under], press: new Map(), ...(words && { words: [{ ...words, id: row.id }] }) };
+  const press = words && drawWords(bubble, row, words, env);
+  const markdown = words?.markdown;
+  if (markdown) delete bubble.text;
+  return {
+    parts: [bubble, ...status, ...under],
+    press: new Map(press && [[row.id, press]]),
+    ...(markdown && { words: [{ ...markdown, id: row.id }] }),
+  };
 }
 
 /** "Working for 32s" over a running turn's work, its time ticked by the app (WorkingFor.tsx). */

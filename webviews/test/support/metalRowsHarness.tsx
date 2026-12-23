@@ -282,7 +282,9 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
         const read = readRow(node, { row, id: row.id, last: new Map(), now: Date.now() }).rows;
         const date = rows[at - 1]?.kind === "date" ? page.children[at - 1]!.textContent : undefined;
         const text = node.querySelector(".cv-reply, .cv-user__text")?.textContent ?? "";
-        if (isBubble(row)) return [{ id: "", v: 0, k: "prompt", ...(date && { date }), text }, ...read];
+        const open = node.querySelector(".cv-user__more")?.getAttribute("aria-expanded") === "true";
+        if (isBubble(row))
+          return [{ id: "", v: 0, k: "prompt", ...(date && { date }), text, ...(open && { open }) }, ...read];
         if (row.kind === "assistant") return text ? [{ id: "", v: 0, k: "text", text }] : [];
         return read;
       });

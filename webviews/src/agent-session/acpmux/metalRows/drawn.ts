@@ -31,9 +31,13 @@ export type MetalTurnEnv = {
 export type MetalMarkdown = {
   env: MarkdownEnv;
   reply: WordOptions;
-  /** A prompt's Markdown; undefined for one that is drawn as it was typed. */
-  prompt: (row: AcpmuxRow) => Omit<DrawnMarkdown, "place"> | undefined;
+  /** A prompt's words; undefined for one that has anything else in its bubble. */
+  prompt: (row: AcpmuxRow) => PromptWords | undefined;
 };
+
+/** `markdown`: they are written in it; else they are drawn as they are. `head`: they are so long that only this much of them
+ * is drawn while the prompt is folded, which it always can be. */
+export type PromptWords = { text: string; markdown?: Omit<DrawnMarkdown, "place">; head?: () => string };
 
 /** The page state every row's words and open lines are read from, the same the components read. */
 export type MetalEnv = {
@@ -120,17 +124,16 @@ export const isCapture = (part: MetalRow | Capture): part is Capture => "capture
 /** The action id every line's own disclosure has. */
 export const TOGGLE = "toggle";
 
-/** A line's disclosure as the components draw it (`useTranscriptDisclosure`), and its toggle. */
-export function lineDisclosure(
+/** A disclosure as the components read it (`useTranscriptDisclosure`), and its toggle. */
+export function disclosure(
   env: MetalEnv,
   rowId: string,
   key: string,
-  defaultOpen: boolean,
-  links: DisclosureLinks,
-  around: readonly string[],
+  opens: boolean,
+  links: DisclosureLinks = {},
+  around: readonly string[] = [],
 ): { open: boolean; press: Press } {
   const session = env.view === "normal" ? env.sessionId : `${env.sessionId ?? ""}#${env.view}`;
-  const opens = defaultOpen || env.view === "verbose";
   const open = disclosureOpen(session, key, opens, links);
   return {
     open,
@@ -140,3 +143,13 @@ export function lineDisclosure(
     },
   };
 }
+
+/** A line's, which the Verbose view opens. */
+export const lineDisclosure = (
+  env: MetalEnv,
+  rowId: string,
+  key: string,
+  defaultOpen: boolean,
+  links: DisclosureLinks,
+  around: readonly string[],
+) => disclosure(env, rowId, key, defaultOpen || env.view === "verbose", links, around);
