@@ -745,7 +745,11 @@ def cover(c, a):
                                start_new_session=True)
     if not wait(lambda: os.path.exists(a.run + "/cover.json"), 8):
         raise Invalid("no covering window")
+    # A new process may not bring itself forward: without this its window opens behind cmux and covers nothing (seen 2026-12-23).
+    a.front(a.cover.pid)
     time.sleep(0.8)
+    if a.raw.ask("front")["pid"] != a.cover.pid:
+        raise Invalid("the covering window did not stay in front")
 
 
 def uncover(c, a):
