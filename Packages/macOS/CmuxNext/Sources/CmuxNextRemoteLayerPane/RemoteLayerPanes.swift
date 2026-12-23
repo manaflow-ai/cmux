@@ -41,8 +41,9 @@ public final class RemoteLayerPanes {
     private var identities: [String: RemoteLayerTabIdentity] = [:]
     /// The link of the tab with a lasting id (the App's scheme).
     public var tabLink: (String) -> String? = { "cmux://tab/\($0)" }
-    /// Whether tab `key` is in an incognito window (the App's).
-    public var isIncognito: (String) -> Bool = { _ in false }
+    /// Whether tab `key` is in an incognito window (the App's): by its workspace, else by the window it opened in (nil:
+    /// the tree may not list a new tab yet). One nothing places is taken for incognito, so nothing is kept for it.
+    public var isIncognito: (_ key: String, _ workspace: WorkspaceModel?) -> Bool = { _, _ in false }
     /// Where each tab is, by the daemon (``findTabs(link:)``); nil when it does not say.
     public var findTabs: @Sendable ([String]) async -> [String: String]? = { _ in nil }
     let helperTabs: RemoteLayerHelperTabs
@@ -99,6 +100,7 @@ public final class RemoteLayerPanes {
     /// The app's tab store says tab `key` is the daemon's tab `id` in `store` (a stand-in's id until the daemon made
     /// it), whether or not a window shows it. `own`: this Mac's daemon's store.
     public func place(_ key: String, as id: String, in store: DaemonStore, own: DaemonStore?) {
+        identity(key).isIncognito = { [weak self, weak store] in self?.isIncognito(key, store?.workspace(holdingTab: id)) ?? true }
         place(key, as: ProvisionalTab.isProvisional(id) ? .creating : .tab(id, lasting: store === own))
     }
 
@@ -108,7 +110,7 @@ public final class RemoteLayerPanes {
     func identity(_ key: String) -> RemoteLayerTabIdentity {
         if let known = identities[key] { return known }
         let made = RemoteLayerTabIdentity()
-        made.isIncognito = { [weak self] in self?.isIncognito(key) ?? true }
+        made.isIncognito = { [weak self] in self?.isIncognito(key, nil) ?? true }
         identities[key] = made
         return made
     }

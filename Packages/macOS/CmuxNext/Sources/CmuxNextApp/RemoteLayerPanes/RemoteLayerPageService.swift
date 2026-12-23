@@ -8,15 +8,10 @@ import CmuxNextPages
 import CmuxNextRemoteLayerPane
 import CmuxNextTabs
 
-extension InternalPageID {
-    /// An any-content pane: a helper process's window in a pane (Packages/Shared/CmuxRemoteLayerKit/PROTOCOL.md).
-    nonisolated static let remoteLayer = InternalPageID(rawValue: "remote-layer")
-}
-
 extension RemoteLayerPaneView: InternalPageFocusing { var focusTarget: NSView { self } }
 
 /// Any-content page tabs, the App's side (where tabs open and retitle); the panes are ``RemoteLayerPanes``.
-final class RemoteLayerPageService: InternalPageProvider {
+final class RemoteLayerPageService: InternalPageProvider, DaemonTabPage {
     private weak var services: AppServices?
     private let tabImages = TabImageCache()
     let panes: RemoteLayerPanes
@@ -34,7 +29,7 @@ final class RemoteLayerPageService: InternalPageProvider {
         panes.onNotify = { [weak services] key, name, title, body in guard let services else { return }; let pane = services.paneController(showingTab: key), note = RemoteLayerPanes.notification(name: name, title: title, body: body), surface = pane.flatMap { pane in services.pages.stripID(showing: key, in: pane).flatMap(pane.tab) }?.surface
             (pane?.daemon ?? services.daemon).send("helper notification") { _ = try await $0.notify(title: note.title, body: note.body, surface: surface, source: "cli") } }
         panes.tabLink = { [weak services] in services?.linkText(DeepLink(.tab($0))) }
-        panes.isIncognito = { [weak services] key in services.map { $0.pages.isIncognito(key, $0.windows) } ?? true }
+        panes.isIncognito = { [weak services] key, workspace in guard let services else { return true }; return workspace.map(services.windows.isIncognito(workspace:)) ?? services.pages.windows[key].map { services.windows.isIncognito(window: $0.state.id) } ?? true }
         panes.findTabs = RemoteLayerPanes.findTabs(link: services.daemon.cloudAPILink)
         panes.prompt.isPersonEvent = { [person = PersonInputCheck(sources: services.personInput.sources)] in person.isPerson($0) }
         panes.prompt.anchor = { [weak services] in services?.windows.active?.window ?? services?.windows.controllers.first?.window }
