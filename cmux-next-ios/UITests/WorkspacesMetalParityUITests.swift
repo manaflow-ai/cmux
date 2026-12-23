@@ -78,16 +78,34 @@ final class WorkspacesMetalParityUITests: XCTestCase {
             let rows = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'workspace.row.lb-'"))
             XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 60), "\(list): the fixture's rows\n\(app.debugDescription)")
             pause(2)
-            let before = order(app)
-            // The first draggable row: the top row of the list's own section (after Needs You and Pinned).
-            // On screen by frame, between the bar and the composer: the UIKit list's cells are never `isHittable` to
-            // XCUITest (full-list views sit over the collection view), and the press goes to a coordinate anyway.
+            // The row comes from the list's own section, under its "Workspaces" title: Needs You and Pinned are other
+            // lanes, where a drop at the bottom edge is refused (at 69ac7ef7 the pick lifted a pinned row and the
+            // UIKit list rightly sent it back). The list is scrolled up, slowly so it rests, until the title is near
+            // the top. On screen by frame, between the bar and the composer: the UIKit list's cells are never
+            // `isHittable` to XCUITest (full-list views sit over the collection view), and the press goes to a
+            // coordinate anyway.
             let window = app.windows.firstMatch.frame
+            let titles = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Workspaces'"))
+            let listTitle = { () -> XCUIElement? in
+                titles.allElementsBoundByIndex.first {
+                    $0.elementType != .button && $0.elementType != .navigationBar
+                        && $0.frame.minY > window.minY + 130 && $0.frame.maxY < window.maxY - 120
+                }
+            }
+            for _ in 0..<10 {
+                if let title = listTitle(), title.frame.minY < window.minY + window.height * 0.35 { break }
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.62))
+                    .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)),
+                           withVelocity: .slow, thenHoldForDuration: 0.5)
+                pause(1)
+            }
+            let header = try XCTUnwrap(listTitle(), "\(list): the list's own section title\n\(app.debugDescription)")
+            let before = order(app)
             let first = rows.allElementsBoundByIndex
-                .filter { $0.frame.minY >= window.minY + 120 && $0.frame.maxY <= window.minY + window.height * 0.8 }
+                .filter { $0.frame.minY >= header.frame.maxY && $0.frame.maxY <= window.minY + window.height * 0.8 }
                 .sorted { $0.frame.minY < $1.frame.minY }
             // No row to lift fails the test (it returned early before, and passed with nothing dragged).
-            let from = try XCTUnwrap(first.dropFirst(first.count / 3).first, "\(list): a row to lift")
+            let from = try XCTUnwrap(first.first, "\(list): a row of the list's own section to lift")
             mark("autoscroll", list, "lift \(from.identifier)")
             let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.86))
             let gesture = Self.found[list] ?? Self.found["old"] ?? Self.gestures[0]

@@ -81,7 +81,8 @@ import UIKit
         // The order changes at once, as the UIKit list applies it: the next frame draws w1 in w0's old slot already
         // (an animated apply would still be sliding it up).
         let frame = engine.frame(at: engine.lastFrame.time + 0.016)
-        let slot = try #require(engine.slotFrame(try #require(engine.index(of: id(1)))))
+        let index = try #require(engine.index(of: id(1)))
+        let slot = try #require(engine.slotFrame(index))
         #expect(frame.rows.first { $0.id == id(1) }?.origin.y == slot.minY)
     }
 
