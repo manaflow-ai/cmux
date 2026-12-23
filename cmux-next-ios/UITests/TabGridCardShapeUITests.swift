@@ -28,8 +28,9 @@ final class TabGridCardShapeUITests: XCTestCase {
         defer { app.terminate() }
         app.passFirstRunSetup()
         let row = app.buttons["workspace.row.ws-cmux"]
-        XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 20), app.debugDescription)
-        row.tap()
+        // By its place, not `isHittable`: the row's live status keeps XCUITest from finding its point.
+        guard row.waitForExistence(timeout: 60) else { return XCTFail(app.debugDescription) }
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         let tabs = app.buttons["workspace.tabs"]
         XCTAssertTrue(tabs.wait(for: \.isHittable, toEqual: true, timeout: 15), app.debugDescription)
         // A terminal: its key row and composer are what a card ends above.
@@ -42,17 +43,18 @@ final class TabGridCardShapeUITests: XCTestCase {
         for orientation in [UIDeviceOrientation.portrait, .landscapeLeft] {
             device.orientation = orientation
             let window = app.windows.firstMatch
-            // A square-ish or two-display window may keep its shape; the walk measures what it has.
-            _ = window.wait(for: \.frame.isLandscape, toEqual: orientation.isLandscape, timeout: 5)
+            // The iPhone app stays in portrait: nothing more to measure there.
+            guard window.wait(for: \.frame.isLandscape, toEqual: orientation.isLandscape, timeout: 8) else { continue }
             let side = orientation.isLandscape ? "landscape" : "portrait"
             measure(app, tabs: tabs, name: side)
             guard toggle.exists, toggle.isHittable else { continue }
-            let shown = row.isHittable
+            // The toggle leads the page: past the list while it shows, by the window's edge without it.
+            let shown = toggle.frame.isPastList
             toggle.tap()
-            _ = row.wait(for: \.isHittable, toEqual: !shown, timeout: 5)
+            XCTAssertTrue(toggle.wait(for: \.frame.isPastList, toEqual: !shown, timeout: 10), "\(side): the list stayed")
             measure(app, tabs: tabs, name: "\(side)-\(shown ? "list-hidden" : "list-shown")")
             toggle.tap()
-            _ = row.wait(for: \.isHittable, toEqual: shown, timeout: 5)
+            XCTAssertTrue(toggle.wait(for: \.frame.isPastList, toEqual: shown, timeout: 10), "\(side): the list did not return")
         }
     }
 
@@ -79,11 +81,13 @@ final class TabGridCardShapeUITests: XCTestCase {
             last = card.frame
         }
         let width = last.maxX + 16 - (left.frame.minX - 16)
-        let ratio = left.frame.height / left.frame.width
+        // A card's element is the card and its title row (`OverviewLayout.titleRow`, 23 pt).
+        let height = left.frame.height - 23
+        let ratio = height / left.frame.width
         // The page's content ends above the key row, which rests on the composer (at most 80 pt
         // with its margins); the top bar's own margin is at most 16.
         let tallest = (composer - top) / width, shortest = (composer - top - 96) / width
-        print("TABCARDSHAPE \(name) window=\(app.frame.size) band=\(width) page=\(top)...\(composer) card=\(left.frame.size) ratio=\(ratio) want=\(shortest)...\(tallest)")
+        print("TABCARDSHAPE \(name) window=\(app.frame.size) band=\(width) page=\(top)...\(composer) card=\(left.frame.width)x\(height) ratio=\(ratio) want=\(shortest)...\(tallest)")
         XCTAssertLessThanOrEqual(ratio, tallest + 0.03, "\(name): the card is taller than its page's area")
         XCTAssertGreaterThanOrEqual(ratio, shortest - 0.03, "\(name): the card is shorter than its page's area")
         // Done's glass can report its whole row: tap the trailing checkmark.
@@ -104,4 +108,5 @@ final class TabGridCardShapeUITests: XCTestCase {
 
 private extension CGRect {
     var isLandscape: Bool { width > height }
+    var isPastList: Bool { minX > 220 }
 }
