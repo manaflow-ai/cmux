@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51261886458",
+  "recorded_at": "2026-12-23T06:17:25Z",
+  "reason": "cmux-tui 4174a0b7ba3e changes the image's cmux-tui (pinned ee4c0cfd321e)",
+  "dry_run": false,
+  "cmux_tui": "4174a0b7ba3e5aa37a6668d6254fb373c2519256",
+  "fixes": [
+    {
+      "sha": "4174a0b7ba3e5aa37a6668d6254fb373c2519256",
+      "mergedAt": "2026-12-23T05:38:25Z",
+      "subject": "test(acpmux): isolate npm-prefix fixture roots (#87983)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-23T06:17:25Z",
+    "snapshot_id": "sh-9a05b09aa5524dfa9771a2b9522ffc39",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51261886458): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "6f69964ca8a3033ac5b3ab0c5f8c4de57495a0f9",
+    "image": "cloud-native-auto-4174a0b7-51261886458-1",
+    "revision": "ci-51261886458-1",
+    "at": "2026-12-23T06:17:25Z"
+  },
+  "rolled_back": false
+}
