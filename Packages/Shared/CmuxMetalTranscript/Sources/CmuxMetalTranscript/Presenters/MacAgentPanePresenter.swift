@@ -175,26 +175,32 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         let title = MacAgentPaneMarks.split(item.title)
         var plain = item
         plain.title = title.title
-        return Double(gapAbove(plain, context)) + title.room
+        return Double(room(over: plain, title, context))
+    }
+
+    /// The room over `item`, whose title was `title`: the gap its kind has under the row above, and what the title adds; or what
+    /// the title says and no more. A chat's first row has the page's own.
+    func room(over item: TranscriptItem, _ title: (room: Double, whole: Bool, title: String), _ context: BlockLayoutContext) -> CGFloat {
+        title.whole && context.previous != nil ? CGFloat(title.room) : gapAbove(item, context) + CGFloat(title.room)
     }
 
     // MARK: Layout
 
     public func layout(_ block: Block, item: TranscriptItem, context: BlockLayoutContext) -> LaidBlock {
         let title = MacAgentPaneMarks.split(item.title)
-        guard title.title.utf8.count != item.title.utf8.count else { return laid(block, item: item, room: 0, context: context) }
+        guard title.title.utf8.count != item.title.utf8.count else { return laid(block, item: item, title, context: context) }
         var plain = item
         plain.title = title.title
-        return laid(block, item: plain, room: CGFloat(title.room), context: context)
+        return laid(block, item: plain, title, context: context)
     }
 
-    private func laid(_ block: Block, item: TranscriptItem, room: CGFloat, context: BlockLayoutContext) -> LaidBlock {
+    private func laid(_ block: Block, item: TranscriptItem, _ title: (room: Double, whole: Bool, title: String), context: BlockLayoutContext) -> LaidBlock {
         let first = block.flags.contains(.firstInItem)
         // Normal detail draws no thought rows (chatDetail.ts:45-108).
         if item.kind == .thought, detail == .normal { return Self.empty }
         // An opened message's words keep their own room under their line (MacAgentPaneMessage).
         if MacAgentPaneMarks.isMessage(item) { return messageBody(block, item: item, col: column(context.width), context: context) }
-        let top = first ? gapAbove(item, context) + room : 0
+        let top = first ? room(over: item, title, context) : 0
         let col = column(context.width)
         if item.role == .user { return prompt(block, item: item, top: top, col: col, context: context) }
         switch block.kind {

@@ -47,6 +47,12 @@ nonisolated struct AgentPaneMetalPageRow: Codable, Equatable, Sendable {
     /// place is kept by (``AgentPaneScrollAnchor``).
     var row: String?
     var seq: Int?
+    /// The gap React leaves over the first row its transcript row makes; of what stands under a prompt, over it in the prompt's own
+    /// row; of the `end`, the room it is. None on a chat's first, on one that stands in the gap of the row under it, and in what an
+    /// older build kept.
+    var above: Double?
+    /// It takes no room: what stands in the gap under a prompt's bubble, and a footer whose buttons only come under the pointer.
+    var quiet: Bool?
     /// The opened runs of calls whose scroll boxes it is in, by their lines' ids, the outermost first.
     var run: [String]?
     /// Of a thought's line: it is a heading, and a blank line parts it from its text.

@@ -88,7 +88,7 @@ extension MacAgentPanePresenter {
         var rule = ScrollBoxRule(height: Double(shown)), plain = item
         let title = MacAgentPaneMarks.split(item.title)
         plain.title = title.title
-        rule.head = Double(gapAbove(plain, context)) + title.room
+        rule.head = Double(room(over: plain, title, context))
         rule.foot = Double(Found.gap + Found.more + Found.below)
         rule.fadeBottom = Double(Found.fade)
         rule.fadesAll = true

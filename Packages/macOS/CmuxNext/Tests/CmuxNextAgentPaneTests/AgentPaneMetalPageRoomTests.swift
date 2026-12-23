@@ -93,6 +93,55 @@ struct AgentPaneMetalPageRoomTests {
         #expect(try #require(try Self.places(list.whole.items)["b"]) == shut, "the line under an opened one with no work moved")
     }
 
+    /// The gap over a row is the page's own number (webviews metalRows/gaps.ts), whatever the kinds of the two: from React's box
+    /// over it to its own, a turn's closed line having 40 in all, a one-line row 32, a footer 32.
+    @Test func aRowStandsWhereThePageSaysItDoes() throws {
+        let line = Self.row("a", "line", ["label": "Read bed.md", "icon": "tool.read"]), said = Self.row("a", "text", ["text": "Watered."])
+        let prompt = Self.row("a", "prompt", ["text": "Water the beds."])
+        /// From the first line of what is over it to the foot of its box there.
+        let foot: [(over: Json, left: Double)] = [(line, 11), (Self.head("a"), 23), (Self.head("a", open: true), 23), (said, 6.75), (prompt, 14.75)]
+        for (over, left) in foot {
+            for gap in [0.0, 8, 24, 37] {
+                func place(_ kind: String, _ fields: Json) throws -> Double {
+                    let at = try Self.places(try Self.list([over, Self.row("b", kind, fields.merging(["above": gap]) { $1 })]).whole.items)
+                    return try #require(at["b"]) - (try #require(at["a"])) - left - gap
+                }
+                let name = "\(over["k"] ?? ""), \(gap)"
+                #expect(try place("line", ["label": "Read shed.md", "icon": "tool.read"]) == 21, "a line under \(name)")
+                #expect(try place("text", ["text": "The shed too."]) == 16, "a reply under \(name)")
+                #expect(try place("head", ["label": "Worked for 2s", "toggle": "toggle"]) == 21, "a turn's line under \(name)")
+                // Its buttons are in the middle of its 32.
+                #expect(try place("footer", ["alone": true, "buttons": [Self.copy]]) == 16, "a footer under \(name)")
+            }
+        }
+    }
+
+    /// What stands in the gap between two rows moves neither.
+    @Test func aStatusInTheGapMovesNothing() throws {
+        let prompt = Self.row("a", "prompt", ["text": "Water the beds."]), live = Self.row("b", "live", ["label": "Working", "above": 24])
+        let waits = Self.row("n", "note", ["label": "Waiting to be read", "trailing": true, "quiet": true, "above": 8])
+        let sent = Self.row("n", "note", ["label": "Sent from the shed", "trailing": true, "above": 4])
+        let bare = try Self.places(try Self.list([prompt, live]).whole.items), over = try Self.places(try Self.list([prompt, waits, live]).whole.items)
+        #expect(over["a"] == bare["a"] && over["b"] == bare["b"] && over["n"] != nil, "\(bare) but \(over)")
+        let under = try Self.places(try Self.list([prompt, sent, live]).whole.items)
+        #expect(try #require(under["b"]) - (try #require(bare["b"])) == 20)
+    }
+
+    /// The room under the chat is the page's too: 8 less under a line than under a turn's buttons.
+    @Test func theRoomUnderTheChatIsThePages() throws {
+        func height(_ gap: Double?) throws -> Double {
+            let fields: Json = gap.map { ["above": $0] } ?? [:]
+            let view = try #require(MetalTranscriptNSView(presenter: MacAgentPanePresenter()))
+            view.setFrameSize(NSSize(width: 800, height: 600))
+            view.setItems(try Self.list([Self.row("a", "line", ["label": "Read bed.md", "icon": "tool.read"]), Self.row("end", "end", fields)]).whole.items)
+            let document = view.surface.document
+            for block in 0..<document.blockCount { _ = document.laidBlock(block) }
+            return document.totalHeight
+        }
+        let none = try height(nil), line = try height(16), footer = try height(24)
+        #expect(footer == none && footer - line == 8, "\(none), \(line), \(footer)")
+    }
+
     /// What a retry came to is beside the card's buttons, not a line of its sentence.
     @Test func whatARetryCameToIsNotInTheSentence() throws {
         let error = Self.row("e", "error", ["label": "The model is busy.", "word": "Failed again after retrying", "text": "529",

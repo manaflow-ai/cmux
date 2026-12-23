@@ -30,7 +30,7 @@ extension MacAgentPanePresenter {
             // CSS shrink-to-fit: the bubble is as wide as its longest unwrapped line, up to its 70 % share; a prompt
             // that wraps fills the share (its widest wrapped line is narrower than the bubble).
             textWidth = min(maxText, ceil(TextLayoutEngine.layout(all, fonts: context.fonts, left: 0, top: 0, width: maxText,
-                                                                  lineHeight: prose, wrap: false).maxLineWidth))
+                                                                  lineHeight: prose, wrap: false, asPage: true).maxLineWidth))
         }
         let left = col.right - textWidth - 2 * Bubble.pad.width, words = left + Bubble.pad.width
         // 10 above and below a 22.75 line: the React bubble's 43 px for one line (measured at 2x).
@@ -108,7 +108,7 @@ extension MacAgentPanePresenter {
         let title = MacAgentPaneMarks.split(item.title)
         plain.title = title.title
         // What stands over the bubble is no part of the box, and has the row's own room then.
-        rule.head = Double(Bubble.pad.height) + (item.leaves?.first?.isOver == true ? 0 : Double(gapAbove(plain, context)) + title.room)
+        rule.head = Double(Bubble.pad.height) + (item.leaves?.first?.isOver == true ? 0 : Double(room(over: plain, title, context)))
         rule.foot = Double(Bubble.more + (item.leaves?.last?.isUnder == true ? 0 : Bubble.pad.height))
         rule.fadeBottom = Double(faces.prose.line)
         rule.still = true
