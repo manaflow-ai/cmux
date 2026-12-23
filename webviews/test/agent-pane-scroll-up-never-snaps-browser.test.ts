@@ -22,6 +22,7 @@ import { chromium, webkit, type Browser, type Page } from "playwright";
 import { papercutPane } from "./support/papercutChat";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { COMPOSER_EDITOR, MAIN_DOCK } from "../src/agent-session/acpmux/composerSelectors";
+import { TRANSCRIPT_ROW } from "../src/agent-session/acpmux/transcriptSelectors";
 
 type Frame = { t: number; y: number | null; top: number; fromEnd: number };
 
@@ -283,11 +284,11 @@ await requireBrowserLane("agent-pane-scroll-up-never-snaps-browser.test.ts", asy
         try {
           const box = (await page.locator(".acpmux-scroll").boundingBox())!;
           await page.mouse.move(box.x + box.width / 2, box.y + box.height / 3);
-          await page.evaluate(() => {
+          await page.evaluate((rowSelector) => {
             const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
             const read = () => {
               const view = scroller.getBoundingClientRect();
-              const rows = [...scroller.querySelectorAll<HTMLElement>(".acpmux-row[data-row-id]")];
+              const rows = [...scroller.querySelectorAll<HTMLElement>(rowSelector)];
               const reply = rows.find((row) => row.textContent?.includes("Answer 40: oversized reply starts here."));
               const rect = reply?.getBoundingClientRect();
               const promptVisible = (text: string) => {
@@ -317,7 +318,7 @@ await requireBrowserLane("agent-pane-scroll-up-never-snaps-browser.test.ts", asy
               stop();
               return log;
             };
-          });
+          }, TRANSCRIPT_ROW);
           type Sample = {
             y: number | null;
             height: number;
