@@ -71,6 +71,13 @@ import Testing
         #expect(parts.edit.items.contains { $0.action == #selector(NSText.paste(_:)) })
         #expect(parts.window.map(\.action) == [#selector(NSWindow.performMiniaturize(_:)), #selector(NSWindow.performZoom(_:))])
 
+        // Help's search field makes the open menu key: swapping the bar under it would close it.
+        let openMenu = Self.window(NSWindow.self)
+        openMenu.level = .popUpMenu
+        keys.window = openMenu
+        entry.windowsChanged?()
+        #expect(app.mainMenu === entry.bar)
+
         keys.window = new
         entry.windowsChanged?()
         #expect(app.mainMenu === host)
@@ -88,6 +95,7 @@ import Testing
         defer { (app.mainMenu, app.windowsMenu, app.helpMenu) = saved }
         app.mainMenu = MainMenu.make(registry: .standard())
         let host = try #require(app.windowsMenu)
+        host.insertItem(withTitle: "Fill", action: nil, keyEquivalent: "", at: 0)
         host.addItem(.separator())
         host.addItem(withTitle: "An Open Window", action: #selector(NSWindow.makeKeyAndOrderFront(_:)), keyEquivalent: "")
         let entry = Entry(), classic = keys.classic()
@@ -103,6 +111,8 @@ import Testing
         for _ in 0..<3 {
             keys.window = old
             entry.windowsChanged?()
+            // Classic's own rows are found though macOS put its rows first.
+            #expect(entry.parts?.window.map(\.action) == [#selector(NSWindow.performMiniaturize(_:)), #selector(NSWindow.performZoom(_:))])
             menu.delegate?.menuNeedsUpdate?(menu)
             let titles = menu.items.filter { !$0.isSeparatorItem }.map(\.title)
             #expect(titles.first == "Task Manager" && titles.last == "An Open Window")
