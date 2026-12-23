@@ -8,6 +8,8 @@ import Foundation
 /// Session. Rows carry the same actions as the history page.
 @MainActor
 enum HistoryPalettePages {
+    private static let relativeDateFormatter = RelativeDateTimeFormatter()
+
     static func search(_ services: AppServices) -> PalettePageSpec {
         page(services, id: "history.search", title: HistoryAppStrings.searchTitle, placeholder: HistoryAppStrings.searchPlaceholder,
              symbol: "clock", kinds: [])
@@ -59,7 +61,8 @@ enum HistoryPalettePages {
             guard let services else { return nil }
             let query = HistoryQuery(kinds: kinds, limit: 500)
             let read = failing.shown(await services.history.read(query), kinds: kinds)
-            let rows = read.entries.map { item(for: $0, services: services) } + (read.status(query).map { [statusItem($0)] } ?? [])
+            let now = Date()
+            let rows = read.entries.map { item(for: $0, services: services, now: now) } + (read.status(query).map { [statusItem($0)] } ?? [])
             return (rows, !read.pending.isEmpty || read.unavailable)
         }, wait: { try await DaemonHistoryClient.waitForPending(afterReads: $0) })
         return PalettePageSpec(id: id, title: title, placeholder: placeholder, symbol: symbol, providers: [provider])
@@ -71,10 +74,10 @@ enum HistoryPalettePages {
                     isEnabled: false, primary: PaletteCommand(id: "status", title: status.title, effect: .performKeepingOpen {}))
     }
 
-    static func item(for entry: HistoryEntry, services: AppServices) -> PaletteItem {
+    static func item(for entry: HistoryEntry, services: AppServices, now: Date = Date()) -> PaletteItem {
         let restorer = HistoryRestorer(services: services)
         var secondary: [PaletteCommand] = []
-        var accessory = RelativeDateTimeFormatter().localizedString(for: entry.time, relativeTo: Date())
+        var accessory: String?
         let primaryTitle: String
         switch entry.payload {
         case .page(let url, _):
@@ -105,11 +108,12 @@ enum HistoryPalettePages {
             }
         }
         if !entry.isAvailable { accessory = HistoryAppStrings.offline }
+        let resolvedAccessory = accessory ?? relativeDateFormatter.localizedString(for: entry.time, relativeTo: now)
         secondary.append(PaletteCommand(id: "remove", title: HistoryAppStrings.remove, symbol: "trash", isDestructive: true,
                                         effect: .performKeepingOpen { services.history.remove(entry) }))
         let subtitle = [entry.detail, entry.machineName].compactMap { $0 }.joined(separator: " · ")
         return PaletteItem(
-            id: entry.id, title: entry.title, subtitle: subtitle.isEmpty ? nil : subtitle, accessory: accessory,
+            id: entry.id, title: entry.title, subtitle: subtitle.isEmpty ? nil : subtitle, accessory: resolvedAccessory,
             symbol: entry.kind.symbol, brand: entry.agentBrand, keywords: [entry.searchText], isEnabled: entry.isAvailable,
             primary: PaletteCommand(id: "open", title: primaryTitle, symbol: "return", effect: .perform { restorer.open(entry) }),
             secondary: secondary)

@@ -22,6 +22,7 @@ public struct AgentChatsPalettePage {
     static let window = "palette.chats"
     /// The rows one query shows: one page of acpmux's answer.
     static let pageLimit = AgentPaneChatsQuery.maximumLimit
+    private static let relativeDateFormatter = RelativeDateTimeFormatter()
 
     private let windows: AcpmuxChatWindows?
     private let history: @MainActor (String) async -> String?
@@ -180,14 +181,14 @@ public struct AgentChatsPalettePage {
 
     static func items(_ chats: [AcpmuxChat], query: String = "", windows: AcpmuxChatWindows,
                       open: @escaping @MainActor (String, String?) -> Void) -> [PaletteItem] {
-        let formatter = RelativeDateTimeFormatter()
+        let now = Date()
         return chats.map { chat in
             let reveal = chat.said.map { saidReveal($0, query: query) }
             var item = PaletteItem(
                 id: "chat:\(chat.id)", title: chat.title ?? AgentChatsPaletteStrings.untitled,
                 // A chat found by what was said shows the message's words where its folder was.
                 subtitle: chat.said?.snippet ?? chat.cwd.map { ($0 as NSString).abbreviatingWithTildeInPath },
-                accessory: chat.updatedAt.timeIntervalSince1970 > 0 ? formatter.localizedString(for: chat.updatedAt, relativeTo: Date()) : nil,
+                accessory: chat.updatedAt.timeIntervalSince1970 > 0 ? Self.relativeDateFormatter.localizedString(for: chat.updatedAt, relativeTo: now) : nil,
                 symbol: "bubble.left", brand: chat.brand ?? AgentBrandCatalog.brand(for: chat.harness)?.rawValue,
                 keywords: [chat.harness] + (chat.cwd.map { [$0] } ?? []),
                 primary: PaletteCommand(id: "open", title: AgentChatsPaletteStrings.open, symbol: "return",
