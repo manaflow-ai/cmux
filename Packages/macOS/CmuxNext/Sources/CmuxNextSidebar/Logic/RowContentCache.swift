@@ -33,8 +33,10 @@ nonisolated final class RowContentCache: Hashable, Sendable {
 
         mutating func insert(_ content: WorkspaceRowContent, for key: Key) {
             if newest.count >= RowContentCache.generationLimit {
-                older = newest
-                newest = [:]
+                // The dropped generation's storage becomes the new `newest`, already sized for a full generation, so
+                // the next `generationLimit` inserts never regrow (and rehash) it.
+                swap(&older, &newest)
+                newest.removeAll(keepingCapacity: true)
             }
             newest[key] = content
         }

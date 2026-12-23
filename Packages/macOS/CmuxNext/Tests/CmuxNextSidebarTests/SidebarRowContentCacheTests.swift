@@ -46,17 +46,27 @@ struct SidebarRowContentCacheTests {
         #expect(cache.makes == made + 1, "a one-row change in 5,000 rows made \(cache.makes - made) row contents")
     }
 
-    /// What the cache holds stays bounded: past a generation, the oldest one goes.
+    /// What the cache holds stays bounded: past a generation, the oldest one goes, and the newest stays whole.
     @Test func theCacheHoldsAtMostTwoGenerations() {
         let options = SidebarLayoutOptions()
         let cache = options.rowContents
-        for pass in 0..<3 {
-            let machine = SidebarMachine(id: .local, name: "This Mac", kind: .local)
+        let machine = SidebarMachine(id: .local, name: "This Mac", kind: .local)
+        func layOut(pass: Int) {
             let rows = (0..<RowContentCache.generationLimit).map { index in
                 SidebarNode.workspace(SidebarWorkspace(id: WorkspaceID("gen-\(pass)-\(index)"), title: "pass \(pass) row \(index)"))
             }
             _ = SidebarLayout.make(sections: [SidebarSection(kind: .machine(machine), nodes: rows)], metrics: .standard, options: options)
         }
+        for index in 0..<3 { layOut(pass: index) }
         #expect(cache.held <= 2 * RowContentCache.generationLimit)
+
+        // The newest list is kept whole: laying it out again makes nothing.
+        let made = cache.makes
+        layOut(pass: 2)
+        #expect(cache.makes == made, "re-laying the newest \(RowContentCache.generationLimit) rows made \(cache.makes - made) row contents")
+
+        // The first list was two generations ago, so it was dropped: laying it out again makes every row.
+        layOut(pass: 0)
+        #expect(cache.makes - made >= RowContentCache.generationLimit, "re-laying a dropped list made only \(cache.makes - made) row contents")
     }
 }
