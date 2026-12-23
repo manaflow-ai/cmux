@@ -129,9 +129,9 @@ export const PAGE_COLOR_ROLES: readonly Role[] = [
   ["tone2", tone(3, "#d29922"), "page"], // colour-allow: the rule's own fallback
   ["tone3", tone(6, "#39c5cf"), "page"], // colour-allow: the rule's own fallback
   ["tone4", tone(13, "#db61a2"), "page"], // colour-allow: the rule's own fallback
-  // A sender's name under the pointer, where a click opens its chat (conversation.css .cv-agent-tag.is-open:hover).
+  // A sender's name under the pointer, where a click opens its chat (AgentTag.css): its ring is inside its edge.
   ["senderHover", share(TEXT, 16), "page"],
-  ["senderRing", share(TEXT, 30), "page"],
+  ["senderRing", share(TEXT, 30), "senderHover"],
   // An opened message's ring and its corner Copy at rest (AgentMessageRow.css card look, CardCopy.css), on the card.
   ["messageRing", share(TEXT, 12), "card"],
   ["messageCopy", share(MUTED, 45), "card"],
@@ -176,13 +176,13 @@ export const PAGE_COLOR_ROLES: readonly Role[] = [
   // The line over what came since the last visit (unread.css --unread-accent), and a chart's bar
   // (conversation.css .cv-diagram__bar).
   ["unread", "var(--cmux-app-accent, var(--agent-text))", "page"],
-  ["chartInk", share("var(--agent-text)", 70), "page"],
+  ["chartInk", share("var(--agent-text)", 70), "card"],
   // A comment on a reply's words (annotations.css: its marker, the number on it, the words' wash; .cv-annotation-layer's
-  // hover) and the popover over a selection (surface.css's popover role).
+  // hover) and the popover over a selection (surface.css's popover role; colors.css has its fill).
   ["noteMark", "var(--cmux-app-accent, var(--agent-text))"],
   ["noteMarkInk", "var(--cmux-app-on-accent, var(--agent-on-accent, var(--cmux-surface-solid, Canvas)))"],
   ["noteWash", "var(--cv-annotation-highlight)"],
-  ["popover", "var(--surface-popover-fill)"],
+  ["popover", "var(--metal-popover)", "page"],
   ["popoverLine", "var(--surface-popover-stroke)"],
   ["popoverHover", `var(--acpmux-pill-hover, ${share("var(--agent-text)", 8)})`],
   // The theme's own selection colour, before the app fits it to what it sits on (ui/adaptiveSelection.ts).

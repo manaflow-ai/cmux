@@ -32,6 +32,7 @@ import { CapturedRow, type Reads } from "./CapturedRow";
 import { Charts, isChartPic, type ChartView } from "./charts";
 import { Clips, type Playing } from "./clips";
 import { readPageColors, watchPageColors } from "./colors";
+import "./colors.css";
 import type { Capture, MetalEnv, MetalTurnEnv } from "./drawn";
 import { useLooking } from "./find";
 import type { Reveal } from "./go";
