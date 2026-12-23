@@ -96,7 +96,9 @@ import Testing
             if let id {
                 data["snapshot"] = id
                 data["page_tree_revision"] = "rev\(revision)"
-                if end >= rows.count { snapshots = [:] }
+                // The last page does not drop the snapshot (cmux-tui/spec/commands.md,
+                // `list-workspaces-snapshot-v1`): a windowed read's last page can be answered before an
+                // earlier one, which then still finds it.
             }
             return FakeDaemonLine.line(data)
         }
