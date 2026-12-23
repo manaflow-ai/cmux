@@ -503,23 +503,50 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
         scrollInputPendingRef.current = true;
         pointerHeldRef.current = true;
       };
+      const onPointerMove = (event: Event) => {
+        // A native scrollbar drag can release outside the window without firing `pointerup`;
+        // clear `pointerHeldRef` on the first `pointermove` reporting `buttons === 0`.
+        if (pointerHeldRef.current && (event as PointerEvent).buttons === 0) {
+          pointerHeldRef.current = false;
+        }
+      };
       const onPointerEnd = () => {
         pointerHeldRef.current = false;
       };
       const onNativeScroll = (offset: number, scrolling: boolean) => {
+        const hadScrollInput = scrollInputPendingRef.current || pointerHeldRef.current;
         scrollInputPendingRef.current = false;
+        if (scrolling && !hadScrollInput) {
+          const state = instance as unknown as {
+            _lastElementOffset?: number;
+            pendingWrite?: unknown;
+            scrollState?: unknown;
+          };
+          if (
+            !instance.isScrolling &&
+            state.pendingWrite === null &&
+            state.scrollState === null &&
+            state._lastElementOffset !== undefined &&
+            Math.abs(offset - state._lastElementOffset) <= 0.5
+          ) {
+            return;
+          }
+        }
         reportOffset(offset, scrolling);
       };
+      const capturePassive = { capture: true, passive: true } as const;
       const passive = { passive: true } as const;
       if (el && typeof el.addEventListener === "function") {
-        el.addEventListener("wheel", onScrollInput, passive);
-        el.addEventListener("touchstart", onScrollInput, passive);
-        el.addEventListener("touchmove", onScrollInput, passive);
-        el.addEventListener("touchend", onScrollInput, passive);
-        el.addEventListener("keydown", onScrollInput, passive);
-        el.addEventListener("pointerdown", onPointerDown, passive);
+        el.addEventListener("wheel", onScrollInput, capturePassive);
+        el.addEventListener("touchstart", onScrollInput, capturePassive);
+        el.addEventListener("touchmove", onScrollInput, capturePassive);
+        el.addEventListener("touchend", onScrollInput, capturePassive);
+        el.addEventListener("keydown", onScrollInput, capturePassive);
+        el.addEventListener("pointerdown", onPointerDown, capturePassive);
+        win?.addEventListener("pointermove", onPointerMove, passive);
         win?.addEventListener("pointerup", onPointerEnd, passive);
         win?.addEventListener("pointercancel", onPointerEnd, passive);
+        win?.addEventListener("lostpointercapture", onPointerEnd, passive);
         win?.addEventListener("blur", onPointerEnd, passive);
       }
       const cleanup = observeElementOffset(instance, onNativeScroll);
@@ -529,14 +556,16 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
         scrollInputPendingRef.current = false;
         pointerHeldRef.current = false;
         if (el && typeof el.removeEventListener === "function") {
-          el.removeEventListener("wheel", onScrollInput);
-          el.removeEventListener("touchstart", onScrollInput);
-          el.removeEventListener("touchmove", onScrollInput);
-          el.removeEventListener("touchend", onScrollInput);
-          el.removeEventListener("keydown", onScrollInput);
-          el.removeEventListener("pointerdown", onPointerDown);
+          el.removeEventListener("wheel", onScrollInput, true);
+          el.removeEventListener("touchstart", onScrollInput, true);
+          el.removeEventListener("touchmove", onScrollInput, true);
+          el.removeEventListener("touchend", onScrollInput, true);
+          el.removeEventListener("keydown", onScrollInput, true);
+          el.removeEventListener("pointerdown", onPointerDown, true);
+          win?.removeEventListener("pointermove", onPointerMove);
           win?.removeEventListener("pointerup", onPointerEnd);
           win?.removeEventListener("pointercancel", onPointerEnd);
+          win?.removeEventListener("lostpointercapture", onPointerEnd);
           win?.removeEventListener("blur", onPointerEnd);
         }
         if (instance.shouldAdjustScrollPositionOnItemSizeChange === skipResizeAdjustmentDuringScroll) {
