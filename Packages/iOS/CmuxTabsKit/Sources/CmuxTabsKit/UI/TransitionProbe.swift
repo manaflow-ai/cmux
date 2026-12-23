@@ -76,6 +76,16 @@ enum TransitionProbe {
         var load = [0.0, 0.0, 0.0]
         if getloadavg(&load, 3) == 3 { fields["hostLoad"] = (load[0] * 10).rounded() / 10 }
         fields["hostCores"] = ProcessInfo.processInfo.activeProcessorCount
+        // The app's own memory as the row ends (`phys_footprint`, Activity Monitor's "Memory"), in
+        // MiB: a page held past its use shows here row by row within one launch.
+        var vm = task_vm_info_data_t()
+        var vmCount = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let vmResult = withUnsafeMutablePointer(to: &vm) { pointer in
+            pointer.withMemoryRebound(to: integer_t.self, capacity: Int(vmCount)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &vmCount)
+            }
+        }
+        if vmResult == KERN_SUCCESS { fields["appFootprintMB"] = (Double(vm.phys_footprint) / 1_048_576 * 10).rounded() / 10 }
         // On the touch log's clock: the transition began about `durationMs` before this.
         fields["writtenAt"] = (CACurrentMediaTime() * 1000).rounded() / 1000
         guard let merged = try? JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys]),
