@@ -2896,6 +2896,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             scrollView.moveContent(by: offsetKeepingTopBounce(from: offsetBefore, moved: moved) - scrollView.contentOffset.y)
             settingOffset = false
             fling?.contentMoved(maxY: maxOffsetY)
+            glide?.rowsMoved(by: moved)
         }
         coverStill()
         probeNote(String(format: "rows placed under the page: %d rows -> %d, the reader's %@ (%+d rows, %+.0f pt), off %.0f -> %.0f, state=%@; %@",
@@ -3103,6 +3104,15 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     }
 
     #if DEBUG
+    /// The bench's (`TerminalScrollProbe.midReplay`): the person types, or taps Jump to bottom, while
+    /// a replay under a reader at rest is on its way to the page. Once.
+    private func benchGoesToThePrompt() {
+        guard let probe = TerminalScrollProbe.shared, let how = probe.midReplay, readingMark != nil, scroll.isFollowing else { return }
+        probe.midReplay = nil
+        probeCount("bench-mid-replay-\(how)")
+        if how == "type" { revealCursorForInput() } else { scrollToBottom(animated: true) }
+    }
+
     /// The bench's (`TerminalScrollProbe.midReplayReports`): the rows read for a replay are back
     /// (`rows` of them, counted off the main thread), someone holds the page, and the screen hears
     /// the count of the replay's first 7/8 now, as a report taken inside the replay and heard
@@ -3236,6 +3246,19 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             placeAwaitsRows = false
         }
         sizingLog.notice("reading mark dropped: the person moved the page")
+    }
+
+    /// Typing and Jump to bottom go to the prompt: the rows marked at a reset whose replay is still
+    /// coming in are not where the person wants to be either. (Kept, the replay's report put
+    /// the page back on them after the key or the tap.)
+    private func dropReadersPlace() {
+        dropPendingRestore()
+        guard readingMark != nil else { return }
+        readingMark = nil
+        readingMarkAwaitsReport = false
+        restoredMark = nil
+        sizingLog.notice("reading mark dropped: the person went to the prompt")
+        probeNote("place DROPPED: the person went to the prompt during a replay (state=\(scroll.state))")
     }
 
     /// The rows at the top of the page while the reader is away from the
@@ -3381,6 +3404,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                 replayStartedAt = nil
             }
             outputSinceProbe = true
+            #if DEBUG
+            if TerminalScrollProbe.shared?.midReplay == "type" { benchGoesToThePrompt() }
+            #endif
             // Ghostty's next scrollbar report has the replay's row count.
             if restoreDue { readingMarkAwaitsReport = true }
             originScanDue = true
@@ -3398,6 +3424,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             probeNote(String(format: "replay laid out: state=%@ off=%.0f of %.0f, %d rows, restore %@; %@", String(describing: scroll.state), scrollView.contentOffset.y, maxOffsetY, scrollbar.total, readingMarkAwaitsReport ? "at the next report" : "none", probeTopRow))
             // The mirror was reset and replayed: an open find searches the new rows.
             finder.rowsReplaced()
+            #if DEBUG
+            if TerminalScrollProbe.shared?.midReplay == "jump", readingMarkAwaitsReport { benchGoesToThePrompt() }
+            #endif
         }
         if freezeView != nil, raw > Self.mirrorReset.count || replayDone, measured("replay-has-content", { replayHasContent() }) {
             // The replay is parsed and draws something: drop the held frame on
@@ -4089,7 +4118,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         fling?.stop()
         fling = nil
         stopGlide()
-        dropPendingRestore()
+        dropReadersPlace()
         // (What the key prints comes after output held for the reader: that goes at once.)
         if readerHolding { probeCount("reader-hold-typed") }
         if readerHolding || readerDraining { readerDrainEnds = CACurrentMediaTime() }
@@ -5154,7 +5183,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// nothing, since UIKit's deceleration kept the offset). The deceleration
     /// stops and a drag in progress is cancelled, so nothing else owns the page.
     func scrollToBottom(animated: Bool) {
-        dropPendingRestore()
+        dropReadersPlace()
         fling?.stop()
         fling = nil
         stopGlide()

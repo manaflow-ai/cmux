@@ -668,6 +668,51 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
         XCTAssertTrue(jump.waitForNonExistence(timeout: 4), "Jump to bottom still shows after its tap")
     }
 
+    /// Older rows are on their way to a reader at rest, who types or taps Jump to bottom as they come in: the
+    /// page stays at the prompt. The place read for the reader as the rows came was kept, and
+    /// took the page back up to it.
+    @MainActor
+    func testAKeyOrJumpToBottomAsOlderRowsComeInKeepsThePageAtThePrompt() throws {
+        for how in ["type", "jump"] {
+            let app = XCUIApplication()
+            app.launchArguments += [
+                "-CmuxMobileFloodBench", "-CmuxMobileFloodBenchScroll", "touch", "-CmuxMobileFloodBenchSeconds", "14",
+                "-CmuxMobileFloodBenchHost", "tab", "-CmuxMobileFloodBenchHistoryRows", "20000", "-CmuxMobileFloodBenchLinkMs", "1500",
+                "-CmuxMobileFloodBenchMode", "agent", "-CmuxMobileFloodBenchAgentLines", "2", "-CmuxMobileFloodBenchAgentHz", "60",
+                "-CmuxMobileFloodBenchMidReplay", how,
+            ]
+            app.launch()
+            defer { app.terminate() }
+            func hold(_ seconds: TimeInterval) { _ = XCTWaiter.wait(for: [XCTestExpectation(description: "hold")], timeout: seconds) }
+            let phase = app.staticTexts["flood-bench.phase"]
+            XCTAssertTrue(phase.waitForExistence(timeout: 60), "\(how): the bench never started")
+            let reached = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "flood"), object: phase)
+            XCTAssertEqual(XCTWaiter.wait(for: [reached], timeout: 60), .completed, "\(how): the bench never reached the flood")
+            // Up to where older rows are asked for, and at rest before they come.
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)), withVelocity: .slow, thenHoldForDuration: 0.2)
+            let jump = app.buttons["terminal.jumpToBottom"]
+            XCTAssertTrue(jump.waitForExistence(timeout: 5), "\(how): no Jump to bottom after a scroll up")
+            hold(6)
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = "at-the-prompt-after-\(how)"
+            shot.lifetime = .keepAlways
+            add(shot)
+            XCTAssertFalse(jump.exists, "\(how): the page went back to the reader's old rows")
+            let result = app.staticTexts["flood-bench.result"]
+            XCTAssertTrue(result.waitForExistence(timeout: 120), "\(how): no bench result")
+            let summary = XCTAttachment(string: result.label)
+            summary.name = "mid-replay-\(how)-bench-result"
+            summary.lifetime = .keepAlways
+            add(summary)
+            let object = try XCTUnwrap(try? JSONSerialization.jsonObject(with: Data(result.label.utf8)) as? [String: Any], "no JSON in \(result.label)")
+            let scroll = try XCTUnwrap(object["scroll"] as? [String: Any], "no scroll report in \(result.label)")
+            let counters = scroll["counters"] as? [String: Int] ?? [:]
+            XCTAssertEqual(counters.filter { $0.key.hasPrefix("bench-mid-replay-\(how).") }.values.reduce(0, +), 1, "\(how): not done as older rows came in: \(counters)")
+            XCTAssertEqual(scroll["restPhase"] as? String, "following", "\(how): the page follows")
+        }
+    }
+
     /// A long session whose agent streams 120 rows a second, for a reader who goes to where the phone's copy is full.
     private static func fullCopyArguments(seconds: Int) -> [String] {
         [

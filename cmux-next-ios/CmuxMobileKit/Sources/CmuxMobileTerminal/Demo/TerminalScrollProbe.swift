@@ -270,6 +270,9 @@ public final class TerminalScrollProbe {
     /// replay's own. Ghostty reports from its renderer's thread, in no order with the feed's
     /// batches: seen once in thirty rebuilds.
     public var midReplayReports = false
+    /// `-CmuxMobileFloodBenchMidReplay type|jump`: once, while older rows come in under a reader at rest,
+    /// the person types or taps Jump to bottom.
+    public var midReplay: String?
     /// `-CmuxMobileFloodBenchReportsFirst`: after a rebuild the frames of the viewport before the
     /// reader's come behind the reader's report (`TerminalViewController.benchReportsFirst`).
     public var reportsFirst = false

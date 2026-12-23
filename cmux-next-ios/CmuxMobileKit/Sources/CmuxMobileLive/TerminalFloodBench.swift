@@ -72,6 +72,8 @@ import SwiftUI
 ///   `-CmuxMobileFloodBenchMidReplayReport`: after a replay's last batch (the first one's apart)
 ///   the screen hears a row count taken inside it first (7/8 of its rows), as the renderer's
 ///   report can come.
+///   `-CmuxMobileFloodBenchMidReplay type` (or `jump`): once, while older rows come in under a reader
+///   at rest, the person types (or taps Jump to bottom).
 ///   `-CmuxMobileFloodBenchReportsFirst`: after each rebuild under a reader, the viewport of their
 ///   rows is reported 50 ms before Ghostty has it: the frames drawn before it come behind its report.
 /// - `-CmuxMobileFloodBenchPrunesLate`: the oldest rows dropped under a page away from the prompt are
@@ -358,6 +360,7 @@ final class TerminalFloodBench {
             scrollProbe.sample = { [weak model] in model?.benchScrollSample(readRows: readRows) }
             scrollProbe.tracksTop = CommandLine.arguments.contains("-CmuxMobileFloodBenchScrollTrackTop")
             scrollProbe.midReplayReports = CommandLine.arguments.contains("-CmuxMobileFloodBenchMidReplayReport")
+            scrollProbe.midReplay = UserDefaults.standard.string(forKey: "CmuxMobileFloodBenchMidReplay")
             scrollProbe.reportsFirst = CommandLine.arguments.contains("-CmuxMobileFloodBenchReportsFirst")
             scrollProbe.prunesLate = CommandLine.arguments.contains("-CmuxMobileFloodBenchPrunesLate")
             scrollProbe.start()
