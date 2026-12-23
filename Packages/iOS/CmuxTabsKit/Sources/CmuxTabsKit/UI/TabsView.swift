@@ -660,6 +660,9 @@ struct TabsScreen<Source: TabsDataSource>: View {
     var body: some View {
         screenWithTabEvents
         .onAppear {
+            #if DEBUG
+            TabsScreenTrace.note(zoomDriver, "appear")
+            #endif
             zoomDriver.renderer = pageStage
             zoomDriver.onSettle = { phase in
                 if phase == .page {
@@ -700,6 +703,9 @@ struct TabsScreen<Source: TabsDataSource>: View {
         // past the screen, the driver, this screen's state (the dock's stills, its cards) and the
         // source would never be freed. Set again when the screen comes back.
         .onDisappear {
+            #if DEBUG
+            TabsScreenTrace.note(zoomDriver, "disappear")
+            #endif
             zoomDriver.renderer = nil
             zoomDriver.onSettle = nil
             zoomDriver.onHeadingToPage = nil

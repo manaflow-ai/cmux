@@ -129,7 +129,7 @@ import UIKit
                 window!.rootViewController?.view.layoutIfNeeded()
                 try? await Task.sleep(for: .milliseconds(10)) // diagnostic
             }
-            steps.append("+5s \(canaries.mask)")
+            steps.append("+5s \(canaries.mask) screens=\(TabsScreenTrace.alive())")
             window!.isHidden = true
             window!.rootViewController = nil
             window = nil
