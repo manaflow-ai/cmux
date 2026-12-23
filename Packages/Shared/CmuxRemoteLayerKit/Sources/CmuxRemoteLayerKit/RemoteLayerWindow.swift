@@ -29,6 +29,22 @@ public final class RemoteLayerApplication: NSApplication {
         return pane.accessibilityFocusedUIElement
     }
 
+    /// What an assistive app that asks the helper itself is answered. The element with the keyboard is then the one in
+    /// the helper's own window (``RemoteLayerOwnWindowElement``); AppKit asks ``accessibilityFocusedUIElement`` for the
+    /// real one.
+    @objc(_accessibilityValueForAttribute:clientError:)
+    nonisolated func value(ofAttribute name: NSString, clientError: UnsafeMutablePointer<Int32>?) -> Any? {
+        let selector = #selector(RemoteLayerClientRequests.value(ofAttribute:clientError:))
+        guard let method = class_getMethodImplementation(NSApplication.self, selector) else { return nil }
+        typealias Read = @convention(c) (NSObject, Selector, NSString, UnsafeMutablePointer<Int32>?) -> Unmanaged<AnyObject>?
+        let value = unsafeBitCast(method, to: Read.self)(self, selector, name, clientError)?.takeUnretainedValue()
+        // main-proof: checked first
+        guard name == "AXFocusedUIElement", Thread.isMainThread, let pane = MainActor.assumeIsolated({ focusedPane as? RemoteLayerWindow }),
+              // main-proof: checked first
+              MainActor.assumeIsolated({ pane.givesStandIns }) else { return value }
+        return RemoteLayerOwnWindowElement.standingIn(for: value, in: pane)
+    }
+
     /// The pane window with cmux's keyboard, unless a window of the helper's own (a panel) is key.
     private var focusedPane: NSWindow? {
         super.keyWindow == nil ? windows.first { ($0 as? RemoteLayerWindow)?.hostFocused == true } : nil
@@ -67,6 +83,18 @@ final class RemoteLayerWindow: NSWindow {
     var hostActive = false
     /// The pane has cmux's keyboard.
     var hostFocused = false
+
+    /// The pane's view in it.
+    var stage: RemoteLayerContentView? { contentView?.subviews.first as? RemoteLayerContentView }
+
+    /// Its elements stand in cmux's window and say so: this window has others for them.
+    var givesStandIns: Bool { stage?.host != nil && RemoteLayerOwnWindowElement.available }
+
+    /// For an assistive app aimed at the helper itself. AppKit finds the stand-ins again from here.
+    override func accessibilityChildren() -> [Any]? {
+        guard givesStandIns, let stage else { return super.accessibilityChildren() }
+        return [RemoteLayerOwnWindowElement.standIn(for: stage, in: self)]
+    }
 
     override var isKeyWindow: Bool { hostFocused && hostActive }
     override var isMainWindow: Bool { hostActive }

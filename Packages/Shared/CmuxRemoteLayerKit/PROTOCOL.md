@@ -452,6 +452,12 @@ cmux's process on your view (`accessibilitySetPresenterProcessIdentifier:`) and 
 `accessibilityWindowNumber`, not your window's: a tool aimed at your app finds your window by its own number. Both are
 private methods.
 
+A tool may also be aimed at your own app, by name or process. Your elements say they are in cmux's window, so such a
+tool finds nothing it may press in yours. The SDK's window therefore gives other elements as its children: each answers
+as the real one does and passes every request on, but `AXWindow`, `AXTopLevelUIElement`, the window's number and the
+last `AXParent` are your window's. AppKit finds an element again from the window's `accessibilityChildren`, so they have
+to come from there.
+
 - **Focus.** A client that sets `AXFocused` asks you, not cmux, and what it types next goes to cmux. Send `axFocus`, and
   answer the client only once `focus` says the pane has the keyboard (the SDK waits 0.3 s at most).
   Your application's `accessibilityFocusedUIElement` must name the focused element while the pane has the keyboard,

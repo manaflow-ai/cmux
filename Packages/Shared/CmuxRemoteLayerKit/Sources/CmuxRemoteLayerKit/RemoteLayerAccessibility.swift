@@ -113,6 +113,8 @@ final class RemoteLayerAccessibility {
 @objc protocol RemoteLayerAttributeMethods {
     @objc(accessibilityAttributeNames) func attributeNames() -> [String]
     @objc(accessibilityAttributeValue:) func attributeValue(_ name: String) -> Any?
+    @objc(accessibilityParameterizedAttributeNames) func parameterizedAttributeNames() -> [String]
+    @objc(accessibilityAttributeValue:forParameter:) func attributeValue(_ name: String, for parameter: Any?) -> Any?
     @objc(accessibilitySetValue:forAttribute:) func setAttribute(_ value: Any?, named name: String)
     @objc(accessibilityIsIgnored) func isIgnored() -> Bool
     @objc(accessibilityActionNames) func actionNames() -> [String]

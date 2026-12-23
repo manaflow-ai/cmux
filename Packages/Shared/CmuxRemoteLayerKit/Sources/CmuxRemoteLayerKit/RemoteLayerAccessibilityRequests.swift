@@ -28,6 +28,8 @@ enum RemoteLayerAccessibilityRequests {
         // AppKit makes these requests on the main thread; one made anywhere else goes on as if nobody listened.
         let listener: @convention(block) (NSObject, AnyObject?, AnyObject?) -> Bool = { accessor, object, value in
             let attribute = accessor.perform(named)?.takeUnretainedValue() as? String
+            // One made through the helper's own window is for the real elements.
+            let object = RemoteLayerOwnWindowElement.real(object) as AnyObject?, value = RemoteLayerOwnWindowElement.real(value) as AnyObject?
             // Any object: SwiftUI's elements take these requests without declaring `NSAccessibilityProtocol`.
             guard Thread.isMainThread, let element = object as? NSObject else { return original(accessor, selector, object, value) }
             if attribute == "AXValue", let text = (value as? String) ?? (value as? NSAttributedString)?.string,
@@ -52,7 +54,7 @@ enum RemoteLayerAccessibilityRequests {
         for _ in 0..<256 {
             guard let object = next else { return nil }
             if let view = object as? NSView ?? (object as? NSCell)?.controlView {
-                return (view.window as? RemoteLayerWindow)?.contentView?.subviews.first as? RemoteLayerContentView
+                return (view.window as? RemoteLayerWindow)?.stage
             }
             next = RemoteLayerAXElement(object)?.parent
         }
