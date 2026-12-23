@@ -363,7 +363,7 @@ import Testing
         store.teams[0].macs[mbp].isOnline = true
         #expect(creator.taskMacChoices.last?.unavailable == "Not connected")
         backend.creatable = ["mac-studio", "mbp"]
-        #expect(creator.taskMacChoices.allSatisfy(\.canStart))
+        #expect(creator.taskMacChoices.allSatisfy { $0.canStart })
         backend.options = WorkspaceCreationOptions(directories: true, agents: [], browser: true)
         #expect(creator.taskMacChoices.map(\.unavailable) == ["No agents set up", "No agents set up"])
     }
