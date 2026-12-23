@@ -1870,7 +1870,9 @@ fi
 RELOAD_CLASSIC=0
 if [[ "${CMUX_NEXT_CLASSIC:-}" == 1 || "${TAG_SLUG:-}" == classic-* ]]; then
   RELOAD_CLASSIC=1
-  "$PWD/scripts/cmux-next/classic/build.sh" --prepare "$RELOAD_HELPER_ARCHS" || exit 1
+  reload_classic_archs="$RELOAD_HELPER_ARCHS"
+  [[ "$BUILD_CONFIGURATION" == Release ]] || reload_classic_archs="$(uname -m)"
+  "$PWD/scripts/cmux-next/classic/build.sh" --prepare "$reload_classic_archs" || exit 1
 fi
 
 # Quiet logging: capture all noisy build output (xcodebuild, zig, codesign,
