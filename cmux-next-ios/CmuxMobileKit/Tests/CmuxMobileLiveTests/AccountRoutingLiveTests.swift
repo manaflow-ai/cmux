@@ -66,7 +66,11 @@ import Testing
         var log: [String] { lock.withLock { calls } }
         func pickOnMac(_ id: String) { lock.withLock { active = id } }
         let local: Bool
-        init(local: Bool = true) { self.local = local }
+        let forks: Bool
+        init(local: Bool = true, forks: Bool = true) {
+            self.local = local
+            self.forks = forks
+        }
 
         func respond(_ data: Data) -> [Data] {
             guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -113,6 +117,9 @@ import Testing
                     return []
                 case "acp.session.fork":
                     calls.append("fork \(session) \(params?["routeId"] as? String ?? "-") \(params?["live"] as? Bool == true ? "live" : "-")")
+                    if !forks {
+                        return [Data(#"{"jsonrpc":"2.0","id":\#(id),"error":{"code":-32602,"message":"Fork refused"}}"#.utf8)]
+                    }
                     return [reply(#"{"sessionId":"s2"}"#)]
                 case "session/prompt":
                     calls.append("prompt \(session) \(active ?? "default")")
@@ -190,8 +197,22 @@ import Testing
         #expect(store.accountFork == nil, "opened once")
         #expect(store.clientError == nil)
         #expect(mac.log.filter { !$0.hasPrefix("list") } == [
-            "prompt s1 default", "pick s1 apart now stop", "cancel s1", "fork s1 apart live",
+            "prompt s1 default", "pick s1 apart now stop", "fork s1 apart live", "cancel s1",
         ])
+    }
+
+    @Test func aRefusedForkLeavesTheTurnRunning() async throws {
+        let mac = Mac(forks: false)
+        let (hub, store) = try await open(mac)
+        defer { withExtendedLifetime(hub) {} }
+        try await waitUntil("account choices") { !store.accounts.isEmpty }
+        store.send(prompt: "Start.")
+        try await waitUntil("first message") { store.hasTurns && mac.log.contains("prompt s1 default") }
+        store.setAccount("apart")
+        store.confirmAccountSwitch()
+        try await waitUntil("the refusal") { store.clientError?.contains("Fork refused") == true }
+        #expect(store.accountFork == nil)
+        #expect(!mac.log.contains("cancel s1"))
     }
 
     @Test func refusalReturnsAnImmediateSendWithoutUsingOldAccount() async throws {

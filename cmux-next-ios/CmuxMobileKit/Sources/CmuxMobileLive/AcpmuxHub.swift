@@ -1426,14 +1426,15 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             return .switched
         } catch let error as AcpmuxConnection.RPCError where error.reason == "route.account_home_mismatch" {
             // The accounts keep their sessions in separate folders: the chat goes on in a fork, as
-            // on the Mac's pane. Its own turn would keep running behind the fork, so it stops first.
+            // on the Mac's pane. Its own turn would keep running behind the fork, so it stops once
+            // the fork exists: a refused fork stops nothing.
             do {
-                if stopWork { try await hub.notify("session/cancel", .object(["sessionId": session])) }
                 let reply = try await hub.request("acp.session.fork", .object(["sessionId": session, "live": .bool(true), "routeId": route]),
                                                   timeout: .seconds(60))
                 guard let fork = reply["sessionId"]?.stringValue, !fork.isEmpty else {
                     return .refused(String(localized: "The Mac did not confirm the account change."))
                 }
+                if stopWork { try? await hub.notify("session/cancel", .object(["sessionId": session])) }
                 return .forked(fork)
             } catch {
                 return .refused(Self.message(error, macName: summary.macName))

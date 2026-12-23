@@ -506,6 +506,39 @@ async fn a_confirmed_switch_stops_the_turn_and_keeps_the_session() {
     assert_eq!(info["agentSessionId"], agent_session, "the same agent session resumed: {info}");
 }
 
+/// A fork on another account keeps the chat's model where the harness reports it as a config option,
+/// as a switch in place does.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_fork_on_another_account_keeps_the_model() {
+    let _lock = ROUTES_TEST_LOCK.lock().await;
+    let scratch = scratch();
+    let root = scratch.path();
+    // SAFETY: ROUTES_TEST_LOCK serializes the process-wide environment used by these tests.
+    unsafe {
+        std::env::set_var("ACPMUX_HOME", root.join("home"));
+    }
+    let hub = hub(root);
+    let mut local = client(&hub, Origin::Local);
+    for (id, url) in [("proxy-a", "http://127.0.0.1:9/a"), ("proxy-b", "http://127.0.0.1:9/b")] {
+        let route = json!({"id": id, "kind": "subrouter", "anthropicBaseUrl": url});
+        local.ok("_acpmux/route/add", route).await;
+    }
+    local.ok("_acpmux/route/default.set", json!({"scope": "global", "routeId": "proxy-a"})).await;
+    let new = local.ok("session/new", json!({"cwd": std::env::temp_dir(), "mcpServers": []})).await;
+    let id = new["sessionId"].as_str().unwrap().to_owned();
+    let pick = json!({"sessionId": id, "configId": "model", "value": "m2"});
+    local.ok("session/set_config_option", pick).await;
+    // A turn first: the chat has a conversation to fork.
+    local.env_of(&id, "ANTHROPIC_BASE_URL").await;
+
+    let fork = json!({"sessionId": id, "live": true, "routeId": "proxy-b"});
+    let fork = local.ok("acp.session.fork", fork).await["sessionId"].as_str().unwrap().to_owned();
+    let routes = local.ok("_acpmux/route/list", json!({"sessionId": fork})).await;
+    assert_eq!(routes["active"]["routeId"], "proxy-b", "{routes}");
+    let info = local.ok("_acpmux/info", json!({"sessionId": fork})).await;
+    assert_eq!(info["model"], "m2", "{info}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_fork_uses_the_account_selected_after_a_429() {
     let _lock = ROUTES_TEST_LOCK.lock().await;

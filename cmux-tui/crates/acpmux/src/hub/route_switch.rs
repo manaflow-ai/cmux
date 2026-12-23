@@ -358,10 +358,12 @@ impl Hub {
     }
 
     pub(super) fn route_child_is_idle(&self, session: &Session) -> bool {
-        // A confirmed switch ends whatever runs below the chat; only the turn (being cancelled)
-        // and a compaction, which rewrites the conversation the new account resumes, are waited for.
+        // A confirmed switch ends whatever runs below the chat; only the turn (being cancelled) is
+        // waited for. Not a compaction: a Stop leaves `compacting` set until the next turn starts
+        // (`turns.rs` `start_turn`), so waiting for it ran that turn on the old account. One cut
+        // short leaves the conversation as it was.
         if session.route_switch_stops_work.load(Ordering::SeqCst) {
-            return session.turn().is_none() && !session.compacting.load(Ordering::SeqCst);
+            return session.turn().is_none();
         }
         session.turn().is_none()
             && !session.harness_turn.load(Ordering::SeqCst)
@@ -530,7 +532,9 @@ impl Hub {
             }
         }
         let turn = session.turn_lock.try_lock().ok();
-        let running = {
+        // A prompt or a turn's end holds the turn lock with no turn published. A confirmed switch
+        // stops that prompt as it stops a turn: it passed the restart check on the old account.
+        let (running, starting) = {
             let _spawn = self.spawn_lease(session).await;
             let claude = profile
                 .as_ref()
@@ -546,7 +550,8 @@ impl Hub {
                     .map_err(|e| route_error(&e))?;
                 return Err(error);
             }
-            let running = session.turn().is_some();
+            let starting = stop_work && turn.is_none() && session.turn().is_none();
+            let running = starting || session.turn().is_some();
             session.route_switch_stops_work.store(stop_work, Ordering::SeqCst);
             let wait = turn.is_none() || !self.route_child_is_idle(session);
             session.route_switch.store(true, Ordering::SeqCst);
@@ -556,12 +561,18 @@ impl Hub {
                 "route_changed",
                 json!({"from": from, "to": route, "when": if wait && !(running && now) { "after-turn" } else { "now" }}),
             );
-            running
+            (running, starting)
         };
         if running {
             if now {
                 drop(turn);
-                self.cancel(session).await?;
+                match self.cancel(session).await {
+                    // No agent yet: the cancel is recorded, and the prompt that starts sees it.
+                    Err(e) if starting => {
+                        tracing::debug!(session = %session.id, error = %e.message, "switch found no agent to stop");
+                    }
+                    stopped => stopped?,
+                }
             }
             return Ok(
                 json!({"routeId": route, "applied": if now { "after-cancel" } else { "after-turn" }}),
@@ -620,8 +631,11 @@ impl Hub {
                 {
                     return Ok(());
                 }
-                session.route_switch.store(false, Ordering::SeqCst);
-                session.route_switch_stops_work.store(false, Ordering::SeqCst);
+                if session.route_switch_stops_work.load(Ordering::SeqCst) {
+                    // Whatever compaction ran ends with its agent.
+                    session.compacting.store(false, Ordering::SeqCst);
+                }
+                Self::take_route_switch(session);
                 if session.child.lock().await.is_none() {
                     return Ok(());
                 }
@@ -629,6 +643,13 @@ impl Hub {
             }
         }
         self.child_for(session).await.map(|_| ())
+    }
+
+    /// Takes a pending restart, and with it whether it may end the work below the chat: one
+    /// switch's confirmation never carries over to a later restart. Whether one was pending.
+    pub(super) fn take_route_switch(session: &Session) -> bool {
+        session.route_switch_stops_work.store(false, Ordering::SeqCst);
+        session.route_switch.swap(false, Ordering::SeqCst)
     }
 
     /// Defer a route switch or harness update at turn end while its child still hosts work.

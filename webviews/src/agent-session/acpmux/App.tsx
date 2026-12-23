@@ -2404,9 +2404,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         error && typeof error === "object" ? (error as { reason?: unknown; data?: { reason?: unknown } }) : undefined;
       const reason = typeof candidate?.reason === "string" ? candidate.reason : candidate?.data?.reason;
       if (reason !== "route.account_home_mismatch") throw error;
-      // The chat goes on in a fork on the other account; its own turn would keep running behind it.
-      if (stopWork && client.turnRunning()) await client.cancel();
-      await client.forkToAccount(sessionId, routeId);
+      // The chat goes on in a fork on the other account.
+      await client.forkToAccount(sessionId, routeId, stopWork);
     }
   }, []);
   const { routeChanging, routeAuthPending, settleRoute, switchRoute } = useRouteAuthSwitch(

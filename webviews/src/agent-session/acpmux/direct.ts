@@ -15423,12 +15423,13 @@ export class AcpmuxDirectClient {
   }
   /// Forks an active chat live onto another account route when its conversation lives in a
   /// separate account home (e.g. Antigravity or Claude isolated homes) and cannot resume in place.
-  async forkToAccount(sessionId: string, routeId: string | null): Promise<string> {
+  /// `stopTurn`: the chat left behind stops its turn, once the fork exists; a refused fork stops nothing.
+  async forkToAccount(sessionId: string, routeId: string | null, stopTurn = false): Promise<string> {
     if (!this.canFork || !sessionId || this.actingSessionId !== sessionId) {
       // l10n-allow: composer's promise only; never shown.
       throw new Error("chat cannot fork");
     }
-    return this.forkTo({ routeId });
+    return this.forkTo({ routeId, stopTurn });
   }
   /// Makes `routeId` the route every new chat of `family` starts on (`_acpmux/route/default.set`
   /// `family:<family>`, the binding Settings > Accounts shows as the family's default), or clears
@@ -17573,7 +17574,12 @@ export class AcpmuxDirectClient {
   /// prompt (`acp.session.fork {live, harness}`); this pane opens the fork in place, no review, no
   /// tab. Resolves the fork's id once selected; rejects with acpmux's reason, or if the reader opened
   /// another chat meanwhile (fork taken back), so the composer keeps the message.
-  async forkTo(target: { harness?: string; model?: string; routeId?: string | null }): Promise<string> {
+  async forkTo(target: {
+    harness?: string;
+    model?: string;
+    routeId?: string | null;
+    stopTurn?: boolean;
+  }): Promise<string> {
     const sessionId = this.actingSessionId;
     // l10n-allow: composer's promise only; never shown.
     if (!this.canFork || !sessionId) throw new Error("chat cannot fork");
@@ -17612,6 +17618,10 @@ export class AcpmuxDirectClient {
         throw new Error("another chat was opened");
       }
       this.handOverForkTail(sessionId, result, true);
+      // Still the chat shown: its own turn would keep running behind the fork.
+      // The fork opens whether or not the Stop could be sent.
+      if (target.stopTurn && this.turnRunning())
+        await this.cancel().catch((error: unknown) => console.warn("agent pane: stop behind a fork", error));
       this.forking = false;
       this.forkPendingFrom = undefined;
       this.forkCancelToken = undefined;
