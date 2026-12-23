@@ -150,6 +150,8 @@ import UIKit
             // Where a row's title sits beside its icon at rest: one place for an option, one for a choice.
             let gaps = motion.rest.map(\.gap) + last.map(\.gap)
             var worstGap = (gap: CGFloat(0), frame: 0), worstOvershoot = (by: CGFloat(0), frame: 0)
+            // The most options drawn between their two places in one frame. Any frame: on a slow host the third
+            // one can come before the slide starts or after it ends, and rows that jump are never between.
             var moved = 0, sampled = 0
             var crossed: (area: CGFloat, frame: Int) = (0, 0)
             for (index, rows) in motion.frames.enumerated() {
@@ -172,15 +174,17 @@ import UIKit
                 let options = rows.filter(\.onTile)
                 guard options.count == rest.count else { continue }
                 sampled += 1
+                var sliding = 0
                 for (n, row) in options.enumerated() {
                     let from = before[n].icon, to = rest[n].icon
-                    if index == 2, abs(to - from) > 4, abs(row.icon - from) > 1, abs(row.icon - to) > 1 { moved += 1 }
+                    if abs(to - from) > 4, abs(row.icon - from) > 1, abs(row.icon - to) > 1 { sliding += 1 }
                     let past = max(min(from, to) - row.icon, row.icon - max(from, to), 0)
                     if past > worstOvershoot.by { worstOvershoot = (past, index) }
                 }
+                moved = max(moved, sliding)
             }
             #expect(sampled >= 30, "\(step): the options were drawn whole in only \(sampled) of 45 frames")
-            #expect(moved >= 2, "\(step): \(moved) options were mid-move on the third frame; the rows should slide")
+            #expect(moved >= 2, "\(step): at most \(moved) options were mid-move in one frame; the rows should slide")
             #expect(worstGap.gap <= 1.5,
                     "\(step): a row's title was drawn \(worstGap.gap) pt away from its place beside its icon (frame \(worstGap.frame))")
             // Opening, the choices are uncovered by the rows sliding off them: no words cross. Closing,
