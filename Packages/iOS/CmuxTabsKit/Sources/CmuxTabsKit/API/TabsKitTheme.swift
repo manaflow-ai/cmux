@@ -18,7 +18,7 @@ public struct TabsKitTheme: Sendable {
     }
 
     /// Safari color tokens.
-    public struct Colors: Sendable {
+    public struct Colors: Sendable, Equatable {
         public var label = Colors.pair(0x000000, 0xFFFFFF)
         /// A disabled glyph on an opaque surface (menus). On glass, `tabsKitHistoryGlyph(enabled:)`.
         public var glyphDisabled = Colors.pair(0xC5C5C7, 0x5B5B5D)
@@ -190,7 +190,7 @@ public struct TabsKitTheme: Sendable {
 
     /// Springs fitted to the Safari reference recordings. The tab zoom's
     /// springs live with its state machine (`ZoomSpring`).
-    public struct Motion: Sendable {
+    public struct Motion: Sendable, Equatable {
         /// Toolbar collapse on scroll down (0.39 / 0.86).
         public var collapse = Animation.spring(response: 0.39, dampingFraction: 0.86)
         /// Expand on scroll up (0.385 / 0.880).
@@ -304,6 +304,13 @@ public enum TabsKitQuickSlide: String, Sendable, Equatable, CaseIterable {
         case .fling: "Momentum fling"
         case .dock: "Fisheye dock"
         }
+    }
+}
+
+// DIAGNOSTIC: compared field by field.
+extension TabsKitTheme: Equatable {
+    public static func == (a: Self, b: Self) -> Bool {
+        a.colors == b.colors && a.motion == b.motion && String(describing: a.metrics) == String(describing: b.metrics)
     }
 }
 
