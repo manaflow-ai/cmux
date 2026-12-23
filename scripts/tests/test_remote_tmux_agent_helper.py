@@ -123,6 +123,41 @@ with open(os.environ['PROVIDER_LOG'], 'w') as f: json.dump(sys.argv[1:], f)
         calls = self._tmux_calls()
         self.assertTrue(any("@cmux_agent_owner" in call for call in calls))
 
+    def test_claude_stop_failure_reports_needs_input(self):
+        # Claude Code runs StopFailure instead of Stop when a turn ends on an
+        # API error; without a hook for it the pane keeps reporting working.
+        result = self._run("--launch", "claude")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        argv = json.loads(self.provider_log.read_text())
+        self.assertEqual(argv[0], "--settings")
+        hooks = json.loads(argv[1])["hooks"]
+        self.assertIn("StopFailure", sorted(hooks))
+        owner = next(
+            call[-1] for call in self._tmux_calls()
+            if "set-option" in call and "@cmux_agent_owner" in call
+        )
+        env = os.environ.copy()
+        env.update(TMUX_LOG=str(self.tmux_log), TMUX_OWNER=owner)
+        result = subprocess.run(
+            ["sh", "-c", hooks["StopFailure"][0]["hooks"][0]["command"]],
+            env=env,
+            input="{}",
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "{}")
+        published = [call for call in self._tmux_calls() if "set-option" in call and "@cmux_agent" in call]
+        self.assertEqual(published[-1][-3:], ["%7", "@cmux_agent", '{"agent":"claude","state":"blocked"}'])
+
+    def test_codex_launch_registers_no_stop_failure_hook(self):
+        # Codex has no StopFailure event, and every hook key becomes a -c override.
+        result = self._run("--launch", "codex", "exec", "hello")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        argv = " ".join(json.loads(self.provider_log.read_text()))
+        self.assertNotIn("StopFailure", argv)
+        self.assertNotIn("stop_failure", argv)
+
     def test_hook_uses_embedded_route_without_environment(self):
         context = {
             "agent": "codex",
