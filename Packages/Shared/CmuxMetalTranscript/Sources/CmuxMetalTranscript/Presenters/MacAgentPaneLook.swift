@@ -44,7 +44,7 @@ extension MacAgentPanePresenter {
     var codeBold: CTFont { worn.withLockUnchecked { $0.bold } }
     var tableCode: CTFont { worn.withLockUnchecked { $0.table } }
     var tableBoldCode: CTFont { worn.withLockUnchecked { $0.tableBold } }
-    /// An argument's name (MacAgentPaneToolDetail).
+    /// An argument's name and a call's own (MacAgentPaneToolDetail; `--font-mono` is `--cv-mono`).
     var keyFont: CTFont { worn.withLockUnchecked { $0.key } }
     /// The faces of a reply the page parsed (MacAgentPaneRich), and of what a prompt was sent with.
     var faces: RichFaces { worn.withLockUnchecked { $0.words } }

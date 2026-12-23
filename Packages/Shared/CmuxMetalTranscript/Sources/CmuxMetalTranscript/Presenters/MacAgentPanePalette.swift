@@ -204,8 +204,9 @@ enum MacAgentPanePalette {
         }
     }
 
-    /// The colour of a run the page read (``CodeInk/Run/color``): 1 + its slot of the terminal's palette (`--agent-ansi-N`).
-    static func ink(_ color: UInt8) -> MacColor {
+    /// The colour of a run the page read (``CodeInk/Run/color``): 1 + its slot of the terminal's palette (`--agent-ansi-N`); nil: the
+    /// colour of the words around it.
+    static func ink(_ color: UInt8) -> MacColor? {
         switch Int(color) - 1 {
         case 1: .tag
         case 2: .string
@@ -220,7 +221,7 @@ enum MacAgentPanePalette {
         case 12: .inkHeading
         case 13: .inkSlant
         case 14: .inkLink
-        default: .codeText
+        default: nil
         }
     }
 }

@@ -72,6 +72,8 @@ struct ToolDetailTests {
         // The call's line and 4 under it; 2, the name, and 12 to the heading.
         #expect(name.top == 68 && name.laid.lines.first?.origin.x == 32 && input.top == 68 + 2 + 14 + 12)
         #expect(name.laid.text == "mcp__garden__create_bed" && name.laid.lines.first?.top == 2)
+        // In the code face, as an argument's key: the system's own mono drew it 4 px wider than the page (verify/6a9900de.md section 3).
+        #expect(name.laid.glyphs.first?.font == input.laid.glyphs.first?.font && name.laid.glyphs.first?.font != nil)
         let output = Self.blocks(view, item: 3), raw = try #require(Self.blocks(view, item: 4).first), next = try #require(Self.blocks(view, item: 5).first)
         let card = try #require(output.flatMap { block in block.laid.rects.filter { $0.color == MacColor.cardRing.index }.map { $0.rect.maxY + block.top } }.max())
         let button = try #require(raw.laid.controls.first)

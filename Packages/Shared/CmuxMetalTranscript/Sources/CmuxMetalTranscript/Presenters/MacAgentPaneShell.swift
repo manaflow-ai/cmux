@@ -387,7 +387,7 @@ extension MacAgentPanePresenter {
         var out: [(String, MacColor)] = [], at = 0
         for run in ink.line(at: 0) where at < bytes.count {
             let end = min(at + Int(run.length), bytes.count)
-            out.append((String(decoding: bytes[at..<end], as: UTF8.self), run.color == 0 ? .text : MacAgentPanePalette.ink(run.color)))
+            out.append((String(decoding: bytes[at..<end], as: UTF8.self), MacAgentPanePalette.ink(run.color) ?? .text))
             at = end
         }
         if at < bytes.count { out.append((String(decoding: bytes[at...], as: UTF8.self), .text)) }

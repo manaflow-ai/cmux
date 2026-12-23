@@ -236,7 +236,7 @@ extension MacAgentPanePresenter {
             if !range.isEmpty { mark = text[range.lowerBound] }
             // The +, - or space is drawn as the tint and the bar.
             appendSyntax(text, range.isEmpty ? range : (range.lowerBound + 1)..<range.upperBound,
-                         language: Self.language(path: Self.editPath(item)), ink: context.ink, into: &builder)
+                         language: Self.language(path: Self.editPath(item)), ink: context.ink, plain: .text, into: &builder)
         }
         builder.setTabs(every: Self.hanging(code))
         // `[data-line]`: a character of padding on each side; a line that wraps starts one further in and hangs two under itself.
@@ -300,29 +300,30 @@ extension MacAgentPanePresenter {
     }
 
     /// A line's code in the colours the page read for it (`ink`), or until it did in the file language's (the code fences'
-    /// tokenizer, ``MacAgentPaneSyntax``). `italics`: a comment is italic, as a code card draws it.
+    /// tokenizer, ``MacAgentPaneSyntax``). `italics`: a comment is italic, as a code card draws it. What has no colour of its own is
+    /// `plain`: a code card's is a little off the text's, an edit's is the text's (diffTheme.ts `fg`).
     func appendSyntax(_ bytes: UnsafeBufferPointer<UInt8>, _ range: Range<Int>, language: CodeLanguage, ink: ArraySlice<CodeInk.Run>?,
-                      italics: Bool = false, into builder: inout DisplayBuilder) {
-        if range.isEmpty { builder.append(" ", font: code, color: MacColor.codeText.index); return }
+                      italics: Bool = false, plain: MacColor = .codeText, into builder: inout DisplayBuilder) {
+        if range.isEmpty { builder.append(" ", font: code, color: plain.index); return }
         var at = range.lowerBound
         if let ink {
             for run in ink {
                 let end = min(at + Int(run.length), range.upperBound)
                 guard end > at else { continue }
                 builder.append(bytes: bytes, at..<end, font: run.bold ? codeBold : run.italic ? codeItalic : code,
-                               color: MacAgentPanePalette.ink(run.color).index)
+                               color: (MacAgentPanePalette.ink(run.color) ?? plain).index)
                 at = end
             }
-            if range.upperBound > at { builder.append(bytes: bytes, at..<range.upperBound, font: code, color: MacColor.codeText.index) }
+            if range.upperBound > at { builder.append(bytes: bytes, at..<range.upperBound, font: code, color: plain.index) }
             return
         }
         for (token, role) in MacAgentPaneSyntax.tokens(bytes, range, language: language) {
-            if token.lowerBound > at { builder.append(bytes: bytes, at..<token.lowerBound, font: code, color: MacColor.codeText.index) }
+            if token.lowerBound > at { builder.append(bytes: bytes, at..<token.lowerBound, font: code, color: plain.index) }
             builder.append(bytes: bytes, token, font: italics && role == .comment ? codeItalic : code,
                            color: MacAgentPanePalette.syntax(role).index)
             at = token.upperBound
         }
-        if range.upperBound > at { builder.append(bytes: bytes, at..<range.upperBound, font: code, color: MacColor.codeText.index) }
+        if range.upperBound > at { builder.append(bytes: bytes, at..<range.upperBound, font: code, color: plain.index) }
     }
 
     /// The file a patch is of, from its `--- a/<path>` line, or its `+++ b/<path>` one for a file it makes.

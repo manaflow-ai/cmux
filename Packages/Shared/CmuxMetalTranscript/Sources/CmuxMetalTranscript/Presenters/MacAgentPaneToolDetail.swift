@@ -28,7 +28,7 @@ extension MacAgentPanePresenter {
     /// A call's machine name over its cards (`.cv-mcp-call__name`): 11/14 mono muted, 2 in, and the 12 under it.
     func callName(_ page: MacAgentPanePageRow, top: CGFloat, col: Column, context: BlockLayoutContext) -> LaidBlock {
         var builder = DisplayBuilder()
-        builder.append(page.label, font: callFace, color: MacColor.muted.index)
+        builder.append(page.label, font: keyFont, color: MacColor.muted.index)
         let text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: col.left + 2, top: top, width: col.right - col.left - 2, lineHeight: .page(14))
         return finish(text, height: text.bottom + 12)
     }

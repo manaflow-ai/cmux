@@ -45,8 +45,6 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
     let timeFont = MacAgentPanePresenter.tabular(11, bold: false)
     /// "3 new messages", beside a turn's line and as large (unread.css `.cv-since__tag`).
     let sinceFont = MacAgentPanePresenter.tabular(14, bold: false)
-    /// A call's machine name, in the page's own mono face (`--font-mono`).
-    let callFace = MacAgentPanePresenter.systemMono(11)
 
     /// The theme's selection colour (`--cmux-text-selection`) in light and dark. The host sets it from the pane's own
     /// theme (``setSelectionBase(_:)``), the value its page gets, then redraws with the palette.
@@ -501,7 +499,7 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
             } else {
                 // The +, - or space mark is drawn as the tint and bar, over them the code in its file's colours.
                 appendSyntax(bytes, range.isEmpty ? range : (range.lowerBound + 1)..<range.upperBound,
-                             language: Self.language(path: Self.rowLabel(item).0), ink: context.ink, into: &builder)
+                             language: Self.language(path: Self.rowLabel(item).0), ink: context.ink, plain: .text, into: &builder)
             }
             builder.setTabs(every: Self.hanging(code))
             let text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: col.left + 12, top: 0,
