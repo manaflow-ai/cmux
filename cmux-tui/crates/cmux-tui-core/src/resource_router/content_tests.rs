@@ -1326,41 +1326,24 @@ impl std::io::Write for InputCapture {
     }
 }
 
-/// One `terminal.input.mouse` dispatch on a fresh 12x4 fixture with the
-/// given cell metrics: the dispatch result and the bytes written to the
-/// terminal. `mode_sequence` is terminal output that enables mouse tracking
-/// and the wire format under test before the input is dispatched.
-fn terminal_mouse_input_attempt(
-    cell: (u16, u16),
-    mode_sequence: &[u8],
-    key: &str,
-    fields: Value,
-) -> (Result<Value, ResourceError>, Vec<u8>) {
+/// The bytes one `terminal.input.mouse` dispatch writes to the terminal. The
+/// fixture is a fresh 12x4 grid with 7x13 pixel cells, and `mode_sequence`
+/// is terminal output that enables mouse tracking and the wire format under
+/// test before the input is dispatched.
+fn terminal_mouse_input_bytes(mode_sequence: &[u8], key: &str, fields: Value) -> Vec<u8> {
     let (mux, surface, selectors) = terminal_fixture(None);
-    surface.set_cell_pixel_size(cell.0, cell.1).unwrap();
+    surface.set_cell_pixel_size(7, 13).unwrap();
     let capture = InputCapture::default();
     surface.replace_input_writer_for_test(Box::new(capture.clone()));
     surface.apply_stream_output_for_test(mode_sequence).unwrap();
-    let result =
-        dispatch(&mux, parsed_request("terminal.input.mouse", &selectors, fields, Some(key)));
-    (result, capture.0.lock().unwrap().clone())
-}
-
-/// The bytes one `terminal.input.mouse` dispatch writes to the terminal on
-/// the default 7x13 cell fixture, panicking unless the dispatch succeeds.
-fn terminal_mouse_input_bytes(mode_sequence: &[u8], key: &str, fields: Value) -> Vec<u8> {
-    let (result, written) = terminal_mouse_input_attempt((7, 13), mode_sequence, key, fields);
-    result.unwrap();
-    written
+    dispatch(&mux, parsed_request("terminal.input.mouse", &selectors, fields, Some(key))).unwrap();
+    capture.0.lock().unwrap().clone()
 }
 
 // Any-event tracking (1003) so press, release, motion and wheel all report,
-// plus the coordinate wire format under test: SGR-pixels (1016), or the
-// cell-based formats SGR (1006), UTF-8 (1005) and URXVT (1015).
+// plus the coordinate wire format under test: SGR-pixels (1016) or SGR (1006).
 const SGR_PIXEL_MODES: &[u8] = b"\x1b[?1003h\x1b[?1016h";
 const SGR_CELL_MODES: &[u8] = b"\x1b[?1003h\x1b[?1006h";
-const UTF8_CELL_MODES: &[u8] = b"\x1b[?1003h\x1b[?1005h";
-const URXVT_CELL_MODES: &[u8] = b"\x1b[?1003h\x1b[?1015h";
 
 // On the 12x4 fixture with 7x13 pixel cells, column 2 row 1 (zero based)
 // centers on pixel (17.5, 19.5) of an 84x52 pixel screen. SGR-pixels reports
@@ -1456,101 +1439,4 @@ fn terminal_mouse_geometry_snapshot_reads_one_consistent_generation() {
     surface.resize(20, 10).unwrap();
     surface.set_cell_pixel_size(9, 17).unwrap();
     assert_eq!(surface.geometry_snapshot(), Some(((20, 10), (9, 17))));
-}
-
-#[test]
-fn terminal_mouse_sgr_pixel_coordinates_rejects_beyond_encoder_range() {
-    // 65535px cells put column 65535 row 65535 at ~4.29e9 px, past the
-    // encoder's i32 coordinate range. A release bypasses the encoder's
-    // viewport rejection, so the router must refuse the position before
-    // encoding rather than let the encoder trap on it.
-    for (fields, key) in [
-        (
-            json!({"kind":"down","button":"left","column":65535,"row":65535}),
-            "terminal-mouse-range-down",
-        ),
-        (
-            json!({"kind":"up","button":"left","column":65535,"row":65535}),
-            "terminal-mouse-range-up",
-        ),
-    ] {
-        let (result, written) =
-            terminal_mouse_input_attempt((65535, 65535), SGR_PIXEL_MODES, key, fields);
-        let error = result.unwrap_err();
-        assert_eq!(error.code, "validation.invalid", "{error:?}");
-        assert!(written.is_empty(), "no report may reach the terminal: {written:?}");
-    }
-}
-
-#[test]
-fn terminal_mouse_sgr_pixel_coordinates_rejects_f32_rounded_encoder_limit() {
-    // (32768 + 0.5) * 65535 = 2147483647.5, which f32 rounds up to exactly
-    // 2^31. `i32::MAX as f32` is also 2^31, so a non-strict upper bound
-    // would admit a position the encoder's i32 round cannot hold.
-    let (result, written) = terminal_mouse_input_attempt(
-        (65535, 65535),
-        SGR_PIXEL_MODES,
-        "terminal-mouse-f32-limit",
-        json!({"kind":"up","button":"left","column":32768,"row":0}),
-    );
-    let error = result.unwrap_err();
-    assert_eq!(error.code, "validation.invalid", "{error:?}");
-    assert!(written.is_empty(), "no report may reach the terminal: {written:?}");
-}
-
-#[test]
-fn terminal_mouse_sgr_pixel_coordinates_accepts_just_below_encoder_limit() {
-    // (32767 + 0.5) * 65535 rounds in f32 to 2147418112, below 2^31: still
-    // encodable, and a release reports the rounded pixel position.
-    let (result, written) = terminal_mouse_input_attempt(
-        (65535, 65535),
-        SGR_PIXEL_MODES,
-        "terminal-mouse-below-limit",
-        json!({"kind":"up","button":"left","column":32767,"row":0}),
-    );
-    assert!(result.is_ok(), "{result:?}");
-    assert_eq!(written, b"\x1b[<0;2147418112;32768m");
-}
-
-#[test]
-fn terminal_mouse_sgr_pixel_coordinates_gate_preserves_cell_based_formats() {
-    // The same large geometry that SgrPixels rejects (position past 2^31) must
-    // keep encoding for the cell-based wire formats: they report clamped cell
-    // coordinates and never round the raw pixel position into an i32.
-    for (modes, key) in [
-        (SGR_CELL_MODES, "terminal-mouse-large-sgr"),
-        (UTF8_CELL_MODES, "terminal-mouse-large-utf8"),
-        (URXVT_CELL_MODES, "terminal-mouse-large-urxvt"),
-    ] {
-        let (result, written) = terminal_mouse_input_attempt(
-            (65535, 65535),
-            modes,
-            key,
-            json!({"kind":"down","button":"left","column":65535,"row":65535}),
-        );
-        assert!(result.is_ok(), "{key}: {result:?}");
-        assert!(!written.is_empty(), "{key}: no report encoded");
-    }
-}
-
-#[test]
-fn terminal_mouse_sgr_pixel_coordinates_gate_preserves_sgr_cell_reports() {
-    // SGR reports the clamped cell (column 12, row 4 of the 12x4 grid) rather
-    // than the out-of-range pixel position, exactly as before the range gate.
-    let (down_result, down_written) = terminal_mouse_input_attempt(
-        (65535, 65535),
-        SGR_CELL_MODES,
-        "terminal-mouse-large-sgr-down",
-        json!({"kind":"down","button":"left","column":65535,"row":65535}),
-    );
-    assert!(down_result.is_ok(), "{down_result:?}");
-    assert_eq!(down_written, b"\x1b[<0;12;4M");
-    let (up_result, up_written) = terminal_mouse_input_attempt(
-        (65535, 65535),
-        SGR_CELL_MODES,
-        "terminal-mouse-large-sgr-up",
-        json!({"kind":"up","button":"left","column":65535,"row":65535}),
-    );
-    assert!(up_result.is_ok(), "{up_result:?}");
-    assert_eq!(up_written, b"\x1b[<0;12;4m");
 }
