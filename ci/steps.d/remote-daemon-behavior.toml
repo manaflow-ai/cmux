@@ -9,6 +9,6 @@ needs = ["go"]
 # Set up Go on the runner and include this step in the affected PR's landing route.
 tier = "push"
 land_gate = true
-inputs = ["daemon/remote/**", "ci/steps.d/remote-daemon-behavior.toml"]
+inputs = ["daemon/remote/**", "ci/steps.d/remote-daemon-behavior.toml", "scripts/ci/tailnet-go.sh"]
 ignore = ["**/*.md"]
-run = "go -C daemon/remote test -race ./..."
+run = "env -u CLAUDE_CODE_SHELL -u CMUX_CLAUDE_TEAMS_ORIGINAL_SHELL -u CMUX_CLAUDE_HOOKS_DISABLED -u CMUX_WORKSPACE_ID -u CMUX_SURFACE_ID -u CMUX_TTY_NAME -u OPENCODE_PORT -u OPENCODE_CONFIG_DIR go -C daemon/remote test -race ./..."

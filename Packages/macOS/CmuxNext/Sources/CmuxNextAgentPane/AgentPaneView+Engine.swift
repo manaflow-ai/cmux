@@ -17,11 +17,10 @@ extension AgentPaneView {
         return page.engineDecision.engine == .cef && !page.showsChromium
     }
 
-    /// A picture of the page as it draws now, its scroll rail left clear (``PageStillOmissions``: only the live rail
-    /// ever draws); nil when there is none.
-    public func pageSnapshot() async -> NSImage? {
+    /// A picture of the page as it draws now, its scroll rail left clear (`clearAreas`: fast PNG in Chromium).
+    public func pageSnapshot(clearAreas: Bool = false) async -> NSImage? {
         model.transport.beforePageWork?()
-        if let page { return await page.snapshot() }
+        if let page { return clearAreas ? await page.clearAreaSnapshot() : await page.snapshot() }
         return await webView.stillWithoutOmissions()
     }
 

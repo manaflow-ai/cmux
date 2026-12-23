@@ -45,7 +45,8 @@ public nonisolated enum TabSearchPlan {
     public static let recencyBoost = 16
     public static let recencyStep = 2
 
-    public static func rows(_ entries: [TabSearchEntry], style: TabSearchStyle, now: Date) -> [TabSearchRow] {
+    public static func rows(_ entries: [TabSearchEntry], style: TabSearchStyle, now: Date,
+                            relativeFormatter: RelativeDateTimeFormatter? = nil) -> [TabSearchRow] {
         // Ids are unique per kind of row; a repeat (two machines reusing an
         // id) keeps its first entry rather than listing a row twice.
         var seenOpen = Set<String>()
@@ -77,8 +78,9 @@ public nonisolated enum TabSearchPlan {
         let closedSection = TabSearchSection(id: "tabSearch.closed", title: PaletteStrings.tabSearchClosedSection,
                                              order: TabSearchSection.closedOrder)
         let listed = style == .compact ? closedListedCompact : closedListed
+        let closedFormatter = closed.isEmpty ? nil : (relativeFormatter ?? makeRelativeFormatter())
         for (index, entry) in closed.enumerated() {
-            var closedRow = row(entry, section: closedSection, style: style, rank: index, now: now)
+            var closedRow = row(entry, section: closedSection, style: style, rank: index, now: now, relativeFormatter: closedFormatter)
             closedRow.rankBias = 0
             closedRow.isVisibleWhenQueryEmpty = index < listed
             rows.append(closedRow)
@@ -114,7 +116,8 @@ public nonisolated enum TabSearchPlan {
 
     // MARK: Row text
 
-    static func row(_ entry: TabSearchEntry, section: TabSearchSection, style: TabSearchStyle, rank: Int, now: Date) -> TabSearchRow {
+    static func row(_ entry: TabSearchEntry, section: TabSearchSection, style: TabSearchStyle, rank: Int, now: Date,
+                    relativeFormatter: RelativeDateTimeFormatter? = nil) -> TabSearchRow {
         let place = placeText(entry, short: style == .compact)
         var subtitleParts: [String] = []
         if let place { subtitleParts.append(place) }
@@ -126,7 +129,7 @@ public nonisolated enum TabSearchPlan {
         let accessory: String? = switch entry.state {
         case .open(true, _): PaletteStrings.current
         case .open: style == .compact ? nil : entry.process
-        case .closed(let closedAt): relative(closedAt, now: now)
+        case .closed(let closedAt): relative(closedAt, now: now, formatter: relativeFormatter)
         }
         var keywords: [String] = []
         if let url = entry.url { keywords.append(url) }
@@ -171,11 +174,16 @@ public nonisolated enum TabSearchPlan {
         }
     }
 
-    static func relative(_ date: Date, now: Date) -> String {
+    /// Builds a configured formatter callers may reuse across `rows(_:style:now:relativeFormatter:)` passes.
+    public static func makeRelativeFormatter() -> RelativeDateTimeFormatter {
         let formatter = RelativeDateTimeFormatter()
         formatter.unitsStyle = .abbreviated
         // "now" for a tab closed this second, never "in 0s".
         formatter.dateTimeStyle = .named
-        return formatter.localizedString(for: min(date, now), relativeTo: now)
+        return formatter
+    }
+
+    static func relative(_ date: Date, now: Date, formatter: RelativeDateTimeFormatter? = nil) -> String {
+        (formatter ?? makeRelativeFormatter()).localizedString(for: min(date, now), relativeTo: now)
     }
 }

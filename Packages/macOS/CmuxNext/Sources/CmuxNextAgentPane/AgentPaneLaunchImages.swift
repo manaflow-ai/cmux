@@ -440,9 +440,9 @@ public final class AgentPaneLaunchImages {
             frames[Self.fileName(key, scale: scale, ext: cgImage.pageImageExtension)] = cgImage
         }
         let kept = keeping.subtracting(images.keys), previous = writing
-        let write = Task.detached(priority: .utility) {
+        let write = Task.detached(priority: .userInitiated) {
             await previous?.value
-            Self.write(frames.compactMapValues { $0.pageImageData() }, keeping: kept, to: directory)
+            Self.write(await Self.encodeFramesForSave(frames), keeping: kept, to: directory)
         }
         writing = write
         await write.value
