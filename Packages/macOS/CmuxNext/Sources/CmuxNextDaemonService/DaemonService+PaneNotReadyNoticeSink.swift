@@ -1,4 +1,5 @@
 public import CmuxNextCompat
+import CmuxNextDaemon
 
 extension DaemonService: PaneNotReadyNoticeSink {
     public func showPaneNotReady(command: String, reference: String) {
