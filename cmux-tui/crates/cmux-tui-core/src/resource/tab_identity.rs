@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use super::{BrowserPublicId, ContentPublicId, ResourceError, TabPublicId, TerminalPublicId};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+// skew: strict (moved from resource.rs as it was: a session's own saved identity)
 #[serde(deny_unknown_fields)]
 pub struct TabResourceIdentity {
     pub tab_id: TabPublicId,
