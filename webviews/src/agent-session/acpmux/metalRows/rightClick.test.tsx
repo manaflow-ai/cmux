@@ -3,9 +3,15 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, test } from "bun:test";
 import { call } from "../../../../test/support/metalCalls";
-import { DOT } from "../../../../test/support/metalMarkdown";
+import { DOT, png } from "../../../../test/support/metalMarkdown";
 import { metalRowsHarness, openAll, type MetalRowsHarness } from "../../../../test/support/metalRowsHarness";
-import { installMessageMenuReporter, setMessageMenuSource } from "../conversation/messageMenu";
+import { ImageViewerContext } from "../conversation/imageViewerContext";
+import {
+  installMessageMenuReporter,
+  openReportedImage,
+  setMessageMenuSource,
+  takeReportedPicture,
+} from "../conversation/messageMenu";
 import { TranscriptDisclosureProvider } from "../conversation/transcriptDisclosure";
 import { SimBuilder, type SimScenario } from "../sim/script";
 import { rowKind } from "../virtualTranscriptModel";
@@ -21,6 +27,12 @@ afterEach(async () => {
 
 type Report = Record<string, unknown> | null;
 
+/** What the page's viewer was opened on. */
+const viewed: string[] = [];
+const viewer = (transcript: React.ReactNode) => (
+  <ImageViewerContext.Provider value={(src) => void viewed.push(src)}>{transcript}</ImageViewerContext.Provider>
+);
+
 /** A chat with a message, a command, a changed file and a reply of code, a link and a picture, all of it open; and what
  * the menu is told of. */
 async function chat() {
@@ -29,8 +41,13 @@ async function chat() {
   const content = [{ type: "diff", path: "/garden/beds.txt", oldText: "dry\n", newText: "wet\n" }];
   call(b, "edit-1", { title: "Edit beds.txt", kind: "edit" }, { content });
   b.say(`See [the almanac](https://example.com/almanac).\n\n\`\`\`sh\nfill can\n\`\`\`\n\n![A dot](${DOT})`);
-  const scenario = b.turnEnd().build();
-  open = await metalRowsHarness(scenario, { markdown: true });
+  return reported(b.turnEnd().build());
+}
+
+/** `scenario` to its end, all of it open, and what the menu is told of. */
+async function reported(scenario: SimScenario) {
+  viewed.length = 0;
+  open = await metalRowsHarness(scenario, { markdown: true, around: viewer });
   const reports: Report[] = [];
   const handler = { postMessage: (body: unknown) => void reports.push(body as Report) };
   undo.push(installMessageMenuReporter(document, () => handler));
@@ -116,4 +133,22 @@ test("a right-click in the app reports what one on the page's own row does", asy
   // A row that went.
   await open!.say({ menu: { id: "gone" } });
   expect(reports).toEqual([null]);
+});
+
+test("a right-click on a picture a call returned is on that picture, small on its line or whole under it", async () => {
+  const b = new SimBuilder("menu-shots", "a chat with a call's picture").prompt("Draw the beds.");
+  const data = png(40, 30);
+  const content = [{ type: "content", content: { type: "image", mimeType: "image/png", data: data.slice(data.indexOf(",") + 1) } }];
+  call(b, "draw", { title: "mcp__garden__draw", kind: "other", _meta: { claude: { tool: "mcp__garden__draw" } } }, { content });
+  const { reports } = await reported(b.say("There they are.").turnEnd().build());
+  const line = () => one(({ k, pictures }) => k === "line" && pictures !== undefined);
+  for (const isOpen of [true, undefined]) {
+    expect(line().open).toBe(isOpen);
+    await open!.say({ menu: { id: line().id, press: line().pictures![0]!.press } });
+    expect(reports.pop()).toEqual({ openImage: true, image: true });
+    await act(async () => expect(openReportedImage()).toBe(true));
+    expect(viewed.splice(0)).toEqual([data]);
+    expect(takeReportedPicture()).toEqual({ src: data, name: isOpen ? "" : line().label! });
+    await open!.press(line().id, line().toggle);
+  }
 });
