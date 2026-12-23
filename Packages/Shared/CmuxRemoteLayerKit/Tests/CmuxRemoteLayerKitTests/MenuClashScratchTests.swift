@@ -11,6 +11,14 @@ struct MenuClashScratchTests {
     enum During: String, CaseIterable { case nothing, pressBefore, appKitPress, swiftUIPress }
     struct Save: View { var body: some View { Button("Save") {} } }
 
+    /// What `NSApplication.run()` does, for a while: a stop of the main run loop ends one wait for an event, not the process.
+    private func runApp(for seconds: Double, orUntil done: () -> Bool = { false }) {
+        let end = Date(timeIntervalSinceNow: seconds)
+        while Date.now < end, !done() {
+            if let event = NSApp.nextEvent(matching: .any, until: Date(timeIntervalSinceNow: 0.02), inMode: .default, dequeue: true) { NSApp.sendEvent(event) }
+        }
+    }
+
     private func press(_ element: NSObject) { _ = element.perform(NSSelectorFromString("accessibilityPerformPress")) }
 
     /// The open-menu test's own steps, with a press of a control of another window at a chosen time.
@@ -25,24 +33,30 @@ struct MenuClashScratchTests {
         other.contentView?.addSubview(push)
         other.contentView?.addSubview(hosted)
         defer { other.close() }
+        other.alphaValue = 0
+        other.ignoresMouseEvents = true
+        other.orderBack(nil)
+        var loops: [Bool] = []
+        let watcher = RemoteLayerTrackingLoops { loops.append($0) }
+        defer { withExtendedLifetime(watcher) {} }
         try await pane.until { pane.surface != nil }
         let surface = try #require(pane.surface)
         func shows(_ title: String) -> Bool {
             pane.messages.contains { if case .surface(_, .accessibilityTree(let tree)) = $0 { tree.nodes.contains { $0.label == title } } else { false } }
         }
         func add(_ title: String) { content.addSubview(NSButton(title: title, target: nil, action: nil)); surface.contentChanged() }
-        if during == .pressBefore { press(push.cell!); try await Task.sleep(for: .milliseconds(300)) }
+        if during == .pressBefore { press(push.cell!); runApp(for: 0.3) }
         surface.input.tracking = true
         add("first item")
         try await pane.until { shows("first item") }
         try pane.offer()
         try await pane.until { !pane.elements.isEmpty }
         add("second item")
-        try await Task.sleep(for: .milliseconds(100))
+        runApp(for: 0.1)
         if during == .appKitPress { press(push.cell!) }
         if during == .swiftUIPress { for child in hosted.accessibilityChildren() ?? [] { if let child = child as? NSObject, child.responds(to: NSSelectorFromString("accessibilityPerformPress")) { press(child) } } }
-        try await Task.sleep(for: .milliseconds(300))
-        print("CLASH \(during.rawValue) round \(round): menu flag \(surface.input.tracking), item sent \(shows("second item"))")
+        runApp(for: 0.3)
+        print("CLASH \(during.rawValue) round \(round): menu flag \(surface.input.tracking), item sent \(shows("second item")), real loops seen \(loops)")
     }
 
     @MainActor final class Watch: NSObject, NSMenuDelegate {
@@ -73,6 +87,7 @@ struct MenuClashScratchTests {
         for title in ["One", "Two", "Three"] { watch.menu.addItem(withTitle: title, action: nil, keyEquivalent: "") }
         func trees() -> Int { pane.messages.filter { if case .surface(_, .accessibilityTree) = $0 { true } else { false } }.count }
         var last: Bool?, sent = 0, falseWhileOpen = 0, samples = 0
+        surface.window.orderBack(nil)
         let sampler = Timer(timeInterval: 0.002, repeats: true) { _ in MainActor.assumeIsolated {
             if watch.open { samples += 1; if !surface.input.tracking { falseWhileOpen += 1 } }
             if surface.input.tracking != last { last = surface.input.tracking; watch.note("helper believes a menu is open: \(surface.input.tracking)") }
@@ -97,8 +112,10 @@ struct MenuClashScratchTests {
         RunLoop.main.add(actor, forMode: .common)
         let closer = Timer(timeInterval: 1.8, repeats: false) { _ in MainActor.assumeIsolated { watch.note("asked to close"); watch.menu.cancelTracking() } }
         RunLoop.main.add(closer, forMode: .common)
-        _ = watch.menu.popUp(positioning: nil, at: NSPoint(x: 10, y: 10), in: content)
-        try await Task.sleep(for: .milliseconds(300))
+        var closed = false
+        RunLoop.main.perform(inModes: [.default]) { MainActor.assumeIsolated { _ = watch.menu.popUp(positioning: nil, at: NSPoint(x: 10, y: 10), in: content); watch.note("popUp returned"); closed = true } }
+        runApp(for: 4) { closed }
+        runApp(for: 0.4)
         sampler.invalidate(); actor.invalidate(); closer.invalidate()
         print("MENU \(act.rawValue) round \(round): believed closed in \(falseWhileOpen) of \(samples) samples while open; at the end \(surface.input.tracking); focus asked \(pane.focusAsked)\n   " + watch.log.joined(separator: "\n   "))
     }
