@@ -208,7 +208,8 @@ struct LineHoverTests {
         #expect(reply.label == "Reply" && reply.rect.midY == line.rect.midY)
         let shownLater = block.block.glyphs.filter(\.revealsOnHover)
         let words = shownLater.filter { CGFloat($0.x) < reply.rect.maxX }.map { CGFloat($0.x) }, age = shownLater.filter { CGFloat($0.x) >= reply.rect.maxX }
-        #expect(words.count == 5 && abs(try #require(words.first) - reply.rect.minX) < 1.5)
+        let first = try #require(words.first)
+        #expect(words.count == 5 && abs(first - reply.rect.minX) < 1.5)
         let gap = CGFloat(try #require(age.first).x) - reply.rect.maxX
         #expect(gap >= 2 && gap < 4, "\(gap)")
         // As much room as Reply and what is around it take.

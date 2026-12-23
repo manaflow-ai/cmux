@@ -145,10 +145,10 @@ struct RowJumpTests {
             overlay.lit = surface.lit(time)
             surface.renderer.build(surface.viewport.frame().blocks, document: host.document, overlay: overlay, scale: 1, width: 800)
             let rects = surface.renderer.instances.filter { $0.kind & 0xFF == 2 }
-            let bubbles = rects.filter { $0.color == bubble }, washes = rects.filter { $0.color.w < 1 && $0.color.x == text.x }
+            let bubbles = rects.filter { $0.color == bubble }, over = rects.filter { $0.color.w < 1 && $0.color.x == text.x }
             #expect(!bubbles.isEmpty)
-            for wash in washes { #expect(bubbles.contains { $0.origin == wash.origin && $0.size == wash.size && $0.radius == wash.radius }) }
-            return washes.map(\.color.w)
+            for wash in over { #expect(bubbles.contains { $0.origin == wash.origin && $0.size == wash.size && $0.radius == wash.radius }) }
+            return over.map(\.color.w)
         }
         let first = try washes(at: now), later = try washes(at: now + 0.7), over = try washes(at: now + 1.5)
         #expect(first.count == 1 && later.count == 1 && over.isEmpty)
