@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "build": "5137415004801",
+  "notes": "notes/5137415004801.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 86009,
+      "title": "Fix worktree store report compatibility",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88052,
+      "title": "perf(acpmux,cmux-relay): park idle auto_evacuate, mcp_swap, and relay cleanup timers",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88052/hv-0acc8b127c5e-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
