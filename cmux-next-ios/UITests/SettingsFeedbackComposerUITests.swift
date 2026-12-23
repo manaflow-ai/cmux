@@ -229,6 +229,10 @@ final class SettingsFeedbackPhotosPickerCrashUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 30))
         let attach = app.buttons["settings.feedback.attach"].firstMatch
         XCTAssertTrue(attach.waitForExistence(timeout: 8), app.debugDescription)
+        let composerShot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        composerShot.name = "feedback-composer-\(appearance)-before-photos-picker"
+        composerShot.lifetime = .keepAlways
+        add(composerShot)
         attach.tap()
         let photos = app.buttons["settings.feedback.photos"].firstMatch
         XCTAssertTrue(photos.waitForExistence(timeout: 5), app.debugDescription)
@@ -238,6 +242,10 @@ final class SettingsFeedbackPhotosPickerCrashUITests: XCTestCase {
             .firstMatch
         XCTAssertTrue(pickerChrome.waitForExistence(timeout: 12),
                       "Photos picker did not open and the app may have crashed.\n\(app.debugDescription)")
+        let pickerShot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        pickerShot.name = "feedback-photos-picker-\(appearance)-opened"
+        pickerShot.lifetime = .keepAlways
+        add(pickerShot)
         app.terminate()
     }
 }
