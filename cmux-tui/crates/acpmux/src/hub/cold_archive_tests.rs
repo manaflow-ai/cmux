@@ -572,3 +572,76 @@ async fn a_read_that_brings_a_chat_back_holds_no_runtime_worker() {
         "the runtime ran no task while a cold chat came back: {ran:?}"
     );
 }
+
+/// Automatic cold-archive passes cap both chat count and uncompressed bytes per pass while always
+/// making progress on at least one chat, reporting `has_more` only when another eligible chat
+/// remains.
+#[tokio::test]
+async fn cold_pass_respects_chat_and_byte_caps_and_reports_more() {
+    let root = Root(std::env::temp_dir().join(format!("acpmux-cold-cap-{}", uuid::Uuid::now_v7())));
+    let mut cfg = Config::default();
+    cfg.store.mode = StoreMode::Local;
+    let day = 86_400_000;
+    let base = now_ms() - 40 * day;
+    {
+        let store = crate::store::open(&cfg.store, &root.0).unwrap();
+        for i in 0..4u64 {
+            chat(&*store, &format!("c{i}"), base + i * 1_000, 4);
+        }
+        store.flush().unwrap();
+    }
+    for i in 0..4u64 {
+        age_log(&root.0, &format!("c{i}"), base + i * 1_000);
+    }
+    let (_, hub) = open(&root.0);
+    hub.load_logs();
+    let after = std::time::Duration::from_millis(30 * day);
+
+    // Chat cap of 2 archives the 2 oldest and reports more eligible.
+    assert_eq!(hub.cold_pass_after_capped(after, 2, u64::MAX), (2, true));
+    assert!(hub.store.is_cold("c0"));
+    assert!(hub.store.is_cold("c1"));
+    assert!(!hub.store.is_cold("c2"));
+    assert!(!hub.store.is_cold("c3"));
+
+    // Byte cap of 1 byte still archives 1 chat so a chat larger than PASS_MAX_BYTES makes progress.
+    assert_eq!(hub.cold_pass_after_capped(after, 16, 1), (1, true));
+    assert!(hub.store.is_cold("c2"));
+    assert!(!hub.store.is_cold("c3"));
+
+    // Final eligible chat drains the backlog cleanly with has_more == false.
+    assert_eq!(hub.cold_pass_after_capped(after, 16, 1), (1, false));
+    assert!(hub.store.is_cold("c3"));
+    assert_eq!(hub.cold_pass_after_capped(after, 16, u64::MAX), (0, false));
+    hub.shutdown_all().await;
+}
+
+/// Cold-archiving a chat releases its in-memory log-derived session caches so idle archived chats
+/// do not retain history folds or dedupe indices in RAM.
+#[tokio::test]
+async fn cold_archive_releases_session_log_caches() {
+    let root = Root(std::env::temp_dir().join(format!("acpmux-cold-mem-{}", uuid::Uuid::now_v7())));
+    let mut cfg = Config::default();
+    cfg.store.mode = StoreMode::Local;
+    {
+        let store = crate::store::open(&cfg.store, &root.0).unwrap();
+        chat(&*store, "old", 2, 5);
+        store.flush().unwrap();
+    }
+    let (_, hub) = open(&root.0);
+    hub.load_logs();
+    let session = hub.resolve("old").unwrap();
+
+    // Populate session-level log caches before archiving.
+    *session.history_fold.lock().unwrap() = Some(Default::default());
+    *session.message_ids.lock().unwrap() =
+        Some(std::collections::HashSet::from(["m-1".to_owned()]));
+    *session.prompt_index.lock().unwrap() = Some(Default::default());
+
+    hub.cold_archive_request(session.clone(), true).await.unwrap();
+    assert!(hub.store.is_cold("old"));
+    assert!(session.history_fold.lock().unwrap().is_none(), "history_fold cleared");
+    assert!(session.message_ids.lock().unwrap().is_none(), "message_ids cleared");
+    assert!(session.prompt_index.lock().unwrap().is_none(), "prompt_index cleared");
+    hub.shutdown_all().await;
+}

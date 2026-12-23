@@ -837,17 +837,14 @@ impl Store for ForkView {
         id: &str,
         visit: &mut dyn FnMut(crate::session_search::Entry),
     ) -> Result<()> {
-        let _held = self.shared();
-        if self.reference(id)?.is_none() {
-            return self.inner.text_entries(id, visit);
-        }
-        let mut projector = crate::session_search::Projector::default();
-        self.scan_kinds(id, crate::session_search::KINDS, &mut |rec| {
-            projector.feed(&rec);
-            true
-        })?;
-        projector.entries.into_iter().for_each(visit);
-        Ok(())
+        self.fork_text_entries(id, false, visit)
+    }
+    fn stream_text_entries(
+        &self,
+        id: &str,
+        visit: &mut dyn FnMut(crate::session_search::Entry),
+    ) -> Result<()> {
+        self.fork_text_entries(id, true, visit)
     }
     fn flush(&self) -> Result<()> {
         self.inner.flush()
