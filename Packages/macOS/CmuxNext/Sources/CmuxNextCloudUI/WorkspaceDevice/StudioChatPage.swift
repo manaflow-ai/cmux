@@ -39,7 +39,7 @@ final class StudioChatPage: StudioPage, NSTextViewDelegate {
     private let transcript = StudioTranscript()
     private var controls = [NSView]()
     private var resolution = ""
-    fileprivate var answering = false
+    var answering = false
     private var watching = false
     private let paint = DemandTimer(owner: "workspaceDevice.chat")
     private var reactPage: PageWebView?
