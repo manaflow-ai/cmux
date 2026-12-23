@@ -78,6 +78,11 @@ extension SidebarMetalList {
     /// against 465 for today's views; CPU p95 old 5.2 ms, Metal 11.7).
     func drawAhead() {
         stockSparesWhenIdle()
+        // One owner per slot in every commit: a row view something showed since the last flush (a dequeue, a reload)
+        // hides before this turn's commit, whether or not the Metal list draws this turn. Regression: a flush runs only
+        // when something is due, so a settled selected row's view that showed again stayed over the row the Metal list
+        // drew (a row drawn twice).
+        if let list { hideRowViews(list) }
         guard view.surface.wantsFrame else { return }
         matchOverscan()
         counters.rowsDrawnAhead += view.engine.layOutVisible()

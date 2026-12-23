@@ -315,6 +315,46 @@ struct SidebarMetalLiveRowsTests {
         list.setHovered(nil)
     }
 
+    /// A kept row's view that something shows again outside a flush (a dequeue, a reload: `isHidden = false` shows its
+    /// layer) hides again before the turn's commit, even with nothing due: the Metal list draws that row.
+    @Test func aKeptRowsViewShownOutsideAFlushHidesBeforeTheCommit() async throws {
+        let host = SidebarListBenchHost()
+        let subject = host.current().subject
+        defer {
+            subject.hostView.window?.close()
+            SidebarMetalList.force(subject.list, false)
+        }
+        _ = ListBenchAppearance.settle("light", view: subject.hostView)
+        try SidebarMetalStuckFoldTests.settleHost(subject)
+        SidebarMetalList.force(subject.list, true)
+        let metal = try #require(subject.list.metal, "the Metal list did not attach")
+        subject.load(try #require(ListFixture.named("n50"), "no n50 fixture"))
+        SidebarMetalPinTests.show(subject)
+        try SidebarMetalStuckFoldTests.settleHost(subject)
+        await settle(metal, subject)
+
+        let list = subject.list
+        let id = try #require(subject.visibleWorkspaces().filter { !$0.pinned }.dropFirst(1).first?.id, "no workspace on screen")
+        let key = SidebarRowKey.workspace(WorkspaceID(id))
+        subject.apply([.status(id: id, .idle)])
+        list.hoveredKey = nil
+        subject.model.click(WorkspaceID(id))
+        list.reload(animated: false)
+        await settle(metal, subject)
+        await settleUntilStill(metal, subject, key)
+        try #require(list.selectedRowKey == key, "the row is not selected")
+        let row = try #require(list.rowViews[key], "the selected row has no view of its own")
+        try #require(!metal.liveRows.contains(key) && row.layer?.isHidden == true, "the selected row's view shows while still")
+
+        // Shown again as a dequeue shows a view, with nothing due in the Metal list.
+        row.isHidden = true
+        row.isHidden = false
+        let flushes = metal.counters.flushes
+        Self.spin(0.03)
+        print("METALOWNERTURN hidden=\(row.layer?.isHidden == true) flushes=\(metal.counters.flushes - flushes)")
+        #expect(row.layer?.isHidden == true, "a kept row's view shown outside a flush still shows over the row the Metal list draws")
+    }
+
     /// Settles until `key`'s row is no longer live (its animations ended and the list's timer drew it again), at most 2 s.
     private func settleUntilStill(_ metal: SidebarMetalList, _ subject: SidebarListBenchSubject, _ key: SidebarRowKey) async {
         var turns = 0
