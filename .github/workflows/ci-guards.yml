@@ -2348,6 +2348,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_ios_kit_measured_alone.py
 
+      - name: Validate the kit's crashed simulator runner says why
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_ios_kit_crash_report.py
+
       - name: Validate registered nightly pr build
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_nightly_pr_build.py
