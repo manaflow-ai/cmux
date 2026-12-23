@@ -191,6 +191,7 @@
 				CE7A00000000000000000032 /* Bundle optchat-chief */,
 				CE7A00000000000000000044 /* Bundle cmux-mobile-host */,
 				CE7A00000000000000000045 /* Bundle Screen Sharing helper */,
+				CE7A0000000000000000004C /* Bundle iPhone Cable helper */,
 				CE7A00000000000000000046 /* Bundle Share extension */,
 				CE7A00000000000000000017 /* Embed CEF */,
 				CE7A00000000000000000041 /* Embed remote browser host */,
@@ -598,6 +599,37 @@
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
 			shellScript = "exec \"${SRCROOT}/scripts/cmux-next/bundle-mobile-host.sh\"\n";
+		};
+		CE7A0000000000000000004C /* Bundle iPhone Cable helper */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/scripts/cmux-next/bundle-iphone-cable-helper.sh",
+				"$(SRCROOT)/Native/IPhoneCoreDevice/build.sh",
+				"$(SRCROOT)/Native/IPhoneCoreDevice/Helper/main.swift",
+				"$(SRCROOT)/Packages/macOS/CmuxNext/Sources/CmuxNextPhone/Drivers/Cable/CablePacing.swift",
+				"$(SRCROOT)/Native/IPhoneCoreDevice/Shim/IPhoneCoreDeviceShim.swift",
+				"$(SRCROOT)/Native/IPhoneCoreDevice/Stubs/CoreDevice.swiftmodule/arm64-apple-macos.swiftinterface",
+				"$(SRCROOT)/Native/IPhoneCoreDevice/Stubs/CoreDeviceProtocols.swiftmodule/arm64-apple-macos.swiftinterface",
+				"$(EXPANDED_CODE_SIGN_IDENTITY)",
+				"$(ARCHS)",
+				"$(CMUX_NEXT_REQUIRE_IPHONE_CABLE)",
+			);
+			name = "Bundle iPhone Cable helper";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/bin/cmux-iphone-cable",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/bin/libIPhoneCoreDeviceShim.dylib",
+				"$(TARGET_TEMP_DIR)/bundle-iphone-cable-helper.stamp",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "exec \"${SRCROOT}/scripts/cmux-next/bundle-iphone-cable-helper.sh\"\n";
 		};
 		CE7A00000000000000000045 /* Bundle Screen Sharing helper */ = {
 			isa = PBXShellScriptBuildPhase;

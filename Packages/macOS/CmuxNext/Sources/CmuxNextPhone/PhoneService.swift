@@ -1,4 +1,5 @@
 public import CoreGraphics
+public import CmuxNextWakeups
 public import Foundation
 import Observation
 
@@ -22,23 +23,121 @@ public final class PhoneService {
     private let scratch: URL
     /// The App sets this to the Home chat.
     public weak var feedbackSink: (any PhoneFeedbackSink)?
+    /// iPhone Use: approvals, Stop and which agent drives which phone (every agent phone action passes it).
+    public let iPhoneUse: IPhoneUseSession
+    /// The real-phone drivers (the same registry the backend reads).
+    public let drivers: IPhoneDriverRegistry
+    /// The app's one iPhone Cable helper (`cmux-iphone-cable`, started on its first call): the Cable driver and Cable's
+    /// checklist share it.
+    public let cableHelper: any CableHelping = CableHelperProcess()
+    /// A wired iPhone's live screen through the Computer Use helper (the app sets it; nil: stills only).
+    @ObservationIgnored public var liveCapture: IPhoneLiveCapture?
+    /// iPhone Use's Bluetooth status for the first real iPhone: its name and the one next step, or ready
+    /// (``refreshBluetoothStatus(force:)``). Settings > iPhone Use and the phone tab show it.
+    public private(set) var bluetoothStatus: IPhoneBluetoothStatus?
+    /// Cable's checks for the status phone, read with the Bluetooth status (``PhoneService/connectionStatus``).
+    public internal(set) var cableFacts: IPhoneCableFacts?
+    /// The Computer Use helper's Camera grant, which the live screen needs, read with the Bluetooth status (nil: no
+    /// helper answered; ``PhoneService/allowCamera(open:)``).
+    public internal(set) var camera: IPhoneCameraStatus?
+    /// The Camera ask an agent's first iPhone Use action started, which later actions wait on (``askCameraForAgent()``).
+    @ObservationIgnored var cameraAsk: Task<Void, Never>?
+    /// How Cable's checks are read (the app sets it; nil: no Cable checks, Bluetooth's steps alone).
+    @ObservationIgnored public var cableReader: IPhoneCableReader?
+    /// The setting `iphoneUse.connection` (the app reads it from settings).
+    @ObservationIgnored public var connectionPreference: @MainActor () -> IPhoneConnectionPreference = { .default }
+    /// How the status is read (the app sets it; nil: no status).
+    @ObservationIgnored public var statusReader: IPhoneBluetoothStatusReader?
+    /// Asks for the one Bluetooth permission (the app sets it; nil: no button).
+    @ObservationIgnored public var allowBluetooth: (@MainActor () -> Void)?
+    /// Opens Settings > iPhone Use, where the whole setup checklist shows (the app sets it; nil: no link).
+    @ObservationIgnored public var openIPhoneUseSettings: (@MainActor () -> Void)?
+    /// Phones whose tab status line the person dismissed, for this run of the app.
+    public var statusLineDismissed: Set<PhoneDeviceID> = []
+    @ObservationIgnored private var statusReadAt: ContinuousClock.Instant?
+    @ObservationIgnored private var statusRead: Task<Void, Never>?
+    /// A forced read asked for while another ran: it runs when that one ends, so its answer isn't lost.
+    @ObservationIgnored private var statusRereadQueued = false
 
     /// - Parameters:
     ///   - recordings: folder for recordings (build-scoped, from the App).
     ///   - scratch: folder for still frames and ad hoc screenshots.
-    public init(backend: any PhoneBackend, recordings: URL, scratch: URL, live: SimulatorKitHID? = nil) {
+    public init(backend: any PhoneBackend, recordings: URL, scratch: URL, live: SimulatorKitHID? = nil,
+                drivers: IPhoneDriverRegistry = IPhoneDriverRegistry()) {
+        self.drivers = drivers
         self.backend = backend
         self.live = live
         recorder = PhoneRecorder(backend: backend, root: recordings)
         self.scratch = scratch
+        // Beside the recordings, in the build's phone folder, so each tagged build keeps its own answers.
+        iPhoneUse = IPhoneUseSession(file: recordings.deletingLastPathComponent().appending(path: "iphone-use-approvals.json", directoryHint: .notDirectory))
+        routeDriversByConnection()
     }
 
     /// For tests: a recorder with injected clocks.
     public init(backend: any PhoneBackend, recorder: PhoneRecorder, scratch: URL) {
+        drivers = IPhoneDriverRegistry()
         self.backend = backend
         live = nil
         self.recorder = recorder
         self.scratch = scratch
+        iPhoneUse = IPhoneUseSession(file: nil)
+        routeDriversByConnection()
+    }
+
+    /// Reads the Bluetooth status again unless it was read in the last few seconds (`force`: now). Lists phones (which
+    /// asks each real phone's drivers), asks the phone over the cable whether it trusts this Mac, apart from
+    /// Bluetooth, so a phone shows by name even while Bluetooth can't be used, reads this Mac's Bluetooth, and
+    /// reads Cable's checks (``cableFacts``) and the helper's Camera grant (``camera``), never asking for it.
+    /// A forced read while another runs waits for it, then runs (its facts may predate what changed).
+    public func refreshBluetoothStatus(force: Bool = false) {
+        guard let reader = statusReader else { return }
+        if statusRead != nil {
+            if force { statusRereadQueued = true }
+            return
+        }
+        if !force, let at = statusReadAt, at.duration(to: .now) < IPhoneBluetoothStatusReader.fresh { return }
+        statusReadAt = .now
+        statusRead = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                statusRead = nil
+                if statusRereadQueued {
+                    statusRereadQueued = false
+                    refreshBluetoothStatus(force: true)
+                }
+            }
+            _ = try? await reload()
+            let phone = Self.statusPhone(devices)
+            var facts = IPhoneBluetoothStatus.Facts(phone: phone, macName: await reader.macName())
+            if let phone {
+                let cable = await IPhoneBluetoothStatus.cable(phone.id.raw, on: reader.work)
+                facts.trusted = cable.trusted
+                facts.developerMode = cable.developerMode
+                facts.readiness = drivers.lastReadiness(phone.id.raw)[.bluetooth]
+            }
+            facts.macBluetoothOn = await IPhoneBluetoothStatus.macBluetoothOn(on: reader.work)
+            await readCamera()
+            let cable = await readCableFacts(phone, trusted: facts.trusted, developerMode: facts.developerMode)
+            if !statusRereadQueued, cable != cableFacts { cableFacts = cable }
+            let status = IPhoneBluetoothStatus.make(facts)
+            // A read queued behind this one has newer facts: this one's answer (from before a click) would flicker.
+            if !statusRereadQueued, status != bluetoothStatus { bluetoothStatus = status }
+        }
+    }
+
+    /// Allow Bluetooth was clicked: the line shows progress at once (no button) until a fresh read answers.
+    public func readAllowedBluetooth() {
+        if let status = bluetoothStatus, status.allowing != status { bluetoothStatus = status.allowing }
+        refreshBluetoothStatus(force: true)
+    }
+
+    /// The real iPhone the Bluetooth status is about: one on the cable first (Bluetooth needs the cable to see the
+    /// screen), else a paired one in reach, else any. devicectl calls every paired phone ready, even one far away.
+    nonisolated static func statusPhone(_ devices: [PhoneDevice]) -> PhoneDevice? {
+        let real = devices.filter { $0.mode == .device }
+        return real.first { $0.transport == "usb" && $0.state == .ready } ?? real.first { $0.transport == "usb" }
+            ?? real.first { $0.state == .ready && $0.transport != nil } ?? real.first { $0.state == .ready } ?? real.first
     }
 
     @discardableResult
@@ -91,8 +190,24 @@ public final class PhoneService {
         let check = input.check(on: id, backend.capabilities(for: device))
         guard check.allowed else { throw PhoneError.unsupported(mode: id.mode, what: check.what) }
         await recorder.note(input, on: id)
-        try await backend.send(input, to: id)
+        do {
+            try await backend.send(input, to: id)
+        } catch {
+            await relist(after: error)
+            throw error
+        }
         changeCount += 1
+    }
+
+    /// After a call finds a phone shut down or gone (shut down outside cmux, `simctl shutdown`), lists phones again
+    /// so every tab showing it offers Boot instead of a stale screen with live buttons.
+    func relist(after error: any Error) async {
+        switch error as? PhoneError {
+        case .notRunning?, .unknownDevice?:
+            try? await reload()
+            changeCount += 1
+        default: break
+        }
     }
 
     /// Sends a tap or swipe the person made on the tab's still frame, in 0...1 screen coordinates.
@@ -153,6 +268,15 @@ public final class PhoneService {
             throw PhoneError.unsupported(mode: id.mode, what: "the accessibility tree")
         }
         return try await backend.accessibilityTree(id)
+    }
+
+    /// The element at `point` (tap points), without its children; nil when nothing is there.
+    public func accessibilityElement(at point: PhonePoint, of id: PhoneDeviceID) async throws -> PhoneElement? {
+        let device = try await device(id)
+        guard backend.capabilities(for: device).contains(.accessibility) else {
+            throw PhoneError.unsupported(mode: id.mode, what: "the accessibility tree")
+        }
+        return try await backend.accessibilityElement(at: point, of: id)
     }
 
     /// Saves a PNG of `id`'s screen to `file` (a new scratch file when nil) and returns its path.

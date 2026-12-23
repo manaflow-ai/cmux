@@ -1,0 +1,57 @@
+{
+  "info": {
+    "commandType": "devicectl.list.devices",
+    "jsonVersion": 6,
+    "outcome": "success",
+    "version": "699.4"
+  },
+  "result": {
+    "devices": [
+      {
+        "capabilities": [
+          {
+            "featureIdentifier": "com.apple.coredevice.feature.acquireusageassertion",
+            "name": "Acquire Usage Assertion"
+          },
+          {
+            "featureIdentifier": "com.apple.coredevice.feature.connectdevice",
+            "name": "Connect to Device"
+          },
+          {
+            "featureIdentifier": "com.apple.coredevice.feature.default.user.credentials",
+            "name": "Modify Credentials for Default Users for a Device"
+          },
+          {
+            "featureIdentifier": "com.apple.coredevice.feature.tags",
+            "name": "Modify Tags"
+          },
+          {
+            "featureIdentifier": "com.apple.coredevice.feature.unpairdevice",
+            "name": "Unpair Host Pairing"
+          }
+        ],
+        "connectionProperties": {
+          "pairingState": "paired",
+          "transportType": "wired",
+          "tunnelState": "disconnected"
+        },
+        "deviceProperties": {
+          "bootState": "booted",
+          "ddiServicesAvailable": false,
+          "developerModeStatus": "enabled",
+          "name": "Test’s iPhone",
+          "osVersionNumber": "27.2"
+        },
+        "hardwareProperties": {
+          "deviceType": "iPhone",
+          "marketingName": "iPhone 16 Pro",
+          "platform": "iOS",
+          "productType": "iPhone17,1",
+          "reality": "physical",
+          "udid": "00008140-0000000000000001"
+        },
+        "identifier": "E4058DA9-F4C7-52DD-951D-0354061B8E89"
+      }
+    ]
+  }
+}

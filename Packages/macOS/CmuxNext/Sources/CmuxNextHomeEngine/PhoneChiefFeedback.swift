@@ -1,6 +1,5 @@
 import CmuxNextDaemon
-import CmuxNextHomeEngine
-import CmuxNextPhone
+public import CmuxNextPhone
 import CryptoKit
 import Foundation
 import ImageIO
@@ -11,14 +10,14 @@ import UniformTypeIdentifiers
 /// the Chief owner's daemon. The Chief reads it like any message with an
 /// attachment.
 @MainActor
-final class PhoneChiefFeedback: PhoneFeedbackSink {
-    private weak var home: HomeService?
+public final class PhoneChiefFeedback: PhoneFeedbackSink {
+    private weak var chief: ChiefConversationOwner?
 
-    init(home: HomeService) { self.home = home }
+    public init(chief: ChiefConversationOwner) { self.chief = chief }
 
-    func send(_ clip: PhoneFeedbackClip) async throws {
-        guard let connection = home?.chief.connection,
-              home?.chief.supports(DaemonCapability.localConversations.rawValue) == true else {
+    public func send(_ clip: PhoneFeedbackClip) async throws {
+        guard let connection = chief?.connection,
+              chief?.supports(DaemonCapability.localConversations.rawValue) == true else {
             throw PhoneFeedbackError.chiefNotRunning
         }
         let client = ConversationClient(connection)
@@ -86,6 +85,6 @@ enum PhoneFeedbackError: Error, CustomStringConvertible {
 
     var description: String {
         String(localized: "phone.feedback.chiefNotRunning", defaultValue: "Chief is not running. The recording is saved; send it again later.",
-               table: "Phone", bundle: .module.inAppLanguage)
+               table: "Home", bundle: .localizedModule)
     }
 }

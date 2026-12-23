@@ -14,6 +14,9 @@ use objc2::runtime::{AnyClass, AnyObject, Bool};
 use super::sys::Cf;
 use crate::desktop::{DResult, DesktopError};
 
+mod bounded;
+pub(super) use bounded::run_bounded_within;
+
 /// How long launch_app waits for the app to report it started.
 const LAUNCH_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -159,7 +162,7 @@ pub fn activate(pid: i32) -> bool {
 }
 
 /// A running, not terminated app with `bundle_id`.
-fn running(bundle_id: &str) -> Option<RunningApp> {
+pub(super) fn running(bundle_id: &str) -> Option<RunningApp> {
     autoreleasepool(|_| {
         let cls = AnyClass::get(c"NSRunningApplication")?;
         let id = Cf::string(bundle_id)?;
@@ -1101,50 +1104,7 @@ const SERVICES_WAIT: Duration = Duration::from_secs(7);
 /// and whether it exited 0, or None when it did not finish within
 /// PBS_TIMEOUT (then the whole group is killed and reaped).
 fn run_bounded(program: &str, args: &[&str]) -> Option<(String, bool)> {
-    use std::io::Read;
-    // Its own process group, so a timeout kills it and anything it started
-    // (a grandchild holding the pipe would keep the reader alive).
-    let mut child = cmux_process::Command::new(program)
-        .args(args)
-        .stdin(cmux_process::Stdio::null())
-        .stdout(cmux_process::Stdio::piped())
-        .stderr(cmux_process::Stdio::null())
-        .process_group(0)
-        .spawn()
-        .ok()?;
-    let group = child.id() as i32;
-    let kill_group = |child: &mut cmux_process::Child| {
-        // SAFETY: plain syscall; group is the child's own process group.
-        unsafe { libc::killpg(group, libc::SIGKILL) };
-        let _ = child.wait();
-    };
-    let Some(mut stdout) = child.stdout.take() else {
-        kill_group(&mut child);
-        return None;
-    };
-    // The output is read on a thread and handed over a channel: one bounded
-    // recv_timeout. Then the exit status, bounded too.
-    let (tx, rx) = mpsc::channel::<Option<String>>();
-    let reader = std::thread::Builder::new().name("cu-pbs-read".into()).spawn(move || {
-        let mut out = String::new();
-        let _ = tx.send(stdout.read_to_string(&mut out).ok().map(|_| out));
-    });
-    let out = match reader {
-        Ok(_) => rx.recv_timeout(PBS_TIMEOUT).ok().flatten(),
-        Err(_) => None,
-    };
-    let Some(out) = out else {
-        kill_group(&mut child);
-        return None;
-    };
-    // The exit, bounded by an event wait (it reaps the child when it ends).
-    match child.wait_timeout(PBS_TIMEOUT) {
-        Ok(Some(status)) => Some((out, status.success())),
-        _ => {
-            kill_group(&mut child);
-            None
-        }
-    }
+    run_bounded_within(program, args, PBS_TIMEOUT)
 }
 
 /// One read of both sources: the services' own key equivalents

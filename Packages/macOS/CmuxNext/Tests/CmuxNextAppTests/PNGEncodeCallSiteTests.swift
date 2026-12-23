@@ -70,6 +70,7 @@ struct PNGEncodeCallSiteTests {
         "CmuxNextHomeEngine/HomeAttachmentCache.swift": "nonisolated Sendable cache, async thumbnail path",
         "CmuxNextHomeEngine/HomeChiefFiles.swift": "runs only inside Task.detached",
         "CmuxNextHomeEngine/HomeChiefPictureCrop.swift": "nonisolated render; the crop panel's Save calls it from Task.detached",
+        "CmuxNextHomeEngine/PhoneChiefFeedback.swift": "nonisolated upload path",
         "CmuxNextNowPlaying/SystemNowPlaying.swift": "artwork in Task.detached",
         "CmuxNextOnboarding/Model/FirstRunChoicesSettingsSource.swift": "@concurrent previews",
         "CmuxNextPages/GlassParity/GlassParityPlayground+Measure.swift": "parity playground (debug)",

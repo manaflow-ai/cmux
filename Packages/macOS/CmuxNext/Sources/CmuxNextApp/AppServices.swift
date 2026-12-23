@@ -345,17 +345,8 @@ final class AppServices {
     private(set) lazy var tasks = TasksPageService(services: self)
     /// Phone tabs: iOS simulators, Android emulators and real phones, recordings, feedback to Chief
     /// (plans/cmux-next/phone.md, simulators-DESIGN.md).
-    private(set) lazy var phones: PhoneService = {
-        let folder = SidebarSnapshotFile.buildDirectory(launch: environment.launch).appending(path: "phone", directoryHint: .isDirectory)
-        // One SimulatorKit host serves the iOS backend's input and the phone tabs' live screens.
-        let simulatorKit = SimulatorKitHID(developerDirectory: SimulatorKitHID.selectedDeveloperDirectory())
-        let backend = PlatformPhoneBackend(ios: XcodePhoneBackend(hid: simulatorKit),
-                                           android: AndroidSDK.locate().map { AndroidPhoneBackend(sdk: $0) })
-        return PhoneService(backend: backend, recordings: folder.appending(path: "recordings", directoryHint: .isDirectory),
-                            scratch: FileManager.default.temporaryDirectory.appending(path: "cmux-phone", directoryHint: .isDirectory),
-                            live: simulatorKit)
-    }()
-    private(set) lazy var phoneFeedback = PhoneChiefFeedback(home: home)
+    private(set) lazy var phones = PhoneService.app(folder: SidebarSnapshotFile.buildDirectory(launch: environment.launch).appending(path: "phone", directoryHint: .isDirectory))
+    private(set) lazy var phoneFeedback = PhoneChiefFeedback(chief: home.chief)
     /// The Task Manager page and Kill Process (`TaskManagerPageService`).
     private(set) lazy var taskManager = TaskManagerPageService(services: self)
     /// The Todo page: a workspace's checklist (`workspace-checklist-v1`).

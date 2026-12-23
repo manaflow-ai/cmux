@@ -4009,6 +4009,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: bash ./tests/test_codesign_timestamp_retry.sh
 
+      - name: Validate that release signing gives the Screen Sharing helper its entitlements
+        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
+        run: bash ./tests/test_sign_cmux_bundle_screen_helper_entitlements.sh
+
       - name: Validate the nightly-next notarization handoff
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_nightly_next_notary_handoff.py

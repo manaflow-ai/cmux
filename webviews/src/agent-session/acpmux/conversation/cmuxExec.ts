@@ -11,6 +11,7 @@
 import type { StringKey, Translate } from "../i18n";
 import type { AcpmuxActivity } from "../model";
 import type { McpCall, McpNames } from "./mcpCalls";
+import { IPHONE_USE_ACTIONS } from "./iphoneUseNames";
 import { losesNumbers } from "./toolResult";
 import { treeText, valueTree, type TreeLine } from "./valueTree";
 
@@ -168,7 +169,7 @@ const MAX_ANSWER_CHARS = 1_000_000;
 const DOCS_QUERY_RE = /cmux\.docs\(\s*(["'`])((?:(?!\1)[^\\\n]|\\.){1,80})\1/g;
 const DOCS_CALL_RE = /\bcmux\.docs\s*\(/;
 const SCRIPT_CALLS_RE =
-  /\/\/[^\n]*|\/\*[\s\S]*?\*\/|\bcmux\s*\.\s*call\s*\(\s*(["'`])([A-Za-z][\w.]{0,127})\1|\bcmux\s*\.\s*([A-Za-z_]\w{0,127})\s*\(|\bcu\s*\.\s*([A-Za-z_]\w{0,127})\s*\(|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`/g;
+  /\/\/[^\n]*|\/\*[\s\S]*?\*\/|\bcmux\s*\.\s*call\s*\(\s*(["'`])([A-Za-z][\w.]{0,127})\1|\bcmux\s*\.\s*([A-Za-z_]\w{0,127})\s*\(|\bcu\s*\.\s*([A-Za-z_]\w{0,127})\s*\(|\bip\s*\.\s*([A-Za-z_]\w{0,127})\s*\(|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`/g;
 
 export function execView(tool: Tool, args: unknown): ExecView {
   const cached = viewCache.get(tool);
@@ -209,17 +210,26 @@ export function execView(tool: Tool, args: unknown): ExecView {
 const isRunningTool = (tool: Tool) => tool.status === "pending" || tool.status === "in_progress";
 
 /// The tools a script's source calls, in order, each once: `cmux.call("name", …)`,
-/// `cmux.<name>(…)`, and `cu.<name>(…)` (the Computer Use prelude namespace, normalized to
-/// `cu_<name>`), `cmux.docs` aside (it is a search, not a call). Comments and string literals are
-/// skipped so documentation like `// cu.click()` is never treated as a call.
+/// `cmux.<name>(…)`, `cu.<name>(…)` (the Computer Use prelude namespace, normalized to
+/// `cu_<name>`) and `ip.<name>(…)` for an iPhone Use tool (normalized to `ip_<name>`; any other
+/// `ip.` call, an address's `ip.split(…)`, is not one), `cmux.docs` aside (it is a search, not a
+/// call). Comments and string literals are skipped so documentation like `// cu.click()` is never
+/// treated as a call.
 export function scriptCalls(source: string): string[] {
-  if (!source.includes("cmux") && !source.includes("cu")) return [];
+  // No call can match without one of the namespaces the pattern reads (`ip.` included: iPhone Use).
+  if (!source.includes("cmux") && !source.includes("cu") && !source.includes("ip")) return [];
   const names: string[] = [];
   const seen = new Set<string>();
   const slice = source.length > 256 << 10 ? source.slice(0, 256 << 10) : source;
   SCRIPT_CALLS_RE.lastIndex = 0;
   for (let match = SCRIPT_CALLS_RE.exec(slice); match !== null; match = SCRIPT_CALLS_RE.exec(slice)) {
-    const name = match[4] ? `cu_${match[4]}` : (match[2] ?? match[3]);
+    const name = match[4]
+      ? `cu_${match[4]}`
+      : match[5]
+        ? IPHONE_USE_ACTIONS.has(match[5])
+          ? `ip_${match[5]}`
+          : undefined
+        : (match[2] ?? match[3]);
     if (!name || name === "call" || name === "docs" || seen.has(name)) continue;
     seen.add(name);
     names.push(name);

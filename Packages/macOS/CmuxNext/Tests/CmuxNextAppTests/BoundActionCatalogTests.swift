@@ -42,6 +42,13 @@ struct BoundActionCatalogTests {
         // Connected Devices… (the dimensions chip and the tab's right-click, mac-terminal-size-chip) binds with its
         // Rust row (catalog/terminal.rs, step A); the re-pin carries it.
         "terminal.connectedDevices",
+        // iPhone Use (feat-cmux-next-iphone-use-app) binds its phone rows before the re-pin carries their Rust rows (catalog/phone.rs, catalog/iphone_use.rs).
+        "phone.doubleTap", "phone.longPress", "phone.drag", "phone.key", "phone.status", "phone.approve",
+        "phone.stopAgents", "phone.approval.forget",
+        // Allow Bluetooth (iu-setup-guide) binds before the re-pin carries its Rust row (catalog/iphone_use.rs).
+        "phone.allowBluetooth",
+        // Allow Camera for the iPhone's live screen (iu-camera) binds before the re-pin carries its Rust row (catalog/iphone_use.rs).
+        "phone.allowCamera",
     ]
 
     @Test func everyBoundActionIsInTheCatalog() {

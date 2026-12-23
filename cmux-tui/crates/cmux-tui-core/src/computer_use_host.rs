@@ -155,6 +155,9 @@ struct Link {
     exit: Condvar,
     /// The worker said its executable was replaced: start the new one at once.
     replaced: AtomicBool,
+    /// The request lines its `ready` line said it answers (`controls`); empty for a worker from
+    /// before the list (an older helper, which drops a line it does not know); None until ready.
+    controls: Mutex<Option<Vec<String>>>,
 }
 
 impl Link {
@@ -640,6 +643,7 @@ impl Inner {
             exited: Mutex::new(false),
             exit: Condvar::new(),
             replaced: AtomicBool::new(false),
+            controls: Mutex::new(None),
         });
         // Launch can block. Read the current policy only now, and serialize
         // its initial delivery and link publication with policy updates.
@@ -706,6 +710,14 @@ impl Inner {
                     was_ready = true;
                     let socket = message.get("socket").and_then(Value::as_str).unwrap_or_default();
                     *lock(&link.pid) = message.get("pid").and_then(Value::as_u64);
+                    // Before the phase, whose change wakes a request waiting for the list.
+                    let controls = message
+                        .get("controls")
+                        .and_then(Value::as_array)
+                        .map_or_else(Vec::new, |list| {
+                            list.iter().filter_map(Value::as_str).map(str::to_string).collect()
+                        });
+                    *lock(&link.controls) = Some(controls);
                     inner.set_phase(Phase::Ready {
                         socket: socket.to_string(),
                         secret: link.secret.clone(),
@@ -723,7 +735,7 @@ impl Inner {
                 "ask" => Self::asked(&inner, link, &message),
                 "replaced" => link.replaced.store(true, Ordering::SeqCst),
                 "activity" if current => Self::activity_line(&inner, &message),
-                "approvals" | "session" => {
+                "approvals" | "session" | "iphone-mirroring" | "iphone-bluetooth" => {
                     if let Some(id) = message.get("id").and_then(Value::as_u64)
                         && let Some(waiting) = lock(&inner.replies).remove(&id)
                     {
@@ -970,6 +982,10 @@ fn hostname() -> String {
         std::env::var("COMPUTERNAME").unwrap_or_default()
     }
 }
+
+#[path = "computer_use_host/iphone.rs"]
+mod iphone;
+pub(crate) use iphone::{IPHONE_BLUETOOTH_WAIT, IPHONE_MIRRORING_WAIT};
 
 #[cfg(all(test, unix))]
 #[path = "computer_use_host/tests.rs"]

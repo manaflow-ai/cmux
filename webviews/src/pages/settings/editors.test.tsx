@@ -1,7 +1,7 @@
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { mockManagedKey } from "./mockProvider";
 import { homes } from "./categories";
-import { COMPUTER_USE_ROWS } from "./cardRows";
+import { COMPUTER_USE_ROWS, IPHONE_USE_ROWS } from "./cardRows";
 import { DENSITY_ROWS } from "./density";
 import { rowsByKey, type SchemaRow } from "./schema";
 import type { LooksRun } from "./ops";
@@ -151,6 +151,16 @@ describe("editors", () => {
           )
             continue;
           if (cards.includes("computerUse") && COMPUTER_USE_ROWS.has(row.key)) continue;
+          // The iPhone Use card draws iphoneUse.mode and iphoneUse.connection as a radio per choice (IPhoneUseCard).
+          if (cards.includes("iphoneUse") && IPHONE_USE_ROWS.has(row.key)) {
+            const drawn = `[data-card="iphone-use"] [data-row-key="${row.key}"]`;
+            if (
+              !page.container.querySelector(`${drawn} [data-iphone-mode] input[type="radio"]`) &&
+              !page.container.querySelector(`${drawn} [data-iphone-connection] input[type="radio"]`)
+            )
+              failures.push(`${row.key}: not drawn by the iPhone Use card`);
+            continue;
+          }
           if (cards.includes("cloudCompute") && row.key === "cloud.defaultMachineSize") continue;
           if (cards.includes("cloudModels") && row.key === "cloud.useMyGitHubLogin") continue;
           if (page.container.querySelector(`[data-row-key="${row.key}"]`))

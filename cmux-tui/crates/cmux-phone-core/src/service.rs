@@ -29,9 +29,16 @@ pub mod caps {
 }
 
 /// What a phone of `mode` can do. `live_input`: SimulatorKit's HID transport
-/// loaded (simulators then take touches, keys and buttons and stream live).
+/// loaded (simulators then take touches, keys and buttons, stream live, and
+/// answer the accessibility tree through CoreSimulator's accessibility bridge,
+/// which loads with the same Xcode).
 /// `android`: the Android SDK was found (else Android phones can do nothing).
-pub fn capabilities(mode: PhoneMode, live_input: bool, android: bool) -> u64 {
+/// `device_driver`: a real-iPhone driver is ready for this phone, so it takes touches,
+/// keys and buttons and opens apps and web pages (the driver's own way: devicectl's launch,
+/// else its keyboard). It has no tree: the app offers only the Bluetooth driver, which
+/// reads none, and an agent told `ui` called `ip_get_ui_tree` only to be refused
+/// (iphone-use-preview15, 2026-12-18).
+pub fn capabilities(mode: PhoneMode, live_input: bool, android: bool, device_driver: bool) -> u64 {
     use caps::*;
     match mode {
         PhoneMode::Simulator => {
@@ -45,7 +52,14 @@ pub fn capabilities(mode: PhoneMode, live_input: bool, android: bool) -> u64 {
                 | LOCATION
                 | LOCALE
                 | APPS;
-            if live_input { base | TOUCH | KEYBOARD | BUTTONS | LIVE_SCREEN } else { base }
+            if live_input {
+                base | TOUCH | KEYBOARD | BUTTONS | LIVE_SCREEN | ACCESSIBILITY
+            } else {
+                base
+            }
+        }
+        PhoneMode::Device if device_driver => {
+            SCREENSHOT | RECORD_VIDEO | TOUCH | KEYBOARD | BUTTONS | OPEN_URL | APPS
         }
         PhoneMode::Device => SCREENSHOT | RECORD_VIDEO,
         PhoneMode::VirtualMachine => 0,
@@ -112,6 +126,20 @@ pub fn default_device<'a>(
     let is_sim = |device: &&PhoneDevice| mode_of(device) == Some(PhoneMode::Simulator);
     let mut ready = devices.iter().filter(|device| device.state == PhoneDeviceState::Ready);
     ready.clone().find(is_sim).or_else(|| ready.next()).or_else(|| devices.iter().find(is_sim))
+}
+
+/// The phone a new phone pane shows (New Phone Pane, no `device` named): a simulator no
+/// open phone tab shows (`shown`, their ids), ready ones first, so a second pane
+/// brings up a second simulator; when every simulator is shown already, the
+/// phone a command uses (``default_device``), and the pane's picker offers the rest.
+pub fn pane_device<'a>(devices: &'a [PhoneDevice], shown: &[String]) -> Option<&'a PhoneDevice> {
+    let mut free = devices.iter().filter(|device| {
+        mode_of(device) == Some(PhoneMode::Simulator) && !shown.contains(&device.id)
+    });
+    free.clone()
+        .find(|device| device.state == PhoneDeviceState::Ready)
+        .or_else(|| free.next())
+        .or_else(|| default_device(None, devices))
 }
 
 /// Moves under this share of the screen (0...1 units) are a tap, not a drag.

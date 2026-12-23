@@ -22,7 +22,7 @@ extension SystemPermissionAccess {
             return await automation(of: target, ask: false)
         case .desktopFolder, .documentsFolder, .downloadsFolder, .removableVolumes, .networkVolumes, .iCloudDrive:
             return await folderAccess(kind)
-        case .accessibility, .screenRecording, .computerUse:
+        case .accessibility, .screenRecording, .computerUse, .bluetooth:
             return .unknown
         }
     }
@@ -40,7 +40,7 @@ extension SystemPermissionAccess {
             _ = await automation(of: target, ask: true)
         case .desktopFolder, .documentsFolder, .downloadsFolder, .removableVolumes, .networkVolumes, .iCloudDrive:
             await grantFolder(kind, openSettings: openSettings)
-        case .fullDiskAccess, .accessibility, .screenRecording, .computerUse:
+        case .fullDiskAccess, .accessibility, .screenRecording, .computerUse, .bluetooth:
             return
         }
     }

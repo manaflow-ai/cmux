@@ -1,0 +1,158 @@
+/* Settings > iPhone Use: the setup checklist under the Bluetooth status line (IPhoneUseCard Steps). Each step is
+   a circle and a title over its how-to line: done (a filled check), the one to do now (accent ring, title
+   emphasized), still to come (muted), or one cmux can't read (a question mark). */
+.iphone-steps {
+  margin: var(--ds-space-3) 0 0;
+  padding: var(--ds-space-3);
+  border-radius: var(--ds-radius-sm);
+  background: var(--input-bg);
+}
+
+.iphone-steps-title {
+  margin: 0 0 var(--ds-space-2);
+  color: var(--muted-text);
+  font-size: 0.92em;
+  font-weight: var(--weight-emphasis);
+}
+
+.iphone-steps-list {
+  display: grid;
+  gap: var(--ds-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.iphone-step {
+  display: flex;
+  gap: var(--ds-space-3);
+  align-items: flex-start;
+}
+
+.iphone-step-mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  border: 1.5px solid var(--border-strong);
+  border-radius: 50%;
+  color: var(--muted-text);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.iphone-step-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.iphone-step[data-state="done"] .iphone-step-mark {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.iphone-step[data-state="done"] .iphone-step-title {
+  color: var(--muted-text);
+}
+
+.iphone-step[data-state="done"] .iphone-step-detail {
+  display: none;
+}
+
+.iphone-step[data-state="current"] .iphone-step-mark {
+  border: 2px solid var(--accent);
+  box-shadow: inset 0 0 0 3px var(--input-bg), inset 0 0 0 9px var(--accent);
+}
+
+.iphone-step[data-state="current"] .iphone-step-title {
+  font-weight: var(--weight-emphasis);
+}
+
+.iphone-step[data-state="todo"] {
+  opacity: 0.6;
+}
+
+/* The status line while Allow Bluetooth's answer is read: a small spinner before the line. */
+.iphone-status-line {
+  display: flex;
+  gap: var(--ds-space-2);
+  align-items: center;
+}
+
+/* Two connections, Cable and Bluetooth (IPhoneUseCard ConnectionOption): the line saying which one the phone uses
+   and why, then each option as a quiet panel, the one in use outlined in the accent with an "In Use" mark, each with
+   what it needs and its own checklist. */
+.iphone-connection-line {
+  font-weight: var(--weight-emphasis);
+}
+
+.iphone-connection-options {
+  display: grid;
+  gap: var(--ds-space-3);
+  margin: var(--ds-space-3) 0 0;
+}
+
+.iphone-connection-option {
+  padding: var(--ds-space-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--ds-radius-sm);
+}
+
+.iphone-connection-option[data-active] {
+  border-color: var(--accent);
+}
+
+.iphone-connection-option-head {
+  display: flex;
+  gap: var(--ds-space-3);
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+.iphone-connection-option-label {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.iphone-connection-option-title {
+  display: flex;
+  gap: var(--ds-space-2);
+  align-items: center;
+  font-weight: var(--weight-emphasis);
+}
+
+.iphone-connection-active {
+  padding: 1px var(--ds-space-2);
+  border-radius: var(--ds-radius-full, 999px);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 0.8em;
+  font-weight: var(--weight-emphasis);
+}
+
+.iphone-connection-option .iphone-steps {
+  margin-top: var(--ds-space-2);
+}
+
+/* Cable's live screen Camera row (IPhoneUseCard CameraRow): the grant's line beside Allow Camera or Open Camera
+   Settings, on the same quiet panel as the checklist above it. */
+.iphone-camera {
+  display: flex;
+  gap: var(--ds-space-3);
+  align-items: center;
+  justify-content: space-between;
+  margin: var(--ds-space-2) 0 0;
+  padding: var(--ds-space-3);
+  border-radius: var(--ds-radius-sm);
+  background: var(--input-bg);
+}
+
+.iphone-camera .iphone-step-title {
+  font-weight: var(--weight-emphasis);
+}

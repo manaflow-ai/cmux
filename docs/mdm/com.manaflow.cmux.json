@@ -5502,6 +5502,29 @@
       "title" : "Connect iMessage",
       "type" : "boolean"
     },
+    "iphoneUse.connection" : {
+      "default" : "automatic",
+      "description" : "How cmux reaches your iPhone. Automatic uses Cable once its steps are done, and Bluetooth until then.",
+      "enum" : [
+        "automatic",
+        "cable",
+        "bluetooth"
+      ],
+      "title" : "Connection",
+      "type" : "string"
+    },
+    "iphoneUse.mode" : {
+      "default" : "approvedPhones",
+      "description" : "What agents may do with the iPhones connected to this Mac. Under Approved Phones, each iPhone asks the first time.",
+      "enum" : [
+        "approvedPhones",
+        "askEveryTime",
+        "fullAccess",
+        "off"
+      ],
+      "title" : "iPhone Use",
+      "type" : "string"
+    },
     "labs.agentCustomization" : {
       "default" : false,
       "description" : "Show and edit the MCP servers, skills and commands Claude Code and Codex use, in their own config files.",

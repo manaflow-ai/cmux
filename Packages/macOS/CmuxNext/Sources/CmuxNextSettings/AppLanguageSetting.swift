@@ -9,11 +9,12 @@ public nonisolated struct AppLanguageSetting {
     public static let systemValue = "system"
 
     /// The chosen locale code, or nil for System, a missing key or a value cmux does not ship.
-    static func parse(_ root: JSONValue) -> (String?, SettingsDiagnostic?) {
-        guard let value = root.value(at: configPath) else { return (nil, nil) }
+    static func parse(_ root: JSONValue, diagnostics: inout [SettingsDiagnostic]) -> String? {
+        guard let value = root.value(at: configPath) else { return nil }
         guard let text = value.stringValue, values.contains(text) else {
-            return (nil, SettingsDiagnostic(kind: .invalidValue, path: "app.language", message: "expected \"system\" or a shipped locale"))
+            diagnostics.append(SettingsDiagnostic(kind: .invalidValue, path: "app.language", message: "expected \"system\" or a shipped locale"))
+            return nil
         }
-        return (text == systemValue ? nil : text, nil)
+        return text == systemValue ? nil : text
     }
 }

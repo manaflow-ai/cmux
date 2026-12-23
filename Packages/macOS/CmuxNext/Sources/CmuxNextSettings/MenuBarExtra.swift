@@ -73,6 +73,11 @@ public final class MenuBarExtra: NSObject, NSMenuDelegate {
         computerUseItem?.sync(active: computerUseActive)
     }
 
+    /// The phones agents drive changed (iPhone Use): the Computer Use item lists them, and shows while one is driven.
+    public func iPhoneUseChanged() {
+        computerUseItem?.sync(active: computerUseActive)
+    }
+
     /// Whether the dedicated Computer Use menu bar item is currently shown.
     internal var isComputerUseShown: Bool { computerUseItem?.isShown ?? false }
 

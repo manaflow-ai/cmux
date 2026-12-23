@@ -38,6 +38,10 @@ mod customize_library_tool;
 mod customize_tools;
 mod device_tools;
 mod exec_listing;
+mod history_text;
+mod iphone_screen;
+mod iphone_target;
+mod iphone_tools;
 mod keybinding_tools;
 mod keys_tools;
 mod live_code_tools;
@@ -83,6 +87,7 @@ use super::command::RequestPlan;
 use super::{GlobalArgs, OutputMode};
 use action_tools::ActionTool;
 use code_mode::computer_use::TERMINAL_AGENT_ENV;
+use history_text::history_text;
 use transport::Prefix;
 pub(super) use transport::{CallFailure, FailureKind};
 
@@ -797,29 +802,6 @@ fn typed_key(call: &v2_tools::CallPlan) -> Option<(Option<String>, String)> {
     Some((call.session.clone(), terminal.to_owned()))
 }
 
-/// A history answer's rows as one `text` of lines (`{start, next, text}`): each unstyled
-/// row is one run, so the row's text is its runs joined.
-fn history_text(mut value: Value) -> Value {
-    let Some(rows) = value.get("rows").and_then(Value::as_array) else { return value };
-    let text = rows
-        .iter()
-        .map(|row| {
-            row.get("runs")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(|run| run.get("text").and_then(Value::as_str))
-                .collect::<String>()
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    if let Some(object) = value.as_object_mut() {
-        object.remove("rows");
-        object.insert("text".into(), json!(text));
-    }
-    value
-}
-
 /// The stdio JSON-RPC server: one request per line, answered in order, but for a proxied
 /// server's call and a wait (`Server::detached_wait`), which answer from their own threads.
 pub(super) struct Server<B> {
@@ -1476,6 +1458,9 @@ impl<B: Backend> Server<B> {
         if let Some(result) = device_tools::call(name, &arguments) {
             return Ok(result);
         }
+        if let Some(result) = self.call_iphone(name, &arguments) {
+            return Ok(result);
+        }
         if let Some(result) = usage_insights_tool::call(name, &arguments) {
             return Ok(result);
         }
@@ -1684,6 +1669,7 @@ impl<B: Backend> Server<B> {
             }
             code_mode::Request::Call { name, mut arguments } => {
                 code_mode::computer_use::script_arguments(&name, &mut arguments);
+                code_mode::iphone_use::script_arguments(&name, &mut arguments);
                 let mut result = self.call(&json!({"name": name, "arguments": arguments}));
                 // A guessed name (`context`, `terminal_send`) gets the tools
                 // a docs search for it finds, so the next call can be right

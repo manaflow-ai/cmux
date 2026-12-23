@@ -92,6 +92,23 @@ fn building_on_cmux_finds_the_primitives_guide() {
     }
 }
 
+/// "iPhone" finds the real-phone guide, and it says simulators are Computer Use's; "simulator"
+/// does not find it (2026-12-11: an agent asked to use iPhone Use drove a simulator).
+#[test]
+fn the_iphone_use_guide_is_for_real_iphones_only() {
+    let topic = "Drive a real iPhone with cmux iPhone Use (ip_*)";
+    for query in ["ip", "iphone", "use my iphone", "phone"] {
+        assert!(guides(query).iter().any(|guide| guide.topic == topic), "{query}");
+    }
+    for query in ["simulator", "simulators", "ios simulator"] {
+        assert!(guides(query).iter().all(|guide| guide.topic != topic), "{query}");
+    }
+    let guide = GUIDES.iter().find(|guide| guide.topic == topic).unwrap();
+    assert!(guide.text.contains("not a simulator; use Computer Use for simulators"));
+    assert!(guide.text.contains("ip.no_iphone"));
+    assert!(!guide.text.contains("boot") && !guide.text.contains("sim:<udid>"));
+}
+
 #[test]
 fn docs_search_preserves_json_output_mode() {
     let plan = parse(

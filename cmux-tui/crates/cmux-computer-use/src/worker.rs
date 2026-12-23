@@ -5,7 +5,7 @@
 //!
 //! ```text
 //! -> {"type":"configure","config":<PolicyConfig>,"socket":PATH,"secret":HEX,"state_dir":PATH,"machine":NAME}
-//! <- {"type":"ready","pid":N,"socket":PATH}       or {"type":"unavailable","reason":R}
+//! <- {"type":"ready","pid":N,"socket":PATH,"controls":[...]}   or {"type":"unavailable","reason":R}
 //! -> {"type":"config","config":<PolicyConfig>}
 //! -> {"type":"approvals","action":"forget|always|never","app_id":ID}
 //! -> {"type":"approvals","action":"revoke_sessions"}
@@ -21,6 +21,12 @@
 //! <- {"type":"session","id":N,"result":{"raised":true,"pid":P}}   (or "error":{"code":"no_window",...})
 //! <- {"type":"activity","session":S,"label":L,"app":{id,name,pid},"at_ms":T,"stopped"?:true}
 //! <- {"type":"activity","session":S,"ended":true}
+//! -> {"type":"iphone-mirroring","id":N,"request":{"op":...}}   (crate::iphone_mirroring)
+//! <- {"type":"iphone-mirroring","id":N,"result":{...}}          (or "error":{code,message})
+//! -> {"type":"iphone-bluetooth","id":N,"request":{"op":...}}   (crate::iphone_bluetooth)
+//! <- {"type":"iphone-bluetooth","id":N,"result":{...}}          (or "error":{code,message})
+//!    (its `capture`, `capture_watch`, `camera_status` and `camera_request` ops: crate::iphone_capture,
+//!    on their own threads)
 //! <- {"type":"replaced"}
 //! ```
 //!
@@ -33,6 +39,12 @@
 //! [`ASK_TIMEOUT`] is `unavailable` (the call is refused, nothing is saved).
 //! Grants and saved approvals live in `state_dir`, so a restarted worker
 //! keeps them.
+//!
+//! `ready` lists the request lines this worker answers ([`CONTROLS`]). The
+//! daemon may run a helper from another build (a DEV build without its own
+//! helper runs the installed cmux NIGHTLY's), and a line the worker does not
+//! know is dropped: the daemon reads the list and refuses such a request at
+//! once instead of waiting for an answer that never comes.
 
 use std::collections::HashMap;
 use std::io::{BufRead, Write};
@@ -138,6 +150,12 @@ pub struct Platform {
     pub desktop: Arc<dyn Desktop>,
     pub cursor: Arc<dyn CursorSink>,
     pub takeover: Arc<dyn PersonActivity>,
+    /// iPhone Use's iPhone Mirroring (a Mac's); None where there is none.
+    pub iphone_mirroring: Option<Arc<dyn crate::iphone_mirroring::Backend>>,
+    /// iPhone Use's Bluetooth keyboard and pointer (a Mac's); None where there is none.
+    pub iphone_bluetooth: Option<Arc<dyn crate::iphone_bluetooth::Backend>>,
+    /// iPhone Use's live screen of a wired iPhone (a Mac's); None where there is none.
+    pub iphone_capture: Option<Arc<dyn crate::iphone_capture::Backend>>,
 }
 
 /// This machine's desktop, or why there is none. Debug and test builds
@@ -150,12 +168,19 @@ pub fn platform() -> Result<Platform, String> {
             desktop: Arc::new(crate::desktop::fake::FakeDesktop::standard()),
             cursor: Arc::new(NoCursor),
             takeover: Arc::new(NoTakeover),
+            iphone_mirroring: None,
+            iphone_bluetooth: None,
+            iphone_capture: None,
         });
     }
     #[cfg(feature = "desktop")]
     {
+        let desktop = crate::platform::open()?;
         Ok(Platform {
-            desktop: crate::platform::open()?,
+            iphone_mirroring: crate::platform::iphone_mirroring(&desktop),
+            iphone_bluetooth: crate::platform::iphone_bluetooth(),
+            iphone_capture: crate::platform::iphone_capture(),
+            desktop,
             cursor: crate::platform::cursor_overlay(),
             takeover: crate::platform::person_activity(),
         })
@@ -342,7 +367,17 @@ pub fn run_watching(
         let frames: Arc<dyn crate::preview_poll::FrameSource> = engine.clone();
         previews.attach(engine.preview(), Arc::downgrade(&frames));
     }
-    let controls = Controls { activity, show_cursor: Arc::clone(&show_cursor) };
+    let mirroring = Mirroring::start(platform.iphone_mirroring, Arc::clone(&out));
+    let bluetooth = bluetooth_queue(platform.iphone_bluetooth, Arc::clone(&out));
+    let capture = platform.iphone_capture.map(crate::iphone_capture::Hub::new);
+    let controls = Controls {
+        activity,
+        show_cursor: Arc::clone(&show_cursor),
+        mirroring,
+        bluetooth,
+        capture: capture.clone(),
+        out: Arc::clone(&out),
+    };
     let served = match &swap {
         Some(swap) => crate::server::serve_replaceable(
             Arc::clone(&engine),
@@ -371,7 +406,10 @@ pub fn run_watching(
         server.stop();
         return EXIT_UNAVAILABLE;
     }
-    emit(&out, &json!({"type": "ready", "pid": std::process::id(), "socket": configure.socket}));
+    emit(
+        &out,
+        &json!({"type": "ready", "pid": std::process::id(), "socket": configure.socket, "controls": CONTROLS}),
+    );
     let replaced = loop {
         match inbox.recv() {
             Ok(Event::Line(line)) => {
@@ -384,6 +422,9 @@ pub fn run_watching(
     };
     approver.close();
     server.stop();
+    if let Some(capture) = &capture {
+        capture.close();
+    }
     if replaced {
         emit(&out, &json!({"type": "replaced"}));
     }
@@ -419,7 +460,115 @@ fn read_control(
 struct Controls {
     activity: Arc<crate::activity::ActivityReporter>,
     show_cursor: Arc<crate::cursor_draw::ShowCursor>,
+    mirroring: Mirroring,
+    bluetooth: crate::iphone_bluetooth::Queue,
+    /// The live screens of wired iPhones (`capture` ops of `iphone-bluetooth`); None off a Mac.
+    capture: Option<crate::iphone_capture::Hub>,
+    out: Out,
 }
+
+/// A `capture` or `capture_watch` request: answered by the capture hub on its own thread, so a
+/// still waiting for a first frame never holds the Bluetooth queue or this loop.
+fn submit_capture(controls: &Controls, id: Option<u64>, request: Value) {
+    let out = Arc::clone(&controls.out);
+    let answer = move |answer: Result<Value, crate::iphone_capture::Failure>| {
+        let Some(id) = id else { return };
+        let kind = crate::iphone_bluetooth::CONTROL_TYPE;
+        let line = match answer {
+            Ok(result) => json!({"type": kind, "id": id, "result": result}),
+            Err(failure) => json!({"type": kind, "id": id, "error": failure.to_json()}),
+        };
+        emit(&out, &line);
+    };
+    match &controls.capture {
+        Some(hub) => hub.submit(request, answer),
+        None => answer(Err(crate::iphone_capture::Failure::Unavailable)),
+    }
+}
+
+/// iPhone Use's Bluetooth requests (crate::iphone_bluetooth), answered on `out`.
+fn bluetooth_queue(
+    backend: Option<Arc<dyn crate::iphone_bluetooth::Backend>>,
+    out: Out,
+) -> crate::iphone_bluetooth::Queue {
+    crate::iphone_bluetooth::Queue::start(
+        backend,
+        Arc::new(move |id, answer| {
+            if let Some(line) = crate::iphone_bluetooth::reply_line(id, answer) {
+                emit(&out, &line);
+            }
+        }),
+    )
+}
+
+/// iPhone Use's iPhone Mirroring requests, one at a time on their own thread, so a long press
+/// or a capture never holds the control loop (a person's Stop must get through).
+struct Mirroring {
+    queue: Option<Sender<(Option<u64>, Value)>>,
+    out: Out,
+}
+
+impl Mirroring {
+    fn start(backend: Option<Arc<dyn crate::iphone_mirroring::Backend>>, out: Out) -> Mirroring {
+        let queue = backend.and_then(|backend| {
+            let (queue, requests) = channel::<(Option<u64>, Value)>();
+            let answers = Arc::clone(&out);
+            std::thread::Builder::new()
+                .name("cmux-cu-iphone-mirroring".into())
+                .spawn(move || {
+                    for (id, request) in requests {
+                        let answer = crate::iphone_mirroring::handle(backend.as_ref(), &request);
+                        mirroring_reply(&answers, id, answer);
+                    }
+                })
+                .ok()
+                .map(|_| queue)
+        });
+        Mirroring { queue, out }
+    }
+
+    fn submit(&self, id: Option<u64>, request: Value) {
+        let refused = match &self.queue {
+            Some(queue) => {
+                queue.send((id, request)).err().map(|_| "the iPhone Mirroring queue stopped")
+            }
+            None => Some("iPhone Mirroring is not on this machine"),
+        };
+        if let Some(why) = refused {
+            mirroring_reply(
+                &self.out,
+                id,
+                Err(crate::iphone_mirroring::Failure::Failed(why.into())),
+            );
+        }
+    }
+}
+
+/// The answer to an `iphone-mirroring` control line that carries an `id`.
+fn mirroring_reply(
+    out: &Out,
+    id: Option<u64>,
+    answer: Result<Value, crate::iphone_mirroring::Failure>,
+) {
+    let Some(id) = id else { return };
+    let kind = crate::iphone_mirroring::CONTROL_TYPE;
+    let line = match answer {
+        Ok(result) => json!({"type": kind, "id": id, "result": result}),
+        Err(failure) => json!({"type": kind, "id": id, "error": failure.to_json()}),
+    };
+    emit(out, &line);
+}
+
+/// The request lines (`type`) this worker answers, sent on its `ready` line so the daemon
+/// never waits on a line an older worker would drop (an older worker's `ready` has no list).
+pub const CONTROLS: [&str; 6] = [
+    "approvals",
+    "session",
+    "cursor/spotlight",
+    "window/raise",
+    crate::iphone_mirroring::CONTROL_TYPE,
+    crate::iphone_bluetooth::CONTROL_TYPE,
+];
 
 /// How long Show Cursor keeps the cursor up where the agent's was.
 pub const SPOTLIGHT: Duration = Duration::from_secs(4);
@@ -550,6 +699,19 @@ fn control(
                     Err(("no_window", format!("the agent's window could not be raised: {error}"))),
                 ),
             }
+        }
+        // iPhone Use's mirroring driver (crate::iphone_mirroring), off this loop.
+        // iPhone Use's Bluetooth keyboard and pointer (crate::iphone_bluetooth), off this loop.
+        "iphone-bluetooth" => {
+            let request = message.get("request").cloned().unwrap_or(Value::Null);
+            if crate::iphone_capture::is_capture_op(&request) {
+                return submit_capture(controls, id, request);
+            }
+            controls.bluetooth.submit(id, request);
+        }
+        "iphone-mirroring" => {
+            let request = message.get("request").cloned().unwrap_or(Value::Null);
+            controls.mirroring.submit(id, request);
         }
         "answer" => {
             if let Some(id) = message.get("id").and_then(Value::as_u64) {

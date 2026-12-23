@@ -9,7 +9,7 @@ import type { AcpmuxUsageLimits } from "../../agent-session/acpmux/model";
 import type { InferenceTiers } from "../../agent-session/acpmux/inferenceConsent";
 import type { GhosttyTheme } from "../../theme/ghosttyTheme";
 import type { WorktreeRecipe } from "../../worktreeRecipe";
-import type { AccountRowWire, SignInFamily, SignInFinishWire, SignInStartWire } from "../shared/signIn/accountSignIn";
+import type { AccountRowWire, SignInFinishWire, SignInStartWire, SignInFamily } from "../shared/signIn/accountSignIn";
 import { OWNER_SENTENCE } from "../shared/userMessage";
 
 /** A museum search result (cmux.settings.art.search); thumbnail at `museum/<key>`. */
@@ -275,6 +275,8 @@ export type HostLists = {
   settings_file?: string | null;
   /** Computer Use Setup (Agents): helper grants; null while unknown. */
   computer_use?: ComputerUseState | null;
+  /** Settings > iPhone Use: the saved iPhone approvals; null or absent until the app sends them. */
+  iphone_use?: IPhoneUseState | null;
   /** Settings > Mobile: iPhone host status, space and phones; text localized by host. */
   iphone?: IPhoneHostState | null;
   /** Settings > Mobile: the macOS grants the iPhone needs, given up front on this Mac; text localized by host. */
@@ -553,6 +555,69 @@ export type ComputerUseState = {
 
 /** A saved Computer Use answer for an app (`computerUse.approval.*` actions change it). */
 export type ComputerUseApproval = { app_id: string; name: string; decision: "always" | "never" };
+
+/** The iPhone Use card's state from the app (plans/cmux-next/iphone-use.md); the mode is the
+ * schema row `iphoneUse.mode`. */
+export type IPhoneUseState = {
+  /** Saved answers for the iPhones agents asked to use. */
+  approvals?: IPhoneUseApproval[];
+  /** The Bluetooth status line: the connected iPhone and its one next step, or Ready; null before the first read. */
+  status?: IPhoneUseStatus | null;
+};
+
+/** A saved iPhone Use answer for a phone; `phone.approval.forget` (args `{phone}`) removes it.
+ * `phone_id` is the phone's id (`dev:<udid>`), `name` its display name. */
+export type IPhoneUseStatus = {
+  phone_name: string | null;
+  line: string;
+  ready: boolean;
+  allow_bluetooth: boolean;
+  /** cmux is reading Allow Bluetooth's answer (a few seconds): the row shows progress; absent from an older app. */
+  busy?: boolean;
+  /** The whole setup as a checklist, in order (host-localized); absent from an older app. */
+  steps?: IPhoneUseStep[];
+  /** Cable and Bluetooth, which one the phone uses and why; null before Cable's checks are read, absent from an older app. */
+  connection?: IPhoneUseConnection | null;
+  /** The live screen's Camera grant (the Computer Use helper's); null when no helper answered, absent from an older app. */
+  camera?: IPhoneUseCamera | null;
+};
+/** The Camera row, shown in Cable: the grant as read and the one button, both host-localized. `button` runs
+ * `phone.allowCamera` (the person's own click): `allow` asks macOS once, `open_settings` opens Privacy & Security >
+ * Camera. `busy`: macOS's dialog is open. */
+export type IPhoneUseCamera = {
+  state: "granted" | "not_determined" | "denied" | "restricted" | "unavailable";
+  title: string;
+  line: string;
+  ready: boolean;
+  busy: boolean;
+  button: "allow" | "open_settings" | null;
+  button_title: string | null;
+};
+/** The connection the status phone uses (setting `iphoneUse.connection`): `line` says which and why (host-localized). */
+export type IPhoneUseConnection = {
+  preference: "automatic" | "cable" | "bluetooth";
+  active: "cable" | "bluetooth";
+  reason: "chosen" | "cable_ready" | "cable_step" | "cable_checking" | "cable_not_available";
+  line: string;
+  /** Cable then Bluetooth: what each needs; Cable carries its checklist, Bluetooth's is the status's `steps`. */
+  options: IPhoneUseConnectionOption[];
+};
+export type IPhoneUseConnectionOption = {
+  id: "cable" | "bluetooth";
+  title: string;
+  needs: string;
+  active: boolean;
+  ready: boolean;
+  steps?: IPhoneUseStep[];
+};
+/** One setup step: done, the one to do now (current), still to come (todo), or one cmux can't read (unknown). */
+export type IPhoneUseStep = {
+  id: string;
+  state: "done" | "current" | "todo" | "unknown";
+  title: string;
+  detail: string;
+};
+export type IPhoneUseApproval = { phone_id: string; name: string; decision: "always" | "never" | "deny" };
 
 /** A button of the Accounts part; host-localized. */
 export type AccountsButton = {
@@ -3396,6 +3461,12 @@ export const settingsPageActions = [
   // Settings > Computer Use > Saved Approvals: forget or change an app's answer (args `{app_id}`, `{app_id, decision}`), run via the worker's approvals control message.
   "computerUse.approval.forget",
   "computerUse.approval.set",
+  // Settings > iPhone Use > Saved iPhone Approvals: forget a phone's answer (args `{phone}`).
+  "phone.approval.forget",
+  // Settings > iPhone Use: Allow Bluetooth asks for the one Bluetooth permission (args `{}`).
+  "phone.allowBluetooth",
+  // Settings > iPhone Use > Cable: Allow Camera or Open Camera Settings for the live screen (args `{}`; the person's own click).
+  "phone.allowCamera",
   "import.card",
   "importFromBrowser",
   // Settings > Mobile Sign In, from the iPhone card (msg 3790).

@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsWindow.iphoneUse.mode.approvedPhones.line" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Each iPhone asks once, the first time an agent uses it."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يسأل كل iPhone مرة واحدة، في المرة الأولى التي يستخدمه فيها وكيل."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Svaki iPhone pita jednom, prvi put kad ga agent koristi."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hver iPhone spørger én gang, første gang en agent bruger den."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jedes iPhone fragt einmal, wenn ein Agent es zum ersten Mal verwendet."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cada iPhone pregunta una vez, la primera vez que un agente lo usa."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chaque iPhone demande une seule fois, la première fois qu’un agent l’utilise."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ogni iPhone chiede una volta, la prima volta che un agente lo usa."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エージェントが初めて使うときに、iPhoneごとに一度だけ確認します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iPhone នីមួយៗសួរតែម្ដង នៅលើកដំបូងដែលភ្នាក់ងារប្រើវា។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "에이전트가 처음 사용할 때 iPhone마다 한 번만 묻습니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hver iPhone spør én gang, første gang en agent bruker den."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Każdy iPhone pyta raz, gdy agent użyje go po raz pierwszy."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cada iPhone pergunta uma vez, na primeira vez que um agente o usa."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Каждый iPhone спрашивает один раз, когда агент впервые его использует."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iPhone แต่ละเครื่องจะถามครั้งเดียว เมื่อเอเจนต์ใช้เป็นครั้งแรก"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Her iPhone, bir ajan onu ilk kullandığında bir kez sorar."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Кожен iPhone питає один раз, коли агент уперше ним користується."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mỗi iPhone chỉ hỏi một lần, khi một tác nhân dùng nó lần đầu."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "智能体首次使用每台 iPhone 时只询问一次。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "代理程式首次使用每台 iPhone 時只詢問一次。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

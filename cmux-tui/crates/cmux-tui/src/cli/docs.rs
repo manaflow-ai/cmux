@@ -286,6 +286,44 @@ pub(super) const GUIDES: &[Guide] = &[
         every step (done, failed or not_run) and stopped_at says which step stopped it.",
     },
     Guide {
+        topic: "Drive a real iPhone with cmux iPhone Use (ip_*)",
+        keywords: &["ip", "iphone", "iphones", "phone", "phones"],
+        text: "cmux iPhone Use, built in: the ip_* tools see and drive a real iPhone connected \
+        to this Mac (not a simulator; use Computer Use for simulators), without taking the \
+        person's focus; in cmux_exec, `ip.<tool>(args)` is `cmux.ip_<tool>(args)`. The loop: \
+        ip.list_phones (connected iPhones, ids dev:<udid>; pass one as phone, or none for the \
+        only one connected; with none connected a call is refused with ip.no_iphone). First \
+        open the phone pane beside you with app_pane_new_phone {device} (it opens to the right \
+        of your pane and takes no focus) so the person watches each step there. Then ip.screenshot, act on points from it, and look again. Coordinates are points \
+        from the screen's top-left, the space of ip.screenshot's image (one image pixel per \
+        point). A phone driven over Bluetooth has no accessibility tree: ip.get_ui_tree and \
+        `element` work only when the phone's ip.list_phones entry lists `ui`. Acting tools: \
+        tap {x, y}, double_tap, long_press {seconds}, swipe {from_x, from_y, to_x, to_y, seconds}, \
+        drag {hold}, type_text {text} (into the focused field: tap the field first), press_key \
+        {key: return|delete|escape|tab|space|up|down|left|right|home|end, modifiers, repeat}, \
+        press_button {button: home|lock|volume-up|volume-down|siri|app-switch}, open_url {url}, \
+        launch_app {bundle_id}, wait {ms} (scripts have no timers), batch {steps: [{action, \
+        ...}]}. cmux reaches the phone one of two ways, chosen by the person's setting \
+        iphoneUse.connection (Automatic: Cable once its steps are done, else Bluetooth): Cable \
+        sends real touches, buttons and keys over the USB cable through Xcode (needs Xcode \
+        opened once, the phone trusted, Developer Mode on, its developer tools ready; no \
+        AssistiveTouch); Bluetooth makes this Mac the phone's keyboard and pointer (needs pairing; \
+        taps need AssistiveTouch, typing does not) and sees the screen over the cable. \
+        ip.status says which one is used and why (connection.active, connection.reason, \
+        connection.message, Cable's steps), which inputs the iPhone takes, whether its Bluetooth \
+        driver is ready and what iPhone Use allows; never change the setting yourself. \
+        In a script an acting call skips its screenshot unless you pass observe: true; return \
+        an ip.screenshot result to see the screen. A refused \
+        call (iphone_use_off, phone_never_allowed, approval_denied) is final: tell the person \
+        which setting in Settings > iPhone Use would allow it. Never type a \
+        password or one-time code; stop before sending, paying, buying, deleting or changing an \
+        account or security setting the person did not ask for. \
+        Write a note: `await ip.launch_app({bundle_id: \"com.apple.mobilenotes\"}); await \
+        ip.wait({ms: 800}); return await ip.screenshot({});` then, with points from that image, \
+        `await ip.tap({x: 215, y: 300}); await ip.type_text({text: \"Hello\"}); return await \
+        ip.screenshot({});`",
+    },
+    Guide {
         topic: "Build on cmux: which primitive to use",
         keywords: &[
             "primitive",

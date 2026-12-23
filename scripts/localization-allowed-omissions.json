@@ -1,4 +1,81 @@
 {
+  "phone.connection.bluetooth.title": {
+    "class": "brand",
+    "source": "Bluetooth"
+  },
+  "settings.iphoneUse.connection.bluetooth": {
+    "class": "brand",
+    "source": "Bluetooth"
+  },
+  "settings.category.iphoneUse": {
+    "class": "brand",
+    "source": "iPhone Use"
+  },
+  "settings.group.iphoneUse": {
+    "class": "brand",
+    "source": "iPhone Use"
+  },
+  "argument.phone.driver.bluetooth": {
+    "class": "brand",
+    "source": "Bluetooth"
+  },
+  "argument.phone.driver.xctest": {
+    "class": "technical",
+    "source": "XCTest Runner"
+  },
+  "argument.phone.element": {
+    "source": "Element",
+    "identityLocales": {
+      "de": {
+        "reason": "Element is the standard German word for a UI element.",
+        "values": [
+          "Element"
+        ]
+      }
+    }
+  },
+  "argument.phone.key.end": {
+    "class": "syntax",
+    "source": "End"
+  },
+  "argument.phone.key.escape": {
+    "class": "syntax",
+    "source": "Escape"
+  },
+  "argument.phone.key.home": {
+    "class": "syntax",
+    "source": "Home"
+  },
+  "argument.phone.key.return": {
+    "class": "syntax",
+    "source": "Return"
+  },
+  "argument.phone.key.tab": {
+    "class": "syntax",
+    "source": "Tab"
+  },
+  "phone.connection.cable.title": {
+    "source": "Cable",
+    "identityLocales": {
+      "es": {
+        "reason": "Cable is the standard Spanish word for a cable.",
+        "values": [
+          "Cable"
+        ]
+      }
+    }
+  },
+  "settings.iphoneUse.connection.cable": {
+    "source": "Cable",
+    "identityLocales": {
+      "es": {
+        "reason": "Cable is the standard Spanish word for a cable.",
+        "values": [
+          "Cable"
+        ]
+      }
+    }
+  },
   "mobile.billing.plan.next_plus": {
     "class": "brand",
     "source": "Plus"
@@ -2996,6 +3073,10 @@
   },
   "settings.computerUse.mode": {
     "source": "Computer Use",
+    "class": "brand"
+  },
+  "settings.iphoneUse.mode": {
+    "source": "iPhone Use",
     "class": "brand"
   },
   "menu.menuBar.computerUse.agentInApp": {

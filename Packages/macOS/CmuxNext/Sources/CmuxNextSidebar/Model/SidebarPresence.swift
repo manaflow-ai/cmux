@@ -7,13 +7,14 @@ import Foundation
 /// (`AgentDriveIndicatorView`).
 public nonisolated struct SidebarPresence: Identifiable, Hashable, Sendable {
     public enum Activity: Hashable, Sendable {
-        case thinking, editing, reading, running, browsing, computerUse, waiting
+        case thinking, editing, reading, running, browsing, computerUse, phoneUse, waiting
 
-        /// What the activity drives: the screen (Computer Use) or a browser; nil for quieter work.
+        /// What the activity drives: the screen (Computer Use), a browser or a phone (iPhone Use); nil for quieter work.
         public var drive: SidebarDriveKind? {
             switch self {
             case .computerUse: .screen
             case .browsing: .browser
+            case .phoneUse: .phone
             case .thinking, .editing, .reading, .running, .waiting: nil
             }
         }

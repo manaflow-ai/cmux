@@ -122,7 +122,7 @@
     "CmuxNextDesign": 9,
     "CmuxNextPages": 4,
     "CmuxNextPalette": 6,
-    "CmuxNextPhone": 1,
+    "CmuxNextPhone": 2,
     "CmuxRemoteLayerKit": 3,
     "CmuxVNCWebRTC": 8,
     "MessagesLabHome": 1
@@ -152,7 +152,7 @@
     "CmuxNextOnboarding": 1,
     "CmuxNextPages": 1,
     "CmuxNextPalette": 5,
-    "CmuxNextPhone": 1,
+    "CmuxNextPhone": 4,
     "CmuxNextPopups": 1,
     "CmuxNextRemoteFetch": 1,
     "CmuxNextRemoteView": 1,

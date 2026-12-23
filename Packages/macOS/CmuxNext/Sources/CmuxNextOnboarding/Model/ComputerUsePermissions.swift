@@ -18,15 +18,20 @@ public nonisolated struct ComputerUsePermissions: Sendable, Equatable {
     /// The helper is starting and its grants are being read: they show as missing until it answers,
     /// and nothing is started on them (an entry's Allow waits for the answer).
     public var isReading: Bool
+    /// Bluetooth (iPhone Use's bluetooth driver), when the helper reports it: nil while it does not
+    /// (a helper without the Bluetooth probe). Not one of the onboarding step's panes: only a driver
+    /// that needs it asks for it, through the agent permission card (`PermissionKind.bluetooth`).
+    public var bluetooth: Bool?
 
     public init(accessibility: Bool, screenRecording: Bool, helperVersionMismatch: Bool = false, isOff: Bool = false, helperFailed: Bool = false,
-                isReading: Bool = false) {
+                isReading: Bool = false, bluetooth: Bool? = nil) {
         self.accessibility = accessibility
         self.screenRecording = screenRecording
         self.helperVersionMismatch = helperVersionMismatch
         self.isOff = isOff
         self.helperFailed = helperFailed
         self.isReading = isReading
+        self.bluetooth = bluetooth
     }
 
     public static let none = ComputerUsePermissions(accessibility: false, screenRecording: false)

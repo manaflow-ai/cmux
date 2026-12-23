@@ -22,7 +22,7 @@ enum PhoneRules {
         guard let reply = raw(op, fields) else { throw PhoneError.unreadable(what: what) }
         if let object = (try? JSONSerialization.jsonObject(with: reply)) as? [String: Any], let kind = object["error"] as? String {
             if kind == "unreadable" { throw PhoneError.unreadable(what: object["what"] as? String ?? what) }
-            throw Refusal(kind: kind)
+            throw Refusal(kind: kind, what: object["what"] as? String)
         }
         do {
             return try JSONDecoder().decode(T.self, from: reply)
@@ -34,6 +34,8 @@ enum PhoneRules {
     /// A rule's `{"error": KIND}` answer other than unreadable (`outside_screen`, `unsupported`).
     struct Refusal: Error, Equatable {
         let kind: String
+        /// The rule's own words for what it refused (`{"error": "unsupported", "what": ...}`), when it gave them.
+        var what: String?
     }
 
     /// The tool's output as the JSON string Rust reads.

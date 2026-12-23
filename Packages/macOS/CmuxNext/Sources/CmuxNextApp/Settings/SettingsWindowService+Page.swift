@@ -6,6 +6,7 @@ import CmuxNextDesign
 import CmuxNextImportCards
 import CmuxNextMobileHost
 import CmuxNextPages
+import CmuxNextPhoneActions
 import CmuxNextSettings
 import CmuxNextServer
 import CmuxNextSettingsWindow
@@ -87,6 +88,8 @@ extension SettingsWindowService {
             // Computer Use Setup (Agents): the helper's grants, the same state as the palette action.
             section("computer_use") { ["computer_use": $0.services.onboarding.computerUseSetup.pageJSON] },
             section("iphone") { ["iphone": $0.services.iphone.pageJSON] },
+            // Settings › iPhone Use: the Bluetooth status line and the saved approvals, each with Forget.
+            section("iphone_use") { ["iphone_use": IPhoneUsePage.hostList($0.services.phones)] },
             // Settings > Mobile's "Allow Everything Your iPhone Needs": the Files & Folders grants, read without prompting.
             section("phone_access") { ["phone_access": PhoneAccessPageRoute.json($0.services.agentPermissions.phoneAccess.pageCard())] },
             // Settings > Server: status, version line, Restart Recommended, socket and tailnet address.

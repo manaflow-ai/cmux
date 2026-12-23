@@ -2476,16 +2476,16 @@
           "command": "cmux pane new-auto-layout"
         },
         {
+          "id": "palette.newSimulatorPane",
+          "title": "New Phone Pane",
+          "shortcut": null,
+          "command": "cmux pane new-phone"
+        },
+        {
           "id": "newRow",
           "title": "New Row",
           "shortcut": "⌃⇧⌘X",
           "command": "cmux pane new-row"
-        },
-        {
-          "id": "palette.newSimulatorPane",
-          "title": "New Simulator Pane",
-          "shortcut": null,
-          "command": "cmux pane new-simulator"
         },
         {
           "id": "new.newTabPage",

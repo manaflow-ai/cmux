@@ -11,6 +11,7 @@ struct PermissionStrings {
         case .camera: String(localized: "agentPermissions.title.camera", defaultValue: "Allow the camera?", bundle: .localizedModule)
         case .microphone: String(localized: "agentPermissions.title.microphone", defaultValue: "Allow the microphone?", bundle: .localizedModule)
         case .computerUse: String(localized: "agentPermissions.title.computer_use", defaultValue: "Allow computer use?", bundle: .localizedModule)
+        case .bluetooth: String(localized: "agentPermissions.title.bluetooth", defaultValue: "Allow Bluetooth?", bundle: .localizedModule)
         case .desktopFolder:
             String(localized: "agentPermissions.title.desktop_folder", defaultValue: "Allow access to your Desktop folder?", bundle: .localizedModule)
         case .documentsFolder:
@@ -44,6 +45,9 @@ struct PermissionStrings {
         case .computerUse:
             String(localized: "agentPermissions.summary.computer_use",
                    defaultValue: "Lets agents see and use your apps. macOS needs two permissions for it.", bundle: .localizedModule)
+        case .bluetooth:
+            String(localized: "agentPermissions.summary.bluetooth",
+                   defaultValue: "Lets agents control an iPhone over Bluetooth, as a pointer and keyboard.", bundle: .localizedModule)
         case .desktopFolder, .documentsFolder, .downloadsFolder, .iCloudDrive:
             String(localized: "agentPermissions.summary.folder",
                    defaultValue: "Your iPhone can browse, preview and upload to this folder only after cmux may access it.",
@@ -66,7 +70,7 @@ struct PermissionStrings {
         case .removableVolumes: String(localized: "agentPermissions.row.removable_volumes", defaultValue: "Removable Volumes", bundle: .localizedModule)
         case .networkVolumes: String(localized: "agentPermissions.row.network_volumes", defaultValue: "Network Volumes", bundle: .localizedModule)
         case .iCloudDrive: String(localized: "agentPermissions.row.icloud_drive", defaultValue: "iCloud Drive", bundle: .localizedModule)
-        case .fullDiskAccess, .accessibility, .screenRecording, .automation, .camera, .microphone, .computerUse: title(kind)
+        case .fullDiskAccess, .accessibility, .screenRecording, .automation, .camera, .microphone, .computerUse, .bluetooth: title(kind)
         }
     }
 

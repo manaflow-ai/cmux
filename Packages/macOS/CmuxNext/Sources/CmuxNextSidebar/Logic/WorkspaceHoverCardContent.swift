@@ -328,7 +328,7 @@ struct WorkspaceHoverCardContent: Equatable {
         case .reading: .toolRead
         case .running: .toolShell
         case .browsing: .toolWeb
-        case .thinking, .computerUse, .waiting: .agentActivity
+        case .thinking, .computerUse, .phoneUse, .waiting: .agentActivity
         }
     }
 

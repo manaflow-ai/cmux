@@ -351,7 +351,9 @@ final class ComputerUseSetup {
            app.pathExtension == "app" {
             helper = app
         }
-        return .answered(ComputerUsePermissions(accessibility: accessibility, screenRecording: screen), helper: helper)
+        // `bluetooth` is optional: a helper without the Bluetooth probe leaves it out (unknown).
+        return .answered(ComputerUsePermissions(accessibility: accessibility, screenRecording: screen,
+                                                bluetooth: fields["bluetooth"] as? Bool), helper: helper)
     }
 
     /// The running host, else this build's signed Computer Use host.
@@ -434,24 +436,5 @@ extension ComputerUseSetup {
         setup.remote = remoteState
         setup.start()
         return setup
-    }
-}
-
-extension ComputerUseSetup {
-    /// The Settings page's Computer Use card (`cmux.settings.host.lists`
-    /// `computer_use`) and `computer_use.status`: live through
-    /// `cmux.settings.host.changed`, since the host lists read this
-    /// observable model. Grants are null while unknown; `helper` names the
-    /// app that holds them.
-    var pageJSON: CmuxNextSettings.JSONValue {
-        let known = phase == .ready
-        var fields: [String: CmuxNextSettings.JSONValue] = [
-            "phase": .string(phase.rawValue),
-            "accessibility": known ? .bool(permissions.accessibility) : .null,
-            "screen_recording": known ? .bool(permissions.screenRecording) : .null,
-            "helper": helperAppURL.map { .string($0.deletingPathExtension().lastPathComponent) } ?? .null,
-        ]
-        remote?.addSettingsFields(to: &fields)
-        return .object(fields)
     }
 }

@@ -26,6 +26,10 @@ pub fn kind(input: &PhoneInput) -> &'static str {
         PhoneInput::Install { .. } => "install",
         PhoneInput::Launch { .. } => "launch",
         PhoneInput::SoftwareKeyboard => "software-keyboard",
+        PhoneInput::DoubleTap { .. } => "double-tap",
+        PhoneInput::LongPress { .. } => "long-press",
+        PhoneInput::Drag { .. } => "drag",
+        PhoneInput::Key { .. } => "key",
     }
 }
 
@@ -33,8 +37,12 @@ pub fn kind(input: &PhoneInput) -> &'static str {
 pub fn required_capability(input: &PhoneInput) -> u64 {
     use crate::service::caps;
     match input {
-        PhoneInput::Tap { .. } | PhoneInput::Swipe { .. } => caps::TOUCH,
-        PhoneInput::Text { .. } => caps::KEYBOARD,
+        PhoneInput::Tap { .. }
+        | PhoneInput::Swipe { .. }
+        | PhoneInput::DoubleTap { .. }
+        | PhoneInput::LongPress { .. }
+        | PhoneInput::Drag { .. } => caps::TOUCH,
+        PhoneInput::Text { .. } | PhoneInput::Key { .. } => caps::KEYBOARD,
         PhoneInput::Button { .. } | PhoneInput::SoftwareKeyboard => caps::BUTTONS,
         PhoneInput::OpenUrl { .. } => caps::OPEN_URL,
         PhoneInput::Pasteboard => caps::PASTEBOARD,
@@ -122,6 +130,18 @@ impl RecordingEvent {
             PhoneInput::Locale { identifier } => event.detail = Some(identifier.clone()),
             PhoneInput::Install { path } => event.detail = Some(last_path_component(path)),
             PhoneInput::Launch { package } => event.detail = Some(package.clone()),
+            PhoneInput::DoubleTap { x, y } => event.point = Some(PhonePoint { x: *x, y: *y }),
+            PhoneInput::LongPress { x, y, seconds } => {
+                event.point = Some(PhonePoint { x: *x, y: *y });
+                event.detail = Some(format!("{}s", swift_double(*seconds)));
+            }
+            PhoneInput::Drag { from_x, from_y, to_x, to_y, .. } => {
+                event.point = Some(PhonePoint { x: *from_x, y: *from_y });
+                event.to = Some(PhonePoint { x: *to_x, y: *to_y });
+            }
+            PhoneInput::Key { key, modifiers, repeat } => {
+                event.detail = Some(crate::keys::describe(*key, modifiers, *repeat));
+            }
         }
         event
     }

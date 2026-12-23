@@ -31,7 +31,7 @@ struct ScreenCapture: Sendable {
         /// The engine maps a message containing "permission" to its permission-missing error.
         var description: String {
             switch self {
-            case .permission: "Screen Recording permission is not granted to cmux Remote"
+            case .permission: "Screen Recording permission is not granted to the cmux Helper"
             case .noWindow(let id): "window \(id) is not on screen"
             case .noDisplay(let id): id.map { "display \($0) is not connected" } ?? "no display"
             case .timedOut: "the capture did not finish in time"

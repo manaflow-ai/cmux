@@ -19,6 +19,10 @@ public nonisolated enum PermissionKind: String, Sendable, CaseIterable, Codable 
     case microphone
     /// Computer use: Accessibility and Screen Recording on the helper, one after the other.
     case computerUse = "computer_use"
+    /// Use Bluetooth (held by the cmux Computer Use helper): iPhone Use's bluetooth driver presents
+    /// a pointer and keyboard to a real iPhone (plans/cmux-next/iphone-use.md). macOS asks once, the
+    /// first time the helper uses Bluetooth; there is no list to drag into.
+    case bluetooth
     /// Files & Folders: the Desktop folder.
     case desktopFolder = "desktop_folder"
     /// Files & Folders: the Documents folder.
@@ -52,7 +56,7 @@ public nonisolated enum PermissionKind: String, Sendable, CaseIterable, Codable 
         case .removableVolumes: "kTCCServiceSystemPolicyRemovableVolumes"
         case .networkVolumes: "kTCCServiceSystemPolicyNetworkVolumes"
         case .iCloudDrive: "kTCCServiceFileProviderDomain"
-        case .fullDiskAccess, .accessibility, .screenRecording, .automation, .camera, .microphone, .computerUse: nil
+        case .fullDiskAccess, .accessibility, .screenRecording, .automation, .camera, .microphone, .computerUse, .bluetooth: nil
         }
     }
 
@@ -67,7 +71,7 @@ public nonisolated enum PermissionKind: String, Sendable, CaseIterable, Codable 
     public var usesDragHelper: Bool {
         switch self {
         case .fullDiskAccess, .accessibility, .screenRecording, .computerUse: true
-        case .automation, .camera, .microphone: false
+        case .automation, .camera, .microphone, .bluetooth: false
         case .desktopFolder, .documentsFolder, .downloadsFolder, .removableVolumes, .networkVolumes, .iCloudDrive: false
         }
     }
@@ -75,7 +79,7 @@ public nonisolated enum PermissionKind: String, Sendable, CaseIterable, Codable 
     /// Whether the grant belongs to the cmux Computer Use helper, not to cmux.
     public var heldByComputerUseHelper: Bool {
         switch self {
-        case .accessibility, .screenRecording, .computerUse: true
+        case .accessibility, .screenRecording, .computerUse, .bluetooth: true
         case .fullDiskAccess, .automation, .camera, .microphone: false
         case .desktopFolder, .documentsFolder, .downloadsFolder, .removableVolumes, .networkVolumes, .iCloudDrive: false
         }
@@ -91,6 +95,7 @@ public nonisolated enum PermissionKind: String, Sendable, CaseIterable, Codable 
         case .automation: "Privacy_Automation"
         case .camera: "Privacy_Camera"
         case .microphone: "Privacy_Microphone"
+        case .bluetooth: "Privacy_Bluetooth"
         case .desktopFolder, .documentsFolder, .downloadsFolder, .removableVolumes, .networkVolumes, .iCloudDrive:
             "Privacy_FilesAndFolders"
         }
@@ -119,6 +124,8 @@ public nonisolated enum PermissionKind: String, Sendable, CaseIterable, Codable 
             ["camera", "photo", "video", "pictur", "selfi", "scan", "qr", "call", "meet"]
         case .microphone:
             ["microphon", "mic", "voic", "speak", "talk", "dictat", "record", "audio", "call", "transcrib", "listen"]
+        case .bluetooth:
+            ["bluetooth", "iphon", "phone", "pair", "keyboard", "mous", "pointer", "tap", "devic", "control", "driv"]
         case .desktopFolder:
             ["file", "folder", "desktop", "phon", "iphon", "upload", "preview", "brows", "open"]
         case .documentsFolder:

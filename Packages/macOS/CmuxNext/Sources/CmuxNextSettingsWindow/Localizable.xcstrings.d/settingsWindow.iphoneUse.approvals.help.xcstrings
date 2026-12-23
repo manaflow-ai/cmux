@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsWindow.iphoneUse.approvals.help" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your answers when an agent asked to use an iPhone. Forget one to be asked again."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إجاباتك عندما طلب وكيل استخدام iPhone. انسَ إجابة ليُطلب منك مجددًا."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vaši odgovori kad je agent tražio da koristi iPhone. Zaboravite odgovor da vas ponovo pita."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dine svar, da en agent bad om at bruge en iPhone. Glem et svar for at blive spurgt igen."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deine Antworten, als ein Agent ein iPhone verwenden wollte. Vergiss eine, um erneut gefragt zu werden."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tus respuestas cuando un agente pidió usar un iPhone. Olvida una para que vuelva a preguntarte."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vos réponses quand un agent a demandé à utiliser un iPhone. Oubliez-en une pour être de nouveau sollicité."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le tue risposte quando un agente ha chiesto di usare un iPhone. Dimenticane una per ricevere di nuovo la domanda."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エージェントがiPhoneの使用を求めたときのあなたの回答。削除すると次回また確認されます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ចម្លើយរបស់អ្នកពេលភ្នាក់ងារសុំប្រើ iPhone។ បំភ្លេចចម្លើយមួយ ដើម្បីត្រូវបានសួរម្តងទៀត។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "에이전트가 iPhone 사용을 요청했을 때의 답변입니다. 삭제하면 다시 묻습니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Svarene dine da en agent ba om å bruke en iPhone. Glem et svar for å bli spurt igjen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Twoje odpowiedzi, gdy agent prosił o użycie iPhone’a. Zapomnij odpowiedź, aby zostać zapytanym ponownie."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Suas respostas quando um agente pediu para usar um iPhone. Esqueça uma para ser perguntado de novo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ваши ответы, когда агент просил использовать iPhone. Забудьте ответ, чтобы вас спросили снова."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "คำตอบของคุณเมื่อเอเจนต์ขอใช้ iPhone ลืมคำตอบเพื่อให้ถามอีกครั้ง"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bir ajan iPhone kullanmak istediğinde verdiğiniz yanıtlar. Yeniden sorulması için birini unutun."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ваші відповіді, коли агент просив скористатися iPhone. Забудьте відповідь, щоб вас запитали знову."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Câu trả lời của bạn khi tác nhân xin dùng một iPhone. Quên một câu trả lời để được hỏi lại."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "智能体请求使用 iPhone 时你的回答。忘记某个回答后会再次询问。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "代理程式要求使用 iPhone 時你的回答。忘記某個回答後會再次詢問。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

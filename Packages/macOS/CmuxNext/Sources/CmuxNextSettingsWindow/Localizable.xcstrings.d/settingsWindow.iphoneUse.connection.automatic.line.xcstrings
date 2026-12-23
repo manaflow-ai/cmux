@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsWindow.iphoneUse.connection.automatic.line" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cable once its steps are done, Bluetooth until then."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الكابل بعد إكمال خطواته، وBluetooth حتى ذلك الحين."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kabl kada su njegovi koraci završeni, a do tada Bluetooth."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kabel, når trinene til det er udført, og Bluetooth indtil da."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kabel, sobald dessen Schritte erledigt sind, bis dahin Bluetooth."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cable cuando se completen sus pasos y Bluetooth hasta entonces."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Câble une fois ses étapes terminées, Bluetooth d’ici là."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cavo una volta completati i suoi passaggi, Bluetooth fino ad allora."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ケーブルの手順がすべて完了したらケーブル、それまではBluetooth。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ខ្សែ នៅពេលជំហានរបស់វារួចរាល់ ហើយ Bluetooth រហូតដល់ពេលនោះ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "케이블 단계를 모두 마치면 케이블, 그 전까지는 Bluetooth."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kabel når trinnene for den er fullført, Bluetooth frem til da."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kabel po wykonaniu jego kroków, a do tego czasu Bluetooth."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cabo quando as etapas dele estiverem concluídas, Bluetooth até lá."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Кабель, когда все его шаги выполнены, а до тех пор Bluetooth."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "สายเคเบิลเมื่อทำขั้นตอนครบแล้ว และ Bluetooth จนกว่าจะถึงตอนนั้น"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adımları tamamlandığında Kablo, o zamana kadar Bluetooth."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Кабель, щойно всі його кроки виконано, а до того Bluetooth."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cáp khi các bước của nó đã xong, Bluetooth cho đến lúc đó."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "线缆的步骤全部完成后使用线缆，在此之前使用蓝牙。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "連接線的步驟全部完成後使用連接線，在此之前使用藍牙。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

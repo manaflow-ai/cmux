@@ -12,7 +12,8 @@ import PackageDescription
 //   CCmuxComputerUse         -> the cmux Computer Use C ABI header (types only; the dylib is dlopened)
 //   CmuxRemoteComputerUse    -> Wire, CCmuxComputerUse, CmuxAgentCursorKit, AppKit, ScreenCaptureKit (the Computer
 //                               Use worker: hosts libcmux_computer_use, draws the agent cursor, asks the person,
-//                               captures windows, watches for the person's takeover)
+//                               captures windows, watches for the person's takeover, and is iPhone Use's
+//                               mirroring and bluetooth hands: CoreBluetooth, AVFoundation, CoreMediaIO)
 //   CmuxRemoteScreenSharing  -> Wire, CmuxDeviceHub, CmuxVNCWebRTC, AppKit (this Mac's device, sessions, banner)
 //   cmux-remote              -> all of them (the executable in "cmux Remote.app")
 let swiftSettings: [SwiftSetting] = [
@@ -50,7 +51,10 @@ let package = Package(
             resources: [.process("Resources")],
             swiftSettings: swiftSettings,
             linkerSettings: [.linkedFramework("AppKit"), .linkedFramework("ApplicationServices"),
-                             .linkedFramework("ScreenCaptureKit"), .linkedFramework("QuartzCore"), .linkedFramework("Carbon")]
+                             .linkedFramework("ScreenCaptureKit"), .linkedFramework("QuartzCore"), .linkedFramework("Carbon"),
+                             // iPhone Use's bluetooth driver (IPhoneBluetooth.swift): the HID link and the phone's capture device.
+                             .linkedFramework("CoreBluetooth"), .linkedFramework("AVFoundation"), .linkedFramework("CoreMediaIO"),
+                             .linkedFramework("CoreMedia"), .linkedFramework("CoreImage")]
         ),
         .target(
             name: "CmuxRemoteScreenSharing",

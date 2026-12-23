@@ -12,6 +12,7 @@ import {
   CHIEFS_ROWS,
   CLOUD_SECTION_ROWS,
   COMPUTER_USE_ROWS,
+  IPHONE_USE_ROWS,
   FAVORITE_THEMES_KEY,
   HIGHLIGHT_COLOR_KEY,
   MACHINE_COLORS_KEY,
@@ -98,6 +99,8 @@ export function SectionView({
   const densityCard = [...lead, ...trail].includes("density");
   // The Computer Use card draws every computerUse.* row (mode, denied apps, switches) itself.
   const computerUseCard = [...lead, ...trail].includes("computerUse");
+  // The iPhone Use card draws iphoneUse.mode itself.
+  const iphoneUseCard = [...lead, ...trail].includes("iphoneUse");
   // CloudSectionCards draws cloud.useMyGitHubLogin inside its GitHub card.
   const cloudSectionCard = [...lead, ...trail].includes("cloudModels");
   // The Machines card draws appearance.machineColors: a color well on each machine's row.
@@ -119,6 +122,7 @@ export function SectionView({
           !(machinesCard && row.key === MACHINE_COLORS_KEY) &&
           !(!severalSpaces && SPACE_ROWS.has(row.key)) &&
           !(computerUseCard && COMPUTER_USE_ROWS.has(row.key)) &&
+          !(iphoneUseCard && IPHONE_USE_ROWS.has(row.key)) &&
           !(cloudSectionCard && CLOUD_SECTION_ROWS.has(row.key)) &&
           !(densityCard && DENSITY_CARD_ROWS.has(row.key)),
       ),

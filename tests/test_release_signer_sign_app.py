@@ -278,6 +278,22 @@ class SignAppTest(unittest.TestCase):
                          (f"{BUNDLE_ID}.share", "cmux NEXT DEV Chat"))
         self.assertEqual(stamped["NSExtension"]["NSExtensionPointIdentifier"], "com.apple.share-services")
 
+    def test_screen_sharing_helper_gets_its_entitlements(self) -> None:
+        """The Screen Sharing helper (Contents/Library/<app> Helper.app) is signed with
+        screen-sharing-helper.entitlements, as sign-cmux-bundle.sh step 2: without the camera
+        entitlement the hardened runtime refuses Camera, and an iPhone's live screen never shows."""
+        helper = "Contents/Library/cmux NEXT DEV Helper.app/Contents/MacOS/cmux-screen-sharing"
+        write(self.app / helper, b"\xcf\xfa\xed\xfe" + helper.encode())
+        write(self.app / "Contents/Library/cmux NEXT DEV Helper.app/Contents/Info.plist",
+              plistlib.dumps({"CFBundleExecutable": "cmux-screen-sharing",
+                              "CFBundleIdentifier": f"{BUNDLE_ID}.screen-sharing"}), 0o644)
+        self.run_script(CMUX_SCREEN_HELPER_STAMP_TOOL="true")
+        [sign] = self.signs(self.app)
+        want = ROOT / "scripts/cmux-next/screen-sharing-helper.entitlements"
+        self.assertEqual(sign["entitlements"].get(helper), want.read_text())
+        self.assertIs(plistlib.loads(want.read_bytes()).get("com.apple.security.device.camera"), True)
+        self.assertIn(f"{helper}:runtime", options(sign["argv"], "--code-signature-flags"))
+
     def test_bundle_is_prepared_before_it_is_signed(self) -> None:
         self.run_script()
         [sign] = self.signs(self.app)

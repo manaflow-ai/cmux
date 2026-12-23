@@ -2397,7 +2397,10 @@ struct StatusLine: View {
 
     var body: some View {
         Group {
-            switch status {
+            if let drive = AgentDriveLine.shown(workspace, status: status) {
+                AgentDriveLine(drive: drive)
+            } else {
+                switch status {
             case .needsYou:
                 if let task { Text("\(emphasis(waiting)) · \(task)") } else { emphasis(waiting) }
             case .working:
@@ -2409,6 +2412,7 @@ struct StatusLine: View {
                 Text(workspace.directory.isEmpty ? "Creating…" : Self.directoryName(workspace.directory))
             case .idle, .offline:
                 Text(Self.place(workspace, macName: macName))
+                }
             }
         }
         .font(theme.type.rowSubtitle)
@@ -2439,7 +2443,8 @@ struct StatusLine: View {
     /// Whether the line has no words: only an idle or offline row can, when
     /// it has no branch, no folder and no Mac to name.
     static func isBlank(_ workspace: Workspace, status: WorkspaceStatus, macName: String?) -> Bool {
-        switch status {
+        if AgentDriveLine.shown(workspace, status: status) != nil { return false }
+        return switch status {
         case .idle, .offline: place(workspace, macName: macName).isEmpty
         case .needsYou, .working, .done, .creating: false
         }
@@ -2447,6 +2452,7 @@ struct StatusLine: View {
 
     /// The same line for VoiceOver.
     static func words(_ workspace: Workspace, status: WorkspaceStatus, macName: String?) -> [String] {
+        if let drive = AgentDriveLine.shown(workspace, status: status) { return [drive.line] }
         let tab = workspace.agentTab(for: status)
         switch status {
         case .needsYou: return [tab?.waitingPhrase ?? "Needs you", tab?.task].compactMap(\.self)

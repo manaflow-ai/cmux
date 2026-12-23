@@ -51,7 +51,7 @@ test("the sidebar draws each section's header above its categories", async () =>
     { header: "Personal", links: ["general", "accounts", "privacy", "devices", "mobile"] },
     { header: "Look and Feel", links: ["appearance", "sidebar", "tabs", "chat"] },
     { header: "Tools", links: ["terminal", "editor", "browser", "extensions"] },
-    { header: "AI & Cloud", links: ["agents", "chief", "models", "cloud", "projects", "computerUse"] },
+    { header: "AI & Cloud", links: ["agents", "chief", "models", "cloud", "projects", "computerUse", "iphoneUse"] },
     { header: "System", links: ["notifications", "keyboard", "import", "developer", "updates"] },
   ]);
   expect(page.container.querySelector('[data-sidebar-section="more"]')).toBeNull();

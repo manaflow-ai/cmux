@@ -333,9 +333,10 @@ jobs:
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
         run: ./scripts/ci/signing-keychain.sh create
 
-      # sign-cmux-bundle.sh step 2's signature: its own app, hardened runtime, a timestamp, no
-      # entitlements. Then its designated requirement, byte for byte the Developer ID form the nightly's
-      # helper carries (ss-host-helper's ask (a)), and its bundle id and team, as cmux#47409 pins them.
+      # sign-cmux-bundle.sh step 2's signature: its own app, hardened runtime, a timestamp, and
+      # screen-sharing-helper.entitlements (Camera for an iPhone's live screen, pages' location). Then its
+      # designated requirement, byte for byte the Developer ID form the nightly's helper carries
+      # (ss-host-helper's ask (a)), and its bundle id and team, as cmux#47409 pins them.
       - name: Sign the helper as the nightly signs it
         id: signed
         env:
@@ -346,7 +347,8 @@ jobs:
           set -euo pipefail
           [[ -n "$APPLE_SIGNING_IDENTITY" ]] || { echo "::error::release-next has no APPLE_SIGNING_IDENTITY"; exit 1; }
           helper="$HELPER"
-          ./scripts/codesign-retry.sh --force --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$helper"
+          ./scripts/codesign-retry.sh --force --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" \
+            --entitlements scripts/cmux-next/screen-sharing-helper.entitlements "$helper"
           /usr/bin/codesign --verify --strict --deep --verbose=2 "$helper"
           team="$(/usr/bin/codesign -dv "$helper" 2>&1 | sed -n 's/^TeamIdentifier=//p')"
           if [[ -n "${APPLE_TEAM_ID:-}" && "$team" != "$APPLE_TEAM_ID" ]]; then

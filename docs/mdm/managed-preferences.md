@@ -103,6 +103,8 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `computerUse.whileLocked` | boolean | `false` |  | Keep Working While Locked. Agents keep seeing and using app windows while this Mac is locked. Anything that needs the desktop or the pointer waits for you to unlock. |
 | `computerUse.menus` | string | `"open"` | `open`, `refuse` | Menus in Background Apps. Agents may open pop-up and context menus of apps in the background to choose an item. Menu bar menus never open in the background. |
 | `computerUse.allowForeground` | boolean | `false` |  | Allow Foreground Input. Advanced. Agents may bring an app to the front and move your pointer when it takes no background input. |
+| `iphoneUse.mode` | string | `"approvedPhones"` | `approvedPhones`, `askEveryTime`, `fullAccess`, `off` | iPhone Use. What agents may do with the iPhones connected to this Mac. Under Approved Phones, each iPhone asks the first time. |
+| `iphoneUse.connection` | string | `"automatic"` | `automatic`, `cable`, `bluetooth` | Connection. How cmux reaches your iPhone. Automatic uses Cable once its steps are done, and Bluetooth until then. |
 | `freeModel.enabled` | boolean | `true` |  | Free AI Model Without Sign-In. Agents can use the free cmux model while signed out. cmux checks this is a real Mac. |
 | `sessions.keepAwake` | string | `"pluggedIn"` | `off`, `pluggedIn`, `always` | Keep Mac Awake While Agents Work. Stops idle sleep while an agent works. Closing the lid still sleeps the Mac. |
 | `sessions.keepAwakeWhenLocked` | boolean | `false` |  | Keep Agents Running While Locked. While your Mac is locked, it stays awake for an agent that is working, even on battery, for up to 2 hours. Closing the lid on battery still puts it to sleep. |

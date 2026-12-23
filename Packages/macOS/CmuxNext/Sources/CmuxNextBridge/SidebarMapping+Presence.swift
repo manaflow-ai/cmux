@@ -21,9 +21,8 @@ extension SidebarMapping {
                 activity: shown,
                 target: Self.target(path: presence.path, line: presence.line),
                 tab: TabID(tab.id),
-                // Computer Use stops through its host; a browser stops with its agent chat's turn. A terminal
-                // agent's browser use stops in its terminal, where Go to takes the person.
-                canStop: shown == .computerUse || (shown == .browsing && tab.agentSession != nil)
+                // Computer Use and iPhone Use stop through their hosts; a browser with its agent chat's turn (a terminal agent's in its terminal).
+                canStop: shown == .computerUse || shown == .phoneUse || (shown == .browsing && tab.agentSession != nil)
             )
         }
     }
@@ -57,6 +56,7 @@ extension SidebarMapping {
         case .running: .running
         case .browsing: .browsing
         case .computerUse: .computerUse
+        case .phoneUse: .phoneUse
         case .waiting: .waiting
         }
     }

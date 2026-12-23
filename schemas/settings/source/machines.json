@@ -1,5 +1,5 @@
 {
-  "$comment": "Settings rows of this Mac's machines, phones, Cloud and connectors (Computer Use, free model, SSH links, Cloud workspaces, worktree and build cache cleanup, iPhone, Mac Screen, cmux Remote, Device Hub, iMessage). Each list is one run of rows in SettingsSchema.all; gen-settings-sources.py writes the Swift (SettingsSchema+Machines*.generated.swift).",
+  "$comment": "Settings rows of this Mac's machines, phones, Cloud and connectors (Computer Use, iPhone Use, free model, SSH links, Cloud workspaces, worktree and build cache cleanup, iPhone, Mac Screen, cmux Remote, Device Hub, iMessage). Each list is one run of rows in SettingsSchema.all; gen-settings-sources.py writes the Swift (SettingsSchema+Machines*.generated.swift).",
   "lists": [
     {
       "name": "computerUse",
@@ -456,6 +456,137 @@
             "pointer",
             "advanced",
             "background"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "iphoneUse",
+      "section": "general",
+      "group": {
+        "key": "settings.group.iphoneUse",
+        "text": "iPhone Use"
+      },
+      "rows": [
+        {
+          "key": "iphoneUse.mode",
+          "name": "iphoneUseMode",
+          "note": "How much agents may do with the real iPhones connected to this Mac (iPhone Use); the raw values are cmux-phone-core's (iphone_use::Mode). iPhone Use drives real iPhones only; simulators are Computer Use's (the owner, 2026-12-11).",
+          "title": {
+            "key": "settings.iphoneUse.mode",
+            "text": "iPhone Use"
+          },
+          "help": {
+            "key": "settings.iphoneUse.mode.help",
+            "text": "What agents may do with the iPhones connected to this Mac. Under Approved Phones, each iPhone asks the first time."
+          },
+          "summary": {
+            "key": "settings.iphoneUse.mode.summary",
+            "text": "What agents may do with your phones"
+          },
+          "kind": "choice",
+          "choices": [
+            {
+              "value": "approvedPhones",
+              "title": {
+                "key": "settings.iphoneUse.mode.approvedPhones",
+                "text": "Approved Phones"
+              }
+            },
+            {
+              "value": "askEveryTime",
+              "title": {
+                "key": "settings.iphoneUse.mode.askEveryTime",
+                "text": "Ask Every Time"
+              }
+            },
+            {
+              "value": "fullAccess",
+              "title": {
+                "key": "settings.iphoneUse.mode.fullAccess",
+                "text": "Full Access"
+              }
+            },
+            {
+              "value": "off",
+              "title": {
+                "key": "settings.iphoneUse.mode.off",
+                "text": "Off"
+              }
+            }
+          ],
+          "default": "approvedPhones",
+          "swift_enum": {
+            "name": "IPhoneUseMode",
+            "generated": true
+          },
+          "keywords": [
+            "iphone use",
+            "iphone",
+            "phone",
+            "simulator",
+            "agents",
+            "automation",
+            "access",
+            "permission",
+            "approve"
+          ]
+        },
+        {
+          "key": "iphoneUse.connection",
+          "name": "iphoneUseConnection",
+          "note": "How cmux reaches a real iPhone: Cable (live screen, touches, buttons and keys over the USB cable through Xcode's CoreDevice) or Bluetooth (this Mac as a Bluetooth keyboard and pointer, AssistiveTouch on the phone). One value for the Mac, not per phone: Automatic decides per phone from that phone's Cable checks. The raw values and the choice are cmux-phone-core's (connection::Preference, connection::choose). Under iphoneUse.*, so person-only like iphoneUse.mode.",
+          "title": {
+            "key": "settings.iphoneUse.connection",
+            "text": "Connection"
+          },
+          "help": {
+            "key": "settings.iphoneUse.connection.help",
+            "text": "How cmux reaches your iPhone. Automatic uses Cable once its steps are done, and Bluetooth until then."
+          },
+          "summary": {
+            "key": "settings.iphoneUse.connection.summary",
+            "text": "Cable or Bluetooth for your iPhone"
+          },
+          "kind": "choice",
+          "choices": [
+            {
+              "value": "automatic",
+              "title": {
+                "key": "settings.iphoneUse.connection.automatic",
+                "text": "Automatic"
+              }
+            },
+            {
+              "value": "cable",
+              "title": {
+                "key": "settings.iphoneUse.connection.cable",
+                "text": "Cable"
+              }
+            },
+            {
+              "value": "bluetooth",
+              "title": {
+                "key": "settings.iphoneUse.connection.bluetooth",
+                "text": "Bluetooth"
+              }
+            }
+          ],
+          "default": "automatic",
+          "swift_enum": {
+            "name": "IPhoneUseConnection",
+            "generated": true
+          },
+          "keywords": [
+            "iphone use",
+            "iphone",
+            "phone",
+            "cable",
+            "usb",
+            "bluetooth",
+            "xcode",
+            "developer mode",
+            "connection"
           ]
         }
       ]

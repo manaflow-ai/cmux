@@ -14,7 +14,7 @@
 namespace cmux::raw {
 
 inline constexpr std::uint32_t kMuxProtocolVersion = 12U;
-inline constexpr std::string_view kProtocolIrSha256 = "075588b7b320e7803c1a67dc7e8b8f1759dd222094ceb0a32d6ea0b2ea59fbb8";
+inline constexpr std::string_view kProtocolIrSha256 = "a95eb3f76c872b09781698ae60ac7e9e1b0fd74052c7a00e52ed26473d0f7ce7";
 
 struct ActivitySnapshot;
 struct ActivitySubscribeResult;
@@ -943,6 +943,7 @@ enum class AgentPresenceActivity {
     running,
     browsing,
     computer_use,
+    phone_use,
     waiting,
 };
 

@@ -57,6 +57,7 @@
     "CmuxNextKeepAwake": {"layer": "service"},
     "CmuxNextLaunchImages": {"layer": "ui"},
     "CmuxNextPhoneAccess": {"layer": "service"},
+    "CmuxNextPhoneActions": {"layer": "ui", "mixes": ["service"]},
     "CmuxNextComputerUse": {"layer": "service"},
     "CmuxNextComputerUsePreview": {"layer": "ui"},
     "CmuxNextStash": {"layer": "service"},

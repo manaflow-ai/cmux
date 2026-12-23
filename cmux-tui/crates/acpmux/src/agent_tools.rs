@@ -81,6 +81,7 @@ mod family_trim;
 pub mod project_mcp;
 #[cfg(unix)]
 pub mod shared_servers;
+mod skill_files;
 mod upstreams;
 
 pub use claude_plugin_dirs::{CLAUDE_PLUGIN_DIRS_ENV, without_cmux_tui_plugins};
@@ -90,6 +91,7 @@ pub use codex_aliases::{
 pub use family_trim::{
     ANTIGRAVITY_TRIMMED_SERVERS, harness_family, is_codex, trimmed_servers_for_family,
 };
+use skill_files::SKILL_FILES;
 pub use upstreams::{HTTP_FIELD, SHARED_FIELD, takes_http};
 
 /// Directory that overrides where the cmux binaries are looked up.
@@ -357,78 +359,10 @@ pub fn cmux_server(cmux: &Path, all_tools: bool, settings_file: &Path) -> McpSer
 /// The plugin name Claude Code shows before each skill (`cmux:cmux-browser`).
 pub const PLUGIN_NAME: &str = "cmux";
 
-/// The skill files, as `(path inside the plugin's skills/, text)`.
 /// The rich-output deck template, shared with `cmux md deck` (`cmux-tui` `md_deck.rs`) so the
 /// binary carries one copy. `static`, not `const`: each `const` use can emit its own copy.
 pub static RICH_OUTPUT_DECK_HTML: &str =
     include_str!("../skills/cmux-rich-output/templates/deck.html");
-
-static SKILL_FILES: &[(&str, &str)] = &[
-    ("cmux-browser/SKILL.md", include_str!("../../../../skills/cmux-browser/SKILL.md")),
-    ("cmux-browser/references/repl-guide.md", include_str!("../../cmux-browser-host/js/guide.md")),
-    (
-        "cmux-browser/references/authentication.md",
-        include_str!("../../../../skills/cmux-browser/references/authentication.md"),
-    ),
-    (
-        "cmux-browser/references/commands.md",
-        include_str!("../../../../skills/cmux-browser/references/commands.md"),
-    ),
-    (
-        "cmux-browser/references/proxy-support.md",
-        include_str!("../../../../skills/cmux-browser/references/proxy-support.md"),
-    ),
-    (
-        "cmux-browser/references/session-management.md",
-        include_str!("../../../../skills/cmux-browser/references/session-management.md"),
-    ),
-    (
-        "cmux-browser/references/snapshot-refs.md",
-        include_str!("../../../../skills/cmux-browser/references/snapshot-refs.md"),
-    ),
-    (
-        "cmux-browser/references/surface-discovery.md",
-        include_str!("../../../../skills/cmux-browser/references/surface-discovery.md"),
-    ),
-    (
-        "cmux-browser/references/video-recording.md",
-        include_str!("../../../../skills/cmux-browser/references/video-recording.md"),
-    ),
-    (
-        "cmux-browser/templates/authenticated-session.sh",
-        include_str!("../../../../skills/cmux-browser/templates/authenticated-session.sh"),
-    ),
-    (
-        "cmux-browser/templates/capture-workflow.sh",
-        include_str!("../../../../skills/cmux-browser/templates/capture-workflow.sh"),
-    ),
-    (
-        "cmux-browser/templates/form-automation.sh",
-        include_str!("../../../../skills/cmux-browser/templates/form-automation.sh"),
-    ),
-    ("cmux-computer-use/SKILL.md", include_str!("../../../../skills/cmux-computer-use/SKILL.md")),
-    ("cmux-customization/SKILL.md", include_str!("../../../../skills/cmux-customization/SKILL.md")),
-    (
-        "cmux-customization/references/examples.md",
-        include_str!("../../../../skills/cmux-customization/references/examples.md"),
-    ),
-    (
-        "cmux-customization/references/local-app-views.md",
-        include_str!("../../../../skills/cmux-customization/references/local-app-views.md"),
-    ),
-    (
-        "cmux-customization/references/viewer-types.md",
-        include_str!("../../../../skills/cmux-customization/references/viewer-types.md"),
-    ),
-    ("cmux-native-pane/SKILL.md", include_str!("../../../../skills/cmux-native-pane/SKILL.md")),
-    // Diagrams, charts, math, decks, documents and opening pages beside the chat (hq
-    // docs/design/next-rich-output.md). The deck template is a file the agent copies.
-    ("cmux-rich-output/SKILL.md", include_str!("../skills/cmux-rich-output/SKILL.md")),
-    ("cmux-rich-output/templates/deck.html", RICH_OUTPUT_DECK_HTML),
-    ("agents/SKILL.md", include_str!("../skills/agents/SKILL.md")),
-    // When and how to ask for one root command (`request_elevation`, `hub/elevation.rs`).
-    ("cmux-sudo/SKILL.md", include_str!("../skills/cmux-sudo/SKILL.md")),
-];
 
 /// The skills that are only about one MCP server's tools, and that server. A session without
 /// the server gets no listing for the skill: each listing is in every turn's prompt, and a

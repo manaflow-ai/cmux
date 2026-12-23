@@ -2470,6 +2470,39 @@
         ],
         "groups" : [
           {
+            "key" : "settings.group.iphoneUse",
+            "rows" : [
+              "iphoneUse.mode",
+              "iphoneUse.connection"
+            ],
+            "title" : {
+              "key" : "settings.group.iphoneUse",
+              "text" : "iPhone Use"
+            }
+          }
+        ],
+        "id" : "iphoneUse",
+        "lead" : [
+          "iphoneUse"
+        ],
+        "symbol" : "iphone",
+        "title" : {
+          "key" : "settings.category.iphoneUse",
+          "text" : "iPhone Use"
+        },
+        "trail" : [
+
+        ]
+      },
+      {
+        "actions" : [
+
+        ],
+        "aliases" : [
+
+        ],
+        "groups" : [
+          {
             "key" : "settings.group.mcpServers",
             "rows" : [
               "agents.mcpServers.enabled"
@@ -3001,6 +3034,7 @@
           "newTab",
           "menus",
           "computerUse",
+          "iphoneUse",
           "mcpServers",
           "extensions",
           "keys",
@@ -16243,6 +16277,340 @@
       "title" : {
         "key" : "settings.computerUse.allowForeground",
         "text" : "Allow Foreground Input"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
+        "approvedPhones",
+        "askEveryTime",
+        "fullAccess",
+        "off"
+      ],
+      "agent_refusal" : "userOnly",
+      "agent_settable" : false,
+      "choices" : [
+        {
+          "title" : {
+            "key" : "settings.iphoneUse.mode.approvedPhones",
+            "text" : "Approved Phones"
+          },
+          "value" : "approvedPhones"
+        },
+        {
+          "title" : {
+            "key" : "settings.iphoneUse.mode.askEveryTime",
+            "text" : "Ask Every Time"
+          },
+          "value" : "askEveryTime"
+        },
+        {
+          "title" : {
+            "key" : "settings.iphoneUse.mode.fullAccess",
+            "text" : "Full Access"
+          },
+          "value" : "fullAccess"
+        },
+        {
+          "title" : {
+            "key" : "settings.iphoneUse.mode.off",
+            "text" : "Off"
+          },
+          "value" : "off"
+        }
+      ],
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : "approvedPhones",
+      "default_label" : null,
+      "group" : {
+        "key" : "settings.group.iphoneUse",
+        "text" : "iPhone Use"
+      },
+      "help" : {
+        "key" : "settings.iphoneUse.mode.help",
+        "text" : "What agents may do with the iPhones connected to this Mac. Under Approved Phones, each iPhone asks the first time."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "iphoneUse.mode",
+      "keywords" : [
+        "iphone use",
+        "iphone",
+        "phone",
+        "simulator",
+        "agents",
+        "automation",
+        "access",
+        "permission",
+        "approve"
+      ],
+      "kind" : "choice",
+      "page_hidden" : false,
+      "path" : [
+        "iphoneUse",
+        "mode"
+      ],
+      "placeholder" : null,
+      "refuses" : [
+        "__not_a_choice__",
+        1,
+        true
+      ],
+      "section" : "general",
+      "summary" : {
+        "key" : "settings.iphoneUse.mode.summary",
+        "text" : "What agents may do with your phones"
+      },
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get"
+          ],
+          "reason" : "agent_settable_false",
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "options",
+          "offered" : true,
+          "operations" : [
+
+          ],
+          "reason" : null,
+          "row" : "setting:iphoneUse.mode"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.iphoneUse.mode",
+        "text" : "iPhone Use"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
+        "automatic",
+        "cable",
+        "bluetooth"
+      ],
+      "agent_refusal" : "userOnly",
+      "agent_settable" : false,
+      "choices" : [
+        {
+          "title" : {
+            "key" : "settings.iphoneUse.connection.automatic",
+            "text" : "Automatic"
+          },
+          "value" : "automatic"
+        },
+        {
+          "title" : {
+            "key" : "settings.iphoneUse.connection.cable",
+            "text" : "Cable"
+          },
+          "value" : "cable"
+        },
+        {
+          "title" : {
+            "key" : "settings.iphoneUse.connection.bluetooth",
+            "text" : "Bluetooth"
+          },
+          "value" : "bluetooth"
+        }
+      ],
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : "automatic",
+      "default_label" : null,
+      "group" : {
+        "key" : "settings.group.iphoneUse",
+        "text" : "iPhone Use"
+      },
+      "help" : {
+        "key" : "settings.iphoneUse.connection.help",
+        "text" : "How cmux reaches your iPhone. Automatic uses Cable once its steps are done, and Bluetooth until then."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "iphoneUse.connection",
+      "keywords" : [
+        "iphone use",
+        "iphone",
+        "phone",
+        "cable",
+        "usb",
+        "bluetooth",
+        "xcode",
+        "developer mode",
+        "connection"
+      ],
+      "kind" : "choice",
+      "page_hidden" : false,
+      "path" : [
+        "iphoneUse",
+        "connection"
+      ],
+      "placeholder" : null,
+      "refuses" : [
+        "__not_a_choice__",
+        1,
+        true
+      ],
+      "section" : "general",
+      "summary" : {
+        "key" : "settings.iphoneUse.connection.summary",
+        "text" : "Cable or Bluetooth for your iPhone"
+      },
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get"
+          ],
+          "reason" : "agent_settable_false",
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "options",
+          "offered" : true,
+          "operations" : [
+
+          ],
+          "reason" : null,
+          "row" : "setting:iphoneUse.connection"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.iphoneUse.connection",
+        "text" : "Connection"
       },
       "validation" : "portable"
     },

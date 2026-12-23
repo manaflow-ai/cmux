@@ -352,8 +352,8 @@ public struct CmuxConfigSnapshot: Sendable, Equatable {
     public var keyboardStyle = KeyboardStyleSettings()
     /// `updates.*`: automatic update behavior (R114).
     public var updates = UpdatesSettings()
-    /// `computerUse.*`: whether cmux starts the signed Computer Use helper.
-    public var computerUse = ComputerUseSettings()
+    /// `computerUse.*`: whether cmux starts the signed Computer Use helper; `iphoneUse.*`: what agents may do with iPhones.
+    public var computerUse = ComputerUseSettings(), iphoneUse = IPhoneUseSettings()
     /// `freeModel.*`: the free AI model while signed out (cx-ds09i).
     public var freeModel = FreeModelSettings()
     /// `sessions.*`: what this Mac does while agents work (keep awake).
@@ -533,14 +533,13 @@ public struct CmuxConfigSnapshot: Sendable, Equatable {
         snapshot.workspaceHibernation = WorkspaceHibernationSettings.parse(root, diagnostics: &snapshot.diagnostics)
         snapshot.parseHistory(root)
         snapshot.parseNavigationHistory(root)
-        let (appLanguage, appLanguageDiagnostic) = AppLanguageSetting.parse(root)
-        snapshot.appLanguage = appLanguage
-        if let appLanguageDiagnostic { snapshot.diagnostics.append(appLanguageDiagnostic) }
+        snapshot.appLanguage = AppLanguageSetting.parse(root, diagnostics: &snapshot.diagnostics)
         snapshot.notifications = NotificationConfigParser.parse(root, diagnostics: &snapshot.diagnostics)
         snapshot.feedGitHub = FeedGitHubSettings.parse(root, diagnostics: &snapshot.diagnostics)
         snapshot.updates = UpdatesSettings.parse(root, diagnostics: &snapshot.diagnostics)
         snapshot.announcements = AnnouncementsSettings.parse(root, diagnostics: &snapshot.diagnostics)
         snapshot.computerUse = ComputerUseSettings.parse(root, diagnostics: &snapshot.diagnostics)
+        snapshot.iphoneUse = IPhoneUseSettings.parse(root, diagnostics: &snapshot.diagnostics)
         snapshot.freeModel = FreeModelSettings.parse(root, diagnostics: &snapshot.diagnostics)
         snapshot.sessions = SessionSettings.parse(root, diagnostics: &snapshot.diagnostics)
         snapshot.subsessions = SubsessionSettings.parse(root, diagnostics: &snapshot.diagnostics)

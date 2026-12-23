@@ -190,18 +190,83 @@ pub fn swift_double(value: f64) -> String {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum AndroidInput {
-    Tap { x: f64, y: f64 },
-    Swipe { from_x: f64, from_y: f64, to_x: f64, to_y: f64, seconds: f64 },
-    Text { text: String },
-    Button { button: PhoneButton },
-    OpenUrl { url: String },
-    Appearance { dark: bool },
-    Location { latitude: f64, longitude: f64 },
-    Locale { identifier: String },
-    Install { path: String },
-    Launch { package: String },
+    Tap {
+        x: f64,
+        y: f64,
+    },
+    Swipe {
+        from_x: f64,
+        from_y: f64,
+        to_x: f64,
+        to_y: f64,
+        seconds: f64,
+    },
+    Text {
+        text: String,
+    },
+    Button {
+        button: PhoneButton,
+    },
+    OpenUrl {
+        url: String,
+    },
+    Appearance {
+        dark: bool,
+    },
+    Location {
+        latitude: f64,
+        longitude: f64,
+    },
+    Locale {
+        identifier: String,
+    },
+    Install {
+        path: String,
+    },
+    Launch {
+        package: String,
+    },
     Pasteboard,
     SoftwareKeyboard,
+    /// Two taps in quick succession at one point.
+    DoubleTap {
+        x: f64,
+        y: f64,
+    },
+    /// A touch held at one point for `seconds`.
+    LongPress {
+        x: f64,
+        y: f64,
+        seconds: f64,
+    },
+    /// Down at `from`, still for `hold` seconds, then moved to `to` over `seconds`.
+    Drag {
+        from_x: f64,
+        from_y: f64,
+        to_x: f64,
+        to_y: f64,
+        seconds: f64,
+        #[serde(default)]
+        hold: f64,
+    },
+    /// A named key with modifiers held, pressed `repeat` times.
+    Key {
+        key: crate::keys::PhoneKey,
+        #[serde(default)]
+        modifiers: Vec<crate::keys::KeyModifier>,
+        #[serde(default = "one")]
+        repeat: u32,
+    },
+}
+
+fn one() -> u32 {
+    1
+}
+
+/// Milliseconds of a gesture's `seconds`, for `adb shell input`.
+fn millis(seconds: f64) -> String {
+    let seconds = if seconds.is_finite() { seconds.max(0.0) } else { 0.0 };
+    ((seconds * 1000.0).round() as i64).to_string()
 }
 
 /// One `adb -s SERIAL <args>` call the input runs, with its name for errors
@@ -309,5 +374,42 @@ pub fn input_calls(
             &["shell", "monkey", "-p", package, "-c", "android.intent.category.LAUNCHER", "1"],
             "adb monkey",
         )],
+        AndroidInput::DoubleTap { x, y } => {
+            let tap =
+                call(&["shell", "input", "tap", &px(*x, scale), &px(*y, scale)], "adb input tap");
+            vec![tap.clone(), tap]
+        }
+        // A swipe that stays put is a long press.
+        AndroidInput::LongPress { x, y, seconds } => {
+            let (x, y) = (px(*x, scale), px(*y, scale));
+            vec![call(
+                &["shell", "input", "swipe", &x, &y, &x, &y, &millis(*seconds)],
+                "adb input swipe",
+            )]
+        }
+        AndroidInput::Drag { from_x, from_y, to_x, to_y, seconds, hold } => vec![call(
+            &[
+                "shell",
+                "input",
+                "draganddrop",
+                &px(*from_x, scale),
+                &px(*from_y, scale),
+                &px(*to_x, scale),
+                &px(*to_y, scale),
+                &millis(seconds + hold),
+            ],
+            "adb input draganddrop",
+        )],
+        AndroidInput::Key { key, modifiers, repeat } => {
+            // `input keyevent` takes no held modifiers.
+            if !modifiers.is_empty() {
+                return Err(unsupported("key"));
+            }
+            let code = key.android_keycode();
+            let count = (*repeat).clamp(1, crate::keys::MAX_REPEAT) as usize;
+            let mut args = vec!["shell", "input", "keyevent"];
+            args.extend(std::iter::repeat_n(code, count));
+            vec![call(&args, "adb input keyevent")]
+        }
     })
 }

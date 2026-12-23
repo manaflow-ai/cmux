@@ -100,11 +100,8 @@ import {
   type ConnectionsState,
   type ArchivedRun,
   type ArchivedState,
-  type HelperAppsRun,
-  type HelperAppsState,
   type ChecklistFact,
   type PreviousBuild,
-  type ClassicSwitch,
   type HistoryMutationResult,
   type DeveloperTokensRun,
   type DeveloperTokensState,
@@ -115,6 +112,9 @@ import {
   type CloudEnvironmentCall,
   type CloudEnvironmentsRun,
   type CloudEnvironmentsState,
+  type HelperAppsRun,
+  type HelperAppsState,
+  type ClassicSwitch,
   type GitHubConnectionState,
   type GitHubIdentity,
   type WebKitRuleSite,
@@ -3218,6 +3218,13 @@ export class MockSettingsProvider {
   private runProfileAction(action: string, args: Params, target: string | undefined): void {
     if (action === "computerUse.approval.forget" || action === "computerUse.approval.set") {
       this.runApprovalAction(action, args);
+      return;
+    }
+    if (action === "phone.approval.forget") {
+      const iphoneUse = this.host.iphone_use;
+      if (!iphoneUse) return;
+      const approvals = (iphoneUse.approvals ?? []).filter((approval) => approval.phone_id !== args.phone);
+      this.setHost({ ...this.host, iphone_use: { ...iphoneUse, approvals } });
       return;
     }
     const id = target?.startsWith("browser-profile:") ? target.slice("browser-profile:".length) : null;

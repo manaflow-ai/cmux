@@ -20962,10 +20962,20 @@
     },
     {
       "arguments" : [
-
+        {
+          "isAskedInPalette" : false,
+          "isRequired" : false,
+          "isSuppliedByTarget" : false,
+          "isTargetDescription" : false,
+          "isTargetName" : false,
+          "kind" : "string",
+          "name" : "device",
+          "suggestions" : null,
+          "title" : "Phone"
+        }
       ],
       "category" : "pane",
-      "cliName" : "pane new-simulator",
+      "cliName" : "pane new-phone",
       "computed" : {
         "canonical_action_id" : "palette.newSimulatorPane",
         "cli" : true,
@@ -20991,7 +21001,10 @@
       "keywords" : [
         "ios",
         "simulator",
-        "xcode"
+        "xcode",
+        "iphone",
+        "phone",
+        "device"
       ],
       "mainMenu" : "view",
       "opensWorkspaceContent" : false,
@@ -21020,7 +21033,7 @@
       "targets" : [
         "pane"
       ],
-      "title" : "New Simulator Pane",
+      "title" : "New Phone Pane",
       "waitsForKeyedCreate" : false,
       "waitsForPerson" : false,
       "waitsForResult" : false

@@ -17,8 +17,8 @@ Why: the NIGHTLY runs screen sharing only from Contents/Library/<app name> Helpe
 the daemon never fall back to `bin/cmux rd serve` once a helper is bundled), so a commit that changes the
 cmux-rd host is read back live only with its own helper. cmux-tui-team-signed.yml builds that helper
 (build-screen-sharing-helper.sh, keyed by the source of cmux-rd-host's crates), signs it as the NIGHTLY
-signs its helper (sign-cmux-bundle.sh step 2: hardened runtime, a timestamp, no entitlements, the
-release-next Developer ID identity), and publishes it here:
+signs its helper (sign-cmux-bundle.sh step 2: hardened runtime, a timestamp,
+screen-sharing-helper.entitlements, the release-next Developer ID identity), and publishes it here:
 
     cmux-tui/screen-sharing-helper/KEY/SHA256/cmux-screen-sharing-helper-aarch64-apple-darwin.zip  write-once
     cmux-tui/screen-sharing-helper/KEY/helper.json   written last, once: the zip's sha256, size, bundle id,

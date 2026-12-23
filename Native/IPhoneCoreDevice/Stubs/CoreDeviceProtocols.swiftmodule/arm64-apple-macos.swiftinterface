@@ -1,0 +1,12 @@
+// swift-interface-format-version: 1.0
+// swift-module-flags: -target arm64-apple-macos14.0 -enable-library-evolution -swift-version 5 -enforce-exclusivity=checked -module-name CoreDeviceProtocols
+// Hand-written declarations of the few Xcode CoreDevice symbols the iPhone cable shim calls. Every name here must
+// mangle to a symbol the installed framework exports; Native/IPhoneCoreDevice/check-symbols.sh proves it.
+import Foundation
+import Swift
+
+public struct DeviceInfo {
+  public var identifier: Foundation.UUID { get }
+  public var name: Swift.String? { get }
+  public var udid: Swift.String? { get }
+}

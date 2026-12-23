@@ -239,7 +239,11 @@ public extension PageDescriptor {
                   // Agents > Computer Use card (ComputerUseSetup).
                   "palette.computerUse.setup", "palette.computerUse.accessibility", "palette.computerUse.screenRecording", "palette.computerUse.restart",
                   // Settings › Computer Use › Saved Approvals (the person's own forget / always / never).
-                  "computerUse.approval.forget", "computerUse.approval.set",
+                  "computerUse.approval.forget", "computerUse.approval.set", "phone.approval.forget",
+                  // Settings › iPhone Use: Allow Bluetooth asks for the one Bluetooth permission (no change of its own).
+                  "phone.allowBluetooth",
+                  // Settings › iPhone Use › Cable: Allow Camera / Open Camera Settings for the live screen (person-backed below).
+                  "phone.allowCamera",
                   // Settings › Import's cards (CmuxNextImportCards): a card's button, and Import from Browser.
                   "import.card", "importFromBrowser",
                   // Settings › Accounts › Billing: Manage Billing (portal) and Choose Plan / Upgrade (checkout).
@@ -250,8 +254,9 @@ public extension PageDescriptor {
         // Grant Access on the Computer Use card is the person's own click: only that starts the grant's
         // Allow in the guided window (OnboardingService.showComputerUse, `byPerson`); script alone opens it only.
         // The click must be the HID system's (`personBackedActions`): a posted click on Grant Access is refused.
-        gestureActions: ["remote.newGroup", "palette.computerUse.accessibility", "palette.computerUse.screenRecording"],
-        personBackedActions: ["palette.computerUse.accessibility", "palette.computerUse.screenRecording"],
+        // Allow Camera (Settings › iPhone Use) is the same: only the person's own HID click asks macOS for Camera.
+        gestureActions: ["remote.newGroup", "palette.computerUse.accessibility", "palette.computerUse.screenRecording", "phone.allowCamera"],
+        personBackedActions: ["palette.computerUse.accessibility", "palette.computerUse.screenRecording", "phone.allowCamera"],
         confirmedOps: [
             "cmux.cloud.machine.delete": .delete,
             "cmux.cloud.snapshot.delete": .delete,

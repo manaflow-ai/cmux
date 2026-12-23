@@ -9391,10 +9391,14 @@
     },
     {
       "args" : [
-
+        {
+          "kind" : "string",
+          "name" : "device",
+          "required" : false
+        }
       ],
       "cli" : "offered",
-      "cli_name" : "pane new-simulator",
+      "cli_name" : "pane new-phone",
       "context_menu" : "pointerMenuTrim",
       "context_menus" : [
 
@@ -9416,8 +9420,8 @@
         "title_table" : "Localizable"
       },
       "palette_suggested" : null,
-      "title" : "New Simulator Pane",
-      "title_key" : "action.palette.newSimulatorPane",
+      "title" : "New Phone Pane",
+      "title_key" : "action.palette.newPhonePane",
       "title_table" : "ActionCatalog"
     },
     {

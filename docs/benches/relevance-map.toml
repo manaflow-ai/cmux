@@ -1088,6 +1088,10 @@ name = "Native:DiffSidecar"
 paths = ["Native/DiffSidecar/**"]
 
 [[unit]]
+name = "Native:IPhoneCoreDevice"
+paths = ["Native/IPhoneCoreDevice/**"]
+
+[[unit]]
 name = "Native:OptChat"
 paths = ["Native/OptChat/**"]
 
@@ -6099,6 +6103,10 @@ name = "scripts:ios-live"
 paths = ["scripts/ios-live/**"]
 
 [[unit]]
+name = "scripts:iphone-use"
+paths = ["scripts/iphone-use/**"]
+
+[[unit]]
 name = "scripts:journeys"
 paths = ["scripts/journeys/**"]
 
@@ -6272,6 +6280,10 @@ paths = ["skills/cmux-hot-loop/**"]
 [[unit]]
 name = "skills:cmux-ios"
 paths = ["skills/cmux-ios/**"]
+
+[[unit]]
+name = "skills:cmux-iphone-use"
+paths = ["skills/cmux-iphone-use/**"]
 
 [[unit]]
 name = "skills:cmux-keyboard-shortcuts"
@@ -7123,6 +7135,10 @@ paths = ["cmux-next-ios/NotificationContent/**"]
 [[unit]]
 name = "cmux-next-ios:NotificationService"
 paths = ["cmux-next-ios/NotificationService/**"]
+
+[[unit]]
+name = "cmux-next-ios:PhoneDriverRunner"
+paths = ["cmux-next-ios/PhoneDriverRunner/**"]
 
 [[unit]]
 name = "cmux-next-ios:ShareExtension"

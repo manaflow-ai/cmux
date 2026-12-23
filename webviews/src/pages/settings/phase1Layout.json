@@ -20,7 +20,7 @@
     {
       "id": "ai",
       "label": "AI & Cloud",
-      "categories": ["agents", "chief", "models", "cloud", "projects", "computerUse"]
+      "categories": ["agents", "chief", "models", "cloud", "projects", "computerUse", "iphoneUse"]
     },
     {
       "id": "system",
@@ -1922,6 +1922,10 @@
       "cut": []
     },
     "computerUse": {
+      "sections": [],
+      "cut": []
+    },
+    "iphoneUse": {
       "sections": [],
       "cut": []
     },

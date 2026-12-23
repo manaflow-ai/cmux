@@ -57,8 +57,8 @@
     },
     {
       "path": "AgentPresenceActivity.java",
-      "sha256": "3a4e09b8305370e5ed01bc0de1e4625beeb68c8cdbfbb4f721ae302b68cb8250",
-      "size": 1067
+      "sha256": "75992727d3b44cd31ff1f5dfdcbefa388f8cf13c983f355cbd99666df820e2a0",
+      "size": 1095
     },
     {
       "path": "AgentPresenceChangedEvent.java",
@@ -2422,7 +2422,7 @@
     },
     {
       "path": "Protocol.java",
-      "sha256": "6df6e83db08d798302722a65b4b2d144849cea36e87057c271cec0f90abe4394",
+      "sha256": "aa9c04137e3cdfc70cf502ef8044fbc1464539811dd3abe90683fbb1ff59a90e",
       "size": 8835
     },
     {
@@ -4042,7 +4042,7 @@
     }
   ],
   "format": 1,
-  "ir_sha256": "075588b7b320e7803c1a67dc7e8b8f1759dd222094ceb0a32d6ea0b2ea59fbb8",
+  "ir_sha256": "a95eb3f76c872b09781698ae60ac7e9e1b0fd74052c7a00e52ed26473d0f7ce7",
   "language": "java",
   "mux_protocol": 12,
   "schema_version": 2

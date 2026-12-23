@@ -1,0 +1,14 @@
+// swift-interface-format-version: 1.0
+// swift-module-flags: -target arm64-apple-macos14.0 -enable-library-evolution -swift-version 5 -enforce-exclusivity=checked -module-name CoreDeviceUtilities
+// Hand-written declarations of the CoreDeviceUtilities types the iPhone cable shim's screenshot uses (see
+// CoreDeviceProtocols.swiftinterface). Types are declared resilient, as the real ones are.
+import CoreGraphics
+import Swift
+
+public enum ScreenshotImageFormat {
+  case png
+}
+
+public struct CaptureScreenshotOutput {
+  public var image: CoreGraphics.CGImage { get }
+}

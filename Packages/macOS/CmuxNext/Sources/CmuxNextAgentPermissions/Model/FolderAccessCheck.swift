@@ -88,7 +88,7 @@ extension SystemPermissionAccess {
                 let local = values.volumeIsLocal ?? true
                 return kind == .networkVolumes ? !local : local && values.volumeIsInternal == false
             }
-        case .fullDiskAccess, .accessibility, .screenRecording, .automation, .camera, .microphone, .computerUse:
+        case .fullDiskAccess, .accessibility, .screenRecording, .automation, .camera, .microphone, .computerUse, .bluetooth:
             return nil
         }
     }
