@@ -232,6 +232,10 @@ struct RemoteLayerAccessibilityHostTests {
         #expect(pane.focusAsked == 1)
     }
 
+    /// Asks the fields, not their cells, which are what an assistive app sees. AppKit's cell passes the request on, but
+    /// once code in the process has read a field's label, as opening a pane does, it no longer does so for a call that
+    /// skips AppKit's own entry point, as `set` does. A request from another process goes through that entry point and
+    /// moves the focus (44 of 44 live, 2026-12-23); a test process may not send one.
     @Test func aFocusRequestMovesTheFocusFromAnotherField() async throws {
         let content = NSView(), first = NSTextField(string: ""), second = NSTextField(string: "")
         first.frame = NSRect(x: 0, y: 0, width: 100, height: 24)
@@ -246,7 +250,7 @@ struct RemoteLayerAccessibilityHostTests {
         try #require(pane.surface?.window.makeFirstResponder(first) == true)
         #expect(first.currentEditor() != nil)
         let setter = #selector(NSAccessibilityProtocol.setAccessibilityFocused(_:))
-        try set("AXFocused", setter, to: true, on: try #require(second.cell))
+        try set("AXFocused", setter, to: true, on: second)
         #expect(second.currentEditor() != nil && first.currentEditor() == nil)
         try set("AXFocused", setter, to: true, on: first)
         #expect(first.currentEditor() != nil && second.currentEditor() == nil)
