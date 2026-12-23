@@ -11,6 +11,8 @@ struct SidebarModelCaches {
     var transientTopItemsRevision: UInt64 = 0
     var dayBounds: (start: Date, end: Date, timeZone: TimeZone, calendar: Calendar.Identifier)?
     var resolvedItemInfo: (revision: UInt64, infos: [LayoutItemID: SidebarItemInfo])?
+    /// The time relative row times count from (tests turn a minute without waiting for one).
+    var clock: () -> Date = { Date() }
 
     /// Start of today in the current calendar and timezone, cached until midnight or a calendar/timezone change.
     mutating func startOfToday(now: Date = Date()) -> Date {
@@ -33,9 +35,6 @@ struct SidebarModelCaches {
 /// that row content never reads.
 @MainActor
 enum SidebarRowPatchOptions {
-    /// The time relative row times count from (tests cross a minute without waiting for one).
-    static var clock: () -> Date = { Date() }
-
     static func applyPresentation(from model: SidebarModel, to o: inout SidebarLayoutOptions) {
         o.workspaceRow = model.workspaceRow
         o.expanded = model.expanded
@@ -53,7 +52,7 @@ enum SidebarRowPatchOptions {
             for at in machines.markedAt where listed.indices.contains(at) { o.machines[listed[at].id] = listed[at] }
         }
         o.relativeTimes = model.showsTimestamps && model.relativeTimestamps
-        o.now = o.relativeTimes ? Date(timeIntervalSince1970: (clock().timeIntervalSince1970 / 60).rounded(.down) * 60)
+        o.now = o.relativeTimes ? Date(timeIntervalSince1970: (model.modelCaches.clock().timeIntervalSince1970 / 60).rounded(.down) * 60)
             : model.modelCaches.startOfToday()
     }
 

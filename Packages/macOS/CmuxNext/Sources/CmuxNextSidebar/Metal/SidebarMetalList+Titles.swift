@@ -6,14 +6,21 @@ import QuartzCore
 // name over the loading bar crossfades in as the bar fades (`WorkspaceRowView.configure`, from `lastTitle`). In today's
 // list the row's view keeps `lastTitle` while it stays realized, and a view realized fresh (a row scrolled near) starts
 // with none, so it shows its title at once. The Metal list keeps the same: the title each row showed while within the
-// rows the list would realize (`titlesShown`), handed to the template it draws from and to the view it realizes when the
+// rows the list would realize (`titles.shown`), handed to the template it draws from and to the view it realizes when the
 // row turns live. A row's template taken from another row, or a view dequeued for it, started with no title (its
 // `prepareForReuse`), so a visible row's rename showed the new words at once (verifier-1, item 3).
+/// The title each workspace row showed last while within the rows the list would realize (`shown`), for a row whose
+/// title changed in this turn the one before (`before`), and the clip and layout `shown` was last pruned for.
+struct SidebarMetalTitles {
+    var shown: [SidebarRowKey: String] = [:], before: [SidebarRowKey: String] = [:]
+    var prunedFor: CGRect?
+}
+
 extension SidebarMetalList {
     /// The title `key`'s row showed last, if it stayed within the rows the list would realize since.
     func shownTitle(_ key: SidebarRowKey, in list: SidebarListView) -> String? {
         pruneShownTitles(list)
-        return titlesShown[key]
+        return titles.shown[key]
     }
 
     /// Gives `view` (`key`'s template, about to be configured) the title the row showed, as the row's view in today's list
@@ -30,25 +37,25 @@ extension SidebarMetalList {
     func titleDrawn(_ view: SidebarRowView, _ key: SidebarRowKey, before: String?) {
         guard let titled = view as? WorkspaceRowView else { return }
         let now = titled.title.stringValue
-        titlesShown[key] = now
-        if let before, before != now { titlesBefore[key] = before }
+        titles.shown[key] = now
+        if let before, before != now { titles.before[key] = before }
     }
 
     /// A view the list realizes for `key` (`realizeKept`) starts from the title the row showed: the one before this
     /// turn's change, else the one it shows. None for a row the Metal list has not drawn within reach.
     func startTitle(of view: SidebarRowView, _ key: SidebarRowKey) {
         guard let titled = view as? WorkspaceRowView else { return }
-        titled.lastTitle = titlesBefore.removeValue(forKey: key) ?? titlesShown[key]
+        titled.lastTitle = titles.before.removeValue(forKey: key) ?? titles.shown[key]
     }
 
     /// Lets go of the titles of rows past the rows the list would realize (`realizationRect`'s reach), whose views
     /// today's list recycles: they come back with no title to change from. Once per clip and layout.
     func pruneShownTitles(_ list: SidebarListView) {
-        guard !titlesShown.isEmpty, let clip = list.enclosingScrollView?.contentView.bounds, clip != titlesPrunedFor else { return }
-        titlesPrunedFor = clip
+        guard !titles.shown.isEmpty, let clip = list.enclosingScrollView?.contentView.bounds, clip != titles.prunedFor else { return }
+        titles.prunedFor = clip
         let reach = clip.insetBy(dx: 0, dy: -SidebarStyle.overscan)
         list.withRowGeometry {
-            titlesShown = titlesShown.filter { key, _ in
+            titles.shown = titles.shown.filter { key, _ in
                 list.displayed.row(for: key).map { list.frame(for: $0).intersects(reach) } ?? false
             }
         }

@@ -78,7 +78,7 @@ extension SidebarMetalList {
     /// against 465 for today's views; CPU p95 old 5.2 ms, Metal 11.7).
     func drawAhead() {
         // A title change's start is for the views this turn realizes (`realizeKept`), in this turn's flushes.
-        defer { if !titlesBefore.isEmpty { titlesBefore.removeAll() } }
+        defer { if !titles.before.isEmpty { titles.before.removeAll() } }
         stockSparesWhenIdle()
         // One owner per slot in every commit: a row view something showed since the last flush (a dequeue, a reload)
         // hides before this turn's commit, whether or not the Metal list draws this turn. Regression: a flush runs only

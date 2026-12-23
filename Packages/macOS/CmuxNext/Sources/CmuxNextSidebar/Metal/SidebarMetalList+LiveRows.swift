@@ -33,7 +33,7 @@ extension SidebarMetalList {
     /// comes back draws again and turns live again, as it did the first time it came near.
     func pruneLiveRows(_ list: SidebarListView) {
         let layout = list.displayed
-        titlesPrunedFor = nil // rows moved: the titles shown are looked at again (`pruneShownTitles`)
+        titles.prunedFor = nil // rows moved: the titles shown are looked at again (`pruneShownTitles`)
         if !redrawsFresh.isEmpty {
             redrawsFresh = redrawsFresh.filter { layout.position(of: $0).map(held.rows.contains) ?? false }
         }
@@ -160,7 +160,7 @@ extension SidebarMetalList {
         guard liveRows.contains(key), !drawnByMetal.contains(key), viewOwns(row, in: list), let own = list.rowViews[key],
               let layer = own.layer, let until = Self.liveUntil(layer, now: CACurrentMediaTime(), skipsRowMotion: true) else { return nil }
         if let template = templates.existing(key), !template.isHidden { template.isHidden = true }
-        if let titled = own as? WorkspaceRowView { titlesShown[key] = titled.title.stringValue }
+        if let titled = own as? WorkspaceRowView { titles.shown[key] = titled.title.stringValue }
         return until
     }
 

@@ -32,11 +32,9 @@ struct SidebarMetalRelativeTimeTests {
     private func ages(metal on: Bool) async throws -> Ages {
         let host = SidebarListBenchHost()
         let subject = host.current().subject
-        let clock = SidebarRowPatchOptions.clock
         defer {
             subject.hostView.window?.close()
             SidebarMetalList.force(subject.list, false)
-            SidebarRowPatchOptions.clock = clock
         }
         _ = ListBenchAppearance.settle("light", view: subject.hostView)
         try SidebarMetalStuckFoldTests.settleHost(subject)
@@ -47,7 +45,7 @@ struct SidebarMetalRelativeTimeTests {
         let list = subject.list
         let model = subject.model
         let start = Date(timeIntervalSince1970: (Date().timeIntervalSince1970 / 60).rounded(.down) * 60 + 10)
-        SidebarRowPatchOptions.clock = { start }
+        model.modelCaches.clock = { start }
         (model.expanded, model.showsTimestamps, model.relativeTimestamps) = (true, true, true)
         let id = try #require(subject.visibleWorkspaces().filter { !$0.pinned }.dropFirst(2).first?.id, "no workspace on screen")
         let key = SidebarRowKey.workspace(WorkspaceID(id))
@@ -65,7 +63,7 @@ struct SidebarMetalRelativeTimeTests {
         var ages = Ages(before: shown())
         let drawn = list.metal?.counters.rowsDrawn ?? 0
         // The minute turns: the list's tick reloads it (`scheduleRelativeTimesTick`), with nothing else changed.
-        SidebarRowPatchOptions.clock = { start.addingTimeInterval(60) }
+        model.modelCaches.clock = { start.addingTimeInterval(60) }
         list.reload(animated: false)
         for _ in 0..<4 { await settle(subject) }
         ages.after = shown()

@@ -14,6 +14,13 @@ extension SidebarMetalList {
     /// The layer key prefix of a theme repaint's color blend (`LayerColor.animationKey`).
     static let colorBlendPrefix = "cmux.colorTransition."
 
+    /// `view`, realized for `key`, takes the blends its template runs (a theme change blends the template's colors from
+    /// the row's old ones, as it blends the row's view in today's list).
+    func takeTemplateBlends(_ view: SidebarRowView, _ key: SidebarRowKey) {
+        guard let template = templates.existing(key), type(of: template) == type(of: view) else { return }
+        Self.carryColorBlends(from: template, to: view)
+    }
+
     /// Copies `template`'s running color blends onto the same layers of `view` (a view of the same class configured
     /// for the same row): each blend runs from the template's old color to its new one, which are the row's.
     static func carryColorBlends(from template: NSView, to view: NSView) {
