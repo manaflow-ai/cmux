@@ -105,20 +105,26 @@ import UIKit
         #expect(canaries.alive == 0, "\(canaries.alive) of \(canaries.count) pages still held")
     }
 
-    /// The tab view's slot: a source while it shows, nil once it is taken out.
-    @Observable @MainActor final class Slot { var source: PageSource? }
+    /// The tab view's slot: a source while it shows, nil once it is taken out; and whether its grid shows.
+    @Observable @MainActor final class Slot {
+        var source: PageSource?
+        var grid = false
+    }
 
     struct Slotted: View {
-        let slot: Slot
+        @Bindable var slot: Slot
         var body: some View {
-            if let source = slot.source { TabsView(source: source) } else { Color.clear }
+            if let source = slot.source { TabsView(source: source, isShowingOverview: $slot.grid) } else { Color.clear }
         }
     }
 
-    /// TabsKit on its own: a tab view taken out of the hierarchy (as a fold swaps the Workspaces
-    /// container) frees its source. Its zoom driver's callbacks and card swipes held it.
-    @Test func aRemovedTabsViewFreesItsSource() async throws {
+    /// Where the tab view is when it is taken out.
+    enum Leaving { case onThePage, onTheGrid, midZoom }
+
+    /// A tab view taken out `leaving` as asked; true when its source was freed.
+    func removedTabsViewFreesItsSource(_ leaving: Leaving) async -> (rendered: Bool, freed: Bool) {
         let slot = Slot()
+        slot.grid = leaving == .onTheGrid
         weak var weakSource: PageSource?
         do {
             let source = PageSource()
@@ -128,11 +134,39 @@ import UIKit
         let window = host(Slotted(slot: slot))
         defer { window.isHidden = true }
         await settle(window) { (weakSource?.contentCalls ?? 0) > 0 }
-        #expect((weakSource?.contentCalls ?? 0) > 0, "the tab view never rendered its page")
-
+        let rendered = (weakSource?.contentCalls ?? 0) > 0
+        if leaving == .midZoom {
+            // The zoom to the grid starts and has run a turn, not its 0.4 s.
+            slot.grid = true
+            window.rootViewController?.view.layoutIfNeeded()
+            try? await Task.sleep(for: .milliseconds(30)) // test: lets the zoom's first frames run
+        }
         slot.source = nil
         await settle(window) { weakSource == nil }
-        #expect(weakSource == nil, "the removed tab view still holds its source")
+        return (rendered, weakSource == nil)
+    }
+
+    /// TabsKit on its own: a tab view taken out of the hierarchy (as a fold swaps the Workspaces
+    /// container) frees its source. Its zoom driver's callbacks and card swipes held it.
+    @Test func aRemovedTabsViewFreesItsSource() async throws {
+        let (rendered, freed) = await removedTabsViewFreesItsSource(.onThePage)
+        #expect(rendered, "the tab view never rendered its page")
+        #expect(freed, "the removed tab view still holds its source")
+    }
+
+    /// The same with its grid open: the grid's cards hold their context (`GridCardLive`), which the
+    /// grid's own state keeps; a copy of the grid in it held the grid, its source and its state.
+    @Test func aTabsViewRemovedOnItsGridFreesItsSource() async throws {
+        let (rendered, freed) = await removedTabsViewFreesItsSource(.onTheGrid)
+        #expect(rendered, "the tab view never rendered its page")
+        #expect(freed, "the tab view removed on its grid still holds its source")
+    }
+
+    /// The same while the zoom to the grid runs.
+    @Test func aTabsViewRemovedMidZoomFreesItsSource() async throws {
+        let (rendered, freed) = await removedTabsViewFreesItsSource(.midZoom)
+        #expect(rendered, "the tab view never rendered its page")
+        #expect(freed, "the tab view removed mid-zoom still holds its source")
     }
 
     /// The tab view's slot with the grid's binding, to take the view out while its page zooms.
@@ -147,7 +181,7 @@ import UIKit
 
     /// A tab view taken out while its page zooms to the grid, a neighbour's page kept built beside
     /// it: the page stage lets go of every page and the flight, so the source is freed.
-    @Test func aTabsViewRemovedMidZoomFreesItsSource() async throws {
+    @Test func aTabsViewRemovedMidZoomWithANeighbourFreesItsSource() async throws {
         let slot = ZoomSlot()
         weak var weakSource: PageSource?
         do {
