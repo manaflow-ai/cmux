@@ -85,8 +85,8 @@ final class CEFOrphanTabs {
         unplaced[browser] = created
     }
 
-    /// The fork copied the refusal of the page that opened `browser` (InheritWebAuthnMode). Kept until its tab attaches,
-    /// which would otherwise put the person's passkey route in its place: the pane's visible tab need not be the opener.
+    /// Remembers that the page that opened `browser` was refused passkeys, until the new tab attaches and is refused
+    /// too: the pane's visible tab need not be the opener.
     private func noteRefusal(_ browser: Int32, opener: Int32) {
         if runtime.tabsByBrowser[opener]?.webAuthnRefused == true { refusedPasskeys.insert(browser) }
     }

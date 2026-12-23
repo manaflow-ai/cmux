@@ -10,9 +10,10 @@ private let theme = CmuxMobileTheme.standard
 struct PasskeyApprovalSheet: View {
     let approvals: MacPasskeyApprovals
     let asked: MacPasskeyApprovals.Waiting
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        // The words scroll when they do not fit (large text, a long host); the answers stay in view.
+        // The words scroll when they do not fit (large text); the site and the answers stay in view.
         ScrollView {
             VStack(spacing: 16) {
                 Image(systemName: "person.badge.key")
@@ -20,10 +21,6 @@ struct PasskeyApprovalSheet: View {
                     .accessibilityHidden(true)
                 Text(verbatim: title)
                     .font(.title2.bold())
-                // The whole host, never cut: it is what the person checks.
-                Text(verbatim: asked.request.host)
-                    .font(.headline.monospaced())
-                    .accessibilityIdentifier("passkey.site")
                 Text(verbatim: detail)
                     .font(.subheadline)
                     .foregroundStyle(theme.colors.label.color)
@@ -37,13 +34,21 @@ struct PasskeyApprovalSheet: View {
         .scrollBounceBehavior(.basedOnSize)
         .safeAreaInset(edge: .bottom, spacing: 16) { answers }
         .background(theme.colors.bg.color)
-        .presentationDetents([.medium, .large])
+        .presentationDetents(typeSize.isAccessibilitySize || asked.request.host.count > 60 ? [.large] : [.medium, .large])
         // A yes or a no, never a swipe the person did not mean.
         .interactiveDismissDisabled()
     }
 
     private var answers: some View {
         VStack(spacing: 12) {
+            // The whole host, never cut and never scrolled away from the buttons: it is what the person checks. Its
+            // size stops growing where the longest host still fits beside them.
+            Text(verbatim: asked.request.host)
+                .font(.headline.monospaced())
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+                .accessibilityIdentifier("passkey.site")
             if canAnswer {
                 Button { Task { await approvals.approve(asked.id) } } label: {
                     Text(verbatim: asked.request.kind == .get ? "Sign In" : "Create Passkey").frame(maxWidth: .infinity)
@@ -59,7 +64,7 @@ struct PasskeyApprovalSheet: View {
             .accessibilityIdentifier("passkey.decline")
         }
         .padding(.horizontal, 24)
-        .padding(.bottom, 16)
+        .padding(.vertical, 16)
         .background(theme.colors.bg.color)
     }
 

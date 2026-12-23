@@ -35,7 +35,8 @@ STEPS = ("create", "sign-in", "declined", "navigated", "phone-gone")
 PAGE = """<!doctype html><title>Passkey test site</title>
 <style>html,body,button{margin:0;width:100vw;height:100vh;font:28px system-ui;border:0}</style>
 <button id=b>click</button><script>
-const op=new URLSearchParams(location.search).get('op'), say=(o)=>fetch('/result',{method:'POST',body:JSON.stringify(o)});
+const q=new URLSearchParams(location.search), op=q.get('op'), n=q.get('n');
+const say=(o)=>fetch('/result',{method:'POST',body:JSON.stringify({n,...o})});
 b.textContent=op; let busy=false;
 b.onclick=async()=>{ if(busy) return; busy=true;
   try{ const r=await (await fetch('/options?op='+op)).json();
@@ -112,6 +113,7 @@ class Site:
     def __init__(self):
         self.lock = threading.Condition()
         self.results, self.challenge, self.credential = [], None, None
+        self.gone = threading.Event()  # the page of `navigated` went to /gone
         site = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -126,6 +128,8 @@ class Site:
                 if self.path.startswith("/options"):
                     return self.reply(json.dumps(site.options(self.path.rsplit("=", 1)[-1])).encode())
                 self.reply(b"<title>gone</title>gone" if self.path == "/gone" else PAGE.encode(), "text/html")
+                if self.path == "/gone":
+                    site.gone.set()
 
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -150,6 +154,10 @@ class Site:
                     "authenticatorSelection": {"residentKey": "required", "userVerification": "preferred"}}
         return {"challenge": b64(self.challenge), "rpId": "localhost", "timeout": 110000, "userVerification": "preferred",
                 "allowCredentials": [{"type": "public-key", "id": self.credential[0]}] if self.credential else []}
+
+    def has(self, want):
+        with self.lock:
+            return any(map(want, self.results))
 
     def wait(self, want, seconds):
         """The first posted result `want` accepts, taken out of the list."""
@@ -223,14 +231,20 @@ def use_reader(device_set):
 
 def passkey_leg(*, simctl, udid, bundle_id, phone_env, phone_log, live, rpc, ui_nodes, ui_tap, screens, phone_shot, mac_shot,
                 setup_done, note):
-    site, results = Site(), {}
+    site, results, page = Site(), {}, {"n": 0}
 
     def sheet():
         return any(n.get("AXUniqueId") == "passkey.approve" for n in ui_nodes(udid))
 
     def gone():
-        nodes = ui_nodes(udid)  # [] is a screen that was not read, never a sheet that went
-        return len(nodes) > 1 and not any(str(n.get("AXUniqueId")).startswith("passkey.") for n in nodes)
+        """The app's own screen is there with no sheet: not an unread screen, the home screen or a system alert."""
+        idents = {str(n.get("AXUniqueId")) for n in ui_nodes(udid)}
+        return "conversation.transcript" in idents and not any(i.startswith("passkey.") for i in idents)
+
+    def left():
+        if not site.gone.wait(20):
+            return "the page never left"
+        return "" if wait(gone, 20) else "the sheet stayed after the page left"
 
     def wait(probe, seconds, every=0.5):
         end = time.monotonic() + seconds
@@ -247,23 +261,33 @@ def passkey_leg(*, simctl, udid, bundle_id, phone_env, phone_log, live, rpc, ui_
                        capture_output=True)
         return phone_log.wait_at(live, 90, since=since)
 
+    def ended(r):
+        """The current page's one answer (each page has its own number `n`)."""
+        return r.get("n") == str(page["n"]) and not r.get("ready")
+
     def ask(op):
-        """Opens the page for `op` and clicks it until the phone shows the sheet: the Mac hears that the phone
-        listens a moment after its link is up, and a click before that ends at once with NotAllowedError."""
-        opened = {}
+        """Opens a page for `op` and clicks it until the phone shows the sheet. The Mac hears that the phone listens a
+        moment after its link is up, and a click before that ends at once with NotAllowedError: only then is another
+        page opened, so a sheet on the phone is always this page's."""
         for _ in range(4):
+            page["n"] += 1
             opened = rpc("action.run", {"action": "openBrowser", "focus": True,
-                                        "args": {"url": f"{site.origin}/?op={op}", "engine": "cef"}}, timeout=90)
-            if not site.wait(lambda r: r.get("op") == op and r.get("ready"), 60):
-                continue
+                                        "args": {"url": f"{site.origin}/?op={op}&n={page['n']}", "engine": "cef"}}, timeout=90)
+            if not site.wait(lambda r: r.get("n") == str(page["n"]) and r.get("ready"), 60):
+                return f"the page did not load ({json.dumps(opened)[:200]})"
             time.sleep(1)  # the page's first frame, so the click lands on its button
-            clicked = rpc("debug.mouse", {"target": "page"})
-            if wait(sheet, 15):
-                return ""
-            early = site.wait(lambda r: r.get("op") == op and not r.get("ready"), 1)
-            print(f"passkey {op}: {reader_state(udid)[1]}", flush=True)
-            print(f"passkey {op}: no sheet yet: click {json.dumps(clicked)[:200]}, page {json.dumps(early)[:200]}", flush=True)
-        return f"the phone never showed the sheet ({json.dumps(opened)[:200]})"
+            for _ in range(3):
+                clicked = rpc("debug.mouse", {"target": "page"})
+                if wait(lambda: site.has(ended) or sheet(), 20):
+                    break
+            early = site.wait(ended, 0)
+            if not early:
+                if sheet():
+                    return ""
+                print(f"passkey {op}: click {json.dumps(clicked)[:200]}; {reader_state(udid)[1]}", flush=True)
+                return "no sheet on the phone and no answer to the page in 60 s"
+            print(f"passkey {op}: the page got {json.dumps(early)[:200]} before a sheet", flush=True)
+        return "the phone never showed the sheet"
 
     def notify(*args):
         """A notification in the simulator: how its simulated Face ID is enrolled and shown a face."""
@@ -285,13 +309,13 @@ def passkey_leg(*, simctl, udid, bundle_id, phone_env, phone_log, live, rpc, ui_
                                capture_output=True, timeout=25)
                 continue
             notify("-p", "com.apple.BiometricKit_Sim.pearl.match")
-            got = site.wait(lambda r: r.get("op") == op and not r.get("ready"), 2)
+            got = site.wait(ended, 2)
             if got:
                 return got
         return {"error": f"nothing from the page; {phone_shot(f'passkey-{op}-owner-check')}"}
 
-    def answer(op, seconds=30):
-        return site.wait(lambda r: r.get("op") == op and not r.get("ready"), seconds) or {"error": "nothing from the page"}
+    def answer(seconds=30):
+        return site.wait(ended, seconds) or {"error": "nothing from the page"}
 
     def shots(name):
         try:
@@ -303,6 +327,8 @@ def passkey_leg(*, simctl, udid, bundle_id, phone_env, phone_log, live, rpc, ui_
     def step(name, act):
         why = ask(name)
         pictures = shots(name)
+        if not why and site.has(ended):
+            why = f"the page got {json.dumps(site.wait(ended, 0))[:200]} while the sheet was up"
         if not why:
             why = act()
         results[name] = not why
@@ -321,7 +347,7 @@ def passkey_leg(*, simctl, udid, bundle_id, phone_env, phone_log, live, rpc, ui_
             why = end()
             if why:
                 return why
-            got = answer(name, seconds)
+            got = answer(seconds)
             return "" if got.get("error") == "NotAllowedError" else f"the page got {json.dumps(got)[:200]}"
         return act
 
@@ -340,7 +366,7 @@ def passkey_leg(*, simctl, udid, bundle_id, phone_env, phone_log, live, rpc, ui_
         step("create", approved("create"))
         step("sign-in", approved("sign-in"))
         step("declined", refused("declined", lambda: "" if ui_tap(udid, "passkey.decline") else "no decline button"))
-        step("navigated", lambda: "" if wait(gone, 20) else "the sheet stayed after the page left")
+        step("navigated", left)
         step("phone-gone", refused("phone-gone", lambda: (subprocess.run(simctl + ["terminate", udid, bundle_id],
                                                                          capture_output=True), "")[1], 60))
     finally:

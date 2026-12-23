@@ -475,9 +475,9 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         // The page the person waits for: the next spare is made once it arrived (`CEFArrivingPages`).
         if navigates, host.visibleTab === self, !isAgentDriven { runtime.arriving.began(id) }
         CEFAgentURLGuard.applyShimGuard(self)
-        // Before any load: an agent tab's page never reaches a passkey ceremony. A new browser starts as its opener was.
-        webAuthnRefused = runtime.orphans.takePasskeyRefusal(browser)
-        CEFTabPasskeyRoute(tab: self).attached()
+        // Before any load: an agent tab's page never reaches a passkey ceremony. A new browser starts allowed.
+        webAuthnRefused = false
+        CEFTabPasskeyRoute(tab: self).attached(openerRefused: runtime.orphans.takePasskeyRefusal(browser))
         historyActorMarked = false
         applyHistoryActor()
         // Apply background color & see-through flag before any navigation starts.

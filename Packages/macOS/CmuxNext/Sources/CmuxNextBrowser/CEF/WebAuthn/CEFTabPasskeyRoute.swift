@@ -8,8 +8,11 @@ struct CEFTabPasskeyRoute {
 
     private var asksPhone: Bool { CEFWebAuthnPrompts.shared.asksPhone }
 
-    /// The tab's browser attached, before any load.
-    func attached() {
+    /// The tab's browser attached, before any load. A page whose passkeys are refused opened it when `openerRefused`:
+    /// the refusal is sent, not only noted, as the fork copies it to a popup and never to the tab of a Command-click
+    /// or middle click.
+    func attached(openerRefused: Bool) {
+        if openerRefused { tab.webAuthnRefused = tab.setWebAuthnMode(1) }
         tab.applyWebAuthnRefusal()
         if asksPhone { apply() }
     }
@@ -21,11 +24,10 @@ struct CEFTabPasskeyRoute {
     }
 
     /// A popup keeps the refusal of the pane's tab too, whether or not Chromium named its opener
-    /// (``CEFOrphanTabs/takePasskeyRefusal(_:)``). The fork copied the mode, but ``attached()`` may have replaced
-    /// it, so it is set again.
+    /// (``CEFOrphanTabs/takePasskeyRefusal(_:)``). Always sent: that tab need not be the one whose mode the fork copied.
     func inherit(from opener: CEFTab?) {
         guard !tab.webAuthnRefused, let opener, opener.webAuthnRefused else { return }
-        tab.webAuthnRefused = asksPhone ? tab.setWebAuthnMode(1) : true
+        tab.webAuthnRefused = tab.setWebAuthnMode(1)
     }
 
     /// Sends the tab's requests where they go now. A refused tab stays refused.

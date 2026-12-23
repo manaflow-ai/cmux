@@ -86,7 +86,7 @@ public struct PasskeyRequest: Equatable, Sendable {
             && !host.allSatisfy { $0.isNumber || $0 == "." })
     }
 
-    /// A page's text on one short line, with no character that hides or turns other text.
+    /// A page's or a Mac's text on one short line, with no character that hides or turns other text.
     static func shown(_ text: String) -> String {
         let plain = text.unicodeScalars.map { scalar -> Character in
             switch scalar.properties.generalCategory {

@@ -94,7 +94,7 @@ public final class MacPasskeyApprovals {
             }
             // A Mac has one request at a time: a new one replaces what it left here.
             leave { $0.channel === channel }
-            let next = Waiting(request: request, macName: macName, channel: channel)
+            let next = Waiting(request: request, macName: PasskeyRequest.shown(macName), channel: channel)
             waiting.append(next)
             let clock = self.clock
             Task { [weak self] in
