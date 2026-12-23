@@ -20,6 +20,17 @@ nonisolated struct WorktreeCareReport: Decodable, Equatable, Sendable {
         let verdict: Verdict
     }
 
+    struct Store: Decodable, Equatable, Sendable {
+        let path: String
+        let cap: UInt64
+        let used: UInt64
+    }
+
+    struct Refused: Decodable, Equatable, Sendable {
+        let path: String
+        let reason: String?
+    }
+
     let disk: Disk?
     /// A pass that acted (Clean up now), not a measuring one.
     let applied: Bool
@@ -28,6 +39,10 @@ nonisolated struct WorktreeCareReport: Decodable, Equatable, Sendable {
     let freed: UInt64
     /// The bytes acting on every worktree not kept would free (a measuring pass).
     let reclaimable: UInt64
+    /// The registered worktree store and its hard cap, when the daemon mounted one.
+    let store: Store?
+    /// Worktrees admitted on the home volume because the store could not reserve them.
+    let refused: [Refused]?
     /// Whether passes run by themselves (`worktrees.autoCleanup`).
     let autoCleanup: Bool?
     /// When the pass ended, in milliseconds since 1970.
