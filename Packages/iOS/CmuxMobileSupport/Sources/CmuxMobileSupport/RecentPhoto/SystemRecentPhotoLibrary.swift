@@ -127,7 +127,7 @@ extension RecentPhotoMonitor {
     /// The one every composer shares.
     public static let shared: RecentPhotoMonitor = {
         #if DEBUG
-        if let demo = DemoRecentPhotoLibrary.fromEnvironment() {
+        if let demo = DemoRecentPhotoLibrary.fromArguments() {
             let defaults = UserDefaults(suiteName: "recent-photo-demo") ?? .standard
             defaults.removePersistentDomain(forName: "recent-photo-demo")
             return RecentPhotoMonitor(library: demo, ledger: RecentPhotoLedger(defaults: defaults))

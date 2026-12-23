@@ -4,7 +4,7 @@ import XCTest
 /// a screenshot or a new photo a chip with its thumbnail shows; a tap attaches it, X dismisses it, it leaves
 /// two minutes after the photo was taken, and nothing ever asks for Photos access for it.
 ///
-/// `CMUX_MOBILE_DEMO_RECENT_PHOTO` stands in for a screenshot or a camera photo, which a simulator cannot take;
+/// `-cmux-mobile-recent-photo` stands in for a screenshot or a camera photo, which a simulator cannot take;
 /// the access tests run on the simulator's own photo library.
 final class RecentPhotoSuggestionUITests: XCTestCase {
     typealias C = UIStateCaptureCase
@@ -114,7 +114,7 @@ final class RecentPhotoSuggestionUITests: XCTestCase {
         let app = XCUIApplication()
         if photo == nil { app.resetAuthorizationStatus(for: .photos) }
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
-        if let photo { app.launchEnvironment["CMUX_MOBILE_DEMO_RECENT_PHOTO"] = photo }
+        if let photo { app.launchArguments += ["-cmux-mobile-recent-photo", photo] }
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmuxMobile.settings.appearance", look.rawValue,
                                 "-cmux-mobile-demo", demo ?? (place == .chief ? "chief" : "kbd-chat")]
         app.launch()

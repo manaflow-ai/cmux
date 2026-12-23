@@ -1,0 +1,10 @@
+{
+  "app": "iphone",
+  "caption": "A screenshot was just taken: Chief offers it above the message box, with its picture and a close button.",
+  "launch_args": ["-cmux-mobile-demo", "chief", "-cmux-mobile-recent-photo", "arriving"],
+  "steps": [
+    {"title": "Chief is open", "wait": 4},
+    {"title": "The screenshot's chip comes in above the message box", "wait": 6, "clip": true}
+  ],
+  "crop": [0, 0.5, 1, 0.5]
+}
