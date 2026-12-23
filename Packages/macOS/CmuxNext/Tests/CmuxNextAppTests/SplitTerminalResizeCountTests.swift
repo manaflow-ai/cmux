@@ -3,6 +3,7 @@ import CmuxNextBridge
 // Only the grid size: CmuxNextDaemon has its own PaneID and SplitID (the daemon's handles).
 import CmuxNextTestSupport
 import struct CmuxNextDaemon.CellSize
+import struct CmuxNextDaemon.TerminalSizeReport
 import CmuxNextDesign
 @testable import CmuxNextLayout
 @testable import CmuxNextTerminal
@@ -25,7 +26,7 @@ struct SplitTerminalResizeCountTests {
         static let marker = Data("\u{1}flush\u{1}".utf8)
         var applied: [CellSize] = []
         var awaitsEcho: Bool { false }
-        func applySettled(_ size: CellSize) { applied.append(size) }
+        func applySettled(_ report: TerminalSizeReport) { applied.append(report.grid) }
 
         private var flushed: CheckedContinuation<Void, Never>?
 
@@ -66,7 +67,8 @@ struct SplitTerminalResizeCountTests {
 
         func resize(cols: Int, rows: Int, pixelWidth: Int, pixelHeight: Int) async {
             guard cols > 0, rows > 0 else { return }
-            await MainActor.run { coordinator.submit(pty, size: CellSize(cols: cols, rows: rows)) }
+            let report = TerminalSizeReport(grid: CellSize(cols: cols, rows: rows), pixelWidth: pixelWidth, pixelHeight: pixelHeight)
+            await MainActor.run { coordinator.submit(pty, size: report) }
         }
     }
 

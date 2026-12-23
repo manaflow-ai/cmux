@@ -9,10 +9,13 @@ public nonisolated protocol TerminalAttachLink: AnyObject, Sendable {
     /// `replay -> (output | resized | …)* -> closed`, finishing after `closed`.
     var events: AsyncStream<TerminalChannelEvent> { get }
     func sendInput(_ data: Data)
-    /// Reports `size`, then claims canonical geometry.
-    func sendClaim(reporting size: CellSize)
+    /// Reports a new measurement without taking ownership of the grid.
+    func sendResize(_ report: TerminalSizeReport)
+    func resendCellPixels()
+    /// Reports the current measurement, then claims canonical geometry.
+    func sendClaim(reporting size: TerminalSizeReport)
     /// Take over: optionally sets the terminal's policy to last active, then reports `size` and claims.
-    func sendTakeOver(reporting size: CellSize, setLatest: Bool)
+    func sendTakeOver(reporting size: TerminalSizeReport, setLatest: Bool)
     /// The view hid or shows again; hidden, it keeps its lease and claim and stops counting toward the grid.
     func sendHidden(_ hidden: Bool)
     /// Asks for a fresh READY + history on this attach.
@@ -32,7 +35,7 @@ public nonisolated protocol TerminalAttachLink: AnyObject, Sendable {
 /// Input, grid reports, visibility and close may therefore come from any
 /// thread; their daemon commands still go out in reduction order.
 public nonisolated final class TerminalAttachDriver<Link: TerminalAttachLink>: Sendable {
-    public typealias Opener = @Sendable (CellSize?) async throws -> Link
+    public typealias Opener = @Sendable (TerminalSizeReport?) async throws -> Link
     public typealias Machine = TerminalAttachMachine<LinkRef>
     /// Sees every reduced event and the machine it produced, in reduction
     /// order, under the reducer's lock (the input journal). Must not block.
@@ -126,7 +129,7 @@ public nonisolated final class TerminalAttachDriver<Link: TerminalAttachLink>: S
 
     public func start() { send(.start) }
     public func input(_ data: Data) { send(.input(data)) }
-    public func resize(_ size: CellSize) { send(.resize(size)) }
+    public func resize(_ size: TerminalSizeReport) { send(.resize(size)) }
     public func setVisible(_ visible: Bool) { send(.visibility(visible)) }
     /// The surface gained keyboard focus.
     public func focused() { send(.focused) }
@@ -196,6 +199,8 @@ public nonisolated final class TerminalAttachDriver<Link: TerminalAttachLink>: S
             onReattach(attempt)
             startAttempt(attempt, size: size, delay: failedReconnects)
         case .send(let ref, let data): ref.link.sendInput(data)
+        case .report(let ref, let report): ref.link.sendResize(report)
+        case .resendCellPixels(let ref): ref.link.resendCellPixels()
         case .claim(let ref, let size): ref.link.sendClaim(reporting: size)
         case .takeOver(let ref, let size, let setLatest): ref.link.sendTakeOver(reporting: size, setLatest: setLatest)
         case .hide(let ref): ref.link.sendHidden(true)
@@ -215,13 +220,13 @@ public nonisolated final class TerminalAttachDriver<Link: TerminalAttachLink>: S
     private static func reportGrids(_ effects: [Machine.Effect], of machine: Machine, to report: GridSent) {
         for effect in effects {
             switch effect {
-            case .claim(_, let size), .takeOver(_, let size, _): report(size, machine.echoesDue.last == size)
+            case .claim(_, let size), .takeOver(_, let size, _): report(size.grid, machine.echoesDue.last == size.grid)
             default: continue
             }
         }
     }
 
-    private func startAttempt(_ attempt: Int, size: CellSize?, delay failedReconnects: Int?) {
+    private func startAttempt(_ attempt: Int, size: TerminalSizeReport?, delay failedReconnects: Int?) {
         core.withLock { core in
             core.tasks[attempt] = Task.detached(priority: .userInitiated) {
                 [owner = Owner(self), opener, backoffDelay, cursorDefault] in
@@ -242,7 +247,7 @@ public nonisolated final class TerminalAttachDriver<Link: TerminalAttachLink>: S
 
     /// Opens one link, reports it, and pumps its stream until it ends. Holds
     /// the driver only weakly while waiting, so a dropped view frees its link.
-    private static func run(owner: Owner, opener: Opener, attempt: Int, size: CellSize?,
+    private static func run(owner: Owner, opener: Opener, attempt: Int, size: TerminalSizeReport?,
                             cursorDefault: TerminalCursorDefault) async {
         guard let ref = await open(owner: owner, opener: opener, attempt: attempt, size: size) else { return }
         var ended: TerminalChannelCloseReason = .connectionLost("attach stream ended")
@@ -257,6 +262,12 @@ public nonisolated final class TerminalAttachDriver<Link: TerminalAttachLink>: S
                 // reads the geometry claim that grid leaves (`TerminalIO.appliesViewGrid`).
                 switch step {
                 case .grid(let columns, let rows): owner.value?.send(.gridAnnounced(ref, CellSize(cols: columns, rows: rows)))
+                case .sharing(let state, let participant):
+                    if let participant {
+                        let ownership: Machine.Ownership = state.owners.contains(participant)
+                            ? (state.owners.count == 1 ? .sole : .shared) : .elsewhere
+                        owner.value?.send(.ownership(ref, ownership))
+                    }
                 case .snapshot(let frame) where frame.phase == .ready:
                     if let cols = frame.cols, let rows = frame.rows {
                         owner.value?.send(.gridAnnounced(ref, CellSize(cols: cols, rows: rows)))
@@ -309,7 +320,7 @@ public nonisolated final class TerminalAttachDriver<Link: TerminalAttachLink>: S
 
     /// The accepted link, or nil when the open failed or the machine moved
     /// on (the reducer then detached it).
-    private static func open(owner: Owner, opener: Opener, attempt: Int, size: CellSize?) async -> LinkRef? {
+    private static func open(owner: Owner, opener: Opener, attempt: Int, size: TerminalSizeReport?) async -> LinkRef? {
         let link: Link
         do {
             link = try await opener(size)
@@ -352,7 +363,7 @@ public nonisolated final class TerminalAttachDriver<Link: TerminalAttachLink>: S
 /// The live link: a daemon byte-mode attachment on its own connection.
 extension TerminalAttachment: TerminalAttachLink {
     public nonisolated func sendInput(_ data: Data) { enqueueInput(data) }
-    public nonisolated func sendClaim(reporting size: CellSize) { claimGeometry(reporting: size) }
-    public nonisolated func sendTakeOver(reporting size: CellSize, setLatest: Bool) { takeOver(reporting: size, setLatest: setLatest) }
+    public nonisolated func sendClaim(reporting size: TerminalSizeReport) { claimGeometry(measurement: size) }
+    public nonisolated func sendTakeOver(reporting size: TerminalSizeReport, setLatest: Bool) { takeOver(reporting: size, setLatest: setLatest) }
     public nonisolated func sendSnapshotRequest(reason: SnapshotRequestReason) { requestSnapshot(reason: reason) }
 }

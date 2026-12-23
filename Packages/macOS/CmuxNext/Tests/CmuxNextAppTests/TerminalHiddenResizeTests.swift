@@ -92,21 +92,21 @@ import Testing
         // presenter may never tick to clear the refresh the last send spent: both paths are exact here, and the at-once
         // rule itself is TerminalGridReportCoalescerTests (10) and (11). The second size waits in the window either way.
         let coalescer = session.surfaceView.gridReports.coalescer
-        let sentBefore = coalescer.lastSent
+        let sentBefore = coalescer.lastSent?.grid
         session.view.followPaneMotion(PaneMotionHold(trailing: false, bottom: false), heldSize: session.view.bounds.size)
         session.view.frame = NSRect(x: 0, y: 0, width: 760, height: 520)
         workspace.layoutSubtreeIfNeeded()
         let first = try #require(session.surfaceView.fittedGrid)
         try #require(first != sentBefore, "the 760x520 size did not change the grid (\(first))")
-        let wentAtOnce = coalescer.lastSent == first
-        #expect(wentAtOnce ? !coalescer.isWaiting : coalescer.pending == first,
-                "the first grid neither went nor waits (sent \(String(describing: coalescer.lastSent)))")
+        let wentAtOnce = coalescer.lastSent?.grid == first
+        #expect(wentAtOnce ? !coalescer.isWaiting : coalescer.pending?.grid == first,
+                "the first grid neither went nor waits (sent \(String(describing: coalescer.lastSent?.grid)))")
         let atOnce = wentAtOnce ? [first] : []
         session.view.frame = NSRect(x: 0, y: 0, width: 700, height: 480)
         workspace.layoutSubtreeIfNeeded()
         let newest = try #require(session.surfaceView.fittedGrid)
-        try #require(coalescer.pending == newest,
-                     "the followed resize did not leave its newest grid \(newest) waiting (pending \(String(describing: coalescer.pending)))")
+        try #require(coalescer.pending?.grid == newest,
+                     "the followed resize did not leave its newest grid \(newest) waiting (pending \(String(describing: coalescer.pending?.grid)))")
         workspace.isHidden = true
         #expect(!coalescer.isWaiting, "the hide left the grid waiting")
         session.view.followPaneMotion(nil, heldSize: nil)
@@ -229,8 +229,8 @@ import Testing
         session.view.frame = NSRect(x: 0, y: 0, width: 700, height: 480)
         workspace.layoutSubtreeIfNeeded()
         let g1 = try #require(surface.fittedGrid)
-        try #require(g1 != g0 && surface.gridReports.coalescer.pending == g1,
-                     "SETUP: G1 \(g1) does not wait in the window (pending \(String(describing: surface.gridReports.coalescer.pending)), G0 \(g0))")
+        try #require(g1 != g0 && surface.gridReports.coalescer.pending?.grid == g1,
+                     "SETUP: G1 \(g1) does not wait in the window (pending \(String(describing: surface.gridReports.coalescer.pending?.grid)), G0 \(g0))")
         // Hidden: G1 is dropped. Shown again while still in the spring.
         workspace.isHidden = true
         workspace.isHidden = false

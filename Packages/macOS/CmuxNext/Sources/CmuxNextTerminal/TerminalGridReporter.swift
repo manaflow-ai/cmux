@@ -1,7 +1,14 @@
 import CmuxNextTerminalGeometry
 import GhosttyNextKit
 
-/// A terminal view's grid reports to its PTY owner (the cmux-tui daemon resizes the PTY and sends SIGWINCH for each).
+extension TerminalGridReport {
+    init(_ grid: TerminalGridSize, size: ghostty_surface_size_s) {
+        self.init(grid: grid, cellWidth: Int(size.cell_width_px), cellHeight: Int(size.cell_height_px))
+    }
+}
+
+/// Keep the measured cell dimensions paired with the grid while a report waits.
+/// A change of scale can alter the coordinate system even when the grid stays fixed.
 /// Every report goes through one ``TerminalGridReportCoalescer``, so its last sent grid is the PTY's: a person's divider
 /// drag sends its grids while it moves, coalesced to the display refresh (cmux-ad m29, RESIZE P0 6: the newest grid at
 /// most once per refresh, so a full-screen program, which the reflow preview does not re-wrap, follows its pane); every other report
@@ -45,12 +52,12 @@ final class TerminalGridReporter {
     /// A drag's or a key spring's grid: it waits for the window, or opens one. `waitsForRefresh`: never at once;
     /// `replacesUnshown`: at once, in place of a grid whose frame never shows
     /// (``TerminalGridReportCoalescer/viewSized(_:waitsForRefresh:replacesUnshown:)``).
-    func coalesced(_ grid: TerminalGridSize, waitsForRefresh: Bool = false, replacesUnshown: Bool = false) {
+    func coalesced(_ grid: TerminalGridReport, waitsForRefresh: Bool = false, replacesUnshown: Bool = false) {
         coalescer.viewSized(grid, waitsForRefresh: waitsForRefresh, replacesUnshown: replacesUnshown)
     }
 
     /// `grid` goes now; a grid that waits is older and is dropped.
-    func now(_ grid: TerminalGridSize) {
+    func now(_ grid: TerminalGridReport) {
         coalescer.reportNow(grid)
     }
 
@@ -59,16 +66,14 @@ final class TerminalGridReporter {
         coalescer.flush()
     }
 
-    private func deliver(_ grid: TerminalGridSize) {
-        guard let view, let surface = view.surface else { return }
+    private func deliver(_ report: TerminalGridReport) {
+        guard let view, view.surface != nil else { return }
         TerminalSurfaceView.gridReports &+= 1
         #if DEBUG || CMUX_BENCH_HOOKS
         view.frameOwnership.gridTrace.sent()
         #endif
-        let size = ghostty_surface_size(surface)
-        let metrics = TerminalGridMetrics(cellWidth: Int(size.cell_width_px), cellHeight: Int(size.cell_height_px),
-                                          paddingWidth: 0, paddingHeight: 0)
-        let cells = metrics.cellPixels(of: grid)
-        view.session?.surfaceDidReport(grid: grid, pixelWidth: cells.width, pixelHeight: cells.height)
+        view.session?.surfaceDidReport(grid: report.grid,
+                                       pixelWidth: report.grid.columns * report.cellWidth,
+                                       pixelHeight: report.grid.rows * report.cellHeight)
     }
 }

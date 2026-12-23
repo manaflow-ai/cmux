@@ -1,3 +1,17 @@
+/// A fit and the backing pixel dimensions of its cells from the same surface measurement.
+/// Padding is outside the terminal's coordinate space.
+public nonisolated struct TerminalGridReport: Hashable, Sendable {
+    public let grid: TerminalGridSize
+    public let cellWidth: Int
+    public let cellHeight: Int
+
+    public init(grid: TerminalGridSize, cellWidth: Int, cellHeight: Int) {
+        self.grid = grid
+        self.cellWidth = cellWidth
+        self.cellHeight = cellHeight
+    }
+}
+
 /// Which grid one terminal surface renders and which grid it reports.
 ///
 /// Two grids meet here: the grid the view's pixel size fits (`desired`) and
@@ -20,9 +34,11 @@ public nonisolated struct TerminalGridPolicy: Sendable {
     /// Latest grid the PTY owner announced.
     public private(set) var announced: TerminalGridSize?
     /// Latest grid the view's pixel size fits.
-    public private(set) var desired: TerminalGridSize?
+    public var desired: TerminalGridSize? { desiredReport?.grid }
+    public private(set) var desiredReport: TerminalGridReport?
     /// Last grid reported to the PTY owner.
-    public private(set) var reported: TerminalGridSize?
+    public var reported: TerminalGridSize? { reportedReport?.grid }
+    private var reportedReport: TerminalGridReport?
 
     public init(ownsGeometry: Bool) {
         self.ownsGeometry = ownsGeometry
@@ -37,7 +53,7 @@ public nonisolated struct TerminalGridPolicy: Sendable {
     public var gridToRender: TerminalGridSize? { announced }
 
     /// The view now fits `grid`. Returns the grid to report, if any: each
-    /// distinct grid once, or again when `force` is set (a new owner).
+    /// distinct grid or cell size once, or again when `force` is set (a new owner).
     ///
     /// `holding`: the view is on a layout spring (a Cmd-Shift-Enter zoom, a split, a close), so
     /// its size changes on every display frame. The grid is not reported then: each report is a
@@ -45,8 +61,12 @@ public nonisolated struct TerminalGridPolicy: Sendable {
     /// behind the view made the zoom stutter and its text jump. ``releaseHeld()`` reports the
     /// last held grid once, when the spring lands.
     public mutating func viewSized(_ grid: TerminalGridSize, force: Bool = false, holding: Bool = false) -> TerminalGridSize? {
-        desired = grid
-        guard ownsGeometry, force || heldForce || grid != reported else {
+        viewSized(TerminalGridReport(grid: grid, cellWidth: 0, cellHeight: 0), force: force, holding: holding)?.grid
+    }
+
+    public mutating func viewSized(_ report: TerminalGridReport, force: Bool = false, holding: Bool = false) -> TerminalGridReport? {
+        desiredReport = report
+        guard ownsGeometry, force || heldForce || report != reportedReport else {
             held = false
             return nil
         }
@@ -56,8 +76,8 @@ public nonisolated struct TerminalGridPolicy: Sendable {
             return nil
         }
         (held, heldForce) = (false, false)
-        reported = grid
-        return grid
+        reportedReport = report
+        return report
     }
 
     /// The next report goes even at the grid the owner has (a new owner: `TerminalSession.init`), whichever
@@ -77,12 +97,16 @@ public nonisolated struct TerminalGridPolicy: Sendable {
     /// terminal redraws at its final size while the pane moves (Lawrence 2026-10-23), and the
     /// landing at that grid reports nothing more (``releaseHeld()``).
     public mutating func finalSized(_ grid: TerminalGridSize) -> TerminalGridSize? {
+        finalSized(TerminalGridReport(grid: grid, cellWidth: 0, cellHeight: 0))?.grid
+    }
+
+    public mutating func finalSized(_ report: TerminalGridReport) -> TerminalGridReport? {
         guard ownsGeometry else { return nil }
-        final = grid
-        guard heldForce || grid != reported else { return nil }
+        final = report.grid
+        guard heldForce || report != reportedReport else { return nil }
         heldForce = false
-        reported = grid
-        return grid
+        reportedReport = report
+        return report
     }
 
     /// Whether the surface may draw its reflow preview (the view's grid, before the owner announces
@@ -108,8 +132,8 @@ public nonisolated struct TerminalGridPolicy: Sendable {
     /// waits or the view is back at the reported grid, the final grid sent at the start).
     public mutating func releaseHeld() -> TerminalGridSize? {
         final = nil
-        guard held, let desired else { return nil }
-        return viewSized(desired)
+        guard held, let desiredReport else { return nil }
+        return viewSized(desiredReport)?.grid
     }
 
     /// The PTY owner announced `grid` at this point in the stream.

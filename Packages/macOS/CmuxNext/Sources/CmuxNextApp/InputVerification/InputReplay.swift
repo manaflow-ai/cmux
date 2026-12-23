@@ -145,7 +145,18 @@ nonisolated enum InputReplay {
         case "takeOver": return .takeOver(setLatest: false)
         case "takeOver:latest": return .takeOver(setLatest: true)
         default:
-            if let size = cellSize(event, prefix: "resize:") { return .resize(size) }
+            if event.hasPrefix("ownership:") {
+                let name = String(event.dropFirst("ownership:".count))
+                guard let ownership = TerminalAttachMachine<Int>.Ownership(rawValue: name) else { return nil }
+                return record.link.map { .ownership($0, ownership) }
+            }
+            if event.hasPrefix("resize:") {
+                let dimensions = event.split(separator: "@", maxSplits: 1)
+                guard let grid = cellSize(String(dimensions[0]), prefix: "resize:") else { return nil }
+                let pixels = dimensions.count == 2 ? cellSize(String(dimensions[1]), prefix: "") : nil
+                let cells = pixels.flatMap { TerminalCellPixels(width: $0.cols, height: $0.rows) }
+                return .resize(TerminalSizeReport(grid: grid, cellPixels: cells))
+            }
             if let size = cellSize(event, prefix: "grid:") { return record.link.map { .gridAnnounced($0, size) } }
             return nil
         }

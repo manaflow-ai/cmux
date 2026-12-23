@@ -66,9 +66,10 @@ public actor TerminalAttachment: TerminalByteChannel {
     /// Written by the attach handshake, then read by every command. Guarded
     /// so the synchronous command path can run from any thread in caller
     /// order; no lock is held across a send.
-    private struct Control: Sendable {
+    struct Control: Sendable {
         var lease: String?
-        var lastReported: CellSize?
+        var lastReported: TerminalSizeReport?
+        var supportsCellPixels = false
         var detached = false
         /// The daemon takes `set-size-counts` for this lease (`shared-sizing-v1`).
         var hidesInPlace = false
@@ -80,6 +81,12 @@ public actor TerminalAttachment: TerminalByteChannel {
         /// the participant (held: without it the view cannot tell whether it owns the grid).
         var sizeGeneration: UInt64?
         var heldSizeState: TerminalSizeState?
+
+        /// Compare the fields we can actually send on this connection.
+        func wireReport(_ report: TerminalSizeReport) -> TerminalSizeReport {
+            let grid = CellSize(cols: max(1, report.grid.cols), rows: max(1, report.grid.rows))
+            return TerminalSizeReport(grid: grid, cellPixels: supportsCellPixels ? report.cellPixels : nil)
+        }
     }
 
     /// A class box, so the reader thread's closure can share the mutex (a `Mutex` cannot be copied).
@@ -88,6 +95,10 @@ public actor TerminalAttachment: TerminalByteChannel {
     }
 
     private nonisolated let control = ControlBox()
+
+    nonisolated func withControl<Result: Sendable>(_ body: (inout Control) -> Result) -> Result {
+        control.value.withLock { body(&$0) }
+    }
 
     /// The host capability a snapshot attach needs: READY snapshots
     /// (`terminal-snapshot-v1`) followed by their scrollback as `history`
@@ -111,6 +122,22 @@ public actor TerminalAttachment: TerminalByteChannel {
         clientName: String = "cmux-next-terminal",
         device: TerminalSizingDevice? = nil
     ) async throws -> TerminalAttachment {
+        try await attach(endpoint: endpoint, target: target, report: size.map { TerminalSizeReport(grid: $0) },
+                         claimGeometry: claimGeometry, snapshotVersion: snapshotVersion, localHistory: localHistory,
+                         clientName: clientName, device: device)
+    }
+
+    /// Send a measured cell size once the daemon has identified this attachment.
+    public static func attach(
+        endpoint: DaemonEndpoint,
+        target: Target,
+        report: TerminalSizeReport?,
+        claimGeometry: Bool,
+        snapshotVersion: UInt16? = nil,
+        localHistory: Bool = false,
+        clientName: String = "cmux-next-terminal",
+        device: TerminalSizingDevice? = nil
+    ) async throws -> TerminalAttachment {
         DaemonLaunchTimings.shared.mark("terminal.attach_start")
         #if DEBUG || CMUX_BENCH_HOOKS
         if NewTerminalTrace.shared.isArmed {
@@ -121,7 +148,7 @@ public actor TerminalAttachment: TerminalByteChannel {
         let transport = try LineTransport(path: endpoint.socketPath, bridge: endpoint.bridge)
         let attachment = TerminalAttachment(transport: transport, surface: target.surface)
         do {
-            try await attachment.open(target: target, size: size, claimGeometry: claimGeometry,
+            try await attachment.open(target: target, report: report, claimGeometry: claimGeometry,
                                       snapshotVersion: snapshotVersion, localHistory: localHistory,
                                       clientName: clientName, device: device,
                                       // Only a direct local daemon Unix socket is byte-clean; remote/carrier bridges cut lines.
@@ -146,7 +173,7 @@ public actor TerminalAttachment: TerminalByteChannel {
     /// Output bytes waiting for the consumer (diagnostics, tests).
     public nonisolated var bufferedOutputBytes: Int { queue.bufferedOutputBytes }
 
-    private func open(target: Target, size: CellSize?, claimGeometry: Bool, snapshotVersion: UInt16?,
+    private func open(target: Target, report: TerminalSizeReport?, claimGeometry: Bool, snapshotVersion: UInt16?,
                       localHistory: Bool, clientName: String,
                       device: TerminalSizingDevice?, outputFrames: Bool) async throws {
         let queue = queue
@@ -224,7 +251,7 @@ public actor TerminalAttachment: TerminalByteChannel {
             surface: useIdentity && target.surface == Self.unresolvedSurface ? nil : target.surface,
             expectedGeneration: useIdentity ? target.generation : nil,
             expectedTerminalID: useIdentity ? target.terminalResourceID : nil,
-            size: size,
+            size: report?.grid,
             snapshotVersion: identity.supports(Self.snapshotCapability) ? snapshotVersion : nil,
             snapshotLocalHistory: localHistory && identity.supports(DaemonCapability.terminalSnapshotLocalHistory.rawValue)
         )
@@ -239,7 +266,9 @@ public actor TerminalAttachment: TerminalByteChannel {
         #endif
         control.value.withLock { control in
             control.lease = response.lease
-            control.lastReported = size
+            // attach-surface carries the grid alone, even for a measured view.
+            control.lastReported = report.map { TerminalSizeReport(grid: $0.grid) }
+            control.supportsCellPixels = response.lease != nil && identity.supports(DaemonCapability.terminalCellPixels.rawValue)
             control.hidesInPlace = identity.supports(DaemonCapability.sharedSizing.rawValue)
             control.batchesHidden = identity.supports(DaemonCapability.attachVisibility.rawValue)
             if let participant = response.participant { control.participant = participant }
@@ -253,9 +282,15 @@ public actor TerminalAttachment: TerminalByteChannel {
             control.sizeGeneration = newest.generation
             queue.pushWithoutWaiting(.sizeState(newest, participant: participant))
         }
+        // The first measured report belongs to this new lease. Queue it ahead
+        // of both a possible claim and any input released by the replay.
+        if let report, report.cellPixels != nil, self.surface != Self.unresolvedSurface {
+            sendResize(report)
+        }
         if claimGeometry, self.surface != Self.unresolvedSurface {
             _ = try await DaemonConnection.perform(
                 SetClientSizingRequest(surface: self.surface, enabled: true, exclusive: true), on: transport)
+            resendCellPixels()
         }
         queue.arm()
         DaemonLaunchTimings.shared.mark("terminal.attach_end")
@@ -317,131 +352,15 @@ public actor TerminalAttachment: TerminalByteChannel {
         }
     }
 
-    public func resize(cols: Int, rows: Int, pixelWidth: Int, pixelHeight: Int) async {
-        sendResize(CellSize(cols: cols, rows: rows))
-    }
-
-    // MARK: Geometry and lifetime
-
-    /// Makes this view the geometry owner: only the owner resizes the PTY.
-    public func claimGeometry() {
-        claimGeometry(reporting: nil)
-    }
-
-    /// Keeps the stream for cached rendering but stops contributing a size
-    /// (the view became hidden).
-    public func releaseGeometry() {
-        sendReleaseGeometry()
-    }
-
     /// Detaches and closes the connection. The terminal keeps running.
     public func detach() {
         detachNow()
-    }
-
-    // MARK: Synchronous commands (any thread, sent in call order)
-
-    /// Passive grid report. Skipped when it equals the last report.
-    public nonisolated func sendResize(_ size: CellSize) {
-        let size = CellSize(cols: max(1, size.cols), rows: max(1, size.rows))
-        let lease = control.value.withLock { control -> String?? in
-            guard control.lastReported != size else { return .none }
-            control.lastReported = size
-            return .some(control.lease)
-        }
-        guard case .some(let lease) = lease else { return }
-        if let lease {
-            fireAndForget(ResizeAttachedViewRequest(surface: surface, lease: lease, cols: size.cols, rows: size.rows))
-        } else {
-            fireAndForget(ResizeSurfaceRequest(surface: surface, cols: size.cols, rows: size.rows))
-        }
-    }
-
-    /// Reports `size` (or the last reported size), then claims canonical
-    /// geometry. The daemon accepts a claim only from a view that already
-    /// reported a size on this attachment, so the report always goes first.
-    public nonisolated func claimGeometry(reporting size: CellSize?) {
-        let (lease, report) = control.value.withLock { control -> (String?, CellSize?) in
-            if let size { control.lastReported = CellSize(cols: max(1, size.cols), rows: max(1, size.rows)) }
-            return (control.lease, control.lastReported)
-        }
-        if let report, let lease {
-            fireAndForget(ResizeAttachedViewRequest(surface: surface, lease: lease, cols: report.cols, rows: report.rows))
-        }
-        fireAndForget(SetClientSizingRequest(surface: surface, enabled: true, exclusive: true))
-    }
-
-    /// Take over ("Sized for" chip): under a policy that picks by size (`setLatest`) the terminal's
-    /// policy becomes last active first, then this view reports `size` and claims, which the
-    /// daemon counts as activity. Sent in this order on one connection.
-    public nonisolated func takeOver(reporting size: CellSize, setLatest: Bool) {
-        if setLatest, control.value.withLock({ $0.hidesInPlace }) {
-            fireAndForget(SetSizePolicyRequest(surface: surface, policy: .init(mode: "latest")))
-        }
-        claimGeometry(reporting: size)
     }
 
     /// Asks the host for a fresh READY + history on this attach (the view's
     /// local history did not match the host's check).
     public nonisolated func requestSnapshot(reason: SnapshotRequestReason) {
         fireAndForget(SnapshotRequestRequest(surface: surface, reason: reason))
-    }
-
-    public nonisolated func sendReleaseGeometry() {
-        let lease = control.value.withLock { control -> String? in
-            control.lastReported = nil
-            return control.lease
-        }
-        guard let lease else { return }
-        fireAndForget(ReleaseAttachedViewSizeRequest(surface: surface, lease: lease))
-    }
-
-    /// The view hid (a parked tab or workspace) or shows again. Hidden, it keeps its lease, stream,
-    /// viewport and claim and only stops counting toward the grid, so hiding never resizes the PTY
-    /// when it is the only view, other views get the grid by their own size, and showing it again
-    /// at the same size needs no report or claim. A daemon without `shared-sizing-v1` gets the old
-    /// release, and a claim of the last reported size on show.
-    public nonisolated func sendHidden(_ hidden: Bool) {
-        let (lease, inPlace, batches) = control.value.withLock { ($0.lease, $0.hidesInPlace, $0.batchesHidden) }
-        for step in Self.hiddenSteps(hidden: hidden, lease: lease, inPlace: inPlace, batchesHidden: batches) {
-            switch step {
-            case .sizeCounts(let lease, let counts):
-                fireAndForget(SetSizeCountsRequest(surface: surface, lease: lease, counts: counts))
-            case .releaseSize(let lease):
-                fireAndForget(ReleaseAttachedViewSizeRequest(surface: surface, lease: lease))
-            case .claim:
-                claimGeometry(reporting: nil)
-            case .visibility(let visible):
-                fireAndForget(SetAttachVisibilityRequest(surface: surface, visible: visible))
-            }
-        }
-    }
-
-    /// What `sendHidden` sends, in order.
-    enum HiddenStep: Equatable, Sendable {
-        case sizeCounts(lease: String, counts: Bool?)
-        case releaseSize(lease: String)
-        case claim
-        /// `set-attach-visibility`: the daemon batches a hidden view's output (`attach-visibility-v1`).
-        case visibility(Bool)
-    }
-
-    /// The commands a view that hid (`hidden`) or shows again sends, given its lease and whether the daemon hides it
-    /// in place (`shared-sizing-v1`).
-    /// With `attach-visibility-v1` a hidden view's output is batched to once a second: the batching starts after
-    /// the view stops counting toward the grid, and ends before it counts again, so a shown view's first frame
-    /// follows its waiting output (SWITCH FRAMES SF-5).
-    static func hiddenSteps(hidden: Bool, lease: String?, inPlace: Bool, batchesHidden: Bool) -> [HiddenStep] {
-        var sizing: [HiddenStep] = []
-        if let lease {
-            if inPlace {
-                sizing = [.sizeCounts(lease: lease, counts: hidden ? false : nil)]
-            } else {
-                sizing = hidden ? [.releaseSize(lease: lease)] : [.claim]
-            }
-        }
-        guard batchesHidden else { return sizing }
-        return hidden ? sizing + [.visibility(false)] : [.visibility(true)] + sizing
     }
 
     /// Idempotent: the first call detaches and closes the connection.
@@ -456,7 +375,7 @@ public actor TerminalAttachment: TerminalByteChannel {
         transport.close()
     }
 
-    private nonisolated func fireAndForget<R: DaemonRequest>(_ request: R) {
+    nonisolated func fireAndForget<R: DaemonRequest>(_ request: R) {
         let logger = logger
         do {
             try transport.sendNoReply(cmd: R.command, onError: { error in

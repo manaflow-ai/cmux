@@ -3,6 +3,7 @@ import CmuxNextBridge
 // Only the grid size: CmuxNextDaemon has its own PaneID and SplitID (the daemon's handles).
 import CmuxNextTestSupport
 import struct CmuxNextDaemon.CellSize
+import struct CmuxNextDaemon.TerminalSizeReport
 import CmuxNextDesign
 @testable import CmuxNextLayout
 import Testing
@@ -305,8 +306,8 @@ struct SplitSpringMotionTests {
             var applied: [CellSize] = []
             var echoIn = 0
             var awaitsEcho: Bool { echoIn > 0 }
-            func applySettled(_ size: CellSize) {
-                applied.append(size)
+            func applySettled(_ report: TerminalSizeReport) {
+                applied.append(report.grid)
                 echoIn = 3
             }
         }
@@ -314,7 +315,7 @@ struct SplitSpringMotionTests {
         let terminal = Terminal()
         let frames = 45
         for frame in 0..<frames {
-            coordinator.submit(terminal, size: CellSize(cols: 160 - frame, rows: 48))
+            coordinator.submit(terminal, size: TerminalSizeReport(grid: CellSize(cols: 160 - frame, rows: 48)))
             _ = coordinator.tick()
             if terminal.echoIn > 0 { terminal.echoIn -= 1 }
         }

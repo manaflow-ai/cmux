@@ -96,13 +96,13 @@ nonisolated final class DaemonTerminalIO: TerminalIO {
             restoring: gate == nil,
             creating: gate != nil,
             claimsOnAttach: claimsOnAttach,
-            opener: { size in
+            opener: { report in
                 let attachment = try await fileTransfer.target()
                 #if DEBUG
                 try await DebugSlowAttach.shared.beforeAttach(surface: String(surface))
                 #endif
                 return try await TerminalAttachment.attach(endpoint: try await endpoint(), target: attachment,
-                                                    size: size, claimGeometry: claimsOnAttach && size != nil,
+                                                    report: report, claimGeometry: claimsOnAttach && report != nil,
                                                     snapshotVersion: Self.attachSnapshotVersion,
                                                     localHistory: Self.attachLocalHistory,
                                                     device: await TerminalSharingMap.sizingDevice.value)
@@ -199,8 +199,8 @@ nonisolated final class DaemonTerminalIO: TerminalIO {
 
     func resize(cols: Int, rows: Int, pixelWidth: Int, pixelHeight: Int) async {
         guard cols > 0, rows > 0 else { return }
-        let size = CellSize(cols: cols, rows: rows)
-        await MainActor.run { resizes.submit(self, size: size) }
+        let report = TerminalSizeReport(grid: CellSize(cols: cols, rows: rows), pixelWidth: pixelWidth, pixelHeight: pixelHeight)
+        await MainActor.run { resizes.submit(self, size: report) }
     }
 
     // MARK: App control
@@ -209,14 +209,15 @@ nonisolated final class DaemonTerminalIO: TerminalIO {
     /// (`ResizeCoordinator.submitNow`): the view's `TerminalGridReporter` already let at most one grid
     /// per display refresh go, and a second wait for the coordinator's next frame added one refresh to every
     /// grid of a key resize (T-KEYS 4). The echo rule and a full screen transition's hold still apply.
-    @MainActor func resizeOnMain(cols: Int, rows: Int, window: NSWindow?) -> Bool {
+    @MainActor func resizeOnMain(cols: Int, rows: Int, pixelWidth: Int, pixelHeight: Int, window: NSWindow?) -> Bool {
         guard cols > 0, rows > 0 else { return true }
-        resizes.submitNow(self, size: CellSize(cols: cols, rows: rows), window: window)
+        let report = TerminalSizeReport(grid: CellSize(cols: cols, rows: rows), pixelWidth: pixelWidth, pixelHeight: pixelHeight)
+        resizes.submitNow(self, size: report, window: window)
         return true
     }
 
     /// Called by `ResizeCoordinator` once the size settled.
-    @MainActor func applySettled(_ size: CellSize) { driver.resize(size) }
+    @MainActor func applySettled(_ report: TerminalSizeReport) { driver.resize(report) }
 
     @MainActor var awaitsEcho: Bool { !driver.machine.echoesDue.isEmpty }
 

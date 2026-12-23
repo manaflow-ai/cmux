@@ -11,7 +11,7 @@ import Testing
 /// is `a_hidden_snapshot_viewer_gets_output_once_a_second_and_at_once_when_shown` in cmux-tui-core.)
 @Suite(.timeLimit(.minutes(1))) struct TerminalAttachVisibilityWireTests {
     @Test func hidingAndShowingTheViewTellTheDaemonToBatchAndStop() async throws {
-        let daemon = try VisibilityStubDaemon(capabilities: ["shared-sizing-v1", "attach-visibility-v1"])
+        let daemon = try AttachmentStubDaemon(capabilities: ["shared-sizing-v1", "attach-visibility-v1"])
         defer { daemon.stop() }
         let attachment = try await TerminalAttachment.attach(
             endpoint: DaemonEndpoint(socketPath: daemon.path), target: .init(surface: SurfaceID(rawValue: 7)),
@@ -25,7 +25,7 @@ import Testing
     }
 
     @Test func aDaemonWithoutTheCapabilityGetsOnlyTheSizingCommands() async throws {
-        let daemon = try VisibilityStubDaemon(capabilities: ["shared-sizing-v1"])
+        let daemon = try AttachmentStubDaemon(capabilities: ["shared-sizing-v1"])
         defer { daemon.stop() }
         let attachment = try await TerminalAttachment.attach(
             endpoint: DaemonEndpoint(socketPath: daemon.path), target: .init(surface: SurfaceID(rawValue: 7)),
@@ -39,17 +39,19 @@ import Testing
     }
 }
 
-/// Answers identify with `capabilities`, every request `ok`, attach-surface with a lease, and records the sizing and
+/// Answers identify with `capabilities`, every request `ok`, attach-surface with an optional lease, and records the sizing and
 /// visibility commands it gets, in order.
-private nonisolated final class VisibilityStubDaemon: @unchecked Sendable {  // the fd is written once in init and closed once in stop
+nonisolated final class AttachmentStubDaemon: @unchecked Sendable {  // the fd is written once in init and closed once in stop
     let path: String
     private let descriptor: Int32
     private let capabilities: [String]
+    private let leased: Bool
     private let seen = OSAllocatedUnfairLock<[String]>(initialState: [])
     var commands: [String] { seen.withLock { $0 } }
 
-    init(capabilities: [String]) throws {
+    init(capabilities: [String], leased: Bool = true) throws {
         self.capabilities = capabilities
+        self.leased = leased
         path = FileManager.default.temporaryDirectory.appendingPathComponent("vis-\(UUID().uuidString.prefix(8)).sock").path
         descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
         var address = sockaddr_un()
@@ -103,8 +105,13 @@ private nonisolated final class VisibilityStubDaemon: @unchecked Sendable {  // 
                 guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { continue }
                 let cmd = object["cmd"] as? String ?? ""
                 switch cmd {
-                case "set-size-counts", "release-attached-view-size":
+                case "set-size-counts", "release-attached-view-size", "set-client-sizing", "set-size-policy", "send":
                     seen.withLock { $0.append(cmd) }
+                case "resize-attached-view", "resize-surface":
+                    let fields = ["surface", "lease", "cols", "rows", "view_cell_width", "view_cell_height"]
+                    let values = fields.map { key in object[key].map { String(describing: $0) } ?? "-" }
+                    let entry = ([cmd] + values).joined(separator: " ")
+                    seen.withLock { $0.append(entry) }
                 case "set-attach-visibility":
                     let entry = "\(cmd) \((object["visible"] as? Bool).map(String.init) ?? "?")"
                     seen.withLock { $0.append(entry) }
@@ -114,7 +121,7 @@ private nonisolated final class VisibilityStubDaemon: @unchecked Sendable {  // 
                 guard let id = object["id"] else { continue }
                 let data: [String: Any] = switch cmd {
                 case "identify": identity
-                case "attach-surface": ["lease": "l1"]
+                case "attach-surface": leased ? ["lease": "l1"] : [:]
                 default: [:]
                 }
                 reply(["id": id, "ok": true, "data": data])

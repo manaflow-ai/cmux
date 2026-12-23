@@ -46,7 +46,7 @@ import Testing
 
     final class Target: ResizeTarget {
         var applied: [CellSize] = []
-        func applySettled(_ size: CellSize) { applied.append(size) }
+        func applySettled(_ report: TerminalSizeReport) { applied.append(report.grid) }
         var awaitsEcho: Bool { false }
     }
 
@@ -56,7 +56,7 @@ import Testing
         let target = Target()
         // Each frame of the animation lays the terminal out at another size.
         for (frame, cols) in [120, 160, 200, 240, 262].enumerated() {
-            coordinator.submit(target, size: CellSize(cols: cols, rows: 40 + frame))
+            coordinator.submit(target, size: TerminalSizeReport(grid: CellSize(cols: cols, rows: 40 + frame)))
             _ = coordinator.tick()
         }
         #expect(target.applied.isEmpty, "the daemon reflowed the PTY for sizes the animation passed through: \(target.applied)")
@@ -68,7 +68,7 @@ import Testing
     @Test func outsideATransitionTheGridGoesTheNextFrame() {
         let coordinator = ResizeCoordinator(holds: { _ in false })
         let target = Target()
-        coordinator.submit(target, size: CellSize(cols: 100, rows: 30))
+        coordinator.submit(target, size: TerminalSizeReport(grid: CellSize(cols: 100, rows: 30)))
         _ = coordinator.tick()
         #expect(target.applied == [CellSize(cols: 100, rows: 30)], "a live resize or a divider drag is real time (perf I7)")
     }

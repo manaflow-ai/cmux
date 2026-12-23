@@ -683,12 +683,12 @@ nonisolated final class AnnouncingTerminalIO: TerminalIO {
     }
 
     /// Every grid the view reported, in order, with the main-thread time of the report
-    /// (``resizeOnMain(cols:rows:window:)``: the session calls it in the report's turn, before the ordered input
+    /// (``resizeOnMain(cols:rows:pixelWidth:pixelHeight:window:)``: the session calls it in the report's turn, before the ordered input
     /// stream delivers ``resize(cols:rows:pixelWidth:pixelHeight:)``).
     let reports = Mutex<[Report]>([])
 
     /// Records the report and lets it go on through the ordered input stream (returns false).
-    @MainActor func resizeOnMain(cols: Int, rows: Int, window: NSWindow?) -> Bool {
+    @MainActor func resizeOnMain(cols: Int, rows: Int, pixelWidth: Int, pixelHeight: Int, window: NSWindow?) -> Bool {
         let epoch = window.map { TerminalFramePresenter.forWindow($0).currentEpoch }
         reports.withLock { $0.append(Report(grid: TerminalGridSize(columns: cols, rows: rows), at: .now, epoch: epoch)) }
         return false

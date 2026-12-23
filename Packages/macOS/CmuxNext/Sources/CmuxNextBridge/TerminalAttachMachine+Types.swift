@@ -10,7 +10,7 @@ extension TerminalAttachMachine {
         public var attempt: Int
         /// Consecutive attaches that have not reached `live`, this one included.
         public var failures: Int
-        public var size: CellSize?
+        public var size: TerminalSizeReport?
         public var link: Link?
         /// Failed re-attaches before this attempt when it is a re-attach of
         /// a disconnected view; nil for the first attach and overflow.
@@ -19,12 +19,85 @@ extension TerminalAttachMachine {
         /// may cut it short.
         public var waitsBackoff = false
 
-        public init(attempt: Int, failures: Int, size: CellSize?, link: Link?, reconnects: Int? = nil) {
+        public init(attempt: Int, failures: Int, size: TerminalSizeReport?, link: Link?, reconnects: Int? = nil) {
             self.attempt = attempt
             self.failures = failures
             self.size = size
             self.link = link
             self.reconnects = reconnects
+        }
+    }
+
+    /// The claim, reports and outstanding grid echoes belong to one attachment only.
+    /// The view's desired measurement stays with the machine across reconnects.
+    nonisolated struct LinkGeometry: Sendable {
+        var reported: TerminalSizeReport?
+        var claimed = false
+        private(set) var echoesDue: [CellSize] = []
+        private(set) var announced: CellSize?
+        private var ownership: Ownership?
+        private var promotedBeforeSync = false
+
+        init() {}
+
+        mutating func sync(_ link: Link, _ report: TerminalSizeReport, showing: Bool) -> [Effect] {
+            defer { promotedBeforeSync = false }
+            guard claimed, reported?.grid == report.grid else { return claim(link, report) }
+            // A replay or a newly shown view can match the PTY grid even though
+            // the sizing state named another owner. Focus or input claims it back.
+            if ownership == .elsewhere { claimed = false }
+            // A claim or a changed report already carries the latest pixels.
+            if (showing || promotedBeforeSync), reported == report, report.cellPixels != nil {
+                return [.resendCellPixels(link)]
+            }
+            return reportCells(link, report)
+        }
+
+        /// A passive measurement does not claim the terminal or wait for an echo.
+        mutating func reportCells(_ link: Link, _ report: TerminalSizeReport) -> [Effect] {
+            guard reported != report else { return [] }
+            reported = report
+            return [.report(link, report)]
+        }
+
+        mutating func claim(_ link: Link, _ report: TerminalSizeReport) -> [Effect] {
+            claimed = true
+            reported = report
+            let size = report.grid
+            if size != announced || !echoesDue.isEmpty { echoesDue = Array((echoesDue + [size]).suffix(8)) }
+            return [.claim(link, report)]
+        }
+
+        /// Include the pending attach's grid so a matching replay never waits for a new echo.
+        mutating func announce(_ size: CellSize) {
+            announced = size
+            if let mine = echoesDue.firstIndex(of: size) { echoesDue.removeFirst(mine + 1); return }
+            if claimed, size != reported?.grid { loseClaim() }
+        }
+
+        mutating func ownershipChanged(_ link: Link, _ next: Ownership, active: Bool) -> [Effect] {
+            let previous = ownership
+            guard previous != next else { return [] }
+            ownership = next
+            guard active else {
+                promotedBeforeSync = previous != nil && next == .sole
+                return []
+            }
+            if next == .elsewhere {
+                loseClaim()
+                return []
+            }
+            // A report can itself publish a size state. Only the transition into sole
+            // ownership needs a resend, and the attach already sent the initial report.
+            guard next == .sole, let reported else { return [] }
+            claimed = true
+            guard previous != nil, reported.cellPixels != nil else { return [] }
+            return [.resendCellPixels(link)]
+        }
+
+        private mutating func loseClaim() {
+            claimed = false
+            echoesDue = []
         }
     }
 
@@ -51,6 +124,11 @@ extension TerminalAttachMachine {
         case closed
     }
 
+    /// Only a sole owner can supply the pixel scale for both axes.
+    public nonisolated enum Ownership: String, Hashable, Sendable {
+        case elsewhere, shared, sole
+    }
+
     public nonisolated enum Event: Hashable, Sendable {
         case start
         /// The open for `attempt` returned `link`.
@@ -68,8 +146,8 @@ extension TerminalAttachMachine {
         case sustained(Link)
         /// Encoded user input from the surface.
         case input(Data)
-        /// The view's settled grid.
-        case resize(CellSize)
+        /// The view's settled grid and cell measurement.
+        case resize(TerminalSizeReport)
         /// The surface started or stopped rendering (SurfaceLedger).
         case visibility(Bool)
         /// The surface gained keyboard focus.
@@ -80,6 +158,8 @@ extension TerminalAttachMachine {
         case takeOver(setLatest: Bool)
         /// `link`'s stream announced the PTY grid (a daemon `resized`).
         case gridAnnounced(Link, CellSize)
+        /// Shared sizing can change the owner without changing either grid dimension.
+        case ownership(Link, Ownership)
         /// `link`'s stream ended.
         case ended(Link, TerminalChannelCloseReason)
         /// The terminal or the daemon connection is back (App observation):
@@ -100,16 +180,20 @@ extension TerminalAttachMachine {
         /// An open is never abandoned mid-handshake: when the machine moved
         /// on, the link it returns is detached at once, with its lease, so
         /// the daemon frees the view attachment explicitly.
-        case open(attempt: Int, size: CellSize?)
+        case open(attempt: Int, size: TerminalSizeReport?)
         /// Like `open`, after the capped backoff for `failedReconnects`
         /// failed re-attaches in a row.
-        case openAfterBackoff(attempt: Int, size: CellSize?, failedReconnects: Int)
+        case openAfterBackoff(attempt: Int, size: TerminalSizeReport?, failedReconnects: Int)
         case send(Link, Data)
         /// Report `size` on `link`, then claim canonical geometry.
-        case claim(Link, CellSize)
+        case claim(Link, TerminalSizeReport)
+        /// Update only the cell measurement without claiming geometry or waiting for an echo.
+        case report(Link, TerminalSizeReport)
+        /// The new sole owner's previous report may have been passive.
+        case resendCellPixels(Link)
         /// Take over on `link`: optionally set the terminal's policy to last active, then report
         /// `size` and claim.
-        case takeOver(Link, CellSize, setLatest: Bool)
+        case takeOver(Link, TerminalSizeReport, setLatest: Bool)
         /// The view hid: it keeps its lease, viewport and claim and stops counting toward the grid.
         case hide(Link)
         /// The view hid on `link` shows again: it counts toward the grid again.

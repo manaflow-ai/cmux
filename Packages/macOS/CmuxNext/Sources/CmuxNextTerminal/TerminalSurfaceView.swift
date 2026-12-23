@@ -36,7 +36,7 @@ public final class TerminalSurfaceView: NSView {
     /// Which grid the surface renders and reports (``TerminalGridPolicy``):
     /// the PTY owner's announced grid once there is one; the view's grid is
     /// only reported.
-    private var geometry = TerminalGridPolicy(ownsGeometry: true)
+    private(set) var geometry = TerminalGridPolicy(ownsGeometry: true)
 
     /// The grid this view's pixel size fits (its last ``updateSurfaceSize(forceReport:)``),
     /// whatever grid the PTY owner announced. Nil before the first layout.
@@ -78,7 +78,7 @@ public final class TerminalSurfaceView: NSView {
     /// unless the owner already has it.
     func reportFinalGrid(_ grid: TerminalGridSize) {
         defer { updateReflowPreview() }
-        guard surface != nil, let report = geometry.finalSized(grid) else { return }
+        guard let surface, let report = geometry.finalSized(TerminalGridReport(grid, size: ghostty_surface_size(surface))) else { return }
         gridReports.now(report)
     }
 
@@ -528,14 +528,14 @@ public final class TerminalSurfaceView: NSView {
         guard let desired = reported else { publish(size: size, grid: nil); return true }
         publish(size: size, grid: desired)
         let stale = frameOwnership.inFlight.map { $0 != frameOwnership.wanted?.size } ?? false
-        let report = geometry.viewSized(desired, force: forceReport,
+        let report = geometry.viewSized(TerminalGridReport(desired, size: size), force: forceReport,
                                         holding: stale || (!forceReport && isInPaneMotion && !asksGrid))
         updateReflowPreview(reporting: report != nil || geometry.held || gridReports.isWaiting)
         guard let report else {
             if !coalescedLive { gridReports.flush() }
             return true
         }
-        gridGoes(report)
+        gridGoes(report.grid)
         if forceReport || !coalescedLive {
             gridReports.now(report)
         } else {

@@ -68,7 +68,7 @@ struct TerminalRevealAndLifecycleTests {
         )
         let startEffects = visibleMachine.reduce(.start)
         let openedSize: CellSize?? = startEffects.compactMap {
-            if case .open(_, let size) = $0 { return size }
+            if case .open(_, let size) = $0 { return .some(size?.grid) }
             return nil
         }.first
         #expect(openedSize == .some(target), "visible cold attach must send exact targetSize, got \(String(describing: openedSize))")
@@ -95,7 +95,7 @@ struct TerminalRevealAndLifecycleTests {
         )
         let hiddenEffects = hiddenMachine.reduce(.start)
         let hiddenOpenedSize: CellSize?? = hiddenEffects.compactMap {
-            if case .open(_, let size) = $0 { return size }
+            if case .open(_, let size) = $0 { return .some(size?.grid) }
             return nil
         }.first
         #expect(hiddenOpenedSize == .some(nil), "hidden attachAhead must send size: nil to avoid resizing PTY")

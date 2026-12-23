@@ -43,6 +43,6 @@ public protocol TerminalByteChannel: Sendable {
     var events: AsyncStream<TerminalChannelEvent> { get }
     /// Writes encoded input (keys, mouse, focus, paste) as produced by Ghostty.
     func write(_ data: Data) async
-    /// Reports this view's grid. Pixel sizes are for future render protocols.
+    /// Reports the grid and its useful pixel dimensions, excluding padding. Zero means unknown.
     func resize(cols: Int, rows: Int, pixelWidth: Int, pixelHeight: Int) async
 }

@@ -299,7 +299,7 @@ final class TerminalFramePresenter {
             #if DEBUG || CMUX_BENCH_HOOKS
             presentingHook?(view, state)
             // What this present shows, read before it lands: the size, and the grid that still waits for its refresh.
-            let showing = (size: view.frameOwnership.inFlight, waiting: view.gridReports.coalescer.pending)
+            let showing = (size: view.frameOwnership.inFlight, waiting: view.gridReports.coalescer.pending?.grid)
             #endif
             // Ghostty's call-site rule: the present and the new bounds under the Core Animation lock, so no off-main
             // commit of another terminal can ship this one's new frame with its old bounds in between.

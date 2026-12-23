@@ -853,6 +853,9 @@
       "`server ensure --take-over-from PID:GENERATION`: a new bundled owner takes the running owner's",
       "listener and session warm (RFD 0082 path 4), so a version handoff loses no output",
       "(DaemonVersionHandoff.takeOverCapability); an owner without it is stopped and restarted."
+    ]},
+    {"case": "terminalCellPixels", "wire": "terminal-cell-pixels-v1", "tier": "optional", "doc": [
+      "A leased terminal view can report the rendered cell size with its grid."
     ]}
   ]
 }

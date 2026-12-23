@@ -244,7 +244,7 @@ final class AppServices {
     /// `debug.terminal_final_grid`: a split's or close's terminal grids, sent, drawn and announced.
     private(set) lazy var finalGridTrace: TerminalFinalGridTrace = {
         let trace = TerminalFinalGridTrace { [weak self] in self?.cache.terminals.map { ($0.key, $0.value.session, ObjectIdentifier($0.value.io)) } ?? [] }
-        resizes.onSend = { [weak trace] in trace?.noteSend($0, columns: $1.cols, rows: $1.rows) }
+        resizes.onSend = { [weak trace] in trace?.noteSend($0, columns: $1.grid.cols, rows: $1.grid.rows) }
         return trace
     }()
     #endif
