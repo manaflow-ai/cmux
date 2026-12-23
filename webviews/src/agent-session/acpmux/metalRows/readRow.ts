@@ -51,7 +51,7 @@ const isOpen = (node: Element) =>
   (node.tagName === "SUMMARY" && node.closest("details")?.open === true);
 
 /** The card's `wrap`, when its block has the choice. */
-function wrapped(card: Element): Partial<MetalRow> {
+function wrapped(card: Element): Pick<MetalRow, "wrap"> {
   const wrap = card.querySelector("[data-wrap]")?.getAttribute("data-wrap");
   return wrap ? { wrap: wrap === "true" } : {};
 }

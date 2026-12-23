@@ -88,8 +88,8 @@ export type MetalRow = {
   /** The action that opens or closes it; none draws no chevron. */
   toggle?: string;
   open?: true;
-  /** Of a thought's line: it is a title, and a blank line parts it from its `text`. Its time is `took`, seen once it is
-   * open or under the pointer. */
+  /** Of a thought's line: it is a title, and a blank line parts it from its `text`. Its time is `took`, at the line's right
+   * end, open or closed. */
   heading?: true;
   gap?: true;
   cmd?: string;

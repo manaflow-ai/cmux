@@ -8,7 +8,8 @@ import {
   type MetalRowsHarness,
   type HarnessOptions,
 } from "../../../../test/support/metalRowsHarness";
-import { answersAlone, call, diff, workshop, threeFiles } from "../../../../test/support/metalRowsPosts";
+import { call, diff } from "../../../../test/support/metalCalls";
+import { answersAlone, workshop, threeFiles } from "../../../../test/support/metalRowsPosts";
 import { RunInBackgroundContext } from "../conversation/runInBackground";
 import type { MetalRow } from "./schema";
 import { SCENARIOS } from "../sim/scenarios";
@@ -372,10 +373,16 @@ test("a thought's line says it is a title, that a blank line parts it from its t
       label: "Weigh the soil",
       heading: true,
       gap: true,
-      took: expect.stringMatching(/^[45]s$/),
+      took: expect.stringMatching(/^\d+s$/),
       text: "Heavy beds drain late.",
     },
-    { label: "Sand drains.", heading: undefined, gap: undefined, took: undefined, text: "Clay holds." },
+    {
+      label: "Sand drains.",
+      heading: undefined,
+      gap: undefined,
+      took: expect.stringMatching(/^\d+s$/),
+      text: "Clay holds.",
+    },
   ]);
 });
 

@@ -58,7 +58,8 @@ export function useMetalMarkdown(props: Props): Pick<MetalEnv, "markdown" | "sco
   const subsessions = useContext(SubsessionContext);
   const sessions = useContext(SessionHoverContext)?.store;
   const openArtifact = useContext(ArtifactContext);
-  const opensPanel = openArtifact !== undefined && !useContext(InArtifactPanel);
+  const inPanel = useContext(InArtifactPanel);
+  const opensPanel = openArtifact !== undefined && !inPanel;
   const iconArm = useExperimentArm(fileKindIcon);
   const fileIcon = useContext(FileKindIconArmContext) ?? iconArm;
   const skills = useContext(SkillWordsContext);

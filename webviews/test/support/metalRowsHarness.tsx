@@ -83,6 +83,8 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
   const { defaultRegistry } = await import("../../src/agent-session/acpmux/rows/registry");
   const { turnViewFrom, toggleTurnFold } = await import("../../src/agent-session/acpmux/conversation/turns");
   const { resetPageSpaces } = await import("../../src/agent-session/acpmux/conversation/disclosureStore");
+  const { resetTranscriptDisclosure } =
+    await import("../../src/agent-session/acpmux/conversation/transcriptDisclosureModel");
   const { SubagentClockContext } = await import("../../src/agent-session/acpmux/subagents/subagentGroupModel");
   const { MetalRowSource } = await import("../../src/agent-session/acpmux/metalRows/MetalRowSource");
   await import("../../src/agent-session/acpmux/metalRows/Source");
@@ -315,6 +317,7 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
       await act(async () => root?.unmount());
       setNativeHost(undefined);
       resetPageSpaces();
+      resetTranscriptDisclosure();
       performance.now = now;
       await teardownDom(saved, { window: dom.window });
     },
