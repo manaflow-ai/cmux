@@ -20,7 +20,7 @@ import UIKit
         var testDescription: String { name }
     }
 
-    static let layouts = [
+    nonisolated static let layouts = [
         Layout(name: "duo-inner-portrait-list", size: CGSize(width: 669, height: 951), insets: UIEdgeInsets(top: 28, left: 250, bottom: 83, right: 0)),
         Layout(name: "duo-inner-portrait", size: CGSize(width: 669, height: 951), insets: UIEdgeInsets(top: 28, left: 0, bottom: 83, right: 0)),
         Layout(name: "duo-inner-landscape-list", size: CGSize(width: 951, height: 669), insets: UIEdgeInsets(top: 0, left: 320, bottom: 20, right: 84)),
