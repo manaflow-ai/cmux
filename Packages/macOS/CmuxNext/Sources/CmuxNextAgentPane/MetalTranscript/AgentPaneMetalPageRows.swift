@@ -89,7 +89,6 @@ final class AgentPaneMetalPageRows {
                 guard let post = params["batch"]?.stringValue else {
                     let says = { (what: String) in params[what]?.boolValue == true }
                     if says("gaveUp") { side?.giveUp() }
-                    if let note = params["showNote"] { AgentPaneMetalPageNotes.show(note, in: side?.view) }
                     keys?.hear(jump: says("jump"), copy: says("copy"), pressed: says("pressed"))
                     return .null
                 }
@@ -169,7 +168,7 @@ final class AgentPaneMetalPageRows {
             let moves = drawn != update.number && !side.awaitingReset && side.place == nil && !viewport.followsBottom
             let place = moves ? AgentPaneMetalPlace.anchor(in: viewport, rows: drawnRows) : nil
             let found = place.map { AgentPaneMetalPlace.find($0, in: items, rows: update.rows) }
-            if let place, found == .notYet, waited != update.number, !update.sent { return wait(for: place, in: update.number) }
+            if let place, found == .notYet, waited != update.number, !update.sent, update.go?.isAsked != true { return wait(for: place, in: update.number) }
             waiting = nil
             patienceEnds.cancel()
             let document = side.view.surface.document
@@ -202,6 +201,7 @@ final class AgentPaneMetalPageRows {
         if update.sent { side.followEnd() }
         if let find = update.find { side.view.setFind(find.look) }
         if let new = update.notes { notes.took(new, side) }
+        if let go = update.go { side.show(go) }
         // Rows kept from the last opening are not in the page's list: it is asked about its own.
         if update.number != 0 { asking.formUnion(update.asks.subtracting(told)) }
     }

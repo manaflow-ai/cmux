@@ -2,7 +2,6 @@ import AppKit
 import CmuxMetalTranscript
 import CmuxMetalTranscriptCore
 @testable import CmuxNextAgentPane
-import CmuxNextPages
 import Foundation
 import Testing
 
@@ -122,10 +121,8 @@ struct AgentPaneMetalPageNotesTests {
         defer { try? FileManager.default.removeItem(at: file) }
         let view = chat.side.view, at = Self.place("Bed 50")
         #expect(AgentPaneMetalPageNotes.items(of: "r") == ["r", "r:fold"])
-        _ = try? await chat.pane.pageEvents?.call(AgentPageOps.namespace + "pane.metalRows", params: .object(["showNote": .object([
-            "row": .string("r"), "from": .number(Double(at.lowerBound)), "to": .number(Double(at.upperBound)), "flash": .bool(true),
-        ])]), context: Replay.context)
-        await chat.drawn()
+        let go: Json = ["row": "r", "from": at.lowerBound, "to": at.upperBound, "flash": true]
+        await chat.takes(try AgentPaneMetalStreamReplay.frame(["s": chat.session, "g": 1, "n": 1, "count": 2, "ops": [Json](), "go": go]))
         chat.frame()
         let washed = try #require(view.surface.notes.washed.first)
         let box = try #require(view.surface.viewport.place(of: washed, on: view.surface.lastVisible)).box

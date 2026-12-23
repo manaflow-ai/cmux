@@ -211,6 +211,8 @@ nonisolated struct AgentPaneMetalPageBatch: Decodable, Sendable {
     var look: MacPageLook?
     /// The comments on its replies' words, with a list's first post and whenever they change.
     var notes: Notes?
+    /// What to bring into view once its rows are in.
+    var go: Go?
 
     /// Whether these are rows of the chat `session`'s pane.
     static func shows(_ list: String, session: String?) -> Bool {

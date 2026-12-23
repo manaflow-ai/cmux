@@ -69,5 +69,38 @@ struct AgentPaneMetalPageUnreadTests {
         chat.frame()
         #expect(try await chat.said("unread") as? String == "below")
     }
+
+    /// A chat opened with news shows where that begins, a third of the way down; one whose reader is on their own place does not. A link
+    /// to a message brings its row in from anywhere, with the rows its turn opened for it, and a row in view stays where it is.
+    @Test(.timeLimit(.minutes(1))) func thePageBringsARowIntoView() async throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: "metal-go-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let chat = try Replay(nil, solo: Solo.store(file: file)), viewport = chat.side.view.surface.viewport, document = chat.document
+        let rows = (1...80).map { Room.row("r\($0)", "text", ["text": "Bed \($0) is wet.", "above": 24]) }
+        func post(_ n: Int, _ ops: [Json], count: Int, _ go: Json) async throws {
+            await chat.takes(try AgentPaneMetalStreamReplay.frame(["s": chat.session, "g": 1, "n": n, "count": count, "ops": ops, "go": go]))
+            chat.frame()
+        }
+        /// Where row `item` is in the view, 24 under the last one.
+        func top(_ item: Int) -> Double { document.top(of: document.firstBlock(ofItem: item)) + 24 - viewport.offset }
+        let third = max(viewport.height, Double(document.context.pageHeight)) / 3
+
+        let whole: Json = ["op": "splice", "at": 0, "remove": 0, "rows": rows]
+        try await post(0, [whole], count: 80, ["row": "r40", "land": true])
+        #expect(!viewport.followsBottom && abs(top(39) - 32 - third) < 1, "\(top(39)) of \(viewport.height)")
+        // They read on: nothing lands them again.
+        viewport.setOffset(100, byReader: true)
+        try await post(1, [], count: 80, ["row": "r60", "land": true])
+        #expect(viewport.offset == 100)
+
+        let more: Json = ["op": "splice", "at": 80, "remove": 0, "rows": [Room.row("r81", "text", ["text": "The shed is dry.", "above": 24])]]
+        try await post(2, [more], count: 81, ["row": "r70"])
+        #expect(abs(top(69) - 32 - third) < 1)
+        let there = viewport.offset
+        try await post(3, [], count: 81, ["row": "r71"])
+        #expect(viewport.offset == there)
+        try await post(4, [], count: 81, ["row": "gone"])
+        #expect(viewport.offset == there)
+    }
 }
 #endif

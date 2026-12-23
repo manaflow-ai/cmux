@@ -1,6 +1,5 @@
 import CmuxMetalTranscript
 import CmuxMetalTranscriptCore
-import CmuxNextSettings
 import Foundation
 #if DEBUG || CMUX_BENCH_HOOKS
 
@@ -81,12 +80,6 @@ final class AgentPaneMetalPageNotes {
         guard now != said else { return }
         said = now
         pane.evaluateScript(AgentPaneMetalPageRows.says(["noted": now]))
-    }
-
-    /// The page shows a comment's words (webviews `revealAnnotation`).
-    static func show(_ asked: JSONValue, in view: MetalTranscriptNSView?) {
-        guard let row = asked["row"]?.stringValue, let from = asked["from"]?.doubleValue, let to = asked["to"]?.doubleValue, from >= 0, from < to, to < 1e9 else { return }
-        view?.showNote(Int(from)..<Int(to), inItem: items(of: row), flash: asked["flash"]?.boolValue == true)
     }
 
     private func did(_ event: TranscriptNoteEvent, _ side: AgentPaneMetalSide, _ pane: AgentPaneView) {

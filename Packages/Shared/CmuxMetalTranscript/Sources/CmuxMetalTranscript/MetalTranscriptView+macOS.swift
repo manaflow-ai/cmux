@@ -285,6 +285,9 @@ public final class MetalTranscriptNSView: NSView {
     /// Marks what Find looks for and shows its current match (``TranscriptSurface/setFind(_:)``).
     public func setFind(_ find: TranscriptFind?) { surface.setFind(find); setNeedsRedraw() }
 
+    /// Brings items `row` into view (``TranscriptViewport/show(row:)``).
+    public func show(row: ClosedRange<Int>) { surface.viewport.show(row: row); surface.needsDraw = true; setNeedsRedraw() }
+
     public func scrollToBottom() { surface.viewport.scrollToBottom(); setNeedsRedraw() }
 
     /// Jump to latest: a glide to the chat's end, or at once under Reduce Motion.
