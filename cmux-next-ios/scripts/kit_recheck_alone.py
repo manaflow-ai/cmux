@@ -99,7 +99,8 @@ def to_recheck(code: int, tree: dict | None, expected: list[str]) -> tuple[list[
     return failed, ""
 
 
-def run_alone(command: list[str], ids: list[str], env: dict[str, str], result: str, timeout: float) -> dict | None:
+def run_alone(command: list[str], ids: list[str], env: dict[str, str], result: str, timeout: float) -> tuple[int | None, dict | None]:
+    """(xcodebuild's exit code, None when it was stopped; the bundle's test tree)."""
     shutil.rmtree(result, ignore_errors=True)
     proc = subprocess.Popen([*command, *(measured_alone.ONLY + i for i in ids), "-resultBundlePath", result],
                             env={**os.environ, **env}, start_new_session=True)
@@ -112,8 +113,8 @@ def run_alone(command: list[str], ids: list[str], env: dict[str, str], result: s
         except subprocess.TimeoutExpired:
             os.killpg(proc.pid, signal.SIGKILL)  # its own session: xcodebuild and what it started
             proc.wait()
-        return None
-    return read(result)
+        return None, None
+    return proc.returncode, read(result)
 
 
 def main(argv: list[str]) -> int:
@@ -153,8 +154,13 @@ def main(argv: list[str]) -> int:
     red = 0
     for number, (name, ids, env) in enumerate(todo):
         say(f"- kit recheck: {len(ids)} failed test(s) of the {name}, alone: {' '.join(ids)}")
-        tree = run_alone(command, ids, env, f"{args.result}-{number}.xcresult", args.timeout)
+        code, tree = run_alone(command, ids, env, f"{args.result}-{number}.xcresult", args.timeout)
         results = {ident: (result, texts) for ident, result, texts in cases(tree)}
+        if code != 0 and all(results.get(ident, ("",))[0] == "Passed" for ident in ids):
+            # Every test passed and the run still failed: a crash after the last one (teardown), never excused.
+            red += 1
+            say(f"- kit recheck: the {name} stays red: every test passed alone but the run exited {code}")
+            continue
         for ident in ids:
             result, texts = results.get(ident, ("did not run", []))
             if result == "Passed":

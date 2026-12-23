@@ -43,8 +43,10 @@ def tree(results: dict[str, str], message: str = "Expectation failed: x == y") -
 
 class RecheckTest(unittest.TestCase):
     def recheck(self, main: tuple[int, dict | None], alone: dict[str, str] | None = None,
-                measured: tuple[int, dict | None] | None = None) -> tuple[int, str, list[dict]]:
-        """(exit code, output, the xcodebuild calls); `alone`: each test's result when it runs again."""
+                measured: tuple[int, dict | None] | None = None,
+                alone_exit: int | None = None) -> tuple[int, str, list[dict]]:
+        """(exit code, output, the xcodebuild calls); `alone`: each test's result when it runs again;
+        `alone_exit`: that run's exit code, by default 0 when they all passed and 65 otherwise."""
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
             (work / "bin").mkdir()
@@ -59,6 +61,7 @@ with open({str(work / 'calls')!r}, 'a') as f:
 alone = json.load(open({str(work / 'alone.json')!r}))
 ids = [a.split(':', 1)[1] for a in args if a.startswith('-only-testing:')]
 json.dump(tree({{i: alone[i] for i in ids if i in alone}}), open(args[args.index('-resultBundlePath') + 1], 'w'))
+sys.exit({alone_exit!r} if {alone_exit!r} is not None else 0 if all(alone.get(i) == 'Passed' for i in ids) else 65)
 """)
             (work / "bin" / "xcrun").write_text('#!/bin/sh\nwhile [ "$1" != "--path" ]; do shift; done\ncat "$2"\n')
             for tool in ("xcodebuild", "xcrun"):
@@ -96,6 +99,12 @@ json.dump(tree({{i: alone[i] for i in ids if i in alone}}), open(args[args.index
         for alone in ({}, {A: "Skipped"}):
             code, out, _ = self.recheck((65, tree({A: "Failed"})), alone)
             self.assertEqual(code, 1, out)
+
+    def test_a_run_alone_that_crashes_after_its_tests_pass_stays_red(self) -> None:
+        code, out, calls = self.recheck((65, tree({A: "Failed"})), {A: "Passed"}, alone_exit=74)
+        self.assertEqual((code, len(calls)), (1, 1), out)
+        self.assertIn("every test passed alone but the run exited 74", out)
+        self.assertNotIn("::warning", out)
 
     def test_never_excused(self) -> None:
         many = {f"{TARGET}/OneTests/t{i}()": "Failed" for i in range(26)}
