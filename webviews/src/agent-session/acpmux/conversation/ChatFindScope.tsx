@@ -6,6 +6,7 @@ import { type ReactNode, type RefObject, useEffect, useLayoutEffect } from "reac
 import type { AcpmuxRow } from "../model";
 import { type ChatFind, type FindViewportAnchor, isFindRow, useChatFind } from "./chatFind";
 import { hiddenRowFolds } from "./turns";
+import { setFindNow } from "../metalRows/findNow";
 
 export function ChatFindScope({
   rows,
@@ -38,10 +39,12 @@ export function ChatFindScope({
     setStreamingRowBlocked(find.open, "find");
     return () => setStreamingRowBlocked(false, "find");
   }, [find.open]);
+  useLayoutEffect(() => setFindNow(find), [find]);
   // A view without the transcript (New Tab, replay) has no Find; the page actions then do nothing.
   useEffect(
     () => () => {
       findRef.current = undefined;
+      setFindNow(undefined);
     },
     [findRef],
   );

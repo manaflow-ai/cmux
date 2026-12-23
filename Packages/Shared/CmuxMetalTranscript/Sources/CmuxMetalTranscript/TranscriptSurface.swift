@@ -9,17 +9,35 @@ public final class TranscriptSurface {
     public let document: TranscriptDocument
     public let viewport: TranscriptViewport
     let renderer: TranscriptRenderer
+    let finder: TranscriptFinder
+    /// The current match's way into view (TranscriptSurface+Find.swift).
+    var seeking: FindSeek?
     public var selection: TranscriptSelection? { didSet { needsDraw = true } }
     /// The control under the pointer, and whether the press is on it (TranscriptControls.swift).
     public var hoveredControl: TranscriptControlRef? { didSet { if hoveredControl != oldValue { needsDraw = true } } }
+    /// The link under the pointer.
+    public var hoveredLink: TranscriptLinkRef? { didSet { if hoveredLink != oldValue { needsDraw = true } } }
     /// The item under the pointer (``PlacedIcon/revealsOnHover``).
     public var hoveredItem: Int? { didSet { if hoveredItem != oldValue { needsDraw = true } } }
+    /// The code card under the pointer (its lines' blocks).
+    private(set) var hoveredCard: Range<Int>? { didSet { if hoveredCard != oldValue { needsDraw = true } } }
+
+    /// The blocks of the item the pointer's own brings out (``TranscriptPresenter/revealed(by:in:)``).
+    private(set) var revealed: Range<Int>? { didSet { if revealed != oldValue { needsDraw = true } } }
+
+    /// The pointer is at `point` now (nil: off the transcript).
+    func hover(at point: CGPoint?) {
+        hoveredItem = point.flatMap { viewport.item(at: $0) }
+        revealed = hoveredItem.flatMap { document.presenter.revealed(by: $0, in: document.items) }.map(document.itemRange(ofItem:))
+        hoveredLink = point.flatMap { viewport.linkRef(at: $0) }
+        hoveredCard = point.flatMap { viewport.card(at: $0) }
+    }
     public var controlPressed = false { didSet { if controlPressed != oldValue { needsDraw = true } } }
-    public private(set) var needsDraw = true
+    public internal(set) var needsDraw = true
     /// Visible items as of the last frame (VoiceOver).
     public private(set) var lastVisible: [TranscriptViewport.VisibleBlock] = []
     /// When the reader last scrolled (the scroll indicator shows for a moment after).
-    private var lastScroll: CFTimeInterval = 0
+    var lastScroll: CFTimeInterval = 0
     /// Set while a bench or a gesture moves the transcript, so frame statistics count presented frames.
     public var inMotion = false
     public var stats: FrameStats { renderer.stats }
@@ -35,7 +53,9 @@ public final class TranscriptSurface {
         document = TranscriptDocument(metrics: metrics, fonts: fonts, presenter: presenter)
         renderer.palette = presenter.palette(dark: false)
         viewport = TranscriptViewport(document: document)
+        finder = TranscriptFinder(document: document)
         viewport.onBackgroundLayout = { [weak self] in self?.setNeedsDraw() }
+        viewport.onPictures = { [weak self] in self?.askPictures($0) }
     }
 
     public func setNeedsDraw() { needsDraw = true }
@@ -53,7 +73,7 @@ public final class TranscriptSurface {
     public func setItems(_ items: [TranscriptItem]) {
         document.setItems(items)
         hoveredControl = nil
-        hoveredItem = nil
+        hover(at: nil)
         controlPressed = false
         selection = nil
         caret = nil
@@ -75,6 +95,7 @@ public final class TranscriptSurface {
 
     public func append(_ items: [TranscriptItem]) {
         document.append(items)
+        finder.forget()
         viewport.contentChanged()
         needsDraw = true
     }
@@ -101,6 +122,7 @@ public final class TranscriptSurface {
         let oldBlocks = document.itemRange(ofItem: index)
         document.replaceItem(at: index, with: item)
         hoveredControl = nil // block indices after the edit moved
+        hoveredLink = nil
         controlPressed = false
         // Keep a selection on its text: blocks after the edit move by the change in the item's block count.
         if let current = selection {
@@ -116,12 +138,37 @@ public final class TranscriptSurface {
 
     /// The last frame's blocks no longer match the document (indices moved or went away): accessibility and the
     /// host's per-frame state are rebuilt from the next frame, not from stale indices.
-    private func visibleChanged() {
+    func visibleChanged() {
         lastVisible = []
+        finder.forget()
         onFrame?()
     }
 
-    public func setImage(_ image: CGImage?, forItemID id: String) {
+    /// Loads picture `src` of a reply, which nears the screen, and gives it to ``setPicture(_:size:for:)``.
+    public var onPicture: ((String) -> Void)?
+    private var askedPictures: Set<String> = []
+
+    private func askPictures(_ near: [String]) {
+        renderer.trimPictures(keeping: Set(near))
+        guard let onPicture else { return }
+        for src in near where !renderer.hasPicture(src) && askedPictures.insert(src).inserted { onPicture(src) }
+    }
+
+    /// Picture `src`, `size` large by itself, drawn as `picture`; nil: it did not load, and is not asked for again.
+    public func setPicture(_ picture: TranscriptPixels?, size: CGSize, for src: String) {
+        guard let picture else { return }
+        renderer.setPicture(picture, for: src)
+        askedPictures.remove(src)
+        document.setPicture(src, size: size)
+        needsDraw = true
+    }
+
+    /// Equations typeset, drawn from now on wherever their source stands (``TranscriptDocument/setEquations(_:)``).
+    public func setEquations(_ layouts: [Equation: EquationLayout]) {
+        if document.setEquations(layouts) { needsDraw = true }
+    }
+
+    public func setImage(_ image: TranscriptPixels?, forItemID id: String) {
         renderer.setImage(image, for: id)
         needsDraw = true
     }
@@ -131,6 +178,7 @@ public final class TranscriptSurface {
     public func resize(width: CGFloat, height: CGFloat) {
         viewport.setWidth(width)
         viewport.setHeight(Double(height))
+        finder.forget() // a row's label is cut to its width
         needsDraw = true
     }
 
@@ -139,6 +187,16 @@ public final class TranscriptSurface {
         viewport.scroll(by: delta)
         lastScroll = CACurrentMediaTime()
         needsDraw = true
+    }
+
+    /// Scrolls the box a gesture is on by `delta` (to the right: more of its end).
+    public func scrollSideways(_ hit: TranscriptViewport.SidewaysHit, by delta: CGFloat) {
+        if viewport.sideways.scroll(hit.key, hit.box, by: delta) { needsDraw = true }
+    }
+
+    /// Scrolls the output, diff or run of calls a gesture is on by `delta` (down: more of its end).
+    public func scrollBox(_ key: String, by delta: Double) {
+        if viewport.scrollBox(key, by: delta) { needsDraw = true }
     }
 
     public func setOffset(_ offset: Double, byReader: Bool) {
@@ -157,15 +215,21 @@ public final class TranscriptSurface {
         let indicatorVisible = showsIndicator && now - lastScroll < 1.2
         guard needsDraw || indicatorVisible || inMotion else { return false }
         needsDraw = false
+        showMatch()
         var overlay = TranscriptRenderer.Overlay(selection: selection, control: hoveredControl,
                                                  controlPressed: controlPressed, scrollIndicator: nil,
                                                  shift: Float(-overscroll))
+        overlay.link = hoveredLink
         overlay.hoveredItem = hoveredItem
-        if indicatorVisible { overlay.scrollIndicator = indicatorRect(width: layer.bounds.width) }
+        overlay.hoveredCard = hoveredCard
+        overlay.revealed = revealed
+        overlay.finder = finder.find == nil ? nil : finder
+        if indicatorVisible { overlay.scrollIndicator = indicatorRect(width: layer.bounds.width / viewport.zoom) }
         renderer.draw(layer: layer, viewport: viewport, overlay: overlay, active: inMotion || indicatorVisible)
         lastVisible = viewport.lastFrameVisible
         onFrame?()
-        if indicatorVisible { needsDraw = true } // fade window: keep drawing until it closes
+        // Fade window: keep drawing until it closes.
+        if indicatorVisible || viewport.sideways.isMoving || viewport.isJumping { needsDraw = true }
         return true
     }
 
@@ -233,11 +297,13 @@ public final class TranscriptSurface {
 
     // MARK: Press-and-drag selection
 
-    private var drag: TranscriptSelectionDrag?
+    var drag: TranscriptSelectionDrag?
     /// Where the last press that was not a shift-press landed: a plain click leaves no selection but this caret,
     /// which a shift-click extends from, as on a web page (verifier on 558bb23: a shift-click after a click
     /// selected nothing).
-    private var caret: TranscriptSelection?
+    var caret: TranscriptSelection?
+    /// The selection as a key last left it, and the x its steps by line keep to (TranscriptSurface+Keys.swift).
+    var stepped: (selection: TranscriptSelection, x: CGFloat?)?
     private var followedBeforeDrag = false
     private var autoscrolledDuringDrag = false
 
@@ -288,15 +354,42 @@ public final class TranscriptSurface {
     @discardableResult
     public func autoscroll(pointer point: CGPoint, frameSeconds: Double) -> Bool {
         guard drag != nil else { return false }
+        let sideways = autoscrollSideways(pointer: point, frameSeconds: frameSeconds)
+        if autoscrollBox(pointer: point, frameSeconds: frameSeconds) { return true }
         let height = viewport.height
         let past = point.y < 0 ? Double(point.y) : point.y > CGFloat(height) ? Double(point.y) - height : 0
-        guard past != 0 else { return false }
+        guard past != 0 else { return sideways }
         let pointsPerSecond = min(height * 1.5, 120 + abs(past) * 18)
         let before = viewport.offset
         viewport.setOffset(before + (past < 0 ? -1 : 1) * pointsPerSecond * frameSeconds, byReader: false)
-        guard viewport.offset != before else { return false }
+        guard viewport.offset != before else { return sideways }
         autoscrolledDuringDrag = true
         lastScroll = CACurrentMediaTime()
+        extendSelection(to: point)
+        needsDraw = true
+        return true
+    }
+
+    /// The same in the long output, diff or run of calls the drag began in, while it has more that way.
+    private func autoscrollBox(pointer point: CGPoint, frameSeconds: Double) -> Bool {
+        guard let drag, let box = viewport.boxEdges(ofBlock: drag.anchorLower.block) else { return false }
+        let past = Double(point.y) < box.top ? Double(point.y) - box.top : max(0, Double(point.y) - box.bottom)
+        guard past != 0 else { return false }
+        let pointsPerSecond = min(1200, 120 + abs(past) * 18)
+        guard viewport.scrollBox(box.key, by: (past < 0 ? -pointsPerSecond : pointsPerSecond) * frameSeconds) else { return false }
+        extendSelection(to: point)
+        needsDraw = true
+        return true
+    }
+
+    /// The same sideways: a drag that began in a table or card wider than its box scrolls it while the pointer is
+    /// past the box's left or right edge.
+    private func autoscrollSideways(pointer point: CGPoint, frameSeconds: Double) -> Bool {
+        guard let drag, let hit = viewport.sidewaysBox(ofBlock: drag.anchorLower.block) else { return false }
+        let past = point.x < hit.box.rect.minX ? point.x - hit.box.rect.minX : max(0, point.x - hit.box.rect.maxX)
+        guard past != 0 else { return false }
+        let pointsPerSecond = min(1200, 120 + abs(past) * 18)
+        guard viewport.sideways.scroll(hit.key, hit.box, by: (past < 0 ? -pointsPerSecond : pointsPerSecond) * CGFloat(frameSeconds)) else { return false }
         extendSelection(to: point)
         needsDraw = true
         return true

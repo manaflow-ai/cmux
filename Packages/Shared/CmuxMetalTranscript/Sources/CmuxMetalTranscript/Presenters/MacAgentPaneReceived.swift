@@ -30,15 +30,15 @@ extension MacAgentPanePresenter {
             var words = DisplayBuilder()
             words.append(Self.messageAge(at: at, now: minute), font: ageFont, color: MacColor.muted.index)
             let laid = TextLayoutEngine.layout(words, fonts: context.fonts, left: 0, top: mid - 9, width: 100_000,
-                                               lineHeight: .fixed(18), wrap: false)
+                                               lineHeight: .page(18), wrap: false)
             age = TextLayoutEngine.layout(words, fonts: context.fonts, left: col.right - 16 - laid.maxLineWidth, top: mid - 9,
-                                          width: 100_000, lineHeight: .fixed(18), wrap: false)
+                                          width: 100_000, lineHeight: .page(18), wrap: false)
         }
         let trail = age.map { $0.maxLineWidth + 8 } ?? 0
         var builder = DisplayBuilder()
         builder.append(name, font: row, color: MacColor.agentTagInk.index)
         let nameWidth = TextLayoutEngine.layout(builder, fonts: context.fonts, left: 0, top: 0, width: 100_000,
-                                                lineHeight: .fixed(20), wrap: false).maxLineWidth
+                                                lineHeight: .page(20), wrap: false).maxLineWidth
         let chip = CGRect(x: col.left + 19.75, y: mid - 8, width: nameWidth + 8, height: 16)
         // The first line's room: up to the chevron's, at the column's end.
         let previewLeft = chip.maxX + 7.5
@@ -48,28 +48,26 @@ extension MacAgentPanePresenter {
         if shown { builder.append(" " + cut.string.string, font: row, color: MacColor.muted.index) }
         // One run, so the line copies as one sentence; the first line moves over to its place after the chip.
         var text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: chip.minX + 4, top: top + 6, width: 100_000,
-                                           lineHeight: .fixed(20), wrap: false)
+                                           lineHeight: .page(20), wrap: false)
         let space = text.maxLineWidth - nameWidth - (shown ? cut.maxLineWidth : 0)
         for index in text.glyphs.indices where CGFloat(text.glyphs[index].x) >= chip.minX + 4 + nameWidth {
             text.glyphs[index].x += Float(previewLeft - (chip.minX + 4 + nameWidth + space))
         }
         let end = shown ? previewLeft + cut.maxLineWidth : chip.maxX
-        let chevron = CGRect(x: end + 5.5, y: mid - 5, width: 10, height: 10)
-        // React draws the mark at 14 px on a label line (Icon `row`: the 24 grid cropped to `2.5 2.5 19 19`); the
-        // atlas draws the whole grid, so the same ink is 14 × 24 / 19 px.
-        let glyph: CGFloat = 14 * 24 / 19
+        let chevron = Self.chevron(after: end, mid: mid, open: open)
+        // At 14 px on a label line (Icon `row`: the pack's 24 grid cropped to `2.5 2.5 19 19`).
+        let glyph: CGFloat = 14
         let icons = [
             PlacedIcon(rect: CGRect(x: col.left + 8 - glyph / 2, y: mid - glyph / 2, width: glyph, height: glyph),
-                       name: MacAgentPaneMarks.icon("task.ai"), color: MacColor.tone0.index + UInt8(tone)),
-            PlacedIcon(rect: chevron, name: MacAgentPaneMarks.icon(open ? "disclosure.expanded" : "disclosure.collapsed"),
-                       color: MacColor.muted.index),
+                       name: MacPackIcon("task.ai", row: true).atlasName, color: MacColor.tone0.index + UInt8(tone)),
+            chevron,
         ]
         text.glyphs += (age?.glyphs ?? []).map { glyph in
             var glyph = glyph
             glyph.revealsOnHover = true
             return glyph
         }
-        let controls = [PlacedControl(rect: CGRect(x: col.left - 4, y: top + 2, width: chevron.maxX + 4 - (col.left - 4), height: 28),
+        let controls = [PlacedControl(rect: CGRect(x: col.left - 4, y: top + 2, width: chevron.rect.maxX + 4 - (col.left - 4), height: 28),
                                       action: "toggle", label: shown ? "\(name) \(first)" : name, radius: 6)]
         return finish(text, height: top + 32, rects: [PlacedRect(rect: chip, color: MacColor.agentTag.index, radius: 4)],
                       icons: icons, controls: controls, changesAt: changesAt)

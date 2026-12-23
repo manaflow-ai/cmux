@@ -10,7 +10,7 @@ import CmuxMetalTranscriptCore
 /// | --- | --- | --- |
 /// | `toggle` (a fold, a tool row, an edit card, Details) | local disclosure state | the feed opens or closes the row in place |
 /// | `copy-code:<offset>` | `copyTextResult(code)` | the body of the fence opening at `offset` on the pasteboard |
-/// | `wrap` | the block's Wrap lines (`useState`, per block) | the message's fences wrap (per message, not per block) |
+/// | `wrap`, `wrap:<fence>` | the block's Wrap lines (`useState`, per block): a Shell card's, a code card's | the card's lines wrap |
 /// | `copy:<item>` | the turn's markdown (`text/plain` and `text/html`) | the reply's markdown as plain text (no HTML flavour) |
 /// | `copy-shell` | a Shell card's Copy: its output | the row's output |
 /// | `copy-turn`, `timeline` | a reply-less turn's Copy (`turnCopy`), the Timeline toggle (its panel opens on the page) | a click on the page's newest such button |
@@ -37,24 +37,24 @@ struct AgentPaneMetalControls {
         case "toggle":
             feed?.toggle(item)
         case "wrap":
-            feed?.toggle("wrap:" + item)
+            feed?.toggle("wrap:" + item + (argument.isEmpty ? "" : MacAgentPaneMarks.field + argument))
         case "dismiss":
             feed?.toggle("dismissed:" + item)
             clickPage(".cv-turn-error__dismiss", text: nil)
         case "copy-code":
-            if let text = codeText(item: item, offset: Int(argument) ?? 0) { copy(text) }
+            if let text = codeText(item: item, offset: Int(argument) ?? 0) { Self.copy(text) }
         case "copy-shell":
-            if let row = view.surface.document.items.first(where: { $0.id == item }) { copy(String(decoding: row.text, as: UTF8.self)) }
+            if let row = view.surface.document.items.first(where: { $0.id == item }) { Self.copy(String(decoding: row.text, as: UTF8.self)) }
         case "toggle-file": feed?.toggle("file:" + item)
         case "wrap-diff": feed?.toggle("wrapdiff:" + item)
         case "copy-diff":
-            if let card = view.surface.document.items.first(where: { $0.id == item }) { copy(Self.patch(card.text)) }
+            if let card = view.surface.document.items.first(where: { $0.id == item }) { Self.copy(Self.patch(card.text)) }
         case "open-changes": openChanges(path: argument)
         case "copy-turn": clickPage(".cv-message-footer-row .cv-iconbtn", text: "Copy")
         case "timeline": clickPage(".cv-waterfall-toggle", text: nil)
         case "copy":
             if let reply = view.surface.document.items.first(where: { $0.id == argument }) {
-                copy(String(decoding: reply.text, as: UTF8.self))
+                Self.copy(String(decoding: reply.text, as: UTF8.self))
             }
         case "retry":
             pageAction("chat.retryPrompt", argument.isEmpty ? [:] : ["rowId": argument])
@@ -63,7 +63,7 @@ struct AgentPaneMetalControls {
         case "continue": clickPage(".cv-turn-error .cv-turn-auth-action", text: "Continue")
         case "retry-footer": clickPage(".cv-turn-retry .cv-iconbtn", text: "Retry")
         case "copy-message":
-            if let body = view.surface.document.items.first(where: { $0.id == item }) { copy(String(decoding: body.text, as: UTF8.self)) }
+            if let body = view.surface.document.items.first(where: { $0.id == item }) { Self.copy(String(decoding: body.text, as: UTF8.self)) }
         case "compact":
             pageAction("chat.send", ["text": "/compact"])
         case "sign-in": clickPage(".cv-turn-error .cv-turn-auth-action", text: "Sign in again")
@@ -82,9 +82,13 @@ struct AgentPaneMetalControls {
         return (String(action[..<colon]), String(action[action.index(after: colon)...]))
     }
 
-    /// The body of the fence that opens at `offset` in `item`'s text (its ``` line), up to its closing fence.
+    /// The body of the fence that opens at `offset` in `item`'s text (its ``` line), up to its closing fence; of its leaf
+    /// `offset` when it has leaves.
     private func codeText(item: String, offset: Int) -> String? {
-        guard let found = view.surface.document.items.first(where: { $0.id == item }), offset < found.text.count else { return nil }
+        guard let found = view.surface.document.items.first(where: { $0.id == item }) else { return nil }
+        // A message the page read: the card is a leaf, its words the code (``PageReply``).
+        if let leaves = found.leaves { return leaves.indices.contains(offset) ? String(decoding: found.text[leaves[offset].start..<leaves[offset].end], as: UTF8.self) : nil }
+        guard offset < found.text.count else { return nil }
         let lines = String(decoding: found.text[offset...], as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false)
         guard let opening = lines.first?.trimmingCharacters(in: .whitespaces), opening.hasPrefix("```") || opening.hasPrefix("~~~")
         else { return nil }
@@ -97,9 +101,10 @@ struct AgentPaneMetalControls {
         return body.joined(separator: "\n")
     }
 
-    /// An edit card's Copy diff: its file's patch as React's `editPatch` writes it (the card's text holds the `---`,
-    /// `+++` and hunk lines).
+    /// An edit card's Copy diff: its file's patch as React's `editPatch` writes it. The page's rows hold it whole; a card of
+    /// the records path holds the `---`, `+++` and hunk lines.
     static func patch(_ diff: [UInt8]) -> String {
+        if diff.starts(with: Array("diff --git ".utf8)) { return String(decoding: diff, as: UTF8.self) + "\n" }
         let path = MacAgentPanePresenter.diffPath(diff)
         return "diff --git a/\(path) b/\(path)\n" + String(decoding: diff, as: UTF8.self) + "\n"
     }
@@ -122,7 +127,7 @@ struct AgentPaneMetalControls {
             """)
     }
 
-    private func copy(_ text: String) {
+    static func copy(_ text: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
     }

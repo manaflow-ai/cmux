@@ -36,7 +36,7 @@ struct AgentPaneMetalNarrowTests {
         let toggle = try #require(head.controls.first { $0.action == "toggle" })
         #expect(titleRight <= toggle.rect.minX)
         // Under 297.5 of content the row reaches 8 past the column (`--cv-lead-outset`).
-        let cardWidth = width - (width - 35 < 297.5 ? 22 : 30) - 17.5
+        let cardWidth = width - (width - 32 < 297.5 ? 22 : 30) - 16
         if cardWidth >= 360 {
             #expect(undo.rect.minY < title.bottom && titleRight <= undo.rect.minX)
         } else {
@@ -56,7 +56,7 @@ struct AgentPaneMetalNarrowTests {
     @Test func aCutPathEndsInAnEllipsis() throws {
         let head = try #require(Self.laid(try Self.card(opened: true), width: 330).first)
         let row = try #require(head.controls.first { $0.action == "toggle-file" })
-        #expect(row.label == Self.longPath)
+        #expect(row.label.hasPrefix(Self.longPath))
         let wrap = try #require(head.controls.first { $0.action == "wrap-diff" })
         let pathEnd = row.rect.maxX - 4
         #expect(pathEnd < wrap.rect.minX - 8)

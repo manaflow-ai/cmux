@@ -104,7 +104,10 @@ struct AgentPaneMetalStreamReplay {
                 case .append(let item): document.append([item])
                 case .appendText(let bytes): document.appendText(bytes)
                 case .replace(let index, let item): document.replaceItem(at: index, with: item)
-                case .image, .rebuild: break
+                case .splice(let range, let items): document.splice(range, with: items)
+                case .text(let index, let bytes): document.appendText(bytes, toItem: index)
+                case .leaves(let index, let change): _ = document.replaceLeaves(ofItem: index, change.range, with: change.text)
+                case .image, .ink, .rebuild: break
                 }
             }
         }

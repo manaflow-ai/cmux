@@ -58,6 +58,10 @@ public final class AgentPaneScrollAnchors {
     private let store: AgentPaneStateFile?
     /// Oldest first; read from the file on first use.
     private var entries: [Entry]?
+    #if DEBUG || CMUX_BENCH_HOOKS
+    /// The Metal transcripts that opened a chat (``AgentPaneMetalPlaceKeeper``): over a hidden page, theirs is its place.
+    let metalSides = NSHashTable<AgentPaneMetalSide>.weakObjects()
+    #endif
 
     /// - Parameter files: The app's state files (`AppServices`), so the file has one writer.
     public init(directory: URL?, files: AgentPaneStateFiles) {

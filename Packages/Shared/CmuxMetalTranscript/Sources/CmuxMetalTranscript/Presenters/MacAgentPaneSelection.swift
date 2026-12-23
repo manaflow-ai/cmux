@@ -9,36 +9,55 @@ import Foundation
 enum MacAgentPaneSelection {
     struct RGB { var r, g, b: Double }
 
+    /// How far a fill stands from what is under it, and its words from the fill (WCAG 2 contrast; `HIGHLIGHT_FLOORS`).
+    struct Floor { var surface: Double, ink: Double }
+    static let selected = Floor(surface: 1.3, ink: 4.5), found = Floor(surface: 1.3, ink: 4.5), current = Floor(surface: 3, ink: 4.5)
+
     /// `base` (alpha `alpha`) fit to `surfaces`, its text `ink`; floors 1.3 (surface) and 4.5 (ink), as React's.
     static func fit(base: RGB, alpha: Double, surfaces: [RGB], ink: RGB) -> RGB {
-        let floorSurface = 1.3, floorInk = 4.5, inkSlack = 1.15
+        fit(base: base, alpha: alpha, surfaces: surfaces, ink: ink, floor: selected).fill
+    }
+
+    /// `freeInk`: the words take black or white where the fill leaves `ink` unread (Find's current match draws its own).
+    static func fit(base: RGB, alpha: Double, surfaces: [RGB], ink: RGB, floor: Floor, freeInk: Bool = false) -> (fill: RGB, ink: RGB) {
+        let inkSlack = 1.15
         func over(_ surface: RGB) -> RGB {
             RGB(r: base.r * alpha + surface.r * (1 - alpha), g: base.g * alpha + surface.g * (1 - alpha),
                 b: base.b * alpha + surface.b * (1 - alpha))
         }
-        guard var worst = surfaces.first else { return over(RGB(r: 1, g: 1, b: 1)) }
+        guard var worst = surfaces.first else { return (over(RGB(r: 1, g: 1, b: 1)), ink) }
         for surface in surfaces where contrast(over(surface), surface) < contrast(over(worst), worst) { worst = surface }
         let start = over(worst)
-        let inkFloor = min(floorInk, (surfaces.map { contrast(ink, $0) }.min() ?? floorInk) / (floorSurface * inkSlack))
-        func score(_ fill: RGB) -> Double {
-            min(contrast(ink, fill) / inkFloor, surfaces.map { contrast(fill, $0) / floorSurface }.min() ?? 1)
+        func least(_ ink: RGB) -> Double {
+            freeInk ? floor.ink : min(floor.ink, (surfaces.map { contrast(ink, $0) }.min() ?? floor.ink) / (floor.surface * inkSlack))
         }
-        if score(start) >= 1 { return start }
-        var best = start, bestScore = score(start)
-        let origin = toOklch(start), surfaceL = toOklch(worst).l, inkL = toOklch(ink).l
-        let toward: Double = inkL != surfaceL ? (inkL > surfaceL ? 1 : -1) : 1
-        for direction in [toward, -toward] {
-            var l = origin.l
-            while l >= 0, l <= 1 {
-                let fill = paintable(fromOklch(l: l, c: origin.c, h: origin.h))
-                let value = score(fill)
-                if value >= 1 { return fill }
-                if value > bestScore { best = fill; bestScore = value }
-                if direction == toward, contrast(ink, fill) < inkFloor { break }
-                l += direction * 0.01
+        func score(_ fill: RGB, _ ink: RGB) -> Double {
+            min(contrast(ink, fill) / least(ink), surfaces.map { contrast(fill, $0) / floor.surface }.min() ?? 1)
+        }
+        if score(start, ink) >= 1 { return (start, ink) }
+        var best = (fill: start, ink: ink), bestScore = score(start, ink)
+        let origin = toOklch(start), surfaceL = toOklch(worst).l
+        for ink in freeInk ? [ink, RGB(r: 0, g: 0, b: 0), RGB(r: 1, g: 1, b: 1)] : [ink] {
+            let inkL = toOklch(ink).l, toward: Double = inkL != surfaceL ? (inkL > surfaceL ? 1 : -1) : 1
+            for direction in [toward, -toward] {
+                var l = origin.l
+                while l >= 0, l <= 1 {
+                    let fill = paintable(fromOklch(l: l, c: origin.c, h: origin.h))
+                    let value = score(fill, ink)
+                    if value >= 1 { return (fill, ink) }
+                    if value > bestScore { best = (fill, ink); bestScore = value }
+                    if direction == toward, contrast(ink, fill) < least(ink) { break }
+                    l += direction * 0.01
+                }
             }
         }
         return best
+    }
+
+    /// Black or white, whichever reads better on `fill` (`readableInk`).
+    static func readable(on fill: RGB) -> RGB {
+        let black = RGB(r: 0, g: 0, b: 0), white = RGB(r: 1, g: 1, b: 1)
+        return contrast(black, fill) >= contrast(white, fill) ? black : white
     }
 
     static func rgb(_ hex: UInt32) -> RGB {

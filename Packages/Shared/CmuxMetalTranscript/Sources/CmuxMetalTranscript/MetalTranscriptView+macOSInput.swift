@@ -16,20 +16,59 @@ import CmuxMetalTranscriptCore
 /// The transcript stops following a streaming reply while a press is held, so the text under the pointer stays
 /// still.
 extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServicesMenuRequestor {
-    private func point(_ event: NSEvent) -> CGPoint { convert(event.locationInWindow, from: nil) }
+    /// Where the pointer is, in the transcript's own points.
+    private func point(_ event: NSEvent) -> CGPoint { inPage(convert(event.locationInWindow, from: nil)) }
 
     // MARK: Scrolling
 
     /// Wheel and trackpad, momentum included (the system sends the momentum phase as more events). A line-based
     /// wheel moves 16 pt a line. Content moves under a still pointer, so the hovered control follows it.
     override public func scrollWheel(with event: NSEvent) {
-        let delta = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY : event.scrollingDeltaY * 16
-        surface.scroll(by: -Double(delta))
-        pointer = point(event)
+        let line: CGFloat = (event.hasPreciseScrollingDeltas ? 1 : 16) / zoom
+        let notch = event.phase.isEmpty && event.momentumPhase.isEmpty
+        wheel(by: CGVector(dx: event.scrollingDeltaX * line, dy: event.scrollingDeltaY * line), at: point(event),
+              begins: notch || !event.phase.isDisjoint(with: [.began, .mayBegin]), notch: notch)
+    }
+
+    /// What a wheel gesture scrolls.
+    enum WheelTarget {
+        case transcript, box(TranscriptViewport.SidewaysHit), run(String)
+    }
+
+    /// One wheel event at `point`. A gesture scrolls one thing to its end, momentum included, picked by the way it first
+    /// moves, as Chromium latches one: a sideways swipe over a table or card with more past its edge scrolls that, one up
+    /// or down over a long output, diff or run of calls with more that way scrolls it, anything else the transcript. Over an
+    /// edited-files card's files a gesture moves the transcript until the card is in view, then the files, then the
+    /// transcript again (``TranscriptViewport/splitWheel(_:over:)``). `begins`: a new gesture, or a wheel's `notch` (Shift
+    /// turns those sideways).
+    func wheel(by delta: CGVector, at point: CGPoint, begins: Bool, notch: Bool = false) {
+        if begins { wheelTarget = nil }
+        if wheelTarget == nil, delta != .zero {
+            let box = abs(delta.dx) > abs(delta.dy) ? surface.viewport.sidewaysBox(at: point) : nil
+            wheelTarget = box.map { .box($0) } ?? surface.viewport.scrollBox(at: point, by: -Double(delta.dy)).map { .run($0) } ?? .transcript
+        }
+        if case .box(let hit) = wheelTarget {
+            surface.viewport.sideways.glides = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            surface.scrollSideways(surface.viewport.sidewaysBox(at: point).flatMap { $0.key == hit.key ? $0 : nil } ?? hit,
+                                   by: -delta.dx)
+        } else if case .run(let key) = wheelTarget {
+            if let split = surface.viewport.splitWheel(-Double(delta.dy), over: key) {
+                // A notch moves one thing.
+                let whole = notch && (split.bring != 0 || split.box == 0)
+                surface.scroll(by: whole ? -Double(delta.dy) : split.bring)
+                if !whole { surface.scrollBox(key, by: split.box) }
+                if !notch { surface.scroll(by: split.after) }
+            } else {
+                surface.scrollBox(key, by: -Double(delta.dy))
+            }
+        } else {
+            surface.scroll(by: -Double(delta.dy))
+        }
+        pointer = point
         if pressedControl == nil {
-            let control = surface.viewport.control(at: point(event))
+            let control = surface.viewport.control(at: point)
             if control != surface.hoveredControl { surface.hoveredControl = control }
-            surface.hoveredItem = surface.viewport.item(at: point(event))
+            surface.hover(at: point)
         }
         if let dragging = dragPointer { surface.extendSelection(to: dragging) }
         setNeedsRedraw()
@@ -41,7 +80,7 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
         window?.makeFirstResponder(self)
         let point = point(event)
         pointer = point
-        surface.hoveredItem = surface.viewport.item(at: point)
+        surface.hover(at: point)
         mouseDownPoint = point
         pressedInsideSelection = false
         if event.clickCount == 1, let control = surface.viewport.control(at: point) {
@@ -99,9 +138,7 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
             surface.controlPressed = false
             let released = surface.viewport.control(at: point)
             surface.hoveredControl = released
-            if released == pressed, let (itemID, control) = surface.document.control(pressed) {
-                onControl?(itemID, control.action)
-            }
+            if released == pressed { press(pressed) }
             setNeedsRedraw()
             return
         }
@@ -140,6 +177,7 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
         switch item.action {
         case #selector(copy(_:)), #selector(lookUpSelection(_:)): surface.selectedText != nil
         case #selector(selectAll(_:)): surface.document.blockCount > 0
+        case #selector(paste(_:)), #selector(pasteAsPlainText(_:)), #selector(pasteAsRichText(_:)): onPaste != nil
         default: true
         }
     }
@@ -169,7 +207,7 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
             let shown = text.count > 24 ? String(text.prefix(24)) + "…" : text
             let lookUp = NSMenuItem(title: String(localized: "Look Up “\(shown.replacingOccurrences(of: "\n", with: " "))”"),
                                     action: #selector(lookUpSelection(_:)), keyEquivalent: "")
-            lookUp.representedObject = NSValue(point: point)
+            lookUp.representedObject = NSValue(point: inView(point))
             menu.addItem(lookUp)
             menu.addItem(.separator())
             menu.addItem(withTitle: String(localized: "Copy"), action: #selector(copy(_:)), keyEquivalent: "")
@@ -209,12 +247,13 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
     override public func quickLook(with event: NSEvent) {
         let point = point(event)
         guard let word = surface.word(at: point) else { return }
-        showDefinition(for: NSAttributedString(string: word), at: point)
+        showDefinition(for: NSAttributedString(string: word), at: inView(point))
     }
 
     // MARK: Dragging the selection out
 
-    private func beginDraggingText(_ text: String, from point: CGPoint, event: NSEvent) {
+    private func beginDraggingText(_ text: String, from start: CGPoint, event: NSEvent) {
+        let point = inView(start)
         let item = NSDraggingItem(pasteboardWriter: text as NSString)
         let preview = String(text.prefix(80)).replacingOccurrences(of: "\n", with: " ")
         let attributed = NSAttributedString(string: preview, attributes: [
@@ -249,12 +288,12 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
     override public func mouseMoved(with event: NSEvent) {
         let point = point(event)
         pointer = point
-        let control = surface.viewport.control(at: point), item = surface.viewport.item(at: point)
-        if control != surface.hoveredControl || item != surface.hoveredItem {
+        let control = surface.viewport.control(at: point)
+        if control != surface.hoveredControl {
             surface.hoveredControl = control
-            surface.hoveredItem = item
             setNeedsRedraw()
         }
+        hover(at: point)
         updateCursor(at: point)
     }
 
@@ -264,8 +303,13 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
             surface.hoveredControl = nil
             setNeedsRedraw()
         }
-        if surface.hoveredItem != nil {
-            surface.hoveredItem = nil
+        hover(at: nil)
+    }
+
+    private func hover(at point: CGPoint?) {
+        let (item, card, link, revealed) = (surface.hoveredItem, surface.hoveredCard, surface.hoveredLink, surface.revealed)
+        surface.hover(at: point)
+        if surface.hoveredItem != item || surface.hoveredCard != card || surface.hoveredLink != link || surface.revealed != revealed {
             setNeedsRedraw()
         }
     }

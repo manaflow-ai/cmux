@@ -77,6 +77,13 @@ export function leadCommand(
   return description === undefined ? undefined : { start, word: first.word, description };
 }
 
+/// The skills a Markdown prompt lights: the command it starts with joins them (a later mid-prompt `/name` of it
+/// lights too, the cost of a renderer that does not know where the prompt starts).
+export function markdownSkillWords(shown: string, { words, leading }: SkillWords): ReadonlyMap<string, string> {
+  const first = leadCommand(shown, leading);
+  return first && !words.has(first.word) ? new Map(words).set(first.word, first.description) : words;
+}
+
 /// `text` cut at each `/name` of a skill in `words`, as send and the display mapping read a command
 /// word (slashCommands.ts commandWords): never in Markdown code. With `leading`, the prompt's first
 /// word is cut too when it names any command (`leadCommand`). One pass.

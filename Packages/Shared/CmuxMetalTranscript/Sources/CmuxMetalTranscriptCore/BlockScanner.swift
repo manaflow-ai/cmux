@@ -26,6 +26,8 @@ public struct BlockFlags: OptionSet, Sendable {
     /// A prompt not written in Markdown (``PromptMarkdown``): its text as typed, one block, line breaks kept and no
     /// inline syntax read, as the web pane's `cv-user__typed` span draws it.
     public static let literal = BlockFlags(rawValue: 64)
+    /// A line of a diagram: a fence with no tag that holds a box-drawing character (`codeShape.ts` `isDiagram`).
+    public static let diagram = BlockFlags(rawValue: 128)
 }
 
 /// One block: a byte range of its item's text and how to draw it. 24 bytes, so a million blocks are 24 MB.
@@ -33,12 +35,12 @@ public struct Block: Sendable {
     public var item: Int32
     public var kind: BlockKind
     public var flags: BlockFlags
-    /// Heading level, list depth, or the code fence's language (`CodeLanguage`).
+    /// Heading level, list depth, the code fence's language (`CodeLanguage`), or what a diff line is (``PatchLine``).
     public var meta: UInt16
     public var start: Int32
     public var end: Int32
     /// Code lines: the byte offset of the fence's opening line (the scan resumes there). `toolMore`: the lines
-    /// folded away.
+    /// folded away. A diff line: its number (``PatchLine/number``).
     public var extra: Int32
 
     public init(item: Int32, kind: BlockKind, flags: BlockFlags = [], meta: UInt16 = 0, start: Int32, end: Int32,
@@ -49,10 +51,13 @@ public struct Block: Sendable {
 }
 
 public enum CodeLanguage: UInt16, Sendable {
-    case plain, rust, swift, typescript, python, shell, json, go, c
+    /// `plain`: no tag, or `text`. `other`: a tag with no colours here.
+    case plain, rust, swift, typescript, python, shell, json, go, c, diff, other
 
     init(tag: ArraySlice<UInt8>) {
-        switch String(decoding: tag, as: UTF8.self).lowercased() {
+        let typed = String(decoding: tag, as: UTF8.self)
+        switch typed.isEmpty || typed == "text" || typed == "txt" ? "" : typed.lowercased() {
+        case "": self = .plain
         case "rust", "rs": self = .rust
         case "swift": self = .swift
         case "ts", "typescript", "tsx", "js", "javascript", "jsx": self = .typescript
@@ -61,7 +66,8 @@ public enum CodeLanguage: UInt16, Sendable {
         case "json": self = .json
         case "go": self = .go
         case "c", "cpp", "c++", "h", "objc", "zig": self = .c
-        default: self = .plain
+        case "diff": self = .diff
+        default: self = .other
         }
     }
 }
@@ -74,11 +80,19 @@ enum BlockScanner {
         var length: Int
         var language: CodeLanguage
         var openOffset: Int
+        /// A line of it holds a box-drawing character, and it has no tag.
+        var diagram = false
     }
 
-    /// Blocks of `item` from byte `from` to the end. `fence` is the open fence `from` is inside, if any.
+    /// Blocks of `item` from byte `from` to the end. `fence` is the open fence `from` is inside, if any. `trims`: a
+    /// closed fence's last line is left out when it is empty (``TranscriptPresenter/trimsFences``).
     static func scan(item: TranscriptItem, itemIndex: Int32, from: Int, fence startFence: FenceState?,
-                     foldLines: Int, into blocks: inout [Block]) {
+                     foldLines: Int, trims: Bool = false, into blocks: inout [Block]) {
+        if let leaves = item.leaves {
+            // A call's Markdown stands under the call's own row, as its lines do.
+            if item.kind == .tool { blocks.append(Block(item: itemIndex, kind: .toolHeader, start: 0, end: 0)) }
+            return scan(leaves, item.text, itemIndex: itemIndex, from: 0, into: &blocks)
+        }
         switch item.kind {
         case .image:
             blocks.append(Block(item: itemIndex, kind: .image, start: 0, end: Int32(item.text.count)))
@@ -96,13 +110,24 @@ enum BlockScanner {
             break
         }
         item.text.withUnsafeBufferPointer { buffer in
-            scanMarkdown(buffer, itemIndex: itemIndex, from: from, fence: startFence, into: &blocks)
+            scanMarkdown(buffer, itemIndex: itemIndex, from: from, fence: startFence, trims: trims, into: &blocks)
         }
     }
 
     private static func scanLines(item: TranscriptItem, itemIndex: Int32, foldLines: Int, into blocks: inout [Block]) {
         blocks.append(Block(item: itemIndex, kind: .toolHeader, start: 0, end: 0))
-        let lineKind: BlockKind = item.kind == .diff ? .diffLine : .toolLine
+        if item.kind == .diff {
+            var first = true
+            item.text.withUnsafeBufferPointer { buffer in
+                PatchLine.read(buffer) { range, line in
+                    blocks.append(Block(item: itemIndex, kind: .diffLine, flags: first ? .firstInGroup : [], meta: line.meta,
+                                        start: Int32(range.lowerBound), end: Int32(range.upperBound), extra: Int32(line.number)))
+                    first = false
+                    return true
+                }
+            }
+            return
+        }
         var emitted = 0
         var folded = 0
         item.text.withUnsafeBufferPointer { buffer in
@@ -112,7 +137,7 @@ enum BlockScanner {
                 let end = lineEnd(buffer, from: offset)
                 if emitted < foldLines {
                     // The first line is marked: a layout snapshot rebases every line's `start` to 0.
-                    blocks.append(Block(item: itemIndex, kind: lineKind, flags: emitted == 0 ? .firstInGroup : [],
+                    blocks.append(Block(item: itemIndex, kind: .toolLine, flags: emitted == 0 ? .firstInGroup : [],
                                         start: Int32(offset), end: Int32(end)))
                     emitted += 1
                 } else {
@@ -165,6 +190,8 @@ enum BlockScanner {
         return length >= 3 ? (marker, length, i) : nil
     }
 
+    static func isEmptyCodeLine(_ block: Block) -> Bool { block.kind == .codeLine && block.start == block.end }
+
     enum LineClass { case blank, fence, heading(Int), rule, listItem(depth: Int, ordered: Bool), quote, table, text }
 
     private static func classify(_ buffer: UnsafeBufferPointer<UInt8>, _ start: Int, _ end: Int) -> LineClass {
@@ -213,11 +240,20 @@ enum BlockScanner {
     }
 
     private static func scanMarkdown(_ buffer: UnsafeBufferPointer<UInt8>, itemIndex: Int32, from: Int,
-                                     fence startFence: FenceState?, into blocks: inout [Block]) {
+                                     fence startFence: FenceState?, trims: Bool, into blocks: inout [Block]) {
         let count = buffer.count
         var offset = from
         var fence = startFence
         var fenceFirstLine = true
+        /// The open fence turned out a diagram: its lines so far are its lines too.
+        func markDiagram(_ open: Int) {
+            for index in blocks.indices.reversed() {
+                let block = blocks[index]
+                guard block.kind == .codeLine, block.item == itemIndex, Int(block.extra) == open,
+                      !block.flags.contains(.diagram) else { return }
+                blocks[index].flags.insert(.diagram)
+            }
+        }
         // An open paragraph, quote or table: its kind and start; it ends at a blank line or another kind.
         var openKind: BlockKind?
         var openStart = 0
@@ -225,7 +261,9 @@ enum BlockScanner {
 
         func closeOpen() {
             if let kind = openKind {
-                blocks.append(Block(item: itemIndex, kind: kind, start: Int32(openStart), end: Int32(openEnd)))
+                // A table's place names its sideways box, so two of one message scroll apart.
+                blocks.append(Block(item: itemIndex, kind: kind, start: Int32(openStart), end: Int32(openEnd),
+                                    extra: kind == .table ? Int32(openStart) : 0))
                 openKind = nil
             }
         }
@@ -244,6 +282,10 @@ enum BlockScanner {
             if let open = fence {
                 if let run = fenceRun(buffer, offset, end), run.0 == open.marker, run.1 >= open.length,
                    isBlank(buffer, run.2, end) {
+                    if trims, let last = blocks.last, isEmptyCodeLine(last), last.item == itemIndex,
+                       Int(last.extra) == open.openOffset, last.flags.isDisjoint(with: [.firstInGroup, .diagram]) {
+                        blocks.removeLast()
+                    }
                     if var last = blocks.last, last.kind == .codeLine, last.item == itemIndex {
                         last.flags.insert(.lastInGroup)
                         blocks[blocks.count - 1] = last
@@ -251,7 +293,11 @@ enum BlockScanner {
                     fence = nil
                     continue
                 }
-                var flags: BlockFlags = []
+                if open.language == .plain, !open.diagram, drawsBoxes(buffer, offset, end) {
+                    fence?.diagram = true
+                    markDiagram(open.openOffset)
+                }
+                var flags: BlockFlags = fence?.diagram == true ? .diagram : []
                 if fenceFirstLine { flags.insert(.firstInGroup); fenceFirstLine = false }
                 blocks.append(Block(item: itemIndex, kind: .codeLine, flags: flags, meta: open.language.rawValue,
                                     start: Int32(offset), end: Int32(end), extra: Int32(open.openOffset)))
@@ -265,13 +311,7 @@ enum BlockScanner {
             case .fence:
                 closeOpen()
                 if let run = fenceRun(buffer, offset, end) {
-                    var tagStart = run.2
-                    while tagStart < end, buffer[tagStart] == 32 { tagStart += 1 }
-                    var tagEnd = tagStart
-                    while tagEnd < end, buffer[tagEnd] != 32, buffer[tagEnd] != 13, buffer[tagEnd] != UInt8(ascii: "{") {
-                        tagEnd += 1
-                    }
-                    let language = CodeLanguage(tag: ArraySlice(buffer[tagStart..<tagEnd]))
+                    let language = CodeLanguage(tag: ArraySlice(buffer[tag(buffer, from: run.2, to: end, stopping: UInt8(ascii: "{"))]))
                     fence = FenceState(marker: run.0, length: run.1, language: language, openOffset: offset)
                     fenceFirstLine = true
                 }
@@ -331,15 +371,40 @@ enum BlockScanner {
         return item.text.withUnsafeBufferPointer { buffer in
             let end = lineEnd(buffer, from: open)
             guard let run = fenceRun(buffer, open, end) else { return (Int(last.start), nil) }
-            var tagStart = run.2
-            while tagStart < end, buffer[tagStart] == 32 { tagStart += 1 }
-            var tagEnd = tagStart
-            while tagEnd < end, buffer[tagEnd] != 32, buffer[tagEnd] != 13, buffer[tagEnd] != UInt8(ascii: "{") {
-                tagEnd += 1
-            }
-            let state = FenceState(marker: run.0, length: run.1, language: CodeLanguage(tag: ArraySlice(buffer[tagStart..<tagEnd])),
-                                   openOffset: open)
-            return (Int(last.start), state)
+            let language = CodeLanguage(tag: ArraySlice(buffer[tag(buffer, from: run.2, to: end, stopping: UInt8(ascii: "{"))]))
+            return (Int(last.start), FenceState(marker: run.0, length: run.1, language: language, openOffset: open,
+                                                diagram: last.flags.contains(.diagram)))
         }
+    }
+
+    /// The first word after a fence's marks.
+    private static func tag(_ buffer: UnsafeBufferPointer<UInt8>, from: Int, to end: Int, stopping mark: UInt8) -> Range<Int> {
+        var start = from
+        while start < end, buffer[start] == 32 { start += 1 }
+        var stop = start
+        while stop < end, buffer[stop] != 32, buffer[stop] != 9, buffer[stop] != 13, buffer[stop] != mark { stop += 1 }
+        return start..<stop
+    }
+
+    /// The tag of the fence that opens at `offset`, as typed (`markdownModel.ts`: up to a space or a backtick).
+    static func fenceTag(_ text: [UInt8], at offset: Int) -> String {
+        guard offset >= 0, offset < text.count else { return "" }
+        return text.withUnsafeBufferPointer { buffer in
+            let end = lineEnd(buffer, from: offset)
+            guard let run = fenceRun(buffer, offset, end) else { return "" }
+            return String(decoding: buffer[tag(buffer, from: run.2, to: end, stopping: UInt8(ascii: "`"))], as: UTF8.self)
+        }
+    }
+
+    /// Whether a line holds a box-drawing character (U+2500 to U+257F: E2 94 80 to E2 95 BF).
+    static func drawsBoxes(_ buffer: UnsafeBufferPointer<UInt8>, _ start: Int, _ end: Int) -> Bool {
+        guard let base = buffer.baseAddress else { return false }
+        var at = start
+        while at + 2 < end, let hit = memchr(base + at, 0xE2, end - at - 2) {
+            let index = UnsafeRawPointer(base).distance(to: UnsafeRawPointer(hit))
+            if buffer[index + 1] == 0x94 || buffer[index + 1] == 0x95 { return true }
+            at = index + 1
+        }
+        return false
     }
 }

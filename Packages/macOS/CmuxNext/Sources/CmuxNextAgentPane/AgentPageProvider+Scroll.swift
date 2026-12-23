@@ -14,7 +14,7 @@ extension AgentPageProvider {
             guard let anchor = anchors.anchor(for: session, tab: tab) else { return .null }
             return .object(anchor.pageObject)
         }
-        anchors.remember(AgentPaneScrollAnchor.written(body), for: session, tab: tab)
+        anchors.pageReported(AgentPaneScrollAnchor.written(body), for: session, tab: tab)
         return .null
     }
 }

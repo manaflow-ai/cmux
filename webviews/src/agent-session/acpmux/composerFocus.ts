@@ -67,12 +67,15 @@ const OWNS_KEYS =
 const PRESSABLE =
   'button, a[href], [role="button"], [role="link"], [role="checkbox"], [role="radio"], [role="tab"], summary';
 
+/// Whether `key` (a `KeyboardEvent.key`) is a key's name (Enter, ArrowUp, Escape, Tab) rather than what it types.
+export const isNamedKey = (key: string): boolean => key.length > 1 && /^[A-Za-z0-9]+$/.test(key);
+
 /// Whether a key typed with `target` focused should go into the composer.
 export function routesToComposer(event: KeyLike, target: Element | null): boolean {
   if (event.defaultPrevented || event.isComposing) return false;
   if (event.metaKey || event.ctrlKey || event.altKey) return false;
   // One printed character: named keys (Enter, arrows, Escape, Tab) keep their meaning.
-  if (event.key.length > 1 && /^[A-Za-z0-9]+$/.test(event.key)) return false;
+  if (isNamedKey(event.key)) return false;
   if (!target || target === target.ownerDocument?.body) return true;
   if (target.closest(OWNS_KEYS)) return false;
   if (event.key === " " && target.closest(PRESSABLE)) return false;

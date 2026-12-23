@@ -1,0 +1,309 @@
+// The rows the app's Metal transcript draws, as this page draws them (DEBUG and bench builds): the
+// words are already localized and shortened, folds are already applied, and the order is the
+// transcript's. The app keeps the same ordered list, so an op is a place in it. Its Swift reader is
+// CmuxNextAgentPane `MetalTranscript/AgentPaneMetalPageRow.swift`.
+
+import type { MetalBand, MetalBlock } from "./md/schema";
+
+/** The page's one call of the native host for these rows (`postNative`). */
+export const METAL_ROWS_OP = "pane.metalRows";
+
+/** Words around a time that ticks: the app counts it from `base` (epoch ms, this Mac's clock). */
+export type MetalClock = {
+  before: string;
+  after: string;
+  base: number;
+  /** Not drawn before it counts this many ms (a quick call shows no time). */
+  from?: number;
+};
+
+export type MetalButton = { id: string; label: string; icon?: string; primary?: true; disabled?: true };
+
+/**
+ * - `prompt`: the person's bubble; `date` is the timestamp line over it, `over` what it sent, between them. No `text` and no
+ *   `md`: there is no bubble. With `fold`, one taller than 20 lines shows them,
+ *   the last one fading out, until it is open (`toggle`).
+ * - `text`: Markdown (a reply). Its `md` is what is drawn; `text` is its source, for an app that asks no `md`.
+ * - `line`: one quiet line (a call, a group, a run, a thought); opened, `text` is under it, or its
+ *   shell card when it has a `cmd`; a call with arguments opens to `field` and `result` rows.
+ * - `diff`: one file's change under an opened line; `text` is its patch, each edit from its `diff --git` line.
+ * - `field`: one argument of an opened call, by its name; the first has the card's heading, and the rest are in its card
+ *   (`joins`, `more`). `result`: what came back, in a card of its own under them; no `text` when nothing did.
+ * - `found`: what a read or a file search found, under its opened line: its `md` is one `peek`, or a `hits` for each file under
+ *   the counts (`label`). With `fold`, only its first `rows` are shown, a file's name and each line it matched being one;
+ *   whether it is open is the app's to keep, as it is its card's on the page.
+ * - `head`: a turn's "Worked for" or ticking "Working for" line.
+ * - `live`: the running turn's status line.
+ * - `edit`: an edited-files card; open, each of its files is a `diff` row under it (`joins`).
+ * - `error`: a failed turn's card; `text` is its raw error.
+ * - `received`: another agent's message line; `body` is its opened words, Markdown as a `text`'s are.
+ * - `footer`: a turn's buttons.
+ * - `note`: any other row's words.
+ * - `end`: the room under the last row.
+ */
+export type MetalRowKind =
+  | "prompt"
+  | "text"
+  | "line"
+  | "diff"
+  | "field"
+  | "result"
+  | "found"
+  | "head"
+  | "live"
+  | "edit"
+  | "error"
+  | "received"
+  | "body"
+  | "footer"
+  | "note"
+  | "end";
+
+export type MetalRow = {
+  /** Stable while the row is: the transcript row's id, or the call, group or run key of a line in it. */
+  id: string;
+  /** Grows each time the row is sent again. */
+  v: number;
+  k: MetalRowKind;
+  /** The transcript row it is a line of, when that is not its `id`: what the reader's place is kept by. */
+  row?: string;
+  /** The record that row was made by, for the page of history a reopened chat reads first. */
+  seq?: number;
+  /**
+   * The scroll boxes it is in, outermost first: of opened runs and groups (RunScroll.tsx), by their lines' ids, and of an
+   * opened card of edited files (EditedFilesCard.tsx), by its `edit` row's. Rows of one box follow each other.
+   */
+  run?: string[];
+  /** The line of a run or group with a call still running: its box stays at its end as lines arrive. */
+  follows?: true;
+  /** In an opened edits group: 16 px in, a hairline at its left (conversation.css `.cv-tool-group`). */
+  inset?: true;
+  text?: string;
+  /** What it draws, in place of `text`: the Markdown of a `text` or a `body`, a `prompt` with more than plain words, a `found`.
+   * Beside its `text`: of an output with a `raw`. */
+  md?: MetalBlock[];
+  /** Over a `prompt`'s bubble, at its right edge, top to bottom. */
+  over?: MetalBand[];
+  /** Something in `md` is drawn without an answer the page has not asked for: `near` (press.ts) asks. */
+  asks?: true;
+  label?: string;
+  icon?: string;
+  state?: "running" | "failed";
+  /** After the label in the failure red: "Failed", "(2 failed)". */
+  word?: string;
+  /** Lines added and removed: ["+12", "-3"]. */
+  counts?: string[];
+  clock?: MetalClock;
+  /** The action that opens or closes it; none draws no chevron. */
+  toggle?: string;
+  open?: true;
+  /**
+   * Of a prompt that may be taller than 20 lines, which the app measures: the words of the line under it, closed and open.
+   * `head`: it is folded whatever it measures, and its `text` is the start of its words until it is open. Of a `found`: `rows`.
+   *
+   * Of a call's output, with `tail`: past that many lines or characters only its end is drawn, under a "…", until it is open
+   * (conversation/toolOutputModel.ts `outputTail`). `text` is always all of it. The app cuts it and keeps whether it is open;
+   * but one with a `press` is Markdown that is cut now: the press opens or closes it, and its `md` is what it draws then.
+   */
+  fold?: {
+    more: string;
+    less: string;
+    head?: true;
+    rows?: number;
+    tail?: readonly [lines: number, chars: number];
+    press?: string;
+    open?: true;
+  };
+  /** Of a thought's line: it is a title, and a blank line parts it from its `text`. Its time is `took`, at the line's right
+   * end, open or closed. */
+  heading?: true;
+  gap?: true;
+  cmd?: string;
+  /** Around `cmd` in its shell card: the folder it ran in, how long it took, and a failed one's "Exit code 1". */
+  folder?: string;
+  took?: string;
+  exit?: string;
+  /** Over a `field` or a `result`: the heading of its card, "Input" or "Output". */
+  head?: string;
+  /**
+   * How a `field`'s value is drawn: `prose` wraps, `value` is one word or number, `tree` is indented JSON, `markdown` is
+   * Markdown, its `md` with it. A `result` with `markdown` is Markdown's source; without it, it is an output's text.
+   * Of a `note` at an opened server call's cards: `name` is the call's own over them, `raw` the line under them that opens
+   * the call as it came, a `text`.
+   */
+  look?: "prose" | "value" | "tree" | "markdown" | "name" | "raw";
+  /** Of an output with `markdown`: the words of the line under its card that shows its `text` in place of its `md`, `wrap` then
+   * being its Wrap lines. Which of the two shows is the app's to keep. */
+  raw?: string;
+  /**
+   * Whether an opened card (a `diff`, a shell card, a call's output) wraps its long lines now. With it the card has
+   * a Wrap lines button, action `wrap`, which flips every card of its kind; without, none, and its lines wrap.
+   */
+  wrap?: boolean;
+  /** A picture the call returned, as a data URL: a chip at the line's end, whole once open. */
+  image?: string;
+  buttons?: MetalButton[];
+  date?: string;
+  /** A `note` under a prompt's bubble, at its right edge: how it was sent, or its Send now. */
+  trailing?: true;
+  /** A `diff` or a `field` in the card of the row above it, and one that another follows in the same card. */
+  joins?: true;
+  more?: true;
+  /** A `diff`'s edits with no line numbers, by their order in `text`: fragments with no known place in the file. */
+  bare?: number[];
+  /** A `diff`'s words for an edit that changed no line, when one of them has none. */
+  none?: string;
+  /** A `head` with no reply under it, or a footer that shows at rest. */
+  alone?: true;
+  shown?: true;
+  tone?: number;
+  at?: number;
+  /** Of a `line` or a `note`: the part of its `label` that Find reads, from and to. The rest, and any other line, says what is
+   * under it in short, which Find leaves out (`data-find-skip`). */
+  find?: readonly [from: number, to: number];
+};
+
+export type MetalOp =
+  | { op: "splice"; at: number; remove: number; rows: MetalRow[] }
+  /** Row `at`, which must be `id`, had `add` put on the end of its `text`. */
+  | { op: "text"; at: number; id: string; add: string }
+  /** The blocks of row `at`, which must be `id`, from `from` to `to` (to the end without it) are `md` now. */
+  | { op: "md"; at: number; id: string; from: number; to?: number; md: MetalBlock[] }
+  /** The last block of that row, a fence still open, had `add` put on the end of its `code`. */
+  | { op: "code"; at: number; id: string; add: string };
+
+/**
+ * The colours of a block of code, for an ask (`{ink: [{id, at}]}`): of row `id`, the block at place `at` of its `md`, or its
+ * `text` when it is a `diff` (`at` ""). It changes no row.
+ */
+export type MetalInk = {
+  id: string;
+  at: string;
+  /** The length of the text it is of: the app has another there when it changed since. */
+  n: number;
+  /**
+   * Empty: the block is drawn in one colour. Else for each line how many stretches it has, then each one's length and
+   * style; past them the line is plain. A `diff`'s lines are its removed, added and unchanged ones as `text` has them,
+   * without their marks. A style is 0 for plain, or 1 + the slot of the terminal's palette.
+   */
+  runs: number[];
+};
+
+/** A picture's bytes, for an ask (`{pics: [ID]}`) or once the reader tried again. It changes no row. */
+export type MetalPic = {
+  id: string;
+  /** Its natural size in pixels, 0 when it is not known. */
+  w: number;
+  h: number;
+  /** A data URL of it, at most twice the size a prompt's is drawn at; without it, it cannot be read. */
+  data?: string;
+};
+
+/** What Find in Chat looks for. The app marks it in every row it draws, and goes to the current match at each new `step`. */
+export type MetalFind = {
+  /** "": Find is closed. */
+  q: string;
+  /** Names the step the reader took to the current match. */
+  step?: string;
+  /** The first and the last row of the list that the match's transcript row is drawn as, once it is. */
+  rows?: readonly [first: string, last: string];
+  /** Which of the matches drawn in them it is, from 0. */
+  nth?: number;
+  /** The theme's colours of a match, of the current match and of its letters: red, green and blue to 255, alpha to 1. The app
+   * fits them to what each match stands on, as the page does (ui/highlightContrast.ts). */
+  colors?: number[][];
+};
+
+/**
+ * An equation as KaTeX lays it out, for an ask (`{math: [{tex, block?}]}`) or with the rows it came in; it changes no row, and
+ * holds for as long as the page. With no layout it cannot be typeset: its source is what is drawn.
+ */
+export type MetalMath = {
+  /** As the row has it: `block` of a `m` or of a span on a line of its own. */
+  tex: string;
+  block?: true;
+} & Partial<MetalMathLayout>;
+
+/** Every length is in thousandths of the size of the text the equation stands in: x from its left, y down from the baseline. */
+export type MetalMathLayout = {
+  w: number;
+  /** The line it stands in reaches this far over and under the baseline at least. */
+  up: number;
+  down: number;
+  /** The names of the fonts its glyphs are in, for their places in `g`. */
+  fonts: string[];
+  /** Drawn in its order. */
+  ink: MetalMathInk[];
+  /** The numbers of an equation on a line of its own, at the right edge of the column: x is from their own left. */
+  tag?: { w: number; ink: MetalMathInk[] };
+};
+
+/** In one colour: `#rrggbb` or `#rrggbbaa`, or the text's own. */
+export type MetalMathInk = {
+  c?: string;
+  /**
+   * Rules and fills, drawn as whole device pixels: the two ends of the longer side each rounded, the shorter side rounded
+   * down, one at least, from its rounded top or left. `1`: dashed along its longer side. `2`: a box's lower or right border,
+   * whose shorter side is from its rounded bottom or right.
+   */
+  r?: (readonly [x: number, y: number, w: number, h: number, how?: 1 | 2])[];
+  /** Outlines to fill: only what is in the box is seen of the svg path `d`, scaled by `sx` and `sy`, then moved by `dx`, `dy`. */
+  p?: [x: number, y: number, w: number, h: number, sx: number, sy: number, dx: number, dy: number, d: string][];
+  /** Text in font `font` at `size`: its baseline, and the left of each of its characters (code points). */
+  g?: [font: number, size: number, y: number, text: string, ...x: number[]][];
+};
+
+/** A font of the page's, WOFF2 in base64, before or with the first equation of a list that draws with it. Its name is its
+ * family, then `bold`, `italic` or both. */
+export type MetalFont = { name: string; data: string };
+
+export type MetalBatch = {
+  /** The chat. */
+  s: string;
+  /** The list: a new number starts an empty one. */
+  g: number;
+  /** This batch's place in it, from 0. */
+  n: number;
+  /** More of this change follows: the app applies it whole, with the last part. */
+  part?: true;
+  /** Rows in the list once applied. */
+  count: number;
+  ops: MetalOp[];
+  /** The reader sent a prompt since the last batch: the app goes to the chat's end, even from far up. */
+  sent?: true;
+  /** Colours, pictures and equations the app asked for, or equations that are in `ops`; a batch may have nothing else. */
+  ink?: MetalInk[];
+  pics?: MetalPic[];
+  /** Find in Chat from this batch on, when it changed; a new list starts with it closed. */
+  find?: MetalFind;
+  math?: MetalMath[];
+  fonts?: MetalFont[];
+  /** The theme's colours (colors.ts): with a list's first batch, and again only once they changed. */
+  colors?: MetalColors;
+  /** The chat's look (look.ts): with a list's first batch once the page knows it, and again only once it changed. */
+  look?: MetalLook;
+};
+
+/**
+ * `resync`: the app has not the list this batch is a change of, or cannot read it, and wants the whole of it. Once it says so
+ * of two lists in a row before it took a change of either, the page says `{gaveUp: true}` in place of a batch and sends no
+ * more of the chat until it is asked anew: its own transcript is the one to show.
+ */
+/**
+ * The colours the page's theme resolved to, by what each is for: a name of the app's `MacColor`, `page` (under the
+ * transcript) and `selection` (the theme's own, before the app fits it). Red, green and blue to 255, alpha to 1. A colour
+ * the app draws as opaque is the page's composited over what it is drawn on; a translucent one is as the page has it.
+ */
+export type MetalColors = {
+  dark: boolean;
+  roles: Record<string, readonly [r: number, g: number, b: number, a: number]>;
+};
+
+/**
+ * What the person's chat display asks of the rows. `plain`: the chat draws as the app's own rows do (any other font, size,
+ * look or high contrast is the page's). `column`: the transcript's cap in px at a ui scale of 1, 0 to fill the pane, none
+ * at the default. `mono`: the code face's families in order, unquoted, generics as they are.
+ */
+export type MetalLook = { plain: boolean; column?: number; mono?: string[] };
+
+export type MetalReply = { resync?: boolean };

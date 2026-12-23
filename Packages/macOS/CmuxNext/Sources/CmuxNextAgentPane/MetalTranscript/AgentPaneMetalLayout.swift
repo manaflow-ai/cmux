@@ -47,14 +47,18 @@ nonisolated enum AgentPaneMetalLayout: String, Sendable, CaseIterable, TunableCh
     static let isPrototypeBuild = isPrototype(bundle: .main)
 }
 
-extension AgentPaneMetalLayout {
-    /// The store the pick is kept in (tests give their own).
-    @MainActor static var store = TunableStore.shared
-    /// Whether this launch is the prototype's build (tests set it).
-    @MainActor static var prototype = isPrototypeBuild
+/// What a pane's Metal side reads its picks from (``AgentPaneMetalSide/picks``): Debug Settings' store and the build. Read
+/// in a tracked scope, each follows its pick.
+@MainActor
+struct AgentPaneMetalPicks {
+    var store = TunableStore.shared
+    /// Whether this launch is the prototype's build.
+    var prototype = AgentPaneMetalLayout.isPrototypeBuild
 
-    /// The layout panes show now; read in a tracked scope it follows the pick.
-    @MainActor static var current: AgentPaneMetalLayout { resolve(tunable.value(in: store), prototype: prototype) }
+    /// The layout the pane shows now.
+    var layout: AgentPaneMetalLayout { .resolve(AgentPaneMetalLayout.tunable.value(in: store), prototype: prototype) }
+    /// Where its rows come from.
+    var rows: AgentPaneMetalRowSource { AgentPaneMetalRowSource.tunable.value(in: store) }
 }
 #endif
 
@@ -62,7 +66,7 @@ nonisolated extension AgentPaneTunables {
     /// The Metal transcript prototype's tunables: registered in the builds that have the prototype.
     static var metalTranscript: [TunableDescriptor] {
         #if DEBUG || CMUX_BENCH_HOOKS
-        [AgentPaneMetalLayout.tunable.descriptor]
+        [AgentPaneMetalLayout.tunable.descriptor, AgentPaneMetalRowSource.tunable.descriptor]
         #else
         []
         #endif

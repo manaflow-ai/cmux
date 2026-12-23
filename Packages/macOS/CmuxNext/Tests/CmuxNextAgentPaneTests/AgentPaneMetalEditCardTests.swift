@@ -92,10 +92,10 @@ struct AgentPaneMetalEditCardTests {
         #expect(!text.contains("--- a/") && !text.contains("+++ b/") && !text.contains("@@"))
         #expect(text.contains("if lines.is_empty() {") && text.contains("struct Atlas;"))
         // Each block is laid out with only its own line (verify on 1bcf4153: no path on the row, the first `@@`
-        // drawn, no syntax colours): the path and first hunk come from the card's title.
+        // drawn, no syntax colours): the path comes from the card's title, what a line is from its block.
         let actions = Set(blocks.flatMap { $0.controls.map(\.action) })
         #expect(actions.isSuperset(of: ["toggle-file", "wrap-diff", "copy-diff", "open-changes:src/layout.rs"]))
-        #expect(blocks.contains { $0.controls.contains { $0.action == "toggle-file" && $0.label == "src/layout.rs" } })
+        #expect(blocks.contains { $0.controls.contains { $0.action == "toggle-file" && $0.label.hasPrefix("src/layout.rs +") } })
         let added = try #require(blocks.first { $0.text.contains("if lines.is_empty() {") })
         #expect(Set(added.glyphs.map(\.color)).count > 1)
         _ = records.toggle("file:edit-cedit-1")
@@ -121,7 +121,7 @@ struct AgentPaneMetalEditCardTests {
             return try #require(blocks.first { $0.text.hasPrefix("let label") })
         }
         let clipped = try line()
-        #expect(clipped.glyphs.count < long.count && clipped.glyphs.allSatisfy { $0.x < 700 })
+        #expect(clipped.sideways.map { $0.rect.maxX == 700 - 16 && $0.reach > 100 } == true)
         _ = records.toggle("wrapdiff:edit-cedit-1")
         #expect(try line().lines.count > 1)
     }

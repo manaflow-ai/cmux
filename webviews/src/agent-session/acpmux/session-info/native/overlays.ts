@@ -53,7 +53,11 @@ export function overlayRect(element: Element): OverlayRect | undefined {
  * already open; an empty list once none shows. Returns the stop, which sends an empty list if the
  * last report was not.
  */
-export function reportOverlays(doc: Document, post: (rects: OverlayRect[]) => void): () => void {
+export function reportOverlays(
+  doc: Document,
+  post: (rects: OverlayRect[]) => void,
+  selector = OVERLAY_SELECTOR,
+): () => void {
   const view = doc.defaultView;
   if (!view) return () => undefined;
   const mounted = new Set<Element>();
@@ -86,9 +90,9 @@ export function reportOverlays(doc: Document, post: (rects: OverlayRect[]) => vo
   const collect = (node: Node) => {
     if (node.nodeType !== 1) return;
     const element = node as Element;
-    if (element.matches(OVERLAY_SELECTOR)) mounted.add(element);
+    if (element.matches(selector)) mounted.add(element);
     // A portal mounts its positioner with the popup inside.
-    if (element.firstElementChild) for (const inner of element.querySelectorAll(OVERLAY_SELECTOR)) mounted.add(inner);
+    if (element.firstElementChild) for (const inner of element.querySelectorAll(selector)) mounted.add(inner);
   };
   const observer = new view.MutationObserver((records) => {
     const before = mounted.size;
@@ -100,7 +104,7 @@ export function reportOverlays(doc: Document, post: (rects: OverlayRect[]) => vo
     if (mounted.size !== before || removed) schedule();
   });
   observer.observe(doc.body ?? doc.documentElement, { childList: true, subtree: true });
-  for (const element of doc.querySelectorAll(OVERLAY_SELECTOR)) mounted.add(element);
+  for (const element of doc.querySelectorAll(selector)) mounted.add(element);
   if (mounted.size > 0) schedule();
   return () => {
     observer.disconnect();
@@ -112,8 +116,9 @@ export function reportOverlays(doc: Document, post: (rects: OverlayRect[]) => vo
 }
 
 /// While the App's Session Info panel shows, keeps it told where the page's popups are. An App that
-/// does not know the call ends the reports.
-export function useNativeOverlayReport(shown: boolean): void {
+/// does not know the call ends the reports. `selector`: other surfaces to report, for the app's Metal
+/// transcript (metalRows/overTranscript.ts).
+export function useNativeOverlayReport(shown: boolean, selector = OVERLAY_SELECTOR): void {
   useEffect(() => {
     if (!shown || typeof document === "undefined") return;
     let live = true;
@@ -123,10 +128,14 @@ export function useNativeOverlayReport(shown: boolean): void {
       live = false;
       stop?.();
     };
-    stop = reportOverlays(document, (rects) => {
-      // The stop's last empty report still goes, so the App drops its cut-outs with the panel.
-      void postNative("pane.sessionInfo.overlays", { rects }).catch(end);
-    });
+    stop = reportOverlays(
+      document,
+      (rects) => {
+        // The stop's last empty report still goes, so the App drops its cut-outs with the panel.
+        void postNative("pane.sessionInfo.overlays", { rects }).catch(end);
+      },
+      selector,
+    );
     return end;
-  }, [shown]);
+  }, [shown, selector]);
 }

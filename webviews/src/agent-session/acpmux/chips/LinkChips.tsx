@@ -17,7 +17,8 @@ import { useMessageScope } from "./messageScope";
 import { Folder, GitHubMark, Globe, Lock } from "../conversation/icons";
 import { FileKindIcon } from "./FileKindIcon";
 import { askSiteAgain, usePathInfo, useSiteInfo } from "./linkStore";
-import { isPrivateUrl, redactUrlText } from "./linkDisplay";
+import { isPrivateUrl } from "./linkDisplay";
+import { isNamedFile, pathReadsAsText } from "./pathLook";
 import { isDeniedPath, pathName } from "./paths";
 import { useReplyFolders } from "./replyFolders";
 import { LinkHoverCard } from "./LinkHoverCard";
@@ -25,7 +26,7 @@ import { githubItemRef } from "./pullRequestCardModel";
 import { useHoverCard } from "./useHoverCard";
 import { useTranscriptReadOnly } from "../conversation/readOnly";
 import { useAgentLinkClick } from "../conversation/sessionRefModel";
-import { githubRefLabel, githubRefTitle } from "./linkChipsModel";
+import { foreignFileLabel, githubRefLabel, githubRefTitle, urlChipWords } from "./linkChipsModel";
 import { useSessionHover } from "../started/useSessionHover";
 import { SubsessionContext } from "../subagents/subsessions";
 import { useVideoLinkClick } from "./videoLinkClick";
@@ -47,11 +48,7 @@ export function PathChip({ path, line, label, written }: PathChipProps) {
 function HostPathChip({ path, line, label, written }: PathChipProps) {
   const t = useT();
   const { info, policy } = usePathInfo(path);
-  const plain =
-    info?.place === "denied" ||
-    info?.place === "missing" ||
-    (info?.place === "outside" && policy.outsideRoots === "text");
-  if (plain) return <span className="cv-chip-plain">{written ?? label ?? path}</span>;
+  if (pathReadsAsText(info, policy)) return <span className="cv-chip-plain">{written ?? label ?? path}</span>;
   const outside = info?.place === "outside";
   const folder = info?.folder ?? path.endsWith("/");
   return (
@@ -103,11 +100,7 @@ function FolderFileChip({
 }) {
   const path = `${folders[0]}${name}`;
   const { info, answered, policy } = usePathInfo(path);
-  const found =
-    !isDeniedPath(path) &&
-    !info?.folder &&
-    (info?.place === "root" || (info?.place === "outside" && policy.outsideRoots !== "text"));
-  if (found) return <PathChip path={path} written={name} />;
+  if (isNamedFile(path, info, policy)) return <PathChip path={path} written={name} />;
   // Asked and not there: the next folder the reply names.
   if (answered && folders.length > 1)
     return <FolderFileChip name={name} folders={folders.slice(1)} fallback={fallback} />;
@@ -154,9 +147,7 @@ export function UrlChip({
   const known = useSiteInfo(href);
   // A dev server's or a device's page is never dressed as a site, whatever cmux browsed there.
   const site = privateHost ? undefined : known;
-  // The link text is the address itself (a bare URL in a reply, or an autolink).
-  const bare = typeof children === "string" && (children === href || /^[a-z][\w+.-]*:\/\//i.test(children));
-  const label = bare ? redactUrlText(children as string) : children;
+  const label = urlChipWords(href, children);
   // A pull request or issue is a reference chip (Leo 2026-10-19, as Claude desktop draws them): a
   // link with the GitHub mark and its text. Its title goes to the hover card only.
   const ref = githubRefLabel(href);
@@ -282,11 +273,10 @@ export function UrlChip({
 /// `acpmux send --attach`.
 export function ForeignFileRef({ id }: { id: string }) {
   const t = useT();
-  const shown = id.length > 20 ? `${id.slice(0, 16)}…` : id;
   return (
     <span className="cv-foreign-file">
       <Lock size={12} className="cv-foreign-file__icon" />
-      <span className="cv-foreign-file__id">{shown}</span>
+      <span className="cv-foreign-file__id">{foreignFileLabel(id)}</span>
       <span className="cv-foreign-file__note">{t("message.foreignFile")}</span>
     </span>
   );

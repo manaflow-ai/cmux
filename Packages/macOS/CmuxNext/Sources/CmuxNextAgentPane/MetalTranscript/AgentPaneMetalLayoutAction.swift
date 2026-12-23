@@ -13,10 +13,11 @@ import CmuxNextDesign
 public struct AgentPaneMetalLayoutAction {
     public static let id = ActionID(rawValue: "debug.metalTranscriptLayout")
     static let argument = "layout"
-    /// The store the pick goes to (``AgentPaneMetalLayout/store``, the one the panes read).
-    let store: TunableStore
+    /// The picks it changes: the ones the panes read.
+    let picks: AgentPaneMetalPicks
 
-    public init() { store = AgentPaneMetalLayout.store }
+    init(picks: AgentPaneMetalPicks) { self.picks = picks }
+    public init() { self.init(picks: AgentPaneMetalPicks()) }
 
     static var descriptor: ActionDescriptor {
         ActionDescriptor(
@@ -36,7 +37,7 @@ public struct AgentPaneMetalLayoutAction {
         if registry.descriptor(for: Self.id) == nil { registry.seed([Self.descriptor]) }
         registry.bindEffect(Self.id) { invocation in
             guard let raw = invocation[Self.argument]?.stringValue else {
-                select(AgentPaneMetalSolo.isOn ? .sideBySide : .metalOnly)
+                select(picks.layout == .metalOnly ? .sideBySide : .metalOnly)
                 return .done
             }
             guard let picked = AgentPaneMetalLayout(rawValue: raw) else {
@@ -47,11 +48,10 @@ public struct AgentPaneMetalLayoutAction {
         }
     }
 
-    /// Keeps `layout` (the default removes the pick) and moves every live pane into what it comes to.
+    /// Keeps `layout` (the default removes the pick); every live pane follows the store.
     func select(_ layout: AgentPaneMetalLayout) {
-        let tunable = AgentPaneMetalLayout.tunable
+        let tunable = AgentPaneMetalLayout.tunable, store = picks.store
         if layout == tunable.defaultValue { store.reset([tunable.key]) } else { store.set(tunable.key, layout.tunableValue) }
-        AgentPaneMetalSolo.apply()
     }
 }
 #endif

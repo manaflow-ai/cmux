@@ -913,6 +913,8 @@ import { ReadOnlyPresetApprovalRow } from "./rows/PresetApprovalRow";
 import { MEMORY_OFFER } from "./conversation/memoryInbox";
 import { PRESET_APPROVAL } from "./conversation/presetApproval";
 import { type ScrollAnchor, VirtualTranscript } from "./VirtualTranscript";
+import { appFindAnchor } from "./metalRows/asked";
+import { MetalRowSource } from "./metalRows/MetalRowSource";
 import { NativeTranscript } from "./nativeTranscript/NativeTranscript";
 import { layoutAhead } from "./transcriptKeptLayouts";
 import { NO_ROWS, rowKind } from "./virtualTranscriptModel";
@@ -8432,6 +8434,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const transcriptAnchor = useRef<(() => ScrollAnchor | null | undefined) | undefined>(undefined);
   /// Viewport anchor for Find in Chat: `null` at latest (most recent match), else the visible rows.
   const readFindAnchor = useCallback(() => {
+    const app = appFindAnchor();
+    if (app !== undefined) return app;
     const anchor = transcriptAnchor.current?.();
     if (anchor === null) return null;
     return {
@@ -12129,6 +12133,26 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                   sessionId={shownSessionId}
                                                                 />
                                                               )}
+                                                              <MetalRowSource
+                                                                rows={rowsWithQueue}
+                                                                sends={childRows ? undefined : sends}
+                                                                expanded={folds}
+                                                                sessionId={
+                                                                  childRows
+                                                                    ? `${shownSessionId}:subagent:${subagentView}`
+                                                                    : shownSessionId
+                                                                }
+                                                                registry={
+                                                                  readOnlySubagent ? noDismissRegistry : chatRegistry
+                                                                }
+                                                                githubRepository={githubRepository}
+                                                                fallbackRepository={
+                                                                  pullRequestRef(headerPullRequest?.url ?? "")?.repo
+                                                                }
+                                                                onOpenDiff={quick ? undefined : openDiff}
+                                                                onToggleActivity={toggleActivity}
+                                                                client={directClient}
+                                                              />
                                                               <AnnotationLayer sessionId={shownSessionId} />
                                                             </KeepThoughtsContext.Provider>
                                                           </FailedSendsContext.Provider>

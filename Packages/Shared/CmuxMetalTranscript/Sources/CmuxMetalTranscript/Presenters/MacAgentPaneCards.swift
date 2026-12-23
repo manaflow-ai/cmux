@@ -21,9 +21,21 @@ extension MacAgentPanePresenter {
         return kind.hasPrefix("footer") || kind == "end"
     }
 
+    /// A turn's buttons show while the pointer is on any of its rows, its prompt's apart, which has its own (list/useTurnPointer.ts).
+    public func revealed(by item: Int, in items: [TranscriptItem]) -> Int? {
+        for index in items[item...].indices {
+            let row = items[index]
+            if row.role == .user { return nil }
+            if row.kind == .tool, MacAgentPaneMarks.isCard(row), MacAgentPaneMarks.fields(row).first?.hasPrefix("footer") == true { return index }
+        }
+        return nil
+    }
+
     /// What VoiceOver says before an item's text, from the drawn titles, never the mapping's marks or card fields: a
     /// fold row says only its line ("Worked for 0s", once), the error card its sentence, a row its label.
     public func accessibilityKind(_ item: TranscriptItem) -> String? {
+        // An argument's own words are its name and value; the card's heading stands over the first.
+        if let page = MacAgentPanePageRow(item), page.kind != .line { return page.kind == .field && !page.head.isEmpty ? page.head + ", " : "" }
         if MacAgentPaneMarks.isFold(item) { return "" }
         if MacAgentPaneMarks.isCard(item) {
             let fields = MacAgentPaneMarks.fields(item)
@@ -43,9 +55,8 @@ extension MacAgentPanePresenter {
     /// copy does); a fence with no tag draws no header.
     public func pageCopyPrefix(_ block: Block, item: TranscriptItem) -> String? {
         guard block.kind == .codeLine, block.flags.contains(.firstInGroup) else { return nil }
-        let language = CodeLanguage(rawValue: block.meta) ?? .plain
-        guard language != .plain else { return nil }
-        return Self.languageLabel(Self.fenceTag(item.text, at: Int(block.extra)) ?? Self.languageName(language))
+        guard CodeLanguage(rawValue: block.meta) != .plain else { return nil }
+        return Self.languageLabel(item.fenceTag(at: Int(block.extra)))
     }
 
     func cardBlock(_ item: TranscriptItem, top: CGFloat, col: Column, context: BlockLayoutContext) -> LaidBlock {
@@ -57,17 +68,18 @@ extension MacAgentPanePresenter {
         case "received-details": return receivedDetails(item, top: top, col: col, context: context)
         case "footer": return footer(fields.dropFirst(), top: top, col: col, visible: true, bottom: 0)
         case "footer-rest": return footer(fields.dropFirst(), top: top, col: col, visible: false, bottom: 0)
-        // The chat's last: the room the pane keeps under its last turn (measured: the composer's band, 146 under
-        // the row; the Metal side has no composer of its own, so this stands for the page's bottom inset).
-        case "footer-end": return footer(fields.dropFirst(), top: top, col: col, visible: true, bottom: 146)
+        // The chat's last: the room the pane keeps under its last turn (``footRoom``; the Metal side has no composer of
+        // its own, so this stands for the page's bottom inset).
+        case "footer-end": return footer(fields.dropFirst(), top: top, col: col, visible: true, bottom: footRoom)
         // The same room under a last turn that has no footer (it ended on its fold or a row).
-        case "end": return LaidBlock(height: top + 146, glyphs: [], rects: [], lines: [], text: "", links: [], linkRanges: [],
+        case "end": return LaidBlock(height: top + footRoom, glyphs: [], rects: [], lines: [], text: "", links: [], linkRanges: [],
                                      imageFrame: nil)
         default: return Self.empty
         }
     }
 
-    /// Fields: `error`, the sentence, the actions (`id=label=primary`, tab-separated), the raw error (Details).
+    /// Fields: `error`, the sentence, the actions (`id=label=primary`, tab-separated), the raw error (Details), `row`, `plain`,
+    /// and what became of a retry.
     private func errorCard(_ item: TranscriptItem, fields: [String], top: CGFloat, col: Column,
                            context: BlockLayoutContext) -> LaidBlock {
         // 5 more under a row of its turn's work than under its fold (`row`: React 41 under a message line's middle, 26
@@ -79,7 +91,7 @@ extension MacAgentPanePresenter {
             var builder = DisplayBuilder()
             builder.append(string, font: font, color: color.index)
             return TextLayoutEngine.layout(builder, fonts: context.fonts, left: left, top: top, width: width,
-                                           lineHeight: .fixed(height), wrap: wrap)
+                                           lineHeight: .page(height), wrap: wrap)
         }
         // The cause: the mark on the lead, the sentence clear of the × (the card's 12 padding, then the cause's
         // padding-inline-end 24 + 8; verify 627660d r-narrow-failcard: Metal left only 28 and wrapped a line short).
@@ -110,16 +122,20 @@ extension MacAgentPanePresenter {
                                           pressed: primary ? MacColor.actionFillHover.index : MacColor.controlPressed.index))
             x += width + 8
         }
+        // What became of a retry, after the buttons (`.cv-turn-error__note`), on a line of its own when they leave it no room.
+        if fields.count > 6, !fields[6].isEmpty {
+            let width = Self.lineWidth(fields[6], caption)
+            if x + width > col.right - 12 + 0.001, x > textLeft { x = textLeft; y += 36 }
+            glyphs += line(fields[6], font: caption, color: .muted, left: x, top: y + 5, width: col.right - 12 - x, height: 18).glyphs
+        }
         // Details: a disclosure; open, the raw error under it.
         let open = MacAgentPaneMarks.isOpen(item)
         let detailsTop = y + 36
         let details = line("Details", font: caption, color: .muted, left: textLeft, top: detailsTop, width: 200, height: 18)
         glyphs += details.glyphs
-        icons.append(PlacedIcon(rect: CGRect(x: textLeft + details.maxLineWidth + 4, y: detailsTop + 4, width: 10, height: 10),
-                                name: MacAgentPaneMarks.icon(open ? "disclosure.expanded" : "disclosure.collapsed"),
-                                color: MacColor.muted.index))
+        icons.append(Self.chevron(after: textLeft + details.maxLineWidth, gap: 2, mid: detailsTop + 9, open: open))
         controls.append(PlacedControl(rect: CGRect(x: textLeft - 2, y: detailsTop, width: details.maxLineWidth + 18, height: 18),
-                                      action: "toggle", label: "Details", radius: 4))
+                                      action: "toggle", label: "Details", radius: 4, hoverInk: MacColor.text.index))
         var bottom = detailsTop + 18
         if open, fields.count > 3, !fields[3].isEmpty {
             let raw = line(fields[3], font: code, color: .muted, left: textLeft, top: bottom + 6,
@@ -133,7 +149,7 @@ extension MacAgentPanePresenter {
                                   PlacedRect(rect: outer.insetBy(dx: 1, dy: 1), color: MacColor.card.index, radius: 9)], at: 0)
         // × (`cv-iconbtn--compact`, 20 px) at the card's top trailing corner, 4 in.
         let close = CGRect(x: col.right - 24, y: cardTop + 4, width: 20, height: 20)
-        icons.append(PlacedIcon(rect: close.insetBy(dx: 4, dy: 4), name: MacAgentPaneMarks.icon("action.close"),
+        icons.append(PlacedIcon(rect: close.insetBy(dx: 3, dy: 3), name: MacAgentPaneMarks.icon("action.close"),
                                 color: MacColor.muted.index))
         controls.append(PlacedControl(rect: close, action: "dismiss", label: "Close", radius: 6,
                                       hover: MacColor.controlHover.index, pressed: MacColor.controlPressed.index))
@@ -141,9 +157,10 @@ extension MacAgentPanePresenter {
                          links: [], linkRanges: [], imageFrame: nil, controls: controls)
     }
 
-    /// Fields: `action=icon` per button. 20 px compact buttons, centred 5 under the block's top (measured: 16 under an
-    /// error card, 24 under a code card); a retry's model menu is a 12 px chevron beside it. At rest only the chat's
-    /// last turn shows its row; an older turn's keeps its room (`footer-rest`; the pane shows it on hover).
+    /// Fields: `action=icon` per button. 24 px squares side by side around 16 px glyphs, the first glyph on the column's edge
+    /// (conversation.css `--cv-footer-button`, `--cv-footer-glyph`, `--cv-footer-overhang`), their middle 5 under the block's top;
+    /// a retry's model menu is a 12 px chevron right after its square. At rest only the chat's last turn shows its row, and a turn
+    /// that failed; an older one's shows while the pointer is on its turn (`footer-rest`, ``revealed(by:in:)``).
     /// A `pad` field: the row follows a reply's last paragraph, which keeps no room of its own below (a code card keeps
     /// 19); React's row sits 24 under either (measured at 2x), and an older turn's next prompt 74 under it. Under a
     /// turn that ended in its work (measured at 1x): `pad` too under its opened rows (the icons 40 under a tool row's
@@ -158,20 +175,17 @@ extension MacAgentPanePresenter {
         let room = buttons.first.flatMap { rooms[$0] } ?? 0
         let top = top + room
         var icons: [PlacedIcon] = [], controls: [PlacedControl] = []
-        var x = col.left - 2
+        var x = col.left - 4
         for button in buttons where rooms[button] == nil {
             let parts = button.split(separator: "=").map(String.init)
-            guard parts.count == 2 else { continue }
-            let narrow = parts[0] == "retry-model"
-            let frame = CGRect(x: narrow ? x - 6 : x, y: top - 5, width: narrow ? 14 : 20, height: 20)
-            if visible {
-                let glyph: CGFloat = narrow ? 10 : 14
-                icons.append(PlacedIcon(rect: CGRect(x: frame.midX - glyph / 2, y: frame.midY - glyph / 2, width: glyph, height: glyph),
-                                        name: MacAgentPaneMarks.icon(parts[1]), color: MacColor.muted.index))
-                controls.append(PlacedControl(rect: frame, action: parts[0], label: Self.footerLabel(parts[0]), radius: 6,
-                                              hover: MacColor.controlHover.index, pressed: MacColor.controlPressed.index))
-            }
-            x = frame.maxX + (narrow ? 9 : 5)
+            guard parts.count >= 2 else { continue }
+            let narrow = parts[0] == "retry-model" || parts[1].hasPrefix("disclosure.")
+            let frame = CGRect(x: x, y: top - 7, width: narrow ? 16 : 24, height: 24), glyph: CGFloat = narrow ? 12 : 16
+            icons.append(PlacedIcon(rect: CGRect(x: frame.minX + (narrow ? 0 : 4), y: frame.midY - glyph / 2, width: glyph, height: glyph),
+                                    name: MacAgentPaneMarks.icon(parts[1]), color: MacColor.muted.index, revealsOnHover: !visible))
+            controls.append(PlacedControl(rect: frame, action: parts[0], label: parts.count > 2 ? parts[2] : Self.footerLabel(parts[0]), radius: 6,
+                                          hover: MacColor.controlHover.index, pressed: MacColor.controlPressed.index))
+            x = frame.maxX
         }
         return LaidBlock(height: top + 21 + bottom, glyphs: [], rects: [], icons: icons, lines: [], text: "", links: [],
                          linkRanges: [], imageFrame: nil, controls: controls)

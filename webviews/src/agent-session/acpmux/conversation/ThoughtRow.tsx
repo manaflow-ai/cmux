@@ -8,7 +8,7 @@ import { useAnchoredCollapse, type AnchoredCollapse } from "./useAnchoredCollaps
 import { useTranscriptViewContext } from "./transcriptDisclosureModel";
 import { formatDuration } from "./turns";
 import { isQuietThought, thoughtDuration, thoughtParts } from "./thoughts";
-import { THOUGHT_LIVE_PX, thoughtHead, thoughtLayout, thoughtName } from "./thoughtRowModel";
+import { THOUGHT_LIVE_PX, thoughtHead, thoughtLayout, thoughtName, thoughtTime } from "./thoughtRowModel";
 import { thoughtChoices } from "./thoughtChoices";
 import { DisclosureChevron } from "./DisclosureChevron";
 /// The reader's open or closed, by thought, so a row the transcript unmounts and mounts again keeps it.
@@ -195,13 +195,6 @@ function firstLineWidth(node: HTMLElement): number | null {
   if (!first) return null;
   const line = rects.filter((rect) => Math.abs(rect.top - first.top) < first.height / 2);
   return Math.max(...line.map((rect) => rect.right)) - Math.min(...line.map((rect) => rect.left));
-}
-
-/// A finished thought's time for its row's end: "12s" once dated and a second or more, unless the
-/// Debug choice `thoughtHeader` is "preview".
-function thoughtTime(item: AcpmuxActivity): string | undefined {
-  const ms = thoughtLayout.header() === "duration" ? thoughtDuration(item) : undefined;
-  return ms !== undefined && ms >= 1000 ? formatDuration(ms) : undefined;
 }
 
 /// A thought (the agent's reasoning) on its row. Once done it folds to one quiet line, the brain

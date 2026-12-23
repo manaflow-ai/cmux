@@ -337,6 +337,7 @@ import { jumpToLatestWith, placeViewWith, pressUpWith } from "./transcript/jumpW
 import { transcriptSelection } from "./transcript/transcriptSelection";
 import { indexOfRow, mountedIndexOf } from "./transcript/rowIndex";
 import { toLatestKey } from "./transcript/rowKeys";
+import { keepReferences } from "./transcript/drawnReferences";
 import { type TranscriptReferences, LIST_PROPS, sameList } from "./transcript/references";
 import { type LastEstimate, estimateFrom, nearView } from "./transcript/liveEstimate";
 import { SNAPSHOT_HOST_TAG } from "./chatSnapshot/shared";
@@ -774,6 +775,8 @@ export function VirtualTranscript(props: VirtualTranscriptProps) {
     stable.sessionId as string | undefined,
     stable.githubRepository as string | undefined,
   );
+  const chat = stable.sessionId as string | undefined;
+  useLayoutEffect(() => keepReferences(chat, references), [chat, references]);
   // A working turn grows the transcript at its end: declare that layout move here so every
   // transcript (chat, pane, galleries), not only App.tsx, gets it.
   useStreamAppendDeclaration(props.working === true);

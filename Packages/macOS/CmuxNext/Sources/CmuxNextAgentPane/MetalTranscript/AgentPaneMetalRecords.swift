@@ -36,6 +36,14 @@ nonisolated struct AgentPaneMetalRecords {
         case appendText([UInt8])
         case replace(Int, TranscriptItem)
         case image(id: String, base64: String)
+        /// The page's rows (``AgentPaneMetalPageList``): items put in the place of others anywhere, and text put on the end
+        /// of any reply.
+        case splice(Range<Int>, [TranscriptItem])
+        case text(Int, [UInt8])
+        /// Leaves of a reply the page read, changed (``PageReply/Change``).
+        case leaves(Int, PageReply.Change)
+        /// The colours of the code card at `card` of an item, or of its patch (nil).
+        case ink(Int, card: String?, CodeInk)
         /// The items changed in ways the other ops do not say: the feed rebuilds them from every record.
         case rebuild
     }
@@ -228,9 +236,9 @@ nonisolated struct AgentPaneMetalRecords {
             let added = lines.filter { $0.hasPrefix("+") }.count, removed = lines.filter { $0.hasPrefix("-") }.count
             var card = edit
             card.id = "edit-\(edit.id)"
-            // A line block sees only its own line: the file's path and first hunk header ride in the title too.
-            let hunk = lines.first { $0.hasPrefix("@@") }.map(String.init) ?? ""
-            card.title = editTitle(["Edited \((path as NSString).lastPathComponent)", "+\(added)", "-\(removed)", "", hunk, path],
+            // A line block sees only its own line: the file's path rides in the title too. The records do not say where in
+            // its file an edit is, so its lines have no numbers.
+            card.title = editTitle(["Edited \((path as NSString).lastPathComponent)", "+\(added)", "-\(removed)", "", "", path],
                                    id: card.id)
             items.append(mark(card))
         }
@@ -303,10 +311,11 @@ nonisolated struct AgentPaneMetalRecords {
         return AgentPaneMetalFailure.recover(liveFailures, in: &items)
     }
 
-    /// `item` with the reader's open mark when they opened it (and a Shell card's flipped Wrap lines).
+    /// `item` with the reader's open mark when they opened it (and its cards' flipped Wrap lines).
     func mark(_ item: TranscriptItem) -> TranscriptItem {
         var marked = item
         if item.kind == .tool { marked.title = shellTitle(item) }
+        if item.kind == .text { marked.title = MacAgentPaneMarks.wrapTitle(item.title, cards: wrappedCards(item.id)) }
         guard opened.contains(item.id), !MacAgentPaneMarks.isOpenTitle(marked.title) else { return marked }
         marked.title += MacAgentPaneMarks.open
         return marked
@@ -319,8 +328,8 @@ nonisolated struct AgentPaneMetalRecords {
 
     mutating func add(_ item: TranscriptItem) -> Op {
         var item = item
-        if item.kind == .text, !item.title.hasPrefix(MacAgentPaneMarks.message), opened.contains("wrap:" + item.id) {
-            item.title = MacAgentPaneMarks.wrapped
+        if item.kind == .text, item.role != .user {
+            item.title = MacAgentPaneMarks.wrapTitle(item.title, cards: wrappedCards(item.id))
         }
         items.append(item)
         return .append(item)

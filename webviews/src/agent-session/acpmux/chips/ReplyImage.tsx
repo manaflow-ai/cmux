@@ -29,21 +29,10 @@ import { ElsewhereChip } from "./LinkChips";
 import { useMessageScope } from "./messageScope";
 import { usePathInfo, useReplyPolicy } from "./linkStore";
 import { RemoteMedia, ReplyMedia } from "./ReplyMedia";
-import { mediaKind } from "./replyMediaModel";
-import { isRemoteMedia } from "./replyMediaModel";
-import { isDeniedPath, isTemplatePath, pathName } from "./paths";
+import { localImageLook, replyImageSource } from "./replyImageLook";
+import { pathName } from "./paths";
 import { useTranscriptReadOnly } from "../conversation/readOnly";
-import {
-  localImageSource,
-  remoteImageHost,
-  loadsWithoutClick,
-  started,
-  declined,
-  loaded,
-  clicked,
-  waiting,
-  loadEnded,
-} from "./replyImageModel";
+import { loadsWithoutClick, started, declined, loaded, clicked, waiting, loadEnded } from "./replyImageModel";
 
 type State = { kind: "idle" } | { kind: "loading" } | { kind: "shown"; src: string } | { kind: "failed" };
 
@@ -205,28 +194,26 @@ export function ReplyImage({
 }) {
   const scope = useMessageScope();
   const readOnly = useTranscriptReadOnly();
-  // A template or placeholder (`${variant}-320.png`) names no file: its text, never a chip.
-  if (isTemplatePath(src)) return <span className="cv-chip-plain">{alt || pathName(src.split(/[?#]/)[0]!)}</span>;
-  const local = localImageSource(src);
-  // Another machine's image (or, read only, the owner's): its chip, never a file of the same path
-  // here; a denied one is its name.
-  if (local && (scope?.host !== undefined || readOnly))
-    return isDeniedPath(local) ? (
-      <span className="cv-chip-plain">{alt || pathName(local)}</span>
-    ) : (
-      <ElsewhereChip path={local} host={scope?.host ?? ""} label={alt || undefined} />
-    );
-  // Read only, a web image or media file stays its link text: nothing asks the owner's host.
-  if (readOnly) return <>{fallback}</>;
-  if (local && mediaKind(local)) return <ReplyMedia path={local} alt={alt} fallback={fallback} />;
-  if (!local && isRemoteMedia(src)) return <RemoteMedia url={src} alt={alt} fallback={fallback} />;
-  const host = local ? undefined : remoteImageHost(src);
-  if (!local && !host) return <>{fallback}</>;
-  return local ? (
-    <LocalImage src={src} path={local} alt={alt} fallback={fallback} thumb={thumb} hideMissing={hideMissing} />
-  ) : (
-    <RemoteImage src={src} alt={alt} host={host!} fallback={fallback} thumb={thumb} />
-  );
+  const away = scope?.host !== undefined || readOnly;
+  const from = replyImageSource(src, alt, away, readOnly);
+  switch (from.is) {
+    case "words":
+      return <span className="cv-chip-plain">{from.text}</span>;
+    case "elsewhere":
+      return <ElsewhereChip path={from.path} host={scope?.host ?? ""} label={alt || undefined} />;
+    case "fallback":
+      return <>{fallback}</>;
+    case "media":
+      return <ReplyMedia path={from.path} alt={alt} fallback={fallback} />;
+    case "webMedia":
+      return <RemoteMedia url={src} alt={alt} fallback={fallback} />;
+    case "file":
+      return (
+        <LocalImage src={src} path={from.path} alt={alt} fallback={fallback} thumb={thumb} hideMissing={hideMissing} />
+      );
+    case "web":
+      return <RemoteImage src={src} alt={alt} host={from.host} fallback={fallback} thumb={thumb} />;
+  }
 }
 
 function LocalImage({
@@ -246,22 +233,17 @@ function LocalImage({
 }) {
   const t = useT();
   const { info, answered, policy } = usePathInfo(path);
-  const place = info?.place;
-  const denied = place === "denied" || isDeniedPath(path);
-  // The host refuses a file outside the folders unless outside files open without asking
-  // (`outsideRoots: open`), so the page asks only for one it may show.
-  const outsideLoads = policy.outsideRoots === "open";
-  const loadable = answered && !denied && (place !== "outside" || outsideLoads) && place !== "missing";
+  const { denied, missing, loadable, canOpen, ...file } = localImageLook(path, info, answered, policy);
   const { state } = useImageLoad(src, loadable);
   // Waiting on the host (its answer about the file, then the file itself), the image draws in a
   // frame of another shape than its own: an opening chat waits for it (unsettledHeights.ts).
   useUnsettledHeight(!denied && (!answered || (loadable && (state.kind === "idle" || state.kind === "loading"))));
   if (state.kind === "shown") return <OpenableImage src={state.src} alt={alt} path={path} thumb={thumb} />;
   if (denied) return <span className="cv-chip-plain">{alt || pathName(path)}</span>;
-  if (place === "missing" && hideMissing) return null;
+  if (missing && hideMissing) return null;
   // Outside and loading (or about to): the same waiting frame as a file in the folders.
-  const outside = place === "outside" && !(outsideLoads && state.kind !== "failed");
-  if (!outside && place !== "missing" && state.kind !== "failed")
+  const outside = file.outside && !(file.outsideLoads && state.kind !== "failed");
+  if (!outside && !missing && state.kind !== "failed")
     return thumb ? (
       <ThumbFrame state="waiting">
         <ImageIcon size={20} className="cv-chip__icon" />
@@ -270,7 +252,6 @@ function LocalImage({
     ) : (
       <>{fallback}</>
     );
-  const canOpen = outside ? policy.outsideRoots !== "text" : place !== "missing";
   const card = (
     <span className={`cv-image-file${outside ? " is-outside" : ""}`} data-path={path}>
       <ImageIcon size={16} className="cv-chip__icon" />

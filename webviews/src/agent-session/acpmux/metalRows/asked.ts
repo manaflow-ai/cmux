@@ -1,0 +1,80 @@
+// Whether the app asks for this transcript's drawn rows (its Metal transcript is on, in a DEBUG or
+// bench build): `data-metal-rows="page"` on the document, which the app sets before the page loads or
+// while it runs, then sends `cmux-metal-rows`; `"page md"` when it draws a reply's parsed Markdown
+// (md/schema.ts), else a reply is its source. The same event with a detail is a press in the app, `{id, action}`,
+// where its reader is, `{following}` and `{reader}`, the blocks of code it wants the colours of, `{ink}`, the pictures it wants,
+// `{pics}`, or the equations, `{math}`.
+export const METAL_ROWS_EVENT = "cmux-metal-rows";
+
+export type MetalPress = { id: string; action: string };
+/** A block of code: row `id`'s at place `at` of its Markdown, "" for the whole of a `diff`. */
+export type InkAsk = { id: string; at: string };
+/** An equation as a row has it; `block`: on a line of its own. */
+export type MathAsk = { tex: string; block?: true };
+
+const asked = (): string[] => globalThis.document?.documentElement.dataset.metalRows?.split(" ") ?? [];
+
+export const metalRowsAsked = (): boolean => asked().includes("page");
+export const metalMarkdownAsked = (): boolean => asked().includes("md");
+
+let following: boolean | undefined;
+let reader: string | undefined;
+const hear = (event: Event) => {
+  const said = (event as CustomEvent<unknown>).detail as { following?: unknown; reader?: unknown } | null | undefined;
+  if (typeof said?.following === "boolean") following = said.following;
+  if (typeof said?.reader === "string") reader = said.reader;
+};
+
+/// Whether the app's transcript is at the chat's end and stays there; undefined until the app says.
+export const appFollowing = (): boolean | undefined => following;
+
+/// Where Find starts while the app alone draws the transcript, `null` at the chat's end, else by the transcript row its
+/// reader is on; undefined: the page's own transcript is what they read.
+export function appFindAnchor(): { rowId: string | null; visibleRowIds: null } | null | undefined {
+  const only = globalThis.document?.documentElement.dataset.metalTranscript === "solo";
+  if (!only || !metalRowsAsked() || following === undefined) return undefined;
+  return following ? null : { rowId: reader ?? null, visibleRowIds: null };
+}
+
+export function subscribeMetalRows(listener: () => void): () => void {
+  // Adding it again is nothing: it is one function, heard before every listener after it.
+  window.addEventListener(METAL_ROWS_EVENT, hear);
+  window.addEventListener(METAL_ROWS_EVENT, listener);
+  return () => window.removeEventListener(METAL_ROWS_EVENT, listener);
+}
+
+const onAsk = (hear: (detail: Record<string, unknown>) => void) => {
+  const listener = (event: Event) => {
+    const { detail } = event as CustomEvent<unknown>;
+    if (typeof detail === "object" && detail !== null) hear(detail as Record<string, unknown>);
+  };
+  window.addEventListener(METAL_ROWS_EVENT, listener);
+  return () => window.removeEventListener(METAL_ROWS_EVENT, listener);
+};
+
+export const onMetalPress = (run: (press: MetalPress) => void): (() => void) =>
+  onAsk(({ id, action }) => {
+    if (typeof id === "string" && typeof action === "string") run({ id, action });
+  });
+
+/// The blocks the app wants the colours of now, the nearest to its reader first.
+export const onMetalInk = (run: (wanted: InkAsk[]) => void): (() => void) =>
+  onAsk(({ ink }) => {
+    if (!Array.isArray(ink)) return;
+    const asks = ink as Partial<InkAsk>[];
+    run(asks.flatMap(({ id, at }) => (typeof id === "string" && typeof at === "string" ? [{ id, at }] : [])));
+  });
+
+/// The pictures the app wants now, by the ids its rows have them by, the nearest first.
+export const onMetalPics = (run: (wanted: string[]) => void): (() => void) =>
+  onAsk(({ pics }) => {
+    if (Array.isArray(pics)) run(pics.filter((id): id is string => typeof id === "string"));
+  });
+
+/// The equations the app wants laid out now, the nearest first.
+export const onMetalMath = (run: (wanted: MathAsk[]) => void): (() => void) =>
+  onAsk(({ math }) => {
+    if (!Array.isArray(math)) return;
+    const asks = math as { tex?: unknown; block?: unknown }[];
+    run(asks.flatMap(({ tex, block }) => (typeof tex === "string" ? [{ tex, ...(block === true && { block }) }] : [])));
+  });

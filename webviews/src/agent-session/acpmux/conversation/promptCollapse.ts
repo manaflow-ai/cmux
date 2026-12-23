@@ -8,6 +8,7 @@
 
 import { sliceWhole } from "../../../ui/wholeChars";
 import { agentText } from "../agentText";
+import type { Translate } from "../i18n";
 import type { PromptContentPart } from "../model";
 import { sentPromptFindText, sentUIPick } from "./sentUIPickModel";
 
@@ -212,6 +213,13 @@ export function oneBody<T extends { kind: string }>(
 /// person's words, part of the body.
 export const agentPaste = (text: string) => agentText(text).signals.length > 0;
 
+/// "Pasted from Codex", over a paste another agent wrote; undefined for a person's.
+export function pastedFrom(t: Translate, text: string): string | undefined {
+  const { signals, from } = agentText(text);
+  if (!signals.length) return undefined;
+  return from ? t("transcript.pastedFrom", { name: from }) : t("transcript.pastedFromAgent");
+}
+
 /// A recorded prompt (its text and `user_message.pasted` ranges) as its bubble draws it: one body
 /// of its typed text and the person's pastes, a paste another agent wrote apart. The record kept
 /// only acpmux's join of its text blocks, so as typed it reads as recorded.
@@ -283,6 +291,13 @@ function bodyPartText(part: PromptContentPart): string | undefined {
 /// draws and the row's height estimate measures (model.ts), so the two never disagree.
 export const drawnBody = (parts: readonly PromptContentPart[], join: PasteJoin) =>
   oneBody(parts, bodyPartText, join, "");
+
+/// The typed part a placed prompt starts with, by its place in its `drawnBody`, past attachments placed before it (as send
+/// reads the prompt's first word): its first word draws as a command when it names one. -1 when a paste starts it.
+export function firstTypedPart(body: readonly { kind: string; text?: string }[]): number {
+  const first = body.findIndex((part) => part.kind === "pasted" || (part.kind === "text" && part.text?.trim() !== ""));
+  return body[first]?.kind === "text" ? first : -1;
+}
 
 /// The parts a recorded prompt draws in its bubble in their order (UserBubble.tsx `hasInterleaved`),
 /// or undefined when it keeps the legacy bands above a bubble of its recorded text. Placed: the pane

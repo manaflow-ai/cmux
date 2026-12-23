@@ -12,6 +12,10 @@ public final class MetalTranscriptNSView: NSView {
     /// A control in the transcript was pressed and released on (item id, action): the host runs the action the web
     /// pane runs for it.
     public var onControl: ((_ itemID: String, _ action: String) -> Void)?
+    /// A key the transcript has no use for, while it has the keyboard: true when the host took it.
+    public var onKey: ((NSEvent) -> Bool)?
+    /// A paste (its action and sender) while the transcript has the keyboard: the host's composer takes it, as a page's does.
+    public var onPaste: ((Selector, Any?) -> Void)?
     private let metalLayer = CAMetalLayer()
     private var link: CADisplayLink?
     private var idleTicks = 0
@@ -28,15 +32,23 @@ public final class MetalTranscriptNSView: NSView {
     var pointerTracking: NSTrackingArea?
     /// Where the pointer last was over the view (nil once it left): hover is read again there after an edit.
     var pointer: CGPoint?
+    /// What the wheel gesture in progress scrolls, picked where it began (nil: not picked yet).
+    var wheelTarget: WheelTarget?
     private var accessibilityCache: [NSAccessibilityElement] = []
+    /// Where what lies under the view shows (MetalTranscriptView+macOSOpenings.swift).
+    public var openings: [Opening] = [] {
+        didSet { if openings != oldValue { cutOpenings() } }
+    }
 
-    public init?(metrics: TranscriptMetrics = .mac, presenter: TranscriptPresenter = DefaultTranscriptPresenter()) {
+    /// `icons`: draws the host's own by name, at a size in points and a scale; nil for a name that is not one (an SF Symbol's).
+    public init?(metrics: TranscriptMetrics = .mac, presenter: TranscriptPresenter = DefaultTranscriptPresenter(),
+                 icons: @escaping (_ name: String, _ size: CGSize, _ scale: CGFloat) -> CGImage? = { _, _, _ in nil }) {
         guard let surface = TranscriptSurface(metrics: metrics, scale: NSScreen.main?.backingScaleFactor ?? 2,
                                               presenter: presenter) else {
             return nil
         }
         self.surface = surface
-        surface.renderer.atlas.iconSource = symbolImage
+        surface.renderer.atlas.iconSource = { [icons] name, size, scale in icons(name, size, scale) ?? symbolImage(name, size, scale) }
         super.init(frame: .zero)
         wantsLayer = true
         layerContentsRedrawPolicy = .never
@@ -58,7 +70,34 @@ public final class MetalTranscriptNSView: NSView {
     override public func makeBackingLayer() -> CALayer { metalLayer }
     override public var isFlipped: Bool { true }
     override public var acceptsFirstResponder: Bool { true }
-    override public var isOpaque: Bool { true }
+    override public var isOpaque: Bool { openings.isEmpty }
+
+    // MARK: Zoom
+
+    /// View points per point of the transcript (a page's zoom): text is laid out in the page's own pixels and drawn this much
+    /// larger, its glyphs made at that size.
+    public var zoom: CGFloat {
+        get { surface.viewport.zoom }
+        set {
+            guard newValue != surface.viewport.zoom, newValue > 0 else { return }
+            surface.viewport.zoom = newValue
+            fit()
+        }
+    }
+
+    /// `point` of the view, in the transcript's own points.
+    public func inPage(_ point: CGPoint) -> CGPoint { CGPoint(x: point.x / zoom, y: point.y / zoom) }
+    func inView(_ point: CGPoint) -> CGPoint { CGPoint(x: point.x * zoom, y: point.y * zoom) }
+    /// A rect of the transcript in the view's coordinates turned upright, as VoiceOver's frames are.
+    private func upright(_ rect: CGRect) -> NSRect {
+        NSRect(x: rect.minX * zoom, y: bounds.height - rect.maxY * zoom, width: rect.width * zoom, height: rect.height * zoom)
+    }
+
+    /// Lays the transcript out for the view's size at its zoom.
+    private func fit() {
+        surface.resize(width: bounds.width / zoom, height: bounds.height / zoom)
+        setNeedsRedraw()
+    }
 
     // MARK: Frame loop
 
@@ -150,7 +189,8 @@ public final class MetalTranscriptNSView: NSView {
         super.setFrameSize(newSize)
         let scale = metalLayer.contentsScale
         metalLayer.drawableSize = CGSize(width: max(1, newSize.width * scale), height: max(1, newSize.height * scale))
-        surface.resize(width: newSize.width, height: newSize.height)
+        surface.resize(width: newSize.width / zoom, height: newSize.height / zoom)
+        if !openings.isEmpty { cutOpenings() }
         setNeedsRedraw()
         // A live resize draws in the same pass, so the transcript never shows a stretched frame.
         if inLiveResize { surface.drawIfNeeded(layer: metalLayer, showsIndicator: false) }
@@ -185,10 +225,34 @@ public final class MetalTranscriptNSView: NSView {
         rehover()
     }
 
-    /// Runs `edit`, the reader's press on item `id`'s disclosure, keeping that row where it is on screen
-    /// (``TranscriptViewport/keeping(itemID:_:)``).
-    public func keepingItem(_ id: String?, _ edit: () -> Void) {
-        surface.viewport.keeping(itemID: id, edit)
+    /// Replaces items `range` with `items` (``TranscriptSurface/splice(_:with:)``), and adds text to any item's end.
+    public func splice(_ range: Range<Int>, with items: [TranscriptItem]) {
+        surface.splice(range, with: items)
+        rehover()
+    }
+    public func appendText(_ text: [UInt8], toItem index: Int) { surface.appendText(text, toItem: index); setNeedsRedraw() }
+    public func replaceLeaves(ofItem index: Int, _ range: Range<Int>, with new: RichText) {
+        surface.replaceLeaves(ofItem: index, range, with: new)
+        rehover()
+    }
+
+    /// Colours the code card at `place` of item `index`, or its patch (nil), as its host read it.
+    public func setInk(_ ink: CodeInk, ofItem index: Int, card place: String?) {
+        surface.document.setInk(ink, item: index, card: place)
+        setNeedsRedraw()
+    }
+
+    /// Runs the control `ref` as a click on it does.
+    public func press(_ ref: TranscriptControlRef) {
+        guard let (itemID, control) = surface.document.control(ref) else { return }
+        surface.viewport.pressed = (itemID, control.action)
+        onControl?(itemID, control.action)
+    }
+
+    /// Runs `edit`, the reader's press on item `id`'s disclosure, keeping that row or the control where it is on screen
+    /// (``TranscriptViewport/keeping(itemID:inRowOf:_:)``). `row`: the first item of the transcript row it is in.
+    public func keepingItem(_ id: String?, inRowOf row: String? = nil, _ edit: () -> Void) {
+        surface.viewport.keeping(itemID: id, inRowOf: row, edit)
         rehover()
     }
 
@@ -199,11 +263,27 @@ public final class MetalTranscriptNSView: NSView {
             // The row under it is on screen, so laid out for the next frame anyway (at or below the anchor: no jump).
             if let hit = surface.viewport.hit(pointer) { _ = surface.document.laidBlock(hit.index) }
             surface.hoveredControl = surface.viewport.control(at: pointer)
-            surface.hoveredItem = surface.viewport.item(at: pointer)
+            surface.hover(at: pointer)
         }
         setNeedsRedraw()
     }
+
+    /// Marks what Find looks for and shows its current match (``TranscriptSurface/setFind(_:)``).
+    public func setFind(_ find: TranscriptFind?) { surface.setFind(find); setNeedsRedraw() }
+
     public func scrollToBottom() { surface.viewport.scrollToBottom(); setNeedsRedraw() }
+
+    /// Jump to latest: a glide to the chat's end, or at once under Reduce Motion.
+    public func rideToEnd() {
+        surface.viewport.rideToEnd(still: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        setNeedsRedraw()
+    }
+
+    /// Shows note `number` of item `id` (its number was clicked): a glide, or at once under Reduce Motion.
+    public func scrollToNote(_ number: String, inItem id: String) {
+        surface.viewport.reveal(note: number, inItem: id, still: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        setNeedsRedraw()
+    }
 
     // Input (pointer, selection, menus, Look Up, Services): MetalTranscriptView+macOSInput.swift.
 
@@ -215,16 +295,13 @@ public final class MetalTranscriptNSView: NSView {
 
     override public func accessibilityChildren() -> [Any]? {
         if accessibilityCache.isEmpty {
-            accessibilityCache = surface.accessibilityItems(width: bounds.width).map { item in
+            accessibilityCache = surface.accessibilityItems(width: bounds.width / zoom).map { item in
                 let element = NSAccessibilityElement()
                 element.setAccessibilityRole(.staticText)
                 element.setAccessibilityLabel(item.label)
                 element.setAccessibilityParent(self)
                 element.setAccessibilityValue(item.label)
-                // Parent space is the view's (flipped) coordinates turned upright.
-                element.setAccessibilityFrameInParentSpace(
-                    NSRect(x: item.frame.minX, y: bounds.height - item.frame.maxY, width: item.frame.width,
-                           height: item.frame.height))
+                element.setAccessibilityFrameInParentSpace(upright(item.frame))
                 return element
             }
             // Each visible control is a button VoiceOver can press: the same action as a click. One with no words is
@@ -236,29 +313,32 @@ public final class MetalTranscriptNSView: NSView {
                     element.setAccessibilityRole(.button)
                     element.setAccessibilityLabel(control.label)
                     element.setAccessibilityParent(self)
-                    let frame = control.rect.offsetBy(dx: 0, dy: CGFloat(visible.y))
-                    element.setAccessibilityFrameInParentSpace(
-                        NSRect(x: frame.minX, y: bounds.height - frame.maxY, width: frame.width, height: frame.height))
-                    element.press = { [weak self] in
-                        guard let self, let (itemID, control) = self.surface.document.control(ref) else { return }
-                        self.onControl?(itemID, control.action)
-                    }
+                    let place = control.rect.offsetBy(dx: 0, dy: CGFloat(visible.y))
+                    guard let frame = visible.shown(place) else { continue }
+                    element.setAccessibilityFrameInParentSpace(upright(frame))
+                    element.press = { [weak self] in self?.press(ref) }
                     accessibilityCache.append(element)
                 }
                 // Each visible link is a link VoiceOver can follow, as the web pane's anchors are.
                 let laid = visible.block
                 for (range, link) in laid.linkRanges where laid.links.indices.contains(link) {
                     guard let url = URL(string: laid.links[link]) else { continue }
-                    let rects = laid.selectionRects(range.location, NSMaxRange(range), contentWidth: bounds.width)
+                    let rects = laid.selectionRects(range.location, NSMaxRange(range), contentWidth: bounds.width / zoom)
                     guard let first = rects.first else { continue }
-                    let frame = rects.dropFirst().reduce(first) { $0.union($1) }.offsetBy(dx: 0, dy: CGFloat(visible.y))
+                    var place = rects.dropFirst().reduce(first) { $0.union($1) }
+                    // One scrolled out of its table is still a link, at the edge it lies past.
+                    if let box = laid.sideways?.rect, let look = visible.sideways {
+                        let left = min(max(place.minX - look.offset, box.minX), box.maxX - 1)
+                        let right = min(max(place.maxX - look.offset, left + 1), box.maxX)
+                        place = CGRect(x: left, y: place.minY, width: right - left, height: place.height)
+                    }
+                    guard let frame = visible.shown(place.offsetBy(dx: 0, dy: CGFloat(visible.y))) else { continue }
                     let element = TranscriptControlElement()
                     element.setAccessibilityRole(.link)
-                    element.setAccessibilityLabel((laid.text as NSString).substring(with: range))
+                    element.setAccessibilityLabel(InlineRoom.words((laid.text as NSString).substring(with: range)))
                     element.setAccessibilityURL(url)
                     element.setAccessibilityParent(self)
-                    element.setAccessibilityFrameInParentSpace(
-                        NSRect(x: frame.minX, y: bounds.height - frame.maxY, width: frame.width, height: frame.height))
+                    element.setAccessibilityFrameInParentSpace(upright(frame))
                     element.press = { [weak self] in self?.open(url) }
                     accessibilityCache.append(element)
                 }

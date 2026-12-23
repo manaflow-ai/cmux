@@ -60,6 +60,19 @@ struct AgentPaneMetalShellTests {
         #expect(blocks.dropFirst().allSatisfy { $0.lines.count <= 1 })
     }
 
+    /// The command wears the colours the page read for it, by a grammar the app has none of.
+    @Test func theCommandHasThePagesColours() throws {
+        #if DEBUG || CMUX_BENCH_HOOKS
+        let command = "for b in 1 2; do seq \"$b\"; done"
+        // `for` a keyword, `seq` a function; what is past the last pair is plain.
+        let row: [String: Any] = ["id": "c", "v": 1, "k": "line", "label": "Ran a loop", "icon": "tool.shell", "toggle": "toggle", "open": true,
+                                  "cmd": command, "cmdInk": [3, 6, 15, 0, 3, 5]]
+        let read = try JSONDecoder().decode(AgentPaneMetalPageRow.self, from: JSONSerialization.data(withJSONObject: row))
+        let item = AgentPaneMetalPageItem(row: read, above: .none, wrapped: []).item
+        #expect(item.ink?.line(at: 0).map { [Int($0.length), Int($0.color)] } == [[3, 6], [15, 0], [3, 5]])
+        #endif
+    }
+
     /// A call that returned a picture: the picture covers the whole 34 x 24 chip.
     @Test func theChipPictureCoversTheChip() throws {
         var png: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]

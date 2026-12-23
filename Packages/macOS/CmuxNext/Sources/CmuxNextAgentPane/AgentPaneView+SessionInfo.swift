@@ -174,7 +174,8 @@ extension AgentPaneView {
     /// Cuts the page's open popups out of the panel (``AgentPaneSessionInfoOverlay``): the panel steps
     /// behind each one where they overlap and is whole again when they close.
     func applySessionInfoOverlays() {
-        guard let panel = model.sessionInfo.panel else { return }
+        cutMetalOverlays() // DEBUG: the Metal transcript over the page, Metal only
+        guard let panel = model.sessionInfo.panel else { return applyNativeRects() }
         let page = page?.frame ?? webView.frame
         panel.holes = model.sessionInfo.overlays.compactMap { overlay in
             let zoom = pageBoxZoom(overlay.zoom)
@@ -223,16 +224,35 @@ extension AgentPaneView {
     func applyNativeRects() {
         guard let page else { return }
         // The row's holes are the view's; the page may lie elsewhere for a while (held away), so they go where it is now.
-        var rects = model.tabRow.holes.map { page.convert($0, from: self) }
+        // DEBUG: and the Metal transcript over the page, Metal only.
+        page.nativeRects = nativePlaces.map { page.convert($0, from: self) } + metalNativeRects(in: page)
+    }
+
+    private var nativePlaces: [CGRect] {
+        var places = model.tabRow.holes
         if let badge = actAsMePill.badge, !badge.isHidden, !badge.bounds.isEmpty {
-            rects.append(page.convert(badge.bounds, from: badge))
+            places.append(convert(badge.bounds, from: badge))
         }
         if let panel = model.sessionInfo.panel, !panel.isHidden {
             // The panel less the page's popups over it, so Chromium draws those whole.
-            rects += panel.uncoveredRects().map { page.convert($0, from: panel) }
+            places += panel.uncoveredRects().map { convert($0, from: panel) }
         }
-        rects += metalNativeRects(in: page) // DEBUG: the Metal transcript over the page, Metal only
-        page.nativeRects = rects
+        return places
+    }
+
+    /// Cuts the native UI over the page out of `picture`, a picture of the page about to stand over this view, as the
+    /// page's window leaves it: the page's picture has none of it, and a relaunch showed the chat without its header's
+    /// buttons (and, Metal only, without its transcript) until the page drew.
+    public func keepNativeUI(over picture: NSView) {
+        let places = (nativePlaces + metalPlaces).map { picture.convert($0, from: self) }
+        guard !places.isEmpty else { return }
+        let open = CGMutablePath()
+        open.addRects(places)
+        let mask = CAShapeLayer()
+        mask.frame = picture.bounds
+        // Places can overlap, so an even-odd fill of them would cover them again.
+        mask.path = CGPath(rect: picture.bounds, transform: nil).subtracting(open)
+        picture.layer?.mask = mask
     }
 }
 

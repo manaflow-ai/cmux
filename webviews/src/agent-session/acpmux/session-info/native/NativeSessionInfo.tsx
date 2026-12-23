@@ -47,6 +47,7 @@ import { useNativeSourceFiles } from "./useNativeSourceFiles";
 import { NativeInfoActions, type NativeInfoSection, type NativeSessionInfo as NativeSessionInfoModel } from "./model";
 import { outputsSection } from "./outputs";
 import { useNativeOverlayReport } from "./overlays";
+import { useMetalOnly } from "../../metalRows/overTranscript";
 import { useNativePinchReport } from "./pinch";
 import { panelAction } from "./panelActions";
 import { usageSection } from "./usage";
@@ -642,8 +643,10 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
     ...((props.revealed ?? localReveal) ? { reveal: props.revealed ?? localReveal } : {}),
     sections: orderSections(sections, t, hiddenSections),
   };
-  // The page's popups over the App's panel: it steps behind them (overlays.ts).
-  useNativeOverlayReport(info.open);
+  // The page's popups over the App's panel: it steps behind them (overlays.ts). Under a Metal transcript the page
+  // already reports them (metalRows/overTranscript.ts).
+  const metalOnly = useMetalOnly();
+  useNativeOverlayReport(info.open && !metalOnly);
   // The page's trackpad pinch: the App's panel zooms and pans with it (pinch.ts).
   useNativePinchReport(info.open);
   usePostSessionInfo(info, actions, () => {

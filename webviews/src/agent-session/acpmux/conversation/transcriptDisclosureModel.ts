@@ -363,6 +363,26 @@ function applyChoice(
   save(sessionId, key, next, rows);
 }
 
+/// The reader set line `key` where another view draws this transcript's rows (metalRows/): the line's own
+/// setter without its component. `around`: the folds it sits in, outermost first, which the choice pins
+/// open as `useFoldPin` does.
+export function chooseDisclosure(choice: {
+  sessionId: string | undefined;
+  key: string;
+  next: boolean;
+  rowId?: string;
+  links?: DisclosureLinks;
+  around?: readonly string[];
+}): void {
+  const { key, next, rowId, links = NO_LINKS, around = NONE } = choice;
+  const sessionId = choice.sessionId || DEFAULT_SESSION;
+  for (const fold of around)
+    if (read(sessionId, fold) === undefined) save(sessionId, fold, true, rowId === undefined ? undefined : [rowId]);
+  const joined = (keys: readonly string[] | undefined) => (keys ?? NONE).join("\n");
+  const { passesDown, members, closedBy, thoughts } = links;
+  applyChoice(sessionId, key, next, rowId, joined(passesDown), joined(members), joined(closedBy), joined(thoughts));
+}
+
 /**
  * Returns a persisted disclosure value and a React-compatible setter. `verboseOpen` opens it by
  * default in the Verbose view (a tool's output). The reader's toggles are kept per view, so each

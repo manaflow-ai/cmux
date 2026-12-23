@@ -4,7 +4,6 @@ import CmuxMetalTranscript
 import CmuxMetalTranscriptCore
 import CmuxNextDesign
 import CmuxNextDesignTokens
-import CmuxNextIcons
 import CmuxNextWakeups
 import ObjectiveC
 import os
@@ -21,30 +20,40 @@ final class AgentPaneMetalSide {
     private static var key: UInt8 = 0
 
     let view: MetalTranscriptNSView
-    private let presenter: MacAgentPanePresenter
+    let presenter: MacAgentPanePresenter
     /// This pane's switch: its view shows and its feed reads frames while it is on.
     var on = AgentPaneMetalSwitch.atLaunch
+    /// The page has a look only it draws: its transcript shows and not this view, though the switch is on (``wear(_:look:)``).
+    var yields = false
+    /// Where it reads its layout and its rows' source (tests give their own, before the first layout).
+    var picks = AgentPaneMetalPicks()
+    /// Metal only, for this pane.
+    var solo = AgentPaneMetalSolo()
+    /// The reply streaming into its chat (`inject` with `stream`).
+    var stream: AgentPaneMetalStream?
     private(set) var feed: AgentPaneMetalFeed?
+    /// The page's own rows, which draw over the records path's once there are any (``AgentPaneMetalRowSource``).
+    private(set) lazy var rows = AgentPaneMetalPageRows(side: self)
     /// The newest seq the view has drawn (an injected record goes after it).
-    private(set) var newestSeq = 0
+    var newestSeq = 0
     /// The chat whose kept records seeded the view (``seed(_:)``).
-    private var seeded: String?
+    private(set) var seeded: String?
     /// Images already decoded into the view: a rebuild hands every image again, and these are not decoded twice.
-    private var imagesSet: Set<String> = []
+    var imagesSet: Set<String> = []
     /// When the pane's window was first seen on screen, and whether the first frame with content was logged.
     private var windowShown: Date?
     private var loggedFirstContent = false
     /// Where the reader left the chat (the place React restores, ``AgentPaneScrollAnchors``), until its row is drawn.
-    private var place: AgentPaneScrollAnchor?
+    private(set) var place: AgentPaneScrollAnchor?
     /// From a chat's seed (a launch or a chat switch) until its place is decided the view is covered in the page's
     /// colour: it shows nothing rather than the last chat's rows or a wrong place (verify 9fd0e4ac cold2: white, then
     /// one place, then another 6 s later; blank frames on chat switches). Uncovered once: at the kept row, at the
     /// anchor's record, at the bottom when there is no kept place, or at the bottom when the row never came
     /// (``placeWait``).
-    private let cover: AgentPaneMetalCover
+    let cover: AgentPaneMetalCover
     /// The chat whose items the view holds is not the seeded one yet (its reset is pending): no place is looked up in
     /// the last chat's rows, whose ids (`u12`) another chat reuses.
-    private var awaitingReset = false
+    var awaitingReset = false
     /// How the place was decided (`row`, `seq`, `end`: no kept place, `bottom`: its row never came; nil while
     /// pending).
     private(set) var placeHow: String?
@@ -56,9 +65,12 @@ final class AgentPaneMetalSide {
     private var loggedPlace = false
     private var blank = AgentPaneMetalBlankClock()
     /// The pane, for whether its page drew (``AgentPaneModel/hasPainted``): before it, nothing on either half.
-    private weak var pane: AgentPaneView?
+    private(set) weak var pane: AgentPaneView?
+    /// Keeps the reader's place while this view is the one they read (Metal only).
+    let keeper = AgentPaneMetalPlaceKeeper()
+    let keys = AgentPaneMetalKeys()
     /// What happened since the last seed, ms after it (`place_steps`): the tail, the reset, the place, the frame.
-    private var seedTime = Date()
+    private(set) var seedTime = Date()
     private(set) var steps: [String] = []
     /// How long making the view took (its shaders compile then), ms: the first seed's steps start with it.
     private var made: Int?
@@ -69,9 +81,8 @@ final class AgentPaneMetalSide {
 
     private init?() {
         let began = Date()
-        Self.registerIcons()
         let presenter = MacAgentPanePresenter()
-        guard let view = MetalTranscriptNSView(presenter: presenter) else { return nil }
+        guard let view = MetalTranscriptNSView(presenter: presenter, icons: AgentPaneMetalIcons.draw) else { return nil }
         self.view = view
         self.presenter = presenter
         cover = AgentPaneMetalCover { [presenter] dark in presenter.palette(dark: dark).background }
@@ -91,17 +102,7 @@ final class AgentPaneMetalSide {
     private static func delivery(to side: AgentPaneMetalSide) -> @Sendable (AgentPaneMetalFeed.Change, Int) -> Void {
         { [weak side] change, newest in
             let made = Date()
-            MainDelivery().run { side?.apply(change, newest: newest, made: made) }
-        }
-    }
-
-    /// The pane draws its icons from the cmux icon pack, not SF Symbols: each one the presenter names is registered
-    /// as a named image under its atlas name (``MacAgentPaneMarks/icon(_:)``), which the atlas looks up by name.
-    private static func registerIcons() {
-        for name in MacAgentPaneMarks.packIcons where NSImage(named: MacAgentPaneMarks.icon(name)) == nil {
-            let image = NSImage.icon(IconName(name), size: 20)
-            image.isTemplate = true
-            image.setName(MacAgentPaneMarks.icon(name))
+            MainDelivery().run { side?.takeRecords(change, newest: newest, made: made) }
         }
     }
 
@@ -129,7 +130,14 @@ final class AgentPaneMetalSide {
         }
         side.view.onControl = { [weak pane, weak side] item, action in
             guard let pane, let side else { return }
+            if side.rows.owns { return side.rows.run(action, item: item, pane: pane) }
             AgentPaneMetalControls(pane: pane, view: side.view, feed: side.feed).run(action, item: item)
+        }
+        side.keys.watch(side, pane)
+        side.view.surface.onPicture = { [weak pane, weak side] src in
+            guard let pane, let side else { return }
+            if let id = RichPicture.sentID(src) { return side.rows.want(picture: id) }
+            AgentPaneMetalPictures(pane: pane, view: side.view).load(src)
         }
         objc_setAssociatedObject(pane, &key, side, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         return side
@@ -147,20 +155,23 @@ final class AgentPaneMetalSide {
     /// all of it with Metal over its transcript (``AgentPaneMetalLayout``).
     static func split(_ pane: AgentPaneView, _ frame: NSRect) -> NSRect {
         guard let side = side(of: pane, create: AgentPaneMetalSwitch.atLaunch), side.on else {
-            let off = side(of: pane, create: false)
-            off?.view.removeFromSuperview()
-            off?.cover.removeFromSuperview()
-            if off != nil { AgentPaneMetalSolo.left(pane) }
+            side(of: pane, create: false)?.leave(pane)
             return frame
         }
-        if side.view.superview !== pane { pane.addSubview(side.view) }
-        if side.cover.superview !== pane { pane.addSubview(side.cover, positioned: .above, relativeTo: side.view) }
+        if !side.yields, side.view.superview !== pane { pane.addSubview(side.view) }
+        if !side.yields, side.cover.superview !== pane { pane.addSubview(side.cover, positioned: .above, relativeTo: side.view) }
         if side.windowShown == nil, pane.window?.isVisible == true { side.windowShown = Date() }
         side.pane = pane
+        side.rows.ask(pane, on: true)
         side.seed(pane)
+        guard !side.yields else { side.leave(pane); return frame }
         if side.matchSelection(pane) { side.view.refreshPalette() }
         // Side by side the right half; Metal only the page's frame above its composer (``AgentPaneMetalSolo``).
-        if let half = AgentPaneMetalSolo.metalFrame(pane, frame, current: side.view.frame) {
+        side.presenter.footRoom = side.footRoom
+        let zoom = pane.pageBoxZoom(nil)
+        (side.presenter.zoom, side.view.zoom) = (zoom, zoom)
+        side.view.surface.viewport.setPageHeight(frame.height / zoom)
+        if let half = side.metalFrame(pane, frame) {
             AgentPaneMetalResize.move(side.view, cover: side.cover, to: half) { side.restoreHeld() }
             side.step("half \(Int(half.width))x\(Int(half.height))")
         }
@@ -168,7 +179,7 @@ final class AgentPaneMetalSide {
         if side.view.frame.width >= AgentPaneMetalResize.minimum, side.applyLaunchChanges(), let layer = side.view.layer as? CAMetalLayer, side.view.window?.isVisible == true {
             side.view.surface.drawIfNeeded(layer: layer, showsIndicator: false)
         }
-        return AgentPaneMetalSolo.pageFrame(pane, frame, side: side)
+        return side.pageFrame(pane, frame)
     }
 
     static func feed(_ pane: AgentPaneView, _ frames: [String]) {
@@ -194,6 +205,7 @@ final class AgentPaneMetalSide {
     /// of records would. The page's records then join them by seq (the same seqs are skipped), so nothing redraws.
     private func seed(_ pane: AgentPaneView) {
         guard let session = pane.model.sessionId, seeded != session else { return }
+        keeper.leave(self)
         seeded = session
         // Where React's page opens: the last quit's (or a release's) wake state for the tab when it knows (its place,
         // or nil at its latest message), else the chat's kept place. The page then writes the wake's place over the
@@ -211,6 +223,21 @@ final class AgentPaneMetalSide {
         // The page drawing starts a cover's blank stretch (no frame of the covered half comes to note it).
         pane.model.whenPainted { [weak self] in self?.step("page"); self?.noteBlank() }
         feed?.expect(session)
+        // The rows its page last drew, else what the records path makes of its kept tail.
+        if !rows.open(session, otherwise: { [weak self] in self?.seedRecords(session, launch: launch) }) { seedRecords(session, launch: launch) }
+    }
+
+    /// The rows pick changed: the pane's chat opens again from its page's whole history, drawn by the other path.
+    func startAgain(_ pane: AgentPaneView) {
+        guard on else { return }
+        feed = AgentPaneMetalFeed(apply: Self.delivery(to: self))
+        seeded = nil
+        pane.needsLayout = true
+        pane.reloadForPerson()
+    }
+
+    private func seedRecords(_ session: String, launch: AgentPaneMetalLaunchTails.Prepared?) {
+        guard seeded == session else { return }
         if let tail = AgentPaneTailCache.shared.tail(for: session) {
             step("tail memory")
             if let batch = Self.batch(tail) { take(batch, session: session) }
@@ -248,6 +275,8 @@ final class AgentPaneMetalSide {
         noteBlank()
         // A covered frame is not seen: the marks count from the first the reader sees.
         guard cover.isHidden else { return }
+        keeper.drew(self)
+        rows.drew()
         let now = Date()
         let shown = windowShown.map { Int(now.timeIntervalSince($0) * 1000) } ?? -1
         let launched = NSRunningApplication.current.launchDate.map { Int(now.timeIntervalSince($0) * 1000) } ?? -1
@@ -280,7 +309,7 @@ final class AgentPaneMetalSide {
     }
 
     /// A step of the seed's first 24 (a live chat resets on every history page; the first ones are the launch's).
-    private func step(_ what: String) {
+    func step(_ what: String) {
         if steps.count < 24 { steps.append("\(what) \(Int(Date().timeIntervalSince(seedTime) * 1000))") }
     }
 
@@ -299,16 +328,16 @@ final class AgentPaneMetalSide {
 
     /// Puts the reader where React puts them, once the kept place's row is in the chat (``AgentPaneMetalPlace``):
     /// the view's top `offset` into it. Decided once: later pages keep the reader by item (``setItemsKeepingPlace``).
-    private func restorePlace() {
+    func restorePlace() {
         guard let wanted = place, !awaitingReset else { return }
-        switch AgentPaneMetalPlace.find(wanted, in: view.surface.document.items) {
+        switch AgentPaneMetalPlace.find(wanted, in: view.surface.document.items, rows: rows.drawnRows) {
         case .row(let index): decide(at: (index, wanted.offset), how: "row")
         case .seq(let index): decide(at: (index, wanted.offset), how: "seq")
         case .notYet: return
         }
     }
 
-    private func decide(at place: (index: Int, offset: Double)?, how: String) {
+    func decide(at place: (index: Int, offset: Double)?, how: String) {
         let viewport = view.surface.viewport, document = view.surface.document
         if let place {
             held = AgentPaneMetalPlace.Held(item: document.items[place.index].id, within: place.offset, viewport: viewport)
@@ -336,39 +365,6 @@ final class AgentPaneMetalSide {
         panes.compactMap { side(of: $0, create: false) }.map {
             ($0.firstAtPlace, $0.blank.value?.ms, $0.placeHow, $0.blank.value?.why, $0.steps)
         }
-    }
-
-    private func apply(_ change: AgentPaneMetalFeed.Change, newest: Int, made: Date?) {
-        // A launch's changes go first, whatever size the half has: a later one edits their rows.
-        _ = applyLaunchChanges()
-        newestSeq = newest
-        switch change {
-        case .reset(let items, let images):
-            if items.isEmpty { imagesSet = [] }
-            view.setItemsKeepingPlace(items)
-            awaitingReset = false
-            step("reset \(items.count)" + (made.map { " (made \(Int($0.timeIntervalSince(seedTime) * 1000)))" } ?? ""))
-            for (id, data) in images where !imagesSet.contains(id) { setImage(data, id) }
-            if place != nil { restorePlace() } else if !cover.isHidden { decide(at: nil, how: "end") }
-        case .ops(let ops, let kept):
-            view.keepingItem(kept) { for op in ops {
-                switch op {
-                case .append(let item): view.append([item])
-                case .appendText(let bytes): view.appendText(bytes)
-                case .replace(let index, let item): view.replaceItem(at: index, with: item)
-                case .image(let id, let data): setImage(data, id)
-                case .rebuild: break
-                }
-            } }
-            if place != nil { restorePlace() }
-        }
-    }
-
-    private func setImage(_ base64: String, _ id: String) {
-        guard let data = Data(base64Encoded: base64), let image = NSBitmapImageRep(data: data)?.cgImage else { return }
-        imagesSet.insert(id)
-        view.surface.setImage(image, forItemID: id)
-        view.setNeedsRedraw()
     }
 }
 #endif

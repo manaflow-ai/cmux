@@ -12,9 +12,18 @@ enum TranscriptShaders {
         float4 color;    // straight sRGB
         float radius;    // pixels
         uint corners;    // 1 TL, 2 TR, 4 BR, 8 BL
-        uint kind;       // 0 coverage glyph, 1 color glyph, 2 rect, 3 image, 4 tinted mask (icons)
+        uint kind;       // 0 coverage glyph, 1 color glyph, 2 rect, 3 image, 4 tinted mask (icons); from bit 8 on: its Band
         float stroke;    // pixels: a border inside the rect's edge
         float4 strokeColor;
+        float4 clip;     // pixels: left and right edge of its sideways box, and each edge's fade (below 0: an even one); right 0: none
+    };
+
+    // The boxes a run scrolls in: each one's top and bottom edge, and each edge's fade, in pixels; and the card whose foot
+    // one is: its left and right edge, the radius of its corners there (0: none) and its foot.
+    struct Band {
+        float4 inner;
+        float4 outer;
+        float4 card;
     };
 
     struct Uniforms {
@@ -33,14 +42,29 @@ enum TranscriptShaders {
         uint kind;
         float stroke;
         float4 strokeColor;
+        float4 clip [[flat]];
+        float4 inner [[flat]];
+        float4 outer [[flat]];
+        float4 card [[flat]];
     };
 
     vertex Fragment transcript_vertex(uint vid [[vertex_id]], uint iid [[instance_id]],
                                       const device Instance *instances [[buffer(0)]],
-                                      constant Uniforms &uniforms [[buffer(1)]]) {
+                                      constant Uniforms &uniforms [[buffer(1)]],
+                                      const device Band *bands [[buffer(2)]]) {
         Instance i = instances[iid];
+        Band band = bands[i.kind >> 8];
         float2 corner = float2(float(vid & 1), float((vid >> 1) & 1));
         float2 pixel = i.origin + corner * i.size;
+        if (i.clip.y > 0) {
+            pixel.x = clamp(pixel.x, i.clip.x, i.clip.y);
+            corner.x = i.size.x > 0 ? (pixel.x - i.origin.x) / i.size.x : 0;
+        }
+        if (i.kind >> 8) {
+            float top = max(band.inner.x, band.outer.x);
+            pixel.y = clamp(pixel.y, top, max(top, min(band.inner.y, band.outer.y)));
+            corner.y = i.size.y > 0 ? (pixel.y - i.origin.y) / i.size.y : 0;
+        }
         Fragment out;
         out.position = float4(pixel.x / uniforms.viewport.x * 2.0 - 1.0, 1.0 - pixel.y / uniforms.viewport.y * 2.0, 0, 1);
         out.local = corner * i.size;
@@ -50,9 +74,13 @@ enum TranscriptShaders {
         out.size = i.size;
         out.radius = i.radius;
         out.corners = i.corners;
-        out.kind = i.kind;
+        out.kind = i.kind & 0xFF;
         out.stroke = i.stroke;
         out.strokeColor = i.strokeColor;
+        out.clip = i.clip;
+        out.inner = band.inner;
+        out.outer = band.outer;
+        out.card = band.card;
         return out;
     }
 
@@ -71,12 +99,32 @@ enum TranscriptShaders {
         return clamp(0.5 - rounded_distance(local, size, radius, corners), 0.0, 1.0);
     }
 
-    fragment float4 transcript_fragment(Fragment in [[stage_in]],
-                                        texture2d<float> mono [[texture(0)]],
-                                        texture2d<float> colorAtlas [[texture(1)]],
-                                        texture2d<float> image [[texture(2)]]) {
+    // How much shows `d` pixels in from an edge that fades over `fade` (conversation.css `--cv-table-mask`).
+    float edge_ink(float d, float fade) {
+        if (fade < 0) return clamp(d / -fade, 0.0, 1.0);
+        float t = fade > 0 ? d / fade : 1.0;
+        if (t >= 1.0) return 1.0;
+        if (t >= 0.6) return mix(0.8, 1.0, (t - 0.6) / 0.4);
+        if (t >= 0.3) return mix(0.45, 0.8, (t - 0.3) / 0.3);
+        return mix(0.0, 0.45, max(t, 0.0) / 0.3);
+    }
+
+    // How much shows at `y` in a box whose edges fade evenly while more lies past them.
+    float band_ink(float y, float4 band) {
+        float top = band.z > 0 ? clamp((y - band.x) / band.z, 0.0, 1.0) : 1.0;
+        float bottom = band.w > 0 ? clamp((band.y - y) / band.w, 0.0, 1.0) : 1.0;
+        return top * bottom;
+    }
+
+    // How much shows at `p` in the round corners of a card's foot.
+    float corner_ink(float2 p, float4 card) {
+        float2 q = float2(max(card.x + card.z - p.x, p.x - (card.y - card.z)), p.y - (card.w - card.z));
+        return card.z > 0 && q.x > 0 && q.y > 0 ? clamp(0.5 - (length(q) - card.z), 0.0, 1.0) : 1.0;
+    }
+
+    float4 quad_ink(Fragment in, texture2d<float> mono, texture2d<float> colorAtlas, texture2d<float> image) {
         constexpr sampler nearest(coord::pixel, filter::nearest);
-        constexpr sampler linear(coord::normalized, filter::linear);
+        constexpr sampler linear(coord::normalized, filter::linear, mip_filter::nearest);
         float4 c = in.color;
         switch (in.kind) {
         case 0: {
@@ -108,10 +156,24 @@ enum TranscriptShaders {
             // An image's uv is the normalized part of the texture it shows (a crop that keeps its aspect); zero
             // means all of it.
             float2 st = in.size.x > 0 && in.size.y > 0 ? in.local / in.size : float2(0);
-            float4 texel = image.sample(linear, (in.uvSpan > 0) ? in.uv : st);
+            float2 at = (in.uvSpan > 0) ? in.uv : st;
+            // One shown smaller is drawn from the smallest of its copies that is not smaller than it shows, as a browser's is.
+            float2 texels = at * float2(image.get_width(), image.get_height());
+            float step = max(length(dfdx(texels)), length(dfdy(texels)));
+            float4 texel = image.sample(linear, at, level(floor(log2(max(step, 1.0)) + 0.01)));
             return texel * coverage;
         }
         }
+    }
+
+    fragment float4 transcript_fragment(Fragment in [[stage_in]],
+                                        texture2d<float> mono [[texture(0)]],
+                                        texture2d<float> colorAtlas [[texture(1)]],
+                                        texture2d<float> image [[texture(2)]]) {
+        float4 ink = quad_ink(in, mono, colorAtlas, image);
+        ink *= band_ink(in.position.y, in.inner) * band_ink(in.position.y, in.outer) * corner_ink(in.position.xy, in.card);
+        if (in.clip.y <= 0) return ink;
+        return ink * edge_ink(in.position.x - in.clip.x, in.clip.z) * edge_ink(in.clip.y - in.position.x, in.clip.w);
     }
     """
 }

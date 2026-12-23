@@ -43,6 +43,7 @@ nonisolated final class AgentPaneMetalLaunchTails: Sendable {
     static func prefetch(beside state: URL) {
         guard AgentPaneMetalSwitch.atLaunch, ProcessInfo.processInfo.environment[skipKey] != "0" else { return }
         AgentPaneTailCache.shared.metalLaunch.start(state.appending(path: AgentPaneTailCache.directoryName, directoryHint: .isDirectory))
+        AgentPaneTailCache.shared.metalRows.start(state.appending(path: AgentPaneMetalRowSnapshots.directoryName, directoryHint: .isDirectory))
     }
 
     /// Reads `directory`'s newest tails into feeds; the task ends once each feed made its rows (a test awaits it).

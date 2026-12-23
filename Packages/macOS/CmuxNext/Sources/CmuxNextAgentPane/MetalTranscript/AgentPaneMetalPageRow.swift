@@ -1,0 +1,196 @@
+import CmuxMetalTranscript
+import CmuxMetalTranscriptCore
+import Foundation
+#if DEBUG || CMUX_BENCH_HOOKS
+
+/// One row of the transcript as the agent page draws it, sent to the app by the page (webviews
+/// `acpmux/metalRows/schema.ts`, which says what each field is): the words are the page's own, already localized and
+/// shortened, its folds are applied, and the order is the transcript's.
+nonisolated struct AgentPaneMetalPageRow: Codable, Equatable, Sendable {
+    enum Kind: String, Codable, Sendable {
+        case prompt, text, line, diff, field, result, found, head, live, edit, error, received, body, footer, note, end
+    }
+
+    struct Clock: Codable, Equatable, Sendable {
+        var before: String
+        var after: String
+        var base: Double
+        var from: Double?
+    }
+
+    struct Button: Codable, Equatable, Sendable {
+        var id: String
+        var label: String
+        var icon: String?
+        var primary: Bool?
+        var disabled: Bool?
+    }
+
+    /// Of a prompt that may be too long to show whole, which the view measures: the words of the line under it. `head`: its
+    /// `text` is only the start of its words until it is open. Of a `found`: `rows` of it show until the reader opens it, which
+    /// the page is not told. Nor is it of an output's, whose end shows until then: `tail`, its most lines and characters. But of one
+    /// that is Markdown the page sends what shows: `press` is its action, `open` whether all of it does.
+    struct Fold: Codable, Equatable, Sendable {
+        var more: String
+        var less: String
+        var head: Bool?
+        var rows: Int?
+        var tail: [Int]?
+        var press: String?
+        var open: Bool?
+    }
+
+    var id: String
+    var v: Int
+    var k: Kind
+    /// The transcript row it is a line of, when that is not its id, and the record that row was made by: what the reader's
+    /// place is kept by (``AgentPaneScrollAnchor``).
+    var row: String?
+    var seq: Int?
+    /// The opened runs of calls whose scroll boxes it is in, by their lines' ids, the outermost first.
+    var run: [String]?
+    /// Of a thought's line: it is a heading, and a blank line parts it from its text.
+    var heading: Bool?
+    var gap: Bool?
+    /// The line over a run, while one of the run's calls still runs.
+    var follows: Bool?
+    var text: String?
+    /// In place of `text`: the message as the page drew it, its Markdown read and its chips resolved.
+    var md: PageReply?
+    /// Something in `md` waits for an answer the page has not asked for (a file's place, a chat's name): the app says once
+    /// that the reader is near.
+    var asks: Bool?
+    var label: String?
+    var icon: String?
+    var state: String?
+    var word: String?
+    var counts: [String]?
+    var clock: Clock?
+    var toggle: String?
+    var open: Bool?
+    var cmd: String?
+    /// Its colours, as pairs of a length (UTF-16) and a style (``AgentPaneMetalPageBatch/Ink``); past them it is plain.
+    var cmdInk: [Int]?
+    var folder: String?
+    var took: String?
+    var exit: String?
+    /// A `field` or a `result`: the heading over its card, and how a field's value reads (`prose`, `value`, `tree`,
+    /// `markdown`).
+    var head: String?
+    var look: String?
+    /// Of an output that is Markdown, its `md` beside its `text`: the words of the button that shows the one for the other, which
+    /// the page is not told.
+    var raw: String?
+    var image: String?
+    var buttons: [Button]?
+    var date: String?
+    var fold: Fold?
+    /// What a prompt was sent with, over its bubble. With no `text` and no `md` it has no bubble.
+    var over: [PageBand]?
+    var alone: Bool?
+    var shown: Bool?
+    var trailing: Bool?
+    var joins: Bool?
+    var more: Bool?
+    /// A `diff`: its edits with no line numbers (their place in the file is not known), the words for one that changes no
+    /// line, and whether it is one of a group's, set in beside the group's hairline.
+    var bare: [Int]?
+    var none: String?
+    var inset: Bool?
+    /// Whether an opened card's lines (a `diff`'s, a call's output) wrap now, by the reader's one choice for its kind. With it
+    /// the card has a Wrap lines button, the action `wrap`; without, none, and its lines wrap.
+    var wrap: Bool?
+    var tone: Int?
+    var at: Double?
+    /// Of a call's line: the part of its `label` that Find reads, from and to (UTF-16). The rest, and any other line, is a
+    /// summary of what the call holds, which Find leaves out.
+    var find: [Int]?
+
+    /// What it opens shows: a line's output is in the line's own row, any other row is there only then.
+    var isOpened: Bool { k != .line || open == true }
+
+    /// A footer with nothing in it is only where React's buttons come under the pointer.
+    var takesNoLine: Bool { k == .footer && (buttons ?? []).isEmpty && (word ?? "").isEmpty }
+
+    /// The transcript row it draws; nil for the room under the last one.
+    var made: AgentPaneMetalPlace.Row? { k == .end ? nil : .init(row: row ?? id, seq: seq) }
+
+    /// Its words by leaf: what the page read, and a prompt with more to it than words.
+    var rich: RichText? {
+        guard k == .prompt, fold != nil || over != nil else { return md?.rich }
+        let words = text.flatMap { $0.isEmpty ? nil : [PageBlock.typed(PageWords([PageSpan($0)]))] }
+        return (md ?? PageReply(words ?? [])).prompt(under: over ?? [])
+    }
+
+    /// The picture's base64, from its data URL.
+    var imageData: String? {
+        guard let image, let comma = image.firstIndex(of: ",") else { return nil }
+        return String(image[image.index(after: comma)...])
+    }
+}
+
+/// One post of the page's (`MetalBatch`): what changed in its list, in order. `part`: more of the same change follows, and
+/// the list is shown only once the last part is in.
+nonisolated struct AgentPaneMetalPageBatch: Decodable, Sendable {
+    struct Op: Decodable, Sendable {
+        enum Kind: String, Decodable, Sendable { case splice, text, md, code }
+        var op: Kind
+        var at: Int
+        var remove: Int?
+        var rows: [AgentPaneMetalPageRow]?
+        var id: String?
+        var add: String?
+        /// An `md`: the message's blocks from `from` to `to` (none: its end) are `md` now.
+        var from: Int?
+        var to: Int?
+        var md: [PageBlock]?
+    }
+
+    /// The colours of a row's code, asked for (``AgentPaneMetalPageInks``): of the card at `at` in its message (as `block:PLACE`
+    /// names it), or of its patch (""). `n`: how long the text they were read from was, UTF-16. `runs`: as ``CodeInk`` reads them.
+    struct Ink: Decodable, Sendable {
+        var id: String
+        var at: String
+        var n: Int
+        var runs: [Int]
+    }
+
+    /// A picture a prompt was sent with, asked for by its `id` (``RichPicture/sent(_:)``): how large it draws, and a copy of it
+    /// at most twice that as a data URL. No `data`: it cannot be read.
+    struct Picture: Decodable, Sendable {
+        var id: String
+        var w: Double
+        var h: Double
+        var data: String?
+    }
+
+    /// The chat: its session, or `<session>:subagent:<id>` while the page shows one of its subagents.
+    var s: String
+    /// The list; a new number starts an empty one.
+    var g: Int
+    /// This post's place in it, from 0.
+    var n: Int
+    var part: Bool?
+    var count: Int
+    var ops: [Op]
+    /// The reader sent a prompt from the page's composer: the view goes to the chat's end, even from far up.
+    var sent: Bool?
+    var ink: [Ink]?
+    var pics: [Picture]?
+    /// Equations asked for, or beside the rows they are in, and the fonts they draw with (``AgentPaneMetalPageEquations``).
+    var math: [MacPageEquation]?
+    var fonts: [MacPageFont]?
+    /// Find in Chat as it is from this post on; none: as it was.
+    var find: Find?
+    /// The colours of the page's theme, with a list's first post and whenever they change.
+    var colors: MacPageColors?
+    /// What of the page's look the app draws in, told as its colours are.
+    var look: MacPageLook?
+
+    /// Whether these are rows of the chat `session`'s pane.
+    static func shows(_ list: String, session: String?) -> Bool {
+        guard let session else { return false }
+        return list == session || list.hasPrefix(session + ":subagent:")
+    }
+}
+#endif

@@ -76,7 +76,7 @@ public final class AgentPaneMetalDebug {
             let mapped = AgentPaneMetalInject.pictureRows(items)
             screen.view.setItems(mapped.items)
             for image in mapped.images {
-                guard let data = Data(base64Encoded: image.base64), let picture = NSBitmapImageRep(data: data)?.cgImage else { continue }
+                guard let data = Data(base64Encoded: image.base64), let picture = NSBitmapImageRep(data: data)?.cgImage.flatMap(TranscriptPixels.init) else { continue }
                 screen.view.surface.setImage(picture, forItemID: image.id)
             }
             if params["stream"]?.boolValue == true { Self.startStream(screen.view) }
@@ -280,8 +280,8 @@ public final class AgentPaneMetalDebug {
         var out: [String: JSONValue] = ["live": .bool(AgentPaneMetalSwitch.atLaunch || AgentPaneMetalSide.paneCount > 0),
                                         "live_panes": .number(Double(AgentPaneMetalSide.paneCount))]
         // Metal only or side by side (``AgentPaneMetalLayout``), and each live pane's Metal and page frames, pane points.
-        out["layout"] = .string(AgentPaneMetalLayout.current.rawValue)
-        out["frames"] = .array(AgentPaneMetalSolo.frames.map { pair in
+        out["layout"] = .string(AgentPaneMetalPicks().layout.rawValue)
+        out["frames"] = .array(AgentPaneMetalSide.frames.map { pair in
             .object(["metal": Self.rect(pair.metal), "page": Self.rect(pair.page)])
         })
         out["first_content_ms"] = .array(AgentPaneMetalSide.firstContent.map {
@@ -296,6 +296,8 @@ public final class AgentPaneMetalDebug {
         out["place_how"] = .array(AgentPaneMetalSide.placeMarks.map { .string($0.how ?? "") })
         // Since each pane's last seed, ms: its tail (memory, disk, none), the reset, the page drawing, the place, the frame.
         out["place_steps"] = .array(AgentPaneMetalSide.placeMarks.map { .string($0.steps.joined(separator: ", ")) })
+        // Where each live half's rows come from (``AgentPaneMetalRowSource``), and what its last changes cost the main thread.
+        out["rows_from"] = .array(AgentPaneMetalPageRows.states.map { .string($0) })
         // Each live half's row at its top now, the view's offset, the chat's height, and whether it is at the bottom.
         out["top_item"] = .array(AgentPaneMetalSide.views.map { view in
             let viewport = view.surface.viewport, document = view.surface.document

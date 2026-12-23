@@ -255,8 +255,12 @@ export async function drawThumb(
 }
 
 /// The thumbnail of a staged image's base64 bytes (a chip restored from a draft has no thumbnail
-/// yet). Undefined when the engine cannot decode the image or has no OffscreenCanvas.
-export async function thumbnailOf(image: { mimeType: string; data: string }): Promise<Thumb | undefined> {
+/// yet); `whole`, as a sent bubble shows it (`fileThumbnail`). Undefined when the engine cannot decode the image or
+/// has no OffscreenCanvas.
+export async function thumbnailOf(
+  image: { mimeType: string; data: string },
+  whole = false,
+): Promise<Thumb | undefined> {
   if (!canDraw()) return undefined;
   let bitmap: ImageBitmap | undefined;
   try {
@@ -264,7 +268,7 @@ export async function thumbnailOf(image: { mimeType: string; data: string }): Pr
     const bytes = new Uint8Array(binary.length);
     for (let at = 0; at < binary.length; at += 1) bytes[at] = binary.charCodeAt(at);
     bitmap = await createImageBitmap(new Blob([bytes], { type: image.mimeType }));
-    return await drawThumb(bitmap);
+    return await (whole ? drawThumb(bitmap, 160, true) : drawThumb(bitmap));
   } catch {
     return undefined;
   } finally {

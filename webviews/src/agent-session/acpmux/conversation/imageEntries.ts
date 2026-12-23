@@ -105,6 +105,21 @@ export function knownImageSize(src: string): ImageSize | undefined {
   return header;
 }
 
+/// An image's natural size as far as the pane knows it: one the pane measured wins, then the producer's metadata, then
+/// the image's header.
+export function stableImageSize(
+  { id, src, entry }: { id?: string; src?: string; entry?: ImageEntry },
+  meta?: { width?: number; height?: number },
+): ImageSize | undefined {
+  return (
+    (id !== undefined ? sizes.get(`id:${id}`) : undefined) ??
+    (src !== undefined ? sizes.get(`src:${sourceKey(src)}`) : undefined) ??
+    (meta?.width && meta.height ? { width: meta.width, height: meta.height } : undefined) ??
+    entry?.size ??
+    (src !== undefined ? knownImageSize(src) : undefined)
+  );
+}
+
 /// The size a sent image `id` drew at, or that the pane read when it sent it.
 export function knownSentImageSize(id: string): ImageSize | undefined {
   return sizes.get(`id:${id}`) ?? entries.get(id)?.size;
@@ -217,6 +232,18 @@ export function loadSentImage(
   })();
   reading.set(id, load);
   return load;
+}
+
+/// The bytes of the sent image `id` as they are, for a copy made off the main thread: read as `loadSentImage` reads them,
+/// but not decoded here, which holds the page as long as the image is large, and not kept.
+export async function readSentImage(
+  id: string,
+  read: (id: string) => Promise<string | undefined>,
+): Promise<ImageEntry | undefined> {
+  const held = sentImageEntry(id) ?? (await (reading.get(id) ?? fileThumbnails.get(id)?.pending));
+  if (held) return held;
+  const src = await withAttachmentRetries(() => read(id));
+  return src ? { src } : undefined;
 }
 
 /// The bytes of each image the pane is priming, by the id acpmux names it by, from the moment its
@@ -476,13 +503,7 @@ export function useStableImage(source: StableImageSource, meta?: { width?: numbe
   const src = direct ?? entry?.src;
   const fade = useRef<{ src: string; fresh: boolean }>(undefined);
   if (src !== undefined && fade.current?.src !== src) fade.current = { src, fresh: !hasDrawn(src) };
-  // A size the pane measured wins, then the producer's metadata, then the image's header.
-  const size =
-    (id !== undefined ? sizes.get(`id:${id}`) : undefined) ??
-    (src !== undefined ? sizes.get(`src:${sourceKey(src)}`) : undefined) ??
-    (meta?.width && meta.height ? { width: meta.width, height: meta.height } : undefined) ??
-    entry?.size ??
-    (src !== undefined ? knownImageSize(src) : undefined);
+  const size = stableImageSize({ id, src, entry }, meta);
   const status =
     src !== undefined
       ? "ready"

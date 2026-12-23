@@ -224,7 +224,7 @@ extension AgentPaneWakeState {
             guard let view else { return nil }
             let script = "const read = window.cmuxAcpmuxActions?.['pane.wakeState']; return read ? await read(\(ask)) : null;"
             let value = try? await view.callPageScript(script)
-            return AgentPaneWakeState(page: value)
+            return view.metalPlaced(AgentPaneWakeState(page: value))
         }
     }
 }

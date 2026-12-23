@@ -938,6 +938,9 @@ const subscribe = (listener: () => void) => {
 };
 /// Calls `listener` on every change to the chat's keys (a pick's module re-reads its value).
 export const subscribeChatDisplay = subscribe;
+/// Whether a `display` value has come (the host's, or the page's own change): before it the chat draws the defaults
+/// without knowing they are the person's.
+export const chatDisplayKnown = (): boolean => received;
 /// A host-kept pick (PICKED_KEYS): its value as last sent by the host or set by the page; null when the file has none (default), undefined before any `display` value.
 export function pickedDisplayValue(key: (typeof PICKED_KEYS)[number]): unknown {
   if (!received) return undefined;

@@ -44,11 +44,10 @@ public struct TranscriptSelection: Sendable {
             let item = document.blocks[block].item
             // A block that draws no text (an action row, an image, a rule) adds no blank lines; a blank line of
             // code or a diff is text.
-            let kind = document.blocks[block].kind
-            if text.length == 0, kind != .codeLine, kind != .diffLine { continue }
+            if text.length == 0, !document.blocks[block].isLine { continue }
             if let previousItem { out += previousItem == item ? "\n" : "\n\n" }
             previousItem = item
-            if to > from { out += text.substring(with: NSRange(location: from, length: to - from)) }
+            if to > from { out += InlineRoom.words(text.substring(with: NSRange(location: from, length: to - from))) }
         }
         return out
     }
@@ -92,7 +91,13 @@ extension TranscriptDocument {
         guard granularity != .character, position.block < blockCount else { return (position, position) }
         let text = displayText(position.block) as NSString
         guard text.length > 0 else { return (position, position) }
-        let index = max(0, min(position.index, text.length - 1))
+        var index = max(0, min(position.index, text.length - 1))
+        // On an icon or beside inline code: the word it belongs to.
+        if text.character(at: index) == InlineRoom.unit {
+            let near = [index + 1, index - 1].filter { (0..<text.length).contains($0) }
+            index = near.first { !CharacterSet.whitespacesAndNewlines.contains(Unicode.Scalar(text.character(at: $0)) ?? " ")
+                && text.character(at: $0) != InlineRoom.unit } ?? index
+        }
         let range: NSRange
         switch granularity {
         case .character:
@@ -102,7 +107,7 @@ extension TranscriptDocument {
             if paragraph.length > 0, text.character(at: NSMaxRange(paragraph) - 1) == 0x0A { paragraph.length -= 1 }
             range = paragraph
         case .word:
-            range = Self.wordRange(in: text, at: index)
+            range = cachedBlock(position.block)?.equations.ranges.first { NSLocationInRange(index, $0) } ?? Self.wordRange(in: text, at: index)
         }
         return (TranscriptPosition(block: position.block, index: range.location),
                 TranscriptPosition(block: position.block, index: NSMaxRange(range)))

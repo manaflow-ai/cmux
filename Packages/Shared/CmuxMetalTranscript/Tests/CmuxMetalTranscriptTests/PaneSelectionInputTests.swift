@@ -1,7 +1,7 @@
 #if os(macOS)
 import AppKit
 @testable import CmuxMetalTranscript
-import CmuxMetalTranscriptCore
+@testable import CmuxMetalTranscriptCore
 import CoreText
 import Testing
 
@@ -141,7 +141,7 @@ struct PaneSelectionInputTests {
 
 /// A Mac pane view in a window that is never shown (no focus taken), with real mouse events for its presses.
 @MainActor
-private struct PaneHost {
+struct PaneHost {
     let view: MetalTranscriptNSView
     let window: NSWindow
     var document: TranscriptDocument { view.surface.document }
@@ -177,7 +177,7 @@ private struct PaneHost {
             position.index >= $0.range.location && position.index <= NSMaxRange($0.range)
         })
         let x = line.origin.x + CTLineGetOffsetForStringIndex(line.line, position.index, nil)
-        return CGPoint(x: x, y: CGFloat(visible.y) + (line.top + line.bottom) / 2)
+        return view.inView(CGPoint(x: x, y: CGFloat(visible.y) + (line.top + line.bottom) / 2))
     }
 
     private func event(_ type: NSEvent.EventType, at point: CGPoint, count: Int, shift: Bool = false) throws -> NSEvent {
@@ -194,6 +194,20 @@ private struct PaneHost {
             view.mouseDown(with: try event(.leftMouseDown, at: at, count: clicks, shift: shift))
             view.mouseUp(with: try event(.leftMouseUp, at: at, count: clicks, shift: shift))
         }
+    }
+
+    /// A key pressed while the transcript has the keyboard.
+    func key(_ code: UInt16, _ flags: NSEvent.ModifierFlags = [], _ characters: String = "") throws {
+        view.keyDown(with: try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, characters: characters, charactersIgnoringModifiers: characters,
+            isARepeat: false, keyCode: code)))
+    }
+
+    /// Lets a glide under way arrive.
+    func settle() {
+        let viewport = view.surface.viewport
+        while viewport.isJumping { viewport.ride(now: ProcessInfo.processInfo.systemUptime + 10) }
     }
 
     /// A press at view point `at`, and its release there.

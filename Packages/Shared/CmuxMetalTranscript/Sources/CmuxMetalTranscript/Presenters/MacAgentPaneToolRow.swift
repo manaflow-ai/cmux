@@ -6,19 +6,37 @@ import Foundation
 extension MacAgentPanePresenter {
     /// A tool or edit row (ToolRow.tsx, cc:4125-6470): 32 px, a 16 px glyph, then the label ("Ran cargo test",
     /// "Edited layout.rs", "Read screenshot.png") at 13/20 in the activity color; a failed call says so in red.
-    func toolRow(_ item: TranscriptItem, top: CGFloat, col: Column, context: BlockLayoutContext) -> LaidBlock {
-        let (verb, icon) = Self.rowLabel(item)
+    /// `page`: the same line as the page drew it, its words and counts, and a time that ticks (``MacAgentPanePageRow``).
+    func toolRow(_ item: TranscriptItem, page: MacAgentPanePageRow?, top: CGFloat, col: Column, context: BlockLayoutContext) -> LaidBlock {
+        let (verb, icon) = page.map { ($0.label, $0.icon) } ?? Self.rowLabel(item)
         let picture = item.imageSize.width > 0 && item.imageSize.height > 0
         let shell = MacAgentPaneMarks.shell(item)
-        let discloses = (context.itemLength > 0 || picture || shell != nil) && detail == .normal
+        let discloses = page?.toggles ?? ((context.itemLength > 0 || picture || shell != nil) && detail == .normal)
         // One line, as `.cv-command__text` (`white-space: nowrap`, `text-overflow: ellipsis`): the label takes the
-        // ellipsis, "failed" after it never cut, then the chevron and a closed picture's chip.
-        let failed = item.status == .failed ? "  failed" : ""
-        let room = col.proseWidth - 24 - Self.lineWidth(failed, row) - (discloses ? 16 : 0) - (picture && !opened(item) ? 42 : 0)
+        // ellipsis; its counts (`.cv-tool__counts`: 8 after it, 4 apart, figures of one width) and "failed" (`.cv-tool__failed`)
+        // after them are never cut, then the chevron and a closed picture's chip.
+        let failed = page?.word ?? (item.status == .failed ? "failed" : ""), counting = Self.tabular(13, bold: false)
+        var after = (page?.counts ?? []).enumerated().map { at, count in
+            (room: CGFloat(at == 0 ? 8 : 4), words: count, font: counting, color: count.hasPrefix("+") ? MacColor.diffAddCount : .diffDeleteCount)
+        }
+        if !failed.isEmpty { after.append((room: 3.9, words: failed, font: row, color: .failure)) }
+        // At the row's end: how long a thought took (`.cv-thought__time`), or how long a call has run (`.cv-command__meta`), in
+        // room for the widest time of its shape, so that no tick moves it.
+        let runs = page?.time(at: context.now), took = page?.thought == true ? page?.took ?? "" : ""
+        let figures = Self.tabular(runs == nil ? 13 : 12, bold: false), time = runs ?? took
+        let ends = time.isEmpty ? 0 : 8 + Self.lineWidth(runs.map(MacAgentPanePageRow.widest) ?? took, figures)
+        let trail = after.reduce(ends) { $0 + $1.room + Self.lineWidth($1.words, $1.font) }
+        let room = col.proseWidth - 24 - trail - (discloses ? Self.chevronRoom : 0) - (picture && !opened(item) ? 42 : 0)
+        // An opened thought is prose from its row on: its line whole, in the text's tone (`.cv-thought__preview.is-open`).
+        let prose = page?.thought == true && opened(item) && item.status != .running
         var builder = DisplayBuilder()
-        builder.append(Self.oneLine(verb, font: row, width: room), font: row,
-                       color: item.status == .running ? MacColor.muted.index : MacColor.activity.index)
-        if !failed.isEmpty { builder.append(failed, font: row, color: MacColor.failure.index) }
+        let face = page?.heading == true ? Self.system(13, bold: true) : row
+        builder.append(prose ? verb : Self.oneLine(verb, font: face, width: room), font: face,
+                       color: (prose && page?.heading != true ? MacColor.text : prose || item.status == .running ? .muted : .activity).index)
+        for part in after {
+            Self.space(part.room, font: row, color: part.color, to: &builder)
+            builder.append(part.words, font: part.font, color: part.color.index)
+        }
         var rects: [PlacedRect] = []
         var rowTop = top
         if detail == .verbose, item.kind == .diff {
@@ -27,21 +45,30 @@ extension MacAgentPanePresenter {
             rects += card(CGRect(x: col.left, y: rowTop, width: col.right - col.left, height: 32), top: true, bottom: false)
         }
         var text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: col.proseLeft + 24, top: rowTop + 6,
-                                           width: col.proseWidth - 24, lineHeight: .fixed(20), wrap: false)
+                                           width: col.proseWidth - 24 - (prose ? Self.chevronRoom + ends : 0), lineHeight: .page(20), wrap: prose)
         var icons = [PlacedIcon(rect: CGRect(x: col.proseLeft, y: rowTop + 8, width: 16, height: 16),
                                 name: MacAgentPaneMarks.icon(icon), color: MacColor.activity.index)]
         // A row with output opens and closes on a press (ToolRow.tsx: the row is its disclosure button).
         var controls: [PlacedControl] = []
         // A call that returned an image (a read of a picture): a 34 x 24 chip at the row's edge, the picture itself
         // (at most 320 wide, 4 above and 8 below) once the row opens (ToolVisualPreview.tsx, ToolRow.tsx ToolImages).
-        var height = rowTop + 32
+        // An opened thought's text goes on at its line's own pitch: the line is centred in a taller row, and the text takes
+        // that back.
+        let answers = context.itemLength > 0 || item.leaves != nil, holds = shell != nil || picture || answers
+        var height = prose ? text.bottom + (page?.gap == true ? 20 : 0) : rowTop + 32
+        if opened(item) { height += Self.foldAir(item, page: page, holds: holds) }
         var imageFrame: CGRect?
         var glyphs: [PlacedGlyph] = []
+        if !time.isEmpty {
+            var words = DisplayBuilder()
+            words.append(time, font: figures, color: MacColor.muted.index)
+            glyphs = TextLayoutEngine.layout(words, fonts: context.fonts, left: col.right - ends + 8, top: rowTop + 6, width: ends, lineHeight: .page(20), wrap: false).glyphs
+        }
         if let shell, opened(item) {
-            let card = shellCard(command: shell.command, rowBottom: height, hasOutput: context.itemLength > 0,
+            let card = shellCard(item, command: shell.command, page: page, rowBottom: height, hasOutput: context.itemLength > 0,
                                  col: col, context: context)
             height = card.height
-            glyphs = card.glyphs
+            glyphs += card.glyphs
             rects += card.rects
             icons += card.icons
             controls += card.controls
@@ -57,11 +84,18 @@ extension MacAgentPanePresenter {
             // pixel larger, rounder and higher, unlined). 4 under the row's top: 6 over the name's ink, as React (cmux23).
             imageFrame = CGRect(x: col.right - 34, y: rowTop + 4, width: 34, height: 24)
         }
+        if item.kind == .tool, shell == nil, opened(item), answers, page?.thought != true {
+            let output = outputTop(item, rowBottom: height, col: col)
+            height = output.height
+            rects += output.rects
+            if let button = output.button {
+                icons.append(button.icon)
+                controls.append(button.control)
+            }
+        }
         if discloses {
             let open = MacAgentPaneMarks.isOpen(item)
-            icons.append(PlacedIcon(rect: CGRect(x: col.proseLeft + 24 + text.maxLineWidth + 6, y: rowTop + 11, width: 10, height: 10),
-                                    name: MacAgentPaneMarks.icon(open ? "disclosure.expanded" : "disclosure.collapsed"),
-                                    color: MacColor.muted.index))
+            icons.append(Self.chevron(after: col.proseLeft + 24 + text.maxLineWidth, mid: rowTop + 16, open: open))
             controls.append(PlacedControl(rect: CGRect(x: col.proseLeft - 4, y: rowTop + 2, width: text.maxLineWidth + 48, height: 28),
                                           action: "toggle", label: verb, radius: 6, hover: MacColor.controlHover.index,
                                           pressed: MacColor.controlPressed.index))
@@ -70,7 +104,16 @@ extension MacAgentPanePresenter {
         let chip = picture && !opened(item)
         text.glyphs += glyphs
         return finish(text, height: height, rects: rects, icons: icons, imageFrame: imageFrame, controls: controls,
-                      imageRadius: chip ? 8 : 10, imageFills: chip, imageOutline: chip ? MacColor.mediaOutline.index : TranscriptPalette.clear)
+                      imageRadius: chip ? 8 : 10, imageFills: chip, imageOutline: chip ? MacColor.mediaOutline.index : TranscriptPalette.clear,
+                      changesAt: page?.nextTick(after: context.now))
+    }
+
+    /// The room between a line and what it opens, under the line (conversation.css `.cv-tools > * + .cv-fold::before`): a run's
+    /// steps scroll under it. A step of a run has none of its own.
+    /// `holds`: it has a card or a picture of its own (what the page's line opens can be rows after it).
+    private static func foldAir(_ item: TranscriptItem, page: MacAgentPanePageRow?, holds: Bool) -> CGFloat {
+        guard item.kind == .tool else { return 0 }
+        return (page.map { $0.toggles && !$0.step } ?? holds) ? 4 : 0
     }
 
     /// `text` on one line in `font`, at most `width` wide: its whitespace runs (newlines too) one space, as CSS

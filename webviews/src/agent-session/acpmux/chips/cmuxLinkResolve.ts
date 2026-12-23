@@ -144,6 +144,13 @@ export function cmuxLinkInfo(
 
 const noStore = () => () => {};
 
+/// What acpmux is asked for a chat link the list does not have, or undefined (outside React).
+export const cmuxLinkQuery = (
+  href: string,
+  target: CmuxLinkTarget,
+  store: SessionHoverStore | undefined,
+): string | undefined => (listedChat(target, store) ? undefined : resolveQuery(href, target));
+
 /// The acpmux query a chat link the list does not have is resolved by, or undefined.
 function resolveQuery(href: string, target: CmuxLinkTarget | undefined): string | undefined {
   if (!target || !namesChat(target) || !sessionRefsResolve()) return undefined;

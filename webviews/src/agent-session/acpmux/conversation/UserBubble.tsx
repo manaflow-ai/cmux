@@ -20,8 +20,6 @@ import {
   numberedAnnotations,
   rememberSentAnnotations,
   useAnnotationNumberVersion,
-  withoutAnnotationsBlock,
-  withoutAnnotationsRow,
   withRequest,
 } from "../annotations/annotationModel";
 import { AnnotationChip } from "../annotations/AnnotationChip";
@@ -52,16 +50,11 @@ import { useUnsettledHeight } from "./unsettledHeights";
 import { useStableImage } from "./imageEntries";
 import { PromptText } from "./PromptText";
 import { InlinePromptContent, PromptFile } from "./InlinePromptContent";
-import { readsAsText } from "./inlinePromptContentModel";
-import { recordedPromptParts } from "../inlinePrompt";
-import { withoutAttachedFileNotes } from "../attachments";
-import { inlineBubbleParts, isStripMedia } from "./promptCollapse";
-import { attachmentOnly, imageOriginals, inlineOrder } from "./bubbleParts";
+import { bubbleContent } from "./bubbleContent";
 import { Slot } from "../../../slots/Slot";
 import { sendTransitionSlot } from "../../../slots/sendTransition";
-import { frameTextOf, rowImageNames, withoutFramesNotes, withoutVideoFrames } from "../composer/videoPrompt";
 import { useComposerSettings } from "../composerSettings";
-import { FileAttachment, type FileAttachmentInfo } from "../FileAttachment";
+import { FileAttachment } from "../FileAttachment";
 
 import { SourceBadge } from "../composer/SourceBadge";
 import { useSourceLabel, withSourceLabel } from "../composer/sourceBadgeModel";
@@ -69,12 +62,11 @@ import { ForkButton, MessageCopy, MessageTime, PinButton } from "./MessageAction
 import { RowSlots } from "./RowSlots";
 import { forkWithFeedback, ROW_ICON } from "./messageActionsModel";
 import { TurnActionsContext, type QueuedActions } from "./turnActions";
-import { pickedSkillsOf, withSkillDollars, withoutSkillDollars, type SkillCatalog } from "../slashCommands";
+import { pickedSkillsOf, withSkillDollars } from "../slashCommands";
 import { SkillWordsContext } from "./skillWords";
-import { tourBubbleText } from "../repoTour/tourModel";
 import { SentVideoTile } from "./SentVideoTile";
-import { sentVideoFor, sentVideoOf, sentVideosOf, withoutRepeatedVideos, type SentVideo } from "./sentVideos";
-import { recordedFiles, isImageOriginal, linkedImagePath, sentImageSize, withoutFileNotes } from "./userBubbleModel";
+import { sentVideoOf, type SentVideo } from "./sentVideos";
+import { linkedImagePath, sentImageSize } from "./userBubbleModel";
 import { readLinkedImage } from "../chips/host";
 import { useMessageScope } from "../chips/messageScope";
 import { useTranscriptReadOnly } from "./readOnly";
@@ -102,28 +94,11 @@ export function UserBubble({
   useEffect(() => {
     if (annotated?.annotations.length) rememberSentAnnotations(annotated.annotations);
   }, [annotated]);
-  const row = useMemo(
-    () => shownSkills(withoutFileNotes(withoutVideoFrames(withoutAnnotationsRow(given))), skills),
-    [given, skills],
-  );
-  // Read before the frames go: a video's note and first frame are its tile (sentVideos.ts).
-  const videos = useMemo(() => sentVideosOf(given), [given]);
-  // A repo tour's prompt reads as its first line; the rest is agent instructions (repoTour/).
-  const text = useMemo(
-    () =>
-      tourBubbleText(givenText) ??
-      withoutSkillDollars(
-        withoutAttachedFileNotes(
-          withoutFramesNotes(
-            withoutAnnotationsBlock(givenText),
-            frameTextOf(rowImageNames(given)),
-            !given.pasted?.length,
-          ),
-        ),
-        skills,
-      ),
-    [givenText, given, skills],
-  );
+  const view = useComposerSettings().attachmentView;
+  // What it draws and where is read in bubbleContent.ts, which the app's Metal transcript reads too.
+  const content = useMemo(() => bubbleContent(given, givenText, skills, view), [given, givenText, skills, view]);
+  const { row, text, videos, files, ordered, parts: shownParts, strip: stripMedia, loose: looseImages } = content;
+  const { inBubble: legacyInBubble, bubble: hasBubble } = content;
   const t = useT();
   const { edit, fork, forkSeq, forkAny, promptTurns } = useContext(TurnActionsContext);
   const [editing, setEditing] = useState(false);
@@ -133,17 +108,6 @@ export function UserBubble({
   // Fork goes through the prompt's own turn, as right-click Fork does, so the new chat keeps it.
   const own = promptTurns?.get(row.id);
   const forkThrough = fork && own !== undefined && (forkAny || own === forkSeq) ? own : undefined;
-  // Only a recorded companion relation or an exact retained original path ties a file to an image; an unrelated file after an image stays visible on replay. The ordered bubble skips them by the same rule.
-  const originals = imageOriginals(row);
-  const recorded = recordedFiles(row.inlineParts, originals);
-  const files = (
-    recorded?.length
-      ? recorded
-      : // A video, with or without frames, is its tile (sentVideos.ts), left out below.
-        row.retryAttachments?.flatMap((file): FileAttachmentInfo[] =>
-          file.kind === "link" ? [{ ...file, size: file.mimeType || file.size > 0 ? file.size : undefined }] : [],
-        )
-  )?.filter((file) => !sentVideoFor(file, videos));
   // Every recorded non-text part is an attachment, including documents, audio and pasted blocks that are not legacy file chips.
   const hasAttachment = Boolean(
     row.images?.length ||
@@ -154,41 +118,6 @@ export function UserBubble({
   // A prompt sent with `data:` image text (before the composer stopped making them) reads each as its name: a bubble never draws base64 (inlineImages.ts, Leo 2026-10-20). Edit opens it without images; Copy copies it as sent.
   const imageName = t("image.viewer");
   const show = useCallback((part: string) => withoutDataUris(part, imageName), [imageName]);
-  const orderedParts = useMemo(() => {
-    const kept = imageOriginals(row);
-    return recordedPromptParts(row)?.filter((part) => !isImageOriginal(part, kept));
-  }, [row]);
-  // A prompt whose attachments the composer placed draws in recorded order, each where it was put, the last part included (Leo, 2026-11-22: "there should be no problem doing so for inline attachments after send"; each at final size from the first frame, sentImageSize and sentVideoSize). Placed: the pane marked it `placed` (acpmux keeps it; inlinePrompt.ts), or text follows an attachment, which the old shape never has.
-  // The old shape (text, pastes, attachments) keeps legacy bands: over the bubble at top, at its end inline (`legacyInBubble`). Attachments with no text draw alone.
-  // The row's height estimate reads the same rule (promptCollapse.ts `inlineBubbleParts`).
-  const hasInterleaved = orderedParts !== undefined && inlineBubbleParts(orderedParts) !== undefined;
-  // An attachment-only inline prompt has no text bubble to host its media. Keep its attachments in the legacy `images` strip, else the estimator reserves a thumbnail row the DOM never draws and the next virtualized row jumps.
-  // The estimate reads the same rule (bubbleParts.ts `attachmentOnlyPrompt`).
-  const inlineAttachmentOnly = attachmentOnly(orderedParts, text);
-  // One place per view (Leo, 2026-11-27: inline was showing "inline + top bar", and "pure inline isn't giving pure inline"): at top, every attachment in the band and none in the bubble; inline, the reverse. Attachments alone draw alone, the same in both.
-  const view = useComposerSettings().attachmentView;
-  const strip = (view === "strip" && hasInterleaved) || inlineAttachmentOnly;
-  // Legacy bands draw `images` and files only when recorded parts do not: an attachment-only row carries both shapes, and drawing both showed every attachment twice.
-  const legacyBands = !hasInterleaved && !inlineAttachmentOnly;
-  // An attachment-only row whose recorded parts hold fewer images than `images` (one recorded only in the legacy shape beside an inline file) still draws those images.
-  const inlineImages = orderedParts?.filter((part) => part.kind === "image") ?? [];
-  const looseImages =
-    inlineAttachmentOnly && (row.images?.length ?? 0) > inlineImages.length
-      ? row.images!.filter((image) => !inlineImages.some((part) => part.id === image.id))
-      : [];
-  // The inline view bands nothing: an attachment left in the composer's strip (unmarked, beside placed ones) draws at the bubble's end (bubbleParts.ts `inlineOrder`).
-  const banded = (part: PromptContentPart) => strip && isStripMedia(part);
-  // A video attached twice is one tile (sentVideos.ts `withoutRepeatedVideos`), as the row's estimate measures it (bubbleParts.ts `bubbleLayout`).
-  const stripMedia = withoutRepeatedVideos(orderedParts?.filter(isStripMedia).filter(banded) ?? [], videos);
-  // These are bubbleParts.ts `bubbleParts` in the pane's view, which Find and the row's estimate read.
-  const shownParts = withoutRepeatedVideos(
-    !orderedParts
-      ? []
-      : strip
-        ? orderedParts.filter((part) => !banded(part))
-        : inlineOrder(orderedParts, inlineBubbleParts(orderedParts) ?? orderedParts),
-    videos,
-  );
   const renderImage = useCallback((image: PromptImage) => <SentImage image={image} />, []);
   const renderFile = useCallback(
     (part: Exclude<PromptContentPart, { kind: "text" | "image" }>) => {
@@ -253,29 +182,22 @@ export function UserBubble({
   const keepsEdit =
     awaitsTurn && through === undefined && edit !== undefined && row.steer === undefined && Boolean(row.text);
   const keepsFork = awaitsTurn && forkButton === null && fork !== undefined;
-  // No text means no bubble: an images-only prompt is its images (an empty glass bubble read as a lost message; Leo 2026-10-21).
-  const hasBubble = strip ? shownParts.some(readsAsText) : hasInterleaved || Boolean(text.trim());
-  const showsLegacyImages = legacyBands && (Boolean(row.images?.length) || videos.length > 0);
-  const showsLegacyFiles = legacyBands && Boolean(files?.length);
   // A prompt held while its agent starts keeps the footer too (time and Copy), so nothing moves
   // once it goes (Leo, 2026-11-01: "then the stupid bad layout shift"). An annotation-only prompt
   // keeps its footer too (both while queued and once landed).
   const footer =
     (!row.failed || resendsItself(row.delivery)) &&
     Boolean(text || hasAttachment || annotated?.annotations.length || pending);
-  // A prompt with no recorded place for its attachments (sent before placing, or from a composer in
-  // the strip view) draws them at the end of its bubble in the inline view, never in a band over it.
-  const legacyInBubble = view === "inline" && legacyBands && hasBubble;
   const legacyAttachments = (
     <>
-      {showsLegacyImages && (
+      {content.images && (
         <SentImages
           images={row.images ?? []}
           className={legacyInBubble ? "cv-user__images--in-bubble" : undefined}
           leading={videos.length > 0 ? <SentVideoTiles videos={videos} /> : null}
         />
       )}
-      {showsLegacyFiles && (
+      {content.filed && (
         <div className={legacyInBubble ? "cv-user__files cv-user__files--in-bubble" : "cv-user__files"}>
           {files!.map((file, index) => {
             // An image sent as its file's link is its thumbnail (userBubbleModel.ts `linkedImagePath`).
@@ -329,7 +251,7 @@ export function UserBubble({
           <Slot
             slot={sendTransitionSlot}
             props={{
-              children: hasInterleaved ? (
+              children: ordered ? (
                 <InlinePromptContent
                   rowId={row.id}
                   messageAt={row.at}
@@ -399,21 +321,6 @@ export function UserBubble({
       </div>
     </>
   );
-}
-
-/// `row` with prompt and placed text parts as the bubble reads them (`withoutSkillDollars`); `row` itself when no Codex skill is named.
-function shownSkills(row: AcpmuxRow, skills: SkillCatalog): AcpmuxRow {
-  const sent = [row.text, ...(row.inlineParts ?? []).map((part) => (part.kind === "text" ? part.text : ""))];
-  if (!sent.some((text) => text?.includes("/$"))) return row;
-  return {
-    ...row,
-    ...(row.text !== undefined && { text: withoutSkillDollars(row.text, skills) }),
-    ...(row.inlineParts && {
-      inlineParts: row.inlineParts.map((part) =>
-        part.kind === "text" ? { ...part, text: withoutSkillDollars(part.text, skills) } : part,
-      ),
-    }),
-  };
 }
 
 /// Edit before it can be used: the Edit button's box and glyph, dimmed, its tooltip saying why

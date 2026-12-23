@@ -25,20 +25,24 @@ public final class LaidBlock {
     public let imageOutline: ColorIndex
     /// Buttons and disclosures the reader can press (TranscriptControls.swift).
     public let controls: [PlacedControl]
-    /// The x (block coordinates) past which no glyph ink draws: a glyph across it is cut there, on the pixel, as a
-    /// web page's scroll box cuts an unwrapped code line at its edge (`overflow-x: auto`). Infinity: no cut.
-    public let glyphClipRight: CGFloat
     /// When the block's words go stale (ms since 1970: a message's age turning from "4 hours ago" to "5 hours ago"),
     /// nil for words that never do. A frame lays such a block out again once its time has come
     /// (``TranscriptDocument/expire(_:)``).
     public let changesAt: Double?
+    /// The box its lines, links and (unless it is one line of a card) rectangles scroll sideways in. Its controls and
+    /// icons stay put.
+    public let sideways: SidewaysBox?
+    /// A reply's pictures.
+    public let pictures: [PlacedPicture]
+    public let equations: LaidEquations
 
     public init(height: CGFloat, glyphs: [PlacedGlyph], rects: [PlacedRect], icons: [PlacedIcon] = [],
                 lines: [LaidLine], text: String, links: [String], linkRanges: [(NSRange, Int)], imageFrame: CGRect?,
                 controls: [PlacedControl] = [], imageRadius: CGFloat = 8, imageFills: Bool = false,
                 imageOutline: ColorIndex = TranscriptPalette.clear, changesAt: Double? = nil,
-                glyphClipRight: CGFloat = .infinity) {
-        self.controls = controls; self.glyphClipRight = glyphClipRight; self.changesAt = changesAt
+                sideways: SidewaysBox? = nil, pictures: [PlacedPicture] = [], equations: LaidEquations = LaidEquations()) {
+        self.sideways = sideways; self.pictures = pictures; self.equations = equations
+        self.controls = controls; self.changesAt = changesAt
         self.imageRadius = imageRadius; self.imageFills = imageFills; self.imageOutline = imageOutline
         self.height = height; self.glyphs = glyphs; self.rects = rects; self.icons = icons; self.lines = lines
         self.text = text
@@ -67,6 +71,8 @@ public final class LaidBlock {
         guard let line = line(near: point) else { return 0 }
         let index = CTLineGetStringIndexForPosition(line.line, CGPoint(x: point.x - line.origin.x, y: 0))
         if index == kCFNotFound { return line.range.location }
+        // Past the middle of an equation: inside it, so whatever starts or ends there has all of it.
+        if let whole = equations.inside(index) { return NSMaxRange(whole) - 1 }
         return max(line.range.location, min(index, line.range.location + line.range.length))
     }
 
@@ -78,27 +84,41 @@ public final class LaidBlock {
     }
 
     /// The link under `point`, if any.
-    public func link(at point: CGPoint) -> String? {
+    public func link(at point: CGPoint) -> String? { linkIndex(at: point).map { links[$0] } }
+
+    func linkIndex(at point: CGPoint) -> Int? {
         guard !linkRanges.isEmpty else { return nil }
         guard let line = line(near: point), point.y >= line.top, point.y < line.bottom else { return nil }
         let width = CTLineGetTypographicBounds(line.line, nil, nil, nil)
         guard point.x >= line.origin.x, point.x <= line.origin.x + width else { return nil }
         let index = CTLineGetStringIndexForPosition(line.line, CGPoint(x: point.x - line.origin.x, y: 0))
         for (range, link) in linkRanges where NSLocationInRange(index, range) || index == NSMaxRange(range) - 1 {
-            return links[link]
+            return links.indices.contains(link) ? link : nil
         }
         return nil
     }
 
     /// Selection rectangles for the UTF-16 range `lower..<upper`, block coordinates.
-    public func selectionRects(_ lower: Int, _ upper: Int, contentWidth: CGFloat) -> [CGRect] {
+    public func selectionRects(_ first: Int, _ last: Int, contentWidth: CGFloat) -> [CGRect] {
+        let (lower, upper) = equations.whole(first, last)
+        // An icon, or the room beside inline code, is no text to highlight: a page paints its letters alone.
+        let words = text as NSString
+        let rooms = words.range(of: InlineRoom.character).location != NSNotFound
         var rects: [CGRect] = []
         for line in lines {
             let lineStart = line.range.location
             let lineEnd = line.range.location + line.range.length
             guard upper > lineStart, lower < lineEnd || (lower == lineEnd && lineEnd == lineStart) else { continue }
-            let from = max(lower, lineStart)
+            var from = max(lower, lineStart)
             let to = min(upper, lineEnd)
+            if rooms {
+                for index in from..<to where words.character(at: index) == InlineRoom.unit {
+                    if index > from { rects.append(rect(line, from, index)) }
+                    from = index + 1
+                }
+                if from < to { rects.append(rect(line, from, to)) }
+                continue
+            }
             let x0 = CTLineGetOffsetForStringIndex(line.line, from, nil)
             // A line the selection runs past ends at its text, as the pane's Chromium paints it: never out to
             // the content's edge (a bubble's line would spill past the bubble).
@@ -106,5 +126,33 @@ public final class LaidBlock {
             rects.append(CGRect(x: line.origin.x + x0, y: line.top, width: max(2, x1 - x0), height: line.bottom - line.top))
         }
         return rects
+    }
+
+    private func rect(_ line: LaidLine, _ from: Int, _ to: Int) -> CGRect {
+        let x0 = CTLineGetOffsetForStringIndex(line.line, from, nil), x1 = CTLineGetOffsetForStringIndex(line.line, to, nil)
+        return CGRect(x: line.origin.x + x0, y: line.top, width: max(2, x1 - x0), height: line.bottom - line.top)
+    }
+
+    /// The same block, everything in it fading with its text at the edge of a box that cuts it short.
+    public func fading() -> LaidBlock {
+        guard !rects.isEmpty else { return self }
+        let rects = rects.map { rect in
+            var rect = rect
+            rect.fades = true
+            return rect
+        }
+        return LaidBlock(height: height, glyphs: glyphs, rects: rects, icons: icons, lines: lines, text: text, links: links, linkRanges: linkRanges,
+                         imageFrame: imageFrame, controls: controls, imageRadius: imageRadius, imageFills: imageFills, imageOutline: imageOutline,
+                         changesAt: changesAt, sideways: sideways, pictures: pictures, equations: equations)
+    }
+
+    /// The same block `height` tall, over `under` and with more over it.
+    public func with(height: CGFloat, under: [PlacedRect] = [], glyphs more: [PlacedGlyph] = [], icons moreIcons: [PlacedIcon] = [],
+                     controls moreControls: [PlacedControl] = [], pictures morePictures: [PlacedPicture] = [],
+                     equations drawn: LaidEquations? = nil) -> LaidBlock {
+        LaidBlock(height: height, glyphs: glyphs + more, rects: under + rects, icons: icons + moreIcons, lines: lines, text: text, links: links,
+                  linkRanges: linkRanges, imageFrame: imageFrame, controls: controls + moreControls, imageRadius: imageRadius,
+                  imageFills: imageFills, imageOutline: imageOutline, changesAt: changesAt, sideways: sideways, pictures: pictures + morePictures,
+                  equations: drawn ?? equations)
     }
 }

@@ -48,10 +48,27 @@ export function rowRevision(sessionId: string | undefined, rowId: string): numbe
   return Math.max(rowChanges.get(rowKey(chatOf(sessionId), rowId)) ?? 0, rowChanges.get(rowKey("", rowId)) ?? 0);
 }
 
+/// The revision of the last change that named no row.
+let unnamedAt = 0;
+
+/// The rows of chat `sessionId` (and of no chat) whose open state changed after revision `since`, or
+/// undefined when a change since then named no row. O(ROW_LIMIT).
+export function rowsChangedSince(since: number, sessionId: string | undefined): ReadonlySet<string> | undefined {
+  if (unnamedAt > since) return undefined;
+  const chats = [rowKey(chatOf(sessionId), ""), rowKey("", "")];
+  const ids = new Set<string>();
+  for (const [key, at] of rowChanges) {
+    const chat = at > since && chats.find((prefix) => key.startsWith(prefix));
+    if (chat) ids.add(key.slice(chat.length));
+  }
+  return ids;
+}
+
 /// Tells every listener the open state changed; `rows` (of chat `sessionId`) are the rows it changed.
 export function notifyDisclosure(sessionId?: string, rows?: Iterable<string>): void {
   revision += 1;
-  if (rows) {
+  if (!rows) unnamedAt = revision;
+  else {
     const chat = chatOf(sessionId);
     for (const id of rows) {
       const key = rowKey(chat, id);

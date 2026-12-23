@@ -52,7 +52,7 @@ struct AgentPaneMetalReceivedTests {
         let block = try #require(Self.laid(line))
         #expect(block.text == "cli Planning the layout")
         #expect(block.controls.contains { $0.action == "toggle" })
-        #expect(block.icons.contains { $0.name == MacAgentPaneMarks.icon("task.ai") })
+        #expect(block.icons.contains { $0.name == MacPackIcon("task.ai", row: true).atlasName })
         let footer = try #require(records.items.last)
         #expect(footer.title.hasPrefix(MacAgentPaneMarks.card + "footer-end") && !footer.title.contains("=action."))
     }
@@ -107,8 +107,8 @@ struct AgentPaneMetalReceivedTests {
     @Test func theMarkHasReactsInkAndSize() throws {
         let line = try #require(Self.receivedTurn("thought text r1").items.dropFirst().first)
         let block = try #require(Self.laid(line))
-        let mark = try #require(block.icons.first { $0.name == MacAgentPaneMarks.icon("task.ai") })
-        #expect(abs(mark.rect.width - 14 * 24 / 19) < 0.01 && abs(mark.rect.height - mark.rect.width) < 0.01)
+        let mark = try #require(block.icons.first { $0.name == MacPackIcon("task.ai", row: true).atlasName })
+        #expect(mark.rect.width == 14 && mark.rect.height == 14)
         let chip = try #require(block.rects.first)
         #expect(abs(chip.rect.minX - mark.rect.midX - 11.75) < 0.01)
         let presenter = MacAgentPanePresenter()

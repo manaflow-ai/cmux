@@ -9,38 +9,15 @@
 // so the page's CSP needs no font source and nothing loads from the network. A selection copies
 // each equation as the TeX it was written in (mathCopy.ts).
 import { useSyncExternalStore } from "react";
-import { installMathCopy } from "./mathCopy";
+import { loadedKaTeX, subscribeKaTeX } from "./katex";
 import { type KaTeX, typesetTeX } from "./mathModel";
 import { useUnsettledHeight } from "./unsettledHeights";
-
-let katex: KaTeX | null = null;
-const listeners = new Set<() => void>();
-let loading: Promise<void> | null = null;
-function load() {
-  loading ??= Promise.all([import("katex"), import("./katexStyle")])
-    .then(([module]) => {
-      katex = module.default;
-      installMathCopy();
-      for (const listener of listeners) listener();
-    })
-    .catch(() => {
-      // A chunk that failed to load is fetched again by the next equation drawn.
-      loading = null;
-    });
-}
 
 /** KaTeX once its chunk has run; components drawing math draw again then. Until then the math is
  *  its source, at another height than the typeset equation: an opening chat waits for it
  *  (unsettledHeights.ts). */
 function useKaTeX(): KaTeX | null {
-  const loaded = useSyncExternalStore(
-    (listener) => {
-      load();
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    () => katex,
-  );
+  const loaded = useSyncExternalStore(subscribeKaTeX, loadedKaTeX);
   useUnsettledHeight(loaded === null);
   return loaded;
 }

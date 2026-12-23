@@ -6,6 +6,14 @@ enum TranscriptAttribute {
     static var role: NSAttributedString.Key { NSAttributedString.Key("cmux.role") }
     static var link: NSAttributedString.Key { NSAttributedString.Key("cmux.link") }
     static var inlineCode: NSAttributedString.Key { NSAttributedString.Key("cmux.inlineCode") }
+    /// An ``InlineRoom``, on the character that stands for it.
+    static var room: NSAttributedString.Key { NSAttributedString.Key("cmux.room") }
+    /// How far over the line the words stand (a footnote's number).
+    static var raise: NSAttributedString.Key { NSAttributedString.Key("cmux.raise") }
+    /// A line through the words.
+    static var struck: NSAttributedString.Key { NSAttributedString.Key("cmux.struck") }
+    /// Where a line may end in the words (``DisplayBuilder/Breaks``).
+    static var breaks: NSAttributedString.Key { NSAttributedString.Key("cmux.breaks") }
 }
 
 /// Builds a block's display string: markers stripped, runs styled (font and palette color), links collected.
@@ -46,12 +54,85 @@ public struct DisplayBuilder {
                link: link, inlineCode: inlineCode)
     }
 
+    /// Where a line may end inside words, by the page's rules (``PageLineBreaks``).
+    public enum Breaks: Int, Sendable {
+        /// Also at a long word's marks.
+        case marks
+        /// Only where a line may end in any text (a chip's words).
+        case plain
+        /// Nowhere (a reference: its icon and its words).
+        case never
+        /// Nowhere, however narrow the line (an equation).
+        case whole
+    }
+
+    /// Marks the characters from `start` on: how far they are raised, whether a line runs through them, where they break.
+    public mutating func mark(from start: Int, raise: CGFloat = 0, struck: Bool = false, breaks: Breaks = .marks) {
+        guard start < length else { return }
+        let range = NSRange(location: start, length: length - start)
+        if raise != 0 { string.addAttribute(TranscriptAttribute.raise, value: NSNumber(value: Double(raise)), range: range) }
+        if struck { string.addAttribute(TranscriptAttribute.struck, value: NSNumber(value: true), range: range) }
+        if breaks != .marks { string.addAttribute(TranscriptAttribute.breaks, value: NSNumber(value: breaks.rawValue), range: range) }
+    }
+
+    /// Adds room with no character in it.
+    public mutating func addRoom(_ room: InlineRoom, font: CTFont, color: ColorIndex, link: Int? = nil, inlineCode: Bool = false) {
+        let start = length
+        append(InlineRoom.character, font: font, color: color, link: link, inlineCode: inlineCode)
+        let range = NSRange(location: start, length: length - start)
+        string.addAttribute(TranscriptAttribute.room, value: room, range: range)
+        if let delegate = room.delegate {
+            string.addAttribute(NSAttributedString.Key(kCTRunDelegateAttributeName as String), value: delegate, range: range)
+        }
+        hasRooms = true
+    }
+
+    /// Adds `text`, no character of which is drawn: `box` stands in its place, one piece of the line it is on. The words stay
+    /// what a search and a selection read.
+    public mutating func addWhole(_ text: String, as box: InlineRoom.Box, font: CTFont, color: ColorIndex) {
+        let start = length
+        // A line would end at a newline.
+        append(String(String.UnicodeScalarView(text.unicodeScalars.map { CharacterSet.newlines.contains($0) ? " " : $0 })), font: font, color: color)
+        guard length > start else { return }
+        let first = string.mutableString.rangeOfComposedCharacterSequence(at: start), rest = NSRange(location: NSMaxRange(first), length: length - NSMaxRange(first))
+        for (range, room) in [(first, InlineRoom(box)), (rest, InlineRoom(width: 0, keeps: .neither))] where range.length > 0 {
+            string.addAttribute(TranscriptAttribute.room, value: room, range: range)
+            if let delegate = room.delegate { string.addAttribute(NSAttributedString.Key(kCTRunDelegateAttributeName as String), value: delegate, range: range) }
+        }
+        mark(from: start, breaks: .whole)
+        if box.alone != nil { alone.append((NSRange(location: start, length: length - start), box)) }
+        hasRooms = true
+    }
+
+    /// The boxes that have a line of their own (``InlineRoom/Box/alone``), in order.
+    private(set) var alone: [(range: NSRange, box: InlineRoom.Box)] = []
+
+    /// Whether some of its characters stand for room (``InlineRoom``).
+    public private(set) var hasRooms = false
+
     public mutating func addLink(_ url: String) -> Int {
         links.append(url)
         return links.count - 1
     }
 
     public var utf16Length: Int { length }
+
+    /// Tab stops every `interval` points (CSS `tab-size`).
+    public func setTabs(every interval: CGFloat) {
+        guard string.mutableString.range(of: "\t").location != NSNotFound else { return }
+        // No stops of its own (CoreText starts with 12 of them, 28 points apart): only the interval.
+        var stops = [] as CFArray, interval = interval
+        let style = withUnsafePointer(to: &stops) { stops in
+            withUnsafePointer(to: &interval) { interval in
+                CTParagraphStyleCreate([
+                    CTParagraphStyleSetting(spec: .tabStops, valueSize: MemoryLayout<CFArray>.size, value: stops),
+                    CTParagraphStyleSetting(spec: .defaultTabInterval, valueSize: MemoryLayout<CGFloat>.size, value: interval),
+                ], 2)
+            }
+        }
+        string.addAttribute(NSAttributedString.Key(kCTParagraphStyleAttributeName as String), value: style,
+                            range: NSRange(location: 0, length: string.length))
+    }
 }
 
 /// The fonts and colors inline markdown draws with: one per presenter (the Mac pane's, the phone's).
@@ -290,7 +371,7 @@ public enum SyntaxHighlighter {
     /// Token roles over `range` (absolute byte offsets).
     public static func tokens(_ bytes: UnsafeBufferPointer<UInt8>, _ range: Range<Int>, language: CodeLanguage)
         -> [(Range<Int>, ColorRole)] {
-        guard language != .plain else { return [] }
+        guard language != .plain, language != .other, language != .diff else { return [] }
         var out: [(Range<Int>, ColorRole)] = []
         var i = range.lowerBound
         let end = range.upperBound

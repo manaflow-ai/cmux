@@ -18,8 +18,7 @@ extension MacAgentPanePresenter {
         let inner = Column(left: left + pad, right: col.right - pad)
         let cardTop: CGFloat = first ? 12 : 0
         let top = cardTop + (first ? pad : 0)
-        let laid = block.kind == .codeLine ? codeLine(block, item: item, top: top, col: inner, context: context)
-            : markdown(block, item: item, top: top, col: inner, context: context)
+        let laid = reply(block, item: item, top: top, col: inner, context: context)
         // Whole pixels, so the card's slices meet on a pixel edge (no seam) and its ring lands crisp.
         let bottom = (laid.height + (last ? pad : 0)).rounded(.up)
         let corners: UInt8 = (first ? 3 : 0) | (last ? 12 : 0)
@@ -38,7 +37,7 @@ extension MacAgentPanePresenter {
         }
         return LaidBlock(height: bottom, glyphs: laid.glyphs, rects: slice + laid.rects, icons: icons, lines: laid.lines,
                          text: laid.text, links: laid.links, linkRanges: laid.linkRanges, imageFrame: laid.imageFrame,
-                         controls: controls)
+                         controls: controls, sideways: laid.sideways)
     }
 
     /// Fields: `received-group`, the count ("Received 2 messages"), the sender's tone (0 to 4; -1: several senders,
@@ -51,17 +50,15 @@ extension MacAgentPanePresenter {
         var builder = DisplayBuilder()
         builder.append(count, font: row, color: open ? MacColor.text.index : MacColor.activity.index)
         let text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: col.left + 24, top: top + 6,
-                                           width: col.proseWidth - 24, lineHeight: .fixed(20), wrap: false)
+                                           width: col.proseWidth - 24, lineHeight: .page(20), wrap: false)
         let mid = top + 16
-        let glyph: CGFloat = 14 * 24 / 19
+        let glyph: CGFloat = 14
         let mark = tone < 0
             ? PlacedIcon(rect: CGRect(x: col.left, y: top + 8, width: 16, height: 16), name: MacAgentPaneMarks.icon("tool.group"),
                          color: open ? MacColor.text.index : MacColor.activity.index)
             : PlacedIcon(rect: CGRect(x: col.left + 8 - glyph / 2, y: mid - glyph / 2, width: glyph, height: glyph),
-                         name: MacAgentPaneMarks.icon("task.ai"), color: MacColor.tone0.index + UInt8(min(4, tone)))
-        let chevron = PlacedIcon(rect: CGRect(x: col.left + 24 + text.maxLineWidth + 6, y: top + 11, width: 10, height: 10),
-                                 name: MacAgentPaneMarks.icon(open ? "disclosure.expanded" : "disclosure.collapsed"),
-                                 color: open ? MacColor.text.index : MacColor.muted.index)
+                         name: MacPackIcon("task.ai", row: true).atlasName, color: MacColor.tone0.index + UInt8(min(4, tone)))
+        let chevron = Self.chevron(after: col.left + 24 + text.maxLineWidth, mid: mid, open: open, color: open ? MacColor.text.index : MacColor.muted.index)
         // A tool row's words light under the pointer, its chevron with them; never a plate behind the row, hovered,
         // pressed or after the click opened it (MessageGroupHead.css: "it lights its words, never a plate behind
         // them"; conversation.css: "a click or an opened row leaves no white behind"). The mark is a control of its own
@@ -83,11 +80,9 @@ extension MacAgentPanePresenter {
         var builder = DisplayBuilder()
         builder.append("Details", font: caption, color: MacColor.muted.index)
         let text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: left, top: rowTop + 7, width: 200,
-                                           lineHeight: .fixed(18), wrap: false)
+                                           lineHeight: .page(18), wrap: false)
         let open = MacAgentPaneMarks.isOpen(item)
-        let chevron = PlacedIcon(rect: CGRect(x: left + text.maxLineWidth + 3, y: rowTop + 11, width: 10, height: 10),
-                                 name: MacAgentPaneMarks.icon(open ? "disclosure.expanded" : "disclosure.collapsed"),
-                                 color: MacColor.muted.index)
+        let chevron = Self.chevron(after: left + text.maxLineWidth, gap: 2, mid: rowTop + 16, open: open)
         // Pointed at, the word and its chevron take the text's ink (`.cv-received__more:hover`; verify 558bb23 7c).
         let control = PlacedControl(rect: CGRect(x: left - 2, y: rowTop + 6, width: text.maxLineWidth + 18, height: 20),
                                     action: "toggle", label: "Details", radius: 4, hoverInk: MacColor.text.index)
@@ -115,11 +110,9 @@ extension MacAgentPanePresenter {
         }
         let left = col.left + 16
         let text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: left + 12, top: first ? 8 : 0,
-                                           width: col.right - left - 24, lineHeight: .fixed(18), wrap: true)
+                                           width: col.right - left - 24, lineHeight: .page(18), wrap: true)
         let bottom = (text.bottom + (last ? 8 : 0)).rounded(.up)
-        var slice = card(CGRect(x: left, y: 0, width: col.right - left, height: bottom), top: first, bottom: last)
-        // `.cv-tool-output`'s ring is the card line (the ink at 10% over the card), as a Shell card's: 61 on dark.
-        slice[0].color = MacColor.shellLine.index
+        let slice = card(CGRect(x: left, y: 0, width: col.right - left, height: bottom), top: first, bottom: last)
         return finish(text, height: bottom + (last ? 7 : 0), rects: slice)
     }
 }

@@ -1,6 +1,6 @@
 import { Fragment, type ReactNode } from "react";
 import { appHref, safeHref } from "../model";
-import { needsYouListOff, needsYouTarget, openNeedsYou } from "../needsYou/links";
+import { needsYouListOff, needsYouTarget } from "../needsYou/links";
 import { MathInline } from "./Math";
 import { codeSpans } from "../slashCommands";
 import { ForeignFileRef, PathChip, SiblingFileChip, UrlChip } from "../chips/LinkChips";
@@ -20,7 +20,7 @@ import { JUMP_CURVE, jumpDuration } from "../threadMinimap/model";
 import { capDataUrls, linkKind, INLINE_RE } from "./markdownModel";
 import { ArxivMark, GitHubMark, Globe } from "./icons";
 import { FileKindIcon } from "../chips/FileKindIcon";
-import { NeedsYouMark } from "../needsYou/NeedsYouMark";
+import { NeedsYouLink } from "../needsYou/NeedsYouLink";
 import { proseText } from "./proseText";
 import { AnnotationRef } from "../annotations/AnnotationRef";
 import { DIRECTIVE_RE } from "../annotations/annotationModel";
@@ -299,10 +299,9 @@ export function renderInline(source: string, outer: InlineOptions = {}): ReactNo
       if (ask && needsYouListOff()) out.push(<Fragment key={k++}>{linkLabel(lm[1], labelOpts)}</Fragment>);
       else if (ask)
         out.push(
-          <button key={k++} type="button" className="cv-link is-needs-you" onClick={() => openNeedsYou(ask)}>
-            <NeedsYouMark size={12} />
+          <NeedsYouLink key={k++} ask={ask}>
             {linkLabel(lm[1], labelOpts)}
-          </button>,
+          </NeedsYouLink>,
         );
       else if (named)
         out.push(

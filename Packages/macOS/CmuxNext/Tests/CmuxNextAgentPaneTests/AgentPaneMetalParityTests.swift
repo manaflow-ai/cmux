@@ -69,43 +69,50 @@ struct AgentPaneMetalParityTests {
         #expect(presenter.palette(dark: true).colors[Int(row.imageOutline)] == RGBA(1, 1, 1, 0.12))
     }
 
-    /// Wrap lines draws only while the pointer is over its Shell card: the viewport names the item under the pointer
-    /// and the icon draws on that item alone.
+    /// Wrap lines draws only while the pointer is over its Shell card: not on the row over it, nor on another item.
     @Test func shellWrapLinesShowsOnHover() throws {
         let records = AgentPaneMetalShellTests.shellTurn(output: "Compiling cmux\nFinished", opened: ["crun-1"])
         let shell = try #require(records.items.first { $0.id == "crun-1" })
-        let prose = TranscriptItem(id: "a1", role: .assistant, kind: .text, string: "Running the tests.\n")
-        let document = Self.document([prose, shell])
+        let reply = TranscriptItem(id: "a1", role: .assistant, kind: .text, string: "Running the tests.\n")
+        let document = Self.document([reply, shell])
         let viewport = TranscriptViewport(document: document)
         viewport.setHeight(600)
         let visible = viewport.frame().blocks
-        func point(onItem item: Int) throws -> CGPoint {
-            let block = try #require(visible.first { document.blocks[$0.index].item == item })
-            return CGPoint(x: 300, y: block.y + 4)
-        }
-        let card = try #require(visible.first { document.blocks[$0.index].item == 1 })
+        let prose = try #require(visible.first), card = try #require(visible.first { document.blocks[$0.index].item == 1 })
         let wrap = try #require(card.block.icons.first { $0.name == MacAgentPaneMarks.icon("text.wrap") })
-        #expect(viewport.item(at: try point(onItem: 1)) == 1)
-        #expect(wrap.isDrawn(item: 1, hovered: viewport.item(at: try point(onItem: 1))))
-        #expect(!wrap.isDrawn(item: 1, hovered: viewport.item(at: try point(onItem: 0))))
-        #expect(!wrap.isDrawn(item: 1, hovered: nil))
+        let button = CGPoint(x: wrap.rect.midX, y: card.y + wrap.rect.midY)
+        #expect(viewport.item(at: button) == 1 && viewport.card(at: button)?.contains(card.index) == true)
+        #expect(viewport.item(at: CGPoint(x: 300, y: card.y + 4)) == 1 && viewport.card(at: CGPoint(x: 300, y: card.y + 4)) == nil)
+        #expect(viewport.card(at: CGPoint(x: 300, y: prose.y + 4)) == nil)
+        #expect(wrap.isDrawn(hovered: true) && !wrap.isDrawn(hovered: false))
     }
 
-    /// Unwrapped, a Shell line wider than the card stops at the padding and fades over its last 32 px.
-    @Test func anUnwrappedShellLineFadesAtTheEdge() throws {
+    /// Unwrapped, Shell lines wider than the card scroll sideways together between its paddings, fading over their last
+    /// 32 px while more lies past them, and the card is a scrollbar's lane (8) taller; wrapped, neither (measured off
+    /// the React pane on c6a88ce).
+    @Test func unwrappedShellLinesScrollTogetherAndFade() throws {
         let long = String(repeating: "warning: unused variable in the transcript layout ", count: 12)
-        var records = AgentPaneMetalShellTests.shellTurn(output: long, opened: ["crun-1"])
+        var records = AgentPaneMetalShellTests.shellTurn(output: long + "\ndone", opened: ["crun-1"])
+        let shell = try #require(records.items.first { $0.id == "crun-1" })
+        let wrapped = try #require(Self.laid([shell]).last)
+        #expect(wrapped.sideways == nil && wrapped.height == 18 + 12 + 8)
         _ = records.toggle("wrap:crun-1")
-        let blocks = Self.laid([try #require(records.items.first { $0.id == "crun-1" })])
-        let line = try #require(blocks.dropFirst().first)
-        let edge: Float = 700 - 17.5 - 12
-        let glyphs = line.glyphs.sorted { $0.x < $1.x }
-        #expect(glyphs.allSatisfy { $0.x < edge - 2 })
-        let ink = try #require(glyphs.first).color
-        let fading = glyphs.filter { $0.x > edge - 32 }
-        #expect(!fading.isEmpty && fading.allSatisfy { $0.color != ink })
-        #expect(Set(fading.map(\.color)).count >= 3)
-        #expect(glyphs.filter { $0.x < edge - 40 }.allSatisfy { $0.color == ink })
+        let document = Self.document([try #require(records.items.first { $0.id == "crun-1" })])
+        let viewport = TranscriptViewport(document: document)
+        viewport.setHeight(600)
+        let lines = viewport.frame().blocks.suffix(2)
+        #expect(try #require(lines.last).block.height == CGFloat(46))
+        for line in lines {
+            #expect(line.block.sideways?.rect.minX == 30 + 12 && line.block.sideways?.rect.maxX == 700 - 16 - 12)
+            #expect(line.sideways?.right == 32 && line.sideways?.left == 0 && line.sideways?.evenly == true)
+        }
+        // A swipe over the short last line moves both, to the long one's end, where nothing fades.
+        let last = try #require(lines.last), at = CGPoint(x: 300, y: last.y + 9)
+        let hit = try #require(viewport.sidewaysBox(at: at))
+        viewport.sideways.scroll(hit.key, hit.box, by: 100_000)
+        let ends = viewport.frame().blocks.suffix(2).compactMap(\.sideways)
+        #expect(ends.count == 2 && ends[0].offset == ends[1].offset && ends[0].offset == hit.box.reach && ends[0].offset > 1000)
+        #expect(ends.allSatisfy { $0.right == 0 })
     }
 
     /// A wrapped Shell line hangs under its start (`.cv-line`: `padding-inline-start: 2ch; text-indent: -2ch`): its
@@ -145,7 +152,7 @@ struct AgentPaneMetalParityTests {
 
     /// The row's left edge: inset + lead, reaching 8 further out under 297.5 of content (`--cv-lead-outset`): a 327
     /// half starts its rows at 22, as React's, a 428 one at 30.
-    @Test(arguments: [(327.0, 22.0), (428.0, 30.0), (900.0, 62.5)])
+    @Test(arguments: [(327.0, 22.0), (428.0, 30.0), (900.0, 64.0)])
     func theColumnFollowsReactsInsets(width: Double, left: Double) throws {
         let blocks = Self.laid([TranscriptItem(id: "a1", role: .assistant, kind: .text, string: "Shelf.\n")], width: width)
         let start = try #require(blocks.first?.glyphs.map(\.x).min())

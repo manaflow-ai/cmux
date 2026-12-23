@@ -487,6 +487,13 @@ export function useLiveOpenRow(row: AcpmuxRow, active: boolean): AcpmuxRow {
   return version === 0 ? row : (openEntries.get(row)?.to ?? row);
 }
 
+/// The open turn's rows a call moved without the pane, for a reader of every drawn row
+/// (transcript/drawnNow.ts): each as the transcript drew it, and as it is now.
+export const liveOpenRows = {
+  subscribe: subscribeOpen,
+  moved: (): readonly (readonly [AcpmuxRow, AcpmuxRow])[] => [...openEntries].map(([from, { to }]) => [from, to]),
+};
+
 /// Whether `a` and `b` draw the same line: the same in every value but the row's version.
 function drawsSame(a: AcpmuxRow, b: AcpmuxRow): boolean {
   return a.id === b.id && sameShape({ ...a, version: 0 }, { ...b, version: 0 }, COMPARE_DEPTH);

@@ -69,7 +69,8 @@ extension AgentPaneView {
         view.marksLoading = { [weak cover] in cover?.showsPicture == false }
         drawCoverPicture(picture, in: cover)
         view.isHidden = false
-        addSubview(view, positioned: .above, relativeTo: nil)
+        let metal = metalOverPage // DEBUG: Metal only, the transcript stays
+        addSubview(view, positioned: metal == nil ? .above : .below, relativeTo: metal)
         view.showMarkLater()
         if cover.waitsOnUncommittedReload {
             cover.uncommittedTimer.schedule(after: cover.uncommittedLimit) { @MainActor [weak self] in
