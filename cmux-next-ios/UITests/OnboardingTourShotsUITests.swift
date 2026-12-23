@@ -12,7 +12,8 @@ import XCTest
 /// and chief pictures were retaken then too (`shots statusbar=clean agent=... chief=...`).
 ///
 /// Every display the previews are drawn for has its own pictures (`IntroShotLayout`): run this suite on
-/// each device, which captures every orientation the app turns to there (the script sets the clean 9:41 status bar):
+/// each device, which captures every orientation the app turns to there. Give the simulator the clean 9:41 status bar first
+/// (`simctl status_bar UDID override`, as `shots statusbar=clean` does; `test` has no such argument):
 ///
 ///     scripts/ios-live/ios-live test test ui=OnboardingTourShotsUITests device=ipad-13
 ///

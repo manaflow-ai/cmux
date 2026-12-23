@@ -97,8 +97,6 @@
 #               `xcodebuild test-without-building -xctestrun` on this host's iPhone, no FFI,
 #               xcodegen or app build. The ordinary isolated launch check still runs. Only warm ui= suites (no only=,
 #               cold suites, duress=, net= or profile). The controller pins the input to JOB.
-#               With OnboardingTourShotsUITests in ui= the status bar is Apple's clean one (9:41, full
-#               signal and battery), as in shots statusbar=clean: its captures are the onboarding previews.
 #             video   record the UI tests' iPhone screen (simctl recordVideo)
 #               to ui-video.mp4 in the artifact: before/after videos of a change;
 #               with ffmpeg on the host (Homebrew), also ui-video-small.mp4:
@@ -2388,8 +2386,7 @@ if [[ $((${#ui_suites[@]} + ${#ui_cold[@]})) -gt 0 ]]; then
   # (sim_boot_appearance); the test runs use the booted device. The cold suites' reboots keep the prime.
   sim_boot_appearance "$ui_udid" "UI test"
   [[ $reduce_motion -eq 0 ]] || sim_boot_reduce_motion "$ui_udid" "UI test"
-  [[ " ${ui_suites[*]-} " != *OnboardingTourShotsUITests* ]] || clean_status_bar=1
-  if [[ -n "$parity_base" || "$clean_status_bar" == 1 ]]; then
+  if [[ -n "$parity_base" ]]; then
     # ux-parity: both runs see the same clock and bars, and start with no app data (a warm pool iPhone may
     # hold an earlier step's app).
     sim_boot_and_wait "$ui_udid"
