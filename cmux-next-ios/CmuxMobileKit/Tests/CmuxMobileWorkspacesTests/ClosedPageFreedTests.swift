@@ -75,18 +75,32 @@ import UIKit
         return shown
     }
 
-    /// Back from a workspace to the list (the iPhone's Back): the page and its source are freed.
+    /// Diagnostic RB1, not for merge: 20 pages opened and closed in turn, each with its own store and
+    /// window, beside the rest of the run. For a page held when the wait ended: does it go later, or never?
     @Test func aClosedWorkspacePageIsFreed() async throws {
-        let store = AppStore.mock(tabMemory: .inMemory())
-        try #require(store.workspace(id: "ws-cmux") != nil)
-        let path = Path()
-        let canaries = Canaries()
-        let window = host(Stack(store: store, path: path, canaries: canaries))
-        defer { window.isHidden = true }
-
-        #expect(await openAndClose(["ws-cmux"], store, path, canaries, in: window), "the workspace page never showed")
-        #expect(canaries.count > 0)
-        #expect(canaries.alive == 0, "\(canaries.alive) of \(canaries.count) pages still held after Back")
+        let clock = ContinuousClock(), start = clock.now
+        var held = 0, never = 0, unshown = 0, notes: [String] = []
+        for round in 0 ..< 20 {
+            let store = AppStore.mock(tabMemory: .inMemory())
+            let path = Path()
+            let canaries = Canaries()
+            let window = host(Stack(store: store, path: path, canaries: canaries))
+            let began = clock.now
+            let shown = await openAndClose(["ws-cmux"], store, path, canaries, in: window)
+            if !shown || canaries.count == 0 { unshown += 1 }
+            if canaries.alive != 0 {
+                held += 1
+                let ended = clock.now
+                while canaries.alive != 0, ended.duration(to: clock.now) < .seconds(45) {
+                    window.rootViewController?.view.layoutIfNeeded()
+                    try? await Task.sleep(for: .milliseconds(10)) // test: lets a late teardown run
+                }
+                if canaries.alive != 0 { never += 1 }
+                notes.append("r\(round) waited \(began.duration(to: ended)), \(canaries.alive) held \(ended.duration(to: clock.now)) later")
+            }
+            window.isHidden = true
+        }
+        Issue.record("DIAG rounds: held \(held) of 20, never freed \(never), unshown \(unshown), took \(start.duration(to: clock.now)) | \(notes.prefix(4).joined(separator: "; "))")
     }
 
     /// Three workspaces opened and closed in turn: nothing from any of their pages is kept.
