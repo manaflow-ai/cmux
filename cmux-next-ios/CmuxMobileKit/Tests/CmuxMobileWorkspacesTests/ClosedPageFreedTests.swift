@@ -86,7 +86,13 @@ import UIKit
 
         #expect(await openAndClose(["ws-cmux"], store, path, canaries, in: window), "the workspace page never showed")
         #expect(canaries.count > 0)
-        #expect(canaries.alive == 0, "\(canaries.alive) of \(canaries.count) pages still held after Back")
+        // Diagnostic B2f-2, not for merge: does the page go later, or never?
+        let held = canaries.alive, clock = ContinuousClock(), began = clock.now
+        while canaries.alive != 0, began.duration(to: clock.now) < .seconds(45) {
+            window.rootViewController?.view.layoutIfNeeded()
+            try? await Task.sleep(for: .milliseconds(10)) // test: lets a late teardown run
+        }
+        Issue.record("DIAG close: \(held) held when the wait ended, \(canaries.alive) held \(began.duration(to: clock.now)) later")
     }
 
     /// Three workspaces opened and closed in turn: nothing from any of their pages is kept.
