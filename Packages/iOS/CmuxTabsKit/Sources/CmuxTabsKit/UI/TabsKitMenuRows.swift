@@ -226,6 +226,12 @@ struct OverviewMoreMenu<Source: TabsDataSource>: View, Equatable {
     /// `source`'s identity, compared off the main actor.
     private let sourceID: ObjectIdentifier
 
+    #if DEBUG
+    /// The build counter's name (`MenuBuildProbe`): one grid's, by its source, so a test counts its
+    /// own grid's builds and not another suite's grid open in the same process.
+    static func probe(_ source: Source) -> String { "tabs.grid.more.\(UInt(bitPattern: ObjectIdentifier(source)))" }
+    #endif
+
     init(source: Source, side: CGFloat, glyph: CGFloat, actions: MenuActions<OverviewMenuAction>) {
         self.source = source
         self.side = side
@@ -241,7 +247,7 @@ struct OverviewMoreMenu<Source: TabsDataSource>: View, Equatable {
     var body: some View {
         Menu {
             #if DEBUG
-            let _ = MenuBuildProbe.built("tabs.grid.more")
+            let _ = MenuBuildProbe.built(Self.probe(source))
             #endif
             // The host's menu when it makes one (a workspace's: New Tab, Select Tabs, its own
             // actions, Close All Tabs), else the kit's Close All Tabs.

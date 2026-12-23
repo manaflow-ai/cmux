@@ -41,7 +41,9 @@ import UIKit
         defer { window.isHidden = true }
         // The zoom to the grid and its idle work, before anything is counted.
         await settle(window, frames: 120)
-        let new = MenuBuildProbe.count("tabs.grid.new"), more = MenuBuildProbe.count("tabs.grid.more")
+        // This grid's own More: other suites open grids in the same process.
+        let moreProbe = OverviewMoreMenu<Source>.probe(source)
+        let new = MenuBuildProbe.count("tabs.grid.new"), more = MenuBuildProbe.count(moreProbe)
         #expect(new > 0, "the grid's (+) menu was never built")
         #expect(more > 0, "the grid's More menu was never built")
         // Twenty titles an agent sets on a tab (each re-runs the grid).
@@ -51,8 +53,8 @@ import UIKit
         }
         #expect(MenuBuildProbe.count("tabs.grid.new") == new,
                 "(+) was built \(MenuBuildProbe.count("tabs.grid.new") - new) more times over 20 tab title changes")
-        #expect(MenuBuildProbe.count("tabs.grid.more") == more,
-                "More was built \(MenuBuildProbe.count("tabs.grid.more") - more) more times over 20 tab title changes")
+        #expect(MenuBuildProbe.count(moreProbe) == more,
+                "More was built \(MenuBuildProbe.count(moreProbe) - more) more times over 20 tab title changes")
     }
 }
 #endif
