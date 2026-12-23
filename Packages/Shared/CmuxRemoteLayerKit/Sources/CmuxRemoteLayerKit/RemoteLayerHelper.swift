@@ -38,6 +38,8 @@ public final class RemoteLayerHelper {
     /// called once per surface, never for a process-only hello.
     public typealias Factory = @MainActor (RemoteLayerMessage.SurfaceOpen, RemoteLayerCmux) -> RemoteLayerSurface
     private let makeSurface: Factory?
+    /// The run loop passes and timer all its panes share.
+    let frameClock = RemoteLayerFrameClock()
     private lazy var legacy = RemoteLayerSurface(view: view)
     private(set) var surfaces: [String: RemoteLayerSurface] = [:]
     private var channel: RemoteLayerMainChannel?
