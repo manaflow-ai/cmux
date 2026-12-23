@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "build": "5129368915401",
+  "notes": "notes/5129368915401.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 88049,
+      "title": "perf(cmux-next): accelerate check-menu-metrics, check-concentric-containers, and check-menu-actions",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88031,
+      "title": "perf(cmux-next): eliminate build/bundle/verify fork+exec overhead across 5 hot scripts",
+      "author": "cmux-agents-ci-watch-2[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88042,
+      "title": "perf(acpmux): park peer_starved 10 Hz canary when healthy and skip redundant wake_check timer",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88032,
+      "title": "fix(acpmux): close web-control races in check_dispatch and restore_web_control",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88032/hv-bb7ff8fe2a19-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
