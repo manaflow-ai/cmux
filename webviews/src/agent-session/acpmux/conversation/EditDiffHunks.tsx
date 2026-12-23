@@ -1,6 +1,7 @@
 // An opened edit's lines on @pierre/diffs: the body of an EditDiff card. EditDiff.tsx loads it after
 // the page's first frame, so the page's first script parses without Pierre (bd cx-z9kz0).
 import { useEffect, useMemo, useState } from "react";
+import { observeRootAttributes } from "../../../ui/rootAttributeObserver";
 import { getFiletypeFromFileName, getSingularPatch, setLanguageOverride } from "@pierre/diffs";
 import { FileDiff, WorkerPoolContext } from "@pierre/diffs/react";
 import type { TurnFile } from "../diff";
@@ -56,11 +57,7 @@ export function EditDiffHunks({ file, patches, wrap }: { file: TurnFile; patches
   registerAgentDiffTheme();
   // The pane's theme can switch while the card is open; syntax colors follow it.
   const [themeType, setThemeType] = useState(paneThemeType);
-  useEffect(() => {
-    const theme = new MutationObserver(() => setThemeType(paneThemeType()));
-    theme.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
-    return () => theme.disconnect();
-  }, []);
+  useEffect(() => observeRootAttributes(document, ["data-theme"], () => setThemeType(paneThemeType())), []);
   const options = useMemo(
     () => ({ numbered: diffOptions(true, themeType, wrap), fragment: diffOptions(false, themeType, wrap) }),
     [themeType, wrap],

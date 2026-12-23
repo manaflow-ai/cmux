@@ -1,5 +1,18 @@
+import { observeRootAttributes } from "../../../ui/rootAttributeObserver";
+
 const ACTIVE_CLASS = "is-shimmer-active";
 const CONTINUOUS_CLASS = "is-shimmer-continuous";
+const SHIMMER_ROOT_ATTRIBUTES = [
+  "data-reduced-motion",
+  "data-status-indicators",
+  "data-cmux-motion",
+  "data-agent-motion",
+  "data-cmux-page-hidden",
+  "data-thinking-shimmer",
+  // The continuous period (`--cv-shimmer-period`) lives in the root's style.
+  "style",
+] as const;
+
 const observers = new WeakMap<
   Document,
   {
@@ -7,6 +20,57 @@ const observers = new WeakMap<
     targets: Map<Element, (visible: boolean) => void>;
   }
 >();
+
+type ShimmerEnvironment = {
+  reducedMotion: MediaQueryList | undefined;
+  listeners: Set<() => void>;
+  stop: () => void;
+};
+
+const environments = new WeakMap<Document, ShimmerEnvironment>();
+
+function subscribeEnvironment(
+  document: Document,
+  window: Window & typeof globalThis,
+  onChange: () => void,
+): { reducedMotion: MediaQueryList | undefined; unsubscribe: () => void } {
+  let env = environments.get(document);
+  if (!env) {
+    const listeners = new Set<() => void>();
+    const notify = () => {
+      for (const listener of listeners) listener();
+    };
+    const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+    const stopRoot = observeRootAttributes(document, SHIMMER_ROOT_ATTRIBUTES, notify);
+    document.addEventListener("visibilitychange", notify);
+    reducedMotion?.addEventListener("change", notify);
+    env = {
+      reducedMotion,
+      listeners,
+      stop: () => {
+        stopRoot();
+        document.removeEventListener("visibilitychange", notify);
+        reducedMotion?.removeEventListener("change", notify);
+      },
+    };
+    environments.set(document, env);
+  }
+  env.listeners.add(onChange);
+  const current = env;
+  let active = true;
+  return {
+    reducedMotion: current.reducedMotion,
+    unsubscribe: () => {
+      if (!active) return;
+      active = false;
+      current.listeners.delete(onChange);
+      if (current.listeners.size === 0) {
+        current.stop();
+        if (environments.get(document) === current) environments.delete(document);
+      }
+    },
+  };
+}
 
 function observeVisibility(element: HTMLElement, onVisible: (visible: boolean) => void) {
   const document = element.ownerDocument;
@@ -62,13 +126,13 @@ export function startShimmerCadence(element: HTMLElement, cadence = DEFAULT_SHIM
   const window = document.defaultView;
   if (!window) return () => {};
   const root = document.documentElement;
-  const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
   let visible = false;
   let running = false;
   let initial: number | undefined;
   let active: number | undefined;
   let interval: number | undefined;
   let runningPeriod: number | undefined;
+  let reducedMotion: MediaQueryList | undefined;
 
   const stop = () => {
     running = false;
@@ -113,31 +177,15 @@ export function startShimmerCadence(element: HTMLElement, cadence = DEFAULT_SHIM
       interval = window.setInterval(sweep, everyMs);
     }, firstMs);
   };
+  const env = subscribeEnvironment(document, window, update);
+  reducedMotion = env.reducedMotion;
   const unobserve = observeVisibility(element, (intersecting) => {
     visible = intersecting;
     update();
   });
-  const mutations = new window.MutationObserver(update);
-  mutations.observe(root, {
-    attributes: true,
-    attributeFilter: [
-      "data-reduced-motion",
-      "data-status-indicators",
-      "data-cmux-motion",
-      "data-agent-motion",
-      "data-cmux-page-hidden",
-      "data-thinking-shimmer",
-      // The continuous period (`--cv-shimmer-period`) lives in the root's style.
-      "style",
-    ],
-  });
-  document.addEventListener("visibilitychange", update);
-  reducedMotion?.addEventListener("change", update);
   return () => {
     unobserve();
-    mutations.disconnect();
-    document.removeEventListener("visibilitychange", update);
-    reducedMotion?.removeEventListener("change", update);
+    env.unsubscribe();
     stop();
   };
 }

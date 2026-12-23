@@ -262,5 +262,58 @@ class BloblessGodfilesTests(unittest.TestCase):
         self.assertIn("god type: type Demo/BigType", proc2.stdout + proc2.stderr)
 
 
+    @_fork_case
+    def test_base_skips_fetching_unchanged_over_budget_files(self) -> None:
+        # An unchanged over-budget Rust file and Swift file/type at base need 0 base blob fetches
+        # while a grown sibling file in the same commit is still caught.
+        decl = "struct KeptType {\n" + "".join(f"    let a{i} = {i}\n" for i in range(600)) + "}\n"
+        ext = "extension KeptType {\n" + "".join(f"    func f{i}() {{}}\n" for i in range(450)) + "}\n"
+        base = commit_files(self.src, {
+            "Packages/macOS/CmuxNext/Sources/KeptMod/KeptType.swift": decl,
+            "Packages/macOS/CmuxNext/Sources/KeptMod/KeptType+Ext.swift": ext,
+            "cmux-tui/src/unchanged_big.rs": BIG,
+            "cmux-tui/src/growing_big.rs": BIG,
+        }, "base")
+        head = commit_files(self.src, {
+            "cmux-tui/src/growing_big.rs": BIG + "// grown\n" * 20,
+        }, "grow-one")
+        dst = self.blobless(["--depth=1", base], ["--depth=2", head])
+        git(dst, "checkout", "-q", "--detach", head)
+        before = self.missing_blobs(dst, base)
+        proc = subprocess.run(
+            ["bash", str(SCRIPT), "--base", base, str(dst / "Packages/macOS/CmuxNext")],
+            cwd=dst, env={**ENV, "GODFILES_NO_BLAME": "1"}, capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("growing_big.rs", proc.stdout)
+        self.assertNotIn("god file: cmux-tui/src/unchanged_big.rs", proc.stdout)
+        self.assertNotIn("god type: type KeptMod/KeptType", proc.stdout)
+        fetched = before - self.missing_blobs(dst, base)
+        # Only growing_big.rs changed, so at most 1 base blob is fetched (0 for unchanged_big.rs & KeptMod).
+        self.assertLessEqual(fetched, 1, f"fetched {fetched} base blobs despite only 1 changed file")
+
+
+    @_fork_case
+    def test_base_fast_path_handles_delete_plus_add_in_blobless_clone(self) -> None:
+        # Without --no-renames, git diff under GIT_NO_LAZY_FETCH=1 can fail or fetch blobs
+        # on delete+add when rename detection tries to read the deleted file's base blob.
+        base = commit_files(self.src, {
+            "cmux-tui/src/unchanged_big.rs": BIG,
+            "cmux-tui/src/old_removed.rs": "fn legacy() {}\n" * 40,
+            "Packages/macOS/CmuxNext/.keep": "",
+        }, "base")
+        (self.src / "cmux-tui/src/old_removed.rs").unlink()
+        head = commit_files(self.src, {
+            "cmux-tui/src/new_added.rs": "fn fresh() {}\n" * 40,
+        }, "delete-and-add")
+        dst = self.blobless(["--depth=1", base], ["--depth=2", head])
+        git(dst, "checkout", "-q", "--detach", head)
+        before = self.missing_blobs(dst, base)
+        proc, fetches = self.run_check(dst, "--base", base, "--only", "rust")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(fetches, 0, f"expected 0 lazy fetches on delete+add with unchanged debt, got {fetches}")
+        self.assertEqual(before - self.missing_blobs(dst, base), 0)
+
+
 if __name__ == "__main__":
     unittest.main()
