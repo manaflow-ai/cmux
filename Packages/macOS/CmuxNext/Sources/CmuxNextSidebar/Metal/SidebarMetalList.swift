@@ -64,10 +64,10 @@ final class SidebarMetalList {
     private var lastHidden: Set<SidebarRowKey> = []
     /// The held rows' hover and drop marks at the last flush (`rowMarks`).
     private(set) var lastMarks: [SidebarRowKey: UInt8] = [:]
-    /// An accessibility client read the list (`accessibilityRead`): it realizes its row views as today (drawing nothing).
-    private(set) var realizesRows = false
-    /// When an accessibility client last read the list's children (`accessibilityRead`).
-    private(set) var accessibilityReadAt: CFTimeInterval = 0
+    /// An accessibility client read the list (`SidebarMetalAccessibilityHold`): it realizes its row views as today (drawing nothing).
+    var realizesRows = false
+    /// How long an accessibility client's read keeps the rows' views (`SidebarMetalAccessibilityHold`).
+    lazy var accessibilityHold = SidebarMetalAccessibilityHold(owner: self)
     private var hasRows = false
     /// The layout rows the last snapshot holds (`SidebarMetalWindow`).
     private(set) var held = SidebarMetalWindow(rows: 0..<0, top: 0, bottom: 0)
@@ -263,46 +263,6 @@ final class SidebarMetalList {
         guard let clip = list?.enclosingScrollView?.contentView, canvas.frame != clip.frame else { return }
         canvas.frame = clip.frame
         clipMoved()
-    }
-
-    /// An accessibility client (VoiceOver, a UI test, a password manager or window tool) read the list's children: the
-    /// list realizes its row views as today, so it reads the same elements, labels and actions; they still draw nothing.
-    /// They stay while VoiceOver runs or reads keep coming, and go `accessibilityHold` seconds after the last read
-    /// (`releaseAccessibilityRows`).
-    /// Regression: the first read realized the rows for good, so any client that once looked at the window left the
-    /// Metal list doing today's per-row work as well as its own (verifier pass 1, item 9).
-    func accessibilityRead() {
-        accessibilityReadAt = CACurrentMediaTime()
-        guard !realizesRows, let list else { return }
-        realizesRows = true
-        list.realizeVisibleRows()
-        scheduleAccessibilityRelease()
-    }
-
-    /// How long the rows' views stay after an accessibility client's last read.
-    static let accessibilityHold: CFTimeInterval = 10
-    /// Whether VoiceOver runs (tests set it).
-    static var voiceOverIsOn: () -> Bool = { NSWorkspace.shared.isVoiceOverEnabled }
-
-    private func scheduleAccessibilityRelease() {
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.accessibilityHold) { [weak self] in
-            self?.releaseAccessibilityRows()
-        }
-    }
-
-    /// Gives the rows' views back once no client has read the list for `accessibilityHold` and VoiceOver is off;
-    /// otherwise looks again later. Returns whether it gave them back.
-    @discardableResult
-    func releaseAccessibilityRows(now: CFTimeInterval = CACurrentMediaTime()) -> Bool {
-        guard realizesRows, let list else { return false }
-        guard !Self.voiceOverIsOn(), now - accessibilityReadAt >= Self.accessibilityHold else {
-            scheduleAccessibilityRelease()
-            return false
-        }
-        realizesRows = false
-        list.realizeVisibleRows()
-        statesChanged()
-        return true
     }
 
     // MARK: Flush

@@ -154,22 +154,20 @@ struct SidebarMetalTemplatesTests {
         let run = Run(metal: true, height: 520)
         defer { run.close() }
         let metal = try #require(run.list.metal, "the Metal list did not attach")
-        let voiceOver = SidebarMetalList.voiceOverIsOn
-        defer { SidebarMetalList.voiceOverIsOn = voiceOver }
-        SidebarMetalList.voiceOverIsOn = { false }
+        let hold = metal.accessibilityHold
+        hold.voiceOverIsOn = { false }
         metal.flush()
         let before = run.list.rowViews.count
         _ = run.list.accessibilityChildren()
         #expect(metal.realizesRows)
         #expect(run.list.rowViews.count > before, "a read made no row views to read")
-        let read = metal.accessibilityReadAt
-        #expect(!metal.releaseAccessibilityRows(now: read + SidebarMetalList.accessibilityHold / 2),
-                "the views went while the client was still reading")
-        SidebarMetalList.voiceOverIsOn = { true }
-        #expect(!metal.releaseAccessibilityRows(now: read + SidebarMetalList.accessibilityHold * 3),
-                "the views went while VoiceOver runs")
-        SidebarMetalList.voiceOverIsOn = { false }
-        #expect(metal.releaseAccessibilityRows(now: read + SidebarMetalList.accessibilityHold + 1))
+        let read = try #require(hold.readAt)
+        let span = SidebarMetalAccessibilityHold.hold
+        #expect(!hold.release(at: read + span / 2), "the views went while the client was still reading")
+        hold.voiceOverIsOn = { true }
+        #expect(!hold.release(at: read + span * 3), "the views went while VoiceOver runs")
+        hold.voiceOverIsOn = { false }
+        #expect(hold.release(at: read + span + .seconds(1)))
         #expect(!metal.realizesRows)
         metal.flush()
         #expect(run.list.rowViews.count == before, "\(run.list.rowViews.count) row views after the hold, \(before) before the read")
