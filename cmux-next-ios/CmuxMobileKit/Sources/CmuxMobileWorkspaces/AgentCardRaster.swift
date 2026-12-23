@@ -134,15 +134,8 @@ final class AgentCardRasterizer: NSObject {
     /// The pictures on disk; nil: none are kept (tests of the pictures in memory).
     let kept: AgentCardKeptPictures?
 
-    /// The main thread's share the pictures take (`DrawingDuty`): the app passes
-    /// `AgentCardRasterizer.share`; 1 (tests) draws on every frame.
-    private var duty: DrawingDuty
-    /// A fifth: with a picture at 85 to 125 ms, one about every half second at most.
-    static let share = 0.2
-
-    init(limit: Int = 20, pictures: AgentCardPictureStore? = nil, memoryPressure: MemoryPressure = .shared, share: Double = 1) {
+    init(limit: Int = 20, pictures: AgentCardPictureStore? = nil, memoryPressure: MemoryPressure = .shared) {
         self.limit = limit
-        duty = DrawingDuty(share: share)
         kept = pictures.map(AgentCardKeptPictures.init)
         super.init()
         memoryPressure.register(self) { [weak self] in self?.relieveMemoryPressure() }
@@ -226,7 +219,7 @@ final class AgentCardRasterizer: NSObject {
         // A picture is 85 to 125 ms of the main thread: none starts while the person touches the
         // screen or just did (`TabsKitTouchQuiet`), so a Done or a card tapped on the resting grid
         // is not answered behind one. The link stays and draws once the screen is quiet.
-        guard TabsKitTouchQuiet.isQuiet, duty.allows(now: CACurrentMediaTime()) else { return }
+        guard TabsKitTouchQuiet.isQuiet else { return }
         let next: (AgentCardFeed, AgentCardRasterKey)?
         if let first = queue.first {
             next = first
@@ -268,10 +261,9 @@ final class AgentCardRasterizer: NSObject {
             owners[id] = nil
             return
         }
-        let start = CACurrentMediaTime()
-        let image = AgentChatPreview.drawing(hold, { Self.render(feed, key) })
-        duty.drew(from: start, to: CACurrentMediaTime())
-        if let image { show(feed, key, image) }
+        if let image = AgentChatPreview.drawing(hold, { Self.render(feed, key) }) {
+            show(feed, key, image)
+        }
     }
 
     /// `image` was drawn for `key`: the card shows it, and it goes to disk. A kept picture a

@@ -1,7 +1,6 @@
 #if os(iOS)
 import CmuxMobileAgentChat
 import CmuxMobileModel
-import CmuxTabsKit
 import Foundation
 import QuartzCore
 
@@ -33,12 +32,6 @@ extension WorkspaceTabsSource {
                 await Self.mainRunLoopAtRest()
                 guard let self, !Task.isCancelled else { return }
                 guard self.cardsAheadConditions.mayRun else { break }
-                // A picture is 85 to 125 ms of the main thread: none while the person touches
-                // the screen or just did (`TabsKitTouchQuiet`), so a tap is never answered behind one.
-                guard TabsKitTouchQuiet.isQuiet else {
-                    delay = .milliseconds(Int((TabsKitTouchQuiet.untilQuiet * 1000).rounded(.up)) + 1)
-                    continue
-                }
                 switch self.drawOneCardAhead(now: CACurrentMediaTime()) {
                 case .drew: delay = AgentCardsAhead.between
                 case .wait(let seconds): delay = .milliseconds(Int((seconds * 1000).rounded(.up)))
