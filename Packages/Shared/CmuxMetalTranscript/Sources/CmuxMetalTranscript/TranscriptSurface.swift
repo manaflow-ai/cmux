@@ -152,7 +152,7 @@ public final class TranscriptSurface {
         let anchor = viewport.anchorBlock
         let before = document.totalHeight
         let firstBlock = document.firstBlock(ofItem: index)
-        let oldBlocks = document.itemRange(ofItem: index)
+        let oldBlocks = document.itemRange(ofItem: index), held = held(by: oldBlocks)
         document.replaceItem(at: index, with: item)
         hoveredControl = nil // block indices after the edit moved
         (hoveredLink, hoveredWords) = (nil, nil)
@@ -164,7 +164,11 @@ public final class TranscriptSurface {
         drag = drag?.replacingBlocks(oldBlocks, with: document.itemRange(ofItem: index).count)
         caret = caret?.replacingBlocks(oldBlocks, with: document.itemRange(ofItem: index).count)
         visibleChanged()
-        if firstBlock < anchor { viewport.applyHeightChange(block: firstBlock, delta: document.totalHeight - before, anchor: anchor) }
+        if let held {
+            restore(held, near: index..<(index + 1))
+        } else if firstBlock < anchor {
+            viewport.applyHeightChange(block: firstBlock, delta: document.totalHeight - before, anchor: anchor)
+        }
         viewport.contentChanged()
         needsDraw = true
     }

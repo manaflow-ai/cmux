@@ -321,15 +321,15 @@ public final class TranscriptViewport {
     }
 
     /// Puts the reader back after `document.setItems`: at the bottom if they followed it, else on the first of
-    /// their marks still there, at the same distance into it (not following the bottom).
-    public func restore(_ anchor: ReadingAnchor) {
+    /// their marks still there, at the same distance into it (not following the bottom). `places`: the only items it can be among.
+    public func restore(_ anchor: ReadingAnchor, among places: Range<Int>? = nil) {
         restored = nil
         guard !anchor.followsBottom else { scrollToBottom(); return }
         followsBottom = false
         let wanted = Set(anchor.marks.map(\.id))
         var found: [String: Int] = [:]
-        for (index, item) in document.items.enumerated() where wanted.contains(item.id) && found[item.id] == nil {
-            found[item.id] = index
+        for index in places ?? document.items.indices where wanted.contains(document.items[index].id) && found[document.items[index].id] == nil {
+            found[document.items[index].id] = index
         }
         for mark in anchor.marks {
             guard let item = found[mark.id] else { continue }

@@ -42,6 +42,7 @@ struct AgentPaneMetalPageLaunchTests {
         /// Where the view stands, of what.
         func stands() -> [Double] {
             let viewport = side.view.surface.viewport
+            viewport.contentChanged() // ``AgentPaneMetalPageReplay/rows`` laid rows out without it, which nothing in the app does
             _ = viewport.frame()
             return [viewport.offset, viewport.height, chat.document.totalHeight] + chat.document.items.indices.map { chat.document.top(of: chat.document.firstBlock(ofItem: $0)) }
         }

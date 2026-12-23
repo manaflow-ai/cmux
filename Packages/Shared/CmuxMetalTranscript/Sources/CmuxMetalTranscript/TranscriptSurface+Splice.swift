@@ -8,7 +8,7 @@ extension TranscriptSurface {
         let anchor = viewport.anchorBlock, before = document.totalHeight
         let start = range.lowerBound < document.items.count ? document.firstBlock(ofItem: range.lowerBound) : document.blockCount
         let end = range.upperBound < document.items.count ? document.firstBlock(ofItem: range.upperBound) : document.blockCount
-        let blocks = document.blockCount
+        let blocks = document.blockCount, held = held(by: start..<end)
         document.splice(range, with: items)
         let count = document.blockCount - blocks + (end - start)
         hoveredControl = nil // block indices after the edit moved
@@ -20,9 +20,24 @@ extension TranscriptSurface {
         visibleChanged()
         // Rows put in or changed over the reader's top row push it down by what they add; the row itself changed in
         // place keeps its top.
-        if end <= anchor { viewport.applyHeightChange(block: start, delta: document.totalHeight - before, anchor: anchor + 1) }
+        if let held {
+            restore(held, near: range.lowerBound..<(range.lowerBound + items.count))
+        } else if end <= anchor {
+            viewport.applyHeightChange(block: start, delta: document.totalHeight - before, anchor: anchor + 1)
+        }
         viewport.contentChanged()
         setNeedsDraw()
+    }
+
+    /// The reader's place, when the block at the view's top is one of `edited`. That row may come back with others put in over it: it is
+    /// sent again for the gap over it as a chat's older rows come in, and the reader was left at the oldest of those instead.
+    func held(by edited: Range<Int>) -> TranscriptViewport.ReadingAnchor? {
+        !viewport.followsBottom && edited.contains(viewport.anchorBlock) ? viewport.readingAnchor : nil
+    }
+
+    /// Puts the reader back after an edit that left items `edited` where the row they were on was.
+    func restore(_ held: TranscriptViewport.ReadingAnchor, near edited: Range<Int>) {
+        viewport.restore(held, among: max(0, edited.lowerBound - 8)..<min(document.items.count, edited.upperBound + 8))
     }
 
     /// Leaves `range` of item `index` are `new` now (``TranscriptDocument/replaceLeaves(ofItem:_:with:)``).
