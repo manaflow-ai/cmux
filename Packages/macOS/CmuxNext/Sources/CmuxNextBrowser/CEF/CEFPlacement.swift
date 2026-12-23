@@ -5,8 +5,6 @@ import CoreGraphics
 nonisolated struct CEFPlacement: Equatable, Sendable {
     var disposition: BrowserNewTabDisposition
     var bounds: CGRect?
-    /// The page whose window request this is (a Shift-click), 0 for none: the tab Chromium then makes names no opener.
-    var opener: Int32 = 0
 
     /// The popup features to use: the renderer's (OnBeforePopup, reported
     /// at creation), whose zero x and y mean the page gave no position,

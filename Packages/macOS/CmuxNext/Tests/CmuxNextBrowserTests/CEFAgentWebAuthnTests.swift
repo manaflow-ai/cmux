@@ -214,16 +214,21 @@ extension CEFSparePageSuites {
             #expect(SpareSpy.webAuthnModes.map { [$0.browser, $0.mode] } == [[10, 1], [11, 1]])
         }
 
-        /// SECURITY: a Shift-click's tab names no opener at all: the window request it came from does.
-        @Test func aShiftClicksTabIsRefusedToo() throws {
+        /// SECURITY: a Shift-click's tab too. The shim names its page and no disposition, so it opens as its window request
+        /// said (the queue), and the refusal never comes from that queue: another tab's entry can be first in it.
+        @Test func aShiftClicksTabIsRefusedAndOpensAsItsRequestSaid() async throws {
             let (runtime, root) = try Fixture.runtime()
             defer { Fixture.tearDown(runtime, root) }
             let (_, tab, _) = try Fixture.liveHost(runtime)
             tab.markAgentDriven()
-            runtime.placements.record(window: 1, CEFPlacement(disposition: .foregroundTab, opener: 10))
+            runtime.placements.record(window: 1, CEFPlacement(disposition: .backgroundTab))
+            runtime.handle(.afterCreated(browser: 11, request: 0, window: 0, created: .none))
+            let link = "https://github.com/sessions/sudo"
+            runtime.handle(CEFShimEvent(kind: 17, browser: 11, request: -1, a: 1, b: Int64(10) << 32 | 1 << 16, s1: link, s2: ""))
             SpareSpy.windows[11] = 1
-            runtime.handle(.afterCreated(browser: 11, request: 0, window: 1, created: .none))
-            #expect(try #require(runtime.tabsByBrowser[11]).webAuthnRefused)
+            runtime.handle(CEFShimEvent(kind: 16, browser: 11, request: CEFForkTabEvent.inserted.rawValue, a: 1, b: 0, s1: "", s2: ""))
+            #expect(try await CEFAdoptedTabLoadingTests.adopted(11, runtime).webAuthnRefused)
+            #expect(runtime.placements.take(window: 1) == nil, "the tab took its request's placement")
             #expect(SpareSpy.webAuthnModes.map { [$0.browser, $0.mode] } == [[10, 1], [11, 1]])
         }
 

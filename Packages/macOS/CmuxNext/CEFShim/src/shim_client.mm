@@ -602,11 +602,16 @@ class Client : public CefClient,
   // (TakeInsertedCreatedBy; AFTER_CREATED, TakePopup, when it has a URL
   // already), so the App opens it as the click asked, a background tab for a
   // Command-click as in Chrome.
+  // A Shift-click (NEW_WINDOW) is kept for its page alone: its window request
+  // already says how it opens, so the record gives no disposition (UNKNOWN).
+  // The App refuses passkeys in a tab that a refused page opened.
   // Chromium goes on as it decides.
   bool OnOpenURLFromTab(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame>, const CefString& target_url,
                         WindowOpenDisposition target_disposition, bool user_gesture) override {
     if (target_disposition == CEF_WOD_NEW_BACKGROUND_TAB || target_disposition == CEF_WOD_NEW_FOREGROUND_TAB) {
       RememberLinkOpen(browser->GetIdentifier(), target_url.ToString(), target_disposition, user_gesture);
+    } else if (target_disposition == CEF_WOD_NEW_WINDOW) {
+      RememberLinkOpen(browser->GetIdentifier(), target_url.ToString(), CEF_WOD_UNKNOWN, user_gesture);
     }
     return false;
   }
