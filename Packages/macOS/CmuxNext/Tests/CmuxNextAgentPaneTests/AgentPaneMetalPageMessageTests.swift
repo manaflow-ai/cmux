@@ -38,16 +38,21 @@ struct AgentPaneMetalPageMessageTests {
 
     /// The line's box is 20 tall, 16 under the card, and a one-line row's words 21 under its own top, 8 under what is over it.
     @Test func theNextRowStandsWhereThePageHasIt() throws {
-        #expect(try drop([Self.details([:])]) == 16 + 20 + 8 + 21)
+        let line = 16.0 + 20, next = 8.0 + 21, card = 2.0 + 70
+        let closed = try drop([Self.details([:])])
+        #expect(closed == line + next)
         // Raw opens to rows of its own, right under it.
-        #expect(try drop([Self.details(["open": true])]) == 16 + 20 + 8 + 21)
+        let raw = try drop([Self.details(["open": true])])
+        #expect(raw == line + next)
         // Three lines in their card, 2 under the line's box.
-        #expect(try drop([Self.details(["open": true, "text": "one\ntwo\nthree"])]) == 16 + 20 + 2 + 70 + 8 + 21)
+        let long = try drop([Self.details(["open": true, "text": "one\ntwo\nthree"])])
+        #expect(long == line + card + next)
     }
 
     /// What came of a reply, under its message: small words of their own, 16 a line.
     @Test func whatCameOfAReplyIsOneSmallLine() throws {
-        #expect(try drop([Room.row("m:note", "note", ["look": "aside", "label": "Replied", "above": 4])]) == 4 + 16 + 8 + 21)
+        let under = try drop([Room.row("m:note", "note", ["look": "aside", "label": "Replied", "above": 4])]), row = 4.0 + 16, next = 8.0 + 21
+        #expect(under == row + next)
     }
 
     /// A chat with that message open, in a pane with Metal only, its page the pane's size.
@@ -91,7 +96,8 @@ struct AgentPaneMetalPageMessageTests {
         #expect(abs(width * Double(zoom) - Double(column.upperBound - column.lowerBound - 16)) < 0.02)
         // The row after it is 8 under its foot, 6 under the card.
         let top = chat.document.top(of: chat.document.firstBlock(ofItem: 2)), next = chat.document.firstBlock(ofItem: 3)
-        #expect(chat.document.top(of: next) + Double(try #require(chat.document.laidBlock(next).block.lines.first).origin.y) - top == 6 + 62.5 + 8 + 21)
+        let words = Double(try #require(chat.document.laidBlock(next).block.lines.first).origin.y), room = 6 + 62.5 + 8 + 21
+        #expect(chat.document.top(of: next) + words - top == room)
         // Sent or cancelled, its row goes, and the page is told that nothing is shown.
         let gone: Json = ["op": "splice", "at": 2, "remove": 1, "rows": []]
         await chat.takes(try AgentPaneMetalStreamReplay.frame(["s": chat.session, "g": 1, "n": 1, "count": 3, "ops": [gone]]))

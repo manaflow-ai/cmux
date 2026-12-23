@@ -19,8 +19,11 @@ struct MessageDetailsTests {
 
     /// The line and its room are 38, the card's paddings 16, and 7 stand under it. Twelve lines fit 240, thirteen do not.
     @Test func aLongOneIsStoppedAt240() throws {
-        let heights = try [3, 12, 13, 40].map { Boxes.callHeight(try Boxes.view(Self.details($0))) }
-        #expect(heights == [38 + 70 + 7, 38 + 232 + 7, 38 + 240 + 7, 38 + 240 + 7])
+        let around = 38.0 + 7, card: [(lines: Int, height: Double)] = [(3, 70), (12, 232), (13, 240), (40, 240)]
+        for (lines, height) in card {
+            let drawn = Boxes.callHeight(try Boxes.view(Self.details(lines)))
+            #expect(drawn == around + height, "\(lines) lines")
+        }
         #expect(Boxes.shown(try Boxes.view(Self.details(12))).band == nil)
     }
 
