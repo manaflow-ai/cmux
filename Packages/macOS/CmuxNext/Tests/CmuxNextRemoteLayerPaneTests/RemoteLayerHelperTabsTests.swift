@@ -46,6 +46,7 @@ struct RemoteLayerHelperTabsTests {
         let launcher = Stand.StandInLauncher(preview: preview, standing: standing(helper))
         let runtime = RemoteLayerHelperRuntime(source: Stand.source, launcher: launcher, clock: clock)
         runtime.owner = panes
+        launcher.keep(panes)
         return (runtime, launcher)
     }
 
@@ -84,6 +85,7 @@ struct RemoteLayerHelperTabsTests {
             helper.messages.lazy.compactMap { if case .tabsStatus(let status) = $0, status.id == id { status.tabs } else { nil } }.first
         }
         try await Stand.until { answer() != nil }
+        #expect(answer()?.keys.sorted() == Set(links).sorted(), "every link asked about is answered")
         return try #require(answer())
     }
 

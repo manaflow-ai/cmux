@@ -2925,7 +2925,12 @@ def decide(state, t, candidate, bisect, supported_parts, github_busy, measurable
         cur["bench_asked"] = bench  # note_host_refusal reads the host asked
     else:
         cur.pop("bench_asked", None)
-    if github_busy and fleet and not bench_only and not bench_refusing:
+    # When the public hosts feed is unavailable there is no safe worker name to pin in the request.  The
+    # controller route can still place an unpinned request on any idle measure worker, so keep the Mac part
+    # moving instead of treating an unread feed as a busy bench.  This is deliberately limited to the controller
+    # route and a missing worker list.  A readable feed with no eligible bench worker keeps the existing wait.
+    unpinned_controller = controller_route and not BENCH_HOSTS and host_whys is None
+    if github_busy and fleet and not bench_only and not bench_refusing and not unpinned_controller:
         fleet = ""
         start_yield(cur, t)  # the wait does not count against ABANDON_HOURS
         cur.setdefault("host_asked_since", iso(t))  # ...but it counts for give_up_host (the bench host) and no_host_for_tip
@@ -3039,8 +3044,8 @@ def host_whys_from(raw):
 
 
 def controller_hosts_feed(url=None, timeout=10):
-    """The controller's hosts feed answer, or None when it was not read (no route yet, a timeout, a bad answer): then
-    nothing changes, tip_pin_host pins and give_up_host waits as before."""
+    """The controller's hosts feed answer, or None when it was not read (no route yet, a timeout, a bad answer).
+    Callers keep existing host state on a missing feed; an unpinned controller request may still proceed."""
     try:
         return http_json(url or os.environ.get("PERF_CRON_HOSTS_URL") or CONTROLLER_HOSTS_URL, timeout=timeout)
     except (OSError, ValueError, urllib.error.URLError) as error:

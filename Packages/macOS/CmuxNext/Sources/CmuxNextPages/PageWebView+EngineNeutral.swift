@@ -134,9 +134,8 @@ extension PageWebView {
     /// ``clearAreaSnapshot()`` with every part of the page in it.
     private func wholeClearAreaSnapshot() async -> NSImage? {
         guard let page = chromiumSession?.page else { return try? await webViewIfLoaded?.takeSnapshot(configuration: nil) }
-        tracePicture("ask", "png-clear")
-        let json = try? await page.devTools("Page.captureScreenshot", params: Self.clearAreaSnapshotParams)
-        tracePicture("reply", "png-clear")
+        let heldAway = holdAwayDrawing(); defer { if heldAway { releaseAwayDrawing() } }
+        tracePicture("ask", "png-clear"); let json = try? await page.devTools("Page.captureScreenshot", params: Self.clearAreaSnapshotParams); tracePicture("reply", "png-clear")
         guard let json, let data = await Self.screenshotData(json) else { return nil }
         return await chromiumPicture(data)
     }

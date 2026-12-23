@@ -694,7 +694,7 @@ def _compile_key_regex_anchored(keys: set[str]) -> tuple[re.Pattern[str] | None,
 
     core = _emit_trie(trie)
     quoted = re.compile(r"""["'`]""" + core + r"""["'`]""")
-    tsx = re.compile(r"""(?:["'`]|>[ \t]*)""" + core + r"""(?:["'`]|[ \t]*<)""")
+    tsx = re.compile(r"""(?:["'`]|>[^\S\r\n]*)""" + core + r"""(?:["'`]|[^\S\r\n]*<)""")
     return quoted, tsx, other_keys
 
 
@@ -1887,7 +1887,6 @@ def _input_blocks_for_file(
             continue
         body = lines[first:last + 1]
         decls: list[tuple[str, str]] = []
-        derived: set[str] = set()
         for i, line in enumerate(body):
             if "var" not in line and "let" not in line and "const" not in line:
                 continue
@@ -1895,13 +1894,14 @@ def _input_blocks_for_file(
             if not m or not BOOLEAN_SHAPE.search(m.group(0)):
                 continue
             rest = m.group(2) + " " + (body[i + 1] if i + 1 < len(body) and len(m.group(2).strip()) < 3 else "")
-            if LINK_CONDITION.search(rest):
-                derived.add(m.group(1))
-            else:
-                decls.append((m.group(1), rest))
-        if derived and decls:
+            decls.append((m.group(1), rest))
+        derived: set[str] = set()
+        for _round in range(2):
             for dname, rest in decls:
-                if any(re.search(rf"\b{re.escape(d)}\b", rest) for d in derived):
+                if dname not in derived and (
+                    LINK_CONDITION.search(rest)
+                    or any(re.search(rf"\b{re.escape(d)}\b", rest) for d in derived)
+                ):
                     derived.add(dname)
         derived_re = re.compile(r"\b(" + "|".join(map(re.escape, sorted(derived))) + r")\b") if derived else None
         for i in cand_offsets:

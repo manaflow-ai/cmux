@@ -88,9 +88,7 @@ final class RemoteLayerPageService: InternalPageProvider, DaemonTabPage {
         guard let pane = named == nil ? services.windows.active?.content?.pageTabPane ?? services.windows.controllers.first?.content?.pageTabPane : shown ?? held.flatMap({ services.paneController(for: $0.pane) }) else {
             guard let (daemon, model) = held else { return RemoteLayerControlMethods.noPane(named) }
             panes.prepare(key, source: source)
-            if let window = services.windows.active ?? services.windows.controllersActingFirst.first,
-               services.pages.openStoreTab(.remoteLayer, in: model, of: daemon, services: services, controller: nil, window: window, focus: false, key: key) != nil { return RemoteLayerControlMethods.parked(key) }
-            services.pages.open(.remoteLayer, in: model.id, of: daemon.store, key: key)
+            if (services.windows.active ?? services.windows.controllersActingFirst.first).flatMap({ services.pages.openStoreTab(.remoteLayer, in: model, of: daemon, services: services, controller: nil, window: $0, focus: false, key: key) }) == nil { services.pages.open(.remoteLayer, in: model.id, of: daemon.store, key: key) }
             return RemoteLayerControlMethods.parked(key)
         }
         let focus = (params["focus"] as? Bool) == true

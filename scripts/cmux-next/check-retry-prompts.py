@@ -470,7 +470,7 @@ def _compile_key_trie_bytes_pair(
 
     core = _emit(trie)
     quoted = re.compile(b"[\"\x27`]" + core + b"[\"\x27`]")
-    tsx = re.compile(b"(?:[\"\x27`]|(?:>|\\*/)[ \t]*)" + core + b"(?![A-Za-z0-9_.\\-])")
+    tsx = re.compile(b"(?:[\"\x27`]|(?:>|\\*/)(?:[ \t\f\v\x1c-\x1f]|[\xc2-\xf4][\x80-\xbf]{1,3})*)" + core + b"(?![A-Za-z0-9_.\\-])")
     return quoted, tsx
 
 

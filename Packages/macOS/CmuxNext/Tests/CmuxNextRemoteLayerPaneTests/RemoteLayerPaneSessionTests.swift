@@ -59,6 +59,7 @@ struct RemoteLayerPaneSessionTests {
         let previewNotSealed: Bool
         /// What a refused start throws (``refuseStarts()``).
         private let refusal = Mutex<(any Error)?>(nil)
+        private let kept = Mutex<(any Sendable)?>(nil)
 
         /// The app each start reports its code is (nil: a bare executable).
         let app: String?
@@ -73,6 +74,9 @@ struct RemoteLayerPaneSessionTests {
             self.previewNotSealed = previewNotSealed
             self.app = app
         }
+
+        /// Keeps `object` as long as this launcher, so as long as its runtime: a runtime holds its panes weakly.
+        func keep(_ object: any Sendable) { kept.withLock { $0 = object } }
 
         /// Every start from now on throws `error`, as the real launcher refuses code the person has not added.
         func refuse(with error: any Error) { refusal.withLock { $0 = error } }
