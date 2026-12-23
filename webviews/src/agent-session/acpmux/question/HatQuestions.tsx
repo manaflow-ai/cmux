@@ -33,6 +33,7 @@ import { experimentArm } from "../../../experiments/experiment";
 import { DismissButton } from "../../../ui/DismissButton";
 import { useAnswerHold } from "../answerHold";
 import { useT } from "../i18n";
+import { observeResize } from "../sharedResizeObserver";
 import { Icon } from "../icons/Icon";
 import { TAG_KEY } from "./askTag";
 import { NeedsYouMark } from "../needsYou/NeedsYouMark";
@@ -140,9 +141,7 @@ function HatQuestionsView({
     const question = element.closest<HTMLElement>(".acpmux-hat-questions__question") ?? element;
     const measure = () => setOverflows(hasCutText(question));
     measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(question);
-    return () => observer.disconnect();
+    return observeResize(question, measure);
   }, [shown?.id, shown?.prompt, shown?.detail, shown?.who, shown?.about, whole]);
 
   // The band's height follows its content's, eased; zero while leaving or before it arrives.
@@ -174,9 +173,7 @@ function HatQuestionsView({
     if (!present || !element) return;
     const measure = () => setHeight(element.offsetHeight);
     measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
+    return observeResize(element, measure);
   }, [present]);
   // Its first frame draws at zero height, the next eases to the content's: it arrives, never pops.
   useEffect(() => {

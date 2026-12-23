@@ -21,6 +21,7 @@ import { Dialog } from "../../../ui/Dialog";
 
 import { belowTabRowStyle, useTabRow } from "../header/tabRow";
 import { useT } from "../i18n";
+import { observeResize } from "../sharedResizeObserver";
 import { Close, Expand, OpenTab, PlayTriangle } from "../conversation/icons";
 import { callChipHost } from "./host";
 import { usePathInfo, useReplyPolicy } from "./linkStore";
@@ -229,9 +230,7 @@ export function MediaPlayer({
     // If they cannot fit, reserve an action row above the player, including before playback.
     const update = () => setShort(video.getBoundingClientRect().height < 126);
     update();
-    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(update);
-    observer?.observe(video);
-    return () => observer?.disconnect();
+    return observeResize(video, update);
   }, [kind]);
   if (kind === "audio")
     return (

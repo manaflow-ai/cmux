@@ -5,6 +5,7 @@
 // the edge that has more past it. The header's Expand shows only while the well holds more than it shows.
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useT } from "../i18n";
+import { observeResize } from "../sharedResizeObserver";
 import { Button } from "../../../ui/Button";
 import { Tooltip } from "../../../ui/Tooltip";
 import { Surface } from "../../../ui/surface/Surface";
@@ -53,12 +54,10 @@ export function AskWell({
     measure();
     element.addEventListener("scroll", measure, { passive: true });
     // The content grows after mount (a diff paints in a later frame): the well itself keeps its height.
-    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(measure);
-    observer?.observe(element);
-    if (element.firstElementChild) observer?.observe(element.firstElementChild);
+    const stopResize = observeResize([element, element.firstElementChild], measure);
     return () => {
       element.removeEventListener("scroll", measure);
-      observer?.disconnect();
+      stopResize();
       onOverflow?.(false);
     };
   }, [expanded, kind, onOverflow]);

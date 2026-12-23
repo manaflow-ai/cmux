@@ -8,6 +8,7 @@
 import type { ReactNode } from "react";
 import { useContext, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type Translate, usePaneLanguage, useT } from "../i18n";
+import { observeResize } from "../sharedResizeObserver";
 import { intl } from "../../../ui/intl";
 import type { AcpmuxActivity } from "../model";
 import { AgentCard } from "../subagents/AgentCard";
@@ -238,7 +239,7 @@ function StartedCard({ call, tool }: { call: Extract<SubsessionCall, { tool: "st
 
 /// Markdown cut to its first three lines, with a toggle to show the rest when there is more (a
 /// prompt's "Show prompt"). Whether there is more is measured: the pane's width decides the wrap,
-/// so a resize can bring the toggle in or take it away (one observer per cut, gone with it).
+/// so a resize can bring the toggle in or take it away (shared per-window observer, released on unmount).
 /// Keep the reader's choice when the card closes or the transcript virtualizes this result.
 export function Cut({ text, prompt, disclosureKey }: { text: string; prompt?: boolean; disclosureKey: string }) {
   const t = useT();
@@ -255,10 +256,7 @@ export function Cut({ text, prompt, disclosureKey }: { text: string; prompt?: bo
     if (!node || open) return;
     const measure = () => setLong(node.scrollHeight - node.clientHeight > 1);
     measure();
-    if (typeof ResizeObserver !== "function") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
-    return () => observer.disconnect();
+    return observeResize(node, measure);
   }, [text, open]);
   return (
     <div className="cv-subsession__cut">

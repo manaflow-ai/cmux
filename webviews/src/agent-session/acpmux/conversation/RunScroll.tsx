@@ -3,6 +3,7 @@
 // (runScroll.experiment.ts; Lucas, 2026-11-11). A short run draws as before: no fade, nothing to scroll.
 import { useCallback, useContext, useLayoutEffect, useRef, type ReactNode } from "react";
 import { experimentArm } from "../../../experiments/experiment";
+import { observeResize } from "../sharedResizeObserver";
 import { FindReveal } from "./chatFind";
 import { runScroll } from "./runScroll.experiment";
 import { ShimmerEnabledContext } from "./shimmerEnabledContext";
@@ -30,14 +31,27 @@ function useScrollFades(follow: boolean) {
   useLayoutEffect(() => {
     const node = box.current;
     const inner = content.current;
-    if (!node || !inner || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => {
-      if (following.current && atEnd.current) node.scrollTop = node.scrollHeight;
-      mark();
+    if (!node || !inner) return;
+    return observeResize(inner, () => {
+      const scrollHeight = node.scrollHeight;
+      const end = scrollHeight - node.clientHeight;
+      if (following.current && atEnd.current) {
+        const nextTop = Math.max(0, end);
+        atEnd.current = true;
+        return () => {
+          node.scrollTop = scrollHeight;
+          node.toggleAttribute("data-fade-top", nextTop > 1);
+          node.toggleAttribute("data-fade-bottom", false);
+        };
+      }
+      const top = node.scrollTop;
+      atEnd.current = top >= end - 1;
+      return () => {
+        node.toggleAttribute("data-fade-top", top > 1);
+        node.toggleAttribute("data-fade-bottom", top < end - 1);
+      };
     });
-    observer.observe(inner);
-    return () => observer.disconnect();
-  }, [mark]);
+  }, []);
   // A click inside (a call or its output opened) is the reader at work there: the box stops following
   // the end, so the line they opened stays in sight, until they scroll back to the end (`mark`).
   const hold = useCallback(() => {

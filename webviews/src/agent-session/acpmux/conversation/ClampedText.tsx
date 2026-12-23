@@ -5,6 +5,7 @@
 // The caller owns whether it is open, so a virtualized row keeps it.
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useT } from "../i18n";
+import { observeResize } from "../sharedResizeObserver";
 import { ExpandRow } from "./ExpandRow";
 import { CLAMPED_LINES, wholeLineCut } from "./lineCut";
 
@@ -38,11 +39,8 @@ export function ClampedText({
     measure();
     // The pane's width decides the wrap and therefore the safe cut.
     const node = ref.current;
-    if (!node || typeof ResizeObserver !== "function") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
-    observer.observe(node.firstElementChild ?? node);
-    return () => observer.disconnect();
+    if (!node) return;
+    return observeResize([node, node.firstElementChild], measure);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- measure reads only the node
   }, [watch, lines]);
   const cut = !expanded && cutAt !== undefined;
