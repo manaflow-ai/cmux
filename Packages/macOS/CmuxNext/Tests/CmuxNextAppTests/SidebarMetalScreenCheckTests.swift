@@ -49,19 +49,22 @@ struct SidebarMetalScreenCheckTests {
             }
             #expect(surface.frameSerial > before, "no frame was made")
         }
-        // One turn of the app: the display link's frame, then the flush before Core Animation's commit, which shows and
-        // hides the row views for the rows that frame drew (a view the frame realized shows until then).
+        // One turn of the app: the display link's frame, then the run loop observer before Core Animation's commit (the
+        // flush, then `drawAhead`, which hides the views of the rows the Metal list draws whether or not a flush ran).
         func turn() {
             draw()
             metal.flush()
+            metal.drawAhead()
         }
         // The frame just made, whenever the GPU presents it (the bench reads the newest presented).
         func check() -> ListBenchScreen { bench.screenCheck(of: metal.view.surface.frameSerial) }
         turn()
-        // What the list left after its own turn (data, not a check): on the merged head (cbec6882) the selected row's
-        // view showed over the row the Metal list drew (doubled 1, not live, needsFlush false), a state the flush,
-        // which returns early when nothing changed, does not undo.
-        print("SCREENCHECK settled=\(check()) live=\(metal.liveRows) selectedViewHidden=\(list.rowViews[key]?.layer?.isHidden == true) needsFlush=\(metal.needsFlush)")
+        // What the list leaves after its own turn: no row drawn twice. Regression: on cbec6882 the selected row's view
+        // showed over the row the Metal list drew (doubled 1, not live, needsFlush false), which the flush, returning
+        // early with nothing due, never undid; every turn now hides those views before the commit (`drawAhead`).
+        let settled = check()
+        print("SCREENCHECK settled=\(settled) live=\(metal.liveRows) selectedViewHidden=\(list.rowViews[key]?.layer?.isHidden == true) needsFlush=\(metal.needsFlush)")
+        #expect(settled.doubled == 0 && settled.blank == 0, "the list's own turn left a row drawn twice or blank: \(settled)")
         // The detector against a known state: every view hidden but the live rows' (`hideRowViews`).
         metal.hideRowViews(list)
         let still = check()
