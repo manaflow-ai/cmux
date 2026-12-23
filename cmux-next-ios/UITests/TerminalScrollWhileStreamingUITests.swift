@@ -48,11 +48,14 @@ final class TerminalScrollWhileStreamingUITests: XCTestCase {
     /// late report it happened when a request fell between a prune and its report.
     @MainActor
     func testRowsDroppedBeforeAScrollIsAskedForShowNoOtherRows() throws {
-        let counters = try run(name: "agent-prune-late", workload: Self.busyAgent + ["-CmuxMobileFloodBenchPrefillRows", "14000", "-CmuxMobileFloodBenchPrunesLate"],
+        let counters = try run(name: "agent-prune-late", workload: Self.busyAgent + ["-CmuxMobileFloodBenchPrefillRows", "14000", "-CmuxMobileFloodBenchPrunesLate",
+                                                                                     "-CmuxMobileFloodBenchSeconds", "32"],
                                pruned: true)
         func sum(_ prefix: String) -> Int { counters.filter { $0.key.hasPrefix(prefix) }.values.reduce(0, +) }
         XCTAssertGreaterThan(sum("bench-prune-late."), 0, "no prune was heard of late: \(counters)")
         XCTAssertGreaterThan(sum("bench-asked-late."), 0, "no viewport was asked for between a prune and its report: \(counters)")
+        // Jump to bottom arrived in the report of a prune: the page was blank for a frame.
+        XCTAssertGreaterThan(sum("prune-reaching-end."), 0, "no rows were dropped as Jump to bottom arrived: \(counters)")
     }
 
     /// `cat` of a big file: 10 Mbit/s of output, about 290 rows per display frame. The scrollback

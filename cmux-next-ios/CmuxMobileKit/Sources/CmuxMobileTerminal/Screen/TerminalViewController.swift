@@ -3472,6 +3472,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             // (shifted all the same, the page stood a page of rows above its document's top).
             let underPage = (guessed || surface.newestRowsRequested) && (byCounts ?? 0) > max(0, presentedTop)
             #if DEBUG
+            TerminalScrollProbe.shared?.rowCount = total
+            if total + rows < previous.total { TerminalScrollProbe.shared?.droppedAt = previous.total }
             if byCounts != nil, (previous.offset == previous.total - rows) != (offset == total - rows) {
                 probeCount(offset == total - rows ? "prune-reaching-end" : "prune-leaving-end")
             }
