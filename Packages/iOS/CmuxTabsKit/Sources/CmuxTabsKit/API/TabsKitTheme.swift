@@ -11,6 +11,9 @@ public struct TabsKitTheme: Sendable {
     public var metrics: Metrics
     public var motion: Motion
 
+    /// The kit's own tokens, one value for every reader (`EnvironmentValues.tabsKitTheme`).
+    public static let standard = TabsKitTheme()
+
     public init(colors: Colors = Colors(), metrics: Metrics = Metrics(), motion: Motion = Motion()) {
         self.colors = colors
         self.metrics = metrics
@@ -308,8 +311,10 @@ public enum TabsKitQuickSlide: String, Sendable, Equatable, CaseIterable {
 }
 
 extension EnvironmentValues {
-    /// The kit's theme (`.tabsKitTheme(_:)`).
-    @Entry public var tabsKitTheme = TabsKitTheme()
+    /// The kit's theme (`.tabsKitTheme(_:)`). The default is one stored value: `@Entry` evaluates
+    /// its default on every read, and two `TabsKitTheme()` are never equal (their colors are new
+    /// objects), so every view reading it ran again with each change of the environment above it.
+    @Entry public var tabsKitTheme = TabsKitTheme.standard
     /// The screen's top-leading container corner (`GeometryProxy.containerCornerInsets`) a top row
     /// clears (`Metrics.cornerToClear`): the iPad window controls over an iPhone app's window, empty
     /// on iPhone and iPhone Duo. `TabsView` sets it; the top row's leading controls start past it
