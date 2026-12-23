@@ -105,20 +105,26 @@ import UIKit
         #expect(canaries.alive == 0, "\(canaries.alive) of \(canaries.count) pages still held")
     }
 
-    /// The tab view's slot: a source while it shows, nil once it is taken out.
-    @Observable @MainActor final class Slot { var source: PageSource? }
+    /// The tab view's slot: a source while it shows, nil once it is taken out; and whether its grid shows.
+    @Observable @MainActor final class Slot {
+        var source: PageSource?
+        var grid = false
+    }
 
     struct Slotted: View {
-        let slot: Slot
+        @Bindable var slot: Slot
         var body: some View {
-            if let source = slot.source { TabsView(source: source) } else { Color.clear }
+            if let source = slot.source { TabsView(source: source, isShowingOverview: $slot.grid) } else { Color.clear }
         }
     }
 
-    /// TabsKit on its own: a tab view taken out of the hierarchy (as a fold swaps the Workspaces
-    /// container) frees its source. Its zoom driver's callbacks and card swipes held it.
-    @Test func aRemovedTabsViewFreesItsSource() async throws {
+    /// Where the tab view is when it is taken out.
+    enum Leaving { case onThePage, onTheGrid, midZoom }
+
+    /// A tab view taken out `leaving` as asked; true when its source was freed.
+    func removedTabsViewFreesItsSource(_ leaving: Leaving) async -> (rendered: Bool, freed: Bool) {
         let slot = Slot()
+        slot.grid = leaving == .onTheGrid
         weak var weakSource: PageSource?
         do {
             let source = PageSource()
@@ -128,11 +134,91 @@ import UIKit
         let window = host(Slotted(slot: slot))
         defer { window.isHidden = true }
         await settle(window) { (weakSource?.contentCalls ?? 0) > 0 }
-        #expect((weakSource?.contentCalls ?? 0) > 0, "the tab view never rendered its page")
-
+        let rendered = (weakSource?.contentCalls ?? 0) > 0
+        if leaving == .midZoom {
+            // The zoom to the grid starts and has run a turn, not its 0.4 s.
+            slot.grid = true
+            window.rootViewController?.view.layoutIfNeeded()
+            try? await Task.sleep(for: .milliseconds(30)) // test: lets the zoom's first frames run
+        }
         slot.source = nil
         await settle(window) { weakSource == nil }
-        #expect(weakSource == nil, "the removed tab view still holds its source")
+        return (rendered, weakSource == nil)
+    }
+
+    /// TabsKit on its own: a tab view taken out of the hierarchy (as a fold swaps the Workspaces
+    /// container) frees its source. Its zoom driver's callbacks and card swipes held it.
+    @Test func aRemovedTabsViewFreesItsSource() async throws {
+        let (rendered, freed) = await removedTabsViewFreesItsSource(.onThePage)
+        #expect(rendered, "the tab view never rendered its page")
+        #expect(freed, "the removed tab view still holds its source")
+    }
+
+    /// The same with its grid open: the grid's cards hold their context (`GridCardLive`), which the
+    /// grid's own state keeps; a copy of the grid in it held the grid, its source and its state.
+    @Test func aTabsViewRemovedOnItsGridFreesItsSource() async throws {
+        let (rendered, freed) = await removedTabsViewFreesItsSource(.onTheGrid)
+        #expect(rendered, "the tab view never rendered its page")
+        #expect(freed, "the tab view removed on its grid still holds its source")
+    }
+
+    /// The same while the zoom to the grid runs.
+    @Test func aTabsViewRemovedMidZoomFreesItsSource() async throws {
+        let (rendered, freed) = await removedTabsViewFreesItsSource(.midZoom)
+        #expect(rendered, "the tab view never rendered its page")
+        #expect(freed, "the tab view removed mid-zoom still holds its source")
+    }
+
+    /// A tab view on its grid under a page pushed over it: SwiftUI has sent the grid's
+    /// disappear, and it is still in the hierarchy and runs again when its source changes.
+    @Observable @MainActor final class CoveredSlot { var source: PageSource?; var pushed = false }
+
+    struct Covered: View {
+        @Bindable var slot: CoveredSlot
+        var body: some View {
+            NavigationStack {
+                if let source = slot.source {
+                    TabsView(source: source, isShowingOverview: .constant(true))
+                        .navigationDestination(isPresented: $slot.pushed) { Color.red }
+                }
+            }
+        }
+    }
+
+    /// A run of the grid after its disappear (a change arriving while a page covers it): that run
+    /// stored the grid in its cards' box again after the disappear had cleared it, and the copy
+    /// held the box through the grid's own state, a loop nothing broke, so the source outlived
+    /// its window. The box now keeps only what the cards' actions read (`GridCardContext`).
+    @Test func aGridThatRunsAfterItsDisappearFreesItsSource() async throws {
+        let slot = CoveredSlot()
+        weak var weakSource: PageSource?
+        do {
+            let source = PageSource()
+            weakSource = source
+            slot.source = source
+        }
+        var window: UIWindow? = host(Covered(slot: slot))
+        await settle(window!) { (weakSource?.contentCalls ?? 0) > 0 }
+        #expect((weakSource?.contentCalls ?? 0) > 0, "the tab view never rendered its page")
+        // Covered: the grid's disappear runs.
+        slot.pushed = true
+        for _ in 0 ..< 60 {
+            window!.rootViewController?.view.layoutIfNeeded()
+            try? await Task.sleep(for: .milliseconds(10)) // test: lets the push and the disappear run
+        }
+        // A change the grid reads: its body runs again, after its disappear.
+        weakSource?.tabs.append(TabsKitTab(id: "late", kind: .web, title: "Late", address: .title("Late"), features: [.pageMenu]))
+        for _ in 0 ..< 30 {
+            window!.rootViewController?.view.layoutIfNeeded()
+            try? await Task.sleep(for: .milliseconds(10)) // test: lets the late run happen
+        }
+        // Gone: the stack and its window.
+        slot.source = nil
+        window!.isHidden = true
+        window!.rootViewController = nil
+        window = nil
+        for _ in 0 ..< 100 where weakSource != nil { try? await Task.sleep(for: .milliseconds(10)) } // test: lets teardown run
+        #expect(weakSource == nil, "a grid that ran after its disappear still holds its source")
     }
 
     @Observable @MainActor final class PageSource: TabsDataSource {
