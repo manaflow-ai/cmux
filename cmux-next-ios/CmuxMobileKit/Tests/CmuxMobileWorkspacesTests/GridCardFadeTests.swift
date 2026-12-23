@@ -39,6 +39,18 @@ import UIKit
         var body: some View { TabsView(source: source, isShowingOverview: $grid.shows).tabsKitTheme(theme) }
     }
 
+    /// The same with the theme made again on each run of the screen above, as `WorkspaceScreen` makes it.
+    struct RebuiltThemeScreen: View {
+        let source: CardSource
+        @Bindable var grid: Grid
+        var body: some View {
+            var theme = TabsKitTheme.mobile
+            // Read here, so opening the grid runs this screen again.
+            theme.metrics.hostBar = grid.shows && !grid.shows
+            return TabsView(source: source, isShowingOverview: $grid.shows).tabsKitTheme(theme)
+        }
+    }
+
     /// Opens the grid on `screen` as soon as its cards are built and waits for its rest. Returns the
     /// most a card ran meanwhile (not t0, the page's own card, built as the page lands on it).
     private func mostRunsOpening(_ screen: some View, _ source: CardSource, _ grid: Grid) async -> Int {
@@ -74,6 +86,15 @@ import UIKit
         let source = CardSource(), grid = Grid()
         let most = await mostRunsOpening(Screen(source: source, grid: grid, theme: TabsKitTheme()), source, grid)
         #expect(most <= 5, "a card ran \(most) times while the grid opened: \(source.cardRuns)")
+    }
+
+    /// Opening the grid runs the screen above, which makes its theme again. The theme's values are
+    /// the same, so no card runs for it.
+    @Test func aThemeMadeAgainRunsNoCard() async {
+        await openTheFirstGrid()
+        let source = CardSource(), grid = Grid()
+        let most = await mostRunsOpening(RebuiltThemeScreen(source: source, grid: grid), source, grid)
+        #expect(most == 0, "a card ran \(most) times while the grid opened: \(source.cardRuns)")
     }
 }
 #endif
