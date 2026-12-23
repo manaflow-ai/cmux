@@ -34,14 +34,21 @@ struct SidebarMetalScreenCheckTests {
         list.reload(animated: false)
         settle(metal, subject)
         let layer = try #require(metal.view.layer as? CAMetalLayer)
+        // Makes a frame now. A frame waits while every drawable is in use (`ListDrawableGate`, 0.1 s at most): it is
+        // asked again, without running the run loop, whose flush would redo the list's own live rows.
         func draw() {
+            let surface = metal.view.surface, before = surface.frameSerial
             metal.view.setNeedsRedraw()
-            metal.view.surface.drawIfNeeded(layer: layer, now: max(metal.view.engine.now, CACurrentMediaTime()))
+            let deadline = Date(timeIntervalSinceNow: 1)
+            while surface.frameSerial == before, Date() < deadline {
+                surface.drawIfNeeded(layer: layer, now: max(metal.view.engine.now, CACurrentMediaTime()))
+                if surface.frameSerial == before { Thread.sleep(forTimeInterval: 0.02) }
+            }
+            #expect(surface.frameSerial > before, "no frame was made")
         }
         // The frame just made, whenever the GPU presents it (the bench reads the newest presented).
         func check() -> ListBenchScreen { bench.screenCheck(of: metal.view.surface.frameSerial) }
         draw()
-        #expect(metal.view.surface.frameSerial > 0, "no frame was made")
         let still = check()
         #expect(still == ListBenchScreen(), "a settled list: \(still)")
 
