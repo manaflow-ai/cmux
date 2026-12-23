@@ -8,7 +8,13 @@ import Testing
 @Suite struct WholeListSnapshotTests {
     /// A daemon that cuts each read's pages from a copy of its order made at the first page
     /// (`snapshot: true`), and answers the catch-up (`since`) with `catchUp`.
+    ///
+    /// Answers one request at a time, like the Mac's daemon: a read with a window past 1 asks
+    /// several pages at once from a task group, and `answer` appending to `requests` from two of
+    /// them crashed the test process in `Array.append` (T134). `beforePage` runs under the same
+    /// lock. The test sets the fields before a read and reads them after it ends, never during one.
     final class SnapshotDaemon: @unchecked Sendable {
+        private let lock = NSLock()
         var order: [Int]
         let perPage: Int
         var revision = 7
@@ -38,6 +44,10 @@ import Testing
         }
 
         func answer(_ json: Data) -> Data {
+            lock.withLock { answerAlone(json) }
+        }
+
+        private func answerAlone(_ json: Data) -> Data {
             let params = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] ?? [:]
             requests.append(params)
             var data: [String: Any] = ["registry_id": "reg", "generation": "gen", "workspace_revision": revision,
