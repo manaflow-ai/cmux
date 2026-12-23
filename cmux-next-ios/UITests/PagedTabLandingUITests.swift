@@ -148,6 +148,44 @@ final class PagedTabLandingUITests: XCTestCase {
         XCTAssertTrue(shown, "the prompt is in the Mac's chat")
     }
 
+    /// Diagnostic: how long a New Tab pick takes to open its tab, per kind, over many picks in one
+    /// run (12 browser, 4 agent and 4 terminal, interleaved; agent and terminal are the control).
+    /// Read from the app's own clock (`tabs.strip.probe`): pick to the opened tab active
+    /// (`activeMs`) and to its page mounted (`pageMs`). No element query runs between a pick and
+    /// 2 s after it. One line per pick: `CMUX_NEWTAB_REPEAT`.
+    @MainActor
+    func testNewTabNowRepeat() throws {
+        let app = open(appearance: "light", extra: ["-cmux-mobile-mock-create-delay", "1"])
+        let strip = app.descendants(matching: .any)["tabs.strip"]
+        XCTAssertTrue(strip.waitForExistence(timeout: 15), "strip\n\(app.debugDescription)")
+        pause(1.5)
+        let center = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.midX, dy: strip.frame.midY))
+        let menu = app.descendants(matching: .any)["tabs.newTabMenu"]
+        let order = (0 ..< 4).flatMap { _ in ["browser", "agent", "browser", "terminal", "browser"] }
+        for (n, option) in order.enumerated() {
+            dismissKeyboard(app)
+            let row = app.buttons["tabs.newTabMenu.\(option)"]
+            guard rollToMenu(app, center: center, menu: menu), row.exists else {
+                XCTFail("the New Tab menu did not open for pick \(n) (\(option))")
+                continue
+            }
+            let picks = probePicks(app).count
+            let frame = row.frame
+            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX, dy: frame.midY)).tap()
+            pause(2.0)
+            var pick: [String: Any]?
+            let waited = Date()
+            while pick?["mountedMs"] == nil, Date().timeIntervalSince(waited) < 5 {
+                let all = probePicks(app)
+                if all.count > picks { pick = all.last }
+                if pick?["mountedMs"] == nil { pause(0.3) }
+            }
+            let f = { (v: Any?) in (v as? Double).map { String(format: "%.0f", $0) } ?? "-" }
+            record("CMUX_NEWTAB_REPEAT n=\(n) option=\(option) activeMs=\(f(pick?["activeMs"])) pageMs=\(f(pick?["mountedMs"]))")
+            XCTAssertNotNil(pick?["activeMs"], "pick \(n) (\(option)) opened no tab")
+        }
+    }
+
     /// `devswitch.tabs.newTabNow off`: a pick waits for the Mac's tab, as before (no local tab).
     @MainActor
     func testNewTabWaitsWithTheSwitchOff() throws {
