@@ -472,7 +472,6 @@ func macSymbolImage(_ symbol: ListSymbol, _ scale: CGFloat) -> CGImage? {
     NSGraphicsContext.restoreGraphicsState()
     return context.makeImage()
 }
-#endif
 
 /// A view that only carries AppKit's display pass for a Metal list (`MetalListView.displayDraws`): its layer is a plain
 /// one, whose `display` reaches `updateLayer`, and it draws nothing into it. It takes no clicks and is no accessibility
@@ -494,3 +493,4 @@ final class ListDisplayPassView: NSView {
     override func updateLayer() { onDisplay?() }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
+#endif
