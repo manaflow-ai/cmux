@@ -25,22 +25,29 @@ public struct ImportCardsHost {
     /// The app's bundled `cmux` (`BundledExecutable.cli`), which runs `cmux import` (another cmux
     /// install's settings and setup: `ImportSuggestionsCenter+Installs`); nil when this build has none.
     public var cli: () async -> URL?
+    /// Requests folder access if needed and resolves `browser`'s live source for a browser import job.
+    public var prepareBrowserSource: (ImportBrowser) async -> Result<BrowserSource, ImportJob.Failure>
 
     public init(runImport: @escaping (ImportPlan, any SafeStorageKeyProviding, @escaping @MainActor (ImportProgress) -> Void) async throws -> ImportSummary,
                 importedProfiles: @escaping () async -> Set<String>,
                 openSettings: @escaping (String) -> Void,
                 importClassic: @escaping (@escaping @MainActor (Double) -> Void) async throws -> Int?,
                 classicAvailability: @escaping () async -> ClassicImportAvailability,
-                cli: @escaping () async -> URL? = ImportCardsHost.noCLI) {
+                cli: @escaping () async -> URL? = ImportCardsHost.noCLI,
+                prepareBrowserSource: @escaping (ImportBrowser) async -> Result<BrowserSource, ImportJob.Failure> = ImportCardsHost.noBrowserSource) {
         self.runImport = runImport
         self.importedProfiles = importedProfiles
         self.openSettings = openSettings
         self.importClassic = importClassic
         self.classicAvailability = classicAvailability
         self.cli = cli
+        self.prepareBrowserSource = prepareBrowserSource
     }
 
     /// No bundled `cmux` (tests): the other-install rows and the first-launch offer stay off. A named function,
     /// not a closure literal, as the default (an async closure default argument can abort: crash-elimination.md).
     @Sendable public static func noCLI() async -> URL? { nil }
+
+    /// No live browser folder access (tests). Named function (never an async closure literal default).
+    @Sendable public static func noBrowserSource(_ browser: ImportBrowser) async -> Result<BrowserSource, ImportJob.Failure> { .failure(.sourceGone) }
 }

@@ -1,10 +1,38 @@
 public import CmuxNextActions
 public import CmuxNextDaemon
-public import CmuxNextPages
 public import CmuxNextSettings
 import CryptoKit
 public import Foundation
 import Observation
+
+/// Caller authorization and idempotency key passed from a page call to ``AgentCLIUpdateActions``.
+public nonisolated struct AgentCLIUpdatePageContext: Sendable, Hashable {
+    public let authorized: Bool
+    public let opid: String?
+
+    public init(authorized: Bool, opid: String? = nil) {
+        self.authorized = authorized
+        self.opid = opid
+    }
+}
+
+/// Protocol-shaped refusal thrown by ``AgentCLIUpdateActions/runPage(_:context:registry:)`` so page hosts can map it to `PageError`.
+public nonisolated struct AgentCLIUpdatePageError: Error, Sendable, Equatable {
+    public let code: String
+    public let message: String
+    public let retryable: Bool
+
+    public init(code: String, message: String, retryable: Bool = false) {
+        self.code = code
+        self.message = message
+        self.retryable = retryable
+    }
+
+    public static let userOnlyCode = "cmux.app.user_only"
+    static func invalidParams(_ message: String) -> Self { Self(code: "cmux.protocol.invalid_params", message: message) }
+    static func userOnly(_ message: String) -> Self { Self(code: userOnlyCode, message: message) }
+    static func unavailable(_ message: String) -> Self { Self(code: "cmux.protocol.unavailable", message: message, retryable: true) }
+}
 
 /// The native UI adapter for Settings and palette updates. The owner chooses
 /// commands, journals creation and reports terminal outcomes.
@@ -158,17 +186,17 @@ public final class AgentCLIUpdateActions {
 
     /// Settings' Update (`id`), Update All, Resume and Dismiss gestures (`cmux.settings.harnesses.run`).
     /// Resume and Dismiss name a retained intent key, never a new operation id.
-    public func runPage(_ params: JSONValue, context: PageCallContext, registry: ActionRegistry) async throws -> JSONValue {
+    public func runPage(_ params: JSONValue, context: AgentCLIUpdatePageContext, registry: ActionRegistry) async throws -> JSONValue {
         let action = params["action"]?.stringValue
         guard action == "resumeUpdate" || action == "dismissUpdate" else {
             return try await runSettings(id: action == "update" ? params["id"]?.stringValue : nil, context: context, registry: registry)
         }
         guard let key = params["intent"]?.stringValue, !key.isEmpty else {
-            throw PageError.invalidParams("\(action ?? "") needs the retained intent key")
+            throw AgentCLIUpdatePageError.invalidParams("\(action ?? "") needs the retained intent key")
         }
         if action == "resumeUpdate" { return try await resumeRetained(key: key, context: context, registry: registry) }
-        guard context.userGesture || context.isConfirmedUser else {
-            throw PageError(code: PageNativeOp.userOnlyCode, message: personOnlyMessage())
+        guard context.authorized else {
+            throw AgentCLIUpdatePageError.userOnly(personOnlyMessage())
         }
         try await dismiss(key)
         return state
@@ -176,9 +204,9 @@ public final class AgentCLIUpdateActions {
 
     /// Settings uses the same registry handler, with the host's context and
     /// operation id kept outside page-controlled arguments.
-    func runSettings(id: String?, context: PageCallContext, registry: ActionRegistry) async throws -> JSONValue {
-        guard context.userGesture || context.isConfirmedUser else {
-            throw PageError(code: PageNativeOp.userOnlyCode, message: personOnlyMessage())
+    func runSettings(id: String?, context: AgentCLIUpdatePageContext, registry: ActionRegistry) async throws -> JSONValue {
+        guard context.authorized else {
+            throw AgentCLIUpdatePageError.userOnly(personOnlyMessage())
         }
         let key = context.opid ?? UUID().uuidString.lowercased()
         let scope = DaemonCommandScope(idempotencyKey: key)
@@ -188,9 +216,9 @@ public final class AgentCLIUpdateActions {
     }
 
     /// A new gesture authorizes the retained intent, never a replacement key.
-    func resumeRetained(key: String, context: PageCallContext, registry: ActionRegistry) async throws -> JSONValue {
-        guard context.userGesture || context.isConfirmedUser else {
-            throw PageError(code: PageNativeOp.userOnlyCode, message: personOnlyMessage())
+    func resumeRetained(key: String, context: AgentCLIUpdatePageContext, registry: ActionRegistry) async throws -> JSONValue {
+        guard context.authorized else {
+            throw AgentCLIUpdatePageError.userOnly(personOnlyMessage())
         }
         return try await runRegistry(ActionInvocation(arguments: ["intent": .string(key)], origin: .user),
             scope: DaemonCommandScope(idempotencyKey: key), registry: registry)
@@ -200,9 +228,9 @@ public final class AgentCLIUpdateActions {
         let work = DaemonCommandScope.$current.withValueInTask(scope) {
             registry.capturingWork { registry.perform("agent.harness.updateAll", invocation: invocation) }
         }
-        guard !work.isEmpty else { throw PageError.unavailable(unsupported()) }
+        guard !work.isEmpty else { throw AgentCLIUpdatePageError.unavailable(unsupported()) }
         for task in work {
-            if let failure = await task.value { throw PageError.unavailable(failure.message) }
+            if let failure = await task.value { throw AgentCLIUpdatePageError.unavailable(failure.message) }
         }
         return state
     }
