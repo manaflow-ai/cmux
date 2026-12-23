@@ -14,7 +14,7 @@ import Testing
 @Suite(.serialized) struct LiveBurstCoalescingTests {
     /// 1000 title changes on 30 workspaces before a frame: nothing reaches the store until the
     /// frame, then one publication with the 30 distinct rows at their newest titles (WS-9, WS-14).
-    @Test(.timeLimit(.minutes(1))) func aBurstPublishesOnceAFrame() async throws {
+    @Test(.timeLimit(.minutes(3))) func aBurstPublishesOnceAFrame() async throws {
         let daemon = LiveFloodDaemon(load: LiveFloodRig.Load(workspaces: 30))
         let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
         await sync.bind(daemon, macID: "mac", owner: MockMacLink())
@@ -50,7 +50,7 @@ import Testing
     /// the queue holds one title a terminal, however far behind the drain is. It held every one
     /// (a 10,000-row list being read while 500 agents' spinners turned: the list then ran minutes
     /// behind the Mac, and the queue grew without end).
-    @Test(.timeLimit(.minutes(1))) func aWaitingTitleIsDroppedForANewerOneOfItsTerminal() async throws {
+    @Test(.timeLimit(.minutes(3))) func aWaitingTitleIsDroppedForANewerOneOfItsTerminal() async throws {
         let daemon = LiveFloodDaemon(load: LiveFloodRig.Load(workspaces: 30))
         let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
         await sync.bind(daemon, macID: "mac", owner: MockMacLink())
@@ -108,7 +108,7 @@ import Testing
     /// interval, then waits for the interval: the rows the store holds take their changes
     /// meanwhile, and one tree with everything since follows. Each one published on its own was a
     /// pass over every row of the store, the inbox and the Feed, several times a second.
-    @Test(.timeLimit(.minutes(1))) func aLongListsWholeTreeWaitsForItsInterval() async throws {
+    @Test(.timeLimit(.minutes(3))) func aLongListsWholeTreeWaitsForItsInterval() async throws {
         let daemon = LiveFloodDaemon(load: LiveFloodRig.Load(workspaces: 5, rows: 1_200))
         let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
         await sync.bind(daemon, macID: "mac", owner: MockMacLink())
@@ -168,7 +168,7 @@ import Testing
     /// an agent changed, so the coordinator hands the rows to the Feed's agent check (an ask the
     /// person answered in the Mac's terminal resolves, `TerminalFeed.treeChanged`). A frame that
     /// kept only its last event's flag let a spinner title erase the agent's change.
-    @Test(.timeLimit(.minutes(1))) func aFramesAgentChangeSurvivesATitleAfterIt() async throws {
+    @Test(.timeLimit(.minutes(3))) func aFramesAgentChangeSurvivesATitleAfterIt() async throws {
         let daemon = LiveFloodDaemon(load: LiveFloodRig.Load(workspaces: 5))
         let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
         await sync.bind(daemon, macID: "mac", owner: MockMacLink())
@@ -199,7 +199,7 @@ import Testing
 
     /// A caller that lists right after a change (create, duplicate) reads the change, even when
     /// it still waits for the frame and the Mac answers the list with `unchanged`.
-    @Test(.timeLimit(.minutes(1))) func aListReadsWhatWaitsForTheFrame() async throws {
+    @Test(.timeLimit(.minutes(3))) func aListReadsWhatWaitsForTheFrame() async throws {
         let daemon = LiveFloodDaemon(load: LiveFloodRig.Load(workspaces: 5))
         let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
         await sync.bind(daemon, macID: "mac", owner: MockMacLink())
@@ -233,7 +233,7 @@ import Testing
     /// is away. No whole tree goes out: the store would read it as a live list (#47342 review, finding 5).
     /// (A frame's agent flag and a frame that changed which rows exist, as the line goes:
     /// `WorkspaceSyncReplayTests.Store.aFramesAgentChangeAnswersTheAskWhenTheLineGoes`.)
-    @Test(.timeLimit(.minutes(1))) func theLastFramesRowsArePublishedWhenTheLineGoes() async throws {
+    @Test(.timeLimit(.minutes(3))) func theLastFramesRowsArePublishedWhenTheLineGoes() async throws {
         let daemon = LiveFloodDaemon(load: LiveFloodRig.Load(workspaces: 5))
         let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
         await sync.bind(daemon, macID: "mac", owner: MockMacLink())

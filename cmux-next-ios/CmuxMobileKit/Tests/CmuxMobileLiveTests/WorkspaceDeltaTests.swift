@@ -8,7 +8,7 @@ import Testing
 @Suite struct WorkspaceDeltaTests {
     nonisolated static let snapshot = #"{"ok":true,"data":{"workspace_revision":1,"workspaces":[{"id":1,"key":"one","name":"First","screens":[{"id":1,"active":true,"active_pane":1,"panes":[{"id":1,"active_tab":0,"tabs":[{"surface":1,"kind":"pty","title":"Before"}]}]}]},{"id":2,"key":"two","name":"Second","screens":[]}]}}"#
 
-    @Test(.timeLimit(.minutes(1))) func titleDeltaUpdatesOneRowWithoutFullFetch() async throws {
+    @Test(.timeLimit(.minutes(3))) func titleDeltaUpdatesOneRowWithoutFullFetch() async throws {
         let requests = CommandLog()
         let link = MockMacLink { _, data in
             data.split(separator: 0x0A).compactMap { line in

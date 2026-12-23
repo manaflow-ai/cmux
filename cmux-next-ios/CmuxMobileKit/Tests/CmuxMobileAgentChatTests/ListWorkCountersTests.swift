@@ -237,13 +237,16 @@ import UIKit
         var worst: CGFloat = 0
         var made = -1
         var still = 0
-        let deadline = Date().addingTimeInterval(20)
-        while still < 10, Date() < deadline {
+        // Until the layouts landed: some came, none is on its way, then 10 quiet frames. Ten quiet frames
+        // alone ended it before the first off-main batch ran on a loaded simulator (CI, 2026-12-15: none landed).
+        let deadline = Date().addingTimeInterval(60)
+        while Date() < deadline {
             await Self.frame(window)
             let top = try #require(host.list.layout.top(of: read.id), "the row being read stays in the list")
             worst = max(worst, abs(top - view.contentOffset.y - start))
             if host.list.layoutsMadeOffMain == made { still += 1 } else { still = 0 }
             made = host.list.layoutsMadeOffMain
+            if still >= 10, made > landedBefore, host.list.layoutsQueuedOffMain == 0 { break }
         }
         let landed = host.list.layoutsMadeOffMain - landedBefore
         let kind = running ? "running" : "finished"

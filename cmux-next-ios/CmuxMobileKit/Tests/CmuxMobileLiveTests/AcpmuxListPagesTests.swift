@@ -95,7 +95,12 @@ import Testing
     /// runner busy with the whole parallel suite only makes it slower. 5 s ran out on two CI
     /// runs (cmux#40617, #41225) whose changes did not touch the hub. A Mac that never answers
     /// still fails here, after the full wait (a failed bind does not end `waitUntilReady`).
-    static let readyWait: Duration = .seconds(30)
+    ///
+    /// Both are hang guards, not times the work is expected to take: in the whole kit's run on a loaded Mac
+    /// three of these tests went past 30 s at once (pr pipeline / ios, 2026-12-16, job 153721774605), so the
+    /// hub's requests get the same guard as the wait for it.
+    static let readyWait: Duration = .seconds(120)
+    static let requestHangGuard: Duration = .seconds(100)
 
     /// 250 chats: 100 on the watch's page, 100 and 50 after it.
     static func mac() -> HeldPagesChannel {
@@ -150,7 +155,7 @@ import Testing
         defer { mac.release() }
         let hub = AcpmuxHub()
         let events = Events(hub)
-        let bound = Task { await hub.bind(mac) }
+        let bound = Task { await hub.bind(mac, requestTimeout: Self.requestHangGuard) }
         // Ready while the later pages are still on their way.
         #expect(await hub.waitUntilReady(timeout: Self.readyWait, clock: ContinuousClock()))
         #expect(mac.params("_acpmux/watch")?["limit"] as? Int == 100)
@@ -173,7 +178,7 @@ import Testing
         defer { mac.release() }
         let hub = AcpmuxHub()
         let events = Events(hub)
-        let bound = Task { await hub.bind(mac) }
+        let bound = Task { await hub.bind(mac, requestTimeout: Self.requestHangGuard) }
         #expect(await hub.waitUntilReady(timeout: Self.readyWait, clock: ContinuousClock()))
         #expect(hub.sessions["s200"] == nil && !hub.listWhole)
 
@@ -191,7 +196,7 @@ import Testing
         let mac = HeldPagesChannel(watch: #"{"sessions":[\#(Self.rows(0..<100))],"nextCursor":"c1"}"#, pages: ["c1": "{}"])
         mac.release()
         let hub = AcpmuxHub()
-        let bound = Task { await hub.bind(mac) }
+        let bound = Task { await hub.bind(mac, requestTimeout: Self.requestHangGuard) }
         #expect(await hub.waitUntilReady(timeout: Self.readyWait, clock: ContinuousClock()))
         // The rest stops at its unreadable page (a stop that lets no row go sends no `sessionsLoaded`).
         await hub.restOfList?.value
@@ -207,7 +212,7 @@ import Testing
         defer { mac.release() }
         let hub = AcpmuxHub()
         let events = Events(hub)
-        let bound = Task { await hub.bind(mac) }
+        let bound = Task { await hub.bind(mac, requestTimeout: Self.requestHangGuard) }
         #expect(await hub.waitUntilReady(timeout: Self.readyWait, clock: ContinuousClock()))
         mac.notify("_acpmux/session_changed", #"{"session":\#(Self.row("s150", status: "running")),"kind":"updated"}"#)
         mac.notify("_acpmux/session_changed", #"{"session":\#(Self.row("s160")),"kind":"purged"}"#)
@@ -224,7 +229,7 @@ import Testing
     @Test func aWholeWatchReplyIsTheList() async throws {
         let mac = HeldPagesChannel(watch: #"{"sessions":[\#(Self.rows(0..<3))]}"#, pages: [:])
         let hub = AcpmuxHub()
-        await hub.bind(mac)
+        await hub.bind(mac, requestTimeout: Self.requestHangGuard)
         #expect(hub.isReady)
         #expect(hub.sessions.count == 3)
         #expect(!mac.methods.contains("_acpmux/sessions"))

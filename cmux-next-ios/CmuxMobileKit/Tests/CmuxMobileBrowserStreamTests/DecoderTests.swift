@@ -77,7 +77,7 @@ import VideoToolbox
         return out
     }
 
-    @Test(.timeLimit(.minutes(1))) func decodesTheMacsAnnexBAndSkipsToAKeyframe() async throws {
+    @Test(.timeLimit(.minutes(3))) func decodesTheMacsAnnexBAndSkipsToAKeyframe() async throws {
         let units = try Self.encode(frames: 6, width: 320, height: 240)
         try #require(units.count == 6)
         #expect(AnnexBAccessUnit(units[0]).isIDR && AnnexBAccessUnit(units[0]).sps != nil)
@@ -103,7 +103,7 @@ import VideoToolbox
     /// invalidates it while the app is in the background) failed every frame,
     /// keyframes included, and asked for a keyframe forever. The next
     /// keyframe now starts a new session.
-    @Test(.timeLimit(.minutes(1))) func aDeadSessionIsReplacedAtTheNextKeyframe() async throws {
+    @Test(.timeLimit(.minutes(3))) func aDeadSessionIsReplacedAtTheNextKeyframe() async throws {
         let units = try Self.encode(frames: 3, width: 320, height: 240)
         try #require(units.count == 3)
         let decoder = BrowserVideoDecoder()
@@ -143,7 +143,7 @@ import VideoToolbox
 
     /// The same crash end to end: a decoder whose clock went to 0 shows the
     /// frame instead of trapping.
-    @Test(.timeLimit(.minutes(1))) func aFrameDecodedAfterTheClockIsGoneStillShows() async throws {
+    @Test(.timeLimit(.minutes(3))) func aFrameDecodedAfterTheClockIsGoneStillShows() async throws {
         let units = try Self.encode(frames: 1, width: 320, height: 240)
         try #require(units.count == 1)
         let decoder = BrowserVideoDecoder()
@@ -172,7 +172,7 @@ import VideoToolbox
     /// decoded picture was drawn and became the card's snapshot. Frozen, pictures
     /// still decode and are still reported (the stall watchdog hears them, marked
     /// held), the shown picture stays, and thawing draws the newest at once.
-    @Test(.timeLimit(.minutes(1))) func aFrozenDecoderHoldsItsPictureUntilThawed() async throws {
+    @Test(.timeLimit(.minutes(3))) func aFrozenDecoderHoldsItsPictureUntilThawed() async throws {
         let units = try Self.encode(frames: 3, width: 320, height: 240)
         try #require(units.count == 3)
         let decoder = BrowserVideoDecoder()
@@ -206,7 +206,7 @@ import VideoToolbox
     /// taller one was still on it, and that one, fitted in, lost width for a moment (a UI test
     /// caught 238 of 402 pt on an iPhone 17 Pro); the layer also draws a new picture a frame or
     /// more after the layout (227 of 390 pt on an iPhone 16e), which the held picture covers.
-    @Test(.timeLimit(.minutes(1))) func aNewSizeIsTheLayersOnlyOnceItDraws() async throws {
+    @Test(.timeLimit(.minutes(3))) func aNewSizeIsTheLayersOnlyOnceItDraws() async throws {
         let tall = try Self.encode(frames: 1, width: 320, height: 240)
         let short = try Self.encode(frames: 1, width: 320, height: 160)
         try #require(tall.count == 1 && short.count == 1)
@@ -256,7 +256,7 @@ import VideoToolbox
     }
 
     /// Thawing with nothing held draws nothing new.
-    @Test(.timeLimit(.minutes(1))) func thawingWithNothingHeldKeepsThePicture() async throws {
+    @Test(.timeLimit(.minutes(3))) func thawingWithNothingHeldKeepsThePicture() async throws {
         let units = try Self.encode(frames: 1, width: 320, height: 240)
         try #require(units.count == 1)
         let decoder = BrowserVideoDecoder()

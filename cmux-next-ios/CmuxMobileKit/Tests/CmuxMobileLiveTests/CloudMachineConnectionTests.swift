@@ -8,7 +8,7 @@ import Testing
 /// SwiftUI cancelled the list's `.task`, and the connect there never assigned its relay, so the
 /// screen could stay a spinner after the Mac answered. The connect now belongs to
 /// ``CloudMachineConnection``; these run the production relay over the Cloud service's fake wire.
-@MainActor @Suite(.timeLimit(.minutes(1))) struct CloudMachineConnectionTests {
+@MainActor @Suite(.timeLimit(.minutes(3))) struct CloudMachineConnectionTests {
     /// A Mac that answers the connect only when the test lets it.
     @MainActor final class DelayedConnect {
         var gate: CheckedContinuation<Void, Never>?

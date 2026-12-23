@@ -6,7 +6,7 @@ import Testing
 @testable import CmuxMobileLive
 
 /// The `rpc` latency surface on the acpmux channel (cmux-next-ios/docs/OBSERVABILITY.md).
-@Suite(.timeLimit(.minutes(1))) struct SurfaceLatencyAcpmuxTests {
+@Suite(.timeLimit(.minutes(3))) struct SurfaceLatencyAcpmuxTests {
     /// Answers `_acpmux/info` with a result, `_acpmux/sessions` with an error, `session/prompt`
     /// with a result, and never answers anything else.
     final class ScriptedChannel: LinkChannel, @unchecked Sendable {

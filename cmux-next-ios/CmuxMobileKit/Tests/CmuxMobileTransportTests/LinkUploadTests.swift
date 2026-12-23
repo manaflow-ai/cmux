@@ -226,7 +226,7 @@ import Testing
 
     /// Cancelling an upload whose reply never comes closes its channel, and
     /// the file's handle and scope close with it.
-    @Test(.timeLimit(.minutes(1))) func cancellingAStalledUploadClosesItsChannelAndScope() async throws {
+    @Test(.timeLimit(.minutes(3))) func cancellingAStalledUploadClosesItsChannelAndScope() async throws {
         let size = LinkUpload.chunkBytes + 1
         let url = try Self.sparseFile(size: size)
         defer { try? FileManager.default.removeItem(at: url) }
@@ -245,7 +245,7 @@ import Testing
     }
 
     /// An upload cancelled before its first chunk sends nothing more.
-    @Test(.timeLimit(.minutes(1))) func aCancelledUploadStopsStreaming() async throws {
+    @Test(.timeLimit(.minutes(3))) func aCancelledUploadStopsStreaming() async throws {
         let url = try Self.sparseFile(size: LinkUpload.chunkBytes * 4)
         defer { try? FileManager.default.removeItem(at: url) }
         let link = StalledLink()

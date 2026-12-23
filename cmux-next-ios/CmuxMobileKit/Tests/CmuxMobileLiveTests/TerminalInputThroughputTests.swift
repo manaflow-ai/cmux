@@ -14,7 +14,7 @@ import Testing
 @MainActor @Suite(.enabled(if: ProcessInfo.processInfo.environment["CMUX_TERMINAL_INPUT_BENCH"] == "1",
                            "a wall-clock measurement: CMUX_TERMINAL_INPUT_BENCH=1, on a measurement host"))
 struct TerminalInputThroughputTests {
-    @Test(.timeLimit(.minutes(1))) func keystrokeThroughputAt500msRTT() async throws {
+    @Test(.timeLimit(.minutes(3))) func keystrokeThroughputAt500msRTT() async throws {
         for dropFirstReply in [false, true] {
             let channel = LatencyTerminalChannel(dropFirstReply: dropFirstReply)
             let session = DaemonTerminalSession.patient(surface: 7) { DaemonClient(channel: channel) }

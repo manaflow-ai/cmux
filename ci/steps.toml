@@ -5451,7 +5451,7 @@ python3 scripts/ci/hung_test_watchdog.py --stall-seconds 300 --sample-seconds 5 
   --skip CmuxMobileRealtimeTests --skip CmuxMobileTransportTests || status=1
 CMUX_KIT_MEASURED_ALONE=1 python3 scripts/ci/hung_test_watchdog.py --stall-seconds 300 --sample-seconds 5 --label "CmuxMobileKit macOS serial swift test" -- \
   swift test --package-path cmux-next-ios/CmuxMobileKit --no-parallel --filter MockTerminalStreamMemoryTests \
-  --filter AcpmuxHubMemCapTests/residentMemoryStaysFlatFrom1000To10000Chats || status=1
+  --filter AcpmuxHubMemCapTests/residentMemoryStaysFlatFrom1000To10000Chats --filter WorkspaceSyncPerformanceTests || status=1
 exit $status
 '''
 

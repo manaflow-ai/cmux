@@ -43,7 +43,7 @@ import Testing
 @Suite struct AcpmuxReplayResyncTests {
     enum Overflow: Sendable, CaseIterable, Equatable { case events, pendingChunk, oversizedChunk }
 
-    @Test(.timeLimit(.minutes(1)), arguments: Overflow.allCases)
+    @Test(.timeLimit(.minutes(3)), arguments: Overflow.allCases)
     func newReaderResyncsWithoutInterruptingTheExistingReader(overflow: Overflow) async throws {
         let attaches = ChatOpenSnapshotLiveTests.Attaches()
         let link = MockMacLink { _, data in

@@ -61,9 +61,9 @@ extension ShellModel {
     /// Opens a conversation from the Chief tab (New Message, the "…" menu, a composer's Forward):
     /// the main Chief is the tab's root, so it comes back to the root; any other is pushed over it.
     func openInChief(_ route: HomeConversationRoute) {
-        switch ChiefTabStep.make(route, primary: ChiefSources.shared.primaryPlace) {
+        switch ChiefTabStep.make(route, primary: chiefSources.primaryPlace) {
         case let .root(focusesComposer):
-            if focusesComposer { ChiefSources.shared.primary.openComposer(with: "") }
+            if focusesComposer { chiefSources.primary.openComposer(with: "") }
             if !chiefPath.isEmpty { navigate([.chief(NavigationPath())]) }
         case let .chief(chief): chiefPath.append(chief)
         case let .agent(destination): chiefPath.append(destination)

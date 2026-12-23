@@ -625,6 +625,8 @@ final class ChatNativeLayouts {
     /// Rows laid out on the main thread / off it (tests and the rig's log).
     private(set) var madeNow = 0
     private(set) var madeOffMain = 0
+    /// Rows whose off-main layout is still on its way (tests wait for them to land).
+    var queuedOffMain: Int { queued.count }
 
     func reset() {
         entries = [:]

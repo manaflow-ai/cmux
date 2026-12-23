@@ -241,7 +241,7 @@ import Testing
         return outcome
     }
 
-    @Test(.timeLimit(.minutes(1))) func aQuietChannelIsReplacedAndTheReadAnswers() async {
+    @Test(.timeLimit(.minutes(3))) func aQuietChannelIsReplacedAndTheReadAnswers() async {
         var stalls = 0
         let before = await quietChannel(steady: false, stalls: &stalls)
         #expect(stalls == 0)
@@ -263,7 +263,7 @@ import Testing
         #expect(after.answered == Self.trials)
     }
 
-    @Test(.timeLimit(.minutes(1))) func aReadDuringAReconnectWaitsForTheChannel() async {
+    @Test(.timeLimit(.minutes(3))) func aReadDuringAReconnectWaitsForTheChannel() async {
         let before = await duringReconnect(steady: false)
         let after = await duringReconnect(steady: true)
         report("during_reconnect", false, before)
@@ -274,7 +274,7 @@ import Testing
 
     /// Within the grace: the hub's clock moves by the grace and no further, and the read fails
     /// (a read that waited past it would hang to the time limit).
-    @Test(.timeLimit(.minutes(1))) func aMacThatIsGoneStillSaysSoWithinTheGrace() async {
+    @Test(.timeLimit(.minutes(3))) func aMacThatIsGoneStillSaysSoWithinTheGrace() async {
         let before = await macGone(steady: false)
         let after = await macGone(steady: true)
         report("mac_gone", false, before)
@@ -369,7 +369,7 @@ import Testing
     /// WebSocket with 1012 before it answers, and the Mac's host closes the channel as
     /// `restarting`). The read is asked again on the next channel and answered there; a mutation
     /// cut the same way is never sent twice and fails as `restarting`.
-    @Test(.timeLimit(.minutes(1))) func aStatusReadCutByATakeOverIsAnsweredOnTheNextChannel() async throws {
+    @Test(.timeLimit(.minutes(3))) func aStatusReadCutByATakeOverIsAnsweredOnTheNextChannel() async throws {
         let hub = hub(steady: true)
         await hub.bind(BenchMac(.restarting))
         let first = try #require(hub.connection)
@@ -395,7 +395,7 @@ import Testing
 
     /// RFD 0082 path 5: a channel that ended for a take-over is reopened at once, with no wait on
     /// the keeper's clock; one that just closed still waits its first backoff step.
-    @Test(.timeLimit(.minutes(1))) func aChannelEndedByATakeOverIsReopenedAtOnce() async {
+    @Test(.timeLimit(.minutes(3))) func aChannelEndedByATakeOverIsReopenedAtOnce() async {
         let clock = LinkTestClock()
         defer { clock.stop() }
         let hub = hub(steady: true, clock: clock)

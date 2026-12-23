@@ -61,7 +61,7 @@ import Testing
         session.store.stop()
     }
 
-    @Test(.timeLimit(.minutes(1))) func aMessageAndItsPhotoOutliveTheAppAndGoOutOnce() async throws {
+    @Test(.timeLimit(.minutes(3))) func aMessageAndItsPhotoOutliveTheAppAndGoOutOnce() async throws {
         let mac = FakeMacChief()
         let first = session(mac, on: disk())
         try await sendIntoADroppedLink(first, mac, "the screenshot", photo: photo)
@@ -90,7 +90,7 @@ import Testing
     }
 
     /// The Mac took it but the app closed before its answer: the resend is answered with the Mac's copy.
-    @Test(.timeLimit(.minutes(1))) func aMessageTheMacAlreadyHasIsNotPostedTwiceAfterARelaunch() async throws {
+    @Test(.timeLimit(.minutes(3))) func aMessageTheMacAlreadyHasIsNotPostedTwiceAfterARelaunch() async throws {
         let mac = FakeMacChief()
         let first = session(mac, on: disk())
         try await waitUntil("Chief to connect") { first.store.meID != nil }
@@ -107,7 +107,7 @@ import Testing
         #expect(second.store.messages.filter { $0.text == "ship it" }.count == 1)
     }
 
-    @Test(.timeLimit(.minutes(1))) func aRefusedMessageComesBackNotDeliveredAndIsNotSentByItself() async throws {
+    @Test(.timeLimit(.minutes(3))) func aRefusedMessageComesBackNotDeliveredAndIsNotSentByItself() async throws {
         let mac = FakeMacChief()
         let first = session(mac, on: disk())
         try await waitUntil("Chief to connect") { first.store.meID != nil }
@@ -128,7 +128,7 @@ import Testing
     }
 
     /// Each Chief keeps its own: a message for one Mac's Chief never shows or goes to another's.
-    @Test(.timeLimit(.minutes(1))) func aMessageIsKeptForItsOwnChief() async throws {
+    @Test(.timeLimit(.minutes(3))) func aMessageIsKeptForItsOwnChief() async throws {
         let studio = FakeMacChief(), laptop = FakeMacChief()
         let first = session(studio, on: disk())
         try await sendIntoADroppedLink(first, studio, "for the studio")
@@ -152,7 +152,7 @@ import Testing
     /// a closed app finds every message the screen showed, and they go out in the order sent.
     /// Before (real pair, 2026-12-12): 54 queued offline all showed as waiting, the file kept 50
     /// by dropping the oldest, and the first four were gone after a relaunch.
-    @Test(.timeLimit(.minutes(1))) func pastTheRoomTheNewMessageIsRefusedAndEveryKeptOneGoesOutInOrder() async throws {
+    @Test(.timeLimit(.minutes(3))) func pastTheRoomTheNewMessageIsRefusedAndEveryKeptOneGoesOutInOrder() async throws {
         let mac = FakeMacChief()
         let small = disk(messages: 3)
         let first = session(mac, on: small)
@@ -195,7 +195,7 @@ import Testing
     }
 
     /// A message the Mac refused keeps its place: new ones are refused, not it let go.
-    @Test(.timeLimit(.minutes(1))) func aNotDeliveredMessageIsNotLetGoForANewOne() async throws {
+    @Test(.timeLimit(.minutes(3))) func aNotDeliveredMessageIsNotLetGoForANewOne() async throws {
         let mac = FakeMacChief()
         let small = disk(messages: 1)
         let first = session(mac, on: small)
@@ -213,7 +213,7 @@ import Testing
 
     /// The room for media is the same rule: a photo there is no room for is refused with its
     /// message, and no kept photo is let go for it.
-    @Test(.timeLimit(.minutes(1))) func pastTheMediaRoomTheNewPhotoIsRefusedAndTheKeptOneStays() async throws {
+    @Test(.timeLimit(.minutes(3))) func pastTheMediaRoomTheNewPhotoIsRefusedAndTheKeptOneStays() async throws {
         let mac = FakeMacChief()
         let small = disk(bytes: photo.count + 100)
         let first = session(mac, on: small)
@@ -239,7 +239,7 @@ import Testing
     /// makes its Chief on no backend, then learns the account and the Mac, in either order, and
     /// may use no backend until the link is back. Before (real pair, 2026-12-12): the kept
     /// messages were not on screen until the link returned.
-    @Test(.timeLimit(.minutes(1)), arguments: [true, false])
+    @Test(.timeLimit(.minutes(3)), arguments: [true, false])
     func keptMessagesShowAtOnceAfterARelaunchWithoutTheMac(accountFirst: Bool) async throws {
         let mac = FakeMacChief()
         let first = session(mac, on: disk())
@@ -271,7 +271,7 @@ import Testing
     /// A photo goes out again as the type it was first sent as: the Mac keeps one record of a
     /// photo's bytes and refuses a message that names them as another type (`attachment_mismatch`).
     /// Before: every photo sent again was named a JPEG, whatever it was.
-    @Test(.timeLimit(.minutes(1))) func aPhotoGoesOutAgainAsTheTypeItWasSentAs() async throws {
+    @Test(.timeLimit(.minutes(3))) func aPhotoGoesOutAgainAsTheTypeItWasSentAs() async throws {
         let mac = FakeMacChief()
         let first = session(mac, on: disk())
         try await sendIntoADroppedLink(first, mac, "a png", photo: photo, type: "image/png")
@@ -283,7 +283,7 @@ import Testing
         #expect(mac.uploadTypes == ["image/png", "image/png"], "the same claim after a relaunch")
     }
 
-    @Test(.timeLimit(.minutes(1))) func signOutEmptiesItAndAnotherAccountSeesNothing() async throws {
+    @Test(.timeLimit(.minutes(3))) func signOutEmptiesItAndAnotherAccountSeesNothing() async throws {
         let mac = FakeMacChief()
         let first = session(mac, on: disk())
         try await sendIntoADroppedLink(first, mac, "mine", photo: photo)

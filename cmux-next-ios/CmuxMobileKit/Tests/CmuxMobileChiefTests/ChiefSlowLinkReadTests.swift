@@ -37,7 +37,7 @@ import Testing
     /// A read that stopped partway (the link dropped under its second chunk) keeps what it
     /// brought: the next link asks for the rest, never the whole file again, and the photo that
     /// draws is the whole file.
-    @Test(.timeLimit(.minutes(1))) func aReadCutPartwayAsksOnlyForTheRest() async throws {
+    @Test(.timeLimit(.minutes(3))) func aReadCutPartwayAsksOnlyForTheRest() async throws {
         let daemon = FakeDaemon()
         let chunk = 256 * 1024
         let photo = bytes(chunk * 2 + 1_000)
@@ -75,7 +75,7 @@ import Testing
     }
 
     /// Bytes joined across two reads that are not the file the hash names are never drawn.
-    @Test(.timeLimit(.minutes(1))) func aKeptPartThatIsNotTheFilesIsNotShown() async throws {
+    @Test(.timeLimit(.minutes(3))) func aKeptPartThatIsNotTheFilesIsNotShown() async throws {
         let daemon = FakeDaemon()
         let photo = bytes(300_000)
         let hash = daemon.seedChiefPhoto(photo, hash: sha256(photo))

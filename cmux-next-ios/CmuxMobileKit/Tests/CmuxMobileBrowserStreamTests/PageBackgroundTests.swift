@@ -147,7 +147,7 @@ import VideoToolbox
     /// A page with a dark header that scrolls in and out over a white body (its frames' top rows
     /// alternate dark and white): the color around the page is the page's background, white, and it
     /// never takes the header's color.
-    @Test(.timeLimit(.minutes(1))) func framesWhoseTopRowChangesKeepThePagesBackground() async throws {
+    @Test(.timeLimit(.minutes(3))) func framesWhoseTopRowChangesKeepThePagesBackground() async throws {
         let (model, _, sink) = try await model()
         let log = ColorLog()
         log.watch(model)
@@ -161,7 +161,7 @@ import VideoToolbox
 
     /// The page switches its theme at runtime (its `<html>` background changes): the color moves to
     /// the new background once, and the frames in between move nothing.
-    @Test(.timeLimit(.minutes(1))) func aThemeSwitchMovesTheColorOnce() async throws {
+    @Test(.timeLimit(.minutes(3))) func aThemeSwitchMovesTheColorOnce() async throws {
         let (model, _, sink) = try await model()
         let log = ColorLog()
         log.watch(model)
@@ -175,7 +175,7 @@ import VideoToolbox
 
     /// A new document keeps the last page's color until the Mac reads the new one (`background`
     /// null while it loads): no flash to black or to a frame's color between two pages.
-    @Test(.timeLimit(.minutes(1))) func aNewDocumentKeepsTheLastColorUntilItsOwnArrives() async throws {
+    @Test(.timeLimit(.minutes(3))) func aNewDocumentKeepsTheLastColorUntilItsOwnArrives() async throws {
         let (model, _, sink) = try await model()
         let log = ColorLog()
         log.watch(model)
@@ -191,7 +191,7 @@ import VideoToolbox
     /// A new tab's first frames can come before the Mac's first `rb.page`: nothing is read from
     /// them, and the page's background is the first color the screen takes (not its header's, then
     /// the background).
-    @Test(.timeLimit(.minutes(1))) func picturesBeforeTheFirstPageFactAreNotRead() async throws {
+    @Test(.timeLimit(.minutes(3))) func picturesBeforeTheFirstPageFactAreNotRead() async throws {
         let (model, _, sink) = try await model()
         let log = ColorLog()
         log.watch(model)
@@ -226,7 +226,7 @@ import VideoToolbox
     /// A Mac from before `background` (its `rb.page` has no such key): the phone reads the page's top
     /// once per page load, from its newest picture when the load ends (or the first picture, when
     /// the load ended before any), and holds that color while the frames change.
-    @Test(.timeLimit(.minutes(1))) func anOlderMacIsSampledOncePerNavigation() async throws {
+    @Test(.timeLimit(.minutes(3))) func anOlderMacIsSampledOncePerNavigation() async throws {
         let (model, _, sink) = try await model()
         let log = ColorLog()
         log.watch(model)
@@ -245,7 +245,7 @@ import VideoToolbox
 
     /// A page at rest sends no more frames: an older Mac's load that ends after the page's last
     /// frame reads that frame at once, not the next one (which comes only when the person scrolls).
-    @Test(.timeLimit(.minutes(1))) func anOlderMacsLoadThatEndsAfterTheLastFrameReadsItAtOnce() async throws {
+    @Test(.timeLimit(.minutes(3))) func anOlderMacsLoadThatEndsAfterTheLastFrameReadsItAtOnce() async throws {
         let (model, _, sink) = try await model()
         await host(sink, #"{"t":"rb.page","url":"https://old.example.test/","title":"Old","loading":false,"can_go_back":false,"can_go_forward":false}"#)
         try await play(try Self.encode(tops: [Self.hero, Self.hero]), into: sink, model: model)
@@ -258,7 +258,7 @@ import VideoToolbox
 
     /// An older Mac's reload of the same address (a theme the page picks when it loads) is a load
     /// too: read once more when it ends.
-    @Test(.timeLimit(.minutes(1))) func anOlderMacsReloadIsReadAgain() async throws {
+    @Test(.timeLimit(.minutes(3))) func anOlderMacsReloadIsReadAgain() async throws {
         let (model, _, sink) = try await model()
         let log = ColorLog()
         log.watch(model)

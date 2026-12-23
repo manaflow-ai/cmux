@@ -35,7 +35,7 @@ import Testing
     /// A long list checked as 20 batches check it. The pairwise check compared each reference with
     /// each whole every time: 1,500 paths took 11 s on a fleet Mac, and 6,000 take 16 times that,
     /// past the one-minute floor of a time limit; the index takes about a second.
-    @Test(.timeLimit(.minutes(1))) func aFullListIsCheckedInOnePass() {
+    @Test(.timeLimit(.minutes(3))) func aFullListIsCheckedInOnePass() {
         let list = (0..<6_000).map { TerminalArtifact(reference: "src/module\($0 / 500)/file\($0).swift", kind: .code, order: $0) }
         let clock = ContinuousClock()
         let started = clock.now

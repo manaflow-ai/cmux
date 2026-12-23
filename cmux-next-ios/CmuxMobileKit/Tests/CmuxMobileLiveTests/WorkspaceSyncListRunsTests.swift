@@ -9,7 +9,7 @@ import Testing
 /// (chats, creation, arrangement) added one to it, so Workspaces' pull to refresh on a busy Mac waited
 /// tens of seconds (Aziz's iPhone, 2026-12-05: "it also gets stuck on spinning every time").
 @MainActor
-@Suite(.serialized, .timeLimit(.minutes(1))) struct WorkspaceSyncListRunsTests {
+@Suite(.serialized, .timeLimit(.minutes(3))) struct WorkspaceSyncListRunsTests {
     /// What each caller saw: how many of the test's lists had answered when it returned.
     @MainActor
     final class Calls {

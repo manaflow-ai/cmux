@@ -6,7 +6,7 @@ import Testing
 /// disk beside the transcripts: a relaunch reads them (with the Mac out of reach too), each account
 /// and Mac keeps its own, and sign-out deletes them with the transcripts.
 @MainActor
-@Suite(.timeLimit(.minutes(1))) struct KeptTerminalChatsTests {
+@Suite(.timeLimit(.minutes(3))) struct KeptTerminalChatsTests {
     static func folder() -> URL {
         FileManager.default.temporaryDirectory.appending(path: "kept-terminal-chats-\(UUID().uuidString)", directoryHint: .isDirectory)
     }

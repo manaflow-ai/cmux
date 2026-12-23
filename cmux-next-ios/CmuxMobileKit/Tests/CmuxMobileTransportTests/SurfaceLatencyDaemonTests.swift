@@ -5,7 +5,7 @@ import Testing
 
 /// The `rpc` and `upload` latency surfaces (cmux-next-ios/docs/OBSERVABILITY.md): timed where a
 /// request is registered and where its reply, failure or deadline lands, not at the call sites.
-@Suite(.timeLimit(.minutes(1))) struct SurfaceLatencyDaemonTests {
+@Suite(.timeLimit(.minutes(3))) struct SurfaceLatencyDaemonTests {
     /// A daemon channel that answers each command line the way `script` says (nil: never answers).
     final class ScriptedChannel: LinkChannel, @unchecked Sendable {
         let id: UInt32 = 1

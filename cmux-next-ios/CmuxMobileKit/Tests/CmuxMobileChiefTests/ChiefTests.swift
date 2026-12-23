@@ -786,7 +786,7 @@ private final class StalledSendBackend: ConversationBackend, @unchecked Sendable
 /// No outbox (Aziz 2026-11-14), and nothing lost on a backend swap: a send the old store never
 /// confirmed (the link died mid-send) comes back into Chief's composer, to send again.
 @Suite @MainActor struct ChiefSwapKeepsUnsentTextTests {
-    @Test(.timeLimit(.minutes(1))) func anUnconfirmedSendComesBackToTheComposer() async throws {
+    @Test(.timeLimit(.minutes(3))) func anUnconfirmedSendComesBackToTheComposer() async throws {
         let session = ChiefSession(backend: StalledSendBackend())
         defer { session.store.stop() }
         try await waitUntil("Chief to connect") { session.store.meID != nil }
