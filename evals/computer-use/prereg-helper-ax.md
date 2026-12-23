@@ -255,3 +255,8 @@ read from the helper's own first responder, not from typed text, so a late key c
 field offers, and macOS are in each row. A request that starts from the field it asks for, because the one before failed, is marked and not counted.
 "Not offered" or an error on the base is a result. The first "offered but didn't move" in the pane keeps that helper running, and the author gets the row.
 The same rules for "worse than the base", "undecided" and what goes to the coordinator hold here.
+
+Tryout, 2026-12-23 05:42, 11 requests on the base with the script above, kept in data as a tryout and not counted: the bare fields said AXFocused can be set,
+every request returned no error, and the focus never moved to either field. So the runs that count hold a helper open only on 5ab04db5, where the
+author needs it. The script marked requests that began with neither field focused as not counting; the rule above excludes only those that
+ask for the field that has the focus already, and the script now does the same. No request on 5ab04db5 had been seen.
