@@ -353,11 +353,13 @@ struct RemoteLayerAccessibilityHostTests {
             MainActor.assumeIsolated { belief.menuOpen.append(surface.input.tracking) }
         }
         RunLoop.main.add(sampler, forMode: .common)
-        RunLoop.main.perform(inModes: [.eventTracking]) {
-            // main-proof: blocks performed on RunLoop.main run on the main thread
+        // From a timer: the run loop holds back its queued blocks, the menu's end among them, while it carries one out.
+        let request = Timer(timeInterval: 0.001, repeats: false) { _ in
+            // main-proof: a timer on the main run loop
             MainActor.assumeIsolated { surface.takeHostKeyboard() }  // cmux does not answer here: the whole wait
         }
-        RemoteLayerTrackingLoopTests.pass(.eventTracking)
+        RunLoop.main.add(request, forMode: .eventTracking)
+        for _ in 0..<20 where request.isValid { RemoteLayerTrackingLoopTests.pass(.eventTracking) }
         sampler.invalidate()
         #expect(belief.menuOpen.count > 5)
         #expect(!belief.menuOpen.contains(false))
