@@ -133,6 +133,7 @@ final class WorkspacesMetalController: NSObject {
     let snapshots = WorkspacesMetalSnapshotBuilder()
     #if DEBUG
     let frameWhy = WorkspacesMetalFrameWhy()
+    let openTrace = WorkspacesMetalOpenTrace()
     #endif
     /// The working rows' spinners and shimmers, turned by Core Animation over the drawing.
     let animations = WorkspacesMetalAnimations()
@@ -218,6 +219,9 @@ final class WorkspacesMetalController: NSObject {
         // The top inset is UIKit's, as the UICollectionView list's: the navigation bar's scroll-edge look and its
         // search drawer (the pull that reveals it, the field over an empty list) follow the list.
         list.usesSystemInsets = true
+        #if DEBUG
+        openTrace.watch(list)
+        #endif
         PullDownSearchLists.register(list.scrollView) { [weak self] in self?.showsNoRows ?? true }
         list.onSelect = { [weak self] id in self?.tapped(id) }
         list.contextMenu = { [weak self] id in self?.menu(for: id) }
@@ -238,9 +242,12 @@ final class WorkspacesMetalController: NSObject {
         // The rows went: the drawer opens, as over the UICollectionView list's empty screen. The rows came, over a
         // list that was empty as the screen came up: the drawer tucks then. The engine sets the content size as it
         // lays the list out, a frame after the apply.
-        sizeObservation = list.scrollView.observe(\.contentSize, options: [.old, .new]) { scroll, change in
+        sizeObservation = list.scrollView.observe(\.contentSize, options: [.old, .new]) { [weak self] scroll, change in
             guard let old = change.oldValue, let new = change.newValue, new.height != old.height else { return }
             MainActor.assumeIsolated {
+                #if DEBUG
+                self?.openTrace.note("size \(Int(old.height))->\(Int(new.height))")
+                #endif
                 RunLoop.main.perform(inModes: [.common]) {
                     MainActor.assumeIsolated {
                         if new.height < old.height { PullDownSearchLists.revealIfShort(scroll) }
@@ -500,6 +507,9 @@ final class WorkspacesMetalController: NSObject {
     /// inset, `usesSystemInsets`) and the banner, and end above the tab bar and the New Task button (or the keyboard).
     func applyInsets() {
         guard let container, let list else { return }
+        #if DEBUG
+        openTrace.note("insets")
+        #endif
         // The list's first width (or a new one): the SwiftUI items over it are measured in this layout pass, so the
         // rows under them have their heights before the first frame, not a frame later.
         if list.bounds.width > 0, list.bounds.width != hostedWidth, !hosted.isEmpty { updateHosted() }
@@ -534,6 +544,9 @@ final class WorkspacesMetalController: NSObject {
     }
 
     private func offsetChanged() {
+        #if DEBUG
+        openTrace.note("offset")
+        #endif
         noteScrollStep()
         realizeNearRows()
         pullToRefresh?.scrolled()
@@ -658,6 +671,7 @@ final class WorkspacesMetalController: NSObject {
             for (name, ms) in stats.lastSteps.named where ms >= 0.05 { ListApplyProbe.shared.record("metal.\(name)", ms: ms) }
         }
         frameWhy.drawn(frame)
+        openTrace.drawn(frame)
         #endif
         realizeNearRows()
         if let list {

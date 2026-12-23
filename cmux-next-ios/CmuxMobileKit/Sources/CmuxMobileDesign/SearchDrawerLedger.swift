@@ -48,6 +48,7 @@ final class SearchDrawerLedger {
     static func note(_ text: String) {
         #if DEBUG
         current?.notes.append(text)
+        PullDownSearchTrace.hook?(text)
         #endif
     }
 
@@ -147,4 +148,12 @@ final class SearchDrawerLedger {
     }
     #endif
 }
+#if DEBUG
+/// DEBUG builds: every step of the pull-down search's tuck (`tuck`, `tuck.wait.rows`, `tuck.rows`, `reveal`), for a list
+/// that traces its first frames (`WorkspacesMetalOpenTrace`).
+@MainActor
+public enum PullDownSearchTrace {
+    public static var hook: ((String) -> Void)?
+}
+#endif
 #endif
