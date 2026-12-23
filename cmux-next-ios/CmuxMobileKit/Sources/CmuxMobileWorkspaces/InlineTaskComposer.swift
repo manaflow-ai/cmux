@@ -32,6 +32,8 @@ struct InlineTaskComposer: View {
     let sameNames: MacNameDisambiguation
     /// The compose button's panel is open over it: the bar steps aside.
     let composeOpen: Bool
+    /// The capsule at rest sits on one line with the compose button, at its height.
+    var row = ComposeRowLayout()
     /// Open (focused): the host hides the compose button.
     @Binding var expanded: Bool
     /// Opens a workspace the bar made, once the Mac has made it (the list's `openWorkspace`).
@@ -72,8 +74,6 @@ struct InlineTaskComposer: View {
 
     // MARK: Metrics (the chat composer's, ChatComposerMetrics, so the two read as one family)
 
-    /// The capsule at rest: the compose button's height, so the two sit on one line.
-    static let restHeight: CGFloat = WorkspaceComposeButton.size
     /// The space between the capsule and the compose button.
     static let buttonGap: CGFloat = 10
     /// The open card's corners, and its sides' distance to the screen's with the keyboard up.
@@ -131,10 +131,10 @@ struct InlineTaskComposer: View {
                 card
             }
             .frame(maxWidth: expanded ? Self.maxOpenWidth : .infinity)
-            .padding(.leading, expanded ? Self.openSideMargin : theme.metrics.sideMargin)
+            .padding(.leading, expanded ? Self.openSideMargin : row.side)
             .padding(.trailing, expanded ? Self.openSideMargin
-                     : theme.metrics.sideMargin + WorkspaceComposeButton.size + Self.buttonGap)
-            .padding(.bottom, expanded ? 8 : WorkspaceComposeButton.gap)
+                     : row.side + row.size + Self.buttonGap)
+            .padding(.bottom, expanded ? 8 : row.bottom)
             .opacity(composeOpen ? 0 : 1)
             .allowsHitTesting(!composeOpen)
         }
@@ -214,7 +214,7 @@ struct InlineTaskComposer: View {
     // MARK: The card
 
     private var card: some View {
-        let shape = RoundedRectangle(cornerRadius: expanded ? Self.cardRadius : Self.restHeight / 2, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: expanded ? Self.cardRadius : row.size / 2, style: .continuous)
         return VStack(alignment: .leading, spacing: 0) {
             if expanded, hasAttachments {
                 InlineComposerAttachmentStrip(creator: creator, loading: loadingAttachments, disabled: sending)
@@ -236,10 +236,10 @@ struct InlineTaskComposer: View {
                         .accessibilityIdentifier("workspaces.inlineComposer.attachmentCount")
                 }
             }
-            .padding(.leading, expanded ? 16 : (Self.restHeight - Self.target) / 2)
+            .padding(.leading, expanded ? 16 : (row.size - Self.target) / 2)
             .padding(.trailing, expanded ? 16 : 18)
             .padding(.top, expanded ? 14 : 0)
-            .frame(minHeight: expanded ? nil : Self.restHeight)
+            .frame(minHeight: expanded ? nil : row.size)
             if expanded {
                 if let failure { failureLine(failure) } else if let attachRefusal { failureLine(attachRefusal) }
                 bottomRow

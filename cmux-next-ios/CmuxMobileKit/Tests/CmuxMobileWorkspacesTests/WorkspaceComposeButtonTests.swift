@@ -36,7 +36,7 @@ import Testing
         #expect(!list.contains("NewWorkspaceButton("))
         #expect(!list.contains("Label(\"New Workspace\", systemImage: \"square.and.pencil\")"))
         #expect(list.contains(".overlay { WorkspaceComposeHost(host: self) }"))
-        #expect(list.contains(".environment(\\.cmuxMobileFloatingBottomRoom, WorkspaceComposeButton.room)"))
+        #expect(list.contains(".modifier(ComposeRowRoom())"))
     }
 
     /// With no Mac to create on it shows dimmed, takes the tap and says why, and an open panel
@@ -50,13 +50,9 @@ import Testing
         #expect(button.contains(".onChange(of: target == nil) { _, gone in if gone { setOpen(false) } }"))
     }
 
-    /// Slack's geometry: a 56 pt circle 12 pt above the tab bar; the open panel's corners are
-    /// concentric with its primary pill's.
-    @Test func geometryMatchesSlacks() {
-        #expect(WorkspaceComposeButton.size == 56)
-        #expect(WorkspaceComposeButton.room == WorkspaceComposeButton.size + WorkspaceComposeButton.gap)
+    /// The open panel's corners are concentric with its primary pill's.
+    @Test func thePanelIsConcentricWithItsPill() {
         #expect(WorkspaceComposeButton.panelRadius == WorkspaceComposeButton.pillHeight / 2 + WorkspaceComposeButton.pillInset)
-        #expect(WorkspaceComposeButton.size >= 44)
         #expect(WorkspaceComposeButton.pillHeight >= 44)
     }
 
@@ -66,7 +62,7 @@ import Testing
     /// effect, no words inserted mid-morph). Aziz, 2026-12-21: closed, the + is the system's compose icon.
     @Test func thePillComesInAsSlacksDoes() throws {
         let button = try Self.source("CmuxMobileWorkspaces/WorkspaceComposeButton.swift")
-        #expect(button.contains("static let closedFont = Font.system(size: 20, weight: .medium)"))
+        #expect(button.contains("static let closedFont = Font.system(size: 22, weight: .medium)"))
         #expect(!button.contains("Image(systemName: \"plus\")"), "the closed button is a compose icon, not a +")
         #expect(button.components(separatedBy: "Image(systemName: \"square.and.pencil\")").count == 3,
                 "the same icon closed and open")
@@ -88,12 +84,12 @@ import Testing
     @Test func theOpenPanelLeavesRoomToTapOut() {
         for height: CGFloat in [400, 560, 640, 700, 760, 1100] {
             let panel = WorkspaceComposeButton.maxPanelHeight(in: height)
-            let above = height - WorkspaceComposeButton.gap - panel
+            let above = height - ComposeRowLayout.gap - panel
             #expect(above >= WorkspaceComposeButton.tapOutMin, "\(height): \(above) pt above the panel")
             #expect(above >= height * WorkspaceComposeButton.tapOutShare - 0.5, "\(height)")
         }
         // A room too short for both still shows the circle.
-        #expect(WorkspaceComposeButton.maxPanelHeight(in: 100) == WorkspaceComposeButton.size)
+        #expect(WorkspaceComposeButton.maxPanelHeight(in: 100) == ComposeRowLayout().size)
     }
 
     /// Past its tallest the panel scrolls with no indicator ("ideally no scroll knob"), and a row

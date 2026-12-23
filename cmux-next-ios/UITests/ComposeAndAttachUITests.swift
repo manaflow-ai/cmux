@@ -37,6 +37,7 @@ final class ComposeAndAttachUITests: XCTestCase {
         XCTAssertTrue(new.waitForExistence(timeout: 30), "the compose button\n\(app.debugDescription)")
         settle()
         shoot("\(mode)-1-rest")
+        assertMatchesSearch(app, new)
         new.tap()
         let primary = app.buttons.matching(identifier: "workspaces.new.primary").firstMatch
         XCTAssertTrue(primary.waitForExistence(timeout: 5), "the same New Workspace panel\n\(app.debugDescription)")
@@ -125,6 +126,27 @@ final class ComposeAndAttachUITests: XCTestCase {
         settle()
         shoot("\(mode)-8-files")
         app.terminate()
+    }
+
+    /// The compose button is as large as the bar's Search button (Aziz, 2026-12-22), and on one
+    /// center line with it: down the screen over it, across it beside it (the bar on a rail).
+    @MainActor
+    private func assertMatchesSearch(_ app: XCUIApplication, _ new: XCUIElement) {
+        let search = app.buttons["Search"].firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 5), "the bar's Search\n\(app.debugDescription)")
+        let (button, glass) = (new.frame, search.frame)
+        let text = "compose \(button), search \(glass), window \(app.windows.firstMatch.frame)"
+        let note = XCTAttachment(string: text)
+        note.name = "compose-search-frames"
+        note.lifetime = .keepAlways
+        add(note)
+        XCTAssertEqual(button.width, glass.width, accuracy: 1, text)
+        XCTAssertEqual(button.height, glass.height, accuracy: 1, text)
+        if glass.minX < button.maxX, glass.minY >= button.maxY {
+            XCTAssertEqual(button.midX, glass.midX, accuracy: 1, text)
+        } else if glass.minY < button.maxY {
+            XCTAssertEqual(button.midY, glass.midY, accuracy: 1, text)
+        }
     }
 
     // MARK: Helpers

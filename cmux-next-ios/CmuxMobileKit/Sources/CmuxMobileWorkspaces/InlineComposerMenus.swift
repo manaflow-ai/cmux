@@ -118,7 +118,8 @@ struct InlineComposerAttachMenu: View, Equatable {
         } label: {
             Image(systemName: "plus")
                 .font(.system(size: 17, weight: .medium))
-                .foregroundStyle(theme.colors.label2.color)
+                // Black in light, white in dark (Aziz, 2026-12-22), as the compose button's icon.
+                .foregroundStyle(theme.colors.label.color)
                 .opacity(model.unavailable ? 0.4 : 1)
                 .frame(width: InlineTaskComposer.target, height: InlineTaskComposer.target)
                 .contentShape(.rect)

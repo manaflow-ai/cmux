@@ -52,6 +52,8 @@ struct WorkspaceComposeButton: View, Equatable {
     /// The panel opened (true) or closed (false): the list's `MenuSnapshot` keeps the model still
     /// while it is open (`WorkspaceComposeHost`), and the inline task composer beside it steps aside.
     var presented: (Bool) -> Void = { _ in }
+    /// Its size and place: the tab bar's Search button's (`ComposeRowLayout`).
+    var row = ComposeRowLayout()
     let create: (NewWorkspaceStart, String?) -> Void
 
     /// Its values, not `creator` or the actions.
@@ -59,6 +61,7 @@ struct WorkspaceComposeButton: View, Equatable {
         a.target == b.target && a.showsMacPicker == b.showsMacPicker && a.sameNames == b.sameNames && a.recents == b.recents
             && a.tap == b.tap && a.options == b.options && a.macs == b.macs && a.canNewGroup == b.canNewGroup
             && a.agentDestinations == b.agentDestinations && a.browsesFolders == b.browsesFolders
+            && a.row == b.row
     }
 
     @State private var isOpen = false
@@ -73,12 +76,6 @@ struct WorkspaceComposeButton: View, Equatable {
     @State private var folderRefusal: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// Slack's and Material's compose button: 56 pt, above the 44 pt minimum target.
-    static let size: CGFloat = 56
-    /// Its gap above the tab bar.
-    static let gap: CGFloat = 12
-    /// What a list under it leaves free below its last row, so that row scrolls clear of it.
-    static let room: CGFloat = size + gap
     /// The open panel's primary pill and its inset from the panel's edges; the panel's corners are
     /// concentric with the pill's. Slack's pill measured about 44 pt (the recording at 1 pt per pixel).
     static let pillHeight: CGFloat = 46
@@ -96,8 +93,8 @@ struct WorkspaceComposeButton: View, Equatable {
 
     /// The open panel's tallest in a room `height` high: the room less the gap under it and the
     /// tap-out space above it; past that its options scroll.
-    static func maxPanelHeight(in height: CGFloat) -> CGFloat {
-        max(height - gap - max(height * tapOutShare, tapOutMin), size)
+    static func maxPanelHeight(in height: CGFloat, row: ComposeRowLayout = ComposeRowLayout()) -> CGFloat {
+        max(height - row.bottom - max(height * tapOutShare, tapOutMin), row.size)
     }
 
     /// The morph. Measured from Slack's (Aziz's recording, 2026-12-07, at 60 fps, each frame's distance
@@ -110,7 +107,7 @@ struct WorkspaceComposeButton: View, Equatable {
 
     var body: some View {
         GeometryReader { proxy in
-            let panelWidth = min(proxy.size.width - 2 * theme.metrics.sideMargin, Self.panelMaxWidth)
+            let panelWidth = min(proxy.size.width - 2 * row.side, Self.panelMaxWidth)
             ZStack(alignment: .bottomTrailing) {
                 // A tap outside closes it and goes nowhere else, as in Slack.
                 Color.clear
@@ -118,10 +115,10 @@ struct WorkspaceComposeButton: View, Equatable {
                     .onTapGesture { setOpen(false) }
                     .allowsHitTesting(isOpen)
                     .accessibilityHidden(true)
-                morph(panelWidth: max(panelWidth, Self.size),
-                      maxPanelHeight: Self.maxPanelHeight(in: proxy.size.height))
-                    .padding(.trailing, theme.metrics.sideMargin)
-                    .padding(.bottom, Self.gap)
+                morph(panelWidth: max(panelWidth, row.size),
+                      maxPanelHeight: Self.maxPanelHeight(in: proxy.size.height, row: row))
+                    .padding(.trailing, row.side)
+                    .padding(.bottom, row.bottom)
             }
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottomTrailing)
         }
@@ -180,7 +177,7 @@ struct WorkspaceComposeButton: View, Equatable {
         let optionsRoom = max(maxPanelHeight - Self.pillHeight - 2 * Self.pillInset, 0)
         let shownOptionsHeight = min(optionsHeight, optionsRoom)
         let panelHeight = shownOptionsHeight + Self.pillHeight + 2 * Self.pillInset
-        let shape = RoundedRectangle(cornerRadius: open ? Self.panelRadius : Self.size / 2, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: open ? Self.panelRadius : row.size / 2, style: .continuous)
         return ZStack(alignment: .bottomTrailing) {
             optionsList(scrolls: optionsHeight > optionsRoom, height: shownOptionsHeight)
                 .frame(width: panelWidth)
@@ -198,7 +195,7 @@ struct WorkspaceComposeButton: View, Equatable {
                 // VoiceOver's focus and activation land mid-panel, on another option.
                 .accessibilityElement(children: .contain)
         }
-        .frame(width: open ? panelWidth : Self.size, height: open ? panelHeight : Self.size, alignment: .bottomTrailing)
+        .frame(width: open ? panelWidth : row.size, height: open ? panelHeight : row.size, alignment: .bottomTrailing)
         .clipShape(shape)
         .cmuxMobileGlassEffect(.regular.interactive(!open), in: shape)
         // Its touch area is its shape, said outright: on iOS 26.5 the dimmed pill (its opacity below)
@@ -227,8 +224,8 @@ struct WorkspaceComposeButton: View, Equatable {
             ComposePillLabel(open: open, fades: fades,
                              room: panelWidth - 2 * Self.pillInset - 2 * Self.pillTextInset)
                 .foregroundStyle(fades.filled ? theme.colors.onAccent.color : theme.colors.label.color)
-                .frame(width: open ? panelWidth - 2 * Self.pillInset : Self.size,
-                       height: open ? Self.pillHeight : Self.size)
+                .frame(width: open ? panelWidth - 2 * Self.pillInset : row.size,
+                       height: open ? Self.pillHeight : row.size)
                 .background {
                     Capsule(style: .continuous)
                         .fill(theme.colors.accent.color)
@@ -569,9 +566,9 @@ struct ComposePillLabel: View {
     static let spacing: CGFloat = 8
     /// Hidden, not gone: a view at opacity 0 leaves the render tree and joins late when it shows again.
     static let hidden: Double = 0.001
-    /// The closed circle's icon, in the proportion a toolbar's compose icon has to its circle.
-    /// Fixed, because the circle it sits in is; the open pill's grows with the words beside it.
-    static let closedFont = Font.system(size: 20, weight: .medium)
+    /// The closed circle's icon, as large as the Search button's glyph (about 23 pt in every circle
+    /// the bar draws). Fixed, as that one is; the open pill's grows with the words beside it.
+    static let closedFont = Font.system(size: 22, weight: .medium)
 
     var body: some View {
         HStack(spacing: Self.spacing) {
@@ -1022,6 +1019,15 @@ public enum WorkspaceComposeDemo: Sendable {
 }
 #endif
 
+/// The room the Workspaces list leaves under its last row for the compose button's row.
+struct ComposeRowRoom: ViewModifier {
+    @Environment(\.cmuxMobileSearchButton) private var search
+
+    func body(content: Content) -> some View {
+        content.environment(\.cmuxMobileFloatingBottomRoom, ComposeRowLayout.room(search: search?.frame))
+    }
+}
+
 /// The compose button over the Workspaces list, and the room the list leaves under its last row.
 /// Its model reads the workspaces (the recent folders, ordered by the Mac's activity, which agents
 /// at work move several times a second), so it comes through a `MenuSnapshot`: a Mac update re-runs
@@ -1034,13 +1040,28 @@ struct WorkspaceComposeHost: View {
     @State private var composeOpen = false
     /// The inline composer is open: the compose button steps aside.
     @State private var composing = false
+    /// The list's room in the window, without the keyboard.
+    @State private var room = CGRect.zero
+    @Environment(\.cmuxMobileSearchButton) private var search
+    @Environment(\.layoutDirection) private var direction
 
     var body: some View {
+        content(ComposeRowLayout(search: search?.frame, room: room, leftToRight: direction == .leftToRight))
+            // The room without the keyboard: it never moves the button. Measured behind the content,
+            // which keeps its own keyboard inset (the open composer rides it).
+            .background {
+                Color.clear
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { room = $0 }
+                    .ignoresSafeArea(.keyboard, edges: .bottom)
+            }
+    }
+
+    private func content(_ row: ComposeRowLayout) -> some View {
         let host = host
-        ZStack {
-            host.inlineComposer(composeOpen: composeOpen, expanded: $composing)
+        return ZStack {
+            host.inlineComposer(composeOpen: composeOpen, row: row, expanded: $composing)
             MenuSnapshotHost(passesWhileOpen: { $0.target != $1.target }, read: { host.composeModel() }) { model, snapshot in
-                host.composeButton(model) { open in
+                host.composeButton(model, row: row) { open in
                     snapshot.setPresented(open)
                     composeOpen = open
                 }
