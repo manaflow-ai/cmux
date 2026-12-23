@@ -65,12 +65,16 @@ public struct MacAgentPanePageRow: Equatable, Sendable {
     /// Of a `note` around an opened call's cards: the call's machine name over them, and under them the button that shows the call as
     /// it came.
     public var names = false, raw = false
+    /// Under the card of an output that is Markdown: the words of the button that shows it as it came, and whether it does now.
+    public var source = "", asCame = false
+    /// The code cards in it whose lines the reader wraps (``MacAgentPaneMarks/wrapTitle(_:cards:)``).
+    public var wrapped: Set<Int> = []
 
     public init(kind: Kind) { self.kind = kind }
 
     private static let flags: [(Character, WritableKeyPath<MacAgentPanePageRow, Bool>)] = [
         ("t", \.toggles), ("a", \.alone), ("h", \.thought), ("e", \.trailing), ("l", \.follows), ("s", \.step), ("d", \.heading),
-        ("g", \.gap), ("j", \.joins), ("m", \.more), ("p", \.prose), ("n", \.names), ("r", \.raw),
+        ("g", \.gap), ("j", \.joins), ("m", \.more), ("p", \.prose), ("n", \.names), ("r", \.raw), ("c", \.asCame),
     ]
 
     /// The item's title, without the open mark.
@@ -78,8 +82,9 @@ public struct MacAgentPanePageRow: Equatable, Sendable {
         let flags = String(Self.flags.filter { self[keyPath: $0.1] }.map(\.0)) + (wraps.map { $0 ? "w" : "b" } ?? "")
         let time = clock.map { "\($0.base) \($0.from)" } ?? ""
         let parts = [kind.rawValue, flags, icon, label, word, counts.joined(separator: " "), time, clock?.before ?? "",
-                     clock?.after ?? "", command == nil ? "" : "c", command ?? "", folder, took, exit, head]
-        return MacAgentPaneMarks.page + parts.map(Self.plain).joined(separator: MacAgentPaneMarks.field)
+                     clock?.after ?? "", command == nil ? "" : "c", command ?? "", folder, took, exit, head, source]
+        // The wrapped cards are last: their mark is one of the title's own.
+        return MacAgentPaneMarks.wrapTitle(MacAgentPaneMarks.page + (parts.map(Self.plain) + [""]).joined(separator: MacAgentPaneMarks.field), cards: Array(wrapped))
     }
 
     init?(_ item: TranscriptItem) {
@@ -87,7 +92,7 @@ public struct MacAgentPanePageRow: Equatable, Sendable {
         let plain = MacAgentPaneMarks.plainTitle(item.title)
         guard plain.hasPrefix(MacAgentPaneMarks.page) else { return nil }
         let parts = plain.dropFirst().split(separator: Character(MacAgentPaneMarks.field), omittingEmptySubsequences: false).map(String.init)
-        guard parts.count == 15, let kind = Kind(rawValue: parts[0]) else { return nil }
+        guard parts.count == 17, let kind = Kind(rawValue: parts[0]) else { return nil }
         self.kind = kind
         for (flag, path) in Self.flags where parts[1].contains(flag) { self[keyPath: path] = true }
         wraps = parts[1].contains("w") ? true : parts[1].contains("b") ? false : nil
@@ -96,7 +101,8 @@ public struct MacAgentPanePageRow: Equatable, Sendable {
         let time = parts[6].split(separator: " ").compactMap { Double($0) }
         if time.count == 2 { clock = Clock(before: parts[7], after: parts[8], base: time[0], from: time[1]) }
         command = parts[9].isEmpty ? nil : parts[10]
-        (folder, took, exit, head) = (parts[11], parts[12], parts[13], parts[14])
+        (folder, took, exit, head, source) = (parts[11], parts[12], parts[13], parts[14], parts[15])
+        wrapped = MacAgentPaneMarks.wrapped(plain)
     }
 
     /// Words without the title's own marks.

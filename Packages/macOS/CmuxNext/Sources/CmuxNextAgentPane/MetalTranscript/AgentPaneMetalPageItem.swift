@@ -52,6 +52,8 @@ nonisolated struct AgentPaneMetalPageItem {
     let wrapped: Set<Int>
     /// The reader pressed its Show all: a `found`'s or an output's, which is the app's own too.
     var unfolded = false
+    /// The reader has its output shown as it came, not as the Markdown it is.
+    var asCame = false
 
     var item: TranscriptItem {
         switch row.k {
@@ -119,20 +121,31 @@ nonisolated struct AgentPaneMetalPageItem {
         page.follows = row.follows == true
         page.step = row.run?.isEmpty == false
         (page.heading, page.gap) = (row.heading == true, row.gap == true)
-        let output = row.open == true ? self.output : (text: "", fold: nil)
-        page.wraps = row.wrap
+        let output = row.open == true ? self.output : (text: "", md: nil, fold: nil)
+        answer(&page, output.md != nil)
         let status: TranscriptItem.Status = row.state == "running" ? .running : row.word == nil || row.k == .head ? .completed : .failed
         var item = tool(page.title, status: status, text: output.text, image: row.imageData.map(AgentPaneMetalRecords.imageSize) ?? .zero)
+        if let md = output.md { (item.text, item.leaves) = (md.text, md.leaves) }
         item.fold = output.fold
         if let find = row.find, find.count == 2, find[0] >= 0, find[0] < find[1] { item.searched = find[0]..<find[1] }
         return item
     }
 
-    /// What shows of the row's output: of a long one its end, until the reader asks for all of it.
-    private var output: (text: String, fold: RichFold?) {
-        let text = row.text ?? ""
-        guard let fold = row.fold, let most = fold.tail, most.count == 2, let tail = Self.tail(text, lines: most[0], units: most[1]) else { return (text, nil) }
-        return (unfolded ? text : "\u{2026}\n" + tail, RichFold(more: fold.more, less: fold.less, open: unfolded, cut: true))
+    /// What shows of the row's output: of a long one its end, until the reader asks for all of it, and its Markdown until they ask for
+    /// it as it came.
+    private var output: (text: String, md: RichText?, fold: RichFold?) {
+        let text = row.text ?? "", open = row.fold?.press == nil ? unfolded : row.fold?.open == true
+        let foot = row.fold.map { RichFold(more: $0.more, less: $0.less, open: open, cut: true) }
+        if !asCame, row.raw != nil, let md = row.md { return ("", md.rich, row.fold?.press == nil ? nil : foot) }
+        guard let most = row.fold?.tail, most.count == 2, let tail = Self.tail(text, lines: most[0], units: most[1]) else { return (text, nil, nil) }
+        return (open ? text : "\u{2026}\n" + tail, nil, foot)
+    }
+
+    /// What the title of a row with an output says of it. Its Markdown has no Wrap lines but its code cards'.
+    private func answer(_ page: inout MacAgentPanePageRow, _ reads: Bool) {
+        page.wraps = reads ? nil : row.wrap
+        if row.isOpened { (page.source, page.asCame) = (row.raw ?? "", asCame) }
+        page.wrapped = wrapped
     }
 
     /// The last `lines` lines of `text`, and no more than `units` characters of them as the page counts them (toolOutputModel.ts
@@ -155,11 +168,12 @@ nonisolated struct AgentPaneMetalPageItem {
         (page.head, page.label) = (row.head ?? "", row.label ?? "")
         page.word = row.buttons?.first?.label ?? ""
         (page.joins, page.more, page.prose) = (row.joins == true, row.more == true, row.look == "prose")
-        page.wraps = row.wrap
+        let value = row.k == .field ? row.md.map { PageReply($0.blocks, field: true).rich } : nil
+        let output = value == nil ? self.output : (text: "", md: value, fold: nil)
+        answer(&page, output.md != nil)
         let title = MacAgentPaneMarks.roomed(page.title, room, runs: (row.run ?? []).map(Self.plain)) + MacAgentPaneMarks.open
-        if let md = row.md { return TranscriptItem(id: row.id, role: .assistant, kind: .tool, title: title, rich: PageReply(md.blocks, field: true).rich) }
-        let output = self.output
         var item = TranscriptItem(id: row.id, role: .assistant, kind: .tool, title: title, status: .completed, string: output.text)
+        if let md = output.md { (item.text, item.leaves) = (md.text, md.leaves) }
         item.fold = output.fold
         return item
     }

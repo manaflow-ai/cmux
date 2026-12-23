@@ -47,7 +47,7 @@ extension MacAgentPanePresenter {
         // (at most 320 wide, 4 above and 8 below) once the row opens (ToolVisualPreview.tsx, ToolRow.tsx ToolImages).
         // An opened thought's text goes on at its line's own pitch: the line is centred in a taller row, and the text takes
         // that back.
-        let holds = shell != nil || picture || context.itemLength > 0
+        let answers = context.itemLength > 0 || item.leaves != nil, holds = shell != nil || picture || answers
         var height = prose ? text.bottom + (page?.gap == true ? 20 : 0) : rowTop + 32
         if opened(item) { height += Self.foldAir(item, page: page, holds: holds) }
         var imageFrame: CGRect?
@@ -77,7 +77,7 @@ extension MacAgentPanePresenter {
             // pixel larger, rounder and higher, unlined). 4 under the row's top: 6 over the name's ink, as React (cmux23).
             imageFrame = CGRect(x: col.right - 34, y: rowTop + 4, width: 34, height: 24)
         }
-        if item.kind == .tool, shell == nil, opened(item), context.itemLength > 0, page?.thought != true {
+        if item.kind == .tool, shell == nil, opened(item), answers, page?.thought != true {
             let output = outputTop(item, rowBottom: height, col: col)
             height = output.height
             rects += output.rects

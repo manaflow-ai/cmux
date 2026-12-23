@@ -77,6 +77,38 @@ struct AgentPaneMetalPageFoundTests {
         #expect(try text("lines").hasPrefix("1\n2\n") && chat.document.items.first?.fold?.open == true)
     }
 
+    /// An output that is Markdown is drawn as the page's blocks of it. Raw is the app's own; what shows of a long one is the page's to
+    /// say, in either look.
+    @Test(.timeLimit(.minutes(1)))
+    func aMarkdownOutputTurnsToItsSource() async throws {
+        let chat = try AgentPaneMetalPageReplay(nil)
+        let source = (1...500).map { "Bed **\($0)**" }.joined(separator: "\n\n")
+        func blocks(_ beds: ClosedRange<Int>) -> [[String: Any]] { beds.map { ["b": "p", "i": ["Bed ", ["t": "\($0)", "f": 1] as [String: Any]] as [Any]] } }
+        func answer(_ beds: ClosedRange<Int>, open: Bool = false) -> [String: Any] {
+            var fold: [String: Any] = ["more": "Show all output", "less": "Show less", "tail": [400, 40_000], "press": "all"]
+            if open { fold["open"] = true }
+            return ["id": "call:out", "v": 1, "k": "result", "head": "Output", "look": "markdown", "raw": "Raw", "wrap": true, "text": source,
+                    "md": blocks(beds), "fold": fold]
+        }
+        await chat.takes(try Reader.whole([Self.call("call", "List the beds"), answer(301...500), Reader.end], session: chat.session, list: 1))
+        func item() throws -> TranscriptItem { try #require(chat.document.items.first { $0.id == "call:out" }) }
+        func words() throws -> String { String(decoding: try item().text, as: UTF8.self) }
+        #expect(try item().leaves?.count == 200 && words().hasPrefix("Bed 301"))
+        #expect(!chat.rows.flatMap(\.controls).contains { $0.action == "wrap" })
+        chat.side.view.onControl?("call:out", "source")
+        while try item().leaves != nil { await chat.drawn() }
+        #expect(try words().hasPrefix("\u{2026}\n") && words().hasSuffix("Bed **500**"))
+        #expect(chat.rows.flatMap(\.controls).contains { $0.action == "wrap" })
+        // Show all is the page's: it sends the row again, still as the reader turned it.
+        #expect(try await chat.press("Output", "unfold") == ["id": "call:out", "action": "all"])
+        let whole: [String: Any] = ["op": "splice", "at": 1, "remove": 1, "rows": [answer(1...500, open: true)]]
+        await chat.takes(try AgentPaneMetalStreamReplay.frame(["s": chat.session, "g": 1, "n": 1, "count": 3, "ops": [whole]]))
+        #expect(try words() == source && item().fold?.open == true)
+        chat.side.view.onControl?("call:out", "source")
+        while try item().leaves == nil { await chat.drawn() }
+        #expect(try item().leaves?.count == 500 && item().fold?.open == true)
+    }
+
     /// A read's lines are numbered as the file numbers them, in a card whose name opens it and whose Copy is the page's.
     @Test(.timeLimit(.minutes(1)))
     func aReadShowsItsLines() async throws {

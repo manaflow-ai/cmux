@@ -28,13 +28,16 @@ nonisolated struct AgentPaneMetalPageRow: Codable, Equatable, Sendable {
 
     /// Of a prompt that may be too long to show whole, which the view measures: the words of the line under it. `head`: its
     /// `text` is only the start of its words until it is open. Of a `found`: `rows` of it show until the reader opens it, which
-    /// the page is not told. Nor is it of an output's, whose end shows until then: `tail`, its most lines and characters.
+    /// the page is not told. Nor is it of an output's, whose end shows until then: `tail`, its most lines and characters. But of one
+    /// that is Markdown the page sends what shows: `press` is its action, `open` whether all of it does.
     struct Fold: Codable, Equatable, Sendable {
         var more: String
         var less: String
         var head: Bool?
         var rows: Int?
         var tail: [Int]?
+        var press: String?
+        var open: Bool?
     }
 
     var id: String
@@ -73,6 +76,9 @@ nonisolated struct AgentPaneMetalPageRow: Codable, Equatable, Sendable {
     /// `markdown`).
     var head: String?
     var look: String?
+    /// Of an output that is Markdown, its `md` beside its `text`: the words of the button that shows the one for the other, which
+    /// the page is not told.
+    var raw: String?
     var image: String?
     var buttons: [Button]?
     var date: String?
@@ -97,6 +103,9 @@ nonisolated struct AgentPaneMetalPageRow: Codable, Equatable, Sendable {
     /// Of a call's line: the part of its `label` that Find reads, from and to (UTF-16). The rest, and any other line, is a
     /// summary of what the call holds, which Find leaves out.
     var find: [Int]?
+
+    /// What it opens shows: a line's output is in the line's own row, any other row is there only then.
+    var isOpened: Bool { k != .line || open == true }
 
     /// The transcript row it draws; nil for the room under the last one.
     var made: AgentPaneMetalPlace.Row? { k == .end ? nil : .init(row: row ?? id, seq: seq) }

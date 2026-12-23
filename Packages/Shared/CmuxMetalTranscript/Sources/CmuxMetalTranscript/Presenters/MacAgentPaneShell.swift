@@ -14,7 +14,8 @@ import Foundation
 /// last 32 px (`.cv-shell__body[data-more-right]`'s mask).
 ///
 /// Any other call's output (ToolOutputBody.tsx, `.cv-tool-output`) is a card of its own 4 under its row, its lines 8 and 12
-/// in (``outputTop(_:page:rowBottom:col:)``); where it has a Wrap lines button, its text ends short of it.
+/// in (``outputTop(_:page:rowBottom:col:)``); where it has a Wrap lines button, its text ends short of it. One that is Markdown
+/// reads there as a reply does (``outputLeaf(_:_:item:col:context:)``), and a button under the card shows it as it came.
 extension MacAgentPanePresenter {
     /// The card's top part under a row ending at `rowBottom`: the header block's height and its drawing.
     /// `page`: the card's words the page drew (its folder, time and exit code).
@@ -136,6 +137,7 @@ extension MacAgentPanePresenter {
     /// lies past it, over an 8 px lane for the thumb: a shell's own (``shellLane(live:runWidth:room:)``), or the other card's
     /// bottom padding.
     func outputLine(_ block: Block, item: TranscriptItem, col: Column, context: BlockLayoutContext) -> LaidBlock {
+        if let leaf = item.leaf(of: block) { return outputLeaf(block, leaf, item: item, col: col, context: context) }
         let (shell, button) = MacAgentPaneMarks.output(item), wraps = button ?? true, last = block.flags.contains(.lastInItem)
         let frame = Self.outputFrame(shell: shell, wraps: button, boxed: context.boxed, col: col)
         let text = block.kind == .toolMore
@@ -154,21 +156,60 @@ extension MacAgentPanePresenter {
             box?.pad = 2 * frame.pad
             foot = shell ? foot + lane : lane
         }
-        // Of a long one only the end is here: Show all is the card's whole bottom row (`.cv-output-more`).
-        var more = DrawnPieces()
-        if last, let fold = item.fold {
-            let row = CGRect(x: col.left, y: text.bottom + foot - (shell ? 12 : 0), width: col.right - col.left, height: Self.outputMore)
-            more = moreRow(fold, action: "unfold", in: row, left: col.left + 12, line: 16, over: 8, context: context)
-            foot = row.maxY - text.bottom
-        }
-        let outer = CGRect(x: col.left, y: 0, width: col.right - col.left, height: text.bottom + foot)
-        let under = !last ? 0 : MacAgentPanePageRow(item)?.kind == .result ? Self.resultRoom : 8
-        let laid = finish(text, height: outer.height + under, rects: card(outer, top: false, bottom: last), sideways: box)
-        return laid.with(height: laid.height, glyphs: more.glyphs, controls: more.controls)
+        return outputSlice(finish(text, height: text.bottom + foot, sideways: box), item: item, last: last, shell: shell, col: col, context: context)
     }
 
-    /// The row at the foot of a long output's card, which takes a Shell card's 12 of padding.
-    private static let outputMore: CGFloat = 32
+    /// One leaf of an output that is Markdown, in its card (ToolOutputBody.tsx, `.cv-tool-output__markdown`): read as a reply is, at a
+    /// reply's size, 8 and 12 in, its corner's room kept though it has no button there. All of it fades at the box's foot.
+    private func outputLeaf(_ block: Block, _ leaf: RichLeaf, item: TranscriptItem, col: Column, context: BlockLayoutContext) -> LaidBlock {
+        let last = block.flags.contains(.lastInItem)
+        let words = rich(block, leaf, item: item, top: 0, col: Self.markdownColumn(col, boxed: context.boxed), context: context)
+        return outputSlice((context.boxed ? words.fading() : words).with(height: words.height + (last ? 8 : 0)), item: item, last: last, shell: false, col: col, context: context)
+    }
+
+    /// Between the paddings of an output's card: short of its corner's 32, and the 6 beside a button that is not there.
+    private static func markdownColumn(_ col: Column, boxed: Bool) -> Column { Column(left: col.left + 12, right: col.right - 38 - 12 - (boxed ? 8 : 0)) }
+
+    /// `laid` on its slice of an output's card. The last closes the card, over it Show all of an output of which only the end is here,
+    /// the card's whole bottom row (`.cv-output-more`), and 4 under it the button that shows Markdown as it came.
+    private func outputSlice(_ laid: LaidBlock, item: TranscriptItem, last: Bool, shell: Bool, col: Column, context: BlockLayoutContext) -> LaidBlock {
+        var outer = CGRect(x: col.left, y: 0, width: col.right - col.left, height: laid.height)
+        guard last else { return laid.with(height: laid.height, under: card(outer, top: false, bottom: false)) }
+        var foot = DrawnPieces()
+        if let fold = item.fold {
+            let row = CGRect(x: col.left, y: outer.maxY - (shell ? 12 : 0), width: outer.width, height: Self.outputMore)
+            foot = moreRow(fold, action: "unfold", in: row, left: col.left + 12, line: 16, over: 8, context: context)
+            outer.size.height = row.maxY
+        }
+        foot.rects = card(outer, top: false, bottom: true)
+        let page = MacAgentPanePageRow(item)
+        if let page, !page.source.isEmpty {
+            let button = quietButton(page.source, gap: 4, open: page.asCame, action: "source", at: CGPoint(x: col.left, y: outer.maxY + 4), context: context)
+            foot.glyphs += button.glyphs
+            foot.icons += button.icons
+            foot.controls += button.controls
+        }
+        return laid.with(height: outer.maxY + Self.outputRoom(page)).with(foot)
+    }
+
+    /// The row at the foot of a long output's card, which takes a Shell card's 12 of padding; and what the button under one's card takes.
+    private static let outputMore: CGFloat = 32, outputSource: CGFloat = 20
+
+    /// The room under an output's card, with its button there.
+    private static func outputRoom(_ page: MacAgentPanePageRow?) -> CGFloat {
+        let source = page?.source.isEmpty == false ? outputSource : 0
+        return source + (page?.kind == .result ? resultRoom : 8)
+    }
+
+    /// What stands under the last line of an output that is not a shell's, past its card's own padding.
+    func outputFoot(_ item: TranscriptItem) -> Double {
+        Double(Self.outputRoom(MacAgentPanePageRow(item)) + (item.fold == nil ? 0 : Self.outputMore))
+    }
+
+    func estimateOutput(_ leaf: RichLeaf, _ block: Block, item: TranscriptItem, context: BlockLayoutContext) -> Double {
+        let col = Self.markdownColumn(column(context.width), boxed: false)
+        return (block.flags.contains(.lastInItem) ? 8 + outputFoot(item) : 0) + estimate(leaf, block, item: item, width: col.right - col.left, context: context)
+    }
 
     /// The room under a shell's unwrapped output for the thumb: while a line runs past the box, and all the while its command
     /// runs, so a line that starts or stops running past moves nothing (`.cv-shell__body[data-live]`).
@@ -181,6 +222,10 @@ extension MacAgentPanePresenter {
         guard item.kind == .tool, opened(item), !MacAgentPaneMarks.isCard(item), !MacAgentPaneMarks.isHidden(item),
               MacAgentPanePageRow(item)?.thought != true else { return false }
         if let page = MacAgentPanePageRow(item), page.kind == .field { return fieldOverflows(item, page, lines: lines, context: context) }
+        if let leaves = item.leaves {
+            let most: CGFloat = 8 * 18 + 0.5
+            return richHeight(item, leaves, col: Self.markdownColumn(column(context.width), boxed: false), most: most, context: context) > most
+        }
         guard lines <= 8 else { return true }
         let (shell, button) = MacAgentPaneMarks.output(item)
         guard button != false else { return false }
@@ -223,6 +268,15 @@ extension MacAgentPanePresenter {
         if let page, page.kind == .found { return foundBox(item, page, context: context) }
         if let page, page.kind == .field { return fieldRule(page, col: col) }
         let (shell, button) = MacAgentPaneMarks.output(item), frame = Self.outputFrame(shell: shell, wraps: button, boxed: false, col: col)
+        if item.leaves != nil {
+            // Its foot's padding goes by with its words, and fades with them.
+            rule.height += 8
+            rule.over = 8
+            rule.foot = outputFoot(item)
+            rule.bar = ScrollBoxRule.Bar(width: 4, right: 38 + 2, ends: 2, least: 4, timing: .page, color: MacColor.outputThumb.index)
+            rule.bar?.over = 8
+            return rule
+        }
         // Its thumb: 4 px with 2 clear on each side, at the right of the box.
         var bar = ScrollBoxRule.Bar(width: 4, right: Double(col.right - frame.right) + 2, ends: 2, least: 4, timing: .page, color: MacColor.outputThumb.index)
         if shell {
@@ -234,7 +288,7 @@ extension MacAgentPanePresenter {
         } else {
             rule.over = 8
             rule.under = 8
-            rule.foot = 8 + (page?.kind == .result ? Double(Self.resultRoom) : 8) + (item.fold == nil ? 0 : Double(Self.outputMore))
+            rule.foot = 8 + outputFoot(item)
             // It runs down the card's paddings too, but for the one the sideways thumb takes.
             bar.over = 8
             bar.under = button == false && context.runWidth > frame.room - 8 + 0.5 ? 0 : 8

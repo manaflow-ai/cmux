@@ -1050,6 +1050,10 @@
          "k": "line",
          "icon": "tool.read",
          "label": "Read plans.md",
+         "find": [
+          0,
+          13
+         ],
          "run": [
           "run:read-1"
          ],
@@ -1062,6 +1066,10 @@
          "k": "line",
          "icon": "tool.search",
          "label": "Search for oak",
+         "find": [
+          0,
+          14
+         ],
          "toggle": "toggle",
          "run": [
           "run:read-1"
@@ -1089,6 +1097,10 @@
          "icon": "tool.thought",
          "label": "The south wall is too warm. I'll use the oak.",
          "gap": true,
+         "find": [
+          0,
+          45
+         ],
          "toggle": "toggle",
          "run": [
           "run:read-1"
@@ -1116,6 +1128,10 @@
          "icon": "tool.shell",
          "label": "Ran nail box-1 --to oak",
          "word": "Failed",
+         "find": [
+          4,
+          23
+         ],
          "toggle": "toggle",
          "run": [
           "run:read-1"
@@ -1154,6 +1170,10 @@
          "k": "line",
          "icon": "tool.search",
          "label": "Search for oak",
+         "find": [
+          0,
+          14
+         ],
          "toggle": "toggle",
          "open": true,
          "text": "plans.md:3: oak",
@@ -1238,6 +1258,10 @@
          "icon": "tool.thought",
          "label": "The south wall is too warm. I'll use the oak.",
          "gap": true,
+         "find": [
+          0,
+          45
+         ],
          "toggle": "toggle",
          "open": true,
          "text": "The oak has two forks at the right height.",
@@ -1412,6 +1436,10 @@
          "k": "line",
          "icon": "link.web",
          "label": "Fetch https://example.com/birds",
+         "find": [
+          0,
+          31
+         ],
          "toggle": "toggle",
          "run": [
           "run:edit-1"
@@ -1600,6 +1628,10 @@
          "k": "line",
          "icon": "link.web",
          "label": "Fetch https://example.com/birds",
+         "find": [
+          0,
+          31
+         ],
          "toggle": "toggle",
          "open": true,
          "run": [

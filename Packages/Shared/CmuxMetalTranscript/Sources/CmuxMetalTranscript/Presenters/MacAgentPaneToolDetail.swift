@@ -36,18 +36,24 @@ extension MacAgentPanePresenter {
     /// Raw under a call's cards (SentMessageLine.tsx `RawToggle`): its icon, 12/16 words and a chevron, 8 apart, muted until the
     /// pointer is on them; the cards' 8 under it.
     func rawRow(_ item: TranscriptItem, _ page: MacAgentPanePageRow, top: CGFloat, col: Column, context: BlockLayoutContext) -> LaidBlock {
-        let font = faces.captions.regular, width = Self.lineWidth(page.label, font), left = col.left + (page.icon.isEmpty ? 0 : 24)
+        let button = quietButton(page.label, icon: page.icon, gap: 8, open: MacAgentPaneMarks.isOpen(item), action: "toggle", at: CGPoint(x: col.left, y: top), context: context)
+        return Self.empty.with(height: top + 24).with(button)
+    }
+
+    /// A button of 12/16 words and a 12 px chevron, `gap` apart, muted until the pointer is on them; its 16 px icon, when it has
+    /// one, before them.
+    func quietButton(_ words: String, icon: String = "", gap: CGFloat, open: Bool, action: String, at origin: CGPoint, context: BlockLayoutContext) -> DrawnPieces {
+        let font = faces.captions.regular, width = Self.lineWidth(words, font), left = origin.x + (icon.isEmpty ? 0 : 16 + gap)
         var drawn = DrawnPieces()
-        drawn.glyphs = ellipsized(page.label, font: font, color: MacColor.muted.index, left: left, top: top, width: .infinity, line: 16, context: context).glyphs
-        if !page.icon.isEmpty {
-            drawn.icons.append(PlacedIcon(rect: CGRect(x: col.left, y: top, width: 16, height: 16), name: MacAgentPaneMarks.icon(page.icon), color: MacColor.muted.index))
+        drawn.glyphs = ellipsized(words, font: font, color: MacColor.muted.index, left: left, top: origin.y, width: .infinity, line: 16, context: context).glyphs
+        if !icon.isEmpty {
+            drawn.icons.append(PlacedIcon(rect: CGRect(x: origin.x, y: origin.y, width: 16, height: 16), name: MacAgentPaneMarks.icon(icon), color: MacColor.muted.index))
         }
-        let chevron = CGRect(x: left + width + 8, y: top + 2, width: 12, height: 12)
-        drawn.icons.append(PlacedIcon(rect: chevron, name: MacAgentPaneMarks.icon(MacAgentPaneMarks.isOpen(item) ? "disclosure.expanded" : "disclosure.collapsed"),
-                                      color: MacColor.muted.index))
-        drawn.controls = [PlacedControl(rect: CGRect(x: col.left, y: top, width: chevron.maxX - col.left, height: 16), action: "toggle", label: page.label,
+        let chevron = CGRect(x: left + width + gap, y: origin.y + 2, width: 12, height: 12)
+        drawn.icons.append(PlacedIcon(rect: chevron, name: MacAgentPaneMarks.icon(open ? "disclosure.expanded" : "disclosure.collapsed"), color: MacColor.muted.index))
+        drawn.controls = [PlacedControl(rect: CGRect(x: origin.x, y: origin.y, width: chevron.maxX - origin.x, height: 16), action: action, label: words,
                                         hoverInk: MacColor.text.index)]
-        return Self.empty.with(height: top + 24).with(drawn)
+        return drawn
     }
 
     // MARK: An argument
@@ -89,7 +95,8 @@ extension MacAgentPanePresenter {
     /// A slice of the Input card with part of a value; the last keeps the field's padding, and the card's own room at its end.
     func fieldLine(_ block: Block, item: TranscriptItem, page: MacAgentPanePageRow, col: Column, context: BlockLayoutContext) -> LaidBlock {
         let last = block.flags.contains(.lastInItem)
-        let words = fieldWords(block, item: item, prose: page.prose, col: Self.fieldColumn(col, boxed: context.boxed), context: context)
+        var words = fieldWords(block, item: item, prose: page.prose, col: Self.fieldColumn(col, boxed: context.boxed), context: context)
+        if context.boxed { words = words.fading() }
         let foot = words.height + (last ? 8 : 0)
         return words.with(height: foot + (last && !page.more ? 8 : 0),
                           under: card(CGRect(x: col.left, y: 0, width: col.right - col.left, height: foot), top: false, bottom: last && !page.more))
@@ -129,7 +136,8 @@ extension MacAgentPanePresenter {
             if page.kind == .result { return head + (last ? 6 : 8) }
             return head + (page.joins ? 27 : 26) + (last ? page.more ? 8 : 16 : 0)
         }
-        let foot = !last ? 0 : page.kind == .result ? Double(8 + Self.resultRoom) : page.more ? 8 : 16
+        if page.kind == .result, let leaf = item.leaf(of: block) { return estimateOutput(leaf, block, item: item, context: context) }
+        let foot = !last ? 0 : page.kind == .result ? 8 + outputFoot(item) : page.more ? 8 : 16
         if let leaf = item.leaf(of: block) { return foot + estimate(leaf, block, item: item, width: col.right - col.left - 24, context: context) }
         let wraps = page.kind == .field || page.wraps != false
         let room = Double(col.right - col.left) - (page.kind == .result && page.wraps != nil ? 88 : 24)
@@ -150,7 +158,7 @@ extension MacAgentPanePresenter {
                                           pressed: MacColor.controlPressed.index))
         }
         // A hook that let nothing through has a heading alone.
-        guard context.itemLength > 0 else { return finish(heading, height: top + 34, icons: icons, controls: controls) }
+        guard context.itemLength > 0 || item.leaves != nil else { return finish(heading, height: top + 34, icons: icons, controls: controls) }
         let output = outputTop(item, rowBottom: top + Self.detailHead - 4, col: col)
         if let button = output.button {
             icons.append(button.icon)

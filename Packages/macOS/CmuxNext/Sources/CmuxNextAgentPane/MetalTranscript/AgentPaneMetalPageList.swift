@@ -30,6 +30,8 @@ nonisolated struct AgentPaneMetalPageList {
     var wrapped: [String: Set<Int>] = [:]
     /// The searches and outputs whose Show all the reader pressed, while the page has their rows.
     private var unfolded: Set<String> = []
+    /// The outputs whose Raw the reader pressed, as long.
+    private var asCame: Set<String> = []
     private var next = 0
     private var parts: [AgentPaneMetalPageBatch.Op] = []
     /// The colours the page read, for the rows it sends again and the chats it opens next.
@@ -49,9 +51,9 @@ nonisolated struct AgentPaneMetalPageList {
     mutating func take(_ batch: AgentPaneMetalPageBatch) -> Taken {
         if batch.g != number || batch.s != session {
             guard batch.n == 0 else { return .lost }
-            let (wrapped, unfolded) = (wrapped, unfolded)
+            let (wrapped, unfolded, asCame) = (wrapped, unfolded, asCame)
             self = Self(session: batch.s, inks: inks)
-            (number, self.wrapped, self.unfolded) = (batch.g, wrapped, unfolded)
+            (number, self.wrapped, self.unfolded, self.asCame) = (batch.g, wrapped, unfolded, asCame)
         }
         guard batch.n == next else { return .lost }
         next += 1
@@ -77,8 +79,12 @@ nonisolated struct AgentPaneMetalPageList {
             let end = op.at + (op.remove ?? 0), new = op.rows ?? []
             guard op.at >= 0, end <= rows.count, end >= op.at else { return false }
             let under = above(end)
-            // Closed and opened again, a search shows its first rows again and an output its end, as in the page.
-            if !unfolded.isEmpty { unfolded.subtract(Set(rows[op.at..<end].map(\.id)).subtracting(new.map(\.id))) }
+            // Closed and opened again, a search shows its first rows again and an output its end, or its Markdown, as in the page.
+            if !unfolded.isEmpty || !asCame.isEmpty {
+                let gone = Set(rows[op.at..<end].lazy.map(\.id)).subtracting(new.lazy.filter(\.isOpened).map(\.id))
+                unfolded.subtract(gone)
+                asCame.subtract(gone)
+            }
             rows.replaceSubrange(op.at..<end, with: new)
             // The row under the edit is drawn again with it when what it stands under changed.
             let last = op.at + new.count, moved = last < rows.count && above(last) != under
@@ -137,7 +143,8 @@ nonisolated struct AgentPaneMetalPageList {
 
     private func item(_ index: Int) -> TranscriptItem {
         let row = rows[index]
-        return inks.coloured(AgentPaneMetalPageItem(row: row, above: above(index), wrapped: wrapped[row.id] ?? [], unfolded: unfolded.contains(row.id)).item)
+        return inks.coloured(AgentPaneMetalPageItem(row: row, above: above(index), wrapped: wrapped[row.id] ?? [], unfolded: unfolded.contains(row.id),
+                                                   asCame: asCame.contains(row.id)).item)
     }
 
     /// Every row's item, and the pictures in them.
@@ -166,6 +173,13 @@ nonisolated struct AgentPaneMetalPageList {
         return [.splice(index..<(index + 1), [item(index)])]
     }
 
+    /// The reader's Raw on output `id` (``AgentPaneMetalPageItem/asCame``).
+    mutating func turn(_ id: String) -> [Op] {
+        guard let index = rows.firstIndex(where: { $0.id == id }) else { return [] }
+        asCame.formSymmetricDifference([id])
+        return [.splice(index..<(index + 1), [item(index)])]
+    }
+
     // MARK: Presses
 
     /// The page's action for the control `verb` the Metal view drew on row `id` (``AgentPaneMetalPageItem``); nil when the
@@ -177,6 +191,8 @@ nonisolated struct AgentPaneMetalPageList {
         let marks = ["undo": "action.undo", "dismiss": "action.close", "open-changes": "link.external"]
         if verb == "toggle" || verb == "toggle-file" { return row.toggle }
         if verb == "wrap" || verb == "wrap-diff" { return row.wrap.map { _ in "wrap" } }
+        // Of a long output that is Markdown the page sends what shows.
+        if verb == "unfold" { return row.fold?.press }
         // Its one button is Copy, by another id when the page read the row from its component (`b<n>`).
         if row.k == .result, verb == "copy" { return row.buttons?.first?.id }
         if let button = row.buttons?.first(where: { $0.id == verb }) { return button.id }

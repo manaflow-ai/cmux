@@ -217,6 +217,7 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
             return estimateDetail(block, item: item, page: page, context: context)
         }
         if let leaf = item.leaf(of: block) {
+            if item.kind == .tool { return opened(item) ? estimateOutput(leaf, block, item: item, context: context) : 0 }
             let col = column(context.width)
             return first + estimate(leaf, block, item: item, width: (col.right - col.left) * (item.role == .user ? 0.7 : 1), context: context)
         }
@@ -229,8 +230,8 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
             let frame = Self.outputFrame(shell: shell, wraps: wraps, boxed: false, col: column(context.width))
             let rows = wraps == false ? 1 : TextLayoutEngine.estimatedLines(bytes: Int(block.end - block.start), newlines: 0,
                                                                             columns: Int(max(20, frame.room / 7.23)))
-            let foot = (shell ? 20 : 16) + (item.fold == nil ? 0 : shell ? 20 : 32)
-            return Double(rows) * 18 + Double(block.flags.contains(.lastInItem) ? foot : 0)
+            let foot = shell ? item.fold == nil ? 20 : 40 : 8 + outputFoot(item)
+            return Double(rows) * 18 + (block.flags.contains(.lastInItem) ? foot : 0)
         case .codeLine: return estimateCode(block)
         case .image: return first + min(360, max(40, Double(item.imageSize.height)))
         default:

@@ -170,9 +170,17 @@ actor AgentPaneMetalPageFeed {
     /// All of what the call of row `id` printed, of which the view may have only the end.
     func output(of id: String) -> String? { list.rows.first { $0.id == id }?.text }
 
-    /// Show all, or Show less, on search or output `id`: the app's own too.
-    func unfold(_ id: String) {
+    /// Show all, or Show less, on search or output `id`: the app's own too, but for the action it gives back, the page's.
+    func unfold(_ id: String) -> String? {
+        if let page = list.action("unfold", on: id) { return page }
         let ops = list.unfold(id)
+        if given, !ops.isEmpty { send(.ops(ops, kept: id), rows: []) }
+        return nil
+    }
+
+    /// Raw on output `id`: the app's own.
+    func turn(_ id: String) {
+        let ops = list.turn(id)
         if given, !ops.isEmpty { send(.ops(ops, kept: id), rows: []) }
     }
 }

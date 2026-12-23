@@ -174,9 +174,12 @@ public enum MacAgentPaneMarks {
     }
 
     /// Whether the reader wraps the code card whose fence opens at `card`.
-    static func wraps(_ item: TranscriptItem, card: Int) -> Bool {
-        guard let mark = item.title.lastIndex(of: Character(wrapped)) else { return false }
-        return item.title[item.title.index(after: mark)...].split(separator: ",").contains { Int($0) == card }
+    static func wraps(_ item: TranscriptItem, card: Int) -> Bool { wrapped(item.title).contains(card) }
+
+    /// The cards ``wrapTitle(_:cards:)`` named in `title`, which may go on with the open mark.
+    static func wrapped(_ title: String) -> Set<Int> {
+        guard let mark = title.lastIndex(of: Character(wrapped)) else { return [] }
+        return Set(title[title.index(after: mark)...].prefix { $0 == "," || $0.isNumber }.split(separator: ",").compactMap { Int($0) })
     }
 
     /// A card's fields: its kind first.

@@ -95,6 +95,71 @@ struct ToolDetailTests {
         #expect(ScrollBoxTests.shown(long).lines.last == "bed 60")
     }
 
+    /// The call with an output that is Markdown, its Raw under it.
+    static func answered(_ blocks: [PageBlock], fold: RichFold? = nil) throws -> MetalTranscriptNSView {
+        var items = call()
+        items[3] = TranscriptItem(id: "out", role: .assistant, kind: .tool,
+                                  title: title(.result) { ($0.head, $0.word, $0.source) = ("Output", "Copy output", "Raw") }, rich: PageReply(blocks).rich)
+        items[3].fold = fold
+        return try PageLineTests.view(items)
+    }
+
+    /// The top and the foot of the output's card, which starts 28 under its heading.
+    static func outputCard(_ view: MetalTranscriptNSView) throws -> (top: CGFloat, foot: CGFloat) {
+        let slices = blocks(view, item: 3).flatMap { block in
+            block.laid.rects.filter { $0.color == MacColor.cardRing.index && $0.rect.minX == 30 }.map { $0.rect.offsetBy(dx: 0, dy: block.top) }
+        }
+        return (try #require(slices.map(\.minY).min()), try #require(slices.map(\.maxY).max()))
+    }
+
+    /// An output that is Markdown reads in its card as a reply does, 8 and 12 in, with no Wrap lines but its corner's room kept, and
+    /// Raw 4 under the card (ToolOutputBody.tsx). Up to 2fde0cd6 its source was printed there as any output is.
+    @Test func aMarkdownOutputReadsInItsCardOverItsRaw() throws {
+        let code = PageBlock.code(PageCode(lang: "swift", code: "let beds = 4", open: nil, label: "Swift", wrap: false, panel: nil, as: nil))
+        let view = try Self.answered([.paragraph("Plant"), code]), output = Self.blocks(view, item: 3), card = try Self.outputCard(view)
+        let words = try #require(output.first { $0.laid.text == "Plant" }), line = try #require(words.laid.lines.first)
+        #expect(card.top == 238 && words.top + line.top == 246 && line.origin.x == 42 && line.bottom - line.top == 22.75)
+        // The room beside it is a button's column, and the card's padding.
+        let swift = output.flatMap { $0.laid.rects }.filter { $0.color == MacColor.cardRing.index && $0.rect.minX == 42 }
+        #expect(!swift.isEmpty && swift.allSatisfy { $0.rect.maxX == 784 - 38 - 12 && !$0.fades })
+        #expect(!output.flatMap(\.laid.controls).contains { $0.action == "wrap" })
+        let last = try #require(output.last), raw = try #require(last.laid.controls.first { $0.action == "source" })
+        #expect(raw.label == "Raw" && raw.rect.minX == 30 && last.top + raw.rect.minY == card.foot + 4 && raw.rect.height == 16)
+        #expect(last.laid.icons.last?.name == MacAgentPaneMarks.icon("disclosure.collapsed"))
+        #expect(try #require(Self.blocks(view, item: 4).first).top == card.foot + 20 + 16)
+    }
+
+    /// Past 160 px it scrolls in a box that tall, its paddings going by with it and all of it fading at the foot, over Show all.
+    @Test func aLongMarkdownOutputScrollsInItsOwnBox() throws {
+        let beds = (1...30).map { PageBlock.paragraph(PageWords([PageSpan("Bed \($0)")])) }
+        let short = try Self.answered(Array(beds.prefix(4))), long = try Self.answered(beds)
+        let cut = try Self.answered(beds, fold: RichFold(more: "Show all output", less: "Show less", open: false, cut: true))
+        func boxes(_ view: MetalTranscriptNSView) -> [PageHeights.Band] { view.surface.viewport.frame().blocks.flatMap(\.bands) }
+        func room(_ view: MetalTranscriptNSView) throws -> CGFloat { try #require(Self.blocks(view, item: 4).first).top - 238 }
+        // Four paragraphs 34.75 apart, the last with nothing under it.
+        #expect(boxes(short).isEmpty)
+        #expect(try room(short) == 16 + 4 * 34.75 - 12 + 36)
+        let box = try #require(boxes(long).first)
+        #expect(box.bottom - box.top == 152 && box.fadeBottom == 28)
+        #expect(try room(long) == 160 + 36)
+        #expect(try room(cut) == 160 + 32 + 36)
+        #expect(Self.blocks(cut, item: 3).flatMap(\.laid.controls).map(\.action) == ["copy", "unfold", "source"])
+        long.surface.document.scrollBox("out", by: 10_000)
+        #expect(long.surface.viewport.frame().blocks.contains { $0.block.text == "Bed 30" })
+    }
+
+    /// Wrap lines on a code card in an argument or an output wraps it there, as in a reply.
+    @Test func aCodeCardInAnOutputWraps() throws {
+        let code = PageBlock.code(PageCode(lang: "swift", code: String(repeating: "beds ", count: 60), open: nil, label: "Swift", wrap: false, panel: nil, as: nil))
+        func lines(_ wrapped: Set<Int>) throws -> Int {
+            var items = Self.call()
+            items[3] = TranscriptItem(id: "out", role: .assistant, kind: .tool, title: Self.title(.result) { ($0.source, $0.wrapped) = ("Raw", wrapped) }, rich: PageReply([code]).rich)
+            return Self.blocks(try PageLineTests.view(items), item: 3).reduce(0) { $0 + ($1.laid.text.hasPrefix("beds") ? $1.laid.lines.count : 0) }
+        }
+        #expect(try lines([]) == 1)
+        #expect(try lines([0]) > 1)
+    }
+
     /// A Markdown argument reads as a value: its headings no larger than its words, 16 between its blocks.
     @Test func aMarkdownArgumentIsSetClose() throws {
         let blocks: [PageBlock] = [.heading(2, "Goal"), .paragraph("Plant"), .list(first: nil, items: [PageListItem("Oak")]), .paragraph("Water")]

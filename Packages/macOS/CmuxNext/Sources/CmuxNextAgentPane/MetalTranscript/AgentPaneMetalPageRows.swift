@@ -260,12 +260,14 @@ final class AgentPaneMetalPageRows {
     /// ``AgentPaneMetalSolo/jumpDistance`` below the view, until the reader is there or on the way.
     private func tell(_ pane: AgentPaneView, _ viewport: TranscriptViewport) {
         guard let drawn, drawn != 0 else { return }
-        readerRow.drew(viewport) { [weak pane] in pane?.evaluateScript(Self.at($0)) }
         let near = viewport.maxOffset - viewport.offset <= AgentPaneMetalSolo.jumpDistance
         let now = viewport.isEndBound || viewport.isAtBottom || near && following != false
-        guard now != following else { return }
-        following = now
-        pane.evaluateScript("window.dispatchEvent(new CustomEvent('\(Self.event)', { detail: { following: \(now) } }));")
+        if now != following {
+            following = now
+            pane.evaluateScript("window.dispatchEvent(new CustomEvent('\(Self.event)', { detail: { following: \(now) } }));")
+        }
+        // At the end Find starts from the end, whatever row that is.
+        if !now { readerRow.drew(viewport) { [weak self, weak pane] in pane?.evaluateScript(Self.at(self?.made[$0]?.row ?? $0)) } }
     }
 
     private func note(_ cost: Duration) {
@@ -305,8 +307,8 @@ final class AgentPaneMetalPageRows {
             Task { await feed?.wrap(item, card: card) } // task-owner: one press; its change is an update
             return
         }
-        if verb == "unfold" {
-            Task { await feed?.unfold(item) } // task-owner: one press; its change is an update
+        if verb == "source" {
+            Task { await feed?.turn(item) } // task-owner: one press; its change is an update
             return
         }
         let own = { [weak side] in if let side { AgentPaneMetalControls(pane: pane, view: side.view, feed: nil).run(action, item: item) } }
@@ -339,7 +341,7 @@ final class AgentPaneMetalPageRows {
             AgentPanePersonInput.record(pane.model.transport.gestures, sources: pane.eventSources)
             // task-owner: one press, sent to the page once its row's action is read
             Task { [weak self, weak pane] in
-                guard let page = await feed.action(verb, on: item), let pane else { return }
+                guard let page = await (verb == "unfold" ? feed.unfold(item) : feed.action(verb, on: item)), let pane else { return }
                 self?.pressed = item
                 pane.evaluateScript(Self.press(page, on: item))
             }
@@ -358,7 +360,7 @@ final class AgentPaneMetalPageRows {
         return "window.dispatchEvent(new CustomEvent('\(event)', { detail: { pics: \(list) } }));"
     }
 
-    /// The reader is on row `id`.
+    /// The reader is on the transcript's row `id`: Find starts there (metalRows/asked.ts `appFindAnchor`).
     static func at(_ id: String) -> String {
         let detail = (try? JSONEncoder().encode(["reader": id])).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
         return "window.dispatchEvent(new CustomEvent('\(event)', { detail: \(detail) }));"
