@@ -50,10 +50,12 @@ from __future__ import annotations
 import argparse
 import bisect
 import json
+import multiprocessing
 import os
 import re
 import subprocess
 import sys
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -99,6 +101,108 @@ KEY_TOKEN = re.compile(r"[A-Za-z0-9_.\-]+")
 
 
 _WORD_STEMS_B = tuple(s.encode("ascii") for s in WORD_STEMS)
+_WORD_STEMS_OR_U_B_RE = re.compile(rb"\\u|" + b"|".join(re.escape(s) for s in _WORD_STEMS_B), re.I)
+_TSX_DRAWN_TAG_RE = re.compile(r"<([A-Z]\w*(?:Button|Action|Actions))\b")
+_SWIFT_PROVIDER_REF_RE = re.compile(r"\b\w*(?:Strings|Text|Copy|Words|Labels?|L10n|Phrases)\b")
+_SWIFT_BLOCKS_PRE = re.compile(
+    r"disabled|allowsHitTesting|opacity|grayscale|saturation|redacted|blur|isUserInteractionEnabled|isEnabled|alpha"
+)
+_WEB_BLOCKS_PRE = re.compile(
+    r"disabled|inert|readOnly|aria-busy|pointerEvents|opacity|pointer-events-none|grayscale|dimmed"
+)
+_LINK_COND_PRE = re.compile(
+    r"(?i)connect|reattach|attaching|handshak|offline|resuming|linkstate|linkup|linkdown|linkislive|islinklive"
+    r"|transportstate|socketstate|isreachable|unreachable|isattached|isready|islive|\.ready|\.live"
+)
+
+
+def _usable_cpus() -> int:
+    try:
+        return len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return os.cpu_count() or 1
+
+
+def _can_fork_pool(n_items: int, min_items: int, fn) -> int:
+    if n_items < min_items or sys.platform == "win32" or threading.active_count() != 1:
+        return 0
+    if getattr(sys.modules.get(__name__), fn.__name__, None) is not fn:
+        return 0
+    workers = min(_usable_cpus(), 8)
+    if workers < 2:
+        return 0
+    try:
+        multiprocessing.get_context("fork")
+    except ValueError:
+        return 0
+    return workers
+
+
+def _map_fork_pool(fn, items: list, workers: int, chunks_per_worker: int = 4) -> list:
+    chunk_size = max(1, (len(items) + workers * chunks_per_worker - 1) // (workers * chunks_per_worker))
+    chunks = [items[i:i + chunk_size] for i in range(0, len(items), chunk_size)]
+    ctx = multiprocessing.get_context("fork")
+    pool = ctx.Pool(processes=workers)
+    try:
+        out = pool.map(fn, chunks)
+        pool.close()
+        pool.join()
+        return out
+    except BaseException:
+        pool.terminate()
+        pool.join()
+        raise
+
+
+_POOL_ROOT_STR = ""
+_POOL_KEYS: set[str] = set()
+_POOL_KEY_RE: re.Pattern[str] | None = None
+_POOL_OTHER_KEYS: tuple[str, ...] = ()
+_POOL_WITH_INPUT_BLOCK = False
+
+
+def _stat_files_chunk(paths: list[str]) -> tuple[list[str], list[str]]:
+    root_str = _POOL_ROOT_STR
+    present: list[str] = []
+    missing: list[str] = []
+    join = os.path.join
+    isfile = os.path.isfile
+    exists = os.path.exists
+    for n in paths:
+        full = join(root_str, n)
+        if isfile(full):
+            present.append(n)
+        elif not exists(full):
+            missing.append(n)
+    return present, missing
+
+
+def _scan_xcstrings_chunk(paths: list[str]) -> set[str]:
+    root_str = _POOL_ROOT_STR
+    join = os.path.join
+    stem_re = _WORD_STEMS_OR_U_B_RE
+    keys: set[str] = set()
+    for path in paths:
+        try:
+            with open(join(root_str, path), "rb") as handle:
+                raw_b = handle.read()
+            if stem_re.search(raw_b) is None:
+                continue
+            table = json.loads(raw_b.decode("utf-8", errors="replace"))
+        except (OSError, ValueError):
+            continue
+        strings = table.get("strings") if isinstance(table, dict) else None
+        for key, entry in (strings if isinstance(strings, dict) else {}).items():
+            english = key
+            try:
+                english = entry["localizations"]["en"]["stringUnit"]["value"]
+            except (KeyError, TypeError):
+                pass
+            if not isinstance(english, str):
+                english = key
+            if KEY_SHAPE.match(key) and not OUTCOME_KEY.search(key) and CONNECTION_WORDS.search(english or ""):
+                keys.add(key)
+    return keys
 _DOTTED_KEY_TOKEN = re.compile(r"[A-Za-z0-9_.\-]*[.\-][A-Za-z0-9_.\-]*")
 _OPAQUE_IMPORT_RE = re.compile(r"""(?:\bfrom\s*|\b(?:import|require)\s*\(\s*)["']([^"']+)["']""")
 _TIME_GATE_STEMS = (
@@ -268,6 +372,8 @@ class Tree:
         self.missing: list[str] = []
         self._files_cache: list[str] | None = None
         self._text_cache: dict[str, str] = {}
+        self._prefetched_input_blocks: list[InputBlock] | None = None
+        self._prefetched_scan: tuple[list[Unit], set[str]] | None = None
 
     def files(self) -> list[str]:
         if self._files_cache is not None:
@@ -286,12 +392,25 @@ class Tree:
         root_str = str(self.root)
         missing: list[str] = []
         present: list[str] = []
-        for n in checked:
-            full = os.path.join(root_str, n)
-            if os.path.isfile(full):
-                present.append(n)
-            elif not os.path.exists(full):
-                missing.append(n)
+        workers = _can_fork_pool(len(checked), 1024, _stat_files_chunk) if type(self) is Tree else 0
+        if workers:
+            global _POOL_ROOT_STR
+            _POOL_ROOT_STR = root_str
+            try:
+                for p_chunk, m_chunk in _map_fork_pool(_stat_files_chunk, checked, workers):
+                    present.extend(p_chunk)
+                    missing.extend(m_chunk)
+            except (OSError, ValueError):
+                present.clear()
+                missing.clear()
+                workers = 0
+        if not workers:
+            for n in checked:
+                full = os.path.join(root_str, n)
+                if os.path.isfile(full):
+                    present.append(n)
+                elif not os.path.exists(full):
+                    missing.append(n)
         self.missing = sorted(missing)
         self._files_cache = sorted(present)
         return self._files_cache
@@ -300,7 +419,8 @@ class Tree:
         cached = self._text_cache.get(path)
         if cached is not None:
             return cached
-        text = (self.root / path).read_text(encoding="utf-8", errors="replace")
+        with open(os.path.join(str(self.root), path), "rb") as handle:
+            text = handle.read().decode("utf-8", errors="replace")
         self._text_cache[path] = text
         return text
 
@@ -352,24 +472,33 @@ def connection_keys(tree: Tree, files: list[str]) -> set[str]:
     keys: set[str] = set()
     fast_tree = type(tree) is Tree
     root_str = str(tree.root) if fast_tree else ""
+    xc_uncached: list[str] = []
+    xc_other: list[str] = []
     for path in files:
         if not path.endswith(STRING_TABLE_SUFFIX):
             continue
+        if fast_tree and path not in tree._text_cache:
+            xc_uncached.append(path)
+        else:
+            xc_other.append(path)
+    if xc_uncached:
+        workers = _can_fork_pool(len(xc_uncached), 64, _scan_xcstrings_chunk)
+        if workers:
+            global _POOL_ROOT_STR
+            _POOL_ROOT_STR = root_str
+            try:
+                for part in _map_fork_pool(_scan_xcstrings_chunk, xc_uncached, workers):
+                    keys.update(part)
+            except (OSError, ValueError):
+                workers = 0
+        if not workers:
+            _POOL_ROOT_STR = root_str
+            keys.update(_scan_xcstrings_chunk(xc_uncached))
+    for path in xc_other:
         try:
-            if fast_tree and path not in tree._text_cache:
-                with open(os.path.join(root_str, path), "rb") as handle:
-                    raw_b = handle.read()
-                # Safe without isascii(): _WORD_STEMS_B are pure ASCII lowercase bytes (never matching inside UTF-8
-                # multibyte bytes 0x80..0xFF), and connection_keys only inspects ASCII KEY_SHAPE keys and "en" copy.
-                if b"\\u" not in raw_b:
-                    low_b = raw_b.lower()
-                    if not any(s in low_b for s in _WORD_STEMS_B):
-                        continue
-                raw = raw_b.decode("utf-8", errors="replace")
-            else:
-                raw = tree.read(path)
-                if "\\u" not in raw and not may_say_words(raw):
-                    continue
+            raw = tree.read(path)
+            if "\\u" not in raw and not may_say_words(raw):
+                continue
             table = json.loads(raw)
         except (OSError, ValueError):
             continue
@@ -555,31 +684,37 @@ def _compile_key_regex(keys: set[str]) -> tuple[re.Pattern[str] | None, tuple[st
     return key_re, other_keys
 
 
-def scan(tree: Tree) -> list[Unit]:
-    files = tree.files()
-    keys = connection_keys(tree, files)
-    bound = policy_bound_ms(tree)
-    units: dict[str, Unit] = {}
-    imports: dict[str, list[tuple[str, str]]] = {}  # file -> (local name, resolved module path without suffix)
-    presenter_imports: dict[str, list[tuple[str, str, str]]] = {}
-    opaque_modules: set[str] = set()
-    unresolved_exports: set[str] = set()
-    key_re, other_keys = _compile_key_regex(keys)
+def _swift_drawn_names_from_lines(name: str, lines: list[str]) -> tuple[str, ...]:
+    drawn: list[str] = []
+    for line in lines:
+        if "Button" not in line and "Action" not in line:
+            continue
+        for m in SWIFT_DRAWN.finditer(line):
+            nm = m[1]
+            if nm != name and DRAWN_ACTION.match(nm) and not SWIFT_DECLARES.search(line[:m.start()]):
+                drawn.append(nm)
+    return tuple(drawn)
 
-    file_sources: dict[str, str] = {}
-    is_base_tree = type(tree) is Tree
-    # A hit is a literal that is a key in `keys` or says CONNECTION_WORDS. A key literal is a whole KEY_TOKEN of its
-    # line (it sits between quotes, `>` or spaces) and CONNECTION_WORDS needs one of WORD_STEMS, so a file or line with
-    # neither can say nothing and skips the per-literal reads below.
-    for path in files:
-        if not path.endswith(SOURCE_SUFFIXES):
-            continue
+
+def _scan_source_chunk(paths: list[str]) -> list[tuple]:
+    root_str = _POOL_ROOT_STR
+    keys = _POOL_KEYS
+    key_re = _POOL_KEY_RE
+    other_keys = _POOL_OTHER_KEYS
+    with_ib = _POOL_WITH_INPUT_BLOCK
+    join = os.path.join
+    out: list[tuple] = []
+    for path in paths:
         surface = surface_of(path)
-        if surface is None or (not is_base_tree and SKIP.search(path)):
+        if surface is None:
             continue
-        source = strip_comments(tree.read(path))
-        file_sources[path] = source
+        with open(join(root_str, path), "rb") as handle:
+            raw = handle.read().decode("utf-8", errors="replace")
+        source = strip_comments(raw)
         lines = source.split("\n")
+        spans = units_of(path, source, _line_count=len(lines))
+        ib_hits = _input_blocks_for_file(path, surface, raw, stripped=source, lines=lines, spans=spans) if with_ib else None
+
         hit_lines: list[int] = []
         hit_set: set[int] = set()
         if may_say_words(source):
@@ -592,9 +727,16 @@ def scan(tree: Tree) -> list[Unit]:
                 hit_set.update(_key_line_indices(source, matched_other))
         if hit_set:
             hit_lines = sorted(hit_set)
+
         is_tsx = path.endswith(".tsx")
-        if is_tsx or path.endswith(".ts"):
-            imports[path] = []
+        is_ts = is_tsx or path.endswith(".ts")
+        is_swift = path.endswith(".swift")
+        file_imports: list[tuple[str, str]] | None = None
+        file_presenter_imports: list[tuple[str, str, str]] | None = None
+        file_opaque: list[str] | None = None
+        file_unresolved: list[str] | None = None
+        if is_ts:
+            file_imports = []
             if "import" in source or "from" in source or "require" in source:
                 had_ts_import = False
                 for match in TS_IMPORT.finditer(source):
@@ -606,28 +748,36 @@ def scan(tree: Tree) -> list[Unit]:
                             exported, _, local = binding.partition(" as ")
                             local = local.strip() or exported
                             if target is None:
-                                # Bundler aliases or bare specifiers are not relative module paths. An
-                                # unresolved import of this export can hide another JSX consumer.
-                                unresolved_exports.add(exported.strip())
+                                if file_unresolved is None:
+                                    file_unresolved = []
+                                file_unresolved.append(exported.strip())
                             else:
-                                imports[path].append((local, target))
+                                file_imports.append((local, target))
                                 if not exported.startswith("type "):
-                                    presenter_imports.setdefault(target, []).append((path, exported.strip(), local))
-                # A default, namespace, re-export or dynamic module edge cannot identify every drawing.
+                                    if file_presenter_imports is None:
+                                        file_presenter_imports = []
+                                    file_presenter_imports.append((target, exported.strip(), local))
                 other_imports = TS_IMPORT.sub("", source) if had_ts_import else source
                 for match in _OPAQUE_IMPORT_RE.finditer(other_imports):
+                    if file_opaque is None:
+                        file_opaque = []
                     if match[1].startswith("."):
-                        opaque_modules.add(resolve_spec(path, match[1]))
+                        file_opaque.append(resolve_spec(path, match[1]))
                     else:
-                        # Only the filename survives an unknown namespace/default/dynamic alias.
-                        opaque_modules.add(re.sub(r"\.(tsx?|js)$", "", match[1]).rsplit("/", 1)[-1])
-        for name, first, last in units_of(path, source, _line_count=len(lines)):
-            uid = f"{path}::{name}"
-            unit = units.setdefault(uid, Unit(path, name, surface))
-            body = lines[first:last + 1]
-            base = len(unit.lines)
-            unit.lines.extend(body)
-            unit.numbers.extend(range(first + 1, last + 2))
+                        file_opaque.append(re.sub(r"\.(tsx?|js)$", "", match[1]).rsplit("/", 1)[-1])
+
+        merged: dict[str, tuple[list[str], list[int], list[Hit]]] = {}
+        order: list[str] = []
+        for name, first, last in spans:
+            entry = merged.get(name)
+            if entry is None:
+                entry = ([], [], [])
+                merged[name] = entry
+                order.append(name)
+            u_lines, u_nums, u_hits = entry
+            base = len(u_lines)
+            u_lines.extend(lines[first:last + 1])
+            u_nums.extend(range(first + 1, last + 2))
             if hit_lines:
                 lo = bisect.bisect_left(hit_lines, first)
                 hi = bisect.bisect_right(hit_lines, last, lo)
@@ -641,20 +791,250 @@ def scan(tree: Tree) -> list[Unit]:
                     if is_tsx:
                         said += [m.group(1).strip() for m in JSX_TEXT.finditer(line)]
                     if any(KEY_SHAPE.match(s) and OUTCOME_KEY.search(s) for s in said):
-                        continue  # an outcome key and its default English (`defaultValue:`)
+                        continue
                     hit = next((s for s in said if says_connection(s, keys)), None)
                     if hit is not None:
-                        unit.hits.append(Hit(line_idx + 1, hit, base + offset, 0, path))
+                        u_hits.append(Hit(line_idx + 1, hit, base + offset, 0, path))
+
+        unit_records: list[tuple] = []
+        for name in order:
+            u_lines, u_nums, u_hits = merged[name]
+            if u_hits and (ERROR_TYPE.search(name) or OUTCOME_UNIT.search(name)):
+                u_hits = []
+            is_da = bool(DRAWN_ACTION.match(name))
+            da_acted = False
+            da_refs = None
+            if is_da:
+                body_text = "\n".join(u_lines)
+                da_acted = _PERSON_ACTION_STEMS_RE.search(body_text) is not None and bool(PERSON_ACTIONS.search(body_text))
+                if not da_acted:
+                    if is_tsx:
+                        da_refs = frozenset(_TSX_DRAWN_TAG_RE.findall(body_text))
+                    elif is_swift and name != "<file>":
+                        da_refs = _swift_drawn_names_from_lines(name, u_lines)
+            if u_hits:
+                unit_records.append((name, u_hits, u_lines, u_nums, is_da, da_acted, da_refs))
+            else:
+                unit_records.append((name, None, None, None, is_da, da_acted, da_refs))
+
+        swift_refs = frozenset(_SWIFT_PROVIDER_REF_RE.findall(source)) if is_swift else None
+        out.append((
+            path, surface, unit_records, file_imports, file_presenter_imports,
+            file_opaque, file_unresolved, swift_refs, ib_hits,
+        ))
+    return out
+
+
+def scan(tree: Tree, *, _with_input_block: bool = False) -> list[Unit]:
+    if not _with_input_block and getattr(tree, "_prefetched_scan", None) is not None:
+        pref_units, pref_ids = tree._prefetched_scan
+        tree.unit_ids = pref_ids
+        return pref_units
+    files = tree.files()
+    keys = connection_keys(tree, files)
+    bound = policy_bound_ms(tree)
+    units: dict[str, Unit] = {}
+    imports: dict[str, list[tuple[str, str]]] = {}  # file -> (local name, resolved module path without suffix)
+    presenter_imports: dict[str, list[tuple[str, str, str]]] = {}
+    opaque_modules: set[str] = set()
+    unresolved_exports: set[str] = set()
+    key_re, other_keys = _compile_key_regex(keys)
+
+    file_sources: dict[str, str] = {}
+    is_base_tree = type(tree) is Tree
+    source_files = [
+        path for path in files
+        if path.endswith(SOURCE_SUFFIXES) and surface_of(path) is not None and (is_base_tree or not SKIP.search(path))
+    ]
 
     unit_texts: dict[int, str] = {}
     acted_checked: set[int] = set()
     gated_checked: set[int] = set()
     drawn_checked: set[int] = set()
+    by_file_map: dict[str, list[Unit]] = {}
+    loaded_files: set[str] = set()
+    swift_files_by_ref: dict[str, list[str]] | None = None
+    tsx_da_refs: dict[int, frozenset[str]] = {}
+    swift_da_refs: dict[int, tuple[str, ...]] = {}
+    used_parallel = False
+
+    workers = _can_fork_pool(len(source_files), 64, _scan_source_chunk) if is_base_tree else 0
+    if workers:
+        global _POOL_ROOT_STR, _POOL_KEYS, _POOL_KEY_RE, _POOL_OTHER_KEYS, _POOL_WITH_INPUT_BLOCK
+        _POOL_ROOT_STR = str(tree.root)
+        _POOL_KEYS = keys
+        _POOL_KEY_RE = key_re
+        _POOL_OTHER_KEYS = other_keys
+        _POOL_WITH_INPUT_BLOCK = _with_input_block
+        try:
+            chunks_out = _map_fork_pool(_scan_source_chunk, source_files, workers)
+            used_parallel = True
+        except (OSError, ValueError):
+            chunks_out = []
+            used_parallel = False
+        finally:
+            _POOL_WITH_INPUT_BLOCK = False
+        if used_parallel:
+            swift_files_by_ref = {}
+            ib_all: list[InputBlock] | None = [] if _with_input_block else None
+            for chunk in chunks_out:
+                for (
+                    path, surface, unit_records, file_imports, file_presenter_imports,
+                    file_opaque, file_unresolved, swift_refs, ib_hits,
+                ) in chunk:
+                    if ib_all is not None and ib_hits:
+                        ib_all.extend(ib_hits)
+                    if file_imports is not None:
+                        imports[path] = file_imports
+                    if file_presenter_imports:
+                        for target, exported, local in file_presenter_imports:
+                            presenter_imports.setdefault(target, []).append((path, exported, local))
+                    if file_opaque:
+                        opaque_modules.update(file_opaque)
+                    if file_unresolved:
+                        unresolved_exports.update(file_unresolved)
+                    if swift_refs:
+                        for ref in swift_refs:
+                            swift_files_by_ref.setdefault(ref, []).append(path)
+                    f_units: list[Unit] = []
+                    for name, u_hits, u_lines, u_nums, is_da, da_acted, da_refs in unit_records:
+                        uid = f"{path}::{name}"
+                        unit = Unit(path, name, surface)
+                        if u_hits is not None:
+                            unit.hits = u_hits
+                            unit.lines = u_lines
+                            unit.numbers = u_nums
+                        if is_da:
+                            acted_checked.add(id(unit))
+                            unit.acted = da_acted
+                            if not da_acted and da_refs:
+                                if path.endswith(".tsx"):
+                                    tsx_da_refs[id(unit)] = da_refs
+                                else:
+                                    swift_da_refs[id(unit)] = da_refs
+                        units[uid] = unit
+                        f_units.append(unit)
+                    by_file_map[path] = f_units
+            if ib_all is not None:
+                tree._prefetched_input_blocks = ib_all
+
+    if not used_parallel:
+        ib_all_s: list[InputBlock] | None = [] if _with_input_block else None
+        # A hit is a literal that is a key in `keys` or says CONNECTION_WORDS. A key literal is a whole KEY_TOKEN of its
+        # line (it sits between quotes, `>` or spaces) and CONNECTION_WORDS needs one of WORD_STEMS, so a file or line with
+        # neither can say nothing and skips the per-literal reads below.
+        for path in source_files:
+            surface = surface_of(path)
+            assert surface is not None
+            raw = tree.read(path)
+            source = strip_comments(raw)
+            file_sources[path] = source
+            loaded_files.add(path)
+            lines = source.split("\n")
+            spans = units_of(path, source, _line_count=len(lines))
+            if ib_all_s is not None:
+                ib_all_s.extend(_input_blocks_for_file(path, surface, raw, stripped=source, lines=lines, spans=spans))
+            hit_lines: list[int] = []
+            hit_set: set[int] = set()
+            if may_say_words(source):
+                hit_set.update(_match_line_indices(source, CONNECTION_WORDS))
+            if key_re is not None and ("." in source or "-" in source):
+                hit_set.update(_match_line_indices(source, key_re))
+            if other_keys:
+                matched_other = {k for k in other_keys if k in source}
+                if matched_other:
+                    hit_set.update(_key_line_indices(source, matched_other))
+            if hit_set:
+                hit_lines = sorted(hit_set)
+            is_tsx = path.endswith(".tsx")
+            if is_tsx or path.endswith(".ts"):
+                imports[path] = []
+                if "import" in source or "from" in source or "require" in source:
+                    had_ts_import = False
+                    for match in TS_IMPORT.finditer(source):
+                        had_ts_import = True
+                        target = resolve_spec(path, match[2]) if match[2].startswith(".") else None
+                        for binding in match[1].split(","):
+                            binding = binding.strip()
+                            if binding and binding != "type":
+                                exported, _, local = binding.partition(" as ")
+                                local = local.strip() or exported
+                                if target is None:
+                                    # Bundler aliases or bare specifiers are not relative module paths. An
+                                    # unresolved import of this export can hide another JSX consumer.
+                                    unresolved_exports.add(exported.strip())
+                                else:
+                                    imports[path].append((local, target))
+                                    if not exported.startswith("type "):
+                                        presenter_imports.setdefault(target, []).append((path, exported.strip(), local))
+                    # A default, namespace, re-export or dynamic module edge cannot identify every drawing.
+                    other_imports = TS_IMPORT.sub("", source) if had_ts_import else source
+                    for match in _OPAQUE_IMPORT_RE.finditer(other_imports):
+                        if match[1].startswith("."):
+                            opaque_modules.add(resolve_spec(path, match[1]))
+                        else:
+                            # Only the filename survives an unknown namespace/default/dynamic alias.
+                            opaque_modules.add(re.sub(r"\.(tsx?|js)$", "", match[1]).rsplit("/", 1)[-1])
+            for name, first, last in spans:
+                uid = f"{path}::{name}"
+                unit = units.get(uid)
+                if unit is None:
+                    unit = Unit(path, name, surface)
+                    units[uid] = unit
+                    by_file_map.setdefault(path, []).append(unit)
+                body = lines[first:last + 1]
+                base = len(unit.lines)
+                unit.lines.extend(body)
+                unit.numbers.extend(range(first + 1, last + 2))
+                if hit_lines:
+                    lo = bisect.bisect_left(hit_lines, first)
+                    hi = bisect.bisect_right(hit_lines, last, lo)
+                    for idx_pos in range(lo, hi):
+                        line_idx = hit_lines[idx_pos]
+                        offset = line_idx - first
+                        line = lines[line_idx]
+                        if NOT_UI_LINE.search(line):
+                            continue
+                        said = [g for m in STRING_LITERAL.finditer(line) for g in m.groups() if g is not None]
+                        if is_tsx:
+                            said += [m.group(1).strip() for m in JSX_TEXT.finditer(line)]
+                        if any(KEY_SHAPE.match(s) and OUTCOME_KEY.search(s) for s in said):
+                            continue  # an outcome key and its default English (`defaultValue:`)
+                        hit = next((s for s in said if says_connection(s, keys)), None)
+                        if hit is not None:
+                            unit.hits.append(Hit(line_idx + 1, hit, base + offset, 0, path))
+        if ib_all_s is not None:
+            tree._prefetched_input_blocks = ib_all_s
+
+    def ensure_file_loaded(path: str) -> str:
+        src_text = file_sources.get(path)
+        if src_text is not None:
+            return src_text
+        src_text = strip_comments(tree.read(path))
+        file_sources[path] = src_text
+        if path in loaded_files:
+            return src_text
+        loaded_files.add(path)
+        lines = src_text.split("\n")
+        spans = units_of(path, src_text, _line_count=len(lines))
+        by_name: dict[str, Unit] = {u.name: u for u in by_file_map.get(path, ())}
+        populated: set[str] = {u.name for u in by_file_map.get(path, ()) if u.lines}
+        for name, first, last in spans:
+            if name in populated:
+                continue
+            unit = by_name.get(name)
+            if unit is None:
+                continue
+            unit.lines.extend(lines[first:last + 1])
+            unit.numbers.extend(range(first + 1, last + 2))
+        return src_text
 
     def text_of_unit(unit: Unit) -> str:
         uid_int = id(unit)
         t = unit_texts.get(uid_int)
         if t is None:
+            if not unit.lines:
+                ensure_file_loaded(unit.path)
             t = unit_texts[uid_int] = "\n".join(unit.lines)
         return t
 
@@ -668,13 +1048,14 @@ def scan(tree: Tree) -> list[Unit]:
 
     # Precompute acted closure over DRAWN_ACTION units only (buttons wrapping buttons; non-DRAWN_ACTION units
     # can never lend actions to other units, so their own acted/gated status is only needed if they receive hits).
-    for unit in units.values():
-        if unit.hits and outcome_unit(unit):
-            # An error type's or failure helper's copy is the outcome of a request wherever it is drawn
-            # (`deviceFailure` drawn by `ChatGPTDeviceForm`): it shows no connection state to pass on.
-            unit.hits = []
-        if DRAWN_ACTION.match(unit.name):
-            ensure_acted_direct(unit)
+    if not used_parallel:
+        for unit in units.values():
+            if unit.hits and outcome_unit(unit):
+                # An error type's or failure helper's copy is the outcome of a request wherever it is drawn
+                # (`deviceFailure` drawn by `ChatGPTDeviceForm`): it shows no connection state to pass on.
+                unit.hits = []
+            if DRAWN_ACTION.match(unit.name):
+                ensure_acted_direct(unit)
 
     # 1. TSX DRAWN_ACTION closure (3 rounds)
     tsx_path_of: dict[str, str] = {}
@@ -700,7 +1081,13 @@ def scan(tree: Tree) -> list[Unit]:
             for local, target in imports.get(unit.path, []):
                 if local in acted_by_file.get(tsx_path_of.get(target, ""), set()):
                     names.add(local)
-            if names and re.search(r"<(?:%s)\b" % "|".join(sorted(map(re.escape, names))), text_of_unit(unit)):
+            if not names:
+                continue
+            if used_parallel:
+                matched = bool(names & tsx_da_refs.get(id(unit), frozenset()))
+            else:
+                matched = bool(re.search(r"<(?:%s)\b" % "|".join(sorted(map(re.escape, names))), text_of_unit(unit)))
+            if matched:
                 unit.acted = True
                 moved = True
         if not moved:
@@ -717,7 +1104,13 @@ def scan(tree: Tree) -> list[Unit]:
         for local, target in imports.get(unit.path, []):
             if local in acted_by_file.get(tsx_path_of.get(target, ""), set()):
                 names.add(local)
-        if names and re.search(r"<(?:%s)\b" % "|".join(sorted(map(re.escape, names))), text_of_unit(unit)):
+        if not names:
+            continue
+        if used_parallel:
+            matched = bool(names & tsx_da_refs.get(id(unit), frozenset()))
+        else:
+            matched = bool(re.search(r"<(?:%s)\b" % "|".join(sorted(map(re.escape, names))), text_of_unit(unit)))
+        if matched:
             unit.acted = True
 
     # 2. Swift DRAWN_ACTION closure (3 rounds)
@@ -738,21 +1131,22 @@ def scan(tree: Tree) -> list[Unit]:
         return all(any(id(u) in acted_ids for u in group) for group in scope)
 
     def swift_drawn_names(unit: Unit) -> list[str]:
-        drawn: list[str] = []
-        for line in unit.lines:
-            if "Button" not in line and "Action" not in line:
-                continue
-            for m in SWIFT_DRAWN.finditer(line):
-                nm = m[1]
-                if nm != unit.name and DRAWN_ACTION.match(nm) and not SWIFT_DECLARES.search(line[:m.start()]):
-                    drawn.append(nm)
-        return drawn
+        if not unit.lines:
+            ensure_file_loaded(unit.path)
+        return list(_swift_drawn_names_from_lines(unit.name, unit.lines))
 
-    swift_action_cands = [
-        (u, module_of(u.path), d)
-        for u in swift_action_units
-        if not u.acted and (d := swift_drawn_names(u))
-    ]
+    if used_parallel:
+        swift_action_cands = [
+            (u, module_of(u.path), d)
+            for u in swift_action_units
+            if not u.acted and (d := swift_da_refs.get(id(u)))
+        ]
+    else:
+        swift_action_cands = [
+            (u, module_of(u.path), d)
+            for u in swift_action_units
+            if not u.acted and (d := swift_drawn_names(u))
+        ]
     for _round in range(2):
         moved = False
         for unit, module, drawn in swift_action_cands:
@@ -803,8 +1197,23 @@ def scan(tree: Tree) -> list[Unit]:
     for unit in units.values():
         if unit.hits:
             ensure_status(unit)
-    propagate(units, imports, _ensure_status=ensure_status, _texts=unit_texts, _file_sources=file_sources)
-    attribute_presenters(units, presenter_imports, opaque_modules, unresolved_exports, _ensure_status=ensure_status)
+    propagate(
+        units,
+        imports,
+        _ensure_status=ensure_status,
+        _texts=unit_texts,
+        _file_sources=file_sources if not used_parallel else None,
+        _ensure_file_loaded=ensure_file_loaded if used_parallel else None,
+        _swift_files_by_ref=swift_files_by_ref,
+    )
+    attribute_presenters(
+        units,
+        presenter_imports,
+        opaque_modules,
+        unresolved_exports,
+        _ensure_status=ensure_status,
+        _ensure_file_loaded=ensure_file_loaded if used_parallel else None,
+    )
     for unit in units.values():
         if unit.hits:
             ensure_status(unit)
@@ -812,9 +1221,10 @@ def scan(tree: Tree) -> list[Unit]:
     for unit in units.values():
         unit.lines = []
         unit.numbers = []
-    return [u for u in units.values() if u.hits and not outcome_unit(u)]
-
-
+    out_units = [u for u in units.values() if u.hits and not outcome_unit(u)]
+    if _with_input_block:
+        tree._prefetched_scan = (out_units, tree.unit_ids)
+    return out_units
 def outcome_unit(unit: Unit) -> bool:
     return bool(ERROR_TYPE.search(unit.name) or OUTCOME_UNIT.search(unit.name))
 
@@ -907,7 +1317,16 @@ def swift_drawn_actions(units: dict[str, Unit]) -> None:
             break
 
 
-def propagate(units: dict[str, Unit], imports: dict[str, list[tuple[str, str]]], *, _ensure_status=None, _texts=None, _file_sources=None) -> None:
+def propagate(
+    units: dict[str, Unit],
+    imports: dict[str, list[tuple[str, str]]],
+    *,
+    _ensure_status=None,
+    _texts=None,
+    _file_sources=None,
+    _ensure_file_loaded=None,
+    _swift_files_by_ref=None,
+) -> None:
     """Move a provider's unbounded hits to the units that draw them, up to a few hops. A provider with a bound or an
     action keeps its hits (it passes). A map or strings member no unit draws, or a word set read only to drop what it
     names, shows nothing and is dropped; a helper
@@ -924,11 +1343,23 @@ def propagate(units: dict[str, Unit], imports: dict[str, list[tuple[str, str]]],
         if _file_sources is not None
         else None
     )
+    ts_importers: dict[tuple[str, str], list[str]] = {}
+    ts_import_order: dict[str, int] = {}
+    for imp_idx, (imp_path, bindings) in enumerate(imports.items()):
+        ts_import_order[imp_path] = imp_idx
+        seen_keys: set[tuple[str, str]] = set()
+        for local, target in bindings:
+            k = (target, local)
+            if k not in seen_keys:
+                seen_keys.add(k)
+                ts_importers.setdefault(k, []).append(imp_path)
     texts: dict[int, str] = _texts if _texts is not None else {}  # a unit's joined lines; propagate only adds hits, so they hold for every round
 
     def text_of(u: Unit) -> str:
         t = texts.get(id(u))
         if t is None:
+            if not u.lines and _ensure_file_loaded is not None:
+                _ensure_file_loaded(u.path)
             t = texts[id(u)] = "\n".join(u.lines)
         return t
 
@@ -937,7 +1368,10 @@ def propagate(units: dict[str, Unit], imports: dict[str, list[tuple[str, str]]],
         for unit in list(units.values()):
             if not unit.hits or unit.ok or not is_provider(unit):
                 continue
-            members = {member_at(unit, h.index) for h in unit.hits}
+            if not unit.lines and _ensure_file_loaded is not None:
+                _ensure_file_loaded(unit.path)
+            hit_members = [member_at(unit, h.index) for h in unit.hits]
+            members = set(hit_members)
             # A label table or strings type passes its words on through two hops; a helper function through one,
             # so a call chain (a host bridge's error key) does not spread to every caller. A helper that only relays
             # a table's words (`cloudPickerReason` reading `reasonLabels`) spends the table's budget, not its own.
@@ -958,36 +1392,64 @@ def propagate(units: dict[str, Unit], imports: dict[str, list[tuple[str, str]]],
             named = re.compile(rf"\b{name}\b")
             if unit.path.endswith(".swift"):
                 module = module_of(unit.path)
-                if "/Sources/" in module:
-                    pool = [u for u in swift_by_module.get(module, ()) if u is not unit]
+                use_ref_index = _swift_files_by_ref is not None and _SWIFT_PROVIDER_REF_RE.fullmatch(unit.name) is not None
+                if use_ref_index:
+                    ref_paths = _swift_files_by_ref.get(unit.name, ())
+                    in_mod_paths = (
+                        [p for p in ref_paths if module_of(p) == module]
+                        if "/Sources/" in module
+                        else [p for p in ref_paths if p.startswith(module)]
+                    )
+                    pool = [u for p in in_mod_paths for u in by_file.get(p, ()) if u is not unit]
+                    if not any(unit.name in text_of(u) and use.search(text_of(u)) for u in pool):
+                        pool = [u for p in ref_paths for u in by_file.get(p, ()) if u is not unit]
                 else:
-                    pool = [u for u in swift_units if u is not unit and u.path.startswith(module)]
-                if not any(
-                    (_file_sources is None or unit.name in _file_sources.get(u.path, unit.name))
-                    and unit.name in text_of(u)
-                    and use.search(text_of(u))
-                    for u in pool
-                ):
-                    if swift_file_sources is not None:
-                        pool = [
-                            u
-                            for p, src in swift_file_sources
-                            if unit.name in src
-                            for u in by_file.get(p, ())
-                            if u is not unit
-                        ]
+                    if "/Sources/" in module:
+                        pool = [u for u in swift_by_module.get(module, ()) if u is not unit]
                     else:
-                        pool = [u for u in swift_units if u is not unit]
+                        pool = [u for u in swift_units if u is not unit and u.path.startswith(module)]
+                    if not any(
+                        (_file_sources is None or unit.name in _file_sources.get(u.path, unit.name))
+                        and unit.name in text_of(u)
+                        and use.search(text_of(u))
+                        for u in pool
+                    ):
+                        if swift_file_sources is not None:
+                            pool = [
+                                u
+                                for p, src in swift_file_sources
+                                if unit.name in src
+                                for u in by_file.get(p, ())
+                                if u is not unit
+                            ]
+                        else:
+                            pool = [u for u in swift_units if u is not unit]
             else:
                 stem = re.sub(r"\.(tsx?)$", "", unit.path)
+                idx_stem = stem.rsplit("/index", 1)[0]
                 pool = [u for u in by_file.get(unit.path, []) if u is not unit]
-                for path, bindings in imports.items():
-                    if path != unit.path and any(local == unit.name and target in (stem, stem.rsplit("/index", 1)[0])
-                                                 for local, target in bindings):
-                        pool.extend(by_file.get(path, []))
+                imp_paths_1 = ts_importers.get((stem, unit.name), ())
+                if idx_stem == stem:
+                    matched_paths = [p for p in imp_paths_1 if p != unit.path]
+                else:
+                    imp_paths_2 = ts_importers.get((idx_stem, unit.name), ())
+                    if not imp_paths_2:
+                        matched_paths = [p for p in imp_paths_1 if p != unit.path]
+                    elif not imp_paths_1:
+                        matched_paths = [p for p in imp_paths_2 if p != unit.path]
+                    else:
+                        matched_paths = sorted(
+                            (set(imp_paths_1) | set(imp_paths_2)) - {unit.path},
+                            key=lambda p: ts_import_order[p],
+                        )
+                for imp_path in matched_paths:
+                    pool.extend(by_file.get(imp_path, []))
             # A word set read only to drop what it names (`if (SELF_HEALING.has(raw.words)) return undefined;`,
             # composerStatusModel.ts since cmux#55968) draws none of its words: that use is no drawing.
             drop = re.compile(rf"\b{name}\.has\([^()]*(?:\([^()]*\)[^()]*)*\)\s*\)\s*(?:\{{\s*)?(?:return|continue)\b")
+            first_hit_by_member: dict[str | None, Hit] = {}
+            for h, mem in zip(unit.hits, hit_members):
+                first_hit_by_member.setdefault(mem, h)
             consumers = []
             dropped = False
             for other in pool:
@@ -995,9 +1457,10 @@ def propagate(units: dict[str, Unit], imports: dict[str, list[tuple[str, str]]],
                     continue  # its imports, not a drawing
                 if _file_sources is not None and unit.name not in _file_sources.get(other.path, unit.name):
                     continue
-                if unit.name not in text_of(other):
+                other_text = text_of(other)
+                if unit.name not in other_text:
                     continue  # `use`, `drop` and the by-value read all need the provider's name in the text
-                by_value = instance is not None and bool(named.search(text_of(other)))
+                by_value = instance is not None and bool(named.search(other_text))
                 for i, line in enumerate(other.lines):
                     m = use.search(line) or (instance.search(line) if by_value else None)
                     if m and drop.search(line) and not use.search(drop.sub("", line)):
@@ -1005,7 +1468,7 @@ def propagate(units: dict[str, Unit], imports: dict[str, list[tuple[str, str]]],
                         continue
                     if m:
                         member = m.groupdict().get("m")
-                        said = next((h for h in unit.hits if member_at(unit, h.index) == member), unit.hits[0])
+                        said = first_hit_by_member.get(member, unit.hits[0])
                         consumers.append((other, i, said))
                         break
             if not consumers:
@@ -1025,7 +1488,6 @@ def propagate(units: dict[str, Unit], imports: dict[str, list[tuple[str, str]]],
             moved = True
         if not moved:
             break
-
 
 # Inline text can share its containing row's action. A notice, alert, live region or stateful view
 # owns its own connection state even when a larger page also contains a button.
@@ -1062,7 +1524,8 @@ def slot_presenter(unit: Unit) -> bool:
 
 
 def attribute_presenters(units: dict[str, Unit], imports: dict[str, list[tuple[str, str, str]]],
-                         opaque_modules: set[str], unresolved_exports: set[str], *, _ensure_status=None) -> None:
+                         opaque_modules: set[str], unresolved_exports: set[str], *, _ensure_status=None,
+                         _ensure_file_loaded=None) -> None:
     """Follow known JSX mounts of passive inline copy to each drawing. A value use, orphan,
     recursive mount or unresolved import keeps the leaf finding. A slot such as pill={<Pill />}
     belongs to the caller composing that card and its controls."""
@@ -1086,6 +1549,8 @@ def attribute_presenters(units: dict[str, Unit], imports: dict[str, list[tuple[s
             consumers: dict[tuple[str, str], tuple[Unit, int, str]] = {}
             unresolved = False
             for path, local in sorted(bindings):
+                if _ensure_file_loaded is not None:
+                    _ensure_file_loaded(path)
                 name = re.escape(local)
                 reference = re.compile(rf"(?P<tag></?)?\b{name}\b")
                 for other in by_file.get(path, []):
@@ -1311,57 +1776,118 @@ def _argument(text: str) -> str:
     return text
 
 
-def input_blocks(tree: Tree) -> list[InputBlock]:
-    """Every place a view's input is taken away or the view is grayed out on a link condition."""
-    found: list[InputBlock] = []
-    for path in tree.files():
-        surface = surface_of(path)
-        if surface is None or not path.endswith(SOURCE_SUFFIXES) or SKIP.search(path):
-            continue
-        swift = path.endswith(".swift")
-        blocks = SWIFT_BLOCKS if swift else WEB_BLOCKS
-        raw = tree.read(path)
-        if not blocks.search(raw) or not LINK_CONDITION.search(raw):
-            continue
+def _input_blocks_for_file(
+    path: str,
+    surface: str,
+    raw: str,
+    *,
+    stripped: str | None = None,
+    lines: list[str] | None = None,
+    spans: list[tuple[str, int, int]] | None = None,
+) -> list[InputBlock]:
+    swift = path.endswith(".swift")
+    blocks_pre = _SWIFT_BLOCKS_PRE if swift else _WEB_BLOCKS_PRE
+    if blocks_pre.search(raw) is None or _LINK_COND_PRE.search(raw) is None:
+        return []
+    blocks = SWIFT_BLOCKS if swift else WEB_BLOCKS
+    if not blocks.search(raw) or not LINK_CONDITION.search(raw):
+        return []
+    if stripped is None:
         stripped = strip_comments(raw)
-        if not blocks.search(stripped) or not LINK_CONDITION.search(stripped):
-            continue
+    if not blocks.search(stripped) or not LINK_CONDITION.search(stripped):
+        return []
+    if lines is None:
         lines = stripped.split("\n")
-        for name, first, last in units_of(path, stripped):
-            body = lines[first:last + 1]
-            derived: set[str] = set()
-            for _round in range(2):
-                for i, line in enumerate(body):
-                    m = DERIVED.search(line)
-                    if not m:
-                        continue
-                    rest = m.group(2) + " " + (body[i + 1] if i + 1 < len(body) and len(m.group(2).strip()) < 3
-                                               else "")
-                    if not BOOLEAN_SHAPE.search(m.group(0)):
-                        continue  # an object (`let model = …`), not a yes-or-no about the link
-                    if LINK_CONDITION.search(rest) or any(re.search(rf"\b{re.escape(d)}\b", rest) for d in derived):
-                        derived.add(m.group(1))
-            derived_re = re.compile(r"\b(" + "|".join(map(re.escape, sorted(derived))) + r")\b") if derived else None
-            for i, line in enumerate(body):
-                if NOT_UI_LINE.search(line):
-                    continue
-                for m in blocks.finditer(line):
-                    kind = m.group("kind") or m.group("prop") or m.groupdict().get("cls") or ""
-                    text = line if m.groupdict().get("cls") else _span(body, i, m.start())
-                    if m.group("prop"):
-                        text = _argument(text)
-                    if m.groupdict().get("cls"):
-                        # A class is a block only when its own condition is the link: `link.up ? "" : "dimmed"`.
-                        text = line
-                    if kind in ("opacity", "alpha") and not PARTIAL_OPACITY.search(text):
-                        continue  # shown or hidden (`shown ? 1 : 0`), not grayed out
-                    if LINK_CONDITION.search(text) or (derived_re is not None and derived_re.search(text)):
-                        found.append(InputBlock(surface, path, first + i + 1, name, kind,
-                                                re.sub(r"\s+", " ", text.strip())[:160]))
-                        break
+    if spans is None:
+        spans = units_of(path, stripped, _line_count=len(lines))
+    found: list[InputBlock] = []
+    for name, first, last in spans:
+        body = lines[first:last + 1]
+        derived: set[str] = set()
+        pending_derived: list[tuple[str, str]] = []
+        cur_derived_re: re.Pattern[str] | None = None
+        for i, line in enumerate(body):
+            if "var" not in line and "let" not in line and "const" not in line:
+                continue
+            m = DERIVED.search(line)
+            if not m:
+                continue
+            if not BOOLEAN_SHAPE.search(m.group(0)):
+                continue  # an object (`let model = …`), not a yes-or-no about the link
+            rest = m.group(2) + " " + (body[i + 1] if i + 1 < len(body) and len(m.group(2).strip()) < 3 else "")
+            if LINK_CONDITION.search(rest) or (cur_derived_re is not None and cur_derived_re.search(rest)):
+                if m.group(1) not in derived:
+                    derived.add(m.group(1))
+                    cur_derived_re = re.compile(r"\b(?:" + "|".join(map(re.escape, sorted(derived))) + r")\b")
+            else:
+                pending_derived.append((m.group(1), rest))
+        if derived and pending_derived:
+            for var_name, rest in pending_derived:
+                if cur_derived_re is not None and cur_derived_re.search(rest):
+                    if var_name not in derived:
+                        derived.add(var_name)
+                        cur_derived_re = re.compile(r"\b(?:" + "|".join(map(re.escape, sorted(derived))) + r")\b")
+        derived_re = re.compile(r"\b(" + "|".join(map(re.escape, sorted(derived))) + r")\b") if derived else None
+        for i, line in enumerate(body):
+            if blocks_pre.search(line) is None:
+                continue
+            if NOT_UI_LINE.search(line):
+                continue
+            for m in blocks.finditer(line):
+                kind = m.group("kind") or m.group("prop") or m.groupdict().get("cls") or ""
+                text = line if m.groupdict().get("cls") else _span(body, i, m.start())
+                if m.group("prop"):
+                    text = _argument(text)
+                if m.groupdict().get("cls"):
+                    # A class is a block only when its own condition is the link: `link.up ? "" : "dimmed"`.
+                    text = line
+                if kind in ("opacity", "alpha") and not PARTIAL_OPACITY.search(text):
+                    continue  # shown or hidden (`shown ? 1 : 0`), not grayed out
+                if LINK_CONDITION.search(text) or (derived_re is not None and derived_re.search(text)):
+                    found.append(InputBlock(surface, path, first + i + 1, name, kind,
+                                            re.sub(r"\s+", " ", text.strip())[:160]))
+                    break
     return found
 
 
+def _input_blocks_chunk(paths: list[str]) -> list[InputBlock]:
+    root_str = _POOL_ROOT_STR
+    join = os.path.join
+    out: list[InputBlock] = []
+    for path in paths:
+        surface = surface_of(path)
+        if surface is None:
+            continue
+        with open(join(root_str, path), "rb") as handle:
+            raw = handle.read().decode("utf-8", errors="replace")
+        out.extend(_input_blocks_for_file(path, surface, raw))
+    return out
+
+
+def input_blocks(tree: Tree) -> list[InputBlock]:
+    """Every place a view's input is taken away or the view is grayed out on a link condition."""
+    if getattr(tree, "_prefetched_input_blocks", None) is not None:
+        return tree._prefetched_input_blocks
+    is_base_tree = type(tree) is Tree
+    source_files = [
+        path for path in tree.files()
+        if surface_of(path) is not None and path.endswith(SOURCE_SUFFIXES) and (is_base_tree or not SKIP.search(path))
+    ]
+    workers = _can_fork_pool(len(source_files), 64, _input_blocks_chunk) if is_base_tree else 0
+    if workers:
+        global _POOL_ROOT_STR
+        _POOL_ROOT_STR = str(tree.root)
+        try:
+            batches = _map_fork_pool(_input_blocks_chunk, source_files, workers)
+            return [item for batch in batches for item in batch]
+        except (OSError, ValueError):
+            pass
+    found: list[InputBlock] = []
+    for path in source_files:
+        surface = surface_of(path)
+        assert surface is not None
+        found.extend(_input_blocks_for_file(path, surface, tree.read(path)))
+    return found
 def report_input_blocks(root: Path, *, as_json: bool = False, out=sys.stdout, tree: Tree | None = None) -> int:
     tree = tree if tree is not None else Tree(root)
     found = input_blocks(tree)
@@ -1411,6 +1937,7 @@ def main(argv: list[str] | None = None) -> int:
     shared = Tree(args.root)
     if args.with_input_block:
         try:
+            scan(shared, _with_input_block=True)
             rc = report_input_blocks(args.root, tree=shared)
             if rc != 0:
                 print(f"input-block report did not run (exit {rc})")

@@ -173,46 +173,93 @@ type_dirs() { # root repo -> module directories whose types to measure
 swift_type_re='^(public |internal |package |fileprivate |private |final |nonisolated |indirect |@MainActor |@Observable |@frozen )*(final )?(class|struct|enum|actor|protocol) '
 # count_rows KIND PREFIX: one row per NUL-separated path on stdin (PREFIX + path is
 # the file; a Swift path is relative to ROOT/, a Rust path to REPO/). Lines are
-# newline characters (wc -l); the count is matching lines (grep -cE). One perl
-# process instead of three forks per file: ~8,700 files, twice with --base.
+# newline characters (wc -l); the count is matching lines (grep -cE). Uses a fork
+# pool across CPU cores on large file sets.
 count_rows() {
-  KIND="$1" PREFIX="$2" SWIFT_RE="$swift_type_re" RUST_RE="$rust_fn_re" \
+  KIND="$1" PREFIX="$2" \
   SFL=$swift_file_limit STFL=$swift_test_file_limit RFL=$rust_file_limit RFN=$rust_fn_limit \
-  RTFL=$rust_test_file_limit RTFN=$rust_test_fn_limit perl -e '
-    use strict; use warnings;
-    my ($kind, $prefix) = @ENV{qw(KIND PREFIX)};
-    my $re = $kind eq "swift-file" ? qr/$ENV{SWIFT_RE}/ : qr/$ENV{RUST_RE}/;
-    local $/ = "\0";
-    while (my $path = <STDIN>) {
-      chomp $path;
-      next if $path eq "";
-      my $file = $path;
-      if ($kind eq "swift-file") {
-        $path = substr($path, length $prefix) if index($path, $prefix) == 0;
-      } else {
-        $file = $prefix . $path;
-        next unless -f $file;
-      }
-      open(my $fh, "<", $file) or next;
-      my $text = do { local $/; <$fh> } // "";
-      close $fh;
-      my $lines = ($text =~ tr/\n//);
-      my $count = grep { /$re/ } split /\n/, $text;
-      my ($limit, $climit);
-      if ($kind eq "swift-file") {
-        ($limit, $climit) = $path =~ m{(?:^|/)Tests/} ? ($ENV{STFL}, 0) : ($ENV{SFL}, 3);
-      } elsif ($path =~ m{/(tests|benches|examples)/} || $path =~ m{(^|/|_)tests\.rs$}) {
-        ($limit, $climit) = ($ENV{RTFL}, $ENV{RTFN});
-      } else {
-        ($limit, $climit) = ($ENV{RFL}, $ENV{RFN});
-      }
-      printf "%s\t%s\t%d\t%d\t%d\t%d\n", $kind, $path, $lines, $count, $limit, $climit;
-    }'
+  RTFL=$rust_test_file_limit RTFN=$rust_test_fn_limit python3 -I -c '
+import multiprocessing, os, re, sys, threading
+
+kind = os.environ["KIND"]
+prefix = os.environ["PREFIX"]
+sfl = int(os.environ["SFL"]); stfl = int(os.environ["STFL"])
+rfl = int(os.environ["RFL"]); rfn = int(os.environ["RFN"])
+rtfl = int(os.environ["RTFL"]); rtfn = int(os.environ["RTFN"])
+SWIFT_RE = re.compile(rb"^(?:public |internal |package |fileprivate |private |final |nonisolated |indirect |@MainActor |@Observable |@frozen )*(?:final )?(?:class|struct|enum|actor|protocol) ", re.M)
+RUST_RE = re.compile(rb"^[ \t\r\f\v]*(?:pub(?:\([a-z:_ ]+\))? +)?(?:default +)?(?:const +)?(?:async +)?(?:unsafe +)?(?:extern +\"[A-Za-z]+\" +)?fn +[A-Za-z_]", re.M)
+RUST_TEST_DIR = re.compile(r"/(?:tests|benches|examples)/")
+RUST_TEST_FILE = re.compile(r"(?:^|/|_)tests\.rs$")
+SWIFT_TEST_DIR = re.compile(r"(?:^|/)Tests/")
+
+raw_in = sys.stdin.buffer.read()
+paths = [p.decode("utf-8", "surrogateescape") for p in raw_in.split(b"\0") if p]
+
+def work(batch):
+    out = []
+    is_swift = (kind == "swift-file")
+    for path in batch:
+        if is_swift:
+            f = path
+            rel = path[len(prefix):] if path.startswith(prefix) else path
+        else:
+            rel = path
+            f = prefix + path
+            if not os.path.isfile(f):
+                continue
+        try:
+            with open(f, "rb") as fh:
+                data = fh.read()
+        except OSError:
+            continue
+        lines = data.count(b"\n")
+        if is_swift:
+            cnt = len(SWIFT_RE.findall(data))
+            lim, clim = (stfl, 0) if SWIFT_TEST_DIR.search(rel) else (sfl, 3)
+        else:
+            cnt = len(RUST_RE.findall(data)) if b"fn " in data else 0
+            if RUST_TEST_DIR.search(rel) or RUST_TEST_FILE.search(rel):
+                lim, clim = rtfl, rtfn
+            else:
+                lim, clim = rfl, rfn
+        out.append(f"{kind}\t{rel}\t{lines}\t{cnt}\t{lim}\t{clim}\n")
+    return out
+
+def usable_cpus():
+    try:
+        return len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return os.cpu_count() or 1
+
+workers = min(usable_cpus(), 8)
+if len(paths) >= 128 and workers >= 2 and sys.platform != "win32" and threading.active_count() == 1:
+    chunk = max(32, (len(paths) + workers * 4 - 1) // (workers * 4))
+    batches = [paths[i:i + chunk] for i in range(0, len(paths), chunk)]
+    try:
+        ctx = multiprocessing.get_context("fork")
+        pool = ctx.Pool(processes=workers)
+    except (OSError, ValueError):
+        rows = work(paths)
+    else:
+        try:
+            parts = pool.map(work, batches)
+            pool.close()
+            pool.join()
+        except BaseException:
+            pool.terminate()
+            pool.join()
+            raise
+        rows = [r for part in parts for r in part]
+else:
+    rows = work(paths)
+sys.stdout.write("".join(rows))
+'
 }
 # Single-pass Swift measurement: reads each Swift file once for both swift-file
 # absolute limits and swift-type per-module declaration + extension line sums.
-measure_swift_files() { # root repo (reads NUL-separated paths on stdin)
-  local root="$1" repo="$2" want_rel="" pkg pkg_prefix root_canon repo_canon
+# When SCANDIR_ROOT is set, discovers *.swift under Sources/ and Tests/ via os.scandir.
+measure_swift_files() { # root repo [scandir_flag]
+  local root="$1" repo="$2" scandir_mode="${3:-0}" want_rel="" pkg pkg_prefix root_canon repo_canon
   while [[ "$root" == */ && "$root" != / ]]; do root="${root%/}"; done
   root_canon="$(cd "$root" 2>/dev/null && pwd -P || printf '%s' "${root%/}")"
   repo_canon="$(cd "$repo" 2>/dev/null && pwd -P || printf '%s' "${repo%/}")"
@@ -225,94 +272,179 @@ measure_swift_files() { # root repo (reads NUL-separated paths on stdin)
       want_rel="$(printf '%s' "$files" | awk -v p="$pkg_prefix" 'index($0, p) == 1 { print substr($0, length(p) + 1) }')"
     fi
   fi
+  SCANDIR_ROOT="$root" SCANDIR_MODE="$scandir_mode" \
   PREFIX="${root%/}/" PREFIX_CANON="${root_canon%/}/" \
   PREFIX_REPO="${repo%/}/${pkg_prefix}" PREFIX_REPO_CANON="${repo_canon%/}/${pkg_prefix}" \
-  SWIFT_RE="$swift_type_re" SFL=$swift_file_limit STFL=$swift_test_file_limit \
-  STL=$swift_type_limit FILE_SCOPED="${files:+1}" WANT_FILES="$want_rel" perl -e '
-    use strict; use warnings;
-    my @prefixes = grep { defined $_ && $_ ne "" } @ENV{qw(PREFIX PREFIX_CANON PREFIX_REPO PREFIX_REPO_CANON)};
-    my $swift_re = qr/$ENV{SWIFT_RE}/;
-    my $sfl = $ENV{SFL};
-    my $stfl = $ENV{STFL};
-    my $stl = $ENV{STL};
-    my $scoped = $ENV{FILE_SCOPED} ? 1 : 0;
-    my %want;
-    if ($scoped) {
-      for my $w (split /\n/, ($ENV{WANT_FILES} // "")) {
-        $want{$w} = 1 if $w ne "";
-      }
-    }
-    my (%seen, %declared, %total);
-    local $/ = "\0";
-    while (my $file = <STDIN>) {
-      chomp $file;
-      next if $file eq "";
-      my $rel = $file;
-      for my $p (@prefixes) {
-        if (index($rel, $p) == 0) {
-          $rel = substr($rel, length $p);
-          $rel =~ s{^/+}{};
-          last;
-        }
-      }
-      next if $seen{$rel}++;
-      open(my $fh, "<", $file) or next;
-      my $text = do { local $/; <$fh> } // "";
-      close $fh;
-      my @lines = split /\n/, $text, -1;
-      pop @lines if @lines && $lines[-1] eq "";
-      if (!$scoped || $want{$rel}) {
-        my $nlines = ($text =~ tr/\n//);
-        my $count = grep { /$swift_re/ } @lines;
-        my ($limit, $climit) = $rel =~ m{(?:^|/)Tests/} ? ($stfl, 0) : ($sfl, 3);
-        printf "swift-file\t%s\t%d\t%d\t%d\t%d\n", $rel, $nlines, $count, $limit, $climit;
-      }
-      if ($rel =~ m{^Sources/([^/]+)/}) {
-        my $module = $1;
-        my ($in_decl, $kind, $name, $start, $fnr) = (0, "", "", 0, 0);
-        for my $line (@lines) {
-          $fnr++;
-          if ($in_decl) {
-            if ($line =~ /^\}/) {
-              my $k = "$module/$name";
-              $declared{$k} = 1 if $kind eq "decl";
-              $total{$k} += ($fnr - $start + 1);
-              $in_decl = 0;
-            }
-            next;
-          }
-          next if $line !~ /^[\@a-z]/;
-          my $rest = $line;
-          while ($rest =~ s/^(\@[A-Za-z_]+(?:\([^)]*\))?|public|internal|package|fileprivate|private|final|nonisolated|indirect|open) +//) {}
-          if ($rest =~ /^(class|struct|enum|actor|protocol|extension) +([A-Za-z_][A-Za-z0-9_]*)/) {
-            $kind = ($1 eq "extension") ? "ext" : "decl";
-            $name = $2;
-            $start = $fnr;
-            my $opens = ($line =~ tr/{//);
-            my $closes = ($line =~ tr/}//);
-            if ($opens > 0 && $opens == $closes) {
-              my $k = "$module/$name";
-              $declared{$k} = 1 if $kind eq "decl";
-              $total{$k} += 1;
-            } else {
-              $in_decl = 1;
-            }
-          }
-        }
-      }
-    }
-    for my $k (keys %total) {
-      printf "swift-type\t%s\t%d\t0\t%d\t0\n", $k, $total{$k}, $stl if $declared{$k};
-    }
-  '
+  SFL=$swift_file_limit STFL=$swift_test_file_limit \
+  STL=$swift_type_limit FILE_SCOPED="${files:+1}" WANT_FILES="$want_rel" python3 -I -c '
+import multiprocessing, os, re, sys, threading
+
+prefixes = [p for p in (os.environ.get("PREFIX", ""), os.environ.get("PREFIX_CANON", ""), os.environ.get("PREFIX_REPO", ""), os.environ.get("PREFIX_REPO_CANON", "")) if p]
+sfl = int(os.environ["SFL"]); stfl = int(os.environ["STFL"]); stl = int(os.environ["STL"])
+scoped = bool(os.environ.get("FILE_SCOPED"))
+want = {w for w in os.environ.get("WANT_FILES", "").split("\n") if w} if scoped else set()
+scandir_mode = os.environ.get("SCANDIR_MODE") == "1"
+scandir_root = os.environ.get("SCANDIR_ROOT", "")
+
+SWIFT_RE = re.compile(rb"^(?:public |internal |package |fileprivate |private |final |nonisolated |indirect |@MainActor |@Observable |@frozen )*(?:final )?(?:class|struct|enum|actor|protocol) ", re.M)
+SWIFT_TEST_DIR = re.compile(r"(?:^|/)Tests/")
+MOD_PREFIX_RE = re.compile(rb"^(?:@[A-Za-z_]+(?:\([^)]*\))?|public|internal|package|fileprivate|private|final|nonisolated|indirect|open) +")
+DECL_HEAD_RE = re.compile(rb"^(class|struct|enum|actor|protocol|extension) +([A-Za-z_][A-Za-z0-9_]*)")
+
+def discover_swift(root_dir):
+    found = []
+    for sub in ("Sources", "Tests"):
+        top = os.path.join(root_dir, sub)
+        if not os.path.isdir(top):
+            continue
+        stack = [top]
+        while stack:
+            d = stack.pop()
+            try:
+                with os.scandir(d) as it:
+                    for e in it:
+                        try:
+                            if e.is_dir(follow_symlinks=False):
+                                stack.append(e.path)
+                            elif e.name.endswith(".swift"):
+                                found.append(e.path)
+                        except OSError:
+                            continue
+            except OSError:
+                continue
+    return found
+
+if scandir_mode:
+    raw_files = discover_swift(scandir_root)
+else:
+    raw_files = [p.decode("utf-8", "surrogateescape") for p in sys.stdin.buffer.read().split(b"\0") if p]
+
+dedup = []
+seen = set()
+for f in raw_files:
+    rel = f
+    for pref in prefixes:
+        if rel.startswith(pref):
+            rel = rel[len(pref):].lstrip("/")
+            break
+    if rel in seen:
+        continue
+    seen.add(rel)
+    dedup.append((f, rel))
+
+def work(batch):
+    rows = []
+    declared = set()
+    total = {}
+    for f, rel in batch:
+        try:
+            with open(f, "rb") as fh:
+                data = fh.read()
+        except OSError:
+            continue
+        if not scoped or rel in want:
+            nlines = data.count(b"\n")
+            cnt = len(SWIFT_RE.findall(data))
+            lim, clim = (stfl, 0) if SWIFT_TEST_DIR.search(rel) else (sfl, 3)
+            rows.append(f"swift-file\t{rel}\t{nlines}\t{cnt}\t{lim}\t{clim}\n")
+        if rel.startswith("Sources/"):
+            rest_rel = rel[8:]
+            slash = rest_rel.find("/")
+            if slash > 0:
+                module = rest_rel[:slash]
+                lines = data.split(b"\n")
+                if lines and lines[-1] == b"":
+                    lines.pop()
+                in_decl = False
+                kind = ""
+                name = ""
+                start = 0
+                fnr = 0
+                for line in lines:
+                    fnr += 1
+                    if in_decl:
+                        if line.startswith(b"}"):
+                            k = f"{module}/{name}"
+                            if kind == "decl":
+                                declared.add(k)
+                            total[k] = total.get(k, 0) + (fnr - start + 1)
+                            in_decl = False
+                        continue
+                    if not line:
+                        continue
+                    c0 = line[0]
+                    if c0 != 64 and not (97 <= c0 <= 122):
+                        continue
+                    rest = line
+                    while True:
+                        m = MOD_PREFIX_RE.match(rest)
+                        if m is None:
+                            break
+                        rest = rest[m.end():]
+                    dm = DECL_HEAD_RE.match(rest)
+                    if dm is not None:
+                        kind = "ext" if dm.group(1) == b"extension" else "decl"
+                        name = dm.group(2).decode("ascii")
+                        start = fnr
+                        opens = line.count(b"{")
+                        closes = line.count(b"}")
+                        if opens > 0 and opens == closes:
+                            k = f"{module}/{name}"
+                            if kind == "decl":
+                                declared.add(k)
+                            total[k] = total.get(k, 0) + 1
+                        else:
+                            in_decl = True
+    return rows, declared, total
+
+def usable_cpus():
+    try:
+        return len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return os.cpu_count() or 1
+
+workers = min(usable_cpus(), 8)
+if len(dedup) >= 128 and workers >= 2 and sys.platform != "win32" and threading.active_count() == 1:
+    chunk = max(32, (len(dedup) + workers * 4 - 1) // (workers * 4))
+    batches = [dedup[i:i + chunk] for i in range(0, len(dedup), chunk)]
+    try:
+        ctx = multiprocessing.get_context("fork")
+        pool = ctx.Pool(processes=workers)
+    except (OSError, ValueError):
+        parts = [work(dedup)]
+    else:
+        try:
+            parts = pool.map(work, batches)
+            pool.close()
+            pool.join()
+        except BaseException:
+            pool.terminate()
+            pool.join()
+            raise
+else:
+    parts = [work(dedup)]
+
+out = []
+declared_all = set()
+total_all = {}
+for rows, decls, tots in parts:
+    out.extend(rows)
+    declared_all.update(decls)
+    for k, v in tots.items():
+        total_all[k] = total_all.get(k, 0) + v
+for k, v in total_all.items():
+    if k in declared_all:
+        out.append(f"swift-type\t{k}\t{v}\t0\t{stl}\t0\n")
+sys.stdout.write("".join(out))
+'
 }
 measure_swift_part() {
   local root="$1" repo="$2"
   [[ -d "$root" ]] || return 0
   if [[ -z "$files" ]]; then
-    measure_swift_files "$root" "$repo" < <(find "$root/Sources" "$root/Tests" -name '*.swift' -print0 2>/dev/null)
+    measure_swift_files "$root" "$repo" 1
   else
-    measure_swift_files "$root" "$repo" < <(
+    measure_swift_files "$root" "$repo" 0 < <(
       swift_files "$root" "$repo"
       if [[ -d "$root/Sources" ]] && [[ -n "$(type_dirs "$root" "$repo")" ]]; then
         type_dirs "$root" "$repo" | tr '\n' '\0' | xargs -0 -I{} find {} -name '*.swift' -print0 2>/dev/null
@@ -457,28 +589,128 @@ has_line() { [[ $'\n'"$report" == *$'\n'"$1"$'\t'* ]]; } # a report line of that
 if [[ -n "$base_ref" ]] && has_line FAIL; then
   if base_commit="$(git -C "$repo" rev-parse --verify --quiet "$base_ref^{commit}")"; then
     package_rel="$(pkg_rel "$root" "$repo")"
+    # Files unchanged between base_commit and the working tree have identical line/fn/type
+    # counts at base_commit, so copy their measurements directly instead of reading thousands
+    # of unchanged base blobs via ls-tree + cat-file --batch.
     want_swift_files=""
     want_rust_files=""
     want_swift_mods=""
     base_specs=()
-    while IFS=$'\t' read -r _ kind key _; do
+    base_filter_tmp="$(mktemp)"
+    REPO="$repo" BASE_COMMIT="$base_commit" PKG_REL="$package_rel"     MEASUREMENTS="$measurements" BASE_OUT="$base_measurements" python3 -I -c '
+import os, subprocess, sys
+
+repo = os.environ["REPO"]
+base_commit = os.environ["BASE_COMMIT"]
+pkg_rel = os.environ["PKG_REL"]
+pkg_prefix = f"{pkg_rel}/" if pkg_rel else ""
+src_prefix = f"{pkg_prefix}Sources/"
+
+entries = []
+seen = set()
+for line in sys.stdin:
+    parts = line.rstrip("
+").split("	")
+    if len(parts) >= 3 and parts[0] in ("FAIL", "WARN"):
+        k = (parts[1], parts[2])
+        if k not in seen:
+            seen.add(k)
+            entries.append(k)
+
+changed = None
+untracked_swift = set()
+try:
+    env = dict(os.environ, GIT_NO_LAZY_FETCH="1")
+    p = subprocess.run(
+        ["git", "-C", repo, "diff", "--name-only", "-z", base_commit],
+        capture_output=True, env=env,
+    )
+    if p.returncode == 0:
+        changed = {x.decode("utf-8", "surrogateescape") for x in p.stdout.split(b" ") if x}
+        if any(kind in ("swift-file", "swift-type") for kind, _ in entries):
+            sw_dirs = [d for d in (f"{pkg_prefix}Sources", f"{pkg_prefix}Tests") if os.path.isdir(os.path.join(repo, d))]
+            if sw_dirs:
+                p2 = subprocess.run(
+                    ["git", "-C", repo, "ls-files", "-z", "--others", "--", *sw_dirs],
+                    capture_output=True, env=env,
+                )
+                if p2.returncode == 0:
+                    untracked_swift = {x.decode("utf-8", "surrogateescape") for x in p2.stdout.split(b" ") if x}
+                else:
+                    changed = None
+except OSError:
+    changed = None
+
+cur_rows = {}
+if changed is not None:
+    try:
+        with open(os.environ["MEASUREMENTS"], "r", encoding="utf-8", errors="surrogateescape") as fh:
+            for raw in fh:
+                parts = raw.rstrip("
+").split("	")
+                if len(parts) >= 4:
+                    cur_rows[(parts[0], parts[1])] = raw
+    except OSError:
+        changed = None
+
+changed_swift_mods = set()
+if changed is not None:
+    for path in changed | untracked_swift:
+        if path.startswith(src_prefix):
+            sub = path[len(src_prefix):]
+            slash = sub.find("/")
+            if slash > 0:
+                changed_swift_mods.add(sub[:slash])
+
+unchanged_rows = []
+need_base = []
+for kind, key in sorted(entries):
+    if changed is not None and (kind, key) in cur_rows:
+        if kind == "rust-file" and key not in changed:
+            unchanged_rows.append(cur_rows[(kind, key)])
+            continue
+        if kind == "swift-file":
+            sf_path = f"{pkg_prefix}{key}"
+            if sf_path not in changed and sf_path not in untracked_swift:
+                unchanged_rows.append(cur_rows[(kind, key)])
+                continue
+        if kind == "swift-type":
+            mod = key.split("/", 1)[0]
+            if mod not in changed_swift_mods:
+                unchanged_rows.append(cur_rows[(kind, key)])
+                continue
+    need_base.append((kind, key))
+
+if unchanged_rows:
+    with open(os.environ["BASE_OUT"], "w", encoding="utf-8", errors="surrogateescape") as out:
+        out.writelines(unchanged_rows)
+for kind, key in need_base:
+    sys.stdout.write(f"{kind}	{key}
+")
+' < <(report_lines) > "$base_filter_tmp"
+    while IFS=$'	' read -r kind key; do
+      [[ -n "$kind" ]] || continue
       case "$kind" in
         swift-file)
           sf_path="${package_rel:+$package_rel/}$key"
-          want_swift_files+="$sf_path"$'\n'
+          want_swift_files+="$sf_path"$'
+'
           base_specs+=("$sf_path")
           ;;
         rust-file)
-          want_rust_files+="$key"$'\n'
+          want_rust_files+="$key"$'
+'
           base_specs+=("$key")
           ;;
         swift-type)
           mod="${key%%/*}"
-          want_swift_mods+="$mod"$'\n'
+          want_swift_mods+="$mod"$'
+'
           base_specs+=("${package_rel:+$package_rel/}Sources/$mod")
           ;;
       esac
-    done < <(report_lines | awk -F'\t' '$1 == "FAIL" || $1 == "WARN" { print $1 "\t" $2 "\t" $3 "\t" }' | LC_ALL=C sort -u)
+    done < "$base_filter_tmp"
+    rm -f "$base_filter_tmp"
     if (( ${#base_specs[@]} )); then
       uniq_specs=()
       while IFS= read -r spec; do
@@ -612,7 +844,7 @@ if [[ -n "$base_ref" ]] && has_line FAIL; then
             for my $k (keys %total) {
               printf "swift-type\t%s\t%d\t0\t%d\t0\n", $k, $total{$k}, $ENV{STL} if $declared{$k};
             }
-          ' > "$base_measurements"
+          ' >> "$base_measurements"
       fi
     fi
     report="$(evaluate 1)"
@@ -723,27 +955,162 @@ grower() { # key allowed_lines allowed_fns
 while IFS=$'\t' read -r _ _ _ message; do
   echo "::warning title=ratchet debt::$message"
 done < <(report_lines | grep '^WARN' || true)
-history="" # "key<TAB>commit" rows: each over-ceiling Rust file's last 40 commits, newest first
 blame_keys=()
 if [[ "${GODFILES_NO_BLAME:-0}" != 1 ]]; then
-  while IFS= read -r key; do blame_keys+=("$key"); done < <(report_lines | awk -F'\t' '$1 == "FAIL" && $2 == "rust-file" { print $3 }')
+  while IFS= read -r key; do [[ -n "$key" ]] && blame_keys+=("$key"); done < <(report_lines | awk -F'\t' '$1 == "FAIL" && $2 == "rust-file" { print $3 }' | LC_ALL=C sort -u)
 fi
+culprit_map=""
 if (( ${#blame_keys[@]} )); then
-  # One path-limited walk for every key, not one git log -n 40 per key (~0.6 s each on feat-cmux-next).
-  # --cc lists a merge's file only when it differs from every parent, as git log -- FILE keeps it.
-  history="$(git -C "$repo" log --format='@%H' --name-only --cc --no-renames HEAD -- "${blame_keys[@]}" 2>/dev/null |
-    GODFILES_KEYS="$(printf '%s\n' "${blame_keys[@]}")" awk '
-      # ENVIRON, not -v: macOS awk refuses a -v value with a newline ("newline in string").
-      BEGIN { n = split(ENVIRON["GODFILES_KEYS"], k, "\n"); for (i = 1; i <= n; i++) if (k[i] != "") want[k[i]] = 1 }
-      /^@/ { commit = substr($0, 2); next }
-      ($0 in want) && seen[$0]++ < 40 { print $0 "\t" commit }')"
+  if [[ "$(git -C "$repo" rev-parse --is-shallow-repository 2>/dev/null)" == true ]]; then
+    culprit_map="$(for k in "${blame_keys[@]}"; do printf '%s\tunknown in a shallow checkout; run the check in a full clone\n' "$k"; done)"
+  else
+    # One early-stopping history walk for all failing Rust files, one batched blob prefetch,
+    # one git cat-file --batch stream, and one git log --no-walk for all unique culprits.
+    hist_tmp="$(mktemp)"
+    specs_tmp="$(mktemp)"
+    REPO="$repo" python3 -I -c '
+import os, subprocess, sys
+
+repo = os.environ["REPO"]
+keys = sys.argv[1:]
+want = set(keys)
+counts = {k: 0 for k in want}
+done = 0
+total = len(want)
+proc = subprocess.Popen(
+    ["git", "-C", repo, "log", "--format=@%H", "--name-only", "--cc", "--no-renames", "HEAD", "--", *keys],
+    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+)
+assert proc.stdout is not None
+commit = ""
+try:
+    for raw in proc.stdout:
+        line = raw.rstrip(b"\n").decode("utf-8", "surrogateescape")
+        if line.startswith("@"):
+            commit = line[1:]
+            continue
+        if line in want and counts[line] < 40:
+            counts[line] += 1
+            sys.stdout.write(f"{line}\t{commit}\n")
+            if counts[line] == 40:
+                done += 1
+                if done == total:
+                    proc.terminate()
+                    break
+finally:
+    proc.stdout.close()
+    proc.wait()
+' "${blame_keys[@]}" > "$hist_tmp"
+    {
+      for k in "${blame_keys[@]}"; do printf 'HEAD:%s\n' "$k"; done
+      awk -F'\t' '{ print $2 ":" $1 }' "$hist_tmp"
+    } > "$specs_tmp"
+    prefetch_blobs < "$specs_tmp"
+    culprit_map="$(git -C "$repo" cat-file --batch < "$specs_tmp" | \
+      REPO="$repo" BASELINE="$baseline" HIST="$hist_tmp" SPECS="$specs_tmp" \
+      RFL=$rust_file_limit RFN=$rust_fn_limit RTFL=$rust_test_file_limit RTFN=$rust_test_fn_limit python3 -I -c '
+import os, re, subprocess, sys
+
+repo = os.environ["REPO"]
+baseline_path = os.environ["BASELINE"]
+rfl = int(os.environ["RFL"]); rfn = int(os.environ["RFN"])
+rtfl = int(os.environ["RTFL"]); rtfn = int(os.environ["RTFN"])
+RUST_RE = re.compile(rb"^[ \t\r\f\v]*(?:pub(?:\([a-z:_ ]+\))? +)?(?:default +)?(?:const +)?(?:async +)?(?:unsafe +)?(?:extern +\"[A-Za-z]+\" +)?fn +[A-Za-z_]", re.M)
+RUST_TEST_DIR = re.compile(r"/(?:tests|benches|examples)/")
+RUST_TEST_FILE = re.compile(r"(?:^|/|_)tests\.rs$")
+
+base_allow = {}
+if os.path.isfile(baseline_path):
+    with open(baseline_path, "r", encoding="utf-8", errors="surrogateescape") as fh:
+        for raw in fh:
+            parts = raw.rstrip("\n").split("\t")
+            if len(parts) >= 4 and parts[0] == "rust-file":
+                base_allow[parts[1]] = (int(parts[2]), int(parts[3]))
+
+def allowance(key):
+    if key in base_allow:
+        return base_allow[key]
+    if RUST_TEST_DIR.search(key) or RUST_TEST_FILE.search(key):
+        return rtfl, rtfn
+    return rfl, rfn
+
+keys = sys.argv[1:]
+commits_by_key = {k: [] for k in keys}
+with open(os.environ["HIST"], "r", encoding="utf-8", errors="surrogateescape") as fh:
+    for raw in fh:
+        parts = raw.rstrip("\n").split("\t")
+        if len(parts) == 2 and parts[0] in commits_by_key:
+            commits_by_key[parts[0]].append(parts[1])
+
+with open(os.environ["SPECS"], "r", encoding="utf-8", errors="surrogateescape") as fh:
+    specs = [line.rstrip("\n") for line in fh if line.rstrip("\n")]
+
+buf = sys.stdin.buffer
+spec_counts = {}
+for spec in specs:
+    hdr = buf.readline()
+    if not hdr:
+        break
+    parts = hdr.rstrip(b"\r\n").split()
+    if not parts or parts[-1] in (b"missing", b"ambiguous") or len(parts) < 3:
+        spec_counts[spec] = (0, 0)
+        continue
+    size = int(parts[2])
+    data = buf.read(size) if size > 0 else b""
+    buf.read(1)
+    nlines = data.count(b"\n")
+    nfns = len(RUST_RE.findall(data)) if b"fn " in data else 0
+    spec_counts[spec] = (nlines, nfns)
+
+culprits = {}
+need_fmt = []
+seen_sha = set()
+for k in keys:
+    al, af = allowance(k)
+    hl, hf = spec_counts.get(f"HEAD:{k}", (0, 0))
+    if hl <= al and hf <= af:
+        culprits[k] = ("msg", "uncommitted changes in this checkout")
+        continue
+    culprit = ""
+    for sha in commits_by_key[k]:
+        cl, cf = spec_counts.get(f"{sha}:{k}", (0, 0))
+        if cl > al or cf > af:
+            culprit = sha
+        else:
+            break
+    if culprit:
+        culprits[k] = ("sha", culprit)
+        if culprit not in seen_sha:
+            seen_sha.add(culprit)
+            need_fmt.append(culprit)
+    else:
+        culprits[k] = ("msg", "unknown")
+
+sha_desc = {}
+if need_fmt:
+    p = subprocess.run(
+        ["git", "-C", repo, "log", "--no-walk", "--format=%H\t%h %an %ad: %s", "--date=short", *need_fmt],
+        capture_output=True, text=True, errors="surrogateescape",
+    )
+    for line in p.stdout.splitlines():
+        parts = line.split("\t", 1)
+        if len(parts) == 2:
+            sha_desc[parts[0]] = parts[1]
+
+for k in keys:
+    tag, val = culprits[k]
+    desc = sha_desc.get(val, "unknown") if tag == "sha" else val
+    sys.stdout.write(f"{k}\t{desc}\n")
+' "${blame_keys[@]}")"
+    rm -f "$hist_tmp" "$specs_tmp"
+  fi
 fi
 if has_line FAIL; then
   while IFS=$'\t' read -r _ kind key message; do
     # GODFILES_NO_BLAME=1 (the post-edit hook) skips the history walk above and the blob reads.
     if [[ "$kind" == rust-file && "${GODFILES_NO_BLAME:-0}" != 1 ]]; then
-      pair="$(allowance "$kind" "$key")"; allow_lines="${pair% *}" allow_fns="${pair#* }"
-      echo "$message [grown past it by: $(grower "$key" "$allow_lines" "$allow_fns")]"
+      desc="$(printf '%s\n' "$culprit_map" | awk -F'\t' -v k="$key" '$1 == k { print $2; exit }')"
+      echo "$message [grown past it by: ${desc:-unknown}]"
     else
       echo "$message"
     fi
