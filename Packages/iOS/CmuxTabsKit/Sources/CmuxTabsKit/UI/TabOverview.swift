@@ -330,6 +330,7 @@ struct TabOverview<Source: TabsDataSource>: View {
         let tabs = source.tabs
         bindMenuActions()
         live.context = cardContext
+        CardDiag.grid(String(format: "(%.2f)", shown))
         return ZStack(alignment: .topLeading) {
             LinearGradient(colors: [theme.colors.overviewTop, theme.colors.overviewBottom], startPoint: .top, endPoint: .bottom)
                 .ignoresSafeArea()

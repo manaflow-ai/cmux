@@ -9,7 +9,7 @@ import UIKit
 /// A grid card's actions run on the grid's values as of its last run (`GridCardLive`,
 /// `GridCardContext`): a card that was not run again after the grid changed still taps, selects,
 /// drags and closes as the grid is now.
-@MainActor @Suite struct GridCardContextTests {
+@MainActor @Suite(.serialized) struct GridCardContextTests {
     final class Calls {
         var selected: [String] = []
         var queued: [String] = []
@@ -88,6 +88,9 @@ import UIKit
         var activeTabID: TabsKitTab.ID? = "t0"
         var newTabOptions = [TabsKitNewTabOption(id: "web", title: "New Tab", systemImage: "plus", kind: .web)]
         @ObservationIgnored var cardRuns: [String: Int] = [:]
+        /// The grid is at rest (`overviewIdleChanged`).
+        @ObservationIgnored var gridRests = false
+        func overviewIdleChanged(_ idle: Bool) { gridRests = idle; CardDiag.lines.append("idle=\(idle)") }
 
         func activate(_ id: TabsKitTab.ID) { activeTabID = id }
         func close(_ id: TabsKitTab.ID) async -> Bool { false }
@@ -105,6 +108,37 @@ import UIKit
         let source: CardSource
         @Bindable var grid: Grid
         var body: some View { TabsView(source: source, isShowingOverview: $grid.shows) }
+    }
+
+    struct ThemedScreen: View {
+        let source: CardSource
+        @Bindable var grid: Grid
+        let theme: TabsKitTheme
+        var body: some View { TabsView(source: source, isShowingOverview: $grid.shows).tabsKitTheme(theme) }
+    }
+
+    /// DIAGNOSTIC: every run of a card while the grid opens, and why.
+    @Test(arguments: ["default", "set", "default2", "set2"]) func diagCardRuns(_ kind: String) async {
+        let source = CardSource(), grid = Grid()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = kind.hasPrefix("set")
+            ? UIHostingController(rootView: ThemedScreen(source: source, grid: grid, theme: TabsKitTheme()))
+            : UIHostingController(rootView: Screen(source: source, grid: grid))
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        for _ in 0 ..< 90 {
+            window.rootViewController?.view.layoutIfNeeded()
+            try? await Task.sleep(for: .milliseconds(16)) // test: lets the page's first frames run
+        }
+        CardDiag.reset()
+        source.cardRuns = [:]
+        grid.shows = true
+        let end = ContinuousClock.now + .seconds(20)
+        while !source.gridRests, ContinuousClock.now < end {
+            window.rootViewController?.view.layoutIfNeeded()
+            try? await Task.sleep(for: .milliseconds(16)) // test: lets the zoom's frames run
+        }
+        Issue.record("DIAG \(kind): rests \(source.gridRests) runs \(source.cardRuns.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " ")) | \(CardDiag.lines.joined(separator: " "))")
     }
 
     /// The zoom to the grid fades the cards' titles and close buttons in, frame by frame: the
