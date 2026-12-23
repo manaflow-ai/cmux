@@ -7,6 +7,8 @@ import { turnFiles } from "../diff";
 import type { AcpmuxRow } from "../model";
 import { agentTone } from "../subagents/agentTones";
 import { filePatch } from "./fileChange";
+import type { TakeMarkdown } from "../conversation/markdownReads";
+import type { Words } from "./md/replies";
 import type { MetalButton, MetalClock, MetalRow } from "./schema";
 
 const PRESSABLE = "button, summary, a[href]";
@@ -67,10 +69,19 @@ function clockOf(label: string, last: MetalClock | undefined, now: number): { la
   return { clock: { before, after: "", base } };
 }
 
-type Reading = { row: AcpmuxRow; id: string; last: ReadonlyMap<string, MetalRow>; now: number };
+type Reading = {
+  row: AcpmuxRow;
+  id: string;
+  last: ReadonlyMap<string, MetalRow>;
+  now: number;
+  /** What each `Markdown` in it was drawn from; without it a card's Markdown is its words. */
+  markdown?: { get(host: Element): Parameters<TakeMarkdown>[1] | undefined };
+};
 
 class Reader {
   readonly rows: MetalRow[] = [];
+  /** The Markdown its rows show. */
+  readonly words: Words[] = [];
   private inset = false;
   private readonly targets: Map<HTMLElement, number>;
   constructor(
@@ -93,6 +104,7 @@ class Reader {
     if (node.matches(".cv-mcp-call")) return this.call(node);
     if (node.matches(".cv-shell") && this.shell(node)) return;
     if (node.matches(".cv-tool-group:not(.is-flat)")) return this.group(node);
+    if (node.matches(".cv-md") && this.markdown(node, "text")) return;
     if (node.matches("pre")) return this.add({ k: "text", text: `\`\`\`\n${node.textContent ?? ""}\n\`\`\`` });
     const own = [...node.childNodes].some((child) => child.nodeType === 3 && child.textContent?.trim());
     if (own || node.matches(`p, output, label, ${PRESSABLE}`) || node.children.length === 0) return this.note(node);
@@ -102,6 +114,19 @@ class Reader {
   private add(row: Omit<MetalRow, "id" | "v"> & { id?: string }): void {
     const id = row.id ?? (this.rows.length ? `${this.from.id}:${this.rows.length}` : this.from.id);
     this.rows.push({ ...row, id, v: 0, ...(this.inset && { inset: true as const }) });
+  }
+
+  /** Each Markdown in `node` as a row of its own; false when it has none that is known. */
+  private markdown(node: Element, k: "text" | "body"): boolean {
+    const { markdown } = this.from;
+    if (!markdown) return false;
+    const hosts = node.matches(".cv-md") ? [node] : [...node.querySelectorAll(".cv-md")];
+    const drawn = hosts.flatMap((host) => markdown.get(host) ?? []);
+    for (const one of drawn) {
+      this.add({ k });
+      this.words.push({ ...one, id: this.rows.at(-1)!.id });
+    }
+    return drawn.length > 0;
   }
 
   /** An opened group with a hairline at its left. */
@@ -246,6 +271,8 @@ class Reader {
       buttons: this.buttons(node, ".acpmux-edited-stack, .acpmux-edited-toggle"),
     });
     const files = sections.length ? turnFiles([this.from.row]) : [];
+    // They stand in one box right under the card's head (EditedFilesCard.tsx).
+    const box = { run: [this.rows.at(-1)!.id] };
     sections.forEach((section, at) => {
       const file = files.find(({ path }) => path === section.getAttribute("data-path"));
       const toggle = section.querySelector(".cv-edit-diff__toggle");
@@ -268,6 +295,7 @@ class Reader {
           ],
         }),
         joins: true,
+        ...box,
         ...(at < sections.length - 1 && { more: true as const }),
       });
     });
@@ -288,7 +316,8 @@ class Reader {
       ...(pressed && { toggle: this.action(pressed) }),
       ...(open && { open }),
     });
-    if (open) this.add({ k: "body", text: words(node.querySelector(".cv-agentmsg__card")) });
+    const card = open ? node.querySelector(".cv-agentmsg__card") : null;
+    if (card && !this.markdown(card, "body")) this.add({ k: "body", text: words(card) });
   }
 
   private received(node: Element): void {
@@ -307,7 +336,7 @@ class Reader {
       ...(toggle && { toggle }),
       ...(open && { open }),
     });
-    if (!open) return;
+    if (!open || this.markdown(node, "body")) return;
     const text = message?.text ?? words(node.querySelector(".cv-agentmsg__card, .cv-received__text"));
     if (text) this.add({ k: "body", text });
   }
@@ -334,9 +363,9 @@ class Reader {
   }
 }
 
-/** The rows `root` draws for `from.row`, in order. */
-export function readRow(root: Element, from: Reading): MetalRow[] {
+/** The rows `root` draws for `from.row`, in order, and the Markdown they show. */
+export function readRow(root: Element, from: Reading): { rows: MetalRow[]; words: Words[] } {
   const reader = new Reader(root, from);
   for (const child of root.children) reader.visit(child);
-  return reader.rows;
+  return reader;
 }

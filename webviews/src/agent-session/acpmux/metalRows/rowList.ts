@@ -18,6 +18,16 @@ export function replace<Item>(list: Item[], at: number, count: number, items: re
     list.splice(at + from, 0, ...items.slice(from, from + AT_ONCE));
 }
 
+/** `last` and `op` as one, when both are the words of one row growing at its end. */
+function join(last: MetalOp | undefined, op: MetalOp): MetalOp | undefined {
+  if (!last || last.op === "splice" || op.op === "splice" || last.id !== op.id || last.at !== op.at) return undefined;
+  if (op.op !== "md") return last.op === op.op ? { ...last, add: last.add + op.add } : undefined;
+  if (last.op !== "md" || last.to !== undefined || op.to !== undefined) return undefined;
+  if (op.from > last.from + last.md.length) return undefined;
+  const kept = last.md.slice(0, Math.max(0, op.from - last.from));
+  return { ...op, from: Math.min(op.from, last.from), md: [...kept, ...op.md] };
+}
+
 export class RowList {
   /** The room under the last row is always there. */
   private readonly rows: MetalRow[] = [{ id: "end", v: 0, k: "end" }];
@@ -100,8 +110,8 @@ export class RowList {
   }
 
   private keep(op: MetalOp): void {
-    const last = this.ops.at(-1);
-    if (op.op === "text" && last?.op === "text" && last.id === op.id && last.at === op.at) last.add += op.add;
+    const joined = join(this.ops.at(-1), op);
+    if (joined) this.ops[this.ops.length - 1] = joined;
     else this.ops.push(op);
     if (this.ops.length <= KEPT_OPS) return;
     this.whole = true;

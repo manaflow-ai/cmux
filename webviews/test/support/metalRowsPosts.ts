@@ -196,7 +196,29 @@ const opened = (): [SimScenario, Go[]] => {
   return [scenario, [{ label: "ended", to: last(scenario) }, ...presses]];
 };
 
-export const POSTS = { running, "mid-text": midText, stopped, alone, workshop: opened };
+/** A turn that changed three files, its card opened. */
+export const threeFiles = (): SimScenario => {
+  const b = new SimBuilder("files", "a turn that changed three files").prompt("Move the beds.");
+  const edit = (id: string, name: string, from: string | null, to: string) =>
+    call(b, id, { title: `Edit ${name}`, kind: "edit" }, { content: [diff(`/garden/${name}`, from, to)] });
+  edit("edit-1", "beds.ts", "north: 2\nsouth: 1\n", "north: 3\nsouth: 1\n");
+  edit("edit-2", "paths.ts", "gravel\n", "bark\ngravel\n");
+  edit("edit-3", "map.ts", null, "north, south, pond\n");
+  return b.say("The beds are moved.").turnEnd().build();
+};
+const files = (): [SimScenario, Go[]] => {
+  const scenario = threeFiles();
+  const card = (rows: readonly MetalRow[]) => rows.find((row) => row.k === "edit");
+  return [
+    scenario,
+    [
+      { label: "ended", to: last(scenario) },
+      { label: "opened", press: card },
+    ],
+  ];
+};
+
+export const POSTS = { running, "mid-text": midText, stopped, alone, workshop: opened, files };
 
 /** Records fixture `name`: the page's own posts, its list numbered from 1. */
 export async function recordPosts(name: keyof typeof POSTS): Promise<PostsFixture> {

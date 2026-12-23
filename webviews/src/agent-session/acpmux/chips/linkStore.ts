@@ -184,6 +184,27 @@ export function usePathInfo(path: string): { info: PathInfo | undefined; answere
   return { info, answered, policy: useStore(() => policy) };
 }
 
+/// The host's answer for `path` for code outside React, and whether it was asked: it asks nothing itself.
+export function pathAnswer(path: string) {
+  const info = paths.get(path) ?? undefined;
+  const place = info ? `${info.place}${info.folder ? "/" : ""}` : "none";
+  const state = !paths.has(path)
+    ? "unasked"
+    : asking.has(path)
+      ? "asked"
+      : `${place} ${policy.outsideRoots} ${policy.supportsFileLine === true}`;
+  return { info, answered: paths.has(path) && !asking.has(path), policy, state };
+}
+
+/// Asks the host about `path`, as a chip that draws does.
+export const askPath = (path: string): void => ask(path);
+
+/// `agentPane.images.remote` and `agentPane.links.outsideRoots` as the host last said, outside React.
+export const replyPolicy = (): ReplyPolicy => policy;
+
+/// Runs `listener` when the host answered.
+export const subscribeLinkStore = (listener: () => void): (() => void) => subscribe(listener);
+
 /// Which of `list` the host says are gone (a file the agent made, then deleted): asked as a path chip
 /// asks (one batched `link.inspect`), and the same set while the answer is the same.
 export function useMissingPaths(list: readonly string[]): ReadonlySet<string> {

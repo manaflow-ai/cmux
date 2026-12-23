@@ -20,7 +20,6 @@ import {
   numberedAnnotations,
   rememberSentAnnotations,
   useAnnotationNumberVersion,
-  withoutAnnotationsBlock,
   withoutAnnotationsRow,
   withRequest,
 } from "../annotations/annotationModel";
@@ -54,12 +53,12 @@ import { PromptText } from "./PromptText";
 import { InlinePromptContent, PromptFile } from "./InlinePromptContent";
 import { readsAsText } from "./inlinePromptContentModel";
 import { recordedPromptParts } from "../inlinePrompt";
-import { withoutAttachedFileNotes } from "../attachments";
 import { inlineBubbleParts, isStripMedia } from "./promptCollapse";
 import { attachmentOnly, imageOriginals, inlineOrder } from "./bubbleParts";
 import { Slot } from "../../../slots/Slot";
 import { sendTransitionSlot } from "../../../slots/sendTransition";
-import { frameTextOf, rowImageNames, withoutFramesNotes, withoutVideoFrames } from "../composer/videoPrompt";
+import { withoutVideoFrames } from "../composer/videoPrompt";
+import { bubbleText } from "./bubbleText";
 import { useComposerSettings } from "../composerSettings";
 import { FileAttachment, type FileAttachmentInfo } from "../FileAttachment";
 
@@ -71,7 +70,6 @@ import { forkWithFeedback, ROW_ICON } from "./messageActionsModel";
 import { TurnActionsContext, type QueuedActions } from "./turnActions";
 import { pickedSkillsOf, withSkillDollars, withoutSkillDollars, type SkillCatalog } from "../slashCommands";
 import { SkillWordsContext } from "./skillWords";
-import { tourBubbleText } from "../repoTour/tourModel";
 import { SentVideoTile } from "./SentVideoTile";
 import { sentVideoFor, sentVideoOf, sentVideosOf, withoutRepeatedVideos, type SentVideo } from "./sentVideos";
 import { recordedFiles, isImageOriginal, linkedImagePath, sentImageSize, withoutFileNotes } from "./userBubbleModel";
@@ -108,22 +106,7 @@ export function UserBubble({
   );
   // Read before the frames go: a video's note and first frame are its tile (sentVideos.ts).
   const videos = useMemo(() => sentVideosOf(given), [given]);
-  // A repo tour's prompt reads as its first line; the rest is agent instructions (repoTour/).
-  const text = useMemo(
-    () =>
-      tourBubbleText(givenText) ??
-      withoutSkillDollars(
-        withoutAttachedFileNotes(
-          withoutFramesNotes(
-            withoutAnnotationsBlock(givenText),
-            frameTextOf(rowImageNames(given)),
-            !given.pasted?.length,
-          ),
-        ),
-        skills,
-      ),
-    [givenText, given, skills],
-  );
+  const text = useMemo(() => bubbleText(given, givenText, skills), [givenText, given, skills]);
   const t = useT();
   const { edit, fork, forkSeq, forkAny, promptTurns } = useContext(TurnActionsContext);
   const [editing, setEditing] = useState(false);

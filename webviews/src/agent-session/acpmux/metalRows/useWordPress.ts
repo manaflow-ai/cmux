@@ -1,0 +1,120 @@
+// A press in the app on something in a row's Markdown: the action each chip and block was sent with (md/chips.ts),
+// run as its component runs it.
+import { useContext } from "react";
+import { revealAnnotation } from "../annotations/annotationActions";
+import { sentAnnotation } from "../annotations/annotationModel";
+import { callChipHost } from "../chips/host";
+import { copyTextResult } from "../conversation/clipboard";
+import { ArtifactContext, artifactKind } from "../conversation/artifactPreview";
+import { useHelperLinks } from "../conversation/helperLinks";
+import { parseMarkdown, type MdBlock } from "../conversation/markdownModel";
+import { agentRef, resolveSessionRef } from "../conversation/sessionRefs";
+import { copyTable, tableMarkdown } from "../conversation/tableFormats";
+import { TurnActionsContext } from "../conversation/turnActions";
+import { openAppLink } from "../links";
+import { openNeedsYou } from "../needsYou/links";
+import { useStartedMentions } from "../started/startedSessionCardModel";
+import { SubsessionContext } from "../subagents/subsessions";
+import type { Reply } from "./md/reply";
+import type { MetalBlock } from "./md/schema";
+
+type Fence = Extract<MetalBlock, { b: "c" }>;
+
+/// Runs `action`, of the words `reply`; false when it is no action of a Markdown.
+export function useWordPress(): (action: string, reply: Reply | undefined) => boolean {
+  const subsessions = useContext(SubsessionContext);
+  const mentions = useStartedMentions();
+  const helpers = useHelperLinks();
+  const openArtifact = useContext(ArtifactContext);
+  const { showCall } = useContext(TurnActionsContext);
+  const openChat = subsessions?.openSender ?? subsessions?.open;
+  return (action, reply) => {
+    // A card's corner Copy: its message as it was written.
+    if (action === "copy" && reply?.words) {
+      void copyTextResult(reply.words.text);
+      return true;
+    }
+    const [, kind = "", rest = ""] = /^(\w+):([\s\S]*)$/.exec(action) ?? [];
+    switch (kind) {
+      case "path": {
+        const [, line, path = ""] = /^(\d*):([\s\S]*)$/.exec(rest) ?? [];
+        void callChipHost("link.openPath", line ? { path, line: Number(line) } : { path });
+        return true;
+      }
+      case "link": {
+        const query = agentRef(rest)?.query;
+        // Not the reader's chat: its web page opens, as the page's own link does.
+        void (query ? resolveSessionRef(query) : Promise.resolve(null)).then((found) =>
+          found && openChat ? openChat(found.sessionId) : openAppLink(rest),
+        );
+        return true;
+      }
+      case "session":
+        if (mentions.mentions.some(({ sessionId }) => sessionId === rest)) mentions.open(rest);
+        else openChat?.(rest);
+        return true;
+      case "helper":
+        (helpers.targets.find(({ id }) => id === rest) ?? helpers.resolveConversation?.(rest))?.open();
+        return true;
+      case "ask":
+        openNeedsYou(rest);
+        return true;
+      case "annotation": {
+        const [, number, id] = /^(\d+):(.*)$/.exec(rest) ?? [];
+        const annotation = sentAnnotation(Number(number), id || undefined);
+        if (annotation) revealAnnotation(annotation);
+        return true;
+      }
+      case "call":
+        showCall?.(rest);
+        return true;
+      case "block": {
+        const [place = "", what] = rest.split(":");
+        const block = reply && blockAt(reply.md, place);
+        if (block?.b === "c" && what === "copy") void copyTextResult(block.code);
+        if (block?.b === "c" && what === "panel") openArtifact?.(artifactOf(block));
+        const table = block?.b === "t" && reply ? tableOf(reply, block) : undefined;
+        if (table && what === "copy") void copyTable(table, copyTextResult);
+        if (table && what === "panel")
+          openArtifact?.({ kind: "markdown", lang: "markdown", code: tableMarkdown(table), table: true });
+        return true;
+      }
+      default:
+        return false;
+    }
+  };
+}
+
+const artifactOf = ({ lang, code }: Fence) => ({ kind: artifactKind(lang, code)!, lang, code });
+
+const childrenOf = (block: MetalBlock): readonly MetalBlock[] =>
+  block.b === "q" ? block.c : block.b === "l" ? block.items.flatMap((item) => item.c ?? []) : [];
+
+/// The block at `place`: its indexes from the top, an item's before its child's.
+function blockAt(md: readonly MetalBlock[] | undefined, place: string): MetalBlock | undefined {
+  const indexes = place.split(".").map(Number);
+  let blocks = md;
+  let block: MetalBlock | undefined;
+  while (indexes.length) {
+    block = blocks?.[indexes.shift()!];
+    if (block?.b === "l" && indexes.length) blocks = block.items[indexes.shift()!]?.c;
+    else blocks = block?.b === "q" ? block.c : undefined;
+  }
+  return block;
+}
+
+/// The table `drawn` was read from, whose cells keep their source: the same one in the same order.
+function tableOf({ words }: Reply, drawn: MetalBlock) {
+  if (!words) return undefined;
+  const shown: MetalBlock[] = [];
+  const show = (block: MetalBlock) => (block.b === "t" ? void shown.push(block) : childrenOf(block).forEach(show));
+  words.md.forEach(show);
+  const written: Extract<MdBlock, { type: "table" }>[] = [];
+  const read = (block: MdBlock) => {
+    if (block.type === "table") written.push(block);
+    else if (block.type === "blockquote") block.children.forEach(read);
+    else if (block.type === "list") for (const item of block.items) item.children.forEach(read);
+  };
+  parseMarkdown(words.text, { messageAt: words.messageAt, commonmark: words.options.commonmark }).forEach(read);
+  return written[shown.indexOf(drawn)];
+}

@@ -3,6 +3,8 @@
 // transcript's. The app keeps the same ordered list, so an op is a place in it. Its Swift reader is
 // CmuxNextAgentPane `MetalTranscript/AgentPaneMetalPageRow.swift`.
 
+import type { MetalBlock } from "./md/schema";
+
 /** The page's one call of the native host for these rows (`postNative`). */
 export const METAL_ROWS_OP = "pane.metalRows";
 
@@ -19,7 +21,7 @@ export type MetalButton = { id: string; label: string; icon?: string; primary?: 
 
 /**
  * - `prompt`: the person's bubble; `date` is the timestamp line over it.
- * - `text`: Markdown (a reply).
+ * - `text`: Markdown (a reply). Its `md` is what is drawn; `text` is its source, for an app that asks no `md`.
  * - `line`: one quiet line (a call, a group, a run, a thought); opened, `text` is under it, or its
  *   shell card when it has a `cmd`.
  * - `diff`: one file's change under an opened line; `text` is its patch, each edit from its `diff --git` line.
@@ -27,7 +29,7 @@ export type MetalButton = { id: string; label: string; icon?: string; primary?: 
  * - `live`: the running turn's status line.
  * - `edit`: an edited-files card; open, each of its files is a `diff` row under it (`joins`).
  * - `error`: a failed turn's card; `text` is its raw error.
- * - `received`: another agent's message line; `body` is its opened words.
+ * - `received`: another agent's message line; `body` is its opened words, Markdown as a `text`'s are.
  * - `footer`: a turn's buttons.
  * - `note`: any other row's words.
  * - `end`: the room under the last row.
@@ -58,8 +60,8 @@ export type MetalRow = {
   /** The record that row was made by, for the page of history a reopened chat reads first. */
   seq?: number;
   /**
-   * The opened runs and groups whose scroll boxes it is in (RunScroll.tsx), outermost first, by their lines' ids. The page
-   * draws no box in another today, so one at most. Rows of one box follow each other.
+   * The scroll boxes it is in, outermost first: of opened runs and groups (RunScroll.tsx), by their lines' ids, and of an
+   * opened card of edited files (EditedFilesCard.tsx), by its `edit` row's. Rows of one box follow each other.
    */
   run?: string[];
   /** The line of a run or group with a call still running: its box stays at its end as lines arrive. */
@@ -67,6 +69,10 @@ export type MetalRow = {
   /** In an opened edits group: 16 px in, a hairline at its left (conversation.css `.cv-tool-group`). */
   inset?: true;
   text?: string;
+  /** Its Markdown as drawn, in place of `text`: a `text`, a `body`, or a `prompt` written in Markdown. */
+  md?: MetalBlock[];
+  /** Something in `md` is drawn without an answer the page has not asked for: `near` (press.ts) asks. */
+  asks?: true;
   label?: string;
   icon?: string;
   state?: "running" | "failed";
@@ -111,7 +117,11 @@ export type MetalRow = {
 export type MetalOp =
   | { op: "splice"; at: number; remove: number; rows: MetalRow[] }
   /** Row `at`, which must be `id`, had `add` put on the end of its `text`. */
-  | { op: "text"; at: number; id: string; add: string };
+  | { op: "text"; at: number; id: string; add: string }
+  /** The blocks of row `at`, which must be `id`, from `from` to `to` (to the end without it) are `md` now. */
+  | { op: "md"; at: number; id: string; from: number; to?: number; md: MetalBlock[] }
+  /** The last block of that row, a fence still open, had `add` put on the end of its `code`. */
+  | { op: "code"; at: number; id: string; add: string };
 
 export type MetalBatch = {
   /** The chat. */

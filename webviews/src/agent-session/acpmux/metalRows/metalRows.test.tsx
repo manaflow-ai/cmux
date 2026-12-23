@@ -7,7 +7,7 @@ import {
   type MetalRowsHarness,
   type HarnessOptions,
 } from "../../../../test/support/metalRowsHarness";
-import { answersAlone, call, diff, workshop } from "../../../../test/support/metalRowsPosts";
+import { answersAlone, call, diff, workshop, threeFiles } from "../../../../test/support/metalRowsPosts";
 import { RunInBackgroundContext } from "../conversation/runInBackground";
 import type { MetalRow } from "./schema";
 import { SCENARIOS } from "../sim/scenarios";
@@ -329,6 +329,19 @@ test("a file a turn edited twice is one card row with both changes, and a new fi
   for (const file of files) expect(file.wrap).toBe(false);
   await pane.press(files[1]!.id, "wrap");
   for (const file of pane.app.rows.filter((row) => row.k === "diff")) expect(file.wrap).toBe(true);
+});
+
+test("an opened card of edited files has them in one box right under it", async () => {
+  const scenario = threeFiles();
+  const pane = await chat(scenario);
+  const card = (await pane.at(lastStep(scenario))).find((row) => row.k === "edit")!;
+  const rows = await pane.press(card.id, card.toggle);
+  const at = rows.findIndex((row) => row.id === card.id);
+  expect(rows[at]!.run).toBeUndefined();
+  const files = rows.slice(at + 1, at + 4);
+  expect(files.map((row) => row.label)).toEqual(["/garden/beds.ts", "/garden/paths.ts", "/garden/map.ts"]);
+  for (const file of files) expect(file).toMatchObject({ k: "diff", joins: true, run: [card.id] });
+  expect(rows.filter((row) => row.run?.includes(card.id))).toHaveLength(3);
 });
 
 test("an opened edit is a card a file, which says where it has no line numbers and where nothing changed", async () => {

@@ -1,5 +1,6 @@
 import { useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { useExperimentSwitch } from "../../../experiments/switches";
+import { useSentAnnotationsVersion } from "../annotations/annotationModel";
 import { CapacityWaitContext, waitsFor } from "../capacityWait";
 import { PresentationContext } from "../conversation/presentationContextModel";
 import { subscribeDisclosure } from "../conversation/disclosureStore";
@@ -26,6 +27,8 @@ import { RowSource } from "./RowSource";
 import { useOverTranscriptReport } from "./overTranscript";
 import { pressCaptured } from "./press";
 import { METAL_ROWS_OP, type MetalBatch, type MetalReply } from "./schema";
+import { subscribeAnswers, useMetalMarkdown } from "./metalMarkdown";
+import { useWordPress } from "./useWordPress";
 import { useWraps } from "./wraps";
 
 export type SourceProps = {
@@ -40,6 +43,8 @@ export type SourceProps = {
   githubRepository?: string;
   /// The prompts this pane sent to the chat (VirtualTranscript's `sends`).
   sends?: number;
+  /// What a bare `#N` is of in a chat whose folder has no GitHub remote, until it names one.
+  fallbackRepository?: string;
   /// The chat's client, which knows the record each row was made by.
   client?: { readonly current: { rowSeq(id: string): number | undefined } | undefined };
 };
@@ -105,23 +110,30 @@ export default function Source(props: SourceProps) {
       source.stop();
     };
   }, [source]);
+  const words = env.markdown?.env;
+  const pressWords = useWordPress();
+  const annotations = useSentAnnotationsVersion();
+  useEffect(() => source.answered(), [source, annotations]);
+  useEffect(() => (words ? subscribeAnswers(words.sessions, () => source.answered()) : undefined), [source, words]);
 
   const [hosts] = useState(() => new Map<string, HTMLElement>());
   const reads = useMemo<Reads>(
     () => ({
       last: (key) => source.lastOf(key),
-      read: (capture, drawn) => source.captured(capture, drawn),
+      read: (capture, drawn, markdown) => source.captured(capture, drawn, markdown),
+      markdown: words !== undefined,
       host: (key, host) => (host ? hosts.set(key, host) : hosts.delete(key)),
     }),
-    [source, hosts],
+    [source, hosts, words],
   );
   useEffect(
     () =>
       onMetalPress(({ id, action }) => {
+        if (words && pressWords(action, source.words(id))) return;
         const capture = source.press(id, action);
         if (capture) pressCaptured(capture, action, hosts.get(capture.capture));
       }),
-    [source, hosts],
+    [source, hosts, words, pressWords],
   );
   return (
     // A running line read here hears the chunks the transcript's own hears.
@@ -149,7 +161,9 @@ export default function Source(props: SourceProps) {
 const recordsOf = (client: SourceProps["client"]) => (id: string) => client?.current?.rowSeq(id);
 
 /// What the rows' components read around them, for the rows drawn without one (projectRow.ts).
-function useMetalEnv({ sessionId, client }: SourceProps): Omit<MetalEnv, "folds" | "turnOpen" | "toggleTurn"> {
+function useMetalEnv(props: SourceProps): Omit<MetalEnv, "folds" | "turnOpen" | "toggleTurn"> {
+  const { sessionId, client } = props;
+  const words = useMetalMarkdown(props);
   const t = useT();
   const language = usePaneLanguage();
   const view = useTranscriptView(sessionId);
@@ -186,6 +200,7 @@ function useMetalEnv({ sessionId, client }: SourceProps): Omit<MetalEnv, "folds"
   );
   return useMemo(
     () => ({
+      ...words,
       t,
       language,
       sessionId,
@@ -201,6 +216,21 @@ function useMetalEnv({ sessionId, client }: SourceProps): Omit<MetalEnv, "folds"
       recordOf: recordsOf(client),
       now: Date.now,
     }),
-    [t, language, sessionId, view, keepThoughts, cwd, clockOffset, readOnly, countsWork, turn, wraps, fork, client],
+    [
+      words,
+      t,
+      language,
+      sessionId,
+      view,
+      keepThoughts,
+      cwd,
+      clockOffset,
+      readOnly,
+      countsWork,
+      turn,
+      wraps,
+      fork,
+      client,
+    ],
   );
 }

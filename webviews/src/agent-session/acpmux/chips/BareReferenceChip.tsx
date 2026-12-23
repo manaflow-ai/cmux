@@ -5,15 +5,13 @@
 // 2026-12-09: "like this became cmux instead of cmuxterm-hq for some reason").
 import { useContext } from "react";
 import { ReferenceScopeContext } from "../conversation/bareReferences";
-import { resolveBare } from "../../../githubRefsStore";
+import { bareReferenceHref } from "../conversation/bareReferenceHref";
 import { GitHubMark } from "../conversation/icons";
 import { UrlChip } from "./LinkChips";
 
 /// `href`: outside a transcript (no chat to ask), the address the caller's own text named for it.
 export function BareReferenceChip({ number, href, text }: { number: number; href?: string; text: string }) {
-  const scope = useContext(ReferenceScopeContext);
-  const repository = scope ? resolveBare(scope.evidence.chat, number, scope.end) : undefined;
-  const link = repository ? `https://github.com/${repository}/pull/${number}` : scope ? undefined : href;
+  const link = bareReferenceHref(useContext(ReferenceScopeContext), number, href);
   if (!link) return text;
   return (
     <UrlChip href={link} icon={<GitHubMark size={14} className="cv-link__icon cv-link__icon--gh" />}>
