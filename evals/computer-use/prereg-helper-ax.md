@@ -177,3 +177,14 @@ finished its nine cells (36 trials) by then; they are reported and decide nothin
   count toward the 60. The agent does not get Peekaboo's `agent` and `analyze` (they call other models), nor cua-driver's installers,
   update check, settings change and recorder (the test records the screen itself). Everything else is as the tools ship. Peekaboo
   runs without `--allow-foreground`, its default. Model: Sonnet, at most 50 turns and 420 s.
+
+**Written 12-22 at 23:08, before check B's first scored run.** 409827f84ff0 gave cua-driver and agent-desktop the helper's elements back but not
+the presses, and does not go on the pull request. The coordinator asked for check B now, on 5ab04db5 (the build with the menu helper)
+against the base 46308ec582e8 (same helper), because the user is deciding whether that limit is acceptable.
+- 2 tools, 5 tasks, 2 builds, 2 trials: 40 runs, in rounds of 20. Three of the 60 were used before (one pilot, two practice runs).
+- Half of the tasks say "In the Eval Reminders tab in cmux", half "In the Eval Reminders app"; both builds get the same words in a
+  round, and the second round swaps them. The task that switches tabs now says "the other tab beside it in cmux".
+- Counted per run: done (the helper's own state), text in the terminal, wrong targets, a false claim in the agent's last sentence, time,
+  the app it first read and first acted on (by process, window or name), refused actions in the helper and what it did next.
+- Known limit: the test helper's process is called cmux-remote-layer-sample, not Eval Reminders, because only the bundled sample runs
+  without an approval. An agent that looks for an app called Eval Reminders finds none, which a real helper app would not cause.
