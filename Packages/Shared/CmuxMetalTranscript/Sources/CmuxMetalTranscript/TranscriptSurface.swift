@@ -26,7 +26,7 @@ public final class TranscriptSurface {
         hoveredCard = point.flatMap { viewport.card(at: $0) }
     }
     public var controlPressed = false { didSet { if controlPressed != oldValue { needsDraw = true } } }
-    public private(set) var needsDraw = true
+    public internal(set) var needsDraw = true
     /// Visible items as of the last frame (VoiceOver).
     public private(set) var lastVisible: [TranscriptViewport.VisibleBlock] = []
     /// When the reader last scrolled (the scroll indicator shows for a moment after).

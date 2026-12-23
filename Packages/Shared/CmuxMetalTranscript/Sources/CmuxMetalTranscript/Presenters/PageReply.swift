@@ -204,7 +204,7 @@ private struct PageLeaves {
         switch block {
         case .paragraph(let words): emit(.paragraph, left: left) { $0.runs = PageLeaves.runs(words, into: &$1) }
         case .heading(let level, let words):
-            emit(.heading(max(1, min(4, level))), left: left) {
+            emit(.heading(max(1, min(4, level))), left: left) { [field] in
                 $0.runs = PageLeaves.runs(words, into: &$1)
                 $0.flat = field
             }
