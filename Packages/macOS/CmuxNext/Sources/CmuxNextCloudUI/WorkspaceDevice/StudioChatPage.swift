@@ -40,6 +40,7 @@ final class StudioChatPage: StudioPage, NSTextViewDelegate {
     private var controls = [NSView]()
     private var resolution = ""
     var answering = false
+    var pageCopy = StudioPageCopy()
     private var watching = false
     private let paint = DemandTimer(owner: "workspaceDevice.chat")
     private var reactPage: PageWebView?
@@ -52,17 +53,8 @@ final class StudioChatPage: StudioPage, NSTextViewDelegate {
     override init(work: String, tab: String, device: StudioDevice) {
         super.init(work:work, tab:tab, device:device)
         let reactProvider = StudioReactPageProvider(
-            snapshot: { [weak self] in self?.reactSnapshot() ?? .object([:]) },
-            onDraft: { [weak self] text in self?.reactDraft(text) },
-            onSubmit: { [weak self] in self?.reactSubmit() },
-            onCancel: { [weak self] in self?.reactCancel() },
-            onRetry: { [weak self] in self?.reactRetry() },
-            onAnswer: { [weak self] id, text in self?.reactAnswer(id: id, text: text) },
-            onAgent: { [weak self] title in self?.reactAgent(title) },
-            onModel: { [weak self] in self?.setModel() },
-            onTerminal: { [weak self] in self?.openTerminal() },
-            onBrowser: { [weak self] in self?.openBrowser() },
-            onOptions: { [weak self] in self?.showOptions() }
+            snapshot: { [weak self] whole in self?.reactSnapshot(whole: whole) ?? .object([:]) },
+            perform: { [weak self] intent in self?.reactPerform(intent) }
         )
         self.reactProvider = reactProvider
         self.reactPage = PageWebView(
@@ -171,7 +163,8 @@ final class StudioChatPage: StudioPage, NSTextViewDelegate {
             device?.request("unwatch",work:work,tab:id)
         }
         watching = false
-        paint.cancel()
+        // A page keeps its publish: nothing asks a hidden one again when it shows.
+        if reactPage == nil { paint.cancel() }
     }
     override func disconnect() {
         watching = false
@@ -233,7 +226,8 @@ final class StudioChatPage: StudioPage, NSTextViewDelegate {
     override func refresh() {
         guard let device, let tab = device.tab(id) else { return }
         if reactPage != nil {
-            reactProvider?.publish()
+            // One publish for a burst of reply chunks, as the native transcript paints.
+            paint.scheduleIfIdle(after: .milliseconds(25)) { @MainActor [weak self] in self?.reactProvider?.publish() }
             return
         }
         if shownDraft != tab.draft, !input.hasMarkedText() {
@@ -304,10 +298,15 @@ final class StudioChatPage: StudioPage, NSTextViewDelegate {
         device?.update(id) { $0.agent = value; $0.model = ""; $0.effort = ""; $0.mode = "" }
         refresh()
     }
-    @objc private func openTerminal() { if let pane { device?.add(.terminal,in:pane,split:.right) } }
-    @objc private func openBrowser() { if let pane { device?.add(.browser,in:pane) } }
-    @objc private func showOptions() { device?.machineMenu().popUp(positioning:nil,at:NSPoint(x:0,y:options.bounds.height),in:options) }
-    private func activate(_ event: StudioTranscript.Action) {
+    @objc func openTerminal() { if let pane { device?.add(.terminal,in:pane,split:.right) } }
+    @objc func openBrowser() { if let pane { device?.add(.browser,in:pane) } }
+    @objc func showOptions() {
+        guard let menu = device?.machineMenu() else { return }
+        // The page's own controls hide this button, so the menu opens where the person clicked.
+        if reactPage == nil { menu.popUp(positioning:nil,at:NSPoint(x:0,y:options.bounds.height),in:options) }
+        else if let window { menu.popUp(positioning:nil,at:convert(window.mouseLocationOutsideOfEventStream, from:nil),in:self) }
+    }
+    func activate(_ event: StudioTranscript.Action) {
         switch event {
         case .previous: if let log = device?.history.log(id) { device?.watch(id, before:log.first) }
         case .terminal: openTerminal()

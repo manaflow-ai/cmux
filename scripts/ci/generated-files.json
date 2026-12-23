@@ -36,6 +36,7 @@
       "generator": "webviews/scripts/pages/gen-strings.mjs",
       "outputs": [
         "webviews/src/**/generated/strings.json",
+        "webviews/src/pages/cloud-studio/generated/pane-strings.json",
         "webviews/src/pages/home-channels/generated/pane-strings.json",
         "webviews/src/pages/changelog/generated/pane-strings.json",
         "webviews/src/pages/settings/generated/pane-strings.json"

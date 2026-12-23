@@ -1,193 +1,179 @@
-import { useEffect, useRef, useState } from "react";
+// The Cloud workspace's chat. It is the local chat's screen: the local New Tab's frame, then the agent
+// pane's transcript, composer and menus, over the Mac's Cloud state (StudioChatReact.swift), never a look of its own.
+import { type MouseEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useT } from "../../agent-session/acpmux/i18n";
+import { Notice, type NoticeAction } from "../../ui/Notice";
+import { hostEdit } from "../home-channels/composerEdit";
 import type { PageClient } from "../shared/pageClient";
-
-type StudioRow = { kind: string; text: string; label?: string; choices?: string[]; id?: string };
-type StudioQuestion = { id: string; text: string; choices: string[] };
-type StudioState = {
-  workspace: string;
-  agent: string;
-  model: string;
-  effort: string;
-  draft: string;
-  rows: StudioRow[];
-  pending: boolean;
-  online: boolean;
-  status: string;
-  retryable: boolean;
-  question?: StudioQuestion;
-};
-
-const EMPTY: StudioState = {
-  workspace: "Cloud workspace",
-  agent: "Codex",
-  model: "",
-  effort: "",
-  draft: "",
-  rows: [],
-  pending: false,
-  online: false,
-  status: "Connecting to Cloud…",
-  retryable: false,
-};
-
-const OP = "cmux.cloudStudio.";
+import { CloudComposer, type CloudComposerProps } from "./CloudComposer";
+import { sendState } from "./CloudControls";
+import { CloudNewChat } from "./CloudNewChat";
+import { CloudTranscript } from "./CloudTranscript";
+import { EMPTY, mergeState, OP, shownRows, type StudioState } from "./state";
 
 export function CloudStudioPage({ client }: { client: PageClient | null }) {
   const [state, setState] = useState<StudioState>(EMPTY);
   const [draft, setDraft] = useState("");
-  const [answer, setAnswer] = useState("");
-  const focused = useRef(false);
+  const epoch = useRef(-1);
 
   useEffect(() => {
-    if (!client) return;
-    let alive = true;
+    if (!client) return undefined;
+    let ended = false;
     let unsubscribe: (() => void) | undefined;
     void client
       .subscribe<StudioState>(`${OP}state`, (next) => {
-        if (!alive) return;
-        setState(next);
-        if (!focused.current) setDraft(next.draft);
+        if (ended || !next.session) return;
+        setState((held) => mergeState(held, next));
+        // The page owns what is typed; the Mac's draft replaces it only when the Mac changed it.
+        if (next.draftEpoch !== epoch.current) {
+          epoch.current = next.draftEpoch;
+          setDraft(next.draft);
+        }
       })
-      .then((cancel) => {
-        unsubscribe = cancel;
+      .then((stop) => {
+        if (ended) stop();
+        else unsubscribe = stop;
       })
       .catch(() => undefined);
     return () => {
-      alive = false;
+      ended = true;
       unsubscribe?.();
     };
   }, [client]);
 
-  const call = (op: string, params: Record<string, unknown> = {}) => {
-    void client?.call(`${OP}${op}`, params).catch(() => undefined);
-  };
+  const call = useCallback(
+    (op: string, params: Record<string, unknown> = {}) => {
+      void client?.call(`${OP}${op}`, params).catch(() => undefined);
+    },
+    [client],
+  );
+  return <CloudStudioScreen state={state} draft={draft} onDraft={setDraft} onCall={call} client={client} />;
+}
 
-  const send = () => {
-    if (!draft.trim() || state.pending) return;
-    call("submit");
-    setDraft("");
+export type CloudStudioScreenProps = {
+  state: StudioState;
+  draft: string;
+  onDraft(text: string): void;
+  onCall(op: string, params?: Record<string, unknown>): void;
+  client?: PageClient | null;
+};
+
+/** The screen over one state: the page's, or a gallery fixture's. */
+export function CloudStudioScreen({ state, draft, onDraft, onCall, client = null }: CloudStudioScreenProps) {
+  const { rows: log, pending, question } = state;
+  const rows = useMemo(() => shownRows({ rows: log, ...(pending ? { pending } : {}) }), [log, pending]);
+  // Until the Mac says which chat this is, nothing is drawn: never a new chat that then fills.
+  if (!state.session) return <section className="acpmux-shell" aria-busy="true" />;
+  const fresh = rows.length === 0 && !state.sent;
+
+  const send = (text: string) => {
+    const { canSend, answering } = sendState(state, text);
+    if (!canSend) return;
+    if (answering && question) {
+      onCall("answer", { id: question.id, text });
+      onCall("draft", { text: "" });
+    } else onCall("submit", { text });
+    onDraft("");
+  };
+  const composer: CloudComposerProps = {
+    state,
+    draft,
+    onDraft: (text) => {
+      onDraft(text);
+      onCall("draft", { text });
+    },
+    onSend: send,
+    onCall,
+    onEdit: client ? hostEdit(client) : undefined,
+  };
+  const notices = <CloudNotices state={state} onCall={onCall} />;
+  if (fresh)
+    return (
+      <section className="acpmux-shell" aria-label={state.workspace || undefined}>
+        <CloudNewChat {...composer} notices={notices} />
+      </section>
+    );
+  // A link in a reply opens as the Mac decides: a workspace port in Cloud, any other in the browser.
+  const openLink = (event: MouseEvent) => {
+    const link = (event.target as Element).closest?.<HTMLAnchorElement>("a[href]");
+    if (!link || !/^https?:$/.test(link.protocol)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    onCall("openUrl", { url: link.href });
   };
 
   return (
-    <div className="nt-screen cloud-studio-screen" data-template="composer">
-      <header className="cloud-studio-header">
-        <div className="cloud-studio-title">{state.workspace}</div>
-        <div className="cloud-studio-actions">
-          <button
-            type="button"
-            className="cloud-studio-icon"
-            title="Open terminal"
-            onClick={() => call("openTerminal")}
-          >
-            ⌘
-          </button>
-          <button
-            type="button"
-            className="cloud-studio-icon"
-            title="Open workspace port"
-            onClick={() => call("openBrowser")}
-          >
-            ◉
-          </button>
-          <button type="button" className="cloud-studio-icon" title="Workspace options" onClick={() => call("options")}>
-            ···
-          </button>
+    <section className="acpmux-shell" aria-label={state.workspace || undefined}>
+      <div className="acpmux-main" data-dock="flow">
+        <div className="acpmux-stage" data-foot="" onClickCapture={openLink}>
+          <CloudTranscript
+            sessionId={state.session}
+            agent={state.agent}
+            rows={rows}
+            working={state.busy}
+            more={state.more}
+            onHistory={() => onCall("history")}
+          />
         </div>
-      </header>
-      <section className="cloud-studio-transcript" aria-live="polite">
-        {state.rows.length === 0 && !state.pending ? (
-          <div className="cloud-studio-empty">
-            <h1>What should we work on?</h1>
-            <p>Your message stays on this Mac until you send it.</p>
-          </div>
-        ) : (
-          state.rows.map((row, index) => (
-            <article className={`cloud-studio-row cloud-studio-row-${row.kind}`} key={`${row.id ?? row.kind}-${index}`}>
-              {row.label && <div className="cloud-studio-row-label">{row.label}</div>}
-              <div className="cloud-studio-row-text">{row.text}</div>
-            </article>
-          ))
-        )}
-      </section>
-      {state.question && (
-        <section className="cloud-studio-question" aria-label="Question from the agent">
-          <div>{state.question.text}</div>
-          <div className="cloud-studio-question-actions">
-            {state.question.choices.map((choice) => (
-              <button
-                type="button"
-                key={choice}
-                onClick={() => call("answer", { id: state.question?.id, text: choice })}
-              >
-                {choice}
-              </button>
-            ))}
-            {state.question.choices.length === 0 && (
-              <form
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  if (answer.trim()) call("answer", { id: state.question?.id, text: answer.trim() });
-                }}
-              >
-                <input value={answer} onChange={(event) => setAnswer(event.target.value)} placeholder="Your reply" />
-                <button type="submit">Reply</button>
-              </form>
-            )}
-          </div>
-        </section>
-      )}
-      <div className="nt-composer cloud-studio-composer">
-        <div className="nt-box nt-composer-surface cloud-studio-box">
-          <div className="nt-input cloud-studio-input">
-            <textarea
-              className="nt-field"
-              value={draft}
-              placeholder={`Message ${state.agent}…`}
-              onFocus={() => {
-                focused.current = true;
-              }}
-              onBlur={() => {
-                focused.current = false;
-              }}
-              onChange={(event) => {
-                setDraft(event.target.value);
-                call("draft", { text: event.target.value });
-              }}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" && !event.shiftKey) {
-                  event.preventDefault();
-                  send();
-                }
-              }}
-              aria-label="Message"
-            />
-          </div>
-          <div className="cloud-studio-footer">
-            <select
-              value={state.agent}
-              disabled={state.pending}
-              aria-label="Agent"
-              onChange={(event) => call("agent", { agent: event.target.value })}
-            >
-              {["Codex", "Claude Code", "OpenCode", "Pi", "Antigravity"].map((agent) => (
-                <option key={agent}>{agent}</option>
-              ))}
-            </select>
-            <button type="button" className="cloud-studio-quiet" onClick={() => call("model")}>
-              {state.model || "Default model"}
-            </button>
-            <span className="cloud-studio-status">{state.status}</span>
-            <button
-              type="button"
-              className="cloud-studio-send"
-              disabled={!state.online || (!draft.trim() && !state.pending && !state.retryable)}
-              onClick={() => (state.retryable ? call("retry") : state.pending ? call("cancel") : send())}
-            >
-              {state.pending ? "Stop" : state.retryable ? "Retry" : "↑"}
-            </button>
-          </div>
+        <div className="acpmux-dock" data-foot="">
+          {notices}
+          <CloudComposer {...composer} />
         </div>
       </div>
+    </section>
+  );
+}
+
+/** What stands between the person and the agent: the link, an undelivered message, a question. */
+function CloudNotices({ state, onCall }: Pick<CloudStudioScreenProps, "state" | "onCall">) {
+  const t = useT();
+  const { question, link } = state;
+  const actions: NoticeAction[] = [];
+  if (link === "signin")
+    actions.push({
+      id: "signin",
+      label: t("guest.invite.signInButton"),
+      primary: true,
+      onSelect: () => onCall("reconnect"),
+    });
+  else if (link === "offline" || link === "missing")
+    actions.push({
+      id: "reconnect",
+      label: t("sessionInfo.connectors.reconnectAction"),
+      primary: true,
+      onSelect: () => onCall("reconnect"),
+    });
+  else if (state.retryable)
+    actions.push({
+      id: "retry",
+      label: t("retry.action"),
+      primary: true,
+      onSelect: () => onCall("retry"),
+    });
+  const down = link !== "online" && link !== "starting";
+  return (
+    <div className="cloud-studio-notices">
+      {(state.notice || (down && actions.length > 0)) && (
+        <Notice
+          kind="warning"
+          placement="inline"
+          message={state.notice || t("machineLink.offline")}
+          {...(actions.length ? { actions } : {})}
+        />
+      )}
+      {question && (
+        <Notice
+          kind="ask"
+          placement="inline"
+          title={question.label || undefined}
+          message={question.text}
+          actions={question.choices.map((choice) => ({
+            id: choice,
+            label: choice,
+            onSelect: () => onCall("answer", { id: question.id, text: choice }),
+          }))}
+        />
+      )}
     </div>
   );
 }

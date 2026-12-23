@@ -42,6 +42,8 @@ package final class StudioDevice {
     @ObservationIgnored var requests = [String: (String, (StudioMessage) -> Void)]()
     @ObservationIgnored var accountRequest: String?
     @ObservationIgnored var warning = ""
+    /// Why the helper said it would stop. Its exit follows, and must not hide the reason.
+    @ObservationIgnored var helperRefusal = ""
     @ObservationIgnored var pressure = ""
     @ObservationIgnored var lastIntent: TimeInterval = 0
     @ObservationIgnored var outstandingChanges = false
@@ -74,6 +76,7 @@ package final class StudioDevice {
         generation += 1
         if generation > 1 { bridge = StudioBridge() }
         bridgeAlive = true
+        helperRefusal = ""
         let id = generation
         let channel = bridge
         channel.start(receive: { [weak self] packet in
@@ -87,7 +90,8 @@ package final class StudioDevice {
             self.accountRequest = nil
             self.interruptSaves()
             guard self.link != .recovery else { return }
-            self.disconnected(.missing, message: "Cloud helper unavailable. Reconnect to retry.")
+            self.disconnected(.missing, message: self.helperRefusal.isEmpty
+                ? "Cloud helper unavailable. Reconnect to retry." : self.helperRefusal)
         })
         if menuTarget == nil {
             menuTarget = StudioCommands(device: self)
@@ -98,7 +102,8 @@ package final class StudioDevice {
     func restore(_ message: StudioMessage) {
         guard let id = message["id"] as? String, StudioKey.valid(id) else { return }
         if message["state"] as? String == "busy" {
-            disconnected(.missing, message: "Cloud is already open in another copy of this app.")
+            helperRefusal = "Cloud is already open in another copy of this app. Close that copy, then reconnect."
+            disconnected(.missing, message: helperRefusal)
             return
         }
         let needsRecovery = message["state"] as? String == "unreadable"

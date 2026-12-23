@@ -70,6 +70,10 @@ extension StudioDevice {
             if type == "signedOut" { disconnected(.signin, message:"Signed out. Drafts stay on this Mac.") }
             return
         case "offline":
+            if m["state"] as? String == "missing" {
+                helperRefusal = text
+                return disconnected(.missing, message: text)
+            }
             let reason = m["state"] as? String == "signin" || link == .signin ? Link.signin : link == .unpaired ? .unpaired : .offline
             disconnected(reason, message:text)
             return

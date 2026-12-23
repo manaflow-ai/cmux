@@ -493,6 +493,31 @@ export const PAGES = {
       },
     ],
   },
+  // The Cloud workspace's chat is the agent pane's own transcript, composer and menus
+  // (pages/cloud-studio/CloudStudioPage.tsx), so it installs the families those parts read.
+  "cloud-studio-pane": {
+    out: "webviews/src/pages/cloud-studio/generated/pane-strings.json",
+    catalogs: [
+      {
+        file: "webviews/src/agent-session/acpmux/Localizable.xcstrings.d",
+        keys: (all) =>
+          all.filter(
+            (key) =>
+              /^(tools|toolRun|turn|turnFrames|turnShots|edited|shell|code|table|diagram|image|media|markdown|files|fileCards|diff|changes|chip|link|render|find|prCard|message|messageRun|transcript|thinking|plan|compaction|liveLine|workedLine|waiting|since|age|duration|timeBreakdown|permission|policy|question|error|notice|row|minimap|retry|effort|picker|composer|newTabPage|preview|cmuxLink)\./.test(
+                key,
+              ) ||
+              [
+                "chatMenu.newTerminal",
+                "guest.invite.signInButton",
+                "header.browser",
+                "machineLink.offline",
+                "sessionInfo.connectors.reconnectAction",
+                "trust.continueReadOnlyLabel",
+              ].includes(key),
+          ),
+      },
+    ],
+  },
   // Settings > Agents > Harnesses draws the agent pane's plan usage card under each account
   // (ProviderAccounts.tsx, acpmux/PlanUsageCard.tsx), which reads the pane's table; the page installs
   // only its `planUsage.` keys (settings/paneStrings.ts). Without them the shipped page showed the
@@ -1029,7 +1054,9 @@ async function writeProtocols() {
   const { spawn } = await import("node:child_process");
   const runOne = (script) =>
     new Promise((resolve) => {
-      const child = spawn("bun", [path.join(scripts, script)], { stdio: ["ignore", "ignore", "inherit"] });
+      const child = spawn("bun", [path.join(scripts, script)], {
+        stdio: ["ignore", "ignore", "inherit"],
+      });
       let settled = false;
       child.on("error", (err) => {
         if (settled) return;
