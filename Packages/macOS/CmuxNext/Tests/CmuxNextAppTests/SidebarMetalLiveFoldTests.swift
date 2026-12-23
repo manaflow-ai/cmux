@@ -38,9 +38,14 @@ struct SidebarMetalLiveFoldTests {
         // The last grouped workspace on screen: its group folds and opens as the bench's collapse phase folds them.
         let list = subject.list
         let shown = subject.visibleWorkspaces().map { SidebarRowKey.workspace(WorkspaceID($0.id)) }
-        let (key, group) = try #require(shown.reversed().lazy.compactMap { key in
-            list.displayed.row(for: key)?.group.map { (key, $0) }
-        }.first, "no grouped workspace on screen")
+        var grouped: (key: SidebarRowKey, group: GroupID)?
+        for key in shown.reversed() {
+            if let group = list.displayed.row(for: key)?.group {
+                grouped = (key, group)
+                break
+            }
+        }
+        let (key, group) = try #require(grouped, "no grouped workspace on screen")
         guard case let .workspace(id) = key else { return }
         subject.apply([.status(id: id.rawValue, .working)])
         pump(metal, subject, seconds: 0.5)
@@ -95,9 +100,9 @@ struct SidebarMetalLiveFoldTests {
             print("LIVELOOK \(stage) working on screen: \(keys.count)")
             #expect(!keys.isEmpty, "\(stage): no working row on screen")
             for key in keys {
-                let look = look(key, metal, list)
-                print("LIVELOOK \(stage) \(key) \(look)")
-                #expect(look.isWhole, "\(stage): \(key) does not show whole and turning: \(look)")
+                let seen = look(key, metal, list)
+                print("LIVELOOK \(stage) \(key) \(seen)")
+                #expect(seen.isWhole, "\(stage): \(key) does not show whole and turning: \(seen)")
             }
         }
         subject.load(fixture)
