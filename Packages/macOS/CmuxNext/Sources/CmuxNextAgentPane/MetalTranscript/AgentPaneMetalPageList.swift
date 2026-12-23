@@ -78,7 +78,7 @@ nonisolated struct AgentPaneMetalPageList {
         case .splice:
             let end = op.at + (op.remove ?? 0), new = op.rows ?? []
             guard op.at >= 0, end <= rows.count, end >= op.at else { return false }
-            let next = drawn(from: end), stood = next.map(under), over = offering(over: op.at)
+            let next = drawn(from: end), stood = next.map(under), over = offering(over: op.at), words = waiting(from: end)
             // Closed and opened again, a search shows its first rows again and an output its end, or its Markdown, as in the page.
             if !unfolded.isEmpty || !asCame.isEmpty {
                 let gone = Set(rows[op.at..<end].lazy.map(\.id)).subtracting(new.lazy.filter(\.isOpened).map(\.id))
@@ -91,7 +91,8 @@ nonisolated struct AgentPaneMetalPageList {
             let more = below.map { under($0) != stood ? $0 + 1 - last : 0 } ?? 0
             ops.append(.splice(op.at..<(end + more), (op.at..<(last + more)).map(item)))
             for index in op.at..<last { if let picture = picture(index) { ops.append(picture) } }
-            // So is the one whose buttons stand in the gap over the edit, when that gap changed.
+            // So are words in its buttons' line under it, and the one whose buttons stand in the gap over it, when that gap changed.
+            if let words, let at = waiting(from: last)?.at, past(at) != words.past { ops.append(.splice(at..<(at + 1), [item(at)])) }
             if let over, below(over.at) != over.below { ops.append(.splice(over.at..<(over.at + 1), [item(over.at)])) }
         case .text:
             guard rows.indices.contains(op.at), rows[op.at].id == op.id, let add = op.add else { return false }

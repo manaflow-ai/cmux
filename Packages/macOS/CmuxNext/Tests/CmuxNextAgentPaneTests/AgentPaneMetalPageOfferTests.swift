@@ -62,6 +62,20 @@ struct AgentPaneMetalPageOfferTests {
         #expect(try ops(2, remove: 1, [Room.row("end", "end", ["above": 16])], count: 3).isEmpty)
     }
 
+    /// The words in a waiting prompt's buttons' line stand elsewhere once it has more buttons, under a line of its own too.
+    @Test func wordsBesideAPromptsButtonsMoveWithThem() throws {
+        var list = try Room.list([Self.prompt, Self.note("n", 4), Self.note("m", 8, quiet: true), Self.text(32)])
+        var fewer = Self.prompt
+        fewer["buttons"] = [Room.copy]
+        guard case .ops(let ops, _) = list.take(try Room.batch([["op": "splice", "at": 0, "remove": 1, "rows": [fewer]]], n: 1, count: 4)),
+              case .splice(let range, let items)? = ops.last else {
+            Issue.record("the edit was not taken")
+            return
+        }
+        #expect(range == 2..<3 && items.map(\.title) == [list.whole.items[2].title])
+        #expect(list.past(2) == 20 && list.past(1) == nil)
+    }
+
     /// The buttons of a reply that shows no footer are in the gap too, and move nothing.
     @Test func aQuietFooterTakesNoRoom() throws {
         let said = Room.row("a", "text", ["text": "Watered."]), quiet = Room.row("f", "footer", ["quiet": true, "at": 1_760_000_000_000.0, "buttons": [Room.copy]])

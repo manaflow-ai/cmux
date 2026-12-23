@@ -38,7 +38,7 @@ struct AgentPaneMetalPagePictureTests {
         let rows = [Self.prompt("first", ["over": [["look": "placed", "pieces": [Self.picture("far")]]]]), Markdown.reply("walk", [Markdown.paragraph(far)]),
                     Self.prompt("last", ["md": [words], "over": [["look": "images", "pieces": [Self.picture("over")]]]]), Reader.end]
         try await chat.takes(Reader.whole(rows, session: chat.session, list: 1))
-        chat.side.view.surface.onFrame?()
+        chat.frame()
         #expect(try await Set(chat.pictureAsk()) == ["in", "over"])
         // Each ask takes the place of the one before: it names what is still to come too.
         let answer: [String: Any] = ["id": "in", "w": 120, "h": 60, "data": try Self.data()]
@@ -46,7 +46,7 @@ struct AgentPaneMetalPagePictureTests {
         while chat.document.context.pictures["sent:in"] == nil { await Task.yield() }
         #expect(chat.document.context.pictures["sent:in"] == CGSize(width: 120, height: 60))
         chat.side.view.surface.setOffset(0, byReader: true)
-        chat.side.view.surface.onFrame?()
+        chat.frame()
         #expect(try await Set(chat.pictureAsk()) == ["far", "over"])
     }
 
@@ -56,6 +56,8 @@ struct AgentPaneMetalPagePictureTests {
         let chat = try Replay(nil), text = (1 ... 40).map { "Line \($0) of the plan" }.joined(separator: "\n")
         var row = Self.prompt("ask", ["text": text, "toggle": "prompt", "open": false, "fold": ["more": "Show more", "less": "Show less"]])
         try await chat.takes(Reader.whole([row, Reader.end], session: chat.session, list: 1))
+        // Heights are guesses until the rows are laid out.
+        _ = chat.lines
         let folded = chat.document.totalHeight
         #expect(try await chat.press("Line 1", "toggle") == ["id": "ask", "action": "prompt"])
         (row["open"], row["v"]) = (true, 2)

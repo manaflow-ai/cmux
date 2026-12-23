@@ -69,6 +69,11 @@ nonisolated extension AgentPaneMetalPageList {
         rows[index].offersBelow ? AgentPaneMetalPageBelow(rows[(index + 1)...]) : AgentPaneMetalPageBelow()
     }
 
+    /// The words under a prompt from `index` on that stand in its buttons' line, and how far before the edge they end.
+    func waiting(from index: Int) -> (at: Int, past: Double?)? {
+        rows[index...].prefix { $0.k == .note && $0.trailing == true }.firstIndex { $0.quiet == true }.map { ($0, past($0)) }
+    }
+
     /// How far before the bubble's edge words in its buttons' line end: where its time does, at the buttons, or Send now on the
     /// edge. nil: words with a line of their own.
     func past(_ index: Int) -> Double? {

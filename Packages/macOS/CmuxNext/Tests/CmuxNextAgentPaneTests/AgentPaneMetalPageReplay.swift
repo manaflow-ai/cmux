@@ -29,7 +29,7 @@ final class AgentPaneMetalPageReplay {
         var posts: [String]
     }
 
-    /// One drawn row: its words top to bottom (its buttons' actions when it has no words), and where it is.
+    /// One drawn row: its words top to bottom (its buttons' when it has none), and where it is.
     struct Row {
         var item: TranscriptItem
         var text: String
@@ -37,7 +37,7 @@ final class AgentPaneMetalPageReplay {
         var height: Double
         var controls: [PlacedControl]
 
-        var words: String { text.isEmpty ? "[\(controls.map(\.action).joined(separator: " "))]" : text }
+        var words: String { text.isEmpty ? "[\(controls.map(\.label).joined(separator: ", "))]" : text }
         /// The middle of its first button.
         var button: Double { top + Double(controls.first?.rect.midY ?? 0) }
     }
