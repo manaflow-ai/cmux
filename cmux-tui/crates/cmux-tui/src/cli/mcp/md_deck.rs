@@ -84,6 +84,7 @@ pub(super) fn slide_count(source: &str) -> usize {
 /// The template's runtime script, the one script the page's policy lets run.
 pub(super) fn runtime_script() -> &'static str {
     TEMPLATE
+        .get()
         .rsplit_once("<script>")
         .and_then(|(_, rest)| rest.split_once("</script>"))
         .map(|(script, _)| script)
