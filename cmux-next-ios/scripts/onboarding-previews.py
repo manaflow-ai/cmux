@@ -35,7 +35,7 @@ def layouts(source=None):
 
 
 def image_size(path):
-    """(width, height) of a JPEG, PNG or HEIC, with no imaging library."""
+    """(width, height) of a JPEG, PNG or HEIC as it is shown, with no imaging library."""
     data = path.read_bytes()
     if data[:8] == b"\x89PNG\r\n\x1a\n":
         return struct.unpack(">II", data[16:24])
@@ -51,7 +51,10 @@ def image_size(path):
         # The whole image's `ispe` is the largest: a tiled HEIC also lists its tiles'.
         sizes = [struct.unpack(">II", data[m.end() + 4:m.end() + 12]) for m in re.finditer(b"ispe", data)]
         if sizes:
-            return max(sizes, key=lambda s: s[0] * s[1])
+            w, h = max(sizes, key=lambda s: s[0] * s[1])
+            # `irot`: quarter turns applied when it is shown.
+            turn = data.find(b"irot")
+            return (h, w) if turn >= 0 and data[turn + 4] & 1 else (w, h)
     raise ValueError(f"{path}: not a JPEG, PNG or HEIC")
 
 
@@ -110,11 +113,13 @@ def import_from(sources):
                 folder = CATALOG / f"OnboardingTour{page}{suffix}.imageset"
                 folder.mkdir(exist_ok=True)
                 out = f"{page.lower()}-{look}.heic"
-                pw, ph = image_size(file)
-                # A turned display's picture comes as its panel is (UIStateCaptureCase.display): turn it.
-                turn = ["-r", "270"] if (pw < ph) != (w < h) else []
-                subprocess.run(["sips", *turn, "-Z", str(LONG_SIDE), "-s", "format", "heic", "-s", "formatOptions", "60",
-                                str(file), "--out", str(folder / out)], check=True, stdout=subprocess.DEVNULL)
+                # A turned display's picture carries its turn as an orientation tag. A BMP has none, so
+                # sips turns the pixels, and the catalog's picture is upright to every reader.
+                upright = Path(tmp) / "upright.bmp"
+                subprocess.run(["sips", "-s", "format", "bmp", str(file), "--out", str(upright)],
+                               check=True, stdout=subprocess.DEVNULL)
+                subprocess.run(["sips", "-Z", str(LONG_SIDE), "-s", "format", "heic", "-s", "formatOptions", "60",
+                                str(upright), "--out", str(folder / out)], check=True, stdout=subprocess.DEVNULL)
                 # An iPad's pictures ship to iPads only, an iPhone's to iPhones only (app thinning).
                 idiom = "ipad" if family == "pad" else "iphone"
                 images = [{"filename": f"{page.lower()}-light.heic", "idiom": idiom},
