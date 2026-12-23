@@ -559,6 +559,16 @@ public final class MobileKeyboardDock: NSObject {
         UIView.performWithoutAnimation { view.layoutIfNeeded() }
     }
 
+    private func placeUnderFinger(_ pan: UIPanGestureRecognizer, in view: UIView) {
+        // UIKit draws the keyboard's top edge here once the finger is past its docked place.
+        let under = pan.location(in: view).y + max(0, view.keyboardLayoutGuide.keyboardDismissPadding)
+        announce(.pulled(min(view.bounds.maxY, max(dragDockedTop, under)) - dragDockedTop))
+        let constant = min(-restInset, max(dragDockedTop, under) - view.bounds.maxY)
+        guard abs(notifiedTop.constant - constant) > 0.01 else { return }
+        notifiedTop.constant = constant
+        UIView.performWithoutAnimation { view.layoutIfNeeded() }
+    }
+
     @objc private func panned(_ pan: UIPanGestureRecognizer) {
         guard let view else { return }
         switch pan.state {
@@ -586,18 +596,15 @@ public final class MobileKeyboardDock: NSObject {
                 fingerDrag = true
             }
             guard fingerDrag else { return }
-            // UIKit draws the keyboard's top edge here once the finger is past its docked place.
-            let under = pan.location(in: view).y + max(0, view.keyboardLayoutGuide.keyboardDismissPadding)
-            announce(.pulled(min(view.bounds.maxY, max(dragDockedTop, under)) - dragDockedTop))
-            let constant = min(-restInset, max(dragDockedTop, under) - view.bounds.maxY)
-            guard abs(notifiedTop.constant - constant) > 0.01 else { return }
-            notifiedTop.constant = constant
-            UIView.performWithoutAnimation { view.layoutIfNeeded() }
+            placeUnderFinger(pan, in: view)
         case .possible:
             break
         default:
             dragTook = false
             guard fingerDrag else { return }
+            // A held main thread brings the finger's last way with its lift, in one step. Without it a drag
+            // that had passed the keyboard ended as one that never reached it.
+            if pan.state == .ended { placeUnderFinger(pan, in: view) }
             // A keyboard the drag moved holds where the finger left it until UIKit's
             // notification for where it goes next.
             fingerDrag = false
