@@ -18,6 +18,7 @@ import { openAppLink } from "../links";
 import { openNeedsYou } from "../needsYou/links";
 import { useStartedMentions } from "../started/startedSessionCardModel";
 import { SubsessionContext } from "../subagents/subsessions";
+import type { Clips } from "./clips";
 import { blockAt } from "./md/place";
 import type { Reply } from "./md/reply";
 import type { MetalBlock } from "./md/schema";
@@ -27,7 +28,7 @@ import type { Pictures } from "./pictures";
 type Fence = Extract<MetalBlock, { b: "c" }>;
 
 /// Runs `action`, of the words `reply`; false when it is no action of a Markdown.
-export function useWordPress(pictures: Pictures): (action: string, reply: Reply | undefined) => boolean {
+export function useWordPress(pictures: Pictures, clips: Clips): (action: string, reply: Reply | undefined) => boolean {
   const subsessions = useContext(SubsessionContext);
   const mentions = useStartedMentions();
   const helpers = useHelperLinks();
@@ -81,6 +82,9 @@ export function useWordPress(pictures: Pictures): (action: string, reply: Reply 
         return true;
       case "pic":
         if (openImage) void pictures.open(rest, t, openImage);
+        return true;
+      case "clip":
+        void clips.play(rest);
         return true;
       case "again":
         pictures.retry(rest);

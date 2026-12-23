@@ -3642,6 +3642,349 @@
      }
     ]
    }
+  },
+  {
+   "name": "files in its words",
+   "text": "Read and then .",
+   "row": {
+    "id": "files in its words",
+    "v": 0,
+    "k": "prompt",
+    "md": [
+     {
+      "b": "w",
+      "i": [
+       "Read ",
+       {
+        "t": "",
+        "piece": {
+         "p": "file",
+         "icon": "doc",
+         "head": "planting-",
+         "tail": "notes.md",
+         "after": "2.3 kB",
+         "title": "/garden/planting-notes.md\nFrom Notebook",
+         "badge": {
+          "id": "icon:com.example.notebook",
+          "title": "From Notebook"
+         }
+        }
+       },
+       {
+        "t": "",
+        "piece": {
+         "p": "file",
+         "icon": "folder",
+         "head": "beds/",
+         "title": "/garden/beds/"
+        }
+       },
+       " and then ",
+       {
+        "t": "",
+        "piece": {
+         "p": "file",
+         "icon": "key",
+         "head": "gate.pem",
+         "after": "94 byte",
+         "title": "/garden/gate.pem"
+        }
+       },
+       {
+        "t": "",
+        "piece": {
+         "p": "file",
+         "icon": "archive",
+         "head": "seed-catal",
+         "tail": "ogue.zip",
+         "after": "3.8 kB",
+         "title": "/garden/seed-catalogue.zip"
+        }
+       },
+       "."
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "files beside its words",
+   "text": "Read both.",
+   "row": {
+    "id": "files beside its words",
+    "v": 0,
+    "k": "prompt",
+    "md": [
+     {
+      "b": "w",
+      "i": "Read both."
+     },
+     {
+      "b": "strip",
+      "look": "files",
+      "pieces": [
+       {
+        "p": "file",
+        "icon": "doc",
+        "head": "plan.pdf",
+        "after": "117.2 kB",
+        "title": "/garden/plan.pdf"
+       },
+       {
+        "p": "file",
+        "icon": "doc",
+        "head": "planting-",
+        "tail": "notes.md",
+        "after": "2.3 kB",
+        "title": "/garden/planting-notes.md"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a file and no words",
+   "text": "",
+   "row": {
+    "id": "a file and no words",
+    "v": 0,
+    "k": "prompt",
+    "over": [
+     {
+      "look": "placed",
+      "pieces": [
+       {
+        "p": "file",
+        "icon": "doc",
+        "head": "plan.pdf",
+        "after": "117.2 kB",
+        "title": "/garden/plan.pdf"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a text file with no file behind it",
+   "text": "Follow  today.",
+   "row": {
+    "id": "a text file with no file behind it",
+    "v": 0,
+    "k": "prompt",
+    "md": [
+     {
+      "b": "w",
+      "i": [
+       "Follow ",
+       {
+        "t": "",
+        "piece": {
+         "p": "file",
+         "icon": "doc",
+         "head": "sowing.txt",
+         "after": "27 byte",
+         "title": "sowing.txt",
+         "press": "part:paste:1"
+        }
+       },
+       " today."
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "an image by its file's link",
+   "text": "Look at .",
+   "row": {
+    "id": "an image by its file's link",
+    "v": 0,
+    "k": "prompt",
+    "md": [
+     {
+      "b": "w",
+      "i": [
+       "Look at ",
+       {
+        "t": "",
+        "piece": {
+         "p": "pic",
+         "id": "file:/garden/wall.png",
+         "w": 160,
+         "h": 160,
+         "label": "wall.png",
+         "press": "pic:file:/garden/wall.png"
+        }
+       },
+       "."
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a clip in its words",
+   "text": "Look at  now.\nFrames from the video shed.mov (0:12, 1280×720), in order, at: 0:00.0.\nshed.mov frame at 0:00.0",
+   "row": {
+    "id": "a clip in its words",
+    "v": 0,
+    "k": "prompt",
+    "md": [
+     {
+      "b": "w",
+      "i": [
+       "Look at ",
+       {
+        "t": "",
+        "piece": {
+         "p": "clip",
+         "id": "shed-frame",
+         "w": 284,
+         "h": 160,
+         "label": "Play shed.mov, 0:12",
+         "title": "shed.mov",
+         "time": "0:12",
+         "press": "clip:/garden/shed.mov"
+        }
+       },
+       " now."
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a clip with no frame",
+   "text": "And this?",
+   "row": {
+    "id": "a clip with no frame",
+    "v": 0,
+    "k": "prompt",
+    "md": [
+     {
+      "b": "w",
+      "i": "And this?"
+     },
+     {
+      "b": "strip",
+      "look": "images",
+      "pieces": [
+       {
+        "p": "clip",
+        "w": 160,
+        "h": 160,
+        "label": "Play video",
+        "title": "gate.mov",
+        "press": "clip:/garden/gate.mov"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a pick on a page",
+   "text": "Why?\n\nUI: span\n```\ncmux NEXT app-owned webview selection\nComponent: span\nSource: unavailable\nSelector: .bed-title\nText: The south bed, by the wall\n```\n\nMove it.",
+   "row": {
+    "id": "a pick on a page",
+    "v": 0,
+    "k": "prompt",
+    "md": [
+     {
+      "b": "w",
+      "i": "Why?"
+     },
+     {
+      "b": "strip",
+      "look": "picks",
+      "pieces": [
+       {
+        "p": "pick",
+        "icon": "pick",
+        "head": "span",
+        "tail": " · “The south bed, by the wall”",
+        "after": "UI element · .bed-title",
+        "press": "part:typed:0:pick:1"
+       }
+      ]
+     },
+     {
+      "b": "w",
+      "i": "Move it."
+     }
+    ]
+   }
+  },
+  {
+   "name": "a pick in the browser",
+   "text": "2 · Make this green\n```\nDesign mode highlight from the cmux browser.\nPick: 2\nComment: Make this green\nPage: https://example.com/beds\nElement: <button>\nText: Water\n```",
+   "row": {
+    "id": "a pick in the browser",
+    "v": 0,
+    "k": "prompt",
+    "md": [
+     {
+      "b": "strip",
+      "look": "picks",
+      "pieces": [
+       {
+        "p": "pick",
+        "n": "2",
+        "head": "Make this green",
+        "after": "Page element · button · example.com",
+        "press": "part:typed:0:pick:0"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "another agent's paste",
+   "text": "Read this:\nFrom Codex: the beds are dry.\nWater the north one first.\nIs it right?",
+   "row": {
+    "id": "another agent's paste",
+    "v": 0,
+    "k": "prompt",
+    "md": [
+     {
+      "b": "w",
+      "i": "Read this:"
+     },
+     {
+      "b": "paste",
+      "label": "Pasted from Codex",
+      "t": "From Codex: the beds are dry.\nWater the north one first."
+     },
+     {
+      "b": "w",
+      "i": "Is it right?"
+     }
+    ]
+   }
+  },
+  {
+   "name": "annotations with it",
+   "text": "# Response annotations:\n<response-annotations>\n[{\"index\":4,\"id\":\"sent-4\",\"text\":\"the shed\",\"annotation\":\"Is it dry?\"},{\"index\":5,\"id\":\"sent-5\",\"text\":\"the gate\",\"annotation\":\"Paint it.\"}]\n</response-annotations>\nWater both.",
+   "row": {
+    "id": "annotations with it",
+    "v": 0,
+    "k": "prompt",
+    "text": "Water both.",
+    "over": [
+     {
+      "look": "files",
+      "pieces": [
+       {
+        "p": "notes",
+        "label": "Annotations 4–5"
+       }
+      ]
+     }
+    ]
+   }
   }
  ],
  "found": [

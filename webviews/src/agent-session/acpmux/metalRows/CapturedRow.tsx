@@ -2,6 +2,7 @@ import { useLayoutEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { ReferenceScopeContext } from "../conversation/bareReferences";
 import { MarkdownReads, type DrawnMarkdown, type TakeMarkdown } from "../conversation/markdownReads";
+import { useT } from "../i18n";
 import type { NativeRegistry, RowProps } from "../rows/rowProps";
 import { rowKind } from "../virtualTranscriptModel";
 import type { Capture } from "./drawn";
@@ -39,6 +40,7 @@ export function CapturedRow({
   const [take] = useState<TakeMarkdown>(() => (at: Element, markdown: DrawnMarkdown) => void drawn.set(at, markdown));
   const { row, capture: key } = capture;
   const { markdown } = reads;
+  const t = useT();
   useLayoutEffect(() => {
     reads.host(key, host);
     return () => reads.host(key, undefined);
@@ -47,14 +49,14 @@ export function CapturedRow({
     const read = () => {
       const last = new Map(reads.last(key).map((one) => [one.id, one]));
       const id = capture.whole ? row.id : key;
-      const read = readRow(host, { row, id, last, now: Date.now(), ...(markdown && { markdown: drawn }) });
+      const read = readRow(host, { row, id, last, now: Date.now(), t, ...(markdown && { markdown: drawn }) });
       reads.read(capture, read.rows, read.words);
     };
     read();
     const changes = new MutationObserver(read);
     changes.observe(host, WATCHED);
     return () => changes.disconnect();
-  }, [reads, key, capture, row, host, markdown, drawn]);
+  }, [reads, key, capture, row, host, t, markdown, drawn]);
   const Row = registry[rowKind(row)];
   if (!Row) return null;
   return createPortal(

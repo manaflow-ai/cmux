@@ -2,7 +2,7 @@
 // pane state their chips read: the texts of the app's own fixture (metal-markdown.test.tsx). All of it is invented.
 import type { ReactNode } from "react";
 import { SimBuilder, type SimScenario } from "../../src/agent-session/acpmux/sim/script";
-import type { MetalBlock, MetalInline } from "../../src/agent-session/acpmux/metalRows/md/schema";
+import type { MetalBlock, MetalInline, MetalPiece } from "../../src/agent-session/acpmux/metalRows/md/schema";
 import type { MetalBatch, MetalRow } from "../../src/agent-session/acpmux/metalRows/schema";
 import { call } from "./metalCalls";
 import { metalRowsHarness, openAll } from "./metalRowsHarness";
@@ -145,9 +145,14 @@ export function gardenHost(held: ReadonlySet<string> = new Set()) {
   const opened: unknown[] = [];
   /** What any picture the page asks for has in it; it is not there without. */
   const bytes: { of?: string } = {};
+  /** Its videos, by path: what the host reads of each, and the URL it plays it by. */
+  const videos = new Map<string, { info?: Record<string, unknown>; plays?: string }>();
   const host = async (method: string, params: Record<string, unknown>) => {
-    if (method === "link.openPath") opened.push(params);
+    if (method === "link.openPath" || method === "video.quickLook") opened.push(params);
     if (method === "image.load") return { src: bytes.of };
+    if (method === "video.info") return videos.get(params.src as string)?.info;
+    if (method === "media.load") return { src: videos.get(params.src as string)?.plays };
+    if (method === "video.quickLook") return { ok: false };
     if (method !== "link.inspect") return undefined;
     const paths = params.paths as string[];
     asked.push(...paths);
@@ -157,7 +162,7 @@ export function gardenHost(held: ReadonlySet<string> = new Set()) {
       policy: { outsideRoots: "confirm", remoteImages: "click", clickFreeImageHosts: [], supportsFileLine: true },
     };
   };
-  return { host, asked, opened, bytes, release };
+  return { host, asked, opened, bytes, videos, release };
 }
 
 /** The pane's state around the transcript: a started chat, a helper, listed chats, a place. Undone by `clear`. */
@@ -257,9 +262,67 @@ export const BEDS = { id: "beds", mimeType: "image/png", name: "beds.png", width
 export const SHED = { id: "shed", mimeType: "image/png", name: "shed.png" };
 
 type Picture = { id: string; mimeType: string; name: string; width?: number; height?: number };
-type Sent = { text: string; images?: Picture[]; inlineParts?: Record<string, unknown>[] };
-const words = (text: string) => ({ kind: "text", text });
+type Sent = {
+  text: string;
+  images?: Picture[];
+  inlineParts?: Record<string, unknown>[];
+  pasted?: { start: number; end: number }[];
+};
+export const words = (text: string) => ({ kind: "text", text });
 export const put = (image: Picture) => ({ kind: "image", ...image, placed: true });
+
+type File = { name: string; size?: number; mimeType?: string; text?: string; source?: Record<string, string> };
+/** A file of the garden sent as its link, or by its `text`. */
+export const link = ({ name, ...file }: File) => ({
+  kind: "file",
+  name,
+  ...(file.text === undefined && { uri: `file:///garden/${name}` }),
+  ...file,
+});
+export const putFile = (file: File) => ({ ...link(file), placed: true });
+
+const NOTES = { name: "planting-notes.md", size: 2_400, mimeType: "text/markdown" };
+const PLAN = { name: "plan.pdf", size: 120_000, mimeType: "application/pdf" };
+export const SOWING = "Sow the oats.\n  Water them.";
+const CLIP = { name: "shed.mov", size: 90_000, mimeType: "video/quicktime" };
+const frame = {
+  id: "shed-frame",
+  mimeType: "image/jpeg",
+  name: `${CLIP.name} frame at 0:00.0`,
+  width: 1280,
+  height: 720,
+};
+const frames = `Frames from the video ${CLIP.name} (0:12, 1280×720), in order, at: 0:00.0.`;
+
+/** A pick as the composer sends it: its name over its report, fenced. */
+const fenced = (name: string, report: string) => `${name}\n\`\`\`\n${report}\n\`\`\``;
+export const PICKED = [
+  "cmux NEXT app-owned webview selection",
+  "Component: span",
+  "Source: unavailable",
+  "Selector: .bed-title",
+  "Text: The south bed, by the wall",
+].join("\n");
+const HIGHLIGHT = [
+  "Design mode highlight from the cmux browser.",
+  "Pick: 2",
+  "Comment: Make this green",
+  "Page: https://example.com/beds",
+  "Element: <button>",
+  "Text: Water",
+].join("\n");
+
+const HANDOFF = "From Codex: the beds are dry.\nWater the north one first.";
+/** A prompt with `pasted` between two lines of its own. */
+export const withPaste = (pasted: string): Sent => ({
+  text: `Read this:\n${pasted}\nIs it right?`,
+  pasted: [{ start: 11, end: 11 + pasted.length }],
+});
+
+const NOTED = JSON.stringify([
+  { index: 4, id: "sent-4", text: "the shed", annotation: "Is it dry?" },
+  { index: 5, id: "sent-5", text: "the gate", annotation: "Paint it." },
+]);
 
 /** One prompt for each way its bubble can hold more than plain words or Markdown. */
 export const PROMPTS: Record<string, Sent> = {
@@ -284,6 +347,51 @@ export const PROMPTS: Record<string, Sent> = {
     ],
   },
   "a picture of no known size": { text: "What is this?", images: [SHED] },
+  "files in its words": {
+    text: "Read and then .",
+    inlineParts: [
+      words("Read "),
+      putFile({ ...NOTES, source: { name: "Notebook", bundleId: "com.example.notebook" } }),
+      putFile({ name: "beds/" }),
+      words(" and then "),
+      putFile({ name: "gate.pem", size: 94, mimeType: "application/x-pem-file" }),
+      putFile({ name: "seed-catalogue.zip", size: 3_900, mimeType: "application/zip" }),
+      words("."),
+    ],
+  },
+  "files beside its words": { text: "Read both.", inlineParts: [words("Read both."), link(PLAN), link(NOTES)] },
+  "a file and no words": { text: "", inlineParts: [putFile(PLAN)] },
+  "a text file with no file behind it": {
+    text: "Follow  today.",
+    inlineParts: [
+      words("Follow "),
+      putFile({ name: "sowing.txt", size: SOWING.length, mimeType: "text/plain", text: SOWING }),
+      words(" today."),
+    ],
+  },
+  "an image by its file's link": {
+    text: "Look at .",
+    inlineParts: [words("Look at "), putFile({ name: "wall.png" }), words(".")],
+  },
+  "a clip in its words": {
+    text: `Look at  now.\n${frames}\n${frame.name}`,
+    images: [frame],
+    inlineParts: [
+      words("Look at "),
+      putFile(CLIP),
+      words(" now."),
+      words(frames),
+      words(frame.name),
+      { kind: "image", ...frame },
+    ],
+  },
+  "a clip with no frame": { text: "And this?", inlineParts: [words("And this?"), link({ ...CLIP, name: "gate.mov" })] },
+  "a pick on a page": { text: `Why?\n\n${fenced("UI: span", PICKED)}\n\nMove it.` },
+  "a pick in the browser": { text: fenced("2 · Make this green", HIGHLIGHT) },
+  "another agent's paste": withPaste(HANDOFF),
+  "annotations with it": {
+    text: `# Response annotations:\n<response-annotations>\n${NOTED}\n</response-annotations>\nWater both.`,
+  },
 };
 
 /** A chat with a turn for each of `prompts`. */
@@ -382,11 +490,31 @@ export async function markdownPane(scenario: SimScenario, held?: ReadonlySet<str
   };
 }
 
+const pieceWords = (piece: MetalPiece): string => {
+  switch (piece.p) {
+    case "pic":
+      return piece.as === "failed" ? piece.label + (piece.word ?? "") : "";
+    case "clip":
+      return piece.time ?? "";
+    case "notes":
+      return piece.label;
+    default: {
+      const { head, tail = "", after = "" } = piece;
+      const more = piece.p === "pick" ? [piece.n, head, tail, after, piece.report, piece.less] : [head, tail, after];
+      return more.join("");
+    }
+  }
+};
+
 /** The words of an inline, its chips' quieter ones too. */
 export const inlineWords = (inline: MetalInline): string =>
   typeof inline === "string"
     ? inline
-    : inline.map((span) => (typeof span === "string" ? span : span.t + (span.after ?? ""))).join("");
+    : inline
+        .map((span) =>
+          typeof span === "string" ? span : span.t + (span.after ?? "") + (span.piece ? pieceWords(span.piece) : ""),
+        )
+        .join("");
 
 /** Every word `md` draws, in order; a card's own words are not a reply's. */
 export function blockWords(md: readonly MetalBlock[]): string[] {
@@ -396,6 +524,11 @@ export function blockWords(md: readonly MetalBlock[]): string[] {
       case "h":
       case "w":
         return [inlineWords(block.i)];
+      case "paste":
+        return [block.label ?? "", block.t];
+      case "strip":
+        // The others are not among the prompt's words.
+        return block.look === "picks" ? block.pieces.map(pieceWords) : [];
       case "q":
         return blockWords(block.c);
       case "l":
@@ -411,6 +544,17 @@ export function blockWords(md: readonly MetalBlock[]): string[] {
         return [];
     }
   });
+}
+
+/** The words of each prompt's bubble as the app has them and as the page draws them, their spaces left out. */
+export async function bubbleWords(pane: MarkdownPane): Promise<{ app: string[]; page: string[] }> {
+  const letters = (said: string) => said.replace(/\s+/g, "");
+  const app = pane.app.rows.filter((row) => row.k === "prompt");
+  const page = (await pane.drawn()).flatMap((line) => /^prompt(?: open)?: ([^]*)$/.exec(line)?.slice(1) ?? []);
+  return {
+    app: app.map(({ text, md = [] }) => letters(text ?? blockWords(md).join(""))),
+    page: page.map(letters),
+  };
 }
 
 const last = (scenario: SimScenario) => scenario.steps.length - 1;

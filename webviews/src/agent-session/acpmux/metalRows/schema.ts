@@ -79,7 +79,8 @@ export type MetalRow = {
   /** In an opened edits group: 16 px in, a hairline at its left (conversation.css `.cv-tool-group`). */
   inset?: true;
   text?: string;
-  /** What it draws, in place of `text`: the Markdown of a `text` or a `body`, a `prompt` with more than plain words, a `found`. */
+  /** What it draws, in place of `text`: the Markdown of a `text` or a `body`, a `prompt` with more than plain words, a `found`.
+   * Beside its `text`: of an output with a `raw`. */
   md?: MetalBlock[];
   /** Over a `prompt`'s bubble, at its right edge, top to bottom. */
   over?: MetalBand[];
@@ -99,8 +100,20 @@ export type MetalRow = {
   /**
    * Of a prompt that may be taller than 20 lines, which the app measures: the words of the line under it, closed and open.
    * `head`: it is folded whatever it measures, and its `text` is the start of its words until it is open. Of a `found`: `rows`.
+   *
+   * Of a call's output, with `tail`: past that many lines or characters only its end is drawn, under a "…", until it is open
+   * (conversation/toolOutputModel.ts `outputTail`). `text` is always all of it. The app cuts it and keeps whether it is open;
+   * but one with a `press` is Markdown that is cut now: the press opens or closes it, and its `md` is what it draws then.
    */
-  fold?: { more: string; less: string; head?: true; rows?: number };
+  fold?: {
+    more: string;
+    less: string;
+    head?: true;
+    rows?: number;
+    tail?: readonly [lines: number, chars: number];
+    press?: string;
+    open?: true;
+  };
   /** Of a thought's line: it is a title, and a blank line parts it from its `text`. Its time is `took`, at the line's right
    * end, open or closed. */
   heading?: true;
@@ -115,8 +128,13 @@ export type MetalRow = {
   /**
    * How a `field`'s value is drawn: `prose` wraps, `value` is one word or number, `tree` is indented JSON, `markdown` is
    * Markdown, its `md` with it. A `result` with `markdown` is Markdown's source; without it, it is an output's text.
+   * Of a `note` at an opened server call's cards: `name` is the call's own over them, `raw` the line under them that opens
+   * the call as it came, a `text`.
    */
-  look?: "prose" | "value" | "tree" | "markdown";
+  look?: "prose" | "value" | "tree" | "markdown" | "name" | "raw";
+  /** Of an output with `markdown`: the words of the line under its card that shows its `text` in place of its `md`, `wrap` then
+   * being its Wrap lines. Which of the two shows is the app's to keep. */
+  raw?: string;
   /**
    * Whether an opened card (a `diff`, a shell card, a call's output) wraps its long lines now. With it the card has
    * a Wrap lines button, action `wrap`, which flips every card of its kind; without, none, and its lines wrap.
@@ -217,4 +235,9 @@ export type MetalBatch = {
   find?: MetalFind;
 };
 
+/**
+ * `resync`: the app has not the list this batch is a change of, or cannot read it, and wants the whole of it. Once it says so
+ * of two lists in a row before it took a change of either, the page says `{gaveUp: true}` in place of a batch and sends no
+ * more of the chat until it is asked anew: its own transcript is the one to show.
+ */
 export type MetalReply = { resync?: boolean };

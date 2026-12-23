@@ -10,10 +10,11 @@ import {
   type MetalRowsHarness,
   type HarnessOptions,
 } from "../../../../test/support/metalRowsHarness";
-import { call, diff } from "../../../../test/support/metalCalls";
+import { call, diff, says } from "../../../../test/support/metalCalls";
 import { answersAlone, workshop, threeFiles } from "../../../../test/support/metalRowsPosts";
 import { RunInBackgroundContext } from "../conversation/runInBackground";
-import type { MetalRow } from "./schema";
+import { translate } from "../i18n";
+import type { MetalRow, MetalBatch } from "./schema";
 import { SCENARIOS } from "../sim/scenarios";
 import { SimBuilder, type SimScenario } from "../sim/script";
 import { JUMP_LATEST, JUMP_LATEST_SHOWN } from "../transcriptSelectors";
@@ -155,6 +156,56 @@ test("a page the app does not ask sends nothing, and one it asks sends the whole
   expect(pane.app.rows.filter((row) => row.k === "prompt")).toHaveLength(1);
 });
 
+/** A chat that goes on streaming, a step a chunk at its end. */
+const goesOn = () =>
+  new SimBuilder("goes on", "a reply that streams under a whole turn")
+    .prompt("Which beds are dry?")
+    .tool("look north")
+    .say("The north one.")
+    .turnEnd()
+    .prompt("And the others?")
+    .say("None of the others: they are all wet down to the roots since the rain of last night.", { chunks: 16 })
+    .build();
+const lists = (pane: MetalRowsHarness) => pane.app.batches.filter(({ n }) => n === 0).length;
+
+test("a list the app lost its place in goes whole once more, then only what changes", async () => {
+  const scenario = goesOn();
+  const pane = await chat(scenario);
+  let step = lastStep(scenario) - 14;
+  await pane.at(step);
+  for (const list of [2, 3]) {
+    pane.app.reads = () => {
+      pane.app.reads = undefined;
+      return "lost";
+    };
+    for (let chunk = 0; chunk < 6; chunk += 1) await pane.at((step += 1));
+    expect(lists(pane)).toBe(list);
+    expect(spoken(drawnWords(pane.app.rows))).toEqual(spoken(await pane.drawn()));
+  }
+  expect(pane.app.gaveUp).toBe(0);
+});
+
+test("an app that can read none of a chat's rows is sent them twice, told so, and no more until it asks anew", async () => {
+  const scenario = goesOn();
+  const lost = () => "lost" as const;
+  const unread = ({ n }: MetalBatch) => (n === 0 ? ("unread" as const) : undefined);
+  for (const reads of [lost, unread]) {
+    const pane = await chat(scenario);
+    pane.app.reads = reads;
+    for (let step = lastStep(scenario) - 14; step < lastStep(scenario) - 4; step += 1) await pane.at(step);
+    expect([lists(pane), pane.app.gaveUp]).toEqual([2, 1]);
+    const sent = pane.app.batches.length;
+    await pane.at(lastStep(scenario));
+    expect([pane.app.batches.length, pane.app.gaveUp]).toEqual([sent, 1]);
+    pane.app.reads = undefined;
+    await pane.ask(false);
+    await pane.ask(true);
+    expect(spoken(drawnWords(pane.app.rows))).toEqual(spoken(await pane.drawn()));
+    await pane.close();
+    open = undefined;
+  }
+});
+
 test("a failed turn's card comes with its words, and its Details opens from the app", async () => {
   const b = new SimBuilder("failed", "a turn that failed").prompt("Water the ferns.").tool("fill can");
   b.record("mux", "turn_end", { stopReason: "error" }, 200);
@@ -287,7 +338,6 @@ test("a card wraps by the reader's one choice for its kind, and a press in the a
   const b = new SimBuilder("wraps", "prose, code, a line of output and a table").prompt("Plan the beds.");
   call(b, "edit-1", { title: "Edit notes.md", kind: "edit" }, { content: [diff("/garden/notes.md", "a\n", "b\n")] });
   call(b, "edit-2", { title: "Edit beds.ts", kind: "edit" }, { content: [diff("/garden/beds.ts", "a\n", "b\n")] });
-  const says = (text: string) => ({ content: [{ type: "content", content: { type: "text", text } }] });
   const table = "bed    row    seeds\nnorth  1      40\nsouth  2      12";
   call(b, "run-1", { title: "dig", kind: "execute", rawInput: { command: "dig north" } }, says("dug"));
   call(b, "run-2", { title: "count", kind: "execute", rawInput: { command: "count seeds" } }, says(table));
@@ -390,7 +440,6 @@ test("an opened call has a card of its arguments and one of what came back, whoe
   const b = new SimBuilder("asks", "a call with arguments, one with no answer and an MCP server's").prompt(
     "Will it rain?",
   );
-  const says = (text: string) => ({ content: [{ type: "content", content: { type: "text", text } }] });
   const rawInput = { bed: "north", days: 3, tools: ["rake", "hose"], range: { from: "Monday", to: "Friday" } };
   call(b, "ask-1", { title: "forecast", kind: "other", rawInput }, says("Dry until Friday.\nThen rain."));
   call(b, "ask-2", { title: "remind", kind: "other", rawInput: { note: "Cover the **beds**" } }, {});
@@ -441,6 +490,41 @@ test("an opened call has a card of its arguments and one of what came back, whoe
     open = undefined;
   }
   expect(copied).toEqual([1, 2].flatMap(() => ["Dry until Friday.\nThen rain.", "Dry until Friday."]));
+});
+
+test("the lines at an opened server call's cards say which they are, and Raw opens to the call as it came", async () => {
+  const b = new SimBuilder("served", "a server's call").prompt("Will it rain?");
+  const tool = "mcp__weather__forecast";
+  const first = { title: tool, kind: "other", rawInput: { bed: "north" }, _meta: { claude: { tool } } };
+  call(b, "ask", first, says("Dry until Friday."));
+  const scenario = b.say("Rain on Friday.").turnEnd().build();
+  for (const markdown of [false, true]) {
+    const pane = await chat(scenario, { markdown });
+    await pane.at(lastStep(scenario));
+    await openAll(pane);
+    const cards = () => {
+      const { rows } = pane.app;
+      const reply = rows.filter((row) => row.k === "text").at(-1)!;
+      const name = rows.findIndex((row) => row.look === "name");
+      return rows.slice(name, rows.indexOf(reply));
+    };
+    const kinds = () => cards().map((row) => row.k);
+    expect(kinds()).toEqual(["note", "field", "result", "note"]);
+    const [name, , , raw] = cards();
+    expect(name).toMatchObject({ k: "note", label: tool });
+    expect(name!.toggle).toBeUndefined();
+    expect(raw).toMatchObject({ look: "raw", icon: "code", label: translate("subsession.raw") });
+    expect(raw!.open).toBeUndefined();
+    await pane.press(raw!.id, raw!.toggle);
+    expect(kinds()).toEqual(["note", "field", "result", "note", "text"]);
+    expect(cards()[3]).toMatchObject({ id: raw!.id, look: "raw", open: true });
+    expect(cards()[4]!.text).toStartWith(`\`${tool}\`\n\n**${translate("tools.mcp.request")}**\n\n\`\`\`\n`);
+    await pane.press(raw!.id, raw!.toggle);
+    expect(kinds()).toEqual(["note", "field", "result", "note"]);
+    expect(cards()[3]!.open).toBeUndefined();
+    await pane.close();
+    open = undefined;
+  }
 });
 
 test("an opened edit is a card a file, which says where it has no line numbers and where nothing changed", async () => {

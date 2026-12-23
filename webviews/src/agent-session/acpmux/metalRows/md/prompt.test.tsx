@@ -3,7 +3,7 @@ import { act } from "react";
 import { afterEach, expect, test } from "bun:test";
 import {
   BEDS,
-  blockWords,
+  bubbleWords,
   GATE,
   markdownPane,
   png,
@@ -43,12 +43,9 @@ async function chat(...sent: Parameters<typeof promptsChat>[0]): Promise<Markdow
 const gate: MetalPiece = { p: "pic", id: "gate", w: 213, h: 160, label: "gate.png", press: "pic:gate" };
 const beds: MetalPiece = { p: "pic", id: "beds", w: 480, h: 120, label: "beds.png", press: "pic:beds" };
 
-/** Each bubble's words as the app has them, and as the page draws them. */
-const said = ({ text, md }: MetalRow) => text ?? blockWords(md ?? []).join("");
-const letters = (words: string) => words.replace(/\s+/g, "");
 const sameWords = async (pane: MarkdownPane) => {
-  const page = (await pane.drawn()).flatMap((line) => /^prompt: ([^]*)$/.exec(line)?.slice(1) ?? []);
-  expect(prompts(pane).map((row) => letters(said(row)))).toEqual(page.map(letters));
+  const { app, page } = await bubbleWords(pane);
+  expect(app).toEqual(page);
 };
 
 test("a prompt's pictures stand where its bubble draws them", async () => {

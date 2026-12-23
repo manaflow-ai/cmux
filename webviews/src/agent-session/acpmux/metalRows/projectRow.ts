@@ -105,7 +105,7 @@ function prompt(row: AcpmuxRow, env: MetalEnv, date: AcpmuxRow | undefined): Dra
   const { content, press } = drawWords(bubble, row, words, env);
   return {
     parts: [bubble, ...status, ...under],
-    press: new Map(press && [[row.id, press]]),
+    press: new Map([[row.id, press]]),
     words: [{ id: row.id, text, content, options, streaming: false, messageAt: row.at }],
   };
 }

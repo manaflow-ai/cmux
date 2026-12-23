@@ -88,26 +88,70 @@ export type MetalPicture = {
  * Something sent with a prompt. `w`, `h`: the box it is drawn in, in points; a narrower line shows it smaller, whole.
  * - `pic`: a picture, whose bytes the app asks for by `id`. `label` is its tooltip, `press` opens the page's viewer on it.
  *   `failed`: it cannot be drawn, `label` says so in its box, and `word` tries again (`press`) when that can help.
+ * - `clip`: a video by its first frame, asked for as a picture is; no `id` while there is none. `time` is its length, `title`
+ *   its tooltip, and `press` opens the page's player. `word`: nothing could play it, in place of the play glyph.
+ * - `file`: its chip. Its name is `head` and `tail`, and only `head` is cut; `after` is its size. Only one with no file behind
+ *   it has a `press`: it opens to its words, a `paste` after its line.
+ * - `pick`: something picked on a page, alone in its strip: `n` its number there, else the pointer's icon. `head` is bold,
+ *   `tail` the rest of that row, `after` the row under it. A press opens the `report` it went as, and `less` closes it.
+ * - `notes`: the response annotations sent with it, alone in the first band.
  */
-export type MetalPiece = {
-  p: "pic";
-  id: string;
-  w: number;
-  h: number;
-  label: string;
-  press?: string;
-  as?: "failed";
-  word?: string;
-  badge?: MetalBadge;
-};
+export type MetalPiece =
+  | {
+      p: "pic";
+      id: string;
+      w: number;
+      h: number;
+      label: string;
+      press?: string;
+      as?: "failed";
+      word?: string;
+      badge?: MetalBadge;
+    }
+  | {
+      p: "clip";
+      id?: string;
+      w: number;
+      h: number;
+      label: string;
+      title: string;
+      time?: string;
+      word?: string;
+      press: string;
+    }
+  | {
+      p: "file";
+      icon: "doc" | "folder" | "key" | "archive";
+      head: string;
+      tail?: string;
+      after?: string;
+      title: string;
+      badge?: MetalBadge;
+      press?: string;
+      open?: true;
+    }
+  | {
+      p: "pick";
+      icon?: "pick";
+      n?: string;
+      head: string;
+      tail?: string;
+      after: string;
+      press: string;
+      open?: true;
+      report?: string;
+      less?: string;
+    }
+  | { p: "notes"; label: string };
 
 /**
  * Pieces with no place in the words: a wrapping row, its bottoms in line. `look`: whose gaps and margins it has.
  * - `images`: conversation.css `.cv-user__images`.
  * - `files`: `.cv-user__files`.
  * - `placed`: `.cv-user__inline-strip`, whose pieces keep the room around them that they have in a line.
+ * - `picks`: one pick, between the prompt's blocks and in its fold.
  */
-export type MetalBand = { look: "images" | "files" | "placed"; pieces: MetalPiece[] };
+export type MetalBand = { look: "images" | "files" | "placed" | "picks"; pieces: MetalPiece[] };
 
 /** The app a piece came from: its icon, asked for as a picture's bytes are, at the piece's top right corner. */
 export type MetalBadge = { id: string; title: string };
@@ -158,5 +202,7 @@ export type MetalBlock =
       count?: number;
       lines: { n?: number; t: string }[];
     }
-  /** At the end of a prompt's bubble, from its left edge, out of the prompt's fold. */
+  /** What another agent wrote and the person pasted, under `label`, or the words of an opened text file. Drawn as `w` is. */
+  | { b: "paste"; label?: string; t: string }
+  /** At the end of a prompt's bubble, from its left edge, out of the prompt's fold; but for its picks. */
   | ({ b: "strip" } & MetalBand);

@@ -8,6 +8,7 @@
 
 import { sliceWhole } from "../../../ui/wholeChars";
 import { agentText } from "../agentText";
+import type { Translate } from "../i18n";
 import type { PromptContentPart } from "../model";
 import { sentPromptFindText, sentUIPick } from "./sentUIPickModel";
 
@@ -211,6 +212,13 @@ export function oneBody<T extends { kind: string }>(
 /// (agentText.ts), which keeps its "Pasted from" line (ask-fa4c523fa8). Every other paste is the
 /// person's words, part of the body.
 export const agentPaste = (text: string) => agentText(text).signals.length > 0;
+
+/// "Pasted from Codex", over a paste another agent wrote; undefined for a person's.
+export function pastedFrom(t: Translate, text: string): string | undefined {
+  const { signals, from } = agentText(text);
+  if (!signals.length) return undefined;
+  return from ? t("transcript.pastedFrom", { name: from }) : t("transcript.pastedFromAgent");
+}
 
 /// A recorded prompt (its text and `user_message.pasted` ranges) as its bubble draws it: one body
 /// of its typed text and the person's pastes, a paste another agent wrote apart. The record kept

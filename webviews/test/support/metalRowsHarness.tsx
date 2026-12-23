@@ -91,6 +91,7 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
   const { SubagentClockContext } = await import("../../src/agent-session/acpmux/subagents/subagentGroupModel");
   const { MetalRowSource } = await import("../../src/agent-session/acpmux/metalRows/MetalRowSource");
   await import("../../src/agent-session/acpmux/metalRows/Source");
+  const { translate } = await import("../../src/agent-session/acpmux/i18n");
   const { readRow } = await import("../../src/agent-session/acpmux/metalRows/readRow");
   const { isBubble } = await import("../../src/agent-session/acpmux/metalRows/projectRow");
   const { rowKind } = await import("../../src/agent-session/acpmux/virtualTranscriptModel");
@@ -102,6 +103,11 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
     batches: [] as MetalBatch[],
     held: [] as MetalBatch["ops"],
     generation: 0,
+    next: 0,
+    /** Whether the app reads a post: `lost` asks for the list again, `unread` says nothing. */
+    reads: undefined as ((batch: MetalBatch) => "lost" | "unread" | undefined) | undefined,
+    /** Times the page said it sends no more. */
+    gaveUp: 0,
     /** What the page last said it draws over the transcript. */
     over: undefined as OverlayRect[] | undefined,
     /** Presses of the page's Jump to latest. */
@@ -120,15 +126,16 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
     }
     if (method !== "pane.metalRows") return Promise.resolve(host?.(method, params));
     if (params.jump) app.jumps += 1;
+    if (params.gaveUp) app.gaveUp += 1;
     if (params.batch === undefined) return Promise.resolve({});
     const batch = JSON.parse(params.batch as string) as MetalBatch;
     app.batches.push(batch);
-    if (batch.g !== app.generation) {
-      app.generation = batch.g;
-      app.rows = [];
-      app.held = [];
-      app.find = undefined;
-    }
+    const unread = app.reads?.(batch);
+    if (unread) return Promise.resolve({ resync: unread === "lost" });
+    if (batch.g !== app.generation)
+      Object.assign(app, { generation: batch.g, next: 0, rows: [], held: [], find: undefined });
+    if (batch.n !== app.next) return Promise.resolve({ resync: true });
+    app.next += 1;
     app.find = batch.find ?? app.find;
     app.held.push(...batch.ops);
     if (batch.part) return Promise.resolve({});
@@ -147,6 +154,7 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
   let last: ReturnType<typeof turnViewFrom> | undefined;
   let shape = "";
   let found: string[][] = [];
+  let rendered: string[] = [];
   let step = -1;
   let working = false;
   let since: number | undefined;
@@ -291,6 +299,8 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
     shape: () => shape,
     /** The cards of what a read or a search found among them, as `foundWords` says the app's. */
     found: () => found,
+    /** The words of each output among them that is drawn as Markdown. */
+    rendered: () => rendered,
     /** Every row as its own component draws it, read off the page (readRow.ts), in drawnWords' form. */
     async drawn(): Promise<string[]> {
       const page = dom.window.document.createElement("section");
@@ -323,9 +333,9 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
         const node = page.children[at]!;
         if (row.kind === "date")
           return isBubble(rows[at + 1]) ? [] : [{ id: "", v: 0, k: "note", date: node.textContent ?? "" }];
-        const read = readRow(node, { row, id: row.id, last: new Map(), now: Date.now() }).rows;
+        const read = readRow(node, { row, id: row.id, last: new Map(), now: Date.now(), t: translate }).rows;
         const date = rows[at - 1]?.kind === "date" ? page.children[at - 1]!.textContent : undefined;
-        const text = node.querySelector(".cv-reply, .cv-user__text")?.textContent ?? "";
+        const text = shownWords(node.querySelector(".cv-reply, .cv-user__text"));
         const open = node.querySelector(".cv-user__more")?.getAttribute("aria-expanded") === "true";
         if (isBubble(row))
           return [{ id: "", v: 0, k: "prompt", ...(date && { date }), text, ...(open && { open }) }, ...read];
@@ -348,6 +358,7 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
         .map((block) => block.getAttribute("data-wrap"));
       shape = `boxes ${boxes.join()}; files ${files.join()}; outputs wrap ${wraps.join()}`;
       found = [...page.querySelectorAll(".cv-filematches, .cv-filepeek")].map(cardWords);
+      rendered = [...page.querySelectorAll(".cv-tool-output__markdown")].map((output) => output.textContent);
       await act(async () => shown.unmount());
       return drawnWords(out);
     },
@@ -377,6 +388,13 @@ export type MetalRowsHarness = Awaited<ReturnType<typeof metalRowsHarness>>;
 export async function openAll(pane: MetalRowsHarness): Promise<void> {
   const shut = () => pane.app.rows.find((row) => (row.k === "head" || row.k === "line") && row.toggle && !row.open);
   for (let row = shut(); row; row = shut()) await pane.press(row.id, row.toggle);
+}
+
+/** The words of `node`; those of a chip's shut panel do not show. */
+function shownWords(node: Element | null): string {
+  const shown = node?.cloneNode(true) as Element | undefined;
+  for (const shut of shown?.querySelectorAll("[inert]") ?? []) shut.remove();
+  return shown?.textContent ?? "";
 }
 
 /** What the page's card of a read or a search says, a line each: `> ` before one that opens its file. */

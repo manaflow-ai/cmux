@@ -82,7 +82,8 @@ struct FoundRowTests {
         let last = try #require(Self.rows(view).last).block
         #expect(last.controls.map(\.action) == ["unfold"] && last.controls.first?.label == "Show all 5 files")
         let opened = try Self.view(try Self.item(md, fold: fold(true)))
-        #expect(opened.surface.viewport.frame().blocks.allSatisfy(\.bands.isEmpty))
+        let boxed = opened.surface.viewport.frame().blocks.contains { !$0.bands.isEmpty }
+        #expect(!boxed)
         let whole = try Self.height(opened)
         #expect(whole == 2 + 14 + 5 * file + foot)
         #expect(Self.rows(opened).last?.block.controls.map(\.label) == ["Show less"])

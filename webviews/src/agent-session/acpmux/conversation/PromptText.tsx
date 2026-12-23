@@ -16,6 +16,7 @@ import {
   type PasteRange,
   hasHugeTypedPart,
   looksLongPrompt,
+  pastedFrom,
   headParts,
   promptHead,
   recordedBody,
@@ -27,7 +28,6 @@ import { ExpandRow } from "./ExpandRow";
 import { SkillWordsContext } from "./skillWords";
 import { typedLook, typedWords } from "./typedText";
 import { Bot } from "./icons";
-import { agentText } from "../agentText";
 import { experimentArm } from "../../../experiments/experiment";
 import { sentPasteJoin } from "./sentPasteJoin.experiment";
 import { SentUIPicks } from "./SentUIPick";
@@ -333,12 +333,7 @@ export function PromptTyped({
 /// a megabyte lays out no more than a short one. model.ts estimates the same.
 export function PastedText({ text, collapsed, file }: { text: string; collapsed: boolean; file?: boolean }) {
   const t = useT();
-  const from = useMemo(() => {
-    if (file) return undefined;
-    const found = agentText(text);
-    if (!found.signals.length) return undefined;
-    return found.from ? t("transcript.pastedFrom", { name: found.from }) : t("transcript.pastedFromAgent");
-  }, [text, t, file]);
+  const from = useMemo(() => (file ? undefined : pastedFrom(t, text)), [text, t, file]);
   const shown = collapsed ? promptHead(text, HUGE_PROMPT_HEAD_CHARS) : text;
   return (
     // A cut head: the fold's measure of it may only confirm the fold (PromptText).

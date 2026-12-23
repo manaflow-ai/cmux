@@ -4,7 +4,7 @@ import { FileDoc, Folder } from "./conversation/icons";
 import type { AttachmentSource } from "./attachments";
 import { SourceBadge } from "./composer/SourceBadge";
 import { useSourceLabel, withSourceLabel } from "./composer/sourceBadgeModel";
-import { fileSizeLabel, shownFileSize } from "./fileAttachmentModel";
+import { fileLook, fileSizeLabel, shownFileSize } from "./fileAttachmentModel";
 import "../../ui/motion/motion.css";
 
 export type FileAttachmentInfo = {
@@ -32,15 +32,8 @@ export function FileAttachment({
   failure?: string;
 }) {
   const language = usePaneLanguage();
-  const folder = file.name.endsWith("/");
-  const type = file.name.split(".").at(-1)?.toLowerCase() ?? "";
-  const key = ["pem", "key", "p12", "pfx", "crt", "cer"].includes(type);
-  const archive = ["zip", "gz", "tgz", "tar", "7z"].includes(type);
-  // Flex clips only the head: the final stem and complete extension stay visible at narrow widths.
-  const chars = Array.from(file.name);
-  const tailLength = Math.max(8, type.length + 1);
-  const tail = chars.length > tailLength + 8 ? chars.slice(-tailLength).join("") : "";
-  const head = tail ? chars.slice(0, -tailLength).join("") : file.name;
+  const { type, icon, head, tail } = fileLook(file.name);
+  const folder = icon === "folder";
   const size = note ?? (folder ? undefined : fileSizeLabel(shownFileSize(file), language));
   const from = useSourceLabel(file.source);
   return (
@@ -55,7 +48,7 @@ export function FileAttachment({
         <span className="acpmux-file-chip__status">{statusIcon}</span>
       ) : folder ? (
         <Folder size={16} />
-      ) : key || archive ? (
+      ) : icon !== "doc" ? (
         <svg
           width="16"
           height="16"
@@ -67,7 +60,7 @@ export function FileAttachment({
           strokeLinejoin="round"
           aria-hidden="true"
         >
-          {key ? (
+          {icon === "key" ? (
             <>
               <circle cx="5.5" cy="5.5" r="3" />
               <path d="m7.7 7.7 5.8 5.8m-2-2 1.5-1.5m-3.5-.5L11 8.5" />
