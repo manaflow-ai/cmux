@@ -499,12 +499,17 @@ describe("turnRenderCache", () => {
   test("idle flush writes pending records in bounded chunks while explicit flush() drains all", async () => {
     const disk = createSimulatedDisk();
     const putSizes: number[] = [];
+    let resolveDrained: (() => void) | null = null;
+    const drained = new Promise<void>((resolve) => {
+      resolveDrained = resolve;
+    });
     const cache = new TurnRenderCache({
       backend: {
         ...disk,
         async putMany(records) {
           putSizes.push(records.length);
           await disk.putMany(records);
+          if (disk.store.size >= 25) resolveDrained?.();
         },
       },
       flushDelayMs: 1,
@@ -518,10 +523,7 @@ describe("turnRenderCache", () => {
         height: 80 + i,
       });
     }
-    const deadline = Date.now() + 2000;
-    while (disk.store.size < 25 && Date.now() < deadline) {
-      await new Promise((r) => setTimeout(r, 5));
-    }
+    await drained;
     expect(disk.store.size).toBe(25);
     expect(putSizes.length).toBeGreaterThanOrEqual(3);
     expect(Math.max(...putSizes)).toBeLessThanOrEqual(10);
