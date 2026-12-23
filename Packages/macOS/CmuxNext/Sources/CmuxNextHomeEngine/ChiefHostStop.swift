@@ -1,5 +1,6 @@
 public import CmuxNextAgentPane
 import CmuxNextCompat
+import CmuxNextDaemon
 import CmuxNextHomeModel
 import Darwin
 public import Foundation
@@ -34,6 +35,24 @@ public nonisolated enum ChiefHostStop {
         let mark = try? String(contentsOf: home.root.appendingPathComponent("state/host.handoff"), encoding: .utf8)
         let target = try? HomeRules.chiefBrain("handoff_target", HandoffRequest(runningPid: running, mark: mark)) as ChiefBrainPidReply
         guard let pid = target?.pid, signal(pid, SIGUSR1) else { return nil }
+        return pid
+    }
+
+    /// The brain can still be stale after its acpmux has been repaired separately.
+    /// Leave a live turn and its binding alone. The exit watch launches the next host.
+    static func deferForLogin(home: ChiefHome, daemonNeedsHandoff: Bool,
+                              isHost: (pid_t) -> Bool = isChiefHost,
+                              oldLogin: (pid_t) -> Bool? = DaemonLoginSession.confirmedMismatch(pid:),
+                              prepare: (pid_t) -> ((pid_t, Int32) -> Bool)? = AcpmuxChiefHandoff.idleSignal(pid:)) throws -> pid_t? {
+        guard let pid = runningHostPID(home: home, isChiefHost: isHost) else { return nil }
+        let old = oldLogin(pid)
+        guard old == true || daemonNeedsHandoff else { return nil }
+        guard old != nil, let signal = prepare(pid), oldLogin(pid) == old,
+              askToHandOffWhenIdle(home: home, isChiefHost: isHost, signal: { target, value in
+                  target == pid && signal(target, value)
+              }) == pid else {
+            throw DaemonError.launchFailed("Chief cannot hand off safely. Finish its work before using cmux chief shutdown.")
+        }
         return pid
     }
 

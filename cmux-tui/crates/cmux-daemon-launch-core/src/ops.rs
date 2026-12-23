@@ -360,6 +360,21 @@ pub fn call(op: &str, request: &Value) -> Result<Value, OpError> {
             )
         }
         // The version handoff.
+        // Both sides have to be confirmed graphical login sessions. Unknown,
+        // SSH and the Security framework's sentinel values never justify a handoff.
+        "outlived_login" => {
+            #[derive(Deserialize)]
+            struct Login {
+                app: Option<u32>,
+                owner: Option<u32>,
+            }
+            let r: Login = de(request)?;
+            let valid = |id: &u32| *id != 0 && *id != u32::MAX;
+            Ok(json!(matches!(
+                (r.app.filter(valid), r.owner.filter(valid)),
+                (Some(app), Some(owner)) if app != owner
+            )))
+        }
         "version_decision" => {
             let r: Decide = de(request)?;
             to_value(&handoff::version_decision(&r.running, r.bundled.as_ref()))

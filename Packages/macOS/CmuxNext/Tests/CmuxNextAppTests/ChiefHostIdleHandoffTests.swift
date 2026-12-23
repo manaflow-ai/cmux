@@ -20,6 +20,50 @@ struct ChiefHostIdleHandoffTests {
         return ChiefHome(root: root, isolated: false)
     }
 
+    @Test func aHostInAnOldLoginWaitsForItsTurnEvenIfAcpmuxIsAlreadyCurrent() throws {
+        let home = try home(lockPID: 4242, handoffPID: 4242)
+        var sent: [Int32] = []
+        let prepare: (pid_t) -> ((pid_t, Int32) -> Bool)? = { expected in
+            { pid, signal in
+                guard pid == expected else { return false }
+                sent.append(signal)
+                return true
+            }
+        }
+        for (hostOld, daemonOld) in [(true, false), (false, true), (false, false)] {
+            sent.removeAll()
+            let pid = try ChiefHostStop.deferForLogin(home: home, daemonNeedsHandoff: daemonOld,
+                                                      isHost: { _ in true }, oldLogin: { _ in hostOld }, prepare: prepare)
+            #expect(pid == (hostOld || daemonOld ? 4242 : nil))
+            #expect(sent == (hostOld || daemonOld ? [SIGUSR1] : []))
+        }
+    }
+
+    @Test func staleAcpmuxCannotSignalAnSSHOrUnknownHost() throws {
+        let home = try home(lockPID: 4242, handoffPID: 4242)
+        #expect(throws: (any Error).self) {
+            try ChiefHostStop.deferForLogin(home: home, daemonNeedsHandoff: true,
+                                           isHost: { _ in true }, oldLogin: { _ in nil },
+                                           prepare: { _ in Issue.record("unexpected signal preparation"); return nil })
+        }
+    }
+
+    @Test func staleMarkerOrChangedLoginNeverSignalsTheHost() throws {
+        for marker in [4141, 4242] {
+            let home = try home(lockPID: 4242, handoffPID: pid_t(marker))
+            var probeCount = 0
+            var signalled = false
+            #expect(throws: (any Error).self) {
+                try ChiefHostStop.deferForLogin(home: home, daemonNeedsHandoff: false, isHost: { _ in true },
+                    oldLogin: { _ in
+                        probeCount += 1
+                        return marker != 4242 || probeCount == 1
+                    }, prepare: { _ in { _, _ in signalled = true; return true } })
+            }
+            #expect(!signalled)
+        }
+    }
+
     @Test func aHostThatTakesTheHandoffIsAskedToHandOffWhenIdle() throws {
         let home = try home(lockPID: 4242, handoffPID: 4242)
         var sent: [(pid_t, Int32)] = []

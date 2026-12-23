@@ -52,6 +52,7 @@ pub(super) fn run(global: &GlobalArgs, chief_home: Option<&Path>) -> i32 {
         .and_then(|()| std::fs::write(&marker, "cmux chief shutdown\n"))
     {
         eprintln!("cmux: {}: {error}", marker.display());
+        return 1;
     }
     let brain = stop_brain(&home.host_lock(), BRAIN_STOP_LIMIT);
     match &brain {
@@ -144,15 +145,26 @@ fn timeout(pid: i32, limit: Duration) -> String {
 /// Stops the home's session daemon and its terminals (`daemon stop
 /// --end-terminals` on its socket); a daemon that does not run is fine.
 fn stop_daemon(global: &GlobalArgs, home: &ChiefHome) -> i32 {
-    let Ok(socket) = home.socket() else {
-        return 0;
+    let socket = match home.socket() {
+        Ok(socket) => socket,
+        Err(error) => {
+            eprintln!("cmux: {error}");
+            return 1;
+        }
     };
-    if std::os::unix::net::UnixStream::connect(&socket).is_err() {
-        return 0;
+    if let Err(error) = std::os::unix::net::UnixStream::connect(&socket) {
+        use std::io::ErrorKind;
+        if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) {
+            return 0;
+        }
+        eprintln!("cmux: {}: {error}", socket.display());
+        return 1;
     }
     let global = GlobalArgs {
         socket: Some(socket),
-        session: None,
+        // The lifecycle exchange must verify the named session as well as
+        // the socket before sending a shutdown fenced by pid and generation.
+        session: Some(home.session()),
         output: global.output,
         ..GlobalArgs::default()
     };

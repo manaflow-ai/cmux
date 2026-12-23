@@ -101,8 +101,8 @@ struct AcpmuxQuitProofTests {
         try #require(listen(fd, 4) == 0)
         try #require(fcntl(fd, F_SETFL, O_NONBLOCK) == 0)
         let handoff = AcpmuxChiefHandoff(environment: home.environment, chiefMuxHome: home.url.path)
-        let stopped = await handoff.handOffIfStale(waitFor: { false })
-        #expect(!stopped)
+        let stopped = try await handoff.handOffIfStale(waitFor: { false }, deferLogin: { nil })
+        #expect(stopped == .proceed)
         #expect(await handoff.handOffReplaced(waitFor: { false }) == .keep)
 
         let client = accept(fd, nil, nil)

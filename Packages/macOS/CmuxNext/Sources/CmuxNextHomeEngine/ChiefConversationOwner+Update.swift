@@ -4,9 +4,8 @@ import Foundation
 import os
 
 extension ChiefConversationOwner {
-    /// Whether this app hands its Chief owner off to its bundled build after an update, from what
-    /// the owner says of itself (`identify`'s `cli_path` and `build_commit`; cmux-next never
-    /// inspects another process). Only from a bundled binary (an external `CMUX_NEXT_TUI_BIN`
+    /// The update decision uses the path and commit that identify reported.
+    /// Only from a bundled binary (an external CMUX_NEXT_TUI_BIN
     /// would start as itself again), and only for an owner whose binary is no live build's own:
     ///
     /// - its file is gone (the app it ran from was deleted or moved away), or
@@ -44,18 +43,26 @@ extension ChiefConversationOwner {
     /// returned restart, fed the owner's events, finds it idle. Nil when no handoff is needed.
     static func restartIfReplaced(launcher: DaemonLauncher, connection: DaemonConnection,
                                   identity: DaemonIdentity, logger: Logger) async -> IdleOwnerRestart? {
-        guard await ownerReplaced(identity: identity, launcher: launcher) else { return nil }
+        let oldLogin = launcher.needsLoginHandoff(identity)
+        if !oldLogin {
+            guard await ownerReplaced(identity: identity, launcher: launcher) else { return nil }
+        }
         let pid = identity.pid
         let restart = IdleOwnerRestart(probe: OwnerIdleProbe(connection)) {
             // Only the owner this connection found replaced: another owner process after a
             // reconnect is not (the pid fence would refuse it anyway).
             guard await connection.identity?.pid == pid else { return false }
-            let started = await launcher.handOffForUpdate(identity: identity, using: connection)
-            logger.info("chief owner \(pid) runs a replaced build; hand off to this build: \(started ? "started" : "refused", privacy: .public)")
+            let started: Bool
+            if oldLogin {
+                started = await launcher.handOffForLogin(identity: identity, using: connection)
+            } else {
+                started = await launcher.handOffForUpdate(identity: identity, using: connection)
+            }
+            logger.info("chief owner \(pid) needs a handoff to this login or build: \(started ? "started" : "refused", privacy: .public)")
             return started
         }
         if await restart.attempt() == .waiting {
-            logger.info("chief owner \(pid) runs a replaced build and is busy; it hands off once it is idle")
+            logger.info("chief owner \(pid) is busy and will hand off once idle")
         }
         return restart
     }

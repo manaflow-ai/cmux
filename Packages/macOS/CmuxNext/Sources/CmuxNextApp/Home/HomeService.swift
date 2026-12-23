@@ -322,6 +322,7 @@ final class HomeService {
             observeActivation()
         }
         brain.ensure(asked: asked)
+        if asked { chief.wakeAfterExplicitOpen() }
     }
 
     /// The open session for `conversation`, loaded on first use and again once it left the live set.

@@ -82,6 +82,7 @@ public final class DaemonService {
     /// then hands it off. Its server-update toast is not shown, since the app restarts it already.
     /// Cleared when that handoff fails, so a daemon that stays gets its toast back.
     public private(set) var replacingDaemon: DaemonGeneration?
+    public private(set) var loginHandoffFailure: DaemonGeneration?
     @ObservationIgnored private var runTask: Task<Void, Never>?
     /// The running relaunch of kept tabs (`relaunchKeptLayoutIfNeeded`).
     @ObservationIgnored var keptLayoutRelaunch: Task<Void, Never>?
@@ -281,6 +282,7 @@ public final class DaemonService {
                 let outcome = await withTaskCancellationHandler { await prestart.outcome() } onCancel: { prestart.cancel() }
                 // The handoff check below keeps this daemon: its socket is the attachments' now, off the main actor.
                 if case .success(let (connection, identity)) = outcome,
+                   !launcher.needsLoginHandoff(identity),
                    case .keep = DaemonService.launchVersionCheck(identity: identity, bundled: await bundledBuild.value),
                    let endpoint = await connection.endpoint {
                     early.set(endpoint)
@@ -290,6 +292,14 @@ public final class DaemonService {
         }
         weak let weakSelf = self
         let handOff: @Sendable (DaemonConnection, DaemonIdentity) async -> Bool = { connection, identity in
+            if launcher.needsLoginHandoff(identity) {
+                let accepted = await launcher.handOffForLogin(identity: identity, using: connection)
+                if !accepted {
+                    await weakSelf?.noteLoginHandoffFailure(identity.generation)
+                    logger.error("The terminal server refused the login handoff. Keeping its terminals connected.")
+                }
+                return accepted
+            }
             let bundled = await bundledBuild.value
             var decision = DaemonService.launchVersionCheck(identity: identity, bundled: bundled)
             if case .restart = decision {
@@ -606,6 +616,10 @@ public final class DaemonService {
     /// The launch check is handing the daemon of `generation` off to the bundled build (``replacingDaemon``).
     func noteReplacing(_ generation: DaemonGeneration) {
         replacingDaemon = generation
+    }
+
+    private func noteLoginHandoffFailure(_ generation: DaemonGeneration) {
+        loginHandoffFailure = generation
     }
 
     /// That handoff failed or was refused: the daemon stays, so its update notice shows again.

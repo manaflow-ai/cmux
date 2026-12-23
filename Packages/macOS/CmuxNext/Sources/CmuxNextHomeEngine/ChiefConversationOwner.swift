@@ -105,6 +105,22 @@ public final class ChiefConversationOwner {
         await connection?.endpoint?.socketPath
     }
 
+    /// The same marker that suppresses the brain must also suppress the session
+    /// server's automatic ensure. Opening Home clears it through ChiefBrainKeeper.
+    nonisolated static func respectingShutdown(home: ChiefHome, provider: @escaping DaemonConnection.EndpointProvider)
+        -> DaemonConnection.EndpointProvider {
+        return {
+            guard !FileManager.default.fileExists(atPath: home.shutdownMarker.path) else {
+                throw DaemonError.daemonShutdown
+            }
+            return try await provider()
+        }
+    }
+
+    package func wakeAfterExplicitOpen() {
+        if connection == nil { wake.fire() }
+    }
+
     /// Ensures the owner and keeps a connection to it. Idempotent.
     public func start(bundle: Bundle = .main, environment: [String: String] = ProcessInfo.processInfo.environment,
                       debugTunablesFile: URL? = nil) {
@@ -137,7 +153,7 @@ public final class ChiefConversationOwner {
             retryWake: wake,
             terminalEnvironment: nil,
             clientHello: ClientHelloIdentity(installKey: launcher.configuration.installKey))
-        let provider = launcher.endpointProvider
+        let provider = Self.respectingShutdown(home: ownerHome, provider: launcher.endpointProvider)
         let wake = wake
         let logger = logger
         let home = home

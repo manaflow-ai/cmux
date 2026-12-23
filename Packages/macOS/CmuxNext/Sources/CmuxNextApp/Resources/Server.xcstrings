@@ -1,6 +1,137 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "server.loginHandoffFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The terminal server is still in your previous Mac login. Finish active work, then restart cmux-tui from the command palette."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يزال خادم الطرفية يعمل في جلسة Mac السابقة. أنهِ عملك الحالي، ثم أعد تشغيل cmux-tui من لوحة الأوامر."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminalski server još radi u prethodnoj sesiji na Macu. Završite posao pa ponovo pokrenite cmux-tui iz palete naredbi."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminalserveren kører stadig i din tidligere Mac-session. Afslut igangværende arbejde, og genstart cmux-tui fra kommandopaletten."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Terminalserver läuft noch in deiner vorigen Mac-Sitzung. Schließe laufende Arbeiten ab und starte cmux-tui über die Befehlspalette neu."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "El servidor de terminal sigue en tu sesión anterior del Mac. Termina el trabajo en curso y reinicia cmux-tui desde la paleta de comandos."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Le serveur de terminal utilise toujours votre session Mac précédente. Terminez les tâches en cours, puis redémarrez cmux-tui depuis la palette de commandes."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Il server del terminale usa ancora la sessione precedente del Mac. Completa il lavoro in corso, poi riavvia cmux-tui dalla tavolozza dei comandi."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ターミナルサーバーは以前の Mac ログインセッションで動作しています。作業を終えてから、コマンドパレットで cmux-tui を再起動してください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ម៉ាស៊ីនមេ​ស្ថានីយនៅតែដំណើរការក្នុងសម័យចូលប្រើ Mac មុនរបស់អ្នក។ សូមបញ្ចប់ការងារដែលកំពុងធ្វើ រួចចាប់ផ្ដើម cmux-tui ឡើងវិញពីផ្ទាំងបញ្ជា។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "터미널 서버가 아직 이전 Mac 로그인 세션에서 실행 중입니다. 작업을 마친 뒤 명령 팔레트에서 cmux-tui를 다시 시작하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminalserveren kjører fortsatt i forrige Mac-økt. Fullfør pågående arbeid og start cmux-tui på nytt fra kommandopaletten."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Serwer terminala nadal działa w poprzedniej sesji na Macu. Zakończ bieżącą pracę i uruchom ponownie cmux-tui z palety poleceń."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O servidor do terminal ainda está na sessão anterior do Mac. Conclua o trabalho em andamento e reinicie o cmux-tui pela paleta de comandos."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сервер терминала всё ещё работает в предыдущем сеансе на Mac. Завершите текущую работу и перезапустите cmux-tui из палитры команд."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เซิร์ฟเวอร์เทอร์มินัลยังคงทำงานในเซสชันการเข้าสู่ระบบ Mac ก่อนหน้า ทำงานปัจจุบันให้เสร็จแล้วเริ่ม cmux-tui ใหม่จากแผงคำสั่ง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminal sunucusu hâlâ önceki Mac oturumunuzda çalışıyor. Etkin işleri tamamlayıp komut paletinden cmux-tui uygulamasını yeniden başlatın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сервер термінала досі працює в попередньому сеансі на Mac. Завершіть поточну роботу та перезапустіть cmux-tui з палітри команд."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Máy chủ terminal vẫn đang chạy trong phiên đăng nhập Mac trước đó. Hãy hoàn tất công việc rồi khởi động lại cmux-tui từ bảng lệnh."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "终端服务器仍在上次登录 Mac 的会话中运行。请先完成当前工作，再从命令面板重启 cmux-tui。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "終端機伺服器仍在上次登入 Mac 的工作階段中執行。請先完成目前的工作，再從命令面板重新啟動 cmux-tui。"
+          }
+        }
+      }
+    },
     "server.menuBar.accessibility": {
       "extractionState": "manual",
       "localizations": {

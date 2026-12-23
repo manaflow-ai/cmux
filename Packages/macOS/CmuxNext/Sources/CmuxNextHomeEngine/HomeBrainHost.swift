@@ -252,6 +252,9 @@ public nonisolated struct HomeBrainHost: Sendable {
         // token file keeps its binding; else a token is minted and a host launched, and on the
         // app's acpmux the host's lock names its pid, so the next start does not take it for an old one.
         let chiefHome = ChiefHome(root: muxHome, isolated: false)
+        if let pid = try ChiefHostStop.deferForLogin(home: chiefHome, daemonNeedsHandoff: false) {
+            return .reusedRunningHost(pid: pid)
+        }
         // Swift's `if usesAppAcpmux, let acpmux` took the app's-acpmux path only with an acpmux; the
         // rules get that, so a missing acpmux takes the leave path as before.
         var state = StartState()
@@ -292,9 +295,11 @@ public nonisolated struct HomeBrainHost: Sendable {
             return .next(StartEvent(kind: "moved", ok: await ChiefAppAcpmuxMove.leaveAppAcpmux(home: chiefHome)))
         case "handOffIfStale":
             guard let acpmux else { return .next(StartEvent(kind: "handOff", stale: false)) }
-            let stale = await AcpmuxChiefHandoff(environment: acpmux, chiefMuxHome: muxHome.path)
-                .handOffIfStale(waitFor: { ChiefHostStop.askToHandOffWhenIdle(home: chiefHome) != nil })
-            return .next(StartEvent(kind: "handOff", stale: stale))
+            let stale = try await AcpmuxChiefHandoff(environment: acpmux, chiefMuxHome: muxHome.path)
+                .handOffIfStale(waitFor: { ChiefHostStop.askToHandOffWhenIdle(home: chiefHome) != nil },
+                                deferLogin: { try ChiefHostStop.deferForLogin(home: chiefHome, daemonNeedsHandoff: true) })
+            if case .watch(let pid) = stale { return .finished(.reusedRunningHost(pid: pid)) }
+            return .next(StartEvent(kind: "handOff", stale: stale == .restartHost))
         case "stopHost":
             return .next(StartEvent(kind: "stopped", pid: await ChiefHostStop.stop(home: chiefHome)))
         case "waitForExit":

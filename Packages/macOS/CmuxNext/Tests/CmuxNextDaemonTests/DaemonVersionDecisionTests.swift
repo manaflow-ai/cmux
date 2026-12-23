@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Testing
 @testable import CmuxNextDaemon
@@ -7,6 +8,42 @@ import Testing
 struct DaemonVersionDecisionTests {
     private func decide(_ running: DaemonBuildStamp, _ bundled: DaemonBuildStamp?) -> DaemonVersionDecision {
         DaemonLauncher.versionDecision(running: running, bundled: bundled)
+    }
+
+    @Test func sshUnknownAndUnrelatedProcessesAreNeverLoginHandoffTargets() {
+        var token = audit_token_t()
+        token.val.1 = 501
+        token.val.5 = 4242
+        token.val.6 = 100023
+        func stale(pid: Int32 = 4242, uid: UInt32 = 501, graphic: UInt32?) -> Bool {
+            DaemonLoginSession.confirmedMismatch(pid: pid, token: token, uid: uid, lookup: { $0 == .max ? 100838 : graphic }) == true
+        }
+        #expect(stale(graphic: 100023))
+        #expect(!stale(graphic: nil))
+        #expect(!stale(graphic: 100024))
+        #expect(!stale(uid: 502, graphic: 100023))
+        #expect(!stale(pid: 4141, graphic: 100023))
+    }
+
+    @Test func loginRepairRequiresTwoDifferentKnownGuiLoginsAndThisLaunchersSession() {
+        #expect(DaemonLoginSession.outlived(app: 100838, owner: 100023))
+        #expect(!DaemonLoginSession.outlived(app: 100838, owner: 100838))
+        #expect(!DaemonLoginSession.outlived(app: nil, owner: 100023))
+        #expect(!DaemonLoginSession.outlived(app: 100838, owner: nil))
+        #expect(!DaemonLoginSession.outlived(app: 100838, owner: .max))
+        #expect(!DaemonLoginSession.outlived(app: 100838, owner: 0))
+        for session in ["cmux-app", "cmux-chief-test"] {
+            let launcher = DaemonLauncher(configuration: .init(binary: URL(fileURLWithPath: "/test/cmux"),
+                                                               session: session, binaryIsBundled: true), environment: { [:] })
+            var identity = DaemonIdentity(session: session, pid: 4242, generation: DaemonGeneration(rawValue: "login"))
+            #expect(launcher.needsLoginHandoff(identity, probe: { $0 == 4242 }))
+            #expect(!launcher.needsLoginHandoff(identity, probe: { _ in false }))
+            identity.session = "other"
+            #expect(!launcher.needsLoginHandoff(identity, probe: { _ in true }))
+            identity.session = session
+            identity.pid = 0
+            #expect(!launcher.needsLoginHandoff(identity, probe: { _ in true }))
+        }
     }
 
     /// Two packaged builds: `build_id` is the stamped commit.
