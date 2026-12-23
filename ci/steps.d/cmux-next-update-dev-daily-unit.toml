@@ -1,0 +1,26 @@
+# cmux-next.yml update-dev-daily.sh unit suite:
+# runs tests/test_cmux_next_update_dev_daily.py directly in the step-table linux job.
+[step.cmux-next-update-dev-daily-unit]
+job = "linux"
+# reads_diff = false: pure-tree Python unittest suite exercising scripts/cmux-next/update-dev-daily.sh with temp-dir stand-ins; never reads git diff or HEAD^1.
+reads_diff = false
+tier = "pr"
+land_gate = false
+pr_scope = false
+alone = false
+timeout = 180
+title = "cmux-next update-dev-daily unit tests"
+about = "run tests/test_cmux_next_update_dev_daily.py from cmux-next.yml"
+needs = []
+inputs = [
+  "ci/steps.d/cmux-next-update-dev-daily-unit.toml",
+  "scripts/cmux-next/update-dev-daily.sh",
+  "tests/test_cmux_next_update_dev_daily.py",
+]
+ignore = [
+  "**/*.md",
+]
+run = """
+set -euo pipefail
+python3 tests/test_cmux_next_update_dev_daily.py
+"""
