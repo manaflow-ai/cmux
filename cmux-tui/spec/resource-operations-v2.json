@@ -8013,6 +8013,32 @@
       },
       "extra": false
     },
+    "TabLookup": {
+      "kind": "object",
+      "fields": {
+        "tab": {
+          "required": true,
+          "type": {
+            "kind": "resource_id",
+            "resource": "tab"
+          }
+        },
+        "status": {
+          "required": true,
+          "type": {
+            "kind": "enum",
+            "values": [
+              "open",
+              "reopenable",
+              "gone",
+              "unknown"
+            ]
+          },
+          "description": "`reopenable`: closed, and a closed group or a stash can bring it back under this id. `gone`: this session had it and nothing can. `unknown`: this session never had it."
+        }
+      },
+      "extra": false
+    },
     "ClosedDeleteResult": {
       "kind": "object",
       "fields": {
@@ -22297,6 +22323,53 @@
         "items": {
           "kind": "ref",
           "name": "ClosedItemSnapshot"
+        }
+      },
+      "errors": [
+        "operation.failed",
+        "origin.forbidden",
+        "resource.not_found",
+        "selector.ambiguous",
+        "selector.invalid",
+        "selector.not_found",
+        "validation.invalid"
+      ]
+    },
+    "closed.lookup": {
+      "class": "read",
+      "idempotency": "forbidden",
+      "target": "closed",
+      "ancestors": [
+        "machine",
+        "session"
+      ],
+      "params": {
+        "selectors": {
+          "machine": "required",
+          "session": "required"
+        },
+        "fields": {
+          "tabs": {
+            "required": true,
+            "type": {
+              "kind": "array",
+              "items": {
+                "kind": "resource_id",
+                "resource": "tab"
+              },
+              "min_items": 1,
+              "max_items": 1000
+            },
+            "description": "The tabs to look up. Only the verified cmux app may ask."
+          }
+        },
+        "extra": false
+      },
+      "result": {
+        "kind": "array",
+        "items": {
+          "kind": "ref",
+          "name": "TabLookup"
         }
       },
       "errors": [
