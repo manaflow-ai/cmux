@@ -725,13 +725,11 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
         .target(
             name: "CmuxNextHistoryPages",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
-                "CmuxNextBrowserAutomation",
                 "CmuxNextCompat",
                 "CmuxNextDesign",
                 "CmuxNextHistory",
                 "CmuxNextPages",
                 "CmuxNextSettings",
-                "CmuxNextStash",
                 "CmuxNextWakeups",
             ],
             resources: [
@@ -1445,7 +1443,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             name: "CmuxNextAgentCursor",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CmuxNextAgentCursorVisibility",
-                "CmuxNextDesign",
                 .product(name: "CmuxAgentCursor", package: "CmuxAgentCursor"),
                 .product(name: "CmuxAgentCursorKit", package: "CmuxAgentCursorKit"),
             ],
