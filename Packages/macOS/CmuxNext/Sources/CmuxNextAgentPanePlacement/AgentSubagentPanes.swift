@@ -44,6 +44,7 @@ public final class AgentSubagentPanes {
     public init() {}
 
     private static var sessions: [String: AgentSubagentPanes] = [:]
+    private var dropped = false
 
     /// The tracker identified by `id` (the app scopes this to the acpmux session and source chat).
     public static func session(_ id: String) -> AgentSubagentPanes {
@@ -53,10 +54,16 @@ public final class AgentSubagentPanes {
         return panes
     }
 
-    /// Drops idle trackers owned by source chat tab `source` when that chat tab closes.
-    /// Trackers of open chats (or with an open in flight) are never dropped.
+    /// Drops trackers owned by source chat tab `source` when that chat tab closes.
+    /// A tracker with an open in flight is marked dropped and removed once its final open settles.
     public static func drop(source: String) {
-        sessions = sessions.filter { $0.value.source != source || $0.value.opening != nil || !$0.value.queue.isEmpty }
+        for (key, panes) in sessions where panes.source == source {
+            if panes.opening == nil, panes.queue.isEmpty {
+                sessions[key] = nil
+            } else {
+                panes.dropped = true
+            }
+        }
     }
 
     /// The open tab of subagent `agent`; `isOpen` says whether a tab key still exists.
@@ -111,6 +118,9 @@ public final class AgentSubagentPanes {
         if focusOnceOpen == nil, !queue.contains(where: { $0.focus }) {
             stopWatching?()
             stopWatching = nil
+        }
+        if dropped, request == nil, opening == nil, queue.isEmpty {
+            Self.sessions = Self.sessions.filter { $0.value !== self }
         }
         return request
     }

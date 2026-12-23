@@ -13,6 +13,8 @@ enum WorkspaceUnreadMark {
     /// The value last sent per workspace id.
     private(set) static var sent: [String: Sent] = [:]
     private static var owners: [String: ObjectIdentifier] = [:]
+    private static var lastPrunedAt: ContinuousClock.Instant?
+    static let pruneThreshold = 64
 
     /// How long a throttled send counts as in flight. Typing asks for a clear
     /// on every keystroke until the echo lands; this sends one.
@@ -40,23 +42,28 @@ enum WorkspaceUnreadMark {
     static func set(_ marked: Bool, on workspaces: [WorkspaceModel], daemon: DaemonService, throttled: Bool = false,
                     now: ContinuousClock.Instant = .now) {
         guard daemon.supports(DaemonCapability.notificationMarkUnread.rawValue) else { return }
+        var didSend = false
         for workspace in workspaces {
             guard let key = workspace.key, needsSend(marked, workspace.markedUnread, last: sent[workspace.id], throttled: throttled, now: now) else { continue }
             sent[workspace.id] = (marked, now)
             owners[workspace.id] = ObjectIdentifier(daemon)
+            didSend = true
             daemon.send("set-workspace-metadata") { _ = try await $0.setWorkspaceMetadata(key, markedUnread: marked) }
         }
-        pruneConfirmed(in: daemon, now: now)
+        if didSend, sent.count > pruneThreshold, lastPrunedAt.map({ now - $0 >= echoWindow }) ?? true {
+            lastPrunedAt = now
+            pruneConfirmed(in: daemon, now: now)
+        }
     }
 
     /// Drops entries for `daemon` whose write has already echoed back (past `echoWindow`) or whose
-    /// workspace no longer exists, without ever dropping an un-echoed pending write.
+    /// workspace no longer exists, using O(1) indexed lookups without ever dropping un-echoed writes.
     static func pruneConfirmed(in daemon: DaemonService, now: ContinuousClock.Instant) {
         guard !sent.isEmpty else { return }
         let owner = ObjectIdentifier(daemon)
-        let live = Dictionary(daemon.store.workspaces.map { ($0.id, $0.markedUnread) }, uniquingKeysWith: { _, latest in latest })
+        let store = daemon.store
         for (id, entry) in sent where owners[id] == owner && now - entry.at >= echoWindow {
-            if let current = live[id], current != entry.marked { continue }
+            if let workspace = store.workspace(id: id), workspace.markedUnread != entry.marked { continue }
             sent[id] = nil
             owners[id] = nil
         }

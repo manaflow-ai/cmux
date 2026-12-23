@@ -228,7 +228,8 @@ final class WindowRecordSaver {
         let value = manager.registry.value
         let states = manager.states
         if !selectedTabsCache.isEmpty {
-            selectedTabsCache = selectedTabsCache.filter { states[$0.key] != nil }
+            let openIDs = Set(value.windows.lazy.filter(\.isOpen).map(\.id))
+            selectedTabsCache = selectedTabsCache.filter { openIDs.contains($0.key) }
         }
         let order = Dictionary(value.recency.enumerated().map { ($1, $0) }, uniquingKeysWith: min)
         return value.windows.compactMap { window in
@@ -259,7 +260,8 @@ final class WindowRecordSaver {
     /// after a switch reads no pane.
     private func selectedTabs(window: WindowRegistry.Window, in registry: WindowRegistry) -> [String: String] {
         guard let services, let memory = owner?.states[window.id]?.selection else { return [:] }
-        return selectedTabsCache[window.id, default: TabSelectionRecord()].tabs(
+        let record = window.isOpen ? selectedTabsCache[window.id, default: TabSelectionRecord()] : TabSelectionRecord()
+        return record.tabs(
             of: memory, workspaces: window.workspaceIDs, stores: services.machines.daemons.map(\.store),
             workspace: { services.workspace(id: $0) },
             // The registry names the first window that lists a workspace: this one's list only for another's.

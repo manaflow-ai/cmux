@@ -159,7 +159,13 @@ public final class SubagentTabTitles {
     /// shows the chat's other subagents in place, and its "Subagent of" pill goes back to the chat.
     /// Review of #28497 at 995299ff: the name bound at open stayed on the tab through those.
     /// While a shown subagent's name is loading, `keepingTitle` updates only the identity ink.
-    public func show(_ title: String?, inTab tab: String, tone: Int? = nil, keepingTitle: Bool = false, mark: String? = nil) {
+    public func show(_ title: String?, inTab tab: String, tone: Int? = nil, keepingTitle: Bool = false, mark: String? = nil,
+                     shown: (session: String, agent: String)? = nil) {
+        if let shown {
+            tabKeys[tab] = Self.key(shown.session, shown.agent)
+        } else if !keepingTitle, (title ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            tabKeys[tab] = nil
+        }
         if !keepingTitle {
             let trimmed = (title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             tabs[tab] = trimmed.isEmpty ? nil : String(trimmed.prefix(Self.limit))
