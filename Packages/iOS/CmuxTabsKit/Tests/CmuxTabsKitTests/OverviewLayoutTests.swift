@@ -191,6 +191,7 @@ struct OverviewLayoutTests {
     static let layouts = [
         Layout(name: "iPhone portrait", size: CGSize(width: 402, height: 874), top: 116, bottom: 136),
         Layout(name: "iPhone landscape", size: CGSize(width: 874, height: 402), leading: 62, trailing: 62, top: 60, bottom: 123),
+        Layout(name: "iPhone landscape, a tab bar too", size: CGSize(width: 874, height: 402), leading: 62, trailing: 62, top: 60, bottom: 177),
         Layout(name: "small iPhone", size: CGSize(width: 375, height: 667), top: 74, bottom: 102),
         Layout(name: "Duo outer portrait", size: CGSize(width: 466, height: 678), top: 82, bottom: 122),
         Layout(name: "Duo outer landscape", size: CGSize(width: 678, height: 466), trailing: 84, top: 82, bottom: 122),
@@ -253,12 +254,12 @@ struct OverviewLayoutTests {
         #expect(abs(g.cardAspect - 747.0 / 669) < 1e-9)
     }
 
-    /// Bars measured wrong (larger than the page) still leave a card: never under a third of the page.
+    /// Bars measured wrong (larger than the page) still leave a card: never under a sixth of the page.
     @Test func aCardIsNeverEmpty() {
         var g = proMax(count: 2)
         g.chromeTop = 900
         g.chromeBottom = 900
-        #expect(g.cardPageHeight >= 956.0 / 3 - 1e-9)
+        #expect(g.cardPageHeight >= 956.0 / 6 - 1e-9)
         #expect(g.cardPageBottom <= 956)
     }
 

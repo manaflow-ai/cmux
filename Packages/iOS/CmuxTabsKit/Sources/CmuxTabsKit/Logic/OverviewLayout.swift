@@ -64,8 +64,9 @@ struct OverviewLayout: Equatable, Sendable {
     var shownMinX: CGFloat { bandMinX }
     var shownWidth: CGFloat { bandWidth }
     var shownMinY: CGFloat { min(max(0, chromeTop), size.height / 3) }
-    /// Each bar takes at most a third of the page, so bars measured wrong still leave a card.
-    private var shownHeight: CGFloat { max(0, size.height - shownMinY - min(max(0, chromeBottom), size.height / 3)) }
+    /// The top bar takes at most a third of the page and what rests at its bottom half (a composer
+    /// and key row over a tab bar, on a landscape phone's 402 pt), so bars measured wrong still leave a card.
+    private var shownHeight: CGFloat { max(0, size.height - shownMinY - min(max(0, chromeBottom), size.height / 2)) }
     /// How far down its page a card shows over the page's whole width (`tabsKitCardAspect`, which a
     /// card's content reads at the page's own size).
     var cardPageAspect: CGFloat { size.width > 0 ? cardPageBottom / size.width : 1 }
