@@ -92,6 +92,7 @@ public final class HomeSidebarSource {
     @ObservationIgnored private let chiefRoster: @MainActor () -> HomeChiefRoster
     /// Each Chief's own name by its conversation (the user renamed it), over the title its row has.
     @ObservationIgnored private let chiefNames: @MainActor () -> [ConversationID: String]
+    @ObservationIgnored private let timeFormatters = HomeListTimeFormatterCache()
     public var query = ""
     public private(set) var pins = HomePins()
     /// Conversations shown unread by the user's Mark as Unread until they open or read them.
@@ -175,13 +176,15 @@ public final class HomeSidebarSource {
         guard !replies.isEmpty else {
             return HomeSidebarModel(rows: listed, pins: pins, me: me(), query: query, contacts: people(),
                                     unreadMarks: unreadMarks, chiefAvatars: chiefAvatars(), defaultChiefAvatar: defaultChiefAvatar(),
-                                    chiefHarnesses: chiefHarnesses(), chiefRoster: chiefRoster(), chiefNames: chiefNames(), now: now)
+                                    chiefHarnesses: chiefHarnesses(), chiefRoster: chiefRoster(), chiefNames: chiefNames(), now: now,
+                                    timeFormatters: timeFormatters)
         }
         let owned = HomeInboxMapping.ordered(replies.map(\.rows))
         let list = HomeInboxMapping(owned: owned, listed: listed, pins: pins, unreadMarks: unreadMarks)
         var model = HomeSidebarModel(ordered: list.rows.filter(shows), pinned: list.pinned, me: me(), query: query, contacts: people(),
                                      unreadMarks: list.unreadMarks, chiefAvatars: chiefAvatars(), defaultChiefAvatar: defaultChiefAvatar(),
-                                     chiefHarnesses: chiefHarnesses(), chiefRoster: chiefRoster(), chiefNames: chiefNames(), now: now)
+                                     chiefHarnesses: chiefHarnesses(), chiefRoster: chiefRoster(), chiefNames: chiefNames(), now: now,
+                                     timeFormatters: timeFormatters)
         model.cloudState = replies.compactMap(\.cloud).first { $0 != "not_asked" }
         return model
     }

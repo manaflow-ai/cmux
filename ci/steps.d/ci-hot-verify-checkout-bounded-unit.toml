@@ -1,0 +1,27 @@
+# ci-guards.yml hot-verify checkout bound unit suite:
+# runs tests/test_ci_hot_verify_checkout_bounded.py directly in the step-table linux job.
+[step.ci-hot-verify-checkout-bounded-unit]
+job = "linux"
+# reads_diff = false: pure-tree Python unittest suite validating timeout bounds in cmux-next-hot-verify.yml; never reads git diff or HEAD^1.
+reads_diff = false
+tier = "pr"
+land_gate = false
+pr_scope = false
+alone = false
+timeout = 180
+title = "Hot-verify checkout timeout bound unit tests"
+about = "run tests/test_ci_hot_verify_checkout_bounded.py from ci-guards.yml"
+needs = []
+inputs = [
+  "ci/steps.d/ci-hot-verify-checkout-bounded-unit.toml",
+  ".github/workflows/cmux-next-hot-verify.yml",
+  "scripts/ci/_vendor/**",
+  "tests/test_ci_hot_verify_checkout_bounded.py",
+]
+ignore = [
+  "**/*.md",
+]
+run = """
+set -euo pipefail
+PYTHONPATH="scripts/ci/_vendor${PYTHONPATH:+:$PYTHONPATH}" python3 tests/test_ci_hot_verify_checkout_bounded.py
+"""

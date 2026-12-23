@@ -3368,17 +3368,29 @@ def provision_zig(src_tree: Path, run=None) -> float:
     return round(time.monotonic() - started, 3)
 
 
+def _cargo_build_env() -> dict[str, str]:
+    lib_dir = str(Path(__file__).resolve().parents[1] / "lib")
+    if lib_dir not in sys.path:
+        sys.path.insert(0, lib_dir)
+    try:
+        import rust_cache_env
+        return rust_cache_env.apply_rust_cache_env(os.environ)
+    except Exception:
+        return dict(os.environ)
+
+
 def cargo_build_daemon(src_tree: Path, run=None) -> tuple[Path, float | None]:
     """cmux-tui built here with cargo. A build that stops for want of the pinned Zig installs it (provision_zig) and
     builds once more, so a person's first rust app try on a fresh Mac does not end at "install Zig". Returns the
     binary and the seconds the Zig install took (None when none was needed)."""
     run = run or subprocess.run
     argv = ["cargo", "build", "--release", "-p", "cmux-tui", "--bin", "cmux-tui"]
-    done = run(argv, cwd=src_tree / "cmux-tui", capture_output=True, text=True, timeout=3600)
+    env = _cargo_build_env()
+    done = run(argv, cwd=src_tree / "cmux-tui", env=env, capture_output=True, text=True, timeout=3600)
     zig_s = None
     if done.returncode != 0 and zig_pin_unmet(done.stderr):
         zig_s = provision_zig(src_tree, run=run)
-        done = run(argv, cwd=src_tree / "cmux-tui", capture_output=True, text=True, timeout=3600)
+        done = run(argv, cwd=src_tree / "cmux-tui", env=env, capture_output=True, text=True, timeout=3600)
     if done.returncode != 0:
         raise LookError(f"cargo build cmux-tui: {why_failed(done.stderr, 300)}")
     return src_tree / "cmux-tui/target/release/cmux-tui", zig_s

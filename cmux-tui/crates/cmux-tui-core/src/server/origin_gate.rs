@@ -207,7 +207,7 @@ pub(super) fn peer_session_id(_pid: u32) -> Option<u32> {
     None
 }
 
-/// `credential.mint` and `credential.rotate` require the verified frontend.
+/// `credential.mint`, `credential.rotate` and `closed.lookup` require the verified frontend.
 /// Unknown, terminal-bound and other local peers fail closed. Acpmux treats a
 /// mint refusal as non-fatal until the frontend can delegate mint authority.
 fn check_credential_owner(
@@ -217,10 +217,16 @@ fn check_credential_owner(
     actor: &Actor,
     presents_credential: bool,
 ) -> Result<(), ResourceError> {
-    if !matches!(operation, ResourceOperation::CredentialMint | ResourceOperation::CredentialRotate)
-    {
-        return Ok(());
-    }
+    let message = match operation {
+        ResourceOperation::CredentialMint | ResourceOperation::CredentialRotate => {
+            "minting and rotating launch credentials is for the owner's own connection only"
+        }
+        // The app asks for a helper, and only about tabs it gave that helper.
+        ResourceOperation::ClosedLookup => {
+            "looking up tabs by id is for the cmux app's own connection only"
+        }
+        _ => return Ok(()),
+    };
     let owner = matches!(actor, Actor::Frontend { .. });
     let local = mux.control_clients().is_unix(client) && !mux.is_remote_client(client);
     let principal = mux.conversation_principal(client) == crate::conversation_store::LOCAL_USER;
@@ -228,7 +234,7 @@ fn check_credential_owner(
         return Ok(());
     }
     Err(forbidden(
-        "minting and rotating launch credentials is for the owner's own connection only",
+        message,
         json!({"derived": "agent", "required": "user", "reason": "credential_owner_only"}),
     ))
 }
