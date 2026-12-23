@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51286020596",
+  "recorded_at": "2026-12-23T08:50:07Z",
+  "reason": "cmux-tui 3f617b5300c5 changes the image's cmux-tui (pinned a677269f67d1)",
+  "dry_run": false,
+  "cmux_tui": "3f617b5300c587b9abd2319482c7b02353ecb02e",
+  "fixes": [
+    {
+      "sha": "3f617b5300c587b9abd2319482c7b02353ecb02e",
+      "mergedAt": "2026-12-23T00:08:20-08:00",
+      "subject": "perf(acpmux): bound store parts/checkpoint caches and release pinned Arc handles on eviction and delete (#88010)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-23T08:50:07Z",
+    "snapshot_id": "sh-d81392565dd84a6eaee37cbda50bc395",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51286020596): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "bffc290f0aa4a59af73a30b5cdf14e62f42b0bfb",
+    "image": "cloud-native-auto-3f617b53-51286020596-1",
+    "revision": "ci-51286020596-1",
+    "at": "2026-12-23T08:50:07Z"
+  },
+  "rolled_back": false
+}
