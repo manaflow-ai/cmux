@@ -79,6 +79,18 @@ import UIKit
         }
     }
 
+    /// What a menu shows still updates it: picking another agent rebuilds the model menu.
+    @Test func aPickRebuildsTheModelMenu() throws {
+        let (_, creator, window) = try openComposer()
+        defer { window.isHidden = true }
+        let agent = "\(InlineTaskComposer.probe(creator)).agent"
+        let built = MenuBuildProbe.count(agent)
+        try #require(built > 0, "the open composer never built its model menu")
+        creator.taskDraft.picks = [TaskAgentPick(harness: "codex", name: "Codex", family: "codex")]
+        settle()
+        #expect(MenuBuildProbe.count(agent) > built, "the pick changed the chip and the model menu was not built again")
+    }
+
     /// The device picker stays in the open composer whatever the team's Macs are doing: one Mac,
     /// several, or all but one offline (Aziz, 2026-12-22: it was gone with one Mac online).
     @Test func theDevicePickerIsThereWithOneSeveralAndOfflineMacs() throws {
@@ -102,18 +114,6 @@ import UIKit
             #expect(model.macs.count == (only ? 1 : 2))
             #expect(model.macs.filter { $0.unavailable != nil }.map(\.id) == (only || online.count == 2 ? [] : ["mbp"]))
         }
-    }
-
-    /// What a menu shows still updates it: picking another agent rebuilds the model menu.
-    @Test func aPickRebuildsTheModelMenu() throws {
-        let (_, creator, window) = try openComposer()
-        defer { window.isHidden = true }
-        let agent = "\(InlineTaskComposer.probe(creator)).agent"
-        let built = MenuBuildProbe.count(agent)
-        try #require(built > 0, "the open composer never built its model menu")
-        creator.taskDraft.picks = [TaskAgentPick(harness: "codex", name: "Codex", family: "codex")]
-        settle()
-        #expect(MenuBuildProbe.count(agent) > built, "the pick changed the chip and the model menu was not built again")
     }
 }
 #endif

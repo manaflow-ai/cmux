@@ -342,6 +342,10 @@ import Testing
         #expect(draft.picks.count == 1)
         draft.chooseMac("mbp")
         #expect(draft.picks.isEmpty && draft.macID == "mbp")
+        // The Mac shown for a draft that names none, picked by name: its agents stay.
+        var unnamed = TaskDraft(prompt: "go", picks: [TaskAgentPick(harness: "claude")])
+        unnamed.chooseMac("mac-studio", keepingPicks: true)
+        #expect(unnamed.picks.count == 1 && unnamed.macID == "mac-studio" && unnamed.macPicked)
     }
 
     /// Aziz, 2026-12-22: "Bring back the device picker". It lists every Mac of the team: one that is

@@ -463,7 +463,11 @@ struct InlineTaskComposer: View {
         actions.paste.run = { _ in Task { await attaching.pastePhotos(loading: loading) } }
         actions.pick.run = { pick($0.harness, model: $0.model) }
         actions.effort.run = { level in if let harness = shownHarness { setEffort(level, harness) } }
-        actions.chooseMac.run = { creator.taskDraft.chooseMac($0) }
+        // The row already checked, on a draft that names no Mac: a pick of the Mac shown, which keeps
+        // the agent and folder shown with it.
+        actions.chooseMac.run = { id in
+            creator.taskDraft.chooseMac(id, keepingPicks: creator.taskDraft.macID == nil && id == mac?.id)
+        }
         actions.chooseFolder.run = { path in
             guard let mac else { return }
             // The person's own pick: no longer a held default.
