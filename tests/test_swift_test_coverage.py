@@ -200,7 +200,7 @@ bash scripts/ci/package-test-lane.sh suite Packages/Shared/Owned OtherTests,Owne
 """
 
     def test_run_by_may_be_a_step_file_that_runs_the_target(self):
-        """Pull requests into feat-cmux-next run Mac package tests from ci/steps.d, not from a workflow."""
+        """feat-cmux-next runs Mac package tests from ci/steps.d, in the post-merge batch, not from a workflow."""
         self.registry([{"package": "Packages/Shared/Filtered", "target": "FilteredTests", "not_run": "a b c d e"},
                        {"package": "Packages/Shared/Owned", "target": "OwnedTests", "run_by": "ci/steps.d/owned-swift.toml"}])
         self.assertIn("does not exist", coverage.check_tree(self.root)[0])
@@ -215,7 +215,7 @@ bash scripts/ci/package-test-lane.sh suite Packages/Shared/Owned OtherTests,Owne
                               ("suite Packages/Shared/Owned ", "suite Packages/Shared/Laned ", "with --filter OwnedTests"),
                               ("bash scripts", "# bash scripts", "with --filter OwnedTests"),
                               (', "Packages/Shared/Owned/**"', "", "does not run when the package changes"),
-                              ('job = "mac"', 'job = "mac"\nblocks = false', "does not block a pull request"),
+                              ('job = "mac"', 'job = "mac"\nblocks = false', "is advisory"),
                               ("[step.owned-swift]", "[other]", "is not a step file"),
                               ("[step.owned-swift]", "[step.owned-swift", "is not a step file")):
             with self.subTest(new=new):

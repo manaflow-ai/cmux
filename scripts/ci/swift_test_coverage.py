@@ -20,7 +20,8 @@ it. This script finds that class in two places:
          (`run_by`, checked: it triggers on pull_request and runs `swift test --package-path DIR`
          with no filter, or with `--filter` naming only that target; or it is a step file,
          ci/steps.d/NAME.toml, a blocking step whose inputs hold the package and which runs that
-         `swift test` or `package-test-lane.sh suite DIR` naming the target) or says why no PR check
+         `swift test` or `package-test-lane.sh suite DIR` naming the target; a `mac` step runs in the
+         post-merge batch, not on the pull request) or says why no PR check
          runs it (`not_run`).
   diff   (--base REV) a CmuxNext test target the change adds that no fast-tier.json swift entry
          covers is a warning: its first run is the tip suite on feat-cmux-next after merge, whose red
@@ -48,7 +49,7 @@ PACKAGE_LANE = "scripts/ci/package-test-lane.sh"
 CMUXNEXT = "Packages/macOS/CmuxNext"
 GRAPH = f"{CMUXNEXT}/ci-target-graph.json"
 FAST_TIER = "scripts/cmux-next/fast-tier.json"
-STEP_FILES = "ci/steps.d/"  # one pull request step per file, scripts/ci/ci_steps.py
+STEP_FILES = "ci/steps.d/"  # one step per file, scripts/ci/ci_steps.py
 LINUX_PACKAGES = "scripts/ci/swift-linux-packages.txt"
 
 # `.testTarget(` then its `name:` argument, comments allowed between them.
@@ -58,7 +59,7 @@ SWIFT_TESTS = re.compile(r"^\s*(?:@Test\b|func\s+test[A-Za-z0-9_]*\s*\()", re.M)
 
 FIX = ("add it to a runner (scripts/ci/swift-linux-packages.txt for Linux, PACKAGES in "
        "scripts/ci/package-test-lane.sh for the owned-Mac package lane) or list it in "
-       f"{REGISTRY} with run_by (the workflow or ci/steps.d/ step file that runs it on pull requests) or not_run (why none does)")
+       f"{REGISTRY} with run_by (the workflow that runs it on pull requests, or its ci/steps.d/ step file) or not_run (why none does)")
 
 
 @dataclass(frozen=True)
@@ -177,7 +178,7 @@ def runs_whole_package_on_pr(root: Path, workflow: str, package: str, target: st
         except (KeyError, ValueError):  # TOMLDecodeError is a ValueError
             return f"{workflow} is not a step file (one [step.NAME])"
         if step.get("blocks") is False:
-            return f"{workflow} does not block a pull request (blocks = false)"
+            return f"{workflow} is advisory (blocks = false)"
         if f"{package}/**" not in step.get("inputs", ()):
             return f"{workflow} does not run when the package changes (no `{package}/**` in its inputs)"
         text = step.get("run", "")
