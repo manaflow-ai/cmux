@@ -13,6 +13,7 @@ import { KeepThoughtsContext } from "../conversation/transcriptDisclosureModel";
 import { useTranscriptView } from "../conversation/transcriptView";
 import { TurnActionsContext } from "../conversation/turnActions";
 import { FOLD_COUNTS_SWITCH } from "../conversation/turns";
+import { RenderPages } from "../conversation/renderCall";
 import { WaitingOnContext } from "../conversation/waitingOn";
 import { workingParts, WorkingCountsContext } from "../conversation/workingForModel";
 import { usePaneLanguage, useT } from "../i18n";
@@ -24,12 +25,14 @@ import { PromptMarksSession } from "../threadMinimap/promptMarks";
 import { drawnNow, drawnPulse, subscribeDrawnNow } from "../transcript/drawnNow";
 import { SessionCwdContext } from "../turnChanges/sessionRows";
 import { useAppKeys } from "./appKeys";
+import { AppCards } from "./AppCards";
 import { AppCharts } from "./AppCharts";
 import { AppEdit, AppTimeline, AppReply } from "./AppEdit";
 import { AppHover } from "./AppHover";
 import { AppNotes } from "./AppNotes";
 import { onMetalPress, onMetalInk, onMetalPics, onMetalMath, onMetalMenu } from "./asked";
 import { CapturedRow, type Reads } from "./CapturedRow";
+import { Cards } from "./cards";
 import { Charts, isChartPic, type ChartView } from "./charts";
 import { Clips, type Playing } from "./clips";
 import { readPageColors, watchPageColors } from "./colors";
@@ -38,6 +41,7 @@ import type { Capture, MetalEnv, MetalTurnEnv } from "./drawn";
 import { useLooking } from "./find";
 import type { Reveal } from "./go";
 import { Ink } from "./ink";
+import type { OwnMedia } from "./md/reading";
 import { readLook, watchLook } from "./look";
 import { useRightClick } from "./rightClick";
 import { RowSource } from "./RowSource";
@@ -155,10 +159,12 @@ export default function Source(props: SourceProps) {
         setChart,
       ),
   );
+  const [cards] = useState(() => new Cards(() => source.answered()));
+  const media = useMemo(() => ({ pictures, clips, charts, cards }), [pictures, clips, charts, cards]);
   const { promptImage } = useContext(TurnActionsContext);
   useLayoutEffect(() => pictures.readBy(promptImage), [pictures, promptImage]);
   const { lay, box, editing } = useEditing(rows);
-  const env = useMetalEnv(props, pictures, clips, charts, lay, box);
+  const env = useMetalEnv(props, media, lay, box);
   // The rows as the transcript shows them: it draws a chunk of the running turn that the pane does not.
   const update = useEffectEvent(() =>
     source.update(drawnNow(rows), {
@@ -283,6 +289,7 @@ export default function Source(props: SourceProps) {
           />
         ))}
       </PromptMarksSession.Provider>
+      <AppCards cards={cards} />
       {editing?.kind === "edit" && <AppEdit key={editing.id} {...editing} />}
       {editing?.kind === "reply" && <AppReply key={editing.id} {...editing} />}
       {editing?.kind === "timeline" && <AppTimeline key={editing.id} {...editing} />}
@@ -312,14 +319,12 @@ const recordsOf = (client: SourceProps["client"]) => (id: string) => client?.cur
 /// What the rows' components read around them, for the rows drawn without one (projectRow.ts).
 function useMetalEnv(
   props: SourceProps,
-  pictures: Pictures,
-  clips: Clips,
-  charts: Charts,
+  media: OwnMedia,
   lay: MetalEnv["lay"],
   box: EditBox | undefined,
 ): Omit<MetalEnv, "folds" | "turnOpen" | "toggleTurn"> {
   const { sessionId, client } = props;
-  const words = useMetalMarkdown(props, pictures, clips, charts);
+  const words = useMetalMarkdown(props, media);
   const t = useT();
   const language = usePaneLanguage();
   const view = useTranscriptView(sessionId);
@@ -330,6 +335,7 @@ function useMetalEnv(
   const countsWork = useExperimentSwitch(FOLD_COUNTS_SWITCH);
   const { fork, forkSeq, forkAny, canSendPromptAgain } = useContext(TurnActionsContext);
   const messages = useContext(PresentationContext) === "messages";
+  const renders = useContext(RenderPages);
   const waiting = useContext(WaitingOnContext);
   const reconnecting = useContext(LiveReconnectingContext);
   const counts = useContext(WorkingCountsContext);
@@ -352,9 +358,10 @@ function useMetalEnv(
       sendsAgain,
       interrupted,
       workingLabels,
+      renders,
       capacityTurn: capacityWait && ((turnId) => waitsFor(capacityWait, turnId)),
     }),
-    [forks, messages, sendsAgain, interrupted, workingLabels, capacityWait],
+    [forks, messages, sendsAgain, interrupted, workingLabels, renders, capacityWait],
   );
   return useMemo(
     () => ({

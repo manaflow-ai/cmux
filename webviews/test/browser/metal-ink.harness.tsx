@@ -1,11 +1,13 @@
 // l10n-allow-file: test fixture prompts and replies, not shipped UI.
 // The page's transcript with the app's row source beside it, as App.tsx mounts them, for what the app asks of a real
-// browser (metal-ink.browser.test.ts, metal-charts.browser.test.ts, metal-hover.browser.test.ts): `show` draws a chat of some
-// edits, replies and messages of the chat `SENDER`, in a page that lists it and `CHAT`, which the open one started,
-// `press` is a press in the app, `ink` asks for colours and waits for them, and `drawn` reads the colours the page's own
-// cards have; `math` asks for equations, and `sheet` shows one large, the page's own or as the app draws an answer;
-// `pictures` asks for charts, and `swap` puts one in the place of the page's own; `card` is the hover card that is up, at rest,
-// and `hovering` what the app was told of the page's.
+// browser (metal-ink.browser.test.ts, metal-charts.browser.test.ts, metal-hover.browser.test.ts, metal-cards.browser.test.ts):
+// `show` draws a chat of some edits, replies and messages of the chat `SENDER`, in a page that lists it and `CHAT`, which the open
+// one started, `press` is a press in the app, `ink` asks for colours and waits for them, and `drawn` reads the colours the page's
+// own cards have; `math` asks for equations, and `sheet` shows one large, the page's own or as the app draws an answer; `pictures`
+// asks for charts, and `swap` puts one in the place of the page's own; `card` is the hover card that is up, at rest, and
+// `hovering` what the app was told of the page's. At metal-cards/frame.html, where a preview has a frame as in the gallery, there
+// is a prompt under the transcript: `solo` leaves the transcript to the app alone, `stand` says where it left room for the page's
+// cards, and `moved` is how far the page scrolled it.
 import { useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { VirtualTranscript } from "../../src/agent-session/acpmux/App";
@@ -13,7 +15,12 @@ import { toggleTurnFold, turnViewFrom } from "../../src/agent-session/acpmux/con
 import { AcpmuxDirectClient } from "../../src/agent-session/acpmux/direct";
 import strings from "../../src/agent-session/acpmux/generated/strings.json";
 import { paneLanguage, setPaneLanguage } from "../../src/agent-session/acpmux/i18n";
-import { METAL_ROWS_EVENT, type InkAsk, type MathAsk } from "../../src/agent-session/acpmux/metalRows/asked";
+import {
+  METAL_ROWS_EVENT,
+  type EditingAt,
+  type InkAsk,
+  type MathAsk,
+} from "../../src/agent-session/acpmux/metalRows/asked";
 import { applyOps } from "../../src/agent-session/acpmux/metalRows/diffRows";
 import { MetalRowSource } from "../../src/agent-session/acpmux/metalRows/MetalRowSource";
 import type {
@@ -25,6 +32,7 @@ import type {
 } from "../../src/agent-session/acpmux/metalRows/schema";
 import type { AcpmuxSnapshot } from "../../src/agent-session/acpmux/model";
 import { setNativeHost } from "../../src/agent-session/acpmux/native";
+import { TourStartContext } from "../../src/agent-session/acpmux/repoTour/tourBlockModel";
 import { defaultRegistry } from "../../src/agent-session/acpmux/rows/registry";
 import { sessionEntry } from "../../src/agent-session/acpmux/sessionList";
 import { SimBuilder } from "../../src/agent-session/acpmux/sim/script";
@@ -86,12 +94,23 @@ const pictures = new Map<string, MetalPic>();
 const files: Record<string, unknown>[] = [];
 /// The card the page says is up, each time it says so: its link's key, or that none is.
 const hovering: unknown[] = [];
+/// What the page said of its own cards, by the word of the app it was of, and how far it scrolled the app's transcript.
+const painted = new Map<number, Map<string, number>>();
+let moved = 0;
+let word = 0;
 /// The fonts the app was sent, once each can draw.
 const fonts = new Map<string, Promise<FontFace>>();
 setNativeHost((method, params) => {
   if (method === "pane.saveFile") return Promise.resolve(files.push(params) > 0);
   if (method === "pane.metalRows" && "hovering" in params) {
     hovering.push(params.hovering);
+    say();
+  }
+  if (method === "pane.metalRows" && params.live) {
+    const { n, drawn } = params.live as { n: number; drawn: { id: string; h: number }[] };
+    const heights = painted.get(n) ?? new Map<string, number>();
+    for (const { id, h } of drawn) heights.set(id, h);
+    painted.set(n, heights);
     say();
   }
   if (method !== "pane.metalRows" || typeof params.batch !== "string") return Promise.resolve(undefined);
@@ -104,6 +123,7 @@ setNativeHost((method, params) => {
   for (const ink of batch.ink ?? []) answers.set(placeOf(ink), ink);
   for (const math of batch.math ?? []) equations.set(equationOf(math), math);
   for (const pic of batch.pics ?? []) pictures.set(pic.id, pic);
+  if (batch.go && "by" in batch.go) moved += batch.go.by;
   for (const { name, data } of batch.fonts ?? []) {
     const font = new FontFace(appFont(name), `url(data:font/woff2;base64,${data})`);
     document.fonts.add(font);
@@ -115,6 +135,8 @@ setNativeHost((method, params) => {
 
 let snapshot: AcpmuxSnapshot | undefined;
 let now = 0;
+const prompts = location.pathname.endsWith("/frame.html");
+const startTour = () => Promise.resolve();
 
 function Pane() {
   const chat = useSyncExternalStore(
@@ -128,21 +150,28 @@ function Pane() {
     <div className="acpmux-shell">
       <div className="acpmux-main">
         <div className="acpmux-stage">
-          <VirtualTranscript
-            rows={rows}
-            sessionId="metal-ink"
-            working={false}
-            onToggleActivity={toggle}
-            expanded={folds}
-          />
-          <MetalRowSource
-            rows={rows}
-            expanded={folds}
-            sessionId="metal-ink"
-            registry={defaultRegistry}
-            onToggleActivity={toggle}
-          />
+          <TourStartContext.Provider value={startTour}>
+            <VirtualTranscript
+              rows={rows}
+              sessionId="metal-ink"
+              working={false}
+              onToggleActivity={toggle}
+              expanded={folds}
+            />
+            <MetalRowSource
+              rows={rows}
+              expanded={folds}
+              sessionId="metal-ink"
+              registry={defaultRegistry}
+              onToggleActivity={toggle}
+            />
+          </TourStartContext.Provider>
         </div>
+        {prompts && (
+          <div className="acpmux-dock">
+            <textarea id="prompt" style={{ height: 60, margin: 0 }} />
+          </div>
+        )}
       </div>
     </div>
   );
@@ -153,8 +182,14 @@ const tell = (detail?: Record<string, unknown>) =>
 
 /// Draws a chat of a turn for each reply, the edits in the first, and has the app ask for its rows. Shown again, it has
 /// the replies it had and more: a row that is new to the page is what draws.
-async function show(edits: InkEdit[], ...replies: InkSaid[]): Promise<void> {
-  const b = new SimBuilder("ink", "edits and a reply with code").prompt("Plan the beds.");
+const show = (edits: InkEdit[], ...replies: InkSaid[]) => turns(edits, undefined, replies);
+/// The same of a chat that another agent began with `message`.
+const answer = (message: string, ...replies: InkSaid[]) => turns([], message, replies);
+
+async function turns(edits: InkEdit[], message: string | undefined, replies: InkSaid[]): Promise<void> {
+  const b = new SimBuilder("ink", "edits and a reply with code");
+  if (message === undefined) b.prompt("Plan the beds.");
+  else b.incoming(message, { kind: "agent_message", fromName: "shed" });
   edits.forEach(({ path, from, to }, at) =>
     call(b, `edit-${at}`, { title: `Edit ${path}`, kind: "edit" }, { content: [diff(path, from, to)] }),
   );
@@ -173,8 +208,24 @@ async function show(edits: InkEdit[], ...replies: InkSaid[]): Promise<void> {
   say();
   document.documentElement.dataset.metalRows = "page md";
   tell();
-  const turns = () => app.rows.filter((row) => row.k === "prompt" || row.k === "received").length;
-  await until(() => turns() === Math.max(1, replies.length) && app.rows.at(-1)!.k === "end" && !app.open);
+  const begun = () => app.rows.filter((row) => row.k === "prompt" || row.k === "received").length;
+  await until(() => begun() === Math.max(1, replies.length) && app.rows.at(-1)!.k === "end" && !app.open);
+}
+
+/// Whether the app alone draws the transcript.
+function solo(on: boolean): void {
+  if (on) document.documentElement.dataset.metalTranscript = "solo";
+  else delete document.documentElement.dataset.metalTranscript;
+}
+
+/// The app's transcript came to rest with room for the page's cards `at`; how tall each is, once each is painted there.
+async function stand(at: EditingAt[]): Promise<{ id: string; h: number }[]> {
+  word += 1;
+  const n = word;
+  tell({ live: { n, rests: false, at: [] } });
+  tell({ live: { n, rests: true, at } });
+  await until(() => at.every(({ id }) => painted.get(n)?.has(id)));
+  return at.map(({ id }) => ({ id, h: painted.get(n)!.get(id)! }));
 }
 
 /// A press in the app on row `id`'s disclosure.
@@ -305,6 +356,12 @@ createRoot(root).render(
 
 const page = {
   show,
+  answer,
+  solo,
+  stand,
+  /// How tall the page said its cards are where they stand now.
+  painted: () => [...(painted.get(word) ?? [])],
+  moved: () => moved,
   press,
   ink,
   drawn,

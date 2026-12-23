@@ -4,8 +4,8 @@
 // (md/schema.ts), else a reply is its source. The same event with a detail is a press in the app, `{id, action, from?}`,
 // where its reader is, `{following}`, `{reader}` and `{top, within}`, the blocks of code it wants the colours of, `{ink}`, the
 // pictures it wants, `{pics}`, the equations, `{math}`, a right-click, `{menu}`, the box it left for the editor of a prompt,
-// `{editing}`, where the unread line is, `{unread}`, which link or chip the pointer is on, `{hover}`, or what is done to a comment on a reply's words: `{annotate}`, `{note}`,
-// `{noted}` and `{noteAside}`.
+// `{editing}`, those it left for the cards the page draws, `{live}`, where the unread line is, `{unread}`, which link or chip the
+// pointer is on, `{hover}`, or what is done to a comment on a reply's words: `{annotate}`, `{note}`, `{noted}` and `{noteAside}`.
 import { appRect, type AppRect } from "./appRect";
 
 export const METAL_ROWS_EVENT = "cmux-metal-rows";
@@ -56,8 +56,10 @@ export type HoverAsk = {
   card?: HoverPlace | undefined;
 };
 
-/** The box the app left in row `id` (`editing`): its left, top and width, in page px. */
+/** A box the app left for the page: that of row `id` (`editing`), or of card `id` (`live`). Its left, top and width, in page px. */
 export type EditingAt = { id: string; x: number; y: number; w: number };
+/** Where the cards near the reader stand now that the transcript does, down the transcript; `n` is another each time. */
+export type CardsAt = { n: number; at: EditingAt[] };
 
 const asked = (): string[] => globalThis.document?.documentElement.dataset.metalRows?.split(" ") ?? [];
 
@@ -141,10 +143,22 @@ export const onMetalMenu = (run: (asked: MenuAsk) => void): (() => void) =>
 /// not its row.
 export const onMetalEditing = (run: (at: EditingAt | undefined) => void): (() => void) =>
   onAsk(({ editing }) => {
-    if (editing === null) return run(undefined);
-    if (typeof editing !== "object") return;
-    const { id, x, y, w } = editing as Partial<EditingAt>;
-    if (typeof id === "string" && [x, y, w].every(Number.isFinite)) run({ id, x: x!, y: y!, w: w! });
+    const at = boxAt(editing);
+    if (at || editing === null) run(at);
+  });
+
+function boxAt(value: unknown): EditingAt | undefined {
+  const { id, x, y, w } = (value ?? {}) as Partial<EditingAt>;
+  return typeof id === "string" && [x, y, w].every(Number.isFinite) ? { id, x: x!, y: y!, w: w! } : undefined;
+}
+
+/// The places of the page's own cards, each time the transcript came to rest. As it starts to move the app only shuts its view
+/// over them (`rests: false`): they stay as they are.
+export const onMetalLive = (run: (said: CardsAt) => void): (() => void) =>
+  onAsk(({ live }) => {
+    const { n, rests, at } = (live ?? {}) as { n?: unknown; rests?: unknown; at?: unknown };
+    if (typeof n === "number" && rests === true && Array.isArray(at))
+      run({ n, at: at.flatMap((one) => boxAt(one) ?? []) });
   });
 
 export const onMetalAnnotate = (run: (asked: AnnotateAsk) => void): (() => void) =>

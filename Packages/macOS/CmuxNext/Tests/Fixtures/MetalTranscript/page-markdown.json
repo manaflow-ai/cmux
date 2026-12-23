@@ -393,9 +393,13 @@
       "b": "c",
       "lang": "cmux-render",
       "code": "<!doctype html><title>Garden</title><h1>Garden</h1>",
-      "label": "cmux-render",
+      "label": "Garden",
       "panel": true,
-      "as": "render"
+      "as": "render",
+      "live": {
+       "id": "assistant-123|0|code:render:51:1vi3ws7:1r6ljbf",
+       "h": 38
+      }
      }
     ],
     "above": 0
@@ -414,7 +418,11 @@
       "lang": "cmux-tour",
       "code": "{\"summary\": \"A small garden.\", \"modules\": [{\"path\": \"beds/\", \"about\": \"What grows\"}]}",
       "label": "cmux-tour",
-      "as": "tour"
+      "as": "tour",
+      "live": {
+       "id": "assistant-130|0|code:tour:85:1oltdcs:19vmpq0",
+       "h": 240
+      }
      }
     ],
     "above": 0
@@ -566,18 +574,14 @@
     "k": "text",
     "md": [
      {
-      "b": "i",
-      "items": [
-       {
-        "src": "https://example.com/shed.mp4",
-        "alt": "",
-        "kind": "video",
-        "as": "load",
-        "name": "shed.mp4",
-        "after": "example.com",
-        "word": "Load video"
-       }
-      ]
+      "b": "c",
+      "as": "video",
+      "lang": "",
+      "code": "https://example.com/shed.mp4",
+      "live": {
+       "id": "assistant-179|0|code:video:28:1d3n2nf:1osezfb",
+       "h": 30
+      }
      }
     ],
     "above": 0

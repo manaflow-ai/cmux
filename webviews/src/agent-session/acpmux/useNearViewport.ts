@@ -1,7 +1,7 @@
 // Lazy transcript content (videos, charts): true once an element comes within a screen of the
 // viewport, so a long transcript loads and draws only what is near the reader. Where there is no
 // IntersectionObserver it is true at once.
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 
 /// Where an element is from the viewport: `near` once it came within a screen of it (and from then
 /// on), `far` while the observer has said it is not, `unknown` before the observer's first answer.
@@ -27,4 +27,15 @@ export function useViewportReach(element: Element | null): ViewportReach {
 
 export function useNearViewport(element: Element | null): boolean {
   return useViewportReach(element) === "near";
+}
+
+/// Metal only (metalRows/AppCards.tsx): the reader sees another copy of the transcript's cards than its own rows have. Those are
+/// `apart`, out of sight with no frame and no player in them; `here` is the copy they see. Undefined: there is one.
+export const CardCopy = createContext<"here" | "apart" | undefined>(undefined);
+
+/// `useNearViewport`, for a card with a frame or a player in it.
+export function useFrameNear(element: Element | null): boolean {
+  const copy = useContext(CardCopy);
+  const near = useNearViewport(copy ? null : element);
+  return copy ? copy === "here" : near;
 }

@@ -5,6 +5,7 @@ import type { TranscriptView } from "../conversation/transcriptView";
 import { chooseDisclosure, disclosureOpen, type DisclosureLinks } from "../conversation/transcriptDisclosureModel";
 import type { ReferenceScope } from "../conversation/bareReferences";
 import type { WordOptions } from "../conversation/markdownReads";
+import type { RenderPage } from "../conversation/renderCall";
 import type { PromptContent } from "./md/prompt";
 import type { MetalActions } from "./actions";
 import type { AppRect } from "./appRect";
@@ -17,7 +18,8 @@ import type { Wraps } from "./wraps";
 
 export type Tool = NonNullable<AcpmuxActivity["tool"]>;
 
-/** What a turn's header and footer read that changes as turns run, apart from the rest: only they are redrawn. */
+/** What a turn's header, its footer and a render call's card read that changes as turns run, apart from the rest: only they are
+ * redrawn. */
 export type MetalTurnEnv = {
   /** The turn a footer may fork through (`TurnActions.fork`, `forkSeq`, `forkAny`). */
   forks: "any" | number | undefined;
@@ -30,6 +32,8 @@ export type MetalTurnEnv = {
   capacityTurn: ((turnId: string | undefined) => boolean) | undefined;
   /** What follows a running line's time (workingForModel.ts `workingParts`). */
   workingLabels: string;
+  /** Each render call's card, by its call (renderCall.ts `renderPages`). */
+  renders: ReadonlyMap<string, RenderPage> | undefined;
 };
 
 /** What the words of replies and prompts are drawn from; another object when any of it changed. */

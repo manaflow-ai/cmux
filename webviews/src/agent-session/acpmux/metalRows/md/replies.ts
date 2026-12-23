@@ -15,7 +15,7 @@ export class Replies {
    * for another call. */
   read(words: Words, row: string, env: MarkdownEnv, over: () => boolean): Reply | undefined {
     let reply = this.all.get(words.id);
-    if (!reply) this.all.set(words.id, (reply = new Reply(row)));
+    if (!reply) this.all.set(words.id, (reply = new Reply(row, words.id)));
     if (!reply.read({ ...words, env }, over)) return undefined;
     if (reply.waits) this.open.add(reply);
     else this.open.delete(reply);

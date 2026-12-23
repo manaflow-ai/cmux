@@ -5,6 +5,7 @@ import type { Translate } from "../../i18n";
 import type { SessionHoverStore } from "../../started/sessionHover";
 import type { Subsessions } from "../../subagents/subsessions";
 import type { FileKindIconArm } from "../../chips/fileKindIconModel";
+import type { Cards } from "../cards";
 import type { Charts } from "../charts";
 import type { Clips } from "../clips";
 import type { Pictures } from "../pictures";
@@ -19,11 +20,11 @@ export type MarkdownEnv = {
   /** A document opens in the side panel. */
   opensPanel: boolean;
   fileIcon: FileKindIconArm;
-  /** The pictures and the clips the prompts sent. */
-  pictures: Pictures;
-  clips: Clips;
-  charts: Charts;
-};
+} & OwnMedia;
+
+/** What the page draws, or reads the bytes of, for the app: the pictures and the clips the prompts sent, the charts, and the cards
+ * that are its own. */
+export type OwnMedia = { pictures: Pictures; clips: Clips; charts: Charts; cards: Cards };
 
 type Answer = { now: () => unknown; was: unknown };
 

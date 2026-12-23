@@ -295,6 +295,9 @@ function Block({
   }
 }
 
+/// One block alone, for a card that is drawn apart from its reply (metalRows/AppCards.tsx).
+export { Block as MarkdownBlock };
+
 /// A list item's image paths, as thumbnails under its text (a last item still arriving has none yet).
 function ItemThumbs({ text, opts, streaming }: { text: string; opts: InlineOptions; streaming: boolean }) {
   const named = itemMedia(text, opts, streaming);

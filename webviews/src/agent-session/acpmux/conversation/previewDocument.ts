@@ -7,7 +7,7 @@
 // A document that carries script never previews inline (InlinePreview.tsx): it opens in the side
 // panel, where Run is.
 // leo-workspace design/artifacts.md.
-import { ARTIFACT_POLICY, artifactNeedsRun } from "./artifactSandbox";
+import { ARTIFACT_POLICY, artifactFrameURL, artifactGallery, artifactNeedsRun } from "./artifactSandbox";
 import { artifactKind, type ArtifactKind } from "./artifactPreview";
 
 /// The frame's sandbox: scripts for the height reporter, and nothing else (no same-origin, top
@@ -97,6 +97,13 @@ export function inertDocument(html: string): string {
     });
 }
 
+/// Whether this page can draw a preview's frame: only the app's own and the gallery can, any other (the dev server) shows the source.
+export const previewFramed = (): boolean => artifactFrameURL() !== undefined || artifactGallery();
+
+/// Scripted as written, or after the inert rewrite (`passiveDocument`): it shows its source.
+export const previewScripted = (kind: "html" | "svg", code: string): boolean =>
+  artifactNeedsRun(code) || artifactNeedsRun(inlinePreviewHtml(kind, code));
+
 /// The inert document of script-free markup, or nil when the rewrite left it needing Run after all
 /// (`artifactNeedsRun` of the result, parsed as the frame would): only then may it go to a frame
 /// that allows inline script (the native artifact frame), since the rewrite is text, not a parse.
@@ -169,6 +176,24 @@ function svgLength(value: string | undefined): number | "fill" | undefined {
 /// agent-pane.artifact-panel#svg). `100cqw` is the card's width (`.cv-inline-preview` is the size
 /// container). Nil when the root's size is in a unit the card cannot resolve, or it has no aspect.
 export function svgPreviewHeight(code: string, min: number, max: number): string | undefined {
+  const svg = svgSize(code);
+  if (!svg) return undefined;
+  const room = `100cqw - ${FRAME_INSET_INLINE}px`;
+  const drawn = svg.width === "fill" ? `(${room})` : `min(${svg.width}px, ${room})`;
+  return `clamp(${min}px, round(${drawn} * ${svg.ratio} + ${FRAME_INSET_BLOCK}px, 1px), ${max}px)`;
+}
+
+/// That height in px, in a frame `width` px wide and no taller than one that is not expanded.
+export function svgPreviewSize(code: string, width: number): number | undefined {
+  const svg = svgSize(code);
+  if (!svg) return undefined;
+  const room = width - FRAME_INSET_INLINE;
+  const drawn = Math.round((svg.width === "fill" ? room : Math.min(svg.width, room)) * svg.ratio + FRAME_INSET_BLOCK);
+  return Math.min(INLINE_PREVIEW_MAX_HEIGHT, Math.max(INLINE_PREVIEW_MIN_HEIGHT, drawn));
+}
+
+/// How wide the image is drawn, and its height for each px of that.
+function svgSize(code: string): { width: number | "fill"; ratio: number } | undefined {
   const tag = SVG_ROOT.exec(code)?.[1];
   if (tag === undefined) return undefined;
   const width = svgLength(svgAttribute(tag, SVG_WIDTH_ATTR));
@@ -184,10 +209,7 @@ export function svgPreviewHeight(code: string, min: number, max: number): string
       : typeof width === "number" && typeof height === "number" && width > 0
         ? height / width
         : undefined;
-  if (!ratio || !Number.isFinite(ratio)) return undefined;
-  const room = `100cqw - ${FRAME_INSET_INLINE}px`;
-  const drawn = width === "fill" ? `(${room})` : `min(${width}px, ${room})`;
-  return `clamp(${min}px, round(${drawn} * ${ratio} + ${FRAME_INSET_BLOCK}px, 1px), ${max}px)`;
+  return ratio && Number.isFinite(ratio) ? { width, ratio } : undefined;
 }
 
 /// The `srcdoc` of an inline preview (the gallery, which has no native frame; a srcdoc frame takes

@@ -15,10 +15,10 @@
 // closed: an open fence stays plain code, so no frame is made or reloaded per token. The frame mounts
 // once the card nears the viewport, so a long chat does not start every frame at once.
 import { cornerAction } from "./cornerActions";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useT } from "../i18n";
-import { useNearViewport } from "../useNearViewport";
-import { artifactFrameURL, artifactGallery, artifactNeedsRun } from "./artifactSandbox";
+import { useFrameNear } from "../useNearViewport";
+import { artifactFrameURL } from "./artifactSandbox";
 import { CodeBlock } from "./CodeBlock";
 import { languageLabel } from "./codeBlockModel";
 import { CopyButton } from "./CopyButton";
@@ -33,7 +33,9 @@ import {
   inlinePreviewDocument,
   inlinePreviewHtml,
   nativePassiveHtml,
+  previewFramed,
   previewNonce,
+  previewScripted,
   reportedHeight,
   svgPreviewHeight,
 } from "./previewDocument";
@@ -60,14 +62,8 @@ export function InlinePreview({
   const [expanded, setExpanded] = useState(false);
   // The frame left its document (its frame counts its loads): the card shows the source.
   const [left, setLeft] = useState(false);
-  // Scripted as written, or after the inert rewrite (previewDocument.ts passiveDocument).
-  const scripted = useMemo(
-    () => artifactNeedsRun(code) || artifactNeedsRun(inlinePreviewHtml(kind, code)),
-    [kind, code],
-  );
-  // Only the native frame or the gallery can draw it; anywhere else (the dev server) shows the source.
-  const framed = artifactFrameURL() !== undefined || artifactGallery();
-  if (scripted || left || !framed)
+  const scripted = useMemo(() => previewScripted(kind, code), [kind, code]);
+  if (scripted || left || !previewFramed())
     return (
       <CodeBlock
         code={code}
@@ -146,7 +142,7 @@ function FrameCard({
 }) {
   const t = useT();
   const [card, setCard] = useState<HTMLDivElement | null>(null);
-  const near = useNearViewport(card);
+  const near = useFrameNear(card);
   const [height, setHeight] = useState(INLINE_PREVIEW_MIN_HEIGHT);
   const max = expanded ? INLINE_PREVIEW_EXPANDED_MAX_HEIGHT : INLINE_PREVIEW_MAX_HEIGHT;
   // An SVG image's height is known from its own size before its frame loads: the card holds it from
@@ -241,7 +237,8 @@ function PreviewFrame({
   // One nonce per frame: a new document is a new frame (keyed by its text in Markdown.tsx).
   const [nonce] = useState(previewNonce);
   const srcDoc = useMemo(() => inlinePreviewDocument(kind, code, renderFrameCSS(), nonce), [kind, code, nonce]);
-  useEffect(() => {
+  // As the frame is put in: WebKit runs a small document, which tells its height once, before an effect.
+  useLayoutEffect(() => {
     const onMessage = (event: MessageEvent) => {
       if (!frame.current?.contentWindow || event.source !== frame.current.contentWindow) return;
       const height = reportedHeight(event.data, INLINE_PREVIEW_EXPANDED_MAX_HEIGHT);

@@ -174,6 +174,12 @@ export type MetalChart = {
   tools?: MetalButton[];
 };
 
+/**
+ * A card the page draws itself, over the room the app keeps for it (AppCards.tsx). `id`: the same while its row, its place there
+ * and its source are. `h`: its height without what stands around it, in px at Interface Size 1: a guess until it was drawn once.
+ */
+export type MetalLive = { id: string; h: number };
+
 export type MetalListItem = { i: MetalInline; task?: boolean; c?: MetalBlock[] };
 
 export type MetalBlock =
@@ -194,7 +200,10 @@ export type MetalBlock =
       label?: string;
       wrap?: false;
       panel?: true;
-      as?: "plain" | "tree" | "chart" | "preview" | "render" | "tour";
+      as?: "plain" | "tree" | "chart" | "preview" | "render" | "tour" | "video";
+      /** Of a `preview`, a `render`, a `tour` or a `video` (a web video alone on its line, `code` its address) the page draws a
+       * card for; `label` is its title. A render call's has no `code`: a copy writes the `label`. */
+      live?: MetalLive;
       /** Of a `chart`: its card, whose source the block itself is (its `label` and `wrap` are the source's). */
       chart?: MetalChart;
     }

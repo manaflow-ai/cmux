@@ -5,7 +5,7 @@
 import { transcriptGapScale } from "../chatDisplay";
 import { OPEN, type ReferenceScope } from "../conversation/bareReferences";
 import { disclosureRevision, rowsChangedSince } from "../conversation/disclosureStore";
-import { DATE, WORKED, WORKING } from "../conversation/turns";
+import { DATE, RENDER, WORKED, WORKING } from "../conversation/turns";
 import { isLastFooter, isOverlayFooter, nextDrawnRow, prevDrawnRow, type AcpmuxRow } from "../model";
 import { sameJson } from "../sameJson";
 import { sameActions, type MetalActions } from "./actions";
@@ -425,7 +425,8 @@ export class RowSource {
   private rescope(): void {
     const { pieces, known } = this;
     const references = this.env!.references();
-    if (references === this.references) return;
+    // There is none for a moment as the transcript goes from one reading of its rows to the next.
+    if (!references || references === this.references) return;
     this.references = references;
     const over = known.length - pieces.length;
     for (let at = pieces.length - 1; at >= 0; at -= 1) {
@@ -433,10 +434,19 @@ export class RowSource {
       if (!words) continue;
       const now = this.env!.scopeAt(known, at + over);
       if (now === scope && now?.end !== OPEN) return;
-      if (now === scope) continue;
+      if (now === scope || this.rescoped(pieces[at]!, now)) continue;
       pieces[at]!.epoch = -1;
       this.touch(at);
     }
+  }
+
+  /** Whether `piece` is as it was with another `scope`: a new reading of the chat's rows gives every turn one, and few name a
+   * `#N`. What a captured row draws is its component's to say. */
+  private rescoped(piece: Piece, scope: ReferenceScope | null): boolean {
+    if (piece.drawn.parts.some(isCapture)) return false;
+    for (const { id } of piece.own) if (!this.replies.of(id)?.rescope(scope)) return false;
+    piece.scope = scope;
+    return true;
   }
 
   /** Looks at the Markdown an answer may have changed, for a slice, the last read first. */
@@ -926,8 +936,8 @@ function firstOf<One>(waiting: One[], size: (one: One) => number, most: number):
   return end > 0 ? waiting.splice(0, end) : undefined;
 }
 
-/** Rows that also read `MetalTurnEnv`: a turn's header and its footer. */
-const TURN_KINDS = new Set([WORKED, WORKING, "turnSummary"]);
+/** Rows that also read `MetalTurnEnv`: a turn's header and its footer, and a render call's card. */
+const TURN_KINDS = new Set([WORKED, WORKING, "turnSummary", RENDER]);
 
 /** A part of the list's pieces, from `from` to `to`, and what stands there now. */
 type Part = { from: number; to: number; pieces: readonly Piece[] };
