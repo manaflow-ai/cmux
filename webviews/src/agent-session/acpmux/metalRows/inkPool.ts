@@ -3,8 +3,6 @@
 import {
   getFiletypeFromFileName,
   getSingularPatch,
-  type DiffRendererInstance,
-  type FileRendererInstance,
   type ThemedDiffResult,
   type ThemedFileResult,
 } from "@pierre/diffs";
@@ -41,7 +39,7 @@ const answer = <Result>(
     };
     const stop = () => {
       done(undefined);
-      pool.cleanUpTasks(asker as unknown as FileRendererInstance & DiffRendererInstance);
+      pool.cleanUpTasks(asker as unknown as Parameters<Pool["cleanUpTasks"]>[0]);
     };
     signal.addEventListener("abort", stop, { once: true });
     start(asker);
