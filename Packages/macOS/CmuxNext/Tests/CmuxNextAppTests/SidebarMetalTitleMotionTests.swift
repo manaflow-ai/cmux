@@ -65,7 +65,12 @@ struct SidebarMetalTitleMotionTests {
         let row = SidebarRowKey.workspace(WorkspaceID(id))
         list.setHovered(nil)
         subject.apply([.status(id: id, .idle), .title(id: id, from)])
-        for _ in 0..<4 { await settle(subject) }
+        // Past the status change's own motion (a failed mark settling to idle), so the row is still when it is renamed.
+        var turns = 0
+        repeat {
+            await settle(subject)
+            turns += 1
+        } while turns < 80 && (turns < 4 || list.metal.map { $0.liveRows.contains(row) } == true)
         try #require(list.hoveredKey != row && list.selectedRowKey != row, "the row is hovered or selected")
         if on, let metal = list.metal {
             try #require(!metal.liveRows.contains(row), "the row is live before its title changes")
