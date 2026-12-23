@@ -314,7 +314,7 @@ final class AppControl {
             // Remote localhost proxy: port, counters, recent outcomes.
             .mainActor("debug.remote-localhost") { [weak services] _ in
                 guard let services else { return .value(.null) }
-                return .value(services.remoteLocalhost.report())
+                return .value((try? JSONDecoder().decode(CmuxNextSettings.JSONValue.self, from: JSONEncoder().encode(services.remoteLocalhost.report()))) ?? .null)
             },
             // Every Chromium page's origin, hidden state and renderer client ids (bench_power.py loaded).
             .mainActor("debug.cef_pages") { [weak services] _ in
