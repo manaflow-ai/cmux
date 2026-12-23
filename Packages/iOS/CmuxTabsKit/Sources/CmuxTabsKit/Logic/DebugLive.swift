@@ -8,6 +8,10 @@ public enum DebugLive {
         entries.append((kind, { [weak object] in object }))
     }
 
+    nonisolated(unsafe) public static var counts: [String: Int] = [:]
+    public static func count(_ name: String) { counts[name, default: 0] += 1 }
+    public static var countsText: String { counts.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ",") }
+
     public static func alive() -> String {
         var counts: [String: Int] = [:]
         for entry in entries where entry.ref() != nil { counts[entry.kind, default: 0] += 1 }

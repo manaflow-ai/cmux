@@ -183,6 +183,8 @@ final class CardResidency {
 @MainActor
 final class GridCardLive<Source: TabsDataSource> {
     var grid: TabOverview<Source>?
+    var diagGone = false
+    init() { DebugLive.note("GridCardLive", self) }
 }
 
 /// One grid card: built (`TabOverview.builtCard`) while its slot is built or something holds

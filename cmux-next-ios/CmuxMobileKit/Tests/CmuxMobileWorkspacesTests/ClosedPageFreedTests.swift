@@ -108,7 +108,7 @@ import UIKit
             steps.append("windowGone \(canaries.mask) \(DebugLive.alive())")
             store = nil
             for _ in 0 ..< 100 where canaries.alive > 0 { try? await Task.sleep(for: .milliseconds(10)) } // diagnostic
-            steps.append("storeGone \(canaries.mask) \(DebugLive.alive())")
+            steps.append("storeGone \(canaries.mask) \(DebugLive.alive()) counts \(DebugLive.countsText)")
             if canaries.alive > 0 {
                 let sources = DebugLive.living("Source").compactMap { $0 as? WorkspaceTabsSource }
                 steps.append("sources \(sources.map { "\($0.workspaceID) rc \(CFGetRetainCount($0))" })")
@@ -122,6 +122,12 @@ import UIKit
                 while let x = r, chain.count < 40 { chain.append("\(type(of: x))"); r = x.next }
                 steps.append("firstResponder \(chain.prefix(3).joined(separator: ">"))...\(chain.suffix(4).joined(separator: ">")) len \(chain.count)")
                 steps.append("windows \(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).map { "\(type(of: $0)) hidden \($0.isHidden)" })")
+                for live in DebugLive.living("GridCardLive") {
+                    let grid = Mirror(reflecting: live).children.first { $0.label == "grid" }?.value
+                    let gridSet = grid.map { Mirror(reflecting: $0).children.isEmpty == false } ?? false
+                    steps.append("gridLive gridSet \(gridSet) rc \(CFGetRetainCount(live))")
+                }
+                steps.append("counts \(DebugLive.countsText)")
                 for driver in DebugLive.living("TabZoomDriver").compactMap({ $0 as? TabZoomDriver }) {
                     steps.append("driver settleSet \(driver.onSettle != nil) headingSet \(driver.onHeadingToPage != nil) phase \(driver.state.phase) rc \(CFGetRetainCount(driver))")
                 }

@@ -381,6 +381,7 @@ struct TabOverview<Source: TabsDataSource>: View {
     var body: some View {
         let tabs = source.tabs
         bindMenuActions()
+        if live.diagGone { DebugLive.count("gridBodyAfterDisappear") }
         live.grid = self
         return ZStack(alignment: .topLeading) {
             LinearGradient(colors: [theme.colors.overviewTop, theme.colors.overviewBottom], startPoint: .top, endPoint: .bottom)
@@ -495,6 +496,8 @@ struct TabOverview<Source: TabsDataSource>: View {
         .onDisappear { [live] in
             endSelecting()
             live.grid = nil
+            live.diagGone = true
+            DebugLive.count("gridDisappear")
         }
         // The grid rests (settled, still for a few frames, nothing left to build):
         // the source may draw costly cards now, never in a frame the grid
@@ -502,6 +505,8 @@ struct TabOverview<Source: TabsDataSource>: View {
         .onAppear { [residency, source, live] in
             residency.idleSink = { [weak source] idle in source?.overviewIdleChanged(idle) }
             if live.grid == nil { live.grid = self }
+            live.diagGone = false
+            DebugLive.count("gridAppear")
         }
     }
 
