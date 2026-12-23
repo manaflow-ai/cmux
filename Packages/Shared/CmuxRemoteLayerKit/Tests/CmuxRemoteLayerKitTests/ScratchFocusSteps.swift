@@ -168,3 +168,79 @@ extension FocusStepsScratchTests {
         tell("\(step) later, in it", shown, inside)
     }
 }
+
+/// The failing unit test, one difference at a time, new fields each time.
+@MainActor enum FocusVary {
+    typealias Steps = FocusStepsScratchTests
+    struct Change: OptionSet { let rawValue: Int
+        static let placeholders = Change(rawValue: 1), sized = Change(rawValue: 2), four = Change(rawValue: 4), subclass = Change(rawValue: 8),
+                   called = Change(rawValue: 16), direct = Change(rawValue: 32), field = Change(rawValue: 64), warm = Change(rawValue: 128)
+    }
+
+    static func fields(_ change: Change) -> (NSView, NSTextField, NSTextField) {
+        let content = change.contains(.sized) ? NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 200)) : NSView()
+        func field(_ name: String, _ y: Int) -> NSTextField {
+            let field = change.contains(.subclass) ? Steps.Field(string: "") : NSTextField(string: "")
+            if change.contains(.placeholders) { field.placeholderString = name }
+            field.frame = NSRect(x: 0, y: y, width: 100, height: 24)
+            content.addSubview(field)
+            return field
+        }
+        let first = field("first", 0), second = field("second", 40)
+        if change.contains(.four) { _ = field("third", 80); _ = field("fourth", 120) }
+        return (content, first, second)
+    }
+
+    static func ask(_ name: String, _ change: Change, _ window: NSWindow, _ first: NSTextField, _ second: NSTextField) {
+        func who() -> String {
+            guard let delegate = (window.firstResponder as? NSTextView)?.delegate as? NSTextField else { return window.firstResponder.map { "\(type(of: $0))" } ?? "nobody" }
+            return delegate === first ? "first" : delegate === second ? "second" : "another"
+        }
+        if change.contains(.warm) { window.makeFirstResponder(second) }
+        let start = window.makeFirstResponder(first), before = who(), target: NSObject = change.contains(.field) ? second : second.cell!
+        Steps.calls = []
+        if change.contains(.direct) { target.perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"), with: NSNumber(value: true), with: "AXFocused") }
+        else if change.contains(.called) { _ = Steps.request(target) } else { _ = Steps.performed(target) }
+        print("VARY \(name): \(who() == "second" ? "MOVED" : "STAYED") \(before) (\(start)) -> \(who()); second has an editor \(second.currentEditor() != nil), first \(first.currentEditor() != nil); enabled \(second.isEnabled) accepts \(second.acceptsFirstResponder) hidden \(second.isHiddenOrHasHiddenAncestor) visible \(window.isVisible) onscreen \(window.occlusionState.contains(.visible))")
+        for call in Steps.calls { print("VARY      \(call.prefix(700))") }
+    }
+
+    static let changes: [(String, Change)] = [("as the test", []), ("as the test again", []), ("warm", .warm), ("placeholders", .placeholders), ("sized", .sized),
+        ("four", .four), ("subclass", .subclass), ("called", .called), ("direct", .direct), ("the field itself", .field), ("all", [.placeholders, .sized, .four, .called])]
+}
+
+@MainActor @Suite("Scratch vary in the pane", .serialized) struct FocusVaryPaneTests {
+    @Test func vary() async throws {
+        print("VARY macOS \(ProcessInfo.processInfo.operatingSystemVersionString)")
+        for watched in [false, true] {
+            if watched { _ = FocusStepsScratchTests.watching; print("VARY now watching") }
+            for (name, change) in FocusVary.changes {
+                let (content, first, second) = FocusVary.fields(change)
+                let pane = try RemoteLayerAccessibilityHostTests.Pane(content)
+                try await pane.until { pane.surface != nil }
+                try pane.offer()
+                try await pane.until { !pane.elements.isEmpty }
+                FocusVary.ask(name, change, try #require(pane.surface?.window), first, second)
+                pane.close()
+            }
+        }
+    }
+}
+
+@MainActor @Suite("Scratch vary in a window", .serialized) struct FocusVaryWindowTests {
+    /// None of the SDK: a plain application and window.
+    @Test func vary() async throws {
+        _ = NSApplication.shared
+        print("VARY macOS \(ProcessInfo.processInfo.operatingSystemVersionString), plain")
+        for ordered in [true, false] { for (name, change) in FocusVary.changes {
+            let (content, first, second) = FocusVary.fields(change)
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.alphaValue = 0
+            window.contentView?.addSubview(content)
+            if ordered { window.orderBack(nil) }
+            FocusVary.ask("\(name), ordered \(ordered)", change, window, first, second)
+            window.close()
+        } }
+    }
+}
