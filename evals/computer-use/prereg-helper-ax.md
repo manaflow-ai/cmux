@@ -161,3 +161,6 @@ helper active, 3 trials each, with and without a main menu, on 5ab04db5 and the 
 Claude with a plain instruction and one tool; five tasks: add, edit, menus, scroll to a row, switch tabs and finish an edit. cua-driver
 and Peekaboo; base cbd98326 (copy) and 5ab04db5 (direct); 2 trials each, 40 in all; then one each standalone for scale, if the time
 allows. Peekaboo has no pictures here. My own run is practice and is not scored, since I know the app's code.
+
+Later the same evening the user decided that a helper in a hidden tab is not a case to support. The hidden check on direct had
+finished its nine cells (36 trials) by then; they are reported and decide nothing. The hidden state is left out of the second pass.
