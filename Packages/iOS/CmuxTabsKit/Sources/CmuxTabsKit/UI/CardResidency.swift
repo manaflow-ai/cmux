@@ -186,6 +186,29 @@ final class GridCardLive<Source: TabsDataSource> {
     var context: GridCardContext<Source>?
 }
 
+/// DIAGNOSTIC: each run of a card's and the grid's body, and what differed from the card's last run.
+@MainActor public enum CardDiag {
+    public static var start = 0.0
+    public static var lines: [String] = []
+    private static var last: [String: (GridCardModel, Bool, Color, Color, CGFloat)] = [:]
+    public static func reset() { start = CACurrentMediaTime(); lines = [] }
+    static var ms: Int { Int(((CACurrentMediaTime() - start) * 1000).rounded()) }
+    static func grid(_ what: String) { lines.append("grid@\(ms)\(what)") }
+    static func card(_ m: GridCardModel, slot: CardSlot, theme: TabsKitTheme) {
+        let id = m.tab.id
+        let now = (m, slot.built, theme.colors.label, theme.colors.cardCloseFill, theme.metrics.control)
+        defer { last[id] = now }
+        guard id == "t1" else { return }
+        var why: [String] = []
+        if let l = last[id] {
+            if l.0 != m { why.append("model"); if l.0.layout != m.layout { why.append("layout") }; if l.0.held != m.held { why.append("held") } }
+            if l.1 != now.1 { why.append("built") }
+            if l.2 != now.2 || l.3 != now.3 { why.append("theme") }
+        } else { why.append("first") }
+        lines.append("t1@\(ms)[\(why.joined(separator: "+"))]")
+    }
+}
+
 /// One grid card: built (`TabOverview.builtCard`) while its slot is built or something holds
 /// it, its stand-in otherwise. Equal from one run of the grid to the next unless its model
 /// changed: the grid's body runs at a zoom's start, at its arrival and at Done (its flags
@@ -202,6 +225,7 @@ struct GridCardView<Source: TabsDataSource>: View, Equatable {
 
     var body: some View {
         let _ = theme
+        let _ = CardDiag.card(model, slot: slot, theme: theme)
         if let context = live.context {
             if slot.built || model.held {
                 context.builtCard(model, live: live)
