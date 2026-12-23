@@ -2402,21 +2402,27 @@ function hasEndedBeforePendingFollowUp(rows: readonly AcpmuxRow[], start: number
   let pendingAt = -1;
   for (let at = end - 1; at > start; at -= 1) {
     const row = rows[at]!;
-    if (
-      row.kind === "user" &&
-      row.pending === true &&
-      !row.failed &&
-      !row.incoming &&
-      !row.received &&
-      !continuesTurn(row) &&
-      !sentSteer(row)
-    ) {
-      pendingAt = at;
-      break;
+    if (row.kind === DATE || row.kind === SINCE_DIVIDER) continue;
+    if (row.kind === "user") {
+      if (
+        row.pending === true &&
+        !row.failed &&
+        !row.incoming &&
+        !row.received &&
+        !continuesTurn(row) &&
+        !sentSteer(row)
+      ) {
+        pendingAt = at;
+        break;
+      }
+      if (row.failed) continue;
+      return false;
     }
+    // Work rows after a pending prompt mean the earlier turn is still actively running
+    // (a queued prompt sitting behind in-flight work), not an ended turn followed by a new send.
+    return false;
   }
   if (pendingAt < 0) return false;
-  let sawSettledReply = false;
   for (let at = pendingAt - 1; at > start; at -= 1) {
     const row = rows[at]!;
     if (row.kind === "compaction" && row.compaction?.state === "running") return false;
@@ -2425,7 +2431,9 @@ function hasEndedBeforePendingFollowUp(rows: readonly AcpmuxRow[], start: number
     if (row.kind === "activity") {
       if (
         (row.items ?? []).some(
-          (item) => item.tool && (item.tool.status === "running" || item.tool.status === "pending"),
+          (item) =>
+            item.tool &&
+            (item.tool.status === "in_progress" || item.tool.status === "running" || item.tool.status === "pending"),
         )
       ) {
         return false;
@@ -2435,9 +2443,8 @@ function hasEndedBeforePendingFollowUp(rows: readonly AcpmuxRow[], start: number
       if (row.continued && hidesContinuedSummary(rows.slice(start + 1, end), at - (start + 1), true)) return false;
       return true;
     }
-    if (row.kind === "assistant") sawSettledReply = true;
   }
-  return sawSettledReply;
+  return false;
 }
 
 /// The tagged ask (nextStepAsk.ts) of the reply just before a non-person message (another agent's, a

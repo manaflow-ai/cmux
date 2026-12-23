@@ -112,7 +112,7 @@ test("short completed turn that folded by duration does not flip flat when new t
   expect(duringSend.some((entry) => entry.id === "a1")).toBe(false);
 });
 
-test("pending follow-up on Gemini/legacy turn without turnSummary does not turn prior completed turn live", () => {
+test("pending follow-up on completed Gemini turn does not unfold prior turn or turn it live", () => {
   const base: AcpmuxRow[] = [
     row("u1", "user", 1_000, { text: "Explain it" }),
     row("a1", "activity", 2_000, {
@@ -127,6 +127,7 @@ test("pending follow-up on Gemini/legacy turn without turnSummary does not turn 
       ],
     }),
     row("r1", "assistant", 4_000, { text: "Here is why." }),
+    row("s1", "turnSummary", 5_000, { status: "completed", durationMs: 4_000 }),
   ];
   const idle = turnView(base, new Set(), { working: false, agentFamily: "gemini" });
   const sentAt = 10_000;
@@ -143,8 +144,13 @@ test("pending follow-up on Gemini/legacy turn without turnSummary does not turn 
     turnStartedAtMs: sentAt,
     agentFamily: "gemini",
   });
-  // Live thinking line belongs to local-p2 (not u1), and u1 never gets a running Working header.
-  expect(duringSend.some((entry) => entry.id === `${WORKED}-u1`)).toBe(false);
+  // Live thinking line belongs to local-p2 (not u1), u1 keeps its settled folded header
+  // (never turning into a running Working header or unfolding a1).
+  const idleWorked = idle.find((entry) => entry.id === `${WORKED}-u1`);
+  const sendWorked = duringSend.find((entry) => entry.id === `${WORKED}-u1`);
+  expect(sendWorked?.turnPhase).toBeUndefined();
+  expect(sendWorked?.foldOpen).toBe(idleWorked?.foldOpen);
+  expect(duringSend.some((entry) => entry.id === "a1")).toBe(idle.some((entry) => entry.id === "a1"));
   expect(duringSend.at(-1)?.id).toBe(LIVE_THINKING);
   expect(duringSend.at(-1)?.verbKey).toBe("local-p2");
   expect(duringSend.filter((entry) => entry.id === "r1").length).toBe(idle.filter((entry) => entry.id === "r1").length);
@@ -210,4 +216,33 @@ test("a continuing turn with a hidden continued turnSummary stays live even with
   expect(view.some((entry) => entry.id === "s1")).toBe(false);
   expect(view.at(-1)?.id).toBe(LIVE_THINKING);
   expect(view.at(-1)?.verbKey).toBe("u1");
+});
+
+test("running turn with mid-turn commentary and queued pending follow-up stays live", () => {
+  // Without a turnSummary, an intermediate non-streaming assistant reply is mid-turn commentary,
+  // not a completed turn — queueing a pending follow-up behind it must keep the running turn live.
+  const midTurn: AcpmuxRow[] = [
+    row("p1", "user", 1_000, { text: "Fix the grid" }),
+    row("a1", "activity", 2_000, {
+      toolCount: 1,
+      items: [{ kind: "tool", text: "", tool: { id: "t1", title: "ls", kind: "execute", status: "completed" } }],
+    }),
+    row("r1", "assistant", 3_000, { text: "Fixed, opening the PR." }),
+    row("q1", "user", 4_000, { text: "then update the docs", pending: true }),
+  ];
+  const midView = turnView(midTurn, new Set(), { working: true, turnStartedAtMs: 1_000 });
+  expect(midView.some((entry) => entry.id === `${WORKED}-p1` && entry.turnPhase === "running")).toBe(true);
+  expect(midView.some((entry) => entry.id === `${WORKED}-q1`)).toBe(false);
+
+  // Even more explicitly when an in_progress tool call follows the queued pending prompt.
+  const withTrailingWork: AcpmuxRow[] = [
+    ...midTurn,
+    row("a2", "activity", 5_000, {
+      toolCount: 1,
+      items: [{ kind: "tool", text: "", tool: { id: "t2", title: "gh", kind: "execute", status: "in_progress" } }],
+    }),
+  ];
+  const trailingView = turnView(withTrailingWork, new Set(), { working: true, turnStartedAtMs: 1_000 });
+  expect(trailingView.some((entry) => entry.id === `${WORKED}-p1` && entry.turnPhase === "running")).toBe(true);
+  expect(trailingView.some((entry) => entry.id === `${WORKED}-q1`)).toBe(false);
 });

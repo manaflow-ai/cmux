@@ -1653,34 +1653,32 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     }
   }, []);
 
-  const stopFollowing = useCallback(() => {
-    upwardScrollPxRef.current = 0;
-    readerActedRef.current = true;
-    openAtSettleUntilRef.current = 0;
-    recentWritesRef.current.length = 0;
-    writeGracePendingRef.current = false;
-    stopListGlide();
-    clearClampRetry();
-    activeGlideRef.current = false;
-    setSendTopState((prev) => (prev.room === 0 || prev.released ? prev : { ...prev, released: true }));
-    virtualApi.cancelScroll();
-    virtualApi.disableEndAnchor();
-    updateFollowing(false, true);
-    const el = scroller.current;
-    if (el && rowsRef.current.length > 0 && performance.now() >= resizingUntilRef.current) {
-      readingAnchorRef.current =
-        placedLayoutRef.current.geometry.count > 0
-          ? captureReadingAnchorFromLayout(el.scrollTop)
-          : captureReadingAnchor(el);
-    }
-  }, [
-    stopListGlide,
-    clearClampRetry,
-    virtualApi,
-    updateFollowing,
-    captureReadingAnchor,
-    captureReadingAnchorFromLayout,
-  ]);
+  const stopFollowing = useCallback(
+    (options?: { releaseSendTop?: boolean }) => {
+      upwardScrollPxRef.current = 0;
+      readerActedRef.current = true;
+      openAtSettleUntilRef.current = 0;
+      recentWritesRef.current.length = 0;
+      writeGracePendingRef.current = false;
+      stopListGlide();
+      clearClampRetry();
+      activeGlideRef.current = false;
+      if (options?.releaseSendTop !== false) {
+        setSendTopState((prev) => (prev.room === 0 || prev.released ? prev : { ...prev, released: true }));
+      }
+      virtualApi.cancelScroll();
+      virtualApi.disableEndAnchor();
+      updateFollowing(false, true);
+      const el = scroller.current;
+      if (el && rowsRef.current.length > 0 && performance.now() >= resizingUntilRef.current) {
+        readingAnchorRef.current =
+          placedLayoutRef.current.geometry.count > 0
+            ? captureReadingAnchorFromLayout(el.scrollTop)
+            : captureReadingAnchor(el);
+      }
+    },
+    [stopListGlide, clearClampRetry, virtualApi, updateFollowing, captureReadingAnchor, captureReadingAnchorFromLayout],
+  );
 
   const declareMove = useListLayoutWatch(scroller, { rows, working });
 
@@ -1832,7 +1830,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         }
         if (followingRef.current) {
           freezeStackRef.current();
-          stopFollowing();
+          stopFollowing({ releaseSendTop: false });
         }
       } else {
         prepareDisclosureClose(el, header);
@@ -3061,6 +3059,10 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         // reader back through TanStack's end anchor (`followOnAppend`, `scrollEndThreshold`).
         virtualApi.disableEndAnchor();
         updateFollowing(false, true);
+      } else if (readerMoved && !followingRef.current && delta < -0.5) {
+        // If a disclosure expand turned following off without releasing sendTopRoom, a subsequent
+        // upward scroll still freezes sendTopRoom so later growth/expands do not clamp scrollTop.
+        setSendTopState((prev) => (prev.room === 0 || prev.released ? prev : { ...prev, released: true }));
       }
       // Genuine non-clamp reader scroll cancels any pending resize anchor restore and captures the
       // new anchor purely from placedLayout geometry (zero DOM reads / zero FSL at 120Hz).
@@ -3395,7 +3397,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         disclosureOpenUntilRef.current = performance.now() + MOTION_MS.large;
         if (followingRef.current) {
           freezeStackRef.current();
-          inputHandlersRef.current.stopFollowing();
+          inputHandlersRef.current.stopFollowing({ releaseSendTop: false });
         }
       } else {
         inputHandlersRef.current.prepareDisclosureClose(el, toggle);
@@ -3996,7 +3998,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     (_rowId: string, change: () => void) => {
       const el = scroller.current;
       if (el && followingRef.current && !working && el.scrollTop <= 1) {
-        stopFollowing();
+        stopFollowing({ releaseSendTop: false });
       }
       foldOpeningRef.current = true;
       runThen(change, () => {
@@ -4020,7 +4022,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         holdLiveTailForDisclosure();
         captureDisclosureAnchor(rowNode);
         disclosureOpenUntilRef.current = performance.now() + MOTION_MS.large;
-        if (followingRef.current && !pendingScrollRef.current) stopFollowing();
+        if (followingRef.current && !pendingScrollRef.current) stopFollowing({ releaseSendTop: false });
       } else if (el) {
         prepareDisclosureClose(el, rowNode);
       }
