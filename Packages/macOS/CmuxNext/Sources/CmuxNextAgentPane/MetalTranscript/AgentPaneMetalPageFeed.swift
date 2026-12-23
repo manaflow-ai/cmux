@@ -3,6 +3,7 @@ import CmuxNextCompat
 import Foundation
 import os
 #if DEBUG || CMUX_BENCH_HOOKS
+import CmuxMetalTranscript
 
 /// Reads the rows the agent page posts (``AgentPaneMetalPageBatch``) off the main thread, in order, and hands the view's
 /// changes to the main actor. The page waits for each post's answer before its next, so a slow app gets fewer, larger
@@ -30,7 +31,8 @@ actor AgentPaneMetalPageFeed {
     private static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "metal-transcript")
     private let snapshots: AgentPaneMetalRowSnapshots
     private let apply: @Sendable (Update) -> Void
-    private var list = AgentPaneMetalPageList()
+    private let pictures: @Sendable ([AgentPaneMetalPageBatch.Picture]) -> Void
+    private var list: AgentPaneMetalPageList
     /// Whether the view was given the whole of ``list``: only then do its later changes mean anything there.
     private var given = false
     /// The row the reader is on in what the view draws, which the page's list does not have yet (``hold(_:list:)``).
@@ -38,9 +40,13 @@ actor AgentPaneMetalPageFeed {
     /// The reader sent a prompt that the view was not told of yet.
     private var sent = false
 
-    init(snapshots: AgentPaneMetalRowSnapshots, apply: @escaping @Sendable (Update) -> Void) {
+    /// `pictures`: takes the ones the page was asked for, whatever list the view draws.
+    init(snapshots: AgentPaneMetalRowSnapshots, apply: @escaping @Sendable (Update) -> Void,
+         pictures: @escaping @Sendable ([AgentPaneMetalPageBatch.Picture]) -> Void = { _ in }) {
         self.snapshots = snapshots
+        self.pictures = pictures
         self.apply = apply
+        list = AgentPaneMetalPageList(inks: snapshots.inks)
     }
 
     /// Takes one post. True when it does not follow the last one, and the page should send its whole list again.
@@ -51,6 +57,7 @@ actor AgentPaneMetalPageFeed {
             Self.logger.error("a post of the page's rows does not read (\(post.utf8.count, privacy: .public) bytes)")
             return false
         }
+        if let sent = batch.pics, !sent.isEmpty { pictures(sent) }
         if batch.g != list.number || batch.s != list.session { given = false }
         if batch.s != list.session { wanted = nil; sent = false }
         if batch.sent == true { sent = true; wanted = nil }
@@ -87,7 +94,7 @@ actor AgentPaneMetalPageFeed {
     func show(_ rows: [AgentPaneMetalPageRow], of session: String) {
         guard !AgentPaneMetalPageBatch.shows(list.session, session: session) || !list.draws else { return }
         let wrapped = list.wrapped
-        list = AgentPaneMetalPageList(session: session, rows: rows)
+        list = AgentPaneMetalPageList(session: session, rows: rows, inks: snapshots.inks)
         list.wrapped = wrapped
         given = true
     }
@@ -137,7 +144,7 @@ actor AgentPaneMetalPageFeed {
         rows.reduce(into: []) { icons, row in
             if let icon = row.icon { icons.insert(icon) }
             for button in row.buttons ?? [] { if let icon = button.icon { icons.insert(icon) } }
-            if let md = row.md { icons.formUnion(MacAgentPaneMarks.packIcons(in: md.rich)) }
+            if let rich = row.rich { icons.formUnion(MacAgentPaneMarks.packIcons(in: rich)) }
         }
     }
 
@@ -155,6 +162,6 @@ actor AgentPaneMetalPageFeed {
 }
 
 private nonisolated extension AgentPaneMetalRecords.Op {
-    var isText: Bool { switch self { case .text, .leaves: true; default: false } }
+    var isText: Bool { switch self { case .text, .leaves, .ink: true; default: false } }
 }
 #endif

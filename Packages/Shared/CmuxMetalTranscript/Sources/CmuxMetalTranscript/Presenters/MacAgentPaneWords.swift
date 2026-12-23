@@ -55,8 +55,11 @@ struct RichWords {
     /// A chip or a link: all its characters, its label's, and the address its links have (nil: it has none, or sends a press).
     private var marks: [(whole: NSRange, label: NSRange, link: RichLink, address: Int?)] = []
     private var struck: [(range: NSRange, font: CTFont)] = []
+    /// What has a box of its own among them, by its place in the string, and how large it is.
+    private(set) var pieces: [Int: RichPiece] = [:]
+    private let box: (RichPiece) -> InlineRoom.Box
 
-    init(_ faces: MacFaces) { self.faces = faces }
+    init(_ faces: MacFaces, box: @escaping (RichPiece) -> InlineRoom.Box = { _ in InlineRoom.Box(.zero, margin: .zero) }) { self.faces = faces; self.box = box }
 
     var codeStyle: InlineCodeStyle {
         let table = faces.line == MacAgentPaneTable.line
@@ -75,6 +78,12 @@ struct RichWords {
             return at < end ? String(decoding: UnsafeBufferPointer(rebasing: bytes[at..<end]), as: UTF8.self) : ""
         }
         while index < runs.endIndex {
+            if let piece = runs[index].piece {
+                pieces[builder.utf16Length] = piece
+                builder.addRoom(InlineRoom(box(piece)), font: faces.regular, color: faces.ink.index)
+                index += 1
+                continue
+            }
             guard let link = runs[index].link else {
                 add(take(runs[index]), runs[index].style, color: faces.ink, heavy: heavy)
                 index += 1
@@ -158,7 +167,11 @@ struct RichWords {
         for mark in marks {
             let whole = Self.pieces(of: mark.whole, in: lines)
             var target: PointerTarget? = mark.address.map(PointerTarget.link)
-            let boxes = whole.map { CGRect(x: $0.x, y: $0.line.top, width: $0.width, height: $0.line.bottom - $0.line.top) }
+            // The height of the words' own line, on one a picture makes taller.
+            let boxes = whole.map { piece in
+                let top = max(piece.line.top, piece.line.origin.y - faces.line), bottom = min(piece.line.bottom, piece.line.origin.y + faces.line)
+                return CGRect(x: piece.x, y: top, width: piece.width, height: bottom - top)
+            }
             if let press = mark.link.press, let first = boxes.first {
                 target = .control(controls.count)
                 let words = InlineRoom.words((builder.string.string as NSString).substring(with: mark.whole))

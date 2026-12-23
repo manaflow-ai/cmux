@@ -13,7 +13,7 @@ public struct RichPicture: Sendable, Equatable {
         case load
     }
 
-    /// What its host loads it by, and what its texture goes by.
+    /// What its host loads it by, and what its texture goes by. Empty: there is nothing to load.
     public var src: String
     /// What VoiceOver reads.
     public var alt: String
@@ -24,12 +24,27 @@ public struct RichPicture: Sendable, Equatable {
     public var size: CGSize?
     /// A frame's words, and its button's label and action.
     public var name: String?, note: String?, word: String?, press: String?
+    /// The icon of the app it came from.
+    public var badge: RichBadge?
 
     public init(src: String, alt: String, state: State = .shown) { self.src = src; self.alt = alt; self.state = state }
+
+    /// The `src` of a picture its host has by `id` and hands over when asked, and the id of one.
+    public static func sent(_ id: String) -> String { sentMark + id }
+    public static func sentID(_ src: String) -> String? { src.hasPrefix(sentMark) ? String(src.dropFirst(sentMark.count)) : nil }
+    private static let sentMark = "sent:"
+}
+
+/// The app an attachment came from, by its icon at the attachment's corner; none until its host has the icon.
+public struct RichBadge: Sendable, Equatable {
+    /// What the host loads the icon by.
+    public var src: String
+    public var title: String
+    public init(src: String, title: String) { self.src = src; self.title = title }
 }
 
 /// A picture's place in its block.
-public struct PlacedPicture: Sendable, Equatable {
+public struct PlacedPicture: Sendable {
     public var src: String
     public var frame: CGRect
     public var radius: CGFloat
@@ -37,6 +52,12 @@ public struct PlacedPicture: Sendable, Equatable {
     public var outline: ColorIndex
     /// Whether `frame` has the picture's own shape. If not it draws nothing yet: the block is laid out again once the size is known.
     public var sized: Bool
+    /// It is cut to fill `frame` where it has another shape.
+    public var fills = false
+    /// What lies over it, whether it is here yet or not.
+    public var over: [Over] = []
+
+    public enum Over: Sendable { case rect(PlacedRect), icon(PlacedIcon), glyphs([PlacedGlyph]) }
 
     public init(src: String, frame: CGRect, radius: CGFloat, outline: ColorIndex, sized: Bool) {
         self.src = src; self.frame = frame; self.radius = radius; self.outline = outline; self.sized = sized
@@ -57,6 +78,6 @@ extension TranscriptDocument {
 
     /// The pictures in those of `blocks` that are laid out, in order.
     func pictures(in blocks: some Sequence<Int>) -> [String] {
-        blocks.flatMap { cachedBlock($0)?.pictures.map(\.src) ?? [] }
+        blocks.flatMap { cachedBlock($0)?.pictures.map(\.src).filter { !$0.isEmpty } ?? [] }
     }
 }

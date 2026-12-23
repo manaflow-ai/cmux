@@ -20,6 +20,8 @@ struct AgentPaneMetalSolo {
     static let attribute = "metal-transcript"
     /// Space kept above a prompt Previous and Next Turn step to, as the page's thread minimap leaves it.
     static let promptInset = 16.0
+    /// How far under the view the chat's end is once Jump to latest shows (VirtualTranscript `JUMP_LATEST_DISTANCE`).
+    static let jumpDistance = 80.0
 
     /// The frame the pane last laid its page out at (``AgentPaneMetalSide/split(_:_:)``).
     var frame: NSRect?
@@ -195,6 +197,12 @@ extension AgentPaneMetalSide {
         view.setNeedsRedraw()
     }
 
+    /// Jump to latest: they ride to the chat's end and follow it.
+    func rideToEnd() {
+        if place != nil, !awaitingReset { decide(at: nil, how: "end") }
+        view.rideToEnd()
+    }
+
     // MARK: Previous and Next Turn
 
     /// Previous and Next Turn (Ctrl-Opt-Up and Down, wherever the pane's keyboard is, its composer too) in Metal only:
@@ -219,19 +227,37 @@ extension AgentPaneView {
     /// The Metal transcript's rect over the page in `page`'s coordinates, in Metal only (DEBUG): a Chromium page leaves it
     /// uncovered, and the mouse there goes to it (``applyNativeRects()``).
     func metalNativeRects(in page: NSView) -> [CGRect] {
-        #if DEBUG || CMUX_BENCH_HOOKS
-        guard let side = AgentPaneMetalSide.side(of: self, create: false), side.on, side.isSolo,
-              side.view.superview === self, !side.view.isHidden else { return [] }
         // A page held out of the window leaves the rect Metal has over it once it is back: left for then, the page's window
         // came back whole and showed its empty view over the transcript for a frame (verify on 26550e7).
         let home = holdsPageAway ? topBar.pageFrame(in: bounds) : page.frame
         let away = CGVector(dx: page.frame.minX - home.minX, dy: page.frame.minY - home.minY)
-        let covered = side.view.openings.reduce([side.view.bounds]) { pieces, opening in
+        return metalPlaces.map { page.convert($0.offsetBy(dx: away.dx, dy: away.dy), from: self) }
+    }
+
+    /// Where the Metal transcript lies over the page, in this view: its rect less what the page draws over it (DEBUG, Metal
+    /// only).
+    var metalPlaces: [CGRect] {
+        guard let metal = metalOverPage else { return [] }
+        #if DEBUG || CMUX_BENCH_HOOKS
+        let openings = AgentPaneMetalSide.side(of: self, create: false)?.view.openings ?? []
+        let shown = openings.reduce([metal.bounds]) { pieces, opening in
             pieces.flatMap { AgentPaneSessionInfoPanel.subtract(opening.rect, from: $0) }
         }
-        return covered.map { page.convert(convert($0, from: side.view).offsetBy(dx: away.dx, dy: away.dy), from: self) }
+        return shown.map { convert($0, from: metal) }
         #else
-        return []
+        return [convert(metal.bounds, from: metal)]
+        #endif
+    }
+
+    /// The Metal transcript while it lies over the page (DEBUG, Metal only). A cover over the page goes under it: the page
+    /// it stands for has no transcript in it.
+    var metalOverPage: NSView? {
+        #if DEBUG || CMUX_BENCH_HOOKS
+        guard let side = AgentPaneMetalSide.side(of: self, create: false), side.on, side.isSolo,
+              side.view.superview === self, !side.view.isHidden else { return nil }
+        return side.view
+        #else
+        return nil
         #endif
     }
 

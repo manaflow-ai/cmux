@@ -16,6 +16,8 @@ public struct RichLeaf: Sendable, Equatable {
         case table(RichTable)
         /// A picture, or some in a row; the leaf's text is their captions, one a line.
         case pictures([RichPicture])
+        /// What a prompt was sent with, apart from its words. It has no text.
+        case strip(RichStrip)
         /// One of the notes at a reply's end. `first`: with the section's line over it.
         case note(first: Bool)
     }
@@ -39,6 +41,8 @@ public struct RichLeaf: Sendable, Equatable {
             case task(done: Bool)
             /// A note's number, set against its words.
             case note(String)
+            /// Over the words: whose paste they are.
+            case paste(String)
         }
         public var kind: Kind
         /// The item's left edge, in the column, and how far over the leaf's words the item starts.
@@ -76,13 +80,33 @@ public struct RichLeaf: Sendable, Equatable {
     public var runs: [RichRun] = []
     /// The lists and quotes it is in, the outermost first, and whether its words are a list item's own, in no paragraph.
     public var within: [Box] = [], own = false
+    /// A heading as large as the words around it.
+    public var flat = false
+    /// Its message's bubble starts with it, under what stands over that (``isOver``).
+    public var opens = false
+    /// The last words of its message's bubble, with things it was sent with under them (``isUnder``): a long prompt's fold ends
+    /// here.
+    public var endsWords = false
+    /// Words exactly as they were typed, their spaces and line ends too. `goesOn`: they go on from the typed ones before, a line
+    /// down. Long text is in several leaves so that what is out of sight is not laid out.
+    public enum Typed: Sendable, Equatable { case starts, goesOn }
+    public var typed: Typed?
 
     public init(_ kind: Kind) { self.kind = kind }
+
+    /// Whether it stands over its message's bubble.
+    public var isOver: Bool { if case .strip(let strip) = kind { strip.over } else { false } }
+    /// Whether it is a row of what its message was sent with, in the bubble under all of its words. Picks are among them.
+    public var isUnder: Bool { if case .strip(let strip) = kind { !strip.over && strip.look != .picks } else { false } }
+
+    /// What stands among its words.
+    public var pieces: [RichPiece] { runs.compactMap(\.piece) }
 
     /// Whether `other` is drawn the same, its own words aside.
     func frames(as other: RichLeaf) -> Bool {
         kind == other.kind && left == other.left && above == other.above && tail == other.tail
-            && bars == other.bars && marks == other.marks && runs == other.runs && within == other.within && own == other.own
+            && bars == other.bars && marks == other.marks && runs == other.runs && within == other.within && own == other.own && flat == other.flat
+            && opens == other.opens && endsWords == other.endsWords && typed == other.typed
     }
 }
 
@@ -108,8 +132,12 @@ public struct RichRun: Sendable, Equatable {
     public var length: Int
     public var style: Style
     public var link: RichLink?
+    /// In place of words: the run has no length then.
+    public var piece: RichPiece?
 
     public init(length: Int, style: Style = [], link: RichLink? = nil) { self.length = length; self.style = style; self.link = link }
+
+    public init(_ piece: RichPiece) { length = 0; style = []; self.piece = piece }
 }
 
 /// Where words lead, and how a chip is drawn.
@@ -163,6 +191,8 @@ public struct RichCode: Sendable, Equatable {
     public var panel: Bool
     /// Where its block is in the message, for its buttons.
     public var place: String
+    /// Its colours, once its host read them; the presenter reads it itself until then.
+    public var ink: CodeInk?
     public init(tag: String, label: String? = nil, plain: Bool = false, diagram: Bool = false, wraps: Bool? = nil, panel: Bool = false, place: String = "") {
         self.tag = tag; self.label = label; self.plain = plain; self.diagram = diagram; self.wraps = wraps; self.panel = panel; self.place = place
     }
@@ -228,7 +258,7 @@ public extension TranscriptItem {
 
     /// The leaf `block` draws (a part of); nil when the item is Markdown.
     func leaf(of block: Block) -> RichLeaf? {
-        guard let leaves, !leaves.isEmpty else { return nil }
+        guard block.kind != .toolHeader, let leaves, !leaves.isEmpty else { return nil }
         // A layout's own copy of the item has only its block's leaf (`TranscriptDocument.snapshot`).
         return leaves.count == 1 ? leaves[0] : leaves.indices.contains(Int(block.extra)) ? leaves[Int(block.extra)] : nil
     }
@@ -247,11 +277,12 @@ extension BlockScanner {
                 guard let mark = leaf.marks.last else { add(.paragraph); continue }
                 if case .bullet(let depth) = mark.kind { add(.listItem, meta: min(depth, 6)) }
                 else if case .number = mark.kind { add(.listItem, flags: .ordered) }
+                else if case .paste = mark.kind { add(.paragraph) }
                 else { add(.listItem) }
             case .note: add(.listItem, flags: .ordered)
             case .heading(let level): add(.heading, meta: level)
             case .rule: add(.rule)
-            case .pictures: add(.paragraph)
+            case .pictures, .strip: add(.paragraph)
             case .table: add(.table)
             case .code(let code):
                 let language = CodeLanguage(tag: ArraySlice(Array(code.tag.utf8))).rawValue

@@ -97,6 +97,8 @@ public struct BlockLayoutContext {
     public var itemLength = 0
     /// The code card the block is a line of (layout only: an estimate goes by the block alone).
     public var fence: CodeFence?
+    /// The colours of a line of code or of a patch, when the host read them.
+    public var ink: ArraySlice<CodeInk.Run>?
     /// How wide the widest line of an output's sideways box runs, for its last line (``TranscriptPresenter/keepsLane(_:)``).
     public var runWidth: CGFloat = 0
     /// The block is a line of an output taller than its box (``ScrollBoxRule``), whose scrollbar takes room beside it.
@@ -454,6 +456,18 @@ enum BlockLayout {
             CTRunGetPositions(run, CFRange(location: 0, length: 1), &at)
             return PlacedIcon(rect: CGRect(x: origin.x + at.x, y: origin.y + icon.drop - icon.side, width: icon.side, height: icon.side),
                               name: icon.name, color: icon.color)
+        }
+    }
+
+    /// The boxes among a line's words, in a block whose own font is `font`.
+    static func boxes(of line: LaidLine, font: CTFont) -> [(index: Int, rect: CGRect)] {
+        ((CTLineGetGlyphRuns(line.line) as? [CTRun]) ?? []).compactMap { run in
+            guard let room = (CTRunGetAttributes(run) as NSDictionary)[TranscriptAttribute.room.rawValue] as? InlineRoom,
+                  let box = room.box else { return nil }
+            var at = CGPoint.zero
+            CTRunGetPositions(run, CFRange(location: 0, length: 1), &at)
+            let top = box.hangs ? line.top + box.margin.height : line.origin.y - PageLineBox.lift(font) - box.size.height / 2
+            return (index: CTRunGetStringRange(run).location, rect: CGRect(x: line.origin.x + at.x + box.margin.width, y: top, width: box.size.width, height: box.size.height))
         }
     }
 

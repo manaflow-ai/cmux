@@ -20,7 +20,8 @@ import type { NativeRegistry, OpenDiff } from "../rows/rowProps";
 import { SubagentClockContext } from "../subagents/subagentGroupModel";
 import { drawnNow, drawnPulse, subscribeDrawnNow } from "../transcript/drawnNow";
 import { SessionCwdContext } from "../turnChanges/sessionRows";
-import { onMetalInk, onMetalPics, onMetalPress } from "./asked";
+import { useAppKeys } from "./appKeys";
+import { onMetalPress, onMetalInk, onMetalPics } from "./asked";
 import { CapturedRow, type Reads } from "./CapturedRow";
 import type { Capture, MetalEnv, MetalTurnEnv } from "./drawn";
 import { Ink } from "./ink";
@@ -114,6 +115,7 @@ export default function Source(props: SourceProps) {
     if (sends > opened.sends) source.promptSent();
   }, [source, sends, opened]);
   useOverTranscriptReport();
+  useAppKeys();
   useEffect(() => {
     source.resume();
     const quiet = subscribeDisclosure(() => source.disclosed());

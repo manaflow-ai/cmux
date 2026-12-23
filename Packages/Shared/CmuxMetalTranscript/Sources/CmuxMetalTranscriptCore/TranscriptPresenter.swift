@@ -104,6 +104,8 @@ public struct TextLayout {
     public var rects: [PlacedRect] = []
     /// Icons among the words (``InlineRoom/icon``).
     public var icons: [PlacedIcon] = []
+    /// Where the boxes among the words are (``InlineRoom/box``), without the room around them, each by its place in the string.
+    public var boxes: [(index: Int, rect: CGRect)] = []
     /// The bottom of the last line.
     public var bottom: CGFloat
     /// The widest line's width.
@@ -121,6 +123,7 @@ public struct TextLayout {
         for i in glyphs.indices { glyphs[i].x += Float(dx); glyphs[i].y += Float(dy) }
         for i in rects.indices { rects[i].rect = rects[i].rect.offsetBy(dx: dx, dy: dy) }
         for i in icons.indices { icons[i].rect = icons[i].rect.offsetBy(dx: dx, dy: dy) }
+        for i in boxes.indices { boxes[i].rect = boxes[i].rect.offsetBy(dx: dx, dy: dy) }
         bottom += dy
     }
 }
@@ -194,7 +197,10 @@ public enum TextLayoutEngine {
             BlockLayout.appendGlyphs(of: line, origin: laid.origin, fonts: fonts, into: &result.glyphs,
                                      rects: &result.rects, lineTop: cursorY, lineHeight: inlineCode == nil ? 0 : height,
                                      inlineCode: inlineCode, wholePixels: lineHeight.isPage)
-            if builder.hasRooms { result.icons += BlockLayout.icons(of: line, origin: laid.origin) }
+            if builder.hasRooms {
+                result.icons += BlockLayout.icons(of: line, origin: laid.origin)
+                if let strut { result.boxes += BlockLayout.boxes(of: laid, font: strut) }
+            }
             cursorY += height
             start += count
         }

@@ -11,12 +11,13 @@ import Foundation
 /// | --- | --- |
 /// | `prompt`, `text`, `body` | `.text`: the bubble (its `date` over it), a reply's Markdown, an opened message's words |
 /// | `line`, `head`, `live`, `note` | `.tool` titled ``MacAgentPanePageRow``; an opened line's text is its output |
+/// | `field`, `result` | `.tool` titled ``MacAgentPanePageRow``: one argument of an opened call, what it returned |
 /// | `diff`, `edit` | `.diff`: one file's patch in a card, an edited-files card's head |
 /// | `error`, `received`, `footer`, `end` | `.tool` titled as a card |
 nonisolated struct AgentPaneMetalPageItem {
     /// What a row's room depends on: the row over it.
     enum Above: Equatable {
-        case none, prompt, text(fenced: Bool), head(open: Bool), line, trailing, file, footer, error
+        case none, prompt, text(fenced: Bool), head(open: Bool), line, trailing, file, detail, footer, error
         /// An edited-files card: its head, or one of its files.
         case card(file: Bool)
 
@@ -34,6 +35,7 @@ nonisolated struct AgentPaneMetalPageItem {
             case .line, .live, .received, .body, .note: self = .line
             case .diff: self = row.joins == true ? .card(file: true) : .file
             case .edit: self = .card(file: false)
+            case .field, .result: self = .detail
             case .footer: self = .footer
             case .error: self = .error
             case .end: self = .none
@@ -54,6 +56,7 @@ nonisolated struct AgentPaneMetalPageItem {
         case .text: return text(role: .assistant, title: MacAgentPaneMarks.wrapTitle("", cards: Array(wrapped)))
         case .body: return text(role: .assistant, title: MacAgentPaneMarks.wrapTitle(MacAgentPaneMarks.message, cards: Array(wrapped)))
         case .line, .head, .live, .note: return words
+        case .field, .result: return detail
         case .diff: return file
         case .edit: return edits
         case .error: return tool(card(["error", sentence, actions, row.text ?? "", Self.isWork(above) ? "row" : "", row.toggle == nil ? "plain" : ""]))
@@ -66,7 +69,11 @@ nonisolated struct AgentPaneMetalPageItem {
 
     private func text(role: TranscriptItem.Role, title: String) -> TranscriptItem {
         let title = MacAgentPaneMarks.roomed(title, room, runs: (row.run ?? []).map(Self.plain))
-        if let md = row.md { return TranscriptItem(id: row.id, role: role, kind: .text, title: title, rich: md.rich) }
+        if let rich = row.rich {
+            var item = TranscriptItem(id: row.id, role: role, kind: .text, title: title, rich: rich)
+            item.fold = row.fold.map { RichFold(more: $0.more, less: $0.less, open: row.open == true, cut: $0.head == true && row.open != true) }
+            return item
+        }
         return TranscriptItem(id: row.id, role: role, kind: .text, title: title, string: row.text ?? "")
     }
 
@@ -112,6 +119,18 @@ nonisolated struct AgentPaneMetalPageItem {
         return tool(page.title, status: status, text: output, image: row.imageData.map(AgentPaneMetalRecords.imageSize) ?? .zero)
     }
 
+    /// One argument of an opened call, or what the call returned: always open, it has no line of its own to press.
+    private var detail: TranscriptItem {
+        var page = MacAgentPanePageRow(kind: row.k == .field ? .field : .result)
+        (page.head, page.label) = (row.head ?? "", row.label ?? "")
+        page.word = row.buttons?.first?.label ?? ""
+        (page.joins, page.more, page.prose) = (row.joins == true, row.more == true, row.look == "prose")
+        page.wraps = row.wrap
+        let title = MacAgentPaneMarks.roomed(page.title, room, runs: (row.run ?? []).map(Self.plain)) + MacAgentPaneMarks.open
+        if let md = row.md { return TranscriptItem(id: row.id, role: .assistant, kind: .tool, title: title, rich: PageReply(md.blocks, field: true).rich) }
+        return TranscriptItem(id: row.id, role: .assistant, kind: .tool, title: title, status: .completed, text: Array((row.text ?? "").utf8))
+    }
+
     // MARK: Edits
 
     /// An edit card's or a file's title: its words, counts, flags, line numbers, path, the words on its Undo, and those for
@@ -130,8 +149,7 @@ nonisolated struct AgentPaneMetalPageItem {
     private var file: TranscriptItem {
         let flags = [(row.open != true, "f"), (row.wrap == true, "w"), (row.wrap == nil, "n"), (row.joins == true, "c"), (row.joins == true && above == .card(file: true), "l"), (row.more == true, "j"), (row.toggle == nil, "s"),
                      (row.inset == true, "i")]
-        var patch = Array((row.text ?? "").utf8)
-        if patch.last == UInt8(ascii: "\n") { patch.removeLast() }
+        let patch = Self.patch(row.text ?? "")
         // The widest number any of its numbered edits shows.
         var most = 0
         let bare = Set(row.bare ?? [])
@@ -145,6 +163,13 @@ nonisolated struct AgentPaneMetalPageItem {
         let title = edit(MacAgentPaneMarks.file, flags: flags.filter(\.0).map(\.1).joined(), numbers: numbers,
                          path: MacAgentPanePresenter.diffPath(patch))
         return TranscriptItem(id: row.id, role: .assistant, kind: .diff, title: title, status: .completed, text: patch)
+    }
+
+    /// A patch as its item has it.
+    static func patch(_ words: String) -> [UInt8] {
+        var patch = Array(words.utf8)
+        if patch.last == UInt8(ascii: "\n") { patch.removeLast() }
+        return patch
     }
 
     private var undo: AgentPaneMetalPageRow.Button? { row.buttons?.first { $0.icon == "action.undo" } }
@@ -169,7 +194,7 @@ nonisolated struct AgentPaneMetalPageItem {
 
     // MARK: Room
 
-    private static func isWork(_ above: Above) -> Bool { above == .line || above == .file || above == .head(open: true) }
+    private static func isWork(_ above: Above) -> Bool { above == .line || above == .file || above == .detail || above == .head(open: true) }
 
     /// What a footer stands under, for its room (`MacAgentPaneCards` `footer`).
     private var footerRoom: String {
@@ -178,7 +203,7 @@ nonisolated struct AgentPaneMetalPageItem {
         case .head(open: false), .prompt: "fold"
         case .card: "card"
         case .error, .footer, .none: ""
-        case .head, .line, .trailing, .file: "pad"
+        case .head, .line, .trailing, .file, .detail: "pad"
         }
     }
 
@@ -189,7 +214,7 @@ nonisolated struct AgentPaneMetalPageItem {
         // A turn that began by itself, right under the one before: its turn's room.
         case (.text, .footer): 16
         case (.head, .footer): 29
-        case (.head, .line), (.head, .file), (.head, .card), (.head, .error): 21
+        case (.head, .line), (.head, .file), (.head, .detail), (.head, .card), (.head, .error): 21
         case (.head, .text): 5
         // The status under a bubble (waiting to be read, how it was sent) belongs to it: 9 under it, the live line 13 under.
         case (.note, .prompt) where row.trailing == true: -15
@@ -202,7 +227,9 @@ nonisolated struct AgentPaneMetalPageItem {
         case (.received, .text), (.received, .card), (.line, .card), (.note, .card): 16
         // The live line stands 8 under any row, a block under a bubble.
         case (.live, .text), (.live, .prompt): -8
-        case (.live, .line), (.live, .file), (.live, .card): 8
+        case (.live, .line), (.live, .file), (.live, .detail), (.live, .card): 8
+        // An opened call's cards stand 2 under its line, and 8 apart, which the one over keeps.
+        case (.field, .line), (.result, .line): 2
         default: 0
         }
     }

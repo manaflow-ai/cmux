@@ -18,6 +18,42 @@ public indirect enum PageBlock: Equatable, Sendable {
     case pictures([PagePicture], compare: Bool)
     /// The notes at the message's end.
     case notes([PageNote])
+    /// A prompt's words as typed, and what it was sent with among them.
+    case typed(PageWords)
+    /// What another agent pasted, under the line that says so (`from`), or a sent file's text once it is opened.
+    case paste(String, from: String?)
+    /// What a prompt was sent with that has no place among its words.
+    case strip(PageBand)
+}
+
+/// A wrapping row of what a prompt was sent with (`MetalBand`). `look`: which of the page's rows it is (``RichStrip/Look``).
+public struct PageBand: Codable, Equatable, Sendable {
+    public var look: String
+    public var pieces: [PagePiece]
+}
+
+/// What a prompt was sent with (webviews metalRows `MetalPiece`): a picture, a clip, a file, something picked on a page.
+public struct PagePiece: Codable, Equatable, Sendable {
+    /// `pic`, `clip`, `file`, `pick`, `notes`.
+    public var p: String
+    /// A picture's, which its bytes are asked by; a clip's still's.
+    public var id: String?
+    public var w: Double?, h: Double?
+    public var label: String?, press: String?
+    /// Of a picture: `wait`, `failed` (`label` says so, `word` tries again).
+    public var `as`: String?
+    public var word: String?
+    /// How long a clip is, as drawn.
+    public var time: String?
+    /// Of a file: `doc`, `folder`, `key`, `archive`; its name, the end of which is never cut; its size or a note.
+    /// Of a pick: the element it is and the rest of that row; the row under it.
+    public var icon: String?, head: String?, tail: String?, after: String?, title: String?
+    public var open: Bool?
+    /// A pick's number on its page; opened, all it says and the word that folds it back.
+    public var n: String?, report: String?, less: String?
+    /// The app it came from: what its icon's bytes are asked by, and its name.
+    public struct Badge: Codable, Equatable, Sendable { public var id: String, title: String }
+    public var badge: Badge?
 }
 
 public struct PageListItem: Codable, Equatable, Sendable {
@@ -65,7 +101,7 @@ public struct PagePicture: Codable, Equatable, Sendable {
 }
 
 /// Words in one style: a chip, a link, bold words, inline code.
-public struct PageSpan: Equatable, Sendable {
+public struct PageSpan: Equatable, Sendable, ExpressibleByStringLiteral {
     public var t: String
     /// The label's own spans, when it is not all plain.
     public var l: [PageSpan]?
@@ -78,10 +114,13 @@ public struct PageSpan: Equatable, Sendable {
     public var tex: String?, block: Bool?
     public var claim: String?, at: Double?
     public var pic: PagePicture?
+    public var piece: PagePiece?
 
     public init(_ t: String, f: Int? = nil, href: String? = nil, chip: String? = nil, icon: String? = nil, press: String? = nil) {
         self.t = t; self.f = f; self.href = href; self.chip = chip; self.icon = icon; self.press = press
     }
+
+    public init(stringLiteral value: String) { self.init(value) }
 }
 
 /// Inline text: a string when all of it is plain, else its spans in order.
@@ -90,7 +129,7 @@ public struct PageWords: Equatable, Sendable, ExpressibleByStringLiteral, Expres
     public init(_ spans: [PageSpan]) { self.spans = spans }
     public init(stringLiteral value: String) { spans = value.isEmpty ? [] : [PageSpan(value)] }
     public init(arrayLiteral elements: PageSpan...) { spans = elements }
-    var isEmpty: Bool { spans.allSatisfy { $0.t.isEmpty && $0.pic == nil } }
+    var isEmpty: Bool { spans.allSatisfy { $0.t.isEmpty && $0.pic == nil && $0.piece == nil } }
 }
 
 // MARK: Coding
@@ -108,7 +147,7 @@ extension PageWords: Codable {
 }
 
 extension PageSpan: Codable {
-    private enum Key: String, CodingKey { case t, l, f, href, chip, icon, after, path, press, title, copy, tex, block, claim, at, pic }
+    private enum Key: String, CodingKey { case t, l, f, href, chip, icon, after, path, press, title, copy, tex, block, claim, at, pic, piece }
 
     var isPlain: Bool { self == PageSpan(t) }
 
@@ -131,6 +170,7 @@ extension PageSpan: Codable {
         claim = try from.decodeIfPresent(String.self, forKey: .claim)
         at = try from.decodeIfPresent(Double.self, forKey: .at)
         pic = try from.decodeIfPresent(PagePicture.self, forKey: .pic)
+        piece = try from.decodeIfPresent(PagePiece.self, forKey: .piece)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -152,11 +192,12 @@ extension PageSpan: Codable {
         try to.encodeIfPresent(claim, forKey: .claim)
         try to.encodeIfPresent(at, forKey: .at)
         try to.encodeIfPresent(pic, forKey: .pic)
+        try to.encodeIfPresent(piece, forKey: .piece)
     }
 }
 
 extension PageBlock: Codable {
-    private enum Key: String, CodingKey { case b, i, n, c, items, tex, compare }
+    private enum Key: String, CodingKey { case b, i, n, c, items, tex, compare, label, t }
 
     public init(from decoder: Decoder) throws {
         let from = try decoder.container(keyedBy: Key.self), kind = try from.decode(String.self, forKey: .b)
@@ -171,6 +212,9 @@ extension PageBlock: Codable {
         case "m": self = .math(try from.decode(String.self, forKey: .tex))
         case "i": self = .pictures(try from.decode([PagePicture].self, forKey: .items), compare: try from.decodeIfPresent(Bool.self, forKey: .compare) ?? false)
         case "f": self = .notes(try from.decode([PageNote].self, forKey: .items))
+        case "w": self = .typed(try from.decode(PageWords.self, forKey: .i))
+        case "strip": self = .strip(try PageBand(from: decoder))
+        case "paste": self = .paste(try from.decode(String.self, forKey: .t), from: try from.decodeIfPresent(String.self, forKey: .label))
         default: throw DecodingError.dataCorruptedError(forKey: .b, in: from, debugDescription: "no block is \(kind)")
         }
     }
@@ -194,6 +238,12 @@ extension PageBlock: Codable {
             try to.encode(items, forKey: .items)
             if compare { try to.encode(true, forKey: .compare) }
         case .notes(let items): try to.encode("f", forKey: .b); try to.encode(items, forKey: .items)
+        case .typed(let words): try to.encode("w", forKey: .b); try to.encode(words, forKey: .i)
+        case .strip(let band): try to.encode("strip", forKey: .b); try band.encode(to: encoder)
+        case .paste(let text, let from):
+            try to.encode("paste", forKey: .b)
+            try to.encodeIfPresent(from, forKey: .label)
+            try to.encode(text, forKey: .t)
         }
     }
 }

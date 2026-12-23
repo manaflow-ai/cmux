@@ -52,7 +52,7 @@ struct AgentPaneMetalPageMarkdownTests {
     // MARK: What it draws
 
     /// Every row the page can send draws all its words, its chips' actions and its links' addresses.
-    @Test(.timeLimit(.minutes(1)), arguments: ["blocks", "spans", "nested", "others"])
+    @Test(.timeLimit(.minutes(1)), arguments: ["blocks", "spans", "nested", "others", "prompts"])
     func everyReadingDrawsItsWordsAndItsActions(_ part: String) async throws {
         let cases = try #require(try Self.fixture()[part] as? [[String: Any]])
         try #require(!cases.isEmpty)

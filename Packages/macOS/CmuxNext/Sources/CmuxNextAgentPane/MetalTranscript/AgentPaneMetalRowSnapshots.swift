@@ -42,6 +42,8 @@ nonisolated final class AgentPaneMetalRowSnapshots: Sendable {
 
     // concurrency-allow: the kept rows by chat; no I/O under it.
     private let state = Mutex(State())
+    /// The colours read for the rows' code while the app runs.
+    let inks = AgentPaneMetalPageInks()
 
     init() {}
 
@@ -97,6 +99,7 @@ nonisolated final class AgentPaneMetalRowSnapshots: Sendable {
             state.files = []
             return state.disk
         }
+        inks.clear()
         disk?.clear()
     }
 

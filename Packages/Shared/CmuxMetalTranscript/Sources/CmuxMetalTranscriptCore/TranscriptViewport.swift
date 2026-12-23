@@ -55,9 +55,34 @@ public final class TranscriptViewport {
 
     // MARK: Jumps
 
-    /// The jump under way (``reveal(note:inItem:still:now:)``).
+    /// The jump under way (``reveal(note:inItem:still:now:)``, ``rideToEnd(still:now:)``).
     private var jump: JumpGlide?
     public var isJumping: Bool { jump != nil }
+    /// Whether the reader is at the end and stays there, or rides to it.
+    public var isEndBound: Bool { followsBottom || jump?.goal == .end }
+
+    /// Rides to the chat's end and follows it from there, as the page's Jump to latest does (webviews `jumpToLatestWith`):
+    /// of a long way only the last screen is ridden (`jumpGlideStart`). `still`: at once (Reduce Motion).
+    public func rideToEnd(still: Bool, now: Double = ProcessInfo.processInfo.systemUptime) {
+        guard !still, !isAtBottom else { followEnd(); return }
+        readerMoves &+= 1
+        followsBottom = false
+        offset = max(offset, maxOffset - height)
+        jump = JumpGlide(.end, from: offset, distance: maxOffset - offset, now: now, still: false)
+    }
+
+    /// Scrolls by `way` for a key (down: more of the end), what a glide of the last one still has to go included, as Chromium's
+    /// key scrolls add up. Of a long way only the last screen is ridden. `still`: at once.
+    public func glide(by way: Double, still: Bool, now: Double = ProcessInfo.processInfo.systemUptime) {
+        var left = 0.0
+        if let jump, case .way(let whole) = jump.goal { left = jump.from + whole - offset }
+        let goal = min(max(0, offset + left + way), maxOffset)
+        guard !still, abs(goal - offset) > 0.5 else { setOffset(goal, byReader: true); return }
+        readerMoves &+= 1
+        followsBottom = false
+        offset = min(max(offset, goal - height), goal + height)
+        jump = JumpGlide(.way(goal - offset), from: offset, distance: goal - offset, now: now, still: false)
+    }
 
     /// Rides to note `number` of item `id`, just far enough to show it whole (`scrollIntoView`'s "nearest"), as the page does
     /// for a click on its number. `still`: at once (Reduce Motion). Nothing when it shows already.
@@ -69,7 +94,7 @@ public final class TranscriptViewport {
         guard above != below else { return }
         readerMoves &+= 1
         followsBottom = false
-        jump = JumpGlide(item: id, leaf: Int32(leaf), above: above, from: offset, distance: target(place, above: above) - offset, now: now, still: still)
+        jump = JumpGlide(.leaf(Int32(leaf), item: id, above: above), from: offset, distance: target(place, above: above) - offset, now: now, still: still)
     }
 
     /// Where leaf `leaf` of item `index` lies, its room over it aside.
@@ -78,6 +103,16 @@ public final class TranscriptViewport {
         _ = document.laidBlock(block)
         let top = document.top(of: block), room = Double(document.items[index].leaves?[Int(leaf)].above ?? 0)
         return (top + room)...max(top + room, top + document.heights.height(block))
+    }
+
+    private func target(_ ride: JumpGlide) -> Double? {
+        switch ride.goal {
+        case .end: return maxOffset
+        case .way(let way): return min(max(0, ride.from + way), maxOffset)
+        case .leaf(let leaf, let id, let above):
+            guard let index = document.items.firstIndex(where: { $0.id == id }) else { return nil }
+            return place(ofLeaf: leaf, in: index).map { target($0, above: above) }
+        }
     }
 
     private func target(_ place: ClosedRange<Double>, above: Bool) -> Double {
@@ -89,8 +124,9 @@ public final class TranscriptViewport {
     /// Moves the view along its jump, once a frame.
     func ride(now: Double = ProcessInfo.processInfo.systemUptime) {
         guard var ride = jump else { return }
-        guard let index = document.items.firstIndex(where: { $0.id == ride.item }), let place = place(ofLeaf: ride.leaf, in: index) else { jump = nil; return }
-        let next = ride.step(offset, to: target(place, above: ride.above), now: now)
+        ride.settle(at: offset)
+        guard let goal = target(ride) else { jump = nil; return }
+        let next = ride.step(to: goal, now: now)
         offset = min(max(0, next.offset), maxOffset)
         jump = next.done ? nil : ride
         if next.done { followsBottom = isAtBottom }

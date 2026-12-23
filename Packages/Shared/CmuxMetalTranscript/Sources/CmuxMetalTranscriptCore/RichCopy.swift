@@ -40,6 +40,8 @@ struct RichCopy {
 
     private indirect enum Inline {
         case text(String)
+        /// As typed: its spaces are its own.
+        case literal(String)
         case marked(Mark, [Inline])
     }
 
@@ -92,6 +94,7 @@ struct RichCopy {
                 let (rows, first) = cells(table, leaf, start, end)
                 node = .table(rows.map { $0.map { Self.nest($0[...], []) } }, header: table.header && first)
                 lines += rows.map { row in row.map { $0.map(\.text).joined() }.joined(separator: "\t") }
+            case .strip: continue
             case .pictures:
                 // Their captions alone: a picture has no words.
                 let words = String(String.UnicodeScalarView(String(decoding: item.text[leaf.start..<leaf.end], as: UTF8.self).unicodeScalars.prefix(end ?? .max).dropFirst(start)))
@@ -101,6 +104,7 @@ struct RichCopy {
             case .paragraph, .heading, .note:
                 var pieces = self.pieces(leaf.runs, at: leaf.start, start, end)
                 lines.append(pieces.map(\.text).joined())
+                if range.count == 1, alone, leaf.typed != nil { inline = [.literal(pieces.map(\.text).joined())]; return }
                 if range.count == 1, alone, !whole {
                     // Inside one element the copy is its words, without it: a double click on a bold word copies the word.
                     let around = pieces.first?.marks.filter { mark in pieces.allSatisfy { $0.marks.contains(mark) } } ?? []
@@ -110,7 +114,11 @@ struct RichCopy {
                 if range.count == 1, alone, leaf.own { inline = Self.nest(pieces[...], []); return }
                 // A row of pictures copies as nothing.
                 if pieces.allSatisfy(\.text.isEmpty), !leaf.runs.isEmpty { pieces = [] }
-                let words = Self.nest(pieces[...], [])
+                let words = leaf.typed == nil ? Self.nest(pieces[...], []) : [.literal(pieces.map(\.text).joined())]
+                if leaf.typed == .goesOn, let last = drawn.last, case .words(let before, let own) = last.node {
+                    drawn[drawn.count - 1].node = .words(before + [.literal("\n")] + words, own: own)
+                    continue
+                }
                 if case .heading(let level) = leaf.kind { node = .heading(level, words) } else { node = .words(words, own: leaf.own) }
             }
             drawn.append(Drawn(within: leaf.within.dropFirst(shared), node: node))
@@ -248,6 +256,7 @@ struct RichCopy {
         words.map { word -> String in
             switch word {
             // A `<br>` is a line; any other room between words one space.
+            case .literal(let text): return text
             case .text(let text): return text.split(separator: "\n", omittingEmptySubsequences: false).map { collapsed(String($0)) }.joined(separator: "\n")
             case .marked(.code, let words):
                 let code = bare(words), fence = code.contains("`") ? "``" : "`"
@@ -268,7 +277,7 @@ struct RichCopy {
     private static func bare(_ words: [Inline]) -> String {
         words.map { word in
             switch word {
-            case .text(let text): text
+            case .text(let text), .literal(let text): text
             case .marked(_, let words): bare(words)
             }
         }.joined()
@@ -315,6 +324,7 @@ struct RichCopy {
         words.map { word -> String in
             switch word {
             case .text(let text): return CopyWriter.escape(text).replacingOccurrences(of: "\n", with: "<br>")
+            case .literal(let text): return "<span style=\"white-space: pre-wrap;\">\(CopyWriter.escape(text))</span>"
             case .marked(let mark, let words): return mark.tags.open + element(words) + mark.tags.close
             }
         }.joined()

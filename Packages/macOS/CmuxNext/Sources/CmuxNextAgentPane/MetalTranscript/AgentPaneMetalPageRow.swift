@@ -1,4 +1,5 @@
 import CmuxMetalTranscript
+import CmuxMetalTranscriptCore
 import Foundation
 #if DEBUG || CMUX_BENCH_HOOKS
 
@@ -7,7 +8,7 @@ import Foundation
 /// shortened, its folds are applied, and the order is the transcript's.
 nonisolated struct AgentPaneMetalPageRow: Codable, Equatable, Sendable {
     enum Kind: String, Codable, Sendable {
-        case prompt, text, line, diff, head, live, edit, error, received, body, footer, note, end
+        case prompt, text, line, diff, field, result, head, live, edit, error, received, body, footer, note, end
     }
 
     struct Clock: Codable, Equatable, Sendable {
@@ -23,6 +24,14 @@ nonisolated struct AgentPaneMetalPageRow: Codable, Equatable, Sendable {
         var icon: String?
         var primary: Bool?
         var disabled: Bool?
+    }
+
+    /// Of a prompt that may be too long to show whole, which the view measures: the words of the line under it. `head`: its
+    /// `text` is only the start of its words until it is open.
+    struct Fold: Codable, Equatable, Sendable {
+        var more: String
+        var less: String
+        var head: Bool?
     }
 
     var id: String
@@ -57,9 +66,16 @@ nonisolated struct AgentPaneMetalPageRow: Codable, Equatable, Sendable {
     var folder: String?
     var took: String?
     var exit: String?
+    /// A `field` or a `result`: the heading over its card, and how a field's value reads (`prose`, `value`, `tree`,
+    /// `markdown`).
+    var head: String?
+    var look: String?
     var image: String?
     var buttons: [Button]?
     var date: String?
+    var fold: Fold?
+    /// What a prompt was sent with, over its bubble. With no `text` and no `md` it has no bubble.
+    var over: [PageBand]?
     var alone: Bool?
     var shown: Bool?
     var trailing: Bool?
@@ -78,6 +94,13 @@ nonisolated struct AgentPaneMetalPageRow: Codable, Equatable, Sendable {
 
     /// The transcript row it draws; nil for the room under the last one.
     var made: AgentPaneMetalPlace.Row? { k == .end ? nil : .init(row: row ?? id, seq: seq) }
+
+    /// Its words by leaf: what the page read, and a prompt with more to it than words.
+    var rich: RichText? {
+        guard k == .prompt, fold != nil || over != nil else { return md?.rich }
+        let words = text.flatMap { $0.isEmpty ? nil : [PageBlock.typed(PageWords([PageSpan($0)]))] }
+        return (md ?? PageReply(words ?? [])).prompt(under: over ?? [])
+    }
 
     /// The picture's base64, from its data URL.
     var imageData: String? {
@@ -103,6 +126,24 @@ nonisolated struct AgentPaneMetalPageBatch: Decodable, Sendable {
         var md: [PageBlock]?
     }
 
+    /// The colours of a row's code, asked for (``AgentPaneMetalPageInks``): of the card at `at` in its message (as `block:PLACE`
+    /// names it), or of its patch (""). `n`: how long the text they were read from was, UTF-16. `runs`: as ``CodeInk`` reads them.
+    struct Ink: Decodable, Sendable {
+        var id: String
+        var at: String
+        var n: Int
+        var runs: [Int]
+    }
+
+    /// A picture a prompt was sent with, asked for by its `id` (``RichPicture/sent(_:)``): how large it draws, and a copy of it
+    /// at most twice that as a data URL. No `data`: it cannot be read.
+    struct Picture: Decodable, Sendable {
+        var id: String
+        var w: Double
+        var h: Double
+        var data: String?
+    }
+
     /// The chat: its session, or `<session>:subagent:<id>` while the page shows one of its subagents.
     var s: String
     /// The list; a new number starts an empty one.
@@ -114,6 +155,8 @@ nonisolated struct AgentPaneMetalPageBatch: Decodable, Sendable {
     var ops: [Op]
     /// The reader sent a prompt from the page's composer: the view goes to the chat's end, even from far up.
     var sent: Bool?
+    var ink: [Ink]?
+    var pics: [Picture]?
 
     /// Whether these are rows of the chat `session`'s pane.
     static func shows(_ list: String, session: String?) -> Bool {

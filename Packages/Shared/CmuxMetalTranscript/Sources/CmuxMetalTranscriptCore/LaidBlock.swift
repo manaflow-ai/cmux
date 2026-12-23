@@ -129,11 +129,24 @@ public final class LaidBlock {
         return CGRect(x: line.origin.x + x0, y: line.top, width: max(2, x1 - x0), height: line.bottom - line.top)
     }
 
+    /// The same block, everything in it fading with its text at the edge of a box that cuts it short.
+    public func fading() -> LaidBlock {
+        guard !rects.isEmpty else { return self }
+        let rects = rects.map { rect in
+            var rect = rect
+            rect.fades = true
+            return rect
+        }
+        return LaidBlock(height: height, glyphs: glyphs, rects: rects, icons: icons, lines: lines, text: text, links: links, linkRanges: linkRanges,
+                         imageFrame: imageFrame, controls: controls, imageRadius: imageRadius, imageFills: imageFills, imageOutline: imageOutline,
+                         changesAt: changesAt, sideways: sideways, pictures: pictures)
+    }
+
     /// The same block `height` tall, over `under` and with more over it.
     public func with(height: CGFloat, under: [PlacedRect] = [], glyphs more: [PlacedGlyph] = [], icons moreIcons: [PlacedIcon] = [],
-                     controls moreControls: [PlacedControl] = []) -> LaidBlock {
+                     controls moreControls: [PlacedControl] = [], pictures morePictures: [PlacedPicture] = []) -> LaidBlock {
         LaidBlock(height: height, glyphs: glyphs + more, rects: under + rects, icons: icons + moreIcons, lines: lines, text: text, links: links,
                   linkRanges: linkRanges, imageFrame: imageFrame, controls: controls + moreControls, imageRadius: imageRadius,
-                  imageFills: imageFills, imageOutline: imageOutline, changesAt: changesAt, sideways: sideways, pictures: pictures)
+                  imageFills: imageFills, imageOutline: imageOutline, changesAt: changesAt, sideways: sideways, pictures: pictures + morePictures)
     }
 }

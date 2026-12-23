@@ -42,7 +42,7 @@ final class TranscriptRenderer {
     private var bufferIndex = 0
     private let inFlight = DispatchSemaphore(value: 3)
     private(set) var instances: [QuadInstance] = []
-    private var imageQuads: [(QuadInstance, MTLTexture)] = []
+    private(set) var imageQuads: [(QuadInstance, MTLTexture)] = []
     /// The frame's boxes: a quad's kind carries its place here from bit 8 on. The first is no box.
     private(set) var bands = [QuadBand()]
     private let emptyTexture: MTLTexture
@@ -359,6 +359,35 @@ final class TranscriptRenderer {
         return (at, max(1, whole(to) - at))
     }
 
+    /// What lies over `picture`, in a block whose top is at `top`: drawn with the pictures, which are over everything else.
+    private func quads(over picture: PlacedPicture, top: Float, held: UInt32, scale: Float, snaps: Bool) -> [QuadInstance] {
+        picture.over.flatMap { part -> [QuadInstance] in
+            switch part {
+            case .rect(let rect):
+                let across = Self.pixels(Float(rect.rect.minX) * scale, Float(rect.rect.maxX) * scale, snaps: snaps)
+                let down = Self.pixels((top + Float(rect.rect.minY)) * scale, (top + Float(rect.rect.maxY)) * scale, snaps: snaps)
+                return [QuadInstance(origin: SIMD2(across.at, down.at), size: SIMD2(across.length, down.length), uv: .zero, color: color(rect.color),
+                                     radius: rect.radius * scale, corners: UInt32(rect.corners), kind: 2 | held)]
+            case .icon(let icon):
+                guard let entry = atlas.icon(named: icon.name, size: icon.rect.size) else { return [] }
+                return [QuadInstance(origin: SIMD2(Self.whole(Float(icon.rect.minX) * scale), Self.whole((top + Float(icon.rect.minY)) * scale)),
+                                     size: SIMD2(Float(entry.width), Float(entry.height)),
+                                     uv: SIMD4(Float(entry.x), Float(entry.y), Float(entry.width), Float(entry.height)), color: color(icon.color), radius: 0,
+                                     corners: 0, kind: 4 | held)]
+            case .glyphs(let glyphs):
+                return glyphs.compactMap { glyph in
+                    let pen = glyph.x * scale, at = pen.rounded(.down)
+                    let step = min(GlyphAtlas.subpixelSteps - 1, Int(((pen - at) * Float(GlyphAtlas.subpixelSteps)).rounded(.down)))
+                    guard let entry = atlas.entry(font: glyph.font, glyph: glyph.glyph, subpixel: step) else { return nil }
+                    return QuadInstance(origin: SIMD2(at + Float(entry.left), Self.whole((top + glyph.y) * scale) - Float(entry.top)),
+                                        size: SIMD2(Float(entry.width), Float(entry.height)),
+                                        uv: SIMD4(Float(entry.x), Float(entry.y), Float(entry.width), Float(entry.height)), color: color(glyph.color),
+                                        radius: 0, corners: 0, kind: held)
+                }
+            }
+        }
+    }
+
     func build(_ visible: [TranscriptViewport.VisibleBlock], document: TranscriptDocument, overlay: Overlay,
                        scale: Float, width: Float) {
         instances.removeAll(keepingCapacity: true)
@@ -392,7 +421,7 @@ final class TranscriptRenderer {
                 instances.append(QuadInstance(
                     origin: SIMD2(across.at, down.at), size: SIMD2(across.length, down.length),
                     uv: .zero, color: color(rect.color), radius: rect.radius * scale, corners: cutShort && rect.corners == 12 ? 0 : UInt32(rect.corners),
-                    kind: 2 | (rect.fades ? faded : cut), stroke: rect.strokeWidth * scale, strokeColor: color(rect.strokeColor),
+                    kind: 2 | (rect.fades ? faded : cut), stroke: rect.strokeWidth > 0 ? max(1, rect.strokeWidth * scale) : 0, strokeColor: color(rect.strokeColor),
                     clip: rect.fades ? mask : slide.clip))
             }
             // Its ring there, around the corners.
@@ -416,7 +445,7 @@ final class TranscriptRenderer {
                 let control = block.block.controls[active.index]
                 let fill = overlay.controlPressed ? control.pressed : control.hover
                 if fill != TranscriptPalette.clear {
-                    for rect in control.rects {
+                    for rect in control.filled {
                         let across = Self.pixels(Float(rect.minX) * scale, Float(rect.maxX) * scale, snaps: snaps)
                         let down = Self.pixels((top + Float(rect.minY)) * scale, (top + Float(rect.maxY)) * scale, snaps: snaps)
                         instances.append(QuadInstance(
@@ -456,8 +485,10 @@ final class TranscriptRenderer {
                 place(texture, in: frame, fills: laid.imageFills, radius: laid.imageRadius, outline: laid.imageOutline)
             }
             for picture in laid.pictures where picture.sized {
-                guard let texture = pictures[picture.src] else { continue }
-                place(texture, in: picture.frame, fills: false, radius: picture.radius, outline: picture.outline)
+                if let texture = pictures[picture.src] {
+                    place(texture, in: picture.frame, fills: picture.fills, radius: picture.radius, outline: picture.outline)
+                }
+                for quad in quads(over: picture, top: top, held: faded, scale: scale, snaps: snaps) { imageQuads.append((quad, emptyTexture)) }
             }
         }
         // Selection.

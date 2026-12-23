@@ -59,18 +59,50 @@ final class GlyphAtlas {
     var iconSource: ((String, CGSize, CGFloat) -> CGImage?)?
     private var icons: [String: Entry] = [:]
 
-    /// A done task's tick (`TaskBox.tsx`: `M3 7.2 5.7 10 11 4.3` in a 14 px box, 2 wide, round): the page's own path.
-    static let tick = "cmux-mark:tick"
+    /// Marks the page draws by paths of its own: a done task's tick (`TaskBox.tsx`), a key file and an archive
+    /// (`FileAttachment.tsx`).
+    static let tick = "cmux-mark:tick", keyFile = "cmux-mark:key", archiveFile = "cmux-mark:archive"
 
-    private static func drawTick(_ size: CGSize, _ scale: CGFloat) -> CGImage? {
+    /// The side of a mark's box, how wide its lines are, and their path there, down as the page has it.
+    private static func path(of mark: String) -> (box: CGFloat, line: CGFloat, path: CGPath)? {
+        let path = CGMutablePath()
+        func line(_ points: (Double, Double)..., closed: Bool = false) {
+            path.addLines(between: points.map { CGPoint(x: $0.0, y: $0.1) })
+            if closed { path.closeSubpath() }
+        }
+        switch mark {
+        case tick:
+            line((3, 7.2), (5.7, 10), (11, 4.3))
+            return (14, 2, path)
+        case keyFile:
+            path.addEllipse(in: CGRect(x: 2.5, y: 2.5, width: 6, height: 6))
+            line((7.7, 7.7), (13.5, 13.5))
+            line((11.5, 11.5), (13, 10))
+            line((9.5, 9.5), (11, 8.5))
+            return (16, 1.1, path)
+        case archiveFile:
+            line((4.25, 2.25), (9.25, 2.25), (12.25, 5.25), (12.25, 13.75), (4.25, 13.75), closed: true)
+            line((9.25, 2.25), (9.25, 5.25), (12.25, 5.25))
+            for y in stride(from: 3.0, to: 9, by: 2) {
+                line((7, y), (7, y + 1))
+                line((8, y + 1), (8, y + 2))
+            }
+            line((7, 10), (9, 10), (9, 12), (7, 12), closed: true)
+            return (16, 1.1, path)
+        default: return nil
+        }
+    }
+
+    private static func draw(_ mark: String, _ size: CGSize, _ scale: CGFloat) -> CGImage? {
+        guard let (box, line, path) = Self.path(of: mark) else { return nil }
         let width = Int((size.width * scale).rounded(.up)), height = Int((size.height * scale).rounded(.up))
         guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: sRGB,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         // Down is up in the path's box.
         context.translateBy(x: 0, y: CGFloat(height))
-        context.scaleBy(x: size.width * scale / 14, y: -size.height * scale / 14)
-        context.addLines(between: [CGPoint(x: 3, y: 7.2), CGPoint(x: 5.7, y: 10), CGPoint(x: 11, y: 4.3)])
-        context.setLineWidth(2)
+        context.scaleBy(x: size.width * scale / box, y: -size.height * scale / box)
+        context.addPath(path)
+        context.setLineWidth(line)
         context.setLineCap(.round)
         context.setLineJoin(.round)
         context.strokePath()
@@ -80,7 +112,7 @@ final class GlyphAtlas {
     func icon(named name: String, size: CGSize) -> Entry? {
         let key = "\(name)@\(Int(size.width * 4))x\(Int(size.height * 4))"
         if let entry = icons[key] { return entry.width == 0 ? nil : entry }
-        guard let image = name == Self.tick ? Self.drawTick(size, scale) : iconSource?(name, size, scale) else {
+        guard let image = Self.draw(name, size, scale) ?? iconSource?(name, size, scale) else {
             icons[key] = Entry(x: 0, y: 0, width: 0, height: 0, left: 0, top: 0, color: true)
             return nil
         }

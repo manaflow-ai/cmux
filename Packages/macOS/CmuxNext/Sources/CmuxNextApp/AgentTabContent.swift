@@ -96,7 +96,7 @@ struct AgentTabContent {
         guard let view else { paneView.holdDeferredLaunchImage(ifShowing: imageView); return }
         view.standOverPicture(); view.holdChromiumPageUntilPainted(rebuilt: pane.services.agentTabs.rebuiltAway.remove(key) != nil)
         paneView.onLaunchImageCleared = { [weak view] in view?.pictureBelowWent() }
-        view.whenPageShowsOverPicture { [weak paneView, weak imageView] in if let imageView { paneView?.raiseLaunchImage(ifShowing: imageView) } }
+        view.whenPageShowsOverPicture { [weak view, weak paneView, weak imageView] in if let imageView { view?.keepNativeUI(over: imageView); paneView?.raiseLaunchImage(ifShowing: imageView) } }
         paneView.attachLaunchImageClearGuard(ifShowing: imageView, limit: paneLaunchImageLimit, mayClear: view.clearPictureWhenShown(limit: paneLaunchImageLimit) { [weak paneView, weak imageView] in if let imageView { paneView?.clearLaunchImage(ifShowing: imageView) } })
     }
 

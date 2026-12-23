@@ -14,6 +14,8 @@ public struct MacAgentPanePageRow: Equatable, Sendable {
         case live
         /// Any other row's words, and a timestamp line with no prompt under it.
         case note, date
+        /// One argument of an opened call, and what the call returned (MacAgentPaneToolDetail).
+        case field, result
     }
 
     /// Words around a time counted from `base` (ms since 1970), not drawn before it counts `from` ms.
@@ -27,6 +29,8 @@ public struct MacAgentPanePageRow: Equatable, Sendable {
 
     public var kind: Kind
     public var label = "", icon = ""
+    /// Over a `field` or a `result`: the heading of its card. A `result`'s ``word`` names its Copy.
+    public var head = ""
     /// After the label in the failure red ("Failed").
     public var word = ""
     /// Lines added and removed ("+12", "-3").
@@ -34,7 +38,8 @@ public struct MacAgentPanePageRow: Equatable, Sendable {
     public var clock: Clock?
     /// A shell call's command, for its card once open.
     public var command: String?
-    /// Around the command in that card: the folder it ran in, how long it took, and a failed one's "Exit code 1".
+    /// Around the command in that card: the folder it ran in, how long it took, and a failed one's "Exit code 1". A thought's
+    /// time stands at its row's end.
     public var folder = "", took = "", exit = ""
     /// A press opens or closes it.
     public var toggles = false
@@ -53,12 +58,14 @@ public struct MacAgentPanePageRow: Equatable, Sendable {
     public var step = false
     /// Of a thought: its line is a heading, and a blank line parts it from the rest.
     public var heading = false, gap = false
+    /// A field in the card of the one over it, and one that another follows in it; its value is prose.
+    public var joins = false, more = false, prose = false
 
     public init(kind: Kind) { self.kind = kind }
 
     private static let flags: [(Character, WritableKeyPath<MacAgentPanePageRow, Bool>)] = [
         ("t", \.toggles), ("a", \.alone), ("h", \.thought), ("e", \.trailing), ("l", \.follows), ("s", \.step), ("d", \.heading),
-        ("g", \.gap),
+        ("g", \.gap), ("j", \.joins), ("m", \.more), ("p", \.prose),
     ]
 
     /// The item's title, without the open mark.
@@ -66,7 +73,7 @@ public struct MacAgentPanePageRow: Equatable, Sendable {
         let flags = String(Self.flags.filter { self[keyPath: $0.1] }.map(\.0)) + (wraps.map { $0 ? "w" : "b" } ?? "")
         let time = clock.map { "\($0.base) \($0.from)" } ?? ""
         let parts = [kind.rawValue, flags, icon, label, word, counts.joined(separator: " "), time, clock?.before ?? "",
-                     clock?.after ?? "", command == nil ? "" : "c", command ?? "", folder, took, exit]
+                     clock?.after ?? "", command == nil ? "" : "c", command ?? "", folder, took, exit, head]
         return MacAgentPaneMarks.page + parts.map(Self.plain).joined(separator: MacAgentPaneMarks.field)
     }
 
@@ -75,7 +82,7 @@ public struct MacAgentPanePageRow: Equatable, Sendable {
         let plain = MacAgentPaneMarks.plainTitle(item.title)
         guard plain.hasPrefix(MacAgentPaneMarks.page) else { return nil }
         let parts = plain.dropFirst().split(separator: Character(MacAgentPaneMarks.field), omittingEmptySubsequences: false).map(String.init)
-        guard parts.count == 14, let kind = Kind(rawValue: parts[0]) else { return nil }
+        guard parts.count == 15, let kind = Kind(rawValue: parts[0]) else { return nil }
         self.kind = kind
         for (flag, path) in Self.flags where parts[1].contains(flag) { self[keyPath: path] = true }
         wraps = parts[1].contains("w") ? true : parts[1].contains("b") ? false : nil
@@ -84,7 +91,7 @@ public struct MacAgentPanePageRow: Equatable, Sendable {
         let time = parts[6].split(separator: " ").compactMap { Double($0) }
         if time.count == 2 { clock = Clock(before: parts[7], after: parts[8], base: time[0], from: time[1]) }
         command = parts[9].isEmpty ? nil : parts[10]
-        (folder, took, exit) = (parts[11], parts[12], parts[13])
+        (folder, took, exit, head) = (parts[11], parts[12], parts[13], parts[14])
     }
 
     /// Words without the title's own marks.

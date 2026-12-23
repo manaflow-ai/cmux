@@ -26,11 +26,11 @@ public final class TranscriptSurface {
         hoveredCard = point.flatMap { viewport.card(at: $0) }
     }
     public var controlPressed = false { didSet { if controlPressed != oldValue { needsDraw = true } } }
-    public private(set) var needsDraw = true
+    public internal(set) var needsDraw = true
     /// Visible items as of the last frame (VoiceOver).
     public private(set) var lastVisible: [TranscriptViewport.VisibleBlock] = []
     /// When the reader last scrolled (the scroll indicator shows for a moment after).
-    private var lastScroll: CFTimeInterval = 0
+    var lastScroll: CFTimeInterval = 0
     /// Set while a bench or a gesture moves the transcript, so frame statistics count presented frames.
     public var inMotion = false
     public var stats: FrameStats { renderer.stats }
@@ -283,6 +283,8 @@ public final class TranscriptSurface {
     /// which a shift-click extends from, as on a web page (verifier on 558bb23: a shift-click after a click
     /// selected nothing).
     var caret: TranscriptSelection?
+    /// The selection as a key last left it, and the x its steps by line keep to (TranscriptSurface+Keys.swift).
+    var stepped: (selection: TranscriptSelection, x: CGFloat?)?
     private var followedBeforeDrag = false
     private var autoscrolledDuringDrag = false
 

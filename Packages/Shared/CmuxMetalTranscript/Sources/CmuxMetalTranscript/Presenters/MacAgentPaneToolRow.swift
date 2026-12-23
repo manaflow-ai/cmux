@@ -17,7 +17,10 @@ extension MacAgentPanePresenter {
         let failed = page.map { $0.word.isEmpty ? "" : "  " + $0.word } ?? (item.status == .failed ? "  failed" : "")
         var after = (page?.counts ?? []).map { ("  " + $0, $0.hasPrefix("+") ? MacColor.diffAddCount : .diffDeleteCount) }
         if let time = page?.time(at: context.now) { after.append(("  " + time, .muted)) }
-        let trail = after.reduce(0) { $0 + Self.lineWidth($1.0, row) }
+        // How long a thought took, at the row's end (`.cv-thought__time`).
+        let took = page?.thought == true ? page?.took ?? "" : "", figures = Self.tabular(13, bold: false)
+        let ends = took.isEmpty ? 0 : 8 + Self.lineWidth(took, figures)
+        let trail = after.reduce(ends) { $0 + Self.lineWidth($1.0, row) }
         let room = col.proseWidth - 24 - Self.lineWidth(failed, row) - trail - (discloses ? 16 : 0) - (picture && !opened(item) ? 42 : 0)
         // An opened thought is prose from its row on: its line whole, in the text's tone (`.cv-thought__preview.is-open`).
         let prose = page?.thought == true && opened(item) && item.status != .running
@@ -35,7 +38,7 @@ extension MacAgentPanePresenter {
             rects += card(CGRect(x: col.left, y: rowTop, width: col.right - col.left, height: 32), top: true, bottom: false)
         }
         var text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: col.proseLeft + 24, top: rowTop + 6,
-                                           width: col.proseWidth - 24 - (prose ? 16 : 0), lineHeight: .page(20), wrap: prose)
+                                           width: col.proseWidth - 24 - (prose ? 16 + ends : 0), lineHeight: .page(20), wrap: prose)
         var icons = [PlacedIcon(rect: CGRect(x: col.proseLeft, y: rowTop + 8, width: 16, height: 16),
                                 name: MacAgentPaneMarks.icon(icon), color: MacColor.activity.index)]
         // A row with output opens and closes on a press (ToolRow.tsx: the row is its disclosure button).
@@ -49,6 +52,11 @@ extension MacAgentPanePresenter {
         if opened(item) { height += Self.foldAir(item, page: page, holds: holds) }
         var imageFrame: CGRect?
         var glyphs: [PlacedGlyph] = []
+        if !took.isEmpty {
+            var time = DisplayBuilder()
+            time.append(took, font: figures, color: MacColor.muted.index)
+            glyphs = TextLayoutEngine.layout(time, fonts: context.fonts, left: col.right - ends + 8, top: rowTop + 6, width: ends, lineHeight: .page(20), wrap: false).glyphs
+        }
         if let shell, opened(item) {
             let card = shellCard(item, command: shell.command, page: page, rowBottom: height, hasOutput: context.itemLength > 0,
                                  col: col, context: context)

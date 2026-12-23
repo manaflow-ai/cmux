@@ -14,13 +14,29 @@ public final class InlineRoom: Sendable {
         }
     }
 
+    /// Something with a box of its own among the words, which its presenter draws where the line put it (``TextLayout/boxes``).
+    public struct Box: Sendable {
+        /// Its size, and the room at its sides (`width`) and over and under it (`height`).
+        public var size: CGSize, margin: CGSize
+        /// It hangs from its line's top (CSS `vertical-align: top`); else its middle is half an x-height over the baseline
+        /// (`middle`).
+        public var hangs: Bool
+        public init(_ size: CGSize, margin: CGSize, hangs: Bool = false) { self.size = size; self.margin = margin; self.hangs = hangs }
+        /// With its room.
+        public var width: CGFloat { size.width + 2 * margin.width }
+        public var height: CGFloat { size.height + 2 * margin.height }
+    }
+
     public let width: CGFloat
     public let icon: Icon?
+    public let box: Box?
     /// The character it belongs to: no line ends between them. Beside one with neither, a line may end as beside a picture.
     public enum Keeps: Sendable { case next, last, neither }
     public let keeps: Keeps
 
-    public init(width: CGFloat, icon: Icon? = nil, keeps: Keeps = .next) { self.width = width; self.icon = icon; self.keeps = keeps }
+    public init(width: CGFloat, icon: Icon? = nil, keeps: Keeps = .next) { self.width = width; self.icon = icon; self.keeps = keeps; box = nil }
+
+    public init(_ box: Box) { width = box.width; icon = nil; keeps = .neither; self.box = box }
 
     /// The character that stands for one.
     public static let character = "\u{FFFC}"
@@ -45,6 +61,7 @@ public final class InlineRoom: Sendable {
 public struct PageLineBox: Sendable {
     public private(set) var above: CGFloat, below: CGFloat
     private let height: CGFloat
+    private var hanging: CGFloat = 0
 
     /// A line `height` tall in `font`, the block's own.
     public init(_ height: CGFloat, font: CTFont) {
@@ -58,6 +75,17 @@ public struct PageLineBox: Sendable {
         below = max(below, sides.below)
     }
 
+    /// `box` on the line, among words of the block's own `font`. One that hangs only makes the line longer, under its words.
+    mutating func add(_ box: InlineRoom.Box, in font: CTFont) {
+        if box.hangs { hanging = max(hanging, box.height); return }
+        let up = Self.lift(font)
+        above = max(above, box.height / 2 + up)
+        below = max(below, box.height / 2 - up)
+    }
+
+    /// How far over the baseline the middle of a box in the line is.
+    static func lift(_ font: CTFont) -> CGFloat { CTFontGetXHeight(font) / 2 }
+
     private static func sides(_ height: CGFloat, _ font: CTFont) -> (above: CGFloat, below: CGFloat) {
         let ascent = CTFontGetAscent(font).rounded(), descent = CTFontGetDescent(font).rounded()
         let above = ascent + ((height - ascent - descent) / 2).rounded(.down)
@@ -69,9 +97,11 @@ public struct PageLineBox: Sendable {
     static func line(_ string: NSAttributedString, _ range: NSRange, height: CGFloat, font: CTFont) -> PageLineBox {
         var box = PageLineBox(height, font: font)
         string.enumerateAttributes(in: range) { attributes, _, _ in
+            if let held = (attributes[TranscriptAttribute.room] as? InlineRoom)?.box { box.add(held, in: font); return }
             guard attributes[TranscriptAttribute.raise] == nil, let own = runFont(attributes as NSDictionary), own !== font else { return }
             box.add(own)
         }
+        box.below = max(box.below, box.hanging - box.above)
         return box
     }
 }

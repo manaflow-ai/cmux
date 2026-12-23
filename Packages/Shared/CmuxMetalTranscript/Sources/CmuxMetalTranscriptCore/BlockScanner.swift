@@ -88,7 +88,11 @@ enum BlockScanner {
     /// closed fence's last line is left out when it is empty (``TranscriptPresenter/trimsFences``).
     static func scan(item: TranscriptItem, itemIndex: Int32, from: Int, fence startFence: FenceState?,
                      foldLines: Int, trims: Bool = false, into blocks: inout [Block]) {
-        if let leaves = item.leaves { return scan(leaves, item.text, itemIndex: itemIndex, from: 0, into: &blocks) }
+        if let leaves = item.leaves {
+            // A call's Markdown stands under the call's own row, as its lines do.
+            if item.kind == .tool { blocks.append(Block(item: itemIndex, kind: .toolHeader, start: 0, end: 0)) }
+            return scan(leaves, item.text, itemIndex: itemIndex, from: 0, into: &blocks)
+        }
         switch item.kind {
         case .image:
             blocks.append(Block(item: itemIndex, kind: .image, start: 0, end: Int32(item.text.count)))

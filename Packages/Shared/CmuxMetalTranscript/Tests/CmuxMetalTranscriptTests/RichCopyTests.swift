@@ -13,6 +13,10 @@ struct RichCopyTests {
         let view = try #require(MetalTranscriptNSView(presenter: MacAgentPanePresenter()))
         view.setFrameSize(NSSize(width: 800, height: 600))
         view.setItems(messages.enumerated().map { TranscriptItem(id: "m\($0)", role: role, kind: .text, rich: PageReply($1).rich) })
+        return try copy(of: view, from: first, to: last)
+    }
+
+    static func copy(of view: MetalTranscriptNSView, from first: String, to last: String) throws -> TranscriptClipboard {
         let document = view.surface.document
         func find(_ words: String, end: Bool) throws -> TranscriptPosition {
             for block in 0..<document.blockCount {

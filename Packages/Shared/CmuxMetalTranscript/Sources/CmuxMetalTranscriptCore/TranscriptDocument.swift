@@ -27,6 +27,8 @@ public final class TranscriptDocument {
     var lineRuns = LineRuns()
     /// The outputs taller than their boxes, by item (``TranscriptPresenter/overflowsBox(_:lines:context:)``).
     private var boxed: Set<String> = []
+    /// By a long prompt's id: its text's length, the widest it was found too long to show whole and the narrowest it was not.
+    private var folds: [String: (length: Int, long: CGFloat, short: CGFloat)] = [:]
     /// Whether a box holds its sections' first blocks (``ScrollBoxRule/pins``), as tall as a part of the page.
     private(set) var hasStacks = false
     /// The time layout reads (ms since 1970; a test sets its own).
@@ -289,8 +291,12 @@ public final class TranscriptDocument {
 
     /// The box `item`'s output or diff lines (among its blocks, `range`) show in.
     private func lineBox(_ item: TranscriptItem, _ range: Range<Int>) -> ScrollBox? {
+        if let fold = item.fold { return foldBox(item, fold, range) }
         guard item.kind == .tool || item.kind == .diff else { return nil }
-        func isLine(_ index: Int) -> Bool { blocks[index].kind == .toolLine || blocks[index].kind == .diffLine }
+        func isLine(_ index: Int) -> Bool {
+            let kind = blocks[index].kind
+            return kind == .toolLine || kind == .diffLine || item.leaves != nil && kind != .toolHeader
+        }
         guard let first = range.first(where: isLine), let last = range.last(where: isLine) else { return nil }
         var context = context
         context.boxed = presenter.overflowsBox(item, lines: last - first + 1, context: context)
@@ -302,6 +308,22 @@ public final class TranscriptDocument {
             rule = presenter.lineBox(item, context: context) ?? rule
         }
         return ScrollBox(key: item.id, blocks: first..<(last + 1), rule: rule)
+    }
+
+    /// The box a long prompt's words are cut to until it is opened. Its measure holds at every width on the same side of one it
+    /// was taken at: a narrower column makes no text shorter.
+    private func foldBox(_ item: TranscriptItem, _ fold: RichFold, _ range: Range<Int>) -> ScrollBox? {
+        func isWords(_ index: Int) -> Bool { item.leaf(of: blocks[index]).map { !$0.isOver && !$0.isUnder } ?? true }
+        guard let first = range.first(where: isWords), let last = range.last(where: isWords) else { return nil }
+        var context = context(for: blocks[first])
+        var known = folds[item.id].flatMap { $0.length == item.text.count ? $0 : nil } ?? (length: item.text.count, long: 0, short: .infinity)
+        if context.width > known.long, context.width < known.short {
+            if presenter.overflowsBox(item, lines: range.count, context: context) { known.long = context.width } else { known.short = context.width }
+            folds[item.id] = known
+        }
+        context.boxed = fold.cut || context.width <= known.long
+        if context.boxed { boxed.insert(item.id) } else if !boxed.isEmpty { boxed.remove(item.id) }
+        return presenter.lineBox(item, context: context).map { ScrollBox(key: item.id, blocks: first..<(last + 1), rule: $0) }
     }
 
     /// Scrolls box `key` (``PageHeights/boxes(at:x:)``) by `delta`. Returns whether it moved.
@@ -448,9 +470,9 @@ public final class TranscriptDocument {
         var context = context(for: blocks[index])
         context.now = now
         context.fence = fence(index)
-        let block = blocks[index]
-        guard block.kind == .toolLine else { return context }
-        let item = items[Int(block.item)]
+        let block = blocks[index], item = items[Int(block.item)]
+        context.ink = ink(of: block, in: item)
+        guard block.kind == .toolLine || item.fold != nil || item.kind == .tool && item.leaves != nil && block.kind != .toolHeader else { return context }
         context.boxed = !boxed.isEmpty && boxed.contains(item.id)
         if block.flags.contains(.lastInItem), presenter.keepsLane(item) { context.runWidth = runWidth(index) }
         return context

@@ -35,6 +35,9 @@ final class AgentPaneMetalPageRows {
     private var made: [String: AgentPaneMetalPlace.Row] = [:]
     /// The rows of the page's list with something it asks for only once the reader is near, and those it was told of.
     private var asking: Set<String> = [], told: Set<String> = []
+    /// What the page was last told of whether the reader is at the chat's end, since its newest list.
+    private var following: Bool?
+    private lazy var ink = AgentPaneMetalPageInkAsk { [weak self] in self?.drew() }
     /// How many of the page's changes the view drew, and what the last ones cost the main thread, ms (the debug state's).
     private(set) var changes = 0
     private(set) var costs: [Double] = []
@@ -69,12 +72,18 @@ final class AgentPaneMetalPageRows {
             AgentPaneTailCache.shared.metalRows.useAppDisk()
             feed = AgentPaneMetalPageFeed(snapshots: AgentPaneTailCache.shared.metalRows) { [weak self] update in
                 MainDelivery().run { self?.take(update) }
+            } pictures: { [weak self] pictures in
+                MainDelivery().run { self?.take(pictures) }
             }
         }
         pane.pageEvents?.onMetalRows = nil
         if wants, let feed {
-            pane.pageEvents?.onMetalRows = { [weak pane] params in
-                guard let post = params["batch"]?.stringValue else { return .null }
+            pane.pageEvents?.onMetalRows = { [weak pane, weak keys = side?.keys] params in
+                guard let post = params["batch"]?.stringValue else {
+                    let says = { (what: String) in params[what]?.boolValue == true }
+                    keys?.hear(jump: says("jump"), copy: says("copy"), pressed: says("pressed"))
+                    return .null
+                }
                 let keeps = pane?.pageEvents?.keepsChatSnapshots() == true && AgentPaneTailCache.shared.acceptsTails
                 let lost = await feed.take(post, keeps: keeps)
                 return .object(["resync": .bool(lost)])
@@ -154,7 +163,7 @@ final class AgentPaneMetalPageRows {
             let document = side.view.surface.document
             let top = place.map { _ in document.items[Int(document.blocks[viewport.anchorBlock].item)].id }
             made = update.rows
-            if drawn != update.number { told = [] }
+            if drawn != update.number { (told, following, asksPictures) = ([], nil, !wanted.isEmpty); ink.restart() }
             asking = []
             // The records path's rows give way to the page's: the same chat under other ids.
             let reader = drawn == nil && moves ? AgentPaneMetalPlace.Reader(viewport) : nil
@@ -207,8 +216,16 @@ final class AgentPaneMetalPageRows {
     /// asks what they need, and posts what the answers change.
     func drew() {
         if waiting != nil, side?.view.surface.viewport.followsBottom == true { takeAsItIs() }
-        guard !asking.isEmpty, let side, let pane = side.pane else { return }
+        guard let side, let pane = side.pane else { return }
         let viewport = side.view.surface.viewport, document = side.view.surface.document
+        tell(pane, viewport)
+        if drawn.map({ $0 != 0 }) == true, let code = ink.next(viewport, changes: changes) { pane.evaluateScript(Self.asks(for: code)) }
+        // Rows kept from the last opening are drawn before the page has any: it is asked once it draws its own.
+        if asksPictures, let drawn, drawn != 0 {
+            asksPictures = false
+            pane.evaluateScript(Self.asks(for: wanted))
+        }
+        guard !asking.isEmpty else { return }
         guard document.blockCount > 0 else { return }
         let first = document.heights.block(at: max(0, viewport.offset - viewport.height)).index
         let last = document.heights.block(at: min(max(0, document.totalHeight - 1), viewport.offset + 2 * viewport.height)).index
@@ -217,6 +234,33 @@ final class AgentPaneMetalPageRows {
         asking.subtract(near)
         told.formUnion(near)
         pane.evaluateScript(near.map { Self.press("near", on: $0) }.joined(separator: "\n"))
+    }
+
+    /// The pictures of prompts near the reader that the page has not given yet, by id, and whether it is to be asked again: each
+    /// ask takes the place of the one before, so it names them all.
+    private var wanted: [String] = [], asksPictures = false
+
+    func want(picture id: String) {
+        guard !wanted.contains(id) else { return }
+        wanted.append(id)
+        asksPictures = true
+    }
+
+    private func take(_ pictures: [AgentPaneMetalPageBatch.Picture]) {
+        wanted.removeAll { id in pictures.contains { $0.id == id } }
+        guard let side, let pane = side.pane else { return }
+        AgentPaneMetalPictures(pane: pane, view: side.view).take(pictures)
+    }
+
+    /// Tells the page whether its Jump to latest shows (metalRows/AppJump.tsx), by its own rule: once the chat's end is past
+    /// ``AgentPaneMetalSolo/jumpDistance`` below the view, until the reader is there or on the way.
+    private func tell(_ pane: AgentPaneView, _ viewport: TranscriptViewport) {
+        guard let drawn, drawn != 0 else { return }
+        let near = viewport.maxOffset - viewport.offset <= AgentPaneMetalSolo.jumpDistance
+        let now = viewport.isEndBound || viewport.isAtBottom || near && following != false
+        guard now != following else { return }
+        following = now
+        pane.evaluateScript("window.dispatchEvent(new CustomEvent('\(Self.event)', { detail: { following: \(now) } }));")
     }
 
     private func note(_ cost: Duration) {
@@ -289,6 +333,18 @@ final class AgentPaneMetalPageRows {
                 pane.evaluateScript(Self.press(page, on: item))
             }
         }
+    }
+
+    /// Asks the page for the colours of `code` (webviews metalRows/ink.ts).
+    static func asks(for code: [AgentPaneMetalPageInkAsk.Place]) -> String {
+        let list = (try? JSONEncoder().encode(code.map { ["id": $0.id, "at": $0.at] })).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
+        return "window.dispatchEvent(new CustomEvent('\(event)', { detail: { ink: \(list) } }));"
+    }
+
+    /// Asks the page for the pictures `ids` that prompts were sent with.
+    static func asks(for ids: [String]) -> String {
+        let list = (try? JSONEncoder().encode(ids)).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
+        return "window.dispatchEvent(new CustomEvent('\(event)', { detail: { pics: \(list) } }));"
     }
 
     /// A press in the page on row `id`'s `action` (metalRows/asked.ts `onMetalPress`).

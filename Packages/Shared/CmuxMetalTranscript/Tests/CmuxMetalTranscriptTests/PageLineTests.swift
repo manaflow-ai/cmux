@@ -106,6 +106,20 @@ struct PageLineTests {
         #expect(inner == 36.0 && alone == 40.0, "\(inner ?? 0), \(alone ?? 0)")
     }
 
+    /// How long a thought took stands at its row's end, and a long line is cut 8 short of it.
+    @Test func aThoughtsTimeStandsAtItsRowsEnd() throws {
+        func glyphs(_ took: String) throws -> [PlacedGlyph] {
+            let view = try Self.view([Self.line("t", String(repeating: "oak ash elm ", count: 40)) { ($0.thought, $0.took) = (true, took) }])
+            return view.surface.document.laidBlock(0).block.glyphs
+        }
+        let timed = try glyphs("12s"), plain = try glyphs(""), time = timed.suffix(3), words = timed.dropLast(3)
+        #expect(Set(timed.map(\.y)) == [53])
+        let start = try #require(time.first).x, end = try #require(words.last).x, last = try #require(time.last).x
+        #expect(last > 770 && last < 784 && start > 755)
+        // The chevron's room, then the time's.
+        #expect(end < start - 8 - 16 && plain.count > words.count, "words end at \(end), the time starts at \(start)")
+    }
+
     /// An opened thought reads on from its line as one text: whole, in the text's tone, 20 apart, a blank line where it has one.
     @Test func anOpenedThoughtReadsOnFromItsLine() throws {
         let long = String(repeating: "hill oak elm ", count: 20)

@@ -1,10 +1,11 @@
 import AppKit
 #if DEBUG || CMUX_BENCH_HOOKS
 import CmuxMetalTranscript
+import CmuxMetalTranscriptCore
 import ImageIO
 
 /// Loads a reply's pictures for the Metal transcript as they near the screen, through the pane's own `image.load`
-/// (``AgentPaneView/loadReplyImage(_:auto:)``): the same folders, sites and settings as the page's.
+/// (``AgentPaneModel/loadReplyImage(_:auto:)``): the same folders, sites and settings as the page's.
 @MainActor
 struct AgentPaneMetalPictures {
     let pane: AgentPaneView
@@ -19,10 +20,22 @@ struct AgentPaneMetalPictures {
         Task { [weak pane = pane, weak view = view] in
             guard let pane else { return }
             let url: String?
-            if src.hasPrefix("data:") { url = src } else { url = await Self.address(pane.loadReplyImage(src, auto: !clicked)) }
+            if src.hasPrefix("data:") { url = src } else { url = await Self.address(pane.model.loadReplyImage(src, auto: !clicked)) }
             guard let url, let picture = await Self.decode(url) else { return }
             view?.surface.setPicture(picture.image, size: picture.size, for: src)
             view?.setNeedsRedraw()
+        }
+    }
+
+    /// Pictures prompts were sent with, as the page gave them.
+    func take(_ sent: [AgentPaneMetalPageBatch.Picture]) {
+        // task-owner: one answer's pictures; a transcript that is gone by then takes nothing
+        Task { [weak view = view] in
+            for picture in sent {
+                guard let url = picture.data, let made = await Self.decode(url) else { continue }
+                view?.surface.setPicture(made.image, size: CGSize(width: picture.w, height: picture.h), for: RichPicture.sent(picture.id))
+                view?.setNeedsRedraw()
+            }
         }
     }
 

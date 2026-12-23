@@ -35,6 +35,7 @@ extension MacAgentPanePresenter {
                 richTable(table, bytes, from: Int(block.start), key: block.extra, top: y, left: left, width: width, context: context)
             }
         case .pictures(let pictures): laid = richPictures(pictures, y: y, left: left, width: width, context: context)
+        case .strip(let strip): laid = self.strip(strip, top: y, left: left, width: width, context: context)
         case .paragraph, .heading, .note:
             laid = item.text.withUnsafeBufferPointer { richWords(leaf, $0, from: Int(block.start), y: y, left: left, width: width, asked: item.role == .user, context: context) }
         }
@@ -56,20 +57,23 @@ extension MacAgentPanePresenter {
     /// A paragraph, a heading, a list item's words or a note.
     private func richWords(_ leaf: RichLeaf, _ bytes: UnsafeBufferPointer<UInt8>, from start: Int, y: CGFloat, left: CGFloat, width: CGFloat,
                            asked: Bool, context: BlockLayoutContext) -> LaidBlock {
-        let faces = asked && !leaf.bars.isEmpty && leaf.kind == .paragraph ? self.faces.quiet : richFaces(leaf.kind)
-        guard leaf.end > leaf.start else { return Self.empty.with(height: y) }
-        var words = RichWords(faces)
+        let faces = asked && !leaf.bars.isEmpty && leaf.kind == .paragraph ? self.faces.quiet : richFaces(leaf)
+        guard leaf.end > leaf.start || !leaf.pieces.isEmpty else { return Self.empty.with(height: y) }
+        var words = RichWords(faces) { self.pieceBox($0, width: width, context: context) }
         words.append(leaf.runs[...], bytes, from: start, heavy: faces.heavy)
         let style = words.codeStyle, text = TypesetText(words.builder, inlineCode: style)
         let laid = TextLayoutEngine.layout(text, range: NSRange(location: 0, length: text.length), fonts: context.fonts, left: left, top: y, width: width,
                                            lineHeight: .page(faces.line), inlineCode: style, breaks: PageLineBreaks(words.builder.string), strut: faces.own)
         var rects: [PlacedRect] = [], controls: [PlacedControl] = []
         words.decorate(laid.lines, into: &rects, controls: &controls)
-        return finish(laid, height: laid.bottom, rects: rects, icons: laid.icons, controls: controls, plain: true)
+        guard !words.pieces.isEmpty else { return finish(laid, height: laid.bottom, rects: rects, controls: controls, plain: true) }
+        var drawn = DrawnPieces()
+        for (index, rect) in laid.boxes { if let piece = words.pieces[index] { draw(piece, in: rect, context: context, into: &drawn) } }
+        return finish(laid, height: laid.bottom, rects: rects, controls: controls, plain: true).with(drawn)
     }
 
     /// How wide `leaves` run unwrapped, up to `most`: a prompt's bubble is as wide as its longest line (CSS shrink-to-fit).
-    func richWidth(_ leaves: [RichLeaf], _ text: [UInt8], most: CGFloat, fonts: TranscriptFonts) -> CGFloat {
+    func richWidth(_ leaves: [RichLeaf], _ text: [UInt8], most: CGFloat, context: BlockLayoutContext) -> CGFloat {
         text.withUnsafeBufferPointer { bytes in
             var widest: CGFloat = 0
             for leaf in leaves {
@@ -78,15 +82,16 @@ extension MacAgentPanePresenter {
                 case .rule: break
                 // A table, a code card and pictures take the room there is.
                 case .table, .pictures: return most
+                case .strip(let strip): if !strip.over { widest = max(widest, leaf.left + stripWidth(strip, width: most - leaf.left, context: context)) }
                 case .code:
                     for line in bytes[leaf.start..<min(leaf.end, bytes.count)].split(separator: 10) {
                         widest = max(widest, leaf.left + codeWidth(UnsafeBufferPointer(rebasing: line), tab: 2) + 34)
                     }
                 case .paragraph, .heading, .note:
-                    let faces = richFaces(leaf.kind)
-                    var words = RichWords(faces)
+                    let faces = richFaces(leaf)
+                    var words = RichWords(faces) { self.pieceBox($0, width: most - leaf.left, context: context) }
                     words.append(leaf.runs[...], bytes, from: leaf.start, heavy: faces.heavy)
-                    let laid = TextLayoutEngine.layout(words.builder, fonts: fonts, left: 0, top: 0, width: most, lineHeight: .page(faces.line), wrap: false,
+                    let laid = TextLayoutEngine.layout(words.builder, fonts: context.fonts, left: 0, top: 0, width: most, lineHeight: .page(faces.line), wrap: false,
                                                        inlineCode: words.codeStyle)
                     widest = max(widest, leaf.left + laid.maxLineWidth)
                 }
@@ -95,12 +100,31 @@ extension MacAgentPanePresenter {
         }
     }
 
-    func richFaces(_ kind: RichLeaf.Kind) -> MacFaces {
-        switch kind {
-        case .heading(let level): self.faces.headings[max(1, min(4, level)) - 1]
+    /// How tall the leaves of `item` are in `col`, but no taller than `most`: past that nothing more is laid out.
+    func richHeight(_ item: TranscriptItem, _ leaves: some Sequence<RichLeaf>, col: Column, most: CGFloat, context: BlockLayoutContext) -> CGFloat {
+        var height: CGFloat = 0
+        for leaf in leaves {
+            guard height <= most else { break }
+            var one = item, block = Block(item: 0, kind: .paragraph, flags: [], start: Int32(leaf.start), end: Int32(leaf.end))
+            one.leaves = [leaf]
+            switch leaf.kind {
+            case .paragraph, .heading, .note: height += rich(block, leaf, item: one, top: 0, col: col, context: context).height
+            case .code:
+                let more = item.text[leaf.start..<min(leaf.end, item.text.count)].reduce(0) { $0 + ($1 == 10 ? 1 : 0) }
+                (block.kind, block.flags) = (.codeLine, [.firstInGroup, .lastInGroup])
+                height += CGFloat(more) * 20 + CGFloat(estimate(leaf, block, item: one, width: col.right - col.left, context: context))
+            case .rule, .table, .pictures, .strip: height += CGFloat(estimate(leaf, block, item: one, width: col.right - col.left, context: context))
+            }
+        }
+        return height
+    }
+
+    func richFaces(_ leaf: RichLeaf) -> MacFaces {
+        switch leaf.kind {
+        case .heading(let level): faces.headings[leaf.flat ? 3 : max(1, min(4, level)) - 1]
         case .note: faces.notes
         case .table: faces.table
-        case .paragraph, .rule, .code, .pictures: faces.prose
+        case .paragraph, .rule, .code, .pictures, .strip: faces.prose
         }
     }
 
@@ -132,6 +156,11 @@ extension MacAgentPanePresenter {
                 } else {
                     rects.append(PlacedRect(rect: box, color: MacColor.taskFill.index, radius: 3.92, strokeWidth: 1, strokeColor: MacColor.taskLine.index))
                 }
+            case .paste(let from):
+                // `.cv-user__pasted-from`: a 12 px glyph, 4, then the words.
+                icons.append(PlacedIcon(rect: CGRect(x: x, y: top + 4, width: 12, height: 12), name: MacAgentPaneMarks.icon("agent.bot"), color: MacColor.muted.index))
+                let room = left + width - x - 16
+                glyphs += ellipsized(from, font: faces.captions.regular, color: MacColor.muted.index, left: x + 16, top: top, width: room, line: 20, context: context).glyphs
             case .note(let text):
                 // "1. " ends where the words start; the section's line lies over its first note.
                 let room = Self.lineWidth(text + " ", faces.notes.regular)
@@ -177,7 +206,7 @@ extension MacAgentPanePresenter {
 
     /// A leaf's height before it is laid out.
     func estimate(_ leaf: RichLeaf, _ block: Block, item: TranscriptItem, width: CGFloat, context: BlockLayoutContext) -> Double {
-        let faces = richFaces(leaf.kind), room = Double(leaf.above + leaf.tail)
+        let faces = richFaces(leaf), room = Double(leaf.above + leaf.tail)
         switch leaf.kind {
         case .code(let code):
             let line = code.diagram ? 13.8 : 20.0
@@ -185,12 +214,16 @@ extension MacAgentPanePresenter {
                 + (block.flags.contains(.lastInGroup) ? Double(leaf.tail) + 13 : 0)
         case .rule: return room + 1
         case .pictures(let pictures): return room + Double(picturesHeight(pictures, width: max(20, width - leaf.left), context: context).height)
+        case .strip(let strip): return room + Double(stripRows(strip, width: max(20, width - leaf.left), context: context).size.height)
         case .table(let table): return room + Double(table.rows.count) * 41 - (table.header ? 4.25 : 0)
         case .paragraph, .heading, .note:
-            guard leaf.end > leaf.start else { return room }
+            let pieces = leaf.pieces.map { pieceBox($0, width: width - leaf.left, context: context) }
+            // As if they stood together, on lines of their own.
+            let boxes = pieces.isEmpty ? 0 : Double(pieces.map(\.height).max() ?? 0) * Double(max(1, (pieces.map(\.width).reduce(0, +) / max(1, width - leaf.left)).rounded(.up)))
+            guard leaf.end > leaf.start else { return room + boxes }
             // An average letter of the reading face at its size (7.4 px at 14).
             let columns = Int(max(8, Double(width - leaf.left) / (0.529 * Double(faces.size))))
-            return room + Double(TextLayoutEngine.estimatedLines(bytes: Int(block.end - block.start), newlines: TextLayoutEngine.newlines(in: block, item: item),
+            return room + boxes + Double(TextLayoutEngine.estimatedLines(bytes: Int(block.end - block.start), newlines: TextLayoutEngine.newlines(in: block, item: item),
                                                                  columns: columns)) * Double(faces.line)
         }
     }

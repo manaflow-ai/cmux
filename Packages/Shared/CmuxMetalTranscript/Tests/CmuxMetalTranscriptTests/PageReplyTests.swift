@@ -143,6 +143,8 @@ struct PageReplyTests {
         let laid = try #require(try Self.laid([.paragraph(["See ", Self.path("notes.md"), " for more"])]).first)
         let line = try #require(laid.lines.first), icon = try #require(laid.icons.first)
         #expect(icon.name == MacAgentPaneMarks.icon("file.markdown") && abs(icon.rect.width - 12.6) < 0.001 && icon.color == MacColor.link.index)
+        // Drawn once: a3dbea9 drew each twice, which made it look bold.
+        #expect(laid.icons.count == 1)
         #expect(abs(icon.rect.maxY - line.origin.y - 1.68) < 0.001)
         let dots = laid.rects.filter { $0.color == MacColor.dots.index && $0.rect.width == 1 }
         let start = try #require(dots.first).rect.minX
@@ -279,7 +281,7 @@ struct PageReplyTests {
             try check(step)
         }
         for (step, add) in ["south)\nw", "ait()\n", "\n", "water(north)"].enumerated() {
-            let change = try #require(reply.addCode(add))
+            let added = reply.addCode(add), change = try #require(added)
             view.replaceLeaves(ofItem: 0, change.range, with: change.text)
             try check(10 + step)
         }

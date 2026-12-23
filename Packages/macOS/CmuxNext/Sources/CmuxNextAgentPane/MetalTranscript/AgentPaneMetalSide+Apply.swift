@@ -35,6 +35,7 @@ extension AgentPaneMetalSide {
                 case .splice(let range, let items): view.splice(range, with: items)
                 case .text(let index, let bytes): view.appendText(bytes, toItem: index)
                 case .leaves(let index, let change): view.replaceLeaves(ofItem: index, change.range, with: change.text)
+                case .ink(let index, let card, let ink): view.setInk(ink, ofItem: index, card: card)
                 case .rebuild: break
                 }
             } }
