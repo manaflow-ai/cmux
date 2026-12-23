@@ -15,10 +15,11 @@ public nonisolated struct TabSearchMatch: Sendable, Hashable {
 // crash-allow: the ranker owns a Mutex around its non-Sendable ranker bridge.
 public final class TabSearchRanker: @unchecked Sendable {
     nonisolated private let ranker: PaletteRanker
-    private struct State {
+    private nonisolated struct State {
         var cachedEntries: [PaletteSearchEntry] = []
         var cachedSectionOrders: [Int] = []
         var snapshotVersion = 0
+        let relativeFormatter = TabSearchPlan.makeRelativeFormatter()
     }
     nonisolated private let state = Mutex(State())
 
@@ -30,22 +31,22 @@ public final class TabSearchRanker: @unchecked Sendable {
     /// Ranks Search Tabs rows without mutating the supplied entries.
     nonisolated public func search(_ entries: [TabSearchEntry], query: String, style: TabSearchStyle = .recent,
                        includeClosed: Bool = true, limit: Int = 50, now: Date) -> [TabSearchMatch] {
-        var rows = TabSearchPlan.rows(entries, style: style, now: now)
-        if !includeClosed { rows.removeAll { $0.entry.isClosed } }
-        var sectionIndex: [String: Int] = [:]
-        var sectionOrders: [Int] = []
-        let searchEntries = rows.map { row in
-            let index = sectionIndex[row.section.id] ?? {
-                let next = sectionOrders.count
-                sectionIndex[row.section.id] = next
-                sectionOrders.append(row.section.order)
-                return next
-            }()
-            return PaletteSearchEntry(title: row.title, keywords: row.keywords, subtitle: row.subtitle, accessory: row.accessory,
-                                      rankBias: row.rankBias, frecencyKey: nil, isEnabled: row.entry.isAvailable,
-                                      isVisibleWhenQueryEmpty: row.isVisibleWhenQueryEmpty, sectionIndex: index)
-        }
         return state.withLock { state in
+            var rows = TabSearchPlan.rows(entries, style: style, now: now, relativeFormatter: state.relativeFormatter)
+            if !includeClosed { rows.removeAll { $0.entry.isClosed } }
+            var sectionIndex: [String: Int] = [:]
+            var sectionOrders: [Int] = []
+            let searchEntries = rows.map { row in
+                let index = sectionIndex[row.section.id] ?? {
+                    let next = sectionOrders.count
+                    sectionIndex[row.section.id] = next
+                    sectionOrders.append(row.section.order)
+                    return next
+                }()
+                return PaletteSearchEntry(title: row.title, keywords: row.keywords, subtitle: row.subtitle, accessory: row.accessory,
+                                          rankBias: row.rankBias, frecencyKey: nil, isEnabled: row.entry.isAvailable,
+                                          isVisibleWhenQueryEmpty: row.isVisibleWhenQueryEmpty, sectionIndex: index)
+            }
             if searchEntries != state.cachedEntries || sectionOrders != state.cachedSectionOrders {
                 state.cachedEntries = searchEntries
                 state.cachedSectionOrders = sectionOrders

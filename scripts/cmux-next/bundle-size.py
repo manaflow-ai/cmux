@@ -443,11 +443,12 @@ def symbol_map_functions(data: bytes) -> list[tuple[str, int]] | None:
     Zig or C function) counts toward the named one before it, so the Zig and C rows are close,
     not exact; Swift and Rust keep their names.
     """
-    if data[:8] not in (b"CMXSYM1\0", b"CMXSYM2\0") or len(data) < 32:
+    if data[:8] not in (b"CMXSYM1\0", b"CMXSYM2\0", b"CMXSYM3\0") or len(data) < 32:
         return None
     try:
         size, = struct.unpack_from("<I", data, 28)
-        payload = zlib.decompress(data[32:32 + size], -15)
+        raw_payload = data[32:32 + size]
+        payload = lzma.decompress(raw_payload) if data[:8] == b"CMXSYM3\0" else zlib.decompress(raw_payload, -15)
         count, = struct.unpack_from("<I", payload, 0)
         at, offsets, current = 4, [], 0
         for _ in range(count):
@@ -461,9 +462,9 @@ def symbol_map_functions(data: bytes) -> list[tuple[str, int]] | None:
                     break
             current += value
             offsets.append(current)
-    except (struct.error, zlib.error, IndexError):
+    except (struct.error, zlib.error, lzma.LZMAError, IndexError):
         return None
-    names = expand_names(payload[at:], count) if data[:8] == b"CMXSYM2\0" else payload[at:].split(b"\0")
+    names = expand_names(payload[at:], count) if data[:8] in (b"CMXSYM2\0", b"CMXSYM3\0") else payload[at:].split(b"\0")
     if len(names) < count:
         return None
     return [(names[i].decode("latin-1"), offsets[i + 1] - offsets[i]) for i in range(count - 1)]

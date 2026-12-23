@@ -1679,7 +1679,13 @@ export class ListEngine {
 
   /// The still view's timer: the blank room held for a tray line or a notice that left goes.
   private giveStackBlank() {
-    if (this.current && this.stack) this.stackChanged(stackBlankGiven(this.stack, this.stackParts(this.current.input)));
+    if (this.current && this.stack)
+      this.stackChanged(
+        stackBlankGiven(this.stack, this.stackParts(this.current.input), {
+          now: this.clock.now(),
+          running: this.current.input.running === true,
+        }),
+      );
   }
 
   /// The reader's wheel down at the end, over a tray list they opened on the rows' foot: the room
