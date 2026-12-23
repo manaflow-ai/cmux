@@ -51,24 +51,34 @@ public enum PullDownSearchLists {
     ///
     /// Between the two the list rests the field's height past its new top. A UICollectionView never shows that: it
     /// draws at the run loop's commit, after the settle. A list that draws on its own display link (the Metal
-    /// Workspaces list) can draw a frame there, a drawer's height past its top (its n5000 clip at 69ac7ef7). So such a
-    /// list lays the window out now, and once the drawer has collapsed it settles in the same turn.
+    /// Workspaces list) drew a frame there, a drawer's height past its top (its n5000 clip at 69ac7ef7; its open trace:
+    /// UIKit collapsed the drawer after the tuck returned, later in that turn, and the async settle came 8 ms on). Such
+    /// a list tells `offsetChanged` of each move, and the collapse's own move settles it, in the same turn.
     static func tuck(_ scroll: UIScrollView, field: CGFloat) {
         let open = scroll.adjustedContentInset.top
+        if settlesAtOnce(scroll) { settling.setObject(NSNumber(value: Double(open - field / 2)), forKey: scroll) }
         scroll.setContentOffset(CGPoint(x: 0, y: -open + field), animated: false)
-        if settlesAtOnce(scroll) {
-            scroll.window?.layoutIfNeeded()
-            if scroll.adjustedContentInset.top < open - field / 2 {
-                return scroll.setContentOffset(CGPoint(x: 0, y: -scroll.adjustedContentInset.top), animated: false)
-            }
-        }
         DispatchQueue.main.async {
+            settling.removeObject(forKey: scroll)
             scroll.setContentOffset(CGPoint(x: 0, y: -scroll.adjustedContentInset.top), animated: false)
         }
     }
 
-    /// Whether the tuck settles in its own turn: every list but a UICollectionView, which draws only at the commit.
+    /// Whether the tuck settles as the drawer collapses: every list but a UICollectionView, which draws only at the
+    /// commit (its path stays as it was).
     static func settlesAtOnce(_ scroll: UIScrollView) -> Bool { !(scroll is UICollectionView) }
+
+    /// Lists whose tuck waits for the drawer to collapse, with the top inset under which it has.
+    private static let settling = NSMapTable<UIScrollView, NSNumber>.weakToStrongObjects()
+
+    /// A list that draws on its own display link calls this from its offset's observer: once the drawer of a tuck in
+    /// flight has collapsed, the list settles on its new top at once.
+    public static func offsetChanged(_ scroll: UIScrollView) {
+        guard let below = settling.object(forKey: scroll),
+              Double(scroll.adjustedContentInset.top) < below.doubleValue else { return }
+        settling.removeObject(forKey: scroll)
+        scroll.setContentOffset(CGPoint(x: 0, y: -scroll.adjustedContentInset.top), animated: false)
+    }
 
     /// The drawer's field height as the tuck measured it (0: no tuck yet).
     static var fieldHeight: CGFloat = 0

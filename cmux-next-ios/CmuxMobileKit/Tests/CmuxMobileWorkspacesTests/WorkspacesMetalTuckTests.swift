@@ -8,7 +8,9 @@ import UIKit
 /// where it was, so the list rests the field's height past its new top until the tuck settles it. A UICollectionView
 /// draws only at the run loop's commit, after the settle; the Metal list draws on its own display link and drew one
 /// frame there, 54 pt past its top (its n5000 open clip at 69ac7ef7; the open trace: offset -62 against a top of 116,
-/// 2.4 ms before the settle). Such a list now settles in the tuck's own turn.
+/// 2.4 ms before the settle, and 8 ms when UIKit collapsed the drawer after the tuck returned). Such a list tells
+/// `PullDownSearchLists.offsetChanged` of each move, as the Metal controller's offset observer does, and the collapse's
+/// own move settles it in that turn.
 @MainActor
 @Suite(.serialized) struct WorkspacesMetalTuckTests {
     static let field: CGFloat = 54
@@ -18,7 +20,12 @@ import UIKit
     /// (the top inset loses the field) and the content stays where it was on screen, as UIKit's did in the trace.
     final class DrawerScroll: UIScrollView {
         var collapsed = false
-        override var contentOffset: CGPoint { didSet { setNeedsLayout() } }
+        override var contentOffset: CGPoint {
+            didSet {
+                setNeedsLayout()
+                PullDownSearchLists.offsetChanged(self)
+            }
+        }
         override func layoutSubviews() {
             super.layoutSubviews()
             WorkspacesMetalTuckTests.collapse(self, &collapsed)
@@ -61,7 +68,9 @@ import UIKit
         defer { window.isHidden = true }
         #expect(PullDownSearchLists.settlesAtOnce(scroll))
         PullDownSearchLists.tuck(scroll, field: Self.field)
-        // No turn of the run loop yet: the drawer collapsed and the list already rests on its new top.
+        // The bar collapses the drawer in a layout after the tuck returned, as UIKit's did; no turn of the run loop
+        // yet, and the list already rests on its new top.
+        window.layoutIfNeeded()
         #expect(scroll.collapsed)
         #expect(scroll.adjustedContentInset.top == Self.openTop - Self.field)
         #expect(scroll.contentOffset.y == -(Self.openTop - Self.field))

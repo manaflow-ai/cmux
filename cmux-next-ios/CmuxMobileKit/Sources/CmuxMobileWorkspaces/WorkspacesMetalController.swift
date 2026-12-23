@@ -547,6 +547,8 @@ final class WorkspacesMetalController: NSObject {
         #if DEBUG
         openTrace.note("offset")
         #endif
+        // The search drawer's tuck at open settles in the collapse's own turn (`PullDownSearchLists.tuck`).
+        if let scroll = list?.scrollView { PullDownSearchLists.offsetChanged(scroll) }
         noteScrollStep()
         realizeNearRows()
         pullToRefresh?.scrolled()
