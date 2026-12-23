@@ -193,7 +193,11 @@ struct TabCard<Content: View>: View {
         .overlay(alignment: .topTrailing) {
             if showsClose {
                 Button(action: onClose) {
+                    // Hidden, and the button named below: a card drawn while the grid was still
+                    // arriving is not run again when it settles (`GridCardView`), and its button then
+                    // kept the glyph as a second "Close" element inside it (TabGridEdgesUITests).
                     CardCloseGlyph()
+                        .accessibilityHidden(true)
                         .padding(OverviewLayout.closeInset)
                         .contentShape(.rect)
                 }
@@ -202,6 +206,7 @@ struct TabCard<Content: View>: View {
                 .padding([.top, .trailing], closeInset - OverviewLayout.closeInset)
                 .opacity(closeOpacity * (contentHidden ? 0 : 1))
                 .allowsHitTesting(closeOpacity > 0.5 && !contentHidden)
+                .accessibilityIdentifier("xmark")
                 .accessibilityLabel("Close")
                 .accessibilityHint(Text("Closes \(title)"))
                 .accessibilityHidden(closeOpacity < 0.5)
