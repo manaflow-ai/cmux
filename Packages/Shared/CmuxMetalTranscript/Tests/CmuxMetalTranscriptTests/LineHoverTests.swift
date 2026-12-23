@@ -90,6 +90,44 @@ struct LineHoverTests {
         #expect(head.block.rects[wash + 1].color == MacColor.editBox.index)
     }
 
+    /// A closed card's counts give way, in the time the page takes, to what a press on its head does; not on Undo, and after a press
+    /// not before the pointer left and came back.
+    @Test func aClosedCardsCountsGiveWayToWhatAPressDoes() throws {
+        let fields = ["Edited beds.txt", "+3", "-1", "", "", "/garden/beds.txt", "Undo", "", "View changes"]
+        let title = MacAgentPaneMarks.edit + fields.joined(separator: MacAgentPaneMarks.field)
+        let host = try PaneHost(items: [TranscriptItem(id: "card", role: .assistant, kind: .diff, title: title, string: "")])
+        let surface = host.view.surface, head = try #require(surface.viewport.frame().blocks.first)
+        #expect(head.block.text == "Edited beds.txt")
+        let undo = try #require(head.block.controls.first { $0.action == "undo" }).rect.offsetBy(dx: 0, dy: CGFloat(head.y))
+        let (tile, button) = (CGPoint(x: 50, y: undo.midY), CGPoint(x: undo.midX, y: undo.midY))
+        /// How much of the counts and of the words shows at `now`.
+        func shown(_ now: Double) -> [Float] {
+            var overlay = TranscriptRenderer.Overlay()
+            overlay.swaps = surface.reveal.inks(now, cards: true, swaps: true, host.document.blocks(of:))
+            surface.renderer.build(surface.viewport.frame().blocks, document: host.document, overlay: overlay, scale: 1, width: 800)
+            func most(_ ink: MacColor) -> Float {
+                let ink = surface.renderer.color(ink.index)
+                return surface.renderer.instances.filter { $0.kind & 0xFF == 0 && $0.color.x == ink.x && $0.color.y == ink.y && $0.color.z == ink.z }
+                    .map { $0.color.w / ink.w }.max() ?? 0
+            }
+            return [most(.editAdd), most(.muted)]
+        }
+        #expect(shown(0) == [1, 0])
+        surface.hover(at: tile, now: 10)
+        let half = shown(10.06)
+        #expect(half[0] > 0 && half[0] < 1 && abs(half[0] + half[1] - 1) < 0.01, "\(half)")
+        #expect(shown(10.2) == [0, 1])
+        surface.hover(at: button, now: 11)
+        #expect(shown(12) == [1, 0])
+        surface.hover(at: tile, now: 13)
+        surface.swapped = "card"
+        surface.hover(at: tile, now: 14)
+        #expect(shown(15) == [1, 0])
+        surface.hover(at: nil, now: 16)
+        surface.hover(at: tile, now: 17)
+        #expect(shown(18) == [0, 1])
+    }
+
     /// An icon's button has the app's button corner, a circle's at most, and its icon takes the text's ink under the pointer.
     @Test func anIconsButtonHasTheAppsCorner() throws {
         let presenter = MacAgentPanePresenter()

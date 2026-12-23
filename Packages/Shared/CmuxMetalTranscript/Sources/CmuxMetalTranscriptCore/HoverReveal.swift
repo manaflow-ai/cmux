@@ -5,17 +5,19 @@ import Foundation
 /// nothing, and then goes; the pointer on something else of the transcript ends the wait, so two rows are never up together
 /// (desktop.css `--cmux-hover-grace`, conversation.css `--cv-actions-in` and `--cv-actions-out`).
 public struct HoverReveal {
-    /// One thing brought out: a whole row, or a card in it by the first of its blocks, from the row's first.
+    /// One thing brought out: a whole row, or a card in it by the first of its blocks, from the row's first; or the words a button of
+    /// that block swaps (``PlacedControl/swaps``).
     public struct Place: Equatable, Sendable {
         public var id: String
         public var card: Int?
+        public var swaps = false
         /// Where its row was: another edit may have moved it since.
         var item: Int
         var count: Int
         var fades: Bool
 
         /// The page takes it for the same one wherever it moved.
-        public static func == (a: Self, b: Self) -> Bool { a.id == b.id && a.card == b.card }
+        public static func == (a: Self, b: Self) -> Bool { a.id == b.id && a.card == b.card && a.swaps == b.swaps }
     }
 
     private struct Shown {
@@ -56,10 +58,10 @@ public struct HoverReveal {
     }
 
     /// What shows now and how much of it, by the blocks `blocks` finds for it (nil: its row is gone).
-    public func inks(_ now: Double, cards: Bool, _ blocks: (Place) -> Range<Int>?) -> [(blocks: Range<Int>, ink: Float)] {
+    public func inks(_ now: Double, cards: Bool, swaps: Bool = false, _ blocks: (Place) -> Range<Int>?) -> [(blocks: Range<Int>, ink: Float)] {
         shown.compactMap { one in
             let ink = ink(one, now)
-            guard (one.place.card != nil) == cards, ink > 0 else { return nil }
+            guard (one.place.card != nil) == cards, one.place.swaps == swaps, ink > 0 else { return nil }
             return blocks(one.place).map { ($0, Float(ink)) }
         }
     }
@@ -98,6 +100,13 @@ extension TranscriptDocument {
     public func place(ofCard blocks: Range<Int>) -> HoverReveal.Place {
         let item = Int(self.blocks[blocks.lowerBound].item)
         return HoverReveal.Place(id: items[item].id, card: blocks.lowerBound - firstBlock(ofItem: item), item: item, count: blocks.count, fades: true)
+    }
+
+    /// The words the button under the pointer swaps, which are in its block, `block`.
+    public func place(ofSwapIn block: Int) -> HoverReveal.Place {
+        var place = place(ofCard: block..<(block + 1))
+        place.swaps = true
+        return place
     }
 
     /// Where `place` is now; nil: its row is gone, or no longer as long as it was.

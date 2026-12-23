@@ -39,9 +39,17 @@ public final class TranscriptSurface {
         var places = (hoveredItem.map { document.presenter.revealed(by: $0, in: document.items) } ?? []).map { document.place(ofItem: $0) }
         if let hoveredCard { places.append(document.place(ofCard: hoveredCard)) }
         if let message = point.flatMap({ viewport.messageCard(at: $0) }) { places.append(document.place(ofCard: message)) }
+        let on = point.flatMap { viewport.control(at: $0) }, button = on.flatMap { document.control($0) }
+        if let on, let button, button.control.swaps {
+            if swapped != button.itemID { places.append(document.place(ofSwapIn: on.block)) }
+        } else {
+            swapped = nil
+        }
         reveal.point(on: places, elsewhere: hoveredItem != nil, now: now)
         if reveal.isMoving(now) { needsDraw = true }
     }
+    /// The row whose button that swaps its words was pressed, with the pointer still on it.
+    var swapped: String?
     public var controlPressed = false { didSet { if controlPressed != oldValue { needsDraw = true } } }
     public internal(set) var needsDraw = true
     /// Visible items as of the last frame (VoiceOver).
@@ -238,6 +246,7 @@ public final class TranscriptSurface {
         overlay.hoveredCard = hoveredCard
         overlay.rows = reveal.inks(now, cards: false, document.blocks(of:))
         overlay.cards = reveal.inks(now, cards: true, document.blocks(of:))
+        overlay.swaps = reveal.inks(now, cards: true, swaps: true, document.blocks(of:))
         if viewport.isAnyDone { overlay.isDone = { [viewport] in viewport.done($0, of: $1) != nil } }
         overlay.finder = finder.find == nil ? nil : finder
         overlay.notes = notes

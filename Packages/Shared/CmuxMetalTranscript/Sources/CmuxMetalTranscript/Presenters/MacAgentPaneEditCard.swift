@@ -68,10 +68,23 @@ extension MacAgentPanePresenter {
         var counts = DisplayBuilder()
         counts.append(parts.count > 1 ? parts[1] : "", font: body, color: MacColor.editAdd.index)
         counts.append(parts.count > 2 ? " " + parts[2] : "", font: body, color: MacColor.editDelete.index)
-        let countLine = TextLayoutEngine.layout(counts, fonts: context.fonts, left: textLeft, top: wordsTop + 22,
+        var countLine = TextLayoutEngine.layout(counts, fonts: context.fonts, left: textLeft, top: wordsTop + 22,
                                                 width: 200, lineHeight: .page(18), wrap: false)
         let undoLine = fit == .glyph || !undoes ? nil : TextLayoutEngine.layout(undo, fonts: context.fonts, left: button.minX + 6,
                                                                      top: button.minY + 4, width: 200, lineHeight: .page(20), wrap: false)
+        // Closed, they give way under the pointer to what a press on the head does (`.acpmux-edited-hover-label`).
+        let views = open ? "" : Self.editField(item, 8) ?? ""
+        if !views.isEmpty {
+            var words = DisplayBuilder()
+            words.append(views, font: body, color: MacColor.muted.index)
+            let label = TextLayoutEngine.layout(words, fonts: context.fonts, left: textLeft, top: wordsTop + 22, width: 100_000, lineHeight: .page(18), wrap: false)
+            for index in countLine.glyphs.indices { countLine.glyphs[index].swap = .goes }
+            countLine.glyphs += label.glyphs.map { glyph in
+                var glyph = glyph
+                glyph.swap = .comes
+                return glyph
+            }
+        }
         text.glyphs += countLine.glyphs + (undoLine?.glyphs ?? []) + (file?.glyphs ?? [])
         var icons = [
             // `.acpmux-edited-icon > svg`: 24 px (`--ds-space-5`), muted.
@@ -87,6 +100,7 @@ extension MacAgentPanePresenter {
         // Its disclosure (EditedFilesCard.tsx: the whole head, whose chevron lights), and over it Undo (UndoButton; a glyph alone
         // keeps its name).
         var controls = [openingLine(CGRect(x: col.left, y: top, width: width, height: head), label: Self.counted(parts), lit: icons[1].rect)]
+        controls[0].swaps = true
         if undoes {
             let press = PlacedControl(rect: button, action: "undo", label: undoWords, radius: corner(on: 28), hover: MacColor.controlHover.index,
                                       pressed: MacColor.controlPressed.index)

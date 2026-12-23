@@ -260,6 +260,10 @@ public final class MetalTranscriptNSView: NSView {
     public func press(_ ref: TranscriptControlRef) {
         guard let (itemID, control) = surface.document.control(ref), !control.isOff else { return }
         surface.viewport.pressed = (itemID, control.action)
+        if control.swaps {
+            surface.swapped = itemID
+            surface.hover(at: pointer)
+        }
         controlFrame = control.rect.offsetBy(dx: 0, dy: CGFloat(surface.document.top(of: ref.block) - surface.viewport.offset))
         onControl?(itemID, control.action)
     }

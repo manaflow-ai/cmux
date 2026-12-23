@@ -149,6 +149,8 @@ final class TranscriptRenderer {
         /// The rows whose buttons and time show, and the cards whose corner buttons do, each by its blocks, and how much of them.
         var rows: [(blocks: Range<Int>, ink: Float)] = []
         var cards: [(blocks: Range<Int>, ink: Float)] = []
+        /// The blocks with a button that swaps its words under the pointer, and how far that is.
+        var swaps: [(blocks: Range<Int>, ink: Float)] = []
 
         static func ink(_ shown: [(blocks: Range<Int>, ink: Float)], _ block: Int) -> Float {
             shown.reduce(0) { $1.blocks.contains(block) ? max($0, $1.ink) : $0 }
@@ -596,7 +598,7 @@ final class TranscriptRenderer {
         var roleColors: [SIMD4<Float>] = (0..<256).map { color(ColorIndex($0)) }
         let steps = Float(GlyphAtlas.subpixelSteps)
         for block in visible {
-            let top = Float(block.y) + shift, row = Overlay.ink(overlay.rows, block.index)
+            let top = Float(block.y) + shift, row = Overlay.ink(overlay.rows, block.index), swapped = Overlay.ink(overlay.swaps, block.index)
             let hovered = overlay.control?.block == block.index ? overlay.control?.index : nil
             let scrolls = scrolled(block, scale: scale, veiled: overlay.hoveredCard?.contains(block.index) == true)
             let glyphs = block.block.glyphs, faded = held(0, in: block, fades: true, shift: shift, scale: scale)
@@ -605,7 +607,8 @@ final class TranscriptRenderer {
                 let box = slide.clip
                 for index in run {
                     let glyph = glyphs[index]
-                    if glyph.revealsOnHover, row <= 0 { continue }
+                    let swap = glyph.swap, shows = glyph.revealsOnHover ? row : swap == .none ? 1 : swap == .comes ? swapped : 1 - swapped
+                    if shows <= 0 { continue }
                     let ink = hovered == nil ? nil
                         : block.block.hoverInk(at: CGPoint(x: CGFloat(glyph.x) + 1, y: CGFloat(glyph.y) - 4), hovered: hovered)
                     let penX = glyph.x * scale - slide.by
@@ -617,7 +620,7 @@ final class TranscriptRenderer {
                     let baseline = Self.whole((top + glyph.y) * scale)
                     let own = match?.holds(glyph) == true ? match?.ink : tint(glyph.tint, in: block.block)
                     var paint = entry.color ? SIMD4(1, 1, 1, 1) : own ?? roleColors[Int(ink ?? glyph.color)]
-                    if glyph.revealsOnHover { paint.w *= row }
+                    paint.w *= shows
                     instances.append(QuadInstance(
                         origin: SIMD2(whole + Float(entry.left), baseline - Float(entry.top)),
                         size: SIMD2(Float(entry.width), Float(entry.height)),

@@ -28,6 +28,9 @@ public struct PlacedControl: Sendable {
     public var doneInk = TranscriptPalette.clear
     /// Shown dimmed: under the pointer it says why it cannot be pressed.
     public var isOff = false
+    /// Under the pointer some words of its row give way to what a press on it does (``PlacedGlyph/swap``), until it is pressed: from
+    /// then on they stay as they were as long as the pointer stays.
+    public var swaps = false
     /// It is words of its line (a chip in a sentence), which a selection takes as any others.
     public var isWords = false
     /// What comes up as the pointer rests on it. Empty: it says so itself.
@@ -192,5 +195,13 @@ extension PlacedGlyph {
     public var revealsOnHover: Bool {
         get { pad & 1 != 0 }
         set { pad = newValue ? pad | 1 : pad & ~1 }
+    }
+
+    /// Drawn while the pointer is on its row's button that swaps words (``PlacedControl/swaps``), or only while it is not. The first
+    /// are not in the block's text either.
+    public enum Swap: UInt16, Sendable { case none = 0, comes = 2, goes = 4 }
+    public var swap: Swap {
+        get { Swap(rawValue: pad & 6) ?? .none }
+        set { pad = pad & ~6 | newValue.rawValue }
     }
 }

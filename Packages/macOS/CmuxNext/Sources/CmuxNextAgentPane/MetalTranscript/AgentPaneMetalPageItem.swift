@@ -243,11 +243,11 @@ nonisolated struct AgentPaneMetalPageItem {
 
     // MARK: Edits
 
-    /// An edit card's or a file's title: its words, counts, flags, line numbers, path, the words on its Undo, and those for
-    /// an edit that changes no line.
+    /// An edit card's or a file's title: its words, counts, flags, line numbers, path, the words on its Undo, those for
+    /// an edit that changes no line, and those a closed card's counts give way to.
     private func edit(_ mark: String, flags: String, numbers: String = "", path: String = "", undo: String = "-") -> String {
         let counts = row.counts ?? [], words = [row.label, row.word].compactMap(\.self).joined(separator: " \u{B7} ")
-        let fields = [words, counts.first ?? "", counts.count > 1 ? counts[1] : "", flags, numbers, path, undo, row.none ?? ""].map(Self.plain)
+        let fields = [words, counts.first ?? "", counts.count > 1 ? counts[1] : "", flags, numbers, path, undo, row.none ?? "", row.view ?? ""].map(Self.plain)
         return roomed(mark + fields.joined(separator: MacAgentPaneMarks.field)) + openMark
     }
 

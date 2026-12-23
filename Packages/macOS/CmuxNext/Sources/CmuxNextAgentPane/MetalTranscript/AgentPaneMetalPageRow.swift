@@ -104,6 +104,8 @@ nonisolated struct AgentPaneMetalPageRow: Codable, Equatable, Sendable {
     var buttons: [Button]?
     /// What the pointer's rest on its line brings up: of an `edit` the path of its one file, of a turn's retry why it is one.
     var tip: String?
+    /// Of an `edit` that is closed: what its counts give way to under the pointer, a press on its head opening it.
+    var view: String?
     var date: String?
     var fold: Fold?
     /// Of a `head`: what came since the reader looked begins with it.
