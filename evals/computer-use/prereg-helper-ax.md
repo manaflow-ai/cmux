@@ -342,3 +342,5 @@ Order from here: step 4's second round on the stand-ins (running), then its othe
 - The rule gets stricter in one place. The app's list shows "water plants 1" too, so looking for the texts anywhere in the pane could not show a stale field. Both texts are now looked for only **inside the Title field's own frame**: before, the old text has to be there; after, the new text has to be there and the old one not.
 - `bh` was stopped after 7 rows: I read Launch Services' answer wrongly (so all rows said FAIL), and I was testing the text reading on the same Mac meanwhile. It runs again in full. The rows are in `steps/void/`.
 - Order now: `tc`, `c10`, `bh`, `tb`; then `bg`, started by hand.
+
+**Result of the ten covered cycles** (written 2026-12-23 09:34 PST). Second tryout on 5ab04db5 3 of 3 (not counted). First try on the final head: cmux did not start, because the cmux of the `bh` I had stopped was still running (`stop.sh` did not name the build); no cycle was made. Then `c10` on 788ecc05833a: **10 of 10 pass, 0 invalid**, right from the first picture after uncovering. Presses: plain client 4, cua-driver 3, Peekaboo 3; texts: 3, 4, 3. One start of cmux.
