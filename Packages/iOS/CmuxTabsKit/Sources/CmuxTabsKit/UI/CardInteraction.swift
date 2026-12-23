@@ -53,6 +53,14 @@ struct CardInteraction: UIViewRepresentable {
         let close: (() -> Void)?
     }
 
+    /// The view UIKit lifts for the menu: the card at its size.
+    static func liftedView(_ card: AnyView, size: CGSize) -> UIView {
+        let host = UIHostingController(rootView: card)
+        host.view.backgroundColor = .clear
+        host.view.frame = CGRect(origin: .zero, size: size)
+        return host.view
+    }
+
     func makeUIView(context: Context) -> CardInteractionView {
         let v = CardInteractionView()
         let c = context.coordinator
@@ -160,13 +168,11 @@ struct CardInteraction: UIViewRepresentable {
         private func targeted() -> UITargetedPreview? {
             guard let owner, let v = view, v.window != nil else { return nil }
             let r = cardRect(in: v)
-            let host = UIHostingController(rootView: owner.preview(1))
-            host.view.backgroundColor = .clear
-            host.view.frame = CGRect(origin: .zero, size: r.size)
+            let lifted = CardInteraction.liftedView(owner.preview(1), size: r.size)
             let params = UIPreviewParameters()
             params.visiblePath = UIBezierPath(roundedRect: CGRect(origin: .zero, size: r.size), cornerRadius: owner.radius)
             params.backgroundColor = .clear
-            return UITargetedPreview(view: host.view, parameters: params,
+            return UITargetedPreview(view: lifted, parameters: params,
                                      target: UIPreviewTarget(container: v, center: CGPoint(x: r.midX, y: r.midY)))
         }
 
