@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "sign-live-code-variant",
+  "step": "Download the grafted variant (parallel ranges)",
+  "nightly_only": "reads the grafted variant artifact ZIP over parallel range requests, pinned to the prepare job artifact id and digest; any miss leaves actions/download-artifact to run (tests/test_nightly_grafted_variant_fetch.py)"
+}

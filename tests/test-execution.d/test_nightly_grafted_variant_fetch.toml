@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_nightly_grafted_variant_fetch.py"
+lane = "linux-guard"
