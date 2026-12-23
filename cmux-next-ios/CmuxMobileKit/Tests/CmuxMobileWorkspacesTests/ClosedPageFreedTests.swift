@@ -169,6 +169,39 @@ import UIKit
         #expect(freed, "the tab view removed mid-zoom still holds its source")
     }
 
+    /// The grid on its own, its body run once more after it disappeared (a late update in the
+    /// removal's transaction, as SwiftUI sometimes sends): that run stored the grid in its cards'
+    /// box again after the disappearance had cleared it, and the copy held the box through the
+    /// grid's own state, a loop nothing broke, so the grid's source lived on. The box now keeps
+    /// only what the cards' actions read (`GridCardContext`), which holds no grid.
+    @Test func aGridRunAfterItDisappearedFreesItsSource() async throws {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        defer { window.isHidden = true }
+        weak var weakSource: PageSource?
+        do {
+            let source = PageSource()
+            weakSource = source
+            let grid = TabOverview(source: source, selecting: .constant(false),
+                                   layout: OverviewLayout(size: window.bounds.size, safeTop: 62, safeBottom: 34, count: source.tabs.count),
+                                   shown: 1, chrome: CardChrome(), swipes: CardSwipeState(), hiddenTabId: nil,
+                                   gridInteractive: true, controlsInteractive: true, scroll: GridScrollTracker(),
+                                   position: .constant(ScrollPosition(edge: .top)), onSelect: { _ in }, onClose: { _ in false },
+                                   onNewTab: { _ in }, onDone: {}, onCloseAll: {}, pending: nil)
+            window.rootViewController = UIHostingController(rootView: grid)
+            window.makeKeyAndVisible()
+            var turns = 0
+            await settle(window) { turns += 1; return turns > 20 }
+            // Off screen: its onDisappear runs and the hosting controller goes.
+            window.rootViewController = nil
+            turns = 0
+            await settle(window) { turns += 1; return turns > 5 }
+            // The late run, on the same grid value.
+            _ = grid.body
+        }
+        await settle(window) { weakSource == nil }
+        #expect(weakSource == nil, "a run of the grid after it disappeared kept its source")
+    }
+
     @Observable @MainActor final class PageSource: TabsDataSource {
         var tabs = [TabsKitTab(id: "t", kind: .web, title: "T", address: .title("T"), features: [.pageMenu])]
         var activeTabID: TabsKitTab.ID? = "t"
