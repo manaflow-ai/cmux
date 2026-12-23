@@ -122,6 +122,8 @@ nonisolated struct AgentPaneMetalPageRow: Codable, Equatable, Sendable {
     var bare: [Int]?
     var none: String?
     var inset: Bool?
+    /// How far in from the column's left it stands, with all it draws: a sent message's call under its Raw.
+    var indent: Double?
     /// Whether an opened card's lines (a `diff`'s, a call's output) wrap now, by the reader's one choice for its kind. With it
     /// the card has a Wrap lines button, the action `wrap`; without, none, and its lines wrap.
     var wrap: Bool?

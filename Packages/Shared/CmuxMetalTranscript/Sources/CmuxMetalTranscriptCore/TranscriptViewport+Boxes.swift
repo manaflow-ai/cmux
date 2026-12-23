@@ -10,7 +10,7 @@ extension TranscriptViewport {
         guard delta != 0, point.y >= 0, Double(point.y) < height else { return nil }
         for box in document.heights.boxes(at: offset + Double(point.y), x: Double(point.x)) {
             // A card's stack takes every wheel over it, and hands on what is not its own (``splitWheel(_:over:)``).
-            if box.rule.card != nil { return box.key }
+            if box.rule.card?.head != nil { return box.key }
             if delta > 0 ? box.offset < box.reach - 0.5 : box.offset > 0.5 { return box.key }
             if box.rule.contains { return box.key }
         }
@@ -31,10 +31,10 @@ extension TranscriptViewport {
 
     /// nil: `key` is no card's stack, or shows whole.
     public func splitWheel(_ delta: Double, over key: String) -> WheelSplit? {
-        guard delta != 0, let box = document.heights.box(key), let card = box.rule.card else { return nil }
+        guard delta != 0, let box = document.heights.box(key), let head = box.rule.card?.head else { return nil }
         /// The room kept between the card and the view's edge.
         let edge = 8.0, down = delta > 0, way = down ? 1.0 : -1
-        let top = box.top - offset - card.head, bottom = box.bottom - offset
+        let top = box.top - offset - head, bottom = box.bottom - offset
         let want = down ? min(bottom - (height - edge), top - edge) : min(edge - top, height - edge - bottom)
         let bring = max(0, min(abs(delta), want))
         let own = min(abs(delta) - bring, max(0, down ? box.reach - box.offset : box.offset))

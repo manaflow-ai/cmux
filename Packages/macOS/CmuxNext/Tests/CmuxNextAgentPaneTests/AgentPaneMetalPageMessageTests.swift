@@ -1,0 +1,91 @@
+import AppKit
+import CmuxMetalTranscript
+import CmuxMetalTranscriptCore
+@testable import CmuxNextAgentPane
+import CmuxNextPages
+import Foundation
+import Testing
+
+#if DEBUG || CMUX_BENCH_HOOKS
+/// What stands under an opened message besides its words (IncomingMessageCard.tsx, SentMessageLine.tsx): Details or Raw, and the
+/// editor of a reply. The page's rows left all of it out, so Metal opened a message to its words alone.
+@MainActor @Suite("Metal transcript, what an opened message holds", .serialized)
+struct AgentPaneMetalPageMessageTests {
+    private typealias Replay = AgentPaneMetalPageReplay
+    private typealias Reader = AgentPaneMetalPageReaderTests
+    private typealias Room = AgentPaneMetalPageRoomTests
+    private typealias Solo = AgentPaneMetalSoloTests
+    private typealias Json = [String: Any]
+
+    private static let line = Room.row("m", "received", ["label": "shed", "tone": 1, "toggle": "open", "open": true])
+    private static let words = Room.row("m:body", "body", ["text": "Water the beds."])
+    private static let after = Room.row("n", "line", ["label": "Read bed.md", "icon": "tool.read", "above": 8])
+
+    private static func details(_ fields: Json) -> Json {
+        Room.row("m:details", "note", (["look": "details", "label": "Details", "toggle": "details", "above": 16] as Json).merging(fields) { $1 })
+    }
+
+    /// How far the next row's words stand under the message's card, with what stands between.
+    private func drop(_ between: [Json]) throws -> Double {
+        let view = try #require(MetalTranscriptNSView(presenter: MacAgentPanePresenter()))
+        view.setFrameSize(NSSize(width: 800, height: 600))
+        view.setItems(try Room.list([Self.line, Self.words] + between + [Self.after]).whole.items)
+        let document = view.surface.document
+        for block in 0..<document.blockCount { _ = document.laidBlock(block) }
+        let next = document.firstBlock(ofItem: between.count + 2)
+        return document.top(of: next) + Double(try #require(document.laidBlock(next).block.lines.first).origin.y) - document.top(of: document.firstBlock(ofItem: 2))
+    }
+
+    /// The line's box is 20 tall, 16 under the card, and a one-line row's words 21 under its own top, 8 under what is over it.
+    @Test func theNextRowStandsWhereThePageHasIt() throws {
+        #expect(try drop([Self.details([:])]) == 16 + 20 + 8 + 21)
+        // Raw opens to rows of its own, right under it.
+        #expect(try drop([Self.details(["open": true])]) == 16 + 20 + 8 + 21)
+        // Three lines in their card, 2 under the line's box.
+        #expect(try drop([Self.details(["open": true, "text": "one\ntwo\nthree"])]) == 16 + 20 + 2 + 70 + 8 + 21)
+    }
+
+    /// What came of a reply, under its message: small words of their own, 16 a line.
+    @Test func whatCameOfAReplyIsOneSmallLine() throws {
+        #expect(try drop([Room.row("m:note", "note", ["look": "aside", "label": "Replied", "above": 4])]) == 4 + 16 + 8 + 21)
+    }
+
+    /// A chat with that message open, in a pane with Metal only, its page the pane's size.
+    private func open(_ rows: [Json]) async throws -> (Replay, URL) {
+        let file = FileManager.default.temporaryDirectory.appending(path: "metal-message-\(UUID().uuidString).json")
+        let chat = try Replay(nil, solo: Solo.store(file: file))
+        chat.pane.setFrameSize(Solo.frame.size)
+        try #require(chat.pane.page).frame = Solo.frame
+        await chat.takes(try Reader.whole(rows, session: chat.session, list: 1))
+        chat.frame()
+        return (chat, file)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func detailsOpenAndCloseInThePage() async throws {
+        let (chat, file) = try await open([Self.line, Self.words, Self.details(["open": true, "text": "Message id: msg_1\nWater the beds."])])
+        defer { try? FileManager.default.removeItem(at: file) }
+        let press = try await chat.click("Message id", "toggle")
+        #expect(press["id"] as? String == "m:details" && press["action"] as? String == "details")
+    }
+
+    /// The page's editor of a reply takes the column's width from where the message's card starts, and is told where that is.
+    @Test(.timeLimit(.minutes(1))) func aReplysEditorHasRoomUnderTheMessage() async throws {
+        let editor = Room.row("m:reply", "note", ["editing": ["h": 62.5], "indent": 16, "above": 6])
+        let (chat, file) = try await open([Self.line, Self.words, editor, Self.after])
+        defer { try? FileManager.default.removeItem(at: file) }
+        let said = try #require(try await chat.said("editing") as? Json)
+        #expect(said["id"] as? String == "m:reply")
+        let column = chat.document.presenter.reach(width: chat.document.context.width), zoom = chat.side.view.zoom
+        let width = try #require(said["w"] as? Double)
+        #expect(abs(width * Double(zoom) - Double(column.upperBound - column.lowerBound - 16)) < 0.02)
+        // The row after it is 8 under its foot, 6 under the card.
+        let top = chat.document.top(of: chat.document.firstBlock(ofItem: 2)), next = chat.document.firstBlock(ofItem: 3)
+        #expect(chat.document.top(of: next) + Double(try #require(chat.document.laidBlock(next).block.lines.first).origin.y) - top == 6 + 62.5 + 8 + 21)
+        // Sent or cancelled, its row goes, and the page is told that nothing is shown.
+        let gone: Json = ["op": "splice", "at": 2, "remove": 1, "rows": []]
+        await chat.takes(try AgentPaneMetalStreamReplay.frame(["s": chat.session, "g": 1, "n": 1, "count": 3, "ops": [gone]]))
+        chat.frame()
+        #expect(try await chat.said("editing") is NSNull)
+    }
+}
+#endif

@@ -116,7 +116,7 @@ extension MacAgentPanePresenter {
     func fieldOverflows(_ item: TranscriptItem, _ page: MacAgentPanePageRow, lines: Int, context: BlockLayoutContext) -> Bool {
         // Ten lines are, and more than any nine hold.
         if item.leaves == nil, lines > 9 || item.text.count > 9_000 { return true }
-        let col = Self.fieldColumn(column(context.width), boxed: false), most = Self.fieldBox + 0.5
+        let col = Self.fieldColumn(column(item, context), boxed: false), most = Self.fieldBox + 0.5
         if let leaves = item.leaves { return richHeight(item, leaves, col: col, most: most, context: context) > most }
         var height: CGFloat = 0, from = 0
         for line in item.text.split(separator: 10, omittingEmptySubsequences: false).prefix(lines) {
@@ -130,7 +130,7 @@ extension MacAgentPanePresenter {
 
     /// The height of a field's or a result's part before it is laid out.
     func estimateDetail(_ block: Block, item: TranscriptItem, page: MacAgentPanePageRow, context: BlockLayoutContext) -> Double {
-        let last = block.flags.contains(.lastInItem), col = column(context.width)
+        let last = block.flags.contains(.lastInItem), col = column(item, context)
         if block.kind == .toolHeader {
             let head = page.head.isEmpty ? 0 : Double(Self.detailHead)
             if page.kind == .result { return head + (last ? 6 : 8) }

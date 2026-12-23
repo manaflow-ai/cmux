@@ -42,9 +42,12 @@ public struct TranscriptItem: Sendable {
     public var offer: RowOffer?
     /// What the pointer's rest on its line brings up, which the line does not say.
     public var tip = ""
+    /// How far in from the column's left it stands, with all it draws.
+    public var indent = 0.0
 
-    /// A prompt that is only room, `imageSize.height` tall, for a view its host lays over it: the editor of its words.
-    public var isRoom: Bool { role == .user && kind == .text && imageSize.height > 0 }
+    /// It is only room, `imageSize.height` tall, for a view its host lays over it: the editor of a prompt's words, in its bubble's
+    /// place, or of a reply to an agent's message, across the column.
+    public var isRoom: Bool { kind == .text && imageSize.height > 0 }
 
     public init(
         id: String,

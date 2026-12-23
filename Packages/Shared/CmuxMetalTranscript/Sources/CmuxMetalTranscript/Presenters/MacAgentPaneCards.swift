@@ -86,7 +86,8 @@ extension MacAgentPanePresenter {
         case "error": return errorCard(item, fields: fields, top: top, col: col, context: context)
         case "received": return receivedLine(item, fields: fields, top: top, col: col, context: context)
         case "received-group": return receivedGroup(item, fields: fields, top: top, col: col, context: context)
-        case "received-details": return receivedDetails(item, top: top, col: col, context: context)
+        case "received-details": return receivedDetails(item, fields: fields, top: top, col: col, context: context)
+        case "aside": return asideRow(fields, top: top, col: col, context: context)
         // The page's own rows bring their buttons beside the title.
         case "footer" where item.offer != nil, "footer-rest" where item.offer != nil:
             guard let offer = item.offer else { return Self.empty }

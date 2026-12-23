@@ -4,8 +4,8 @@ import CmuxNextDesign
 import Foundation
 #if DEBUG || CMUX_BENCH_HOOKS
 
-/// The page's editor of a sent prompt, over the room the Metal view leaves in the bubble's place (metalRows/AppEdit.tsx): the page
-/// is told where that is after each frame that moved it, and that it is off screen.
+/// The page's editor of a sent prompt, over the room the Metal view leaves in the bubble's place (metalRows/AppEdit.tsx), or of a
+/// reply under an agent's message: the page is told where that is after each frame that moved it, and that it is off screen.
 @MainActor
 final class AgentPaneMetalPageEditor {
     nonisolated struct Room: Encodable, Equatable { var id: String, x: Double, y: Double, w: Double }
@@ -26,10 +26,10 @@ final class AgentPaneMetalPageEditor {
         let was = said
         said = now
         pane.evaluateScript(AgentPaneMetalPageRows.says(["editing": now]))
-        // Its editor closed: the page had the keyboard only for that.
-        guard now == nil, let was, document.items.first(where: { $0.id == was.id })?.isRoom == false,
+        // Its editor closed (a reply's takes its row along): the page had the keyboard only for that.
+        guard now == nil, let was, document.items.first(where: { $0.id == was.id })?.isRoom != true,
               let window = view.window, window.firstResponder === pane.focusTarget else { return }
-        FocusRoute(.person, "the editor of a sent prompt closed: back to the transcript it was opened from").moveKeyboard(in: window, to: view)
+        FocusRoute(.person, "the page's editor in the transcript closed: back to the transcript it was opened from").moveKeyboard(in: window, to: view)
     }
 
     /// Another page, or none, that was told nothing.

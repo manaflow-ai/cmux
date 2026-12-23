@@ -11,15 +11,19 @@ extension MacAgentPanePresenter {
         static let lines: CGFloat = 20, more: CGFloat = 28
     }
 
+    /// A row that is only room, where its first rectangle says (``TranscriptItem/isRoom``).
+    static func room(_ place: CGRect, under glyphs: [PlacedGlyph] = []) -> LaidBlock {
+        LaidBlock(height: place.maxY, glyphs: glyphs, rects: [PlacedRect(rect: place, color: TranscriptPalette.clear)], lines: [], text: "",
+                  links: [], linkRanges: [], imageFrame: nil)
+    }
+
     /// The bubble (cc:392-435): right-aligned, at most 70 % of the column, padding 10/16, radius 12, the text at 14 % over the
     /// page, plain text (pre-wrap). A prompt of several blocks draws one bubble across them.
     func prompt(_ block: Block, item: TranscriptItem, top: CGFloat, col: Column, context: BlockLayoutContext) -> LaidBlock {
         let leaf = item.leaf(of: block), date = block.flags.contains(.firstInItem) ? dateLine(item, top: top, col: col, context: context) : []
         if item.isRoom {
             let width = (col.right - col.left) * Bubble.share
-            let room = CGRect(x: col.right - width, y: top, width: width, height: item.imageSize.height)
-            return LaidBlock(height: room.maxY, glyphs: date, rects: [PlacedRect(rect: room, color: TranscriptPalette.clear)], lines: [], text: "",
-                             links: [], linkRanges: [], imageFrame: nil)
+            return Self.room(CGRect(x: col.right - width, y: top, width: width, height: item.imageSize.height), under: date)
         }
         if let leaf, case .strip(let strip) = leaf.kind, strip.over {
             let laid = band(strip, top: top, col: col, context: context)

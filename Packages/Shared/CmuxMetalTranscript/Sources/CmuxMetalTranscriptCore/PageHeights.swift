@@ -36,11 +36,11 @@ public struct ScrollBoxRule: Sendable, Equatable {
     public struct Card: Sendable, Equatable {
         public var left: Double, right: Double, radius: Double
         public var ring: ColorIndex
-        /// How much of the card stands over the box. A wheel over the box first moves the transcript until the whole card is
-        /// in view, and goes on to it past the box's end (stackWheel.ts).
-        public var head: Double
+        /// Of a stack, how much of the card stands over the box: a wheel over the box first moves the transcript until the
+        /// whole card is in view, and goes on to it past the box's end (stackWheel.ts). nil: it scrolls as any box does.
+        public var head: Double?
 
-        public init(left: Double, right: Double, radius: Double, ring: ColorIndex, head: Double) {
+        public init(left: Double, right: Double, radius: Double, ring: ColorIndex, head: Double? = nil) {
             self.left = left; self.right = right; self.radius = radius; self.ring = ring; self.head = head
         }
     }
