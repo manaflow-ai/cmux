@@ -334,7 +334,7 @@ public final class ListBenchDriver {
         frames.beginRecording()
         await frames.drive { elapsed, _ in
             while next < actions.count, Double(next) * interval <= elapsed {
-                frames.markAction()
+                self.frames.markAction()
                 actions[next]()
                 next += 1
             }
