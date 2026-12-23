@@ -74,34 +74,6 @@ struct ListBenchFramesSummaryTests {
         #expect(shown == [6], "\(shown)")
     }
 
-    /// A Metal list whose frames go out in each commit's transaction shows them with the commit, as views do: present
-    /// callbacks that come one or two refreshes late (a display that reports no present time) do not move them.
-    /// Regression: r21 (66c1ef3f, cmux19) placed each frame at its callback, two commits' frames shared a refresh, and
-    /// the n5000 over-list fling read p95 16.7 ms against the views' 8.3.
-    @Test func aFramePresentedWithItsCommitShowsWithTheCommit() {
-        let r = 1.0 / 120
-        let commits = (1...20).map { ListBenchFrames.Commit(time: Double($0) * r + 0.001, due: false, serial: $0, withTransaction: true) }
-        let late = (1...20).map { ListPresentLog.Present(serial: $0, time: Double($0 + 1 + ($0 % 2 == 0 ? 2 : 1)) * r + 0.0005, reported: false) }
-        let slots = ListBenchFrames.screenSlots(commits: commits, presents: late, grid: 0, refresh: r, until: 1)
-        #expect(slots == Array(2...21), "\(slots)")
-        let gaps = zip(slots.dropFirst(), slots).map { Double($0 - $1) * r * 1000 }
-        #expect(ListBenchFrames.Intervals(gaps, refreshMs: r * 1000).p95 < r * 1000 + 0.01)
-
-        // The same callbacks placing the frames, as before: two frames on one refresh, a refresh with none.
-        let placed = commits.map { ListBenchFrames.Commit(time: $0.time, due: false, serial: $0.serial) }
-        let byCallback = ListBenchFrames.screenSlots(commits: placed, presents: late, grid: 0, refresh: r, until: 1)
-        #expect(byCallback.count < slots.count, "\(byCallback)")
-
-        // A frame the transaction lost (its frame still due at the commit) shows nothing; a display's own later present
-        // time still places a frame.
-        var lost = commits
-        lost[4].due = true
-        #expect(!ListBenchFrames.screenSlots(commits: lost, presents: late, grid: 0, refresh: r, until: 1).contains(6))
-        let reported = [ListPresentLog.Present(serial: 3, time: 7 * r, reported: true)]
-        let held = ListBenchFrames.screenSlots(commits: Array(commits[2...2]), presents: reported, grid: 0, refresh: r, until: 1)
-        #expect(held == [7], "\(held)")
-    }
-
     /// The screen's numbers are the record's frame numbers; the ticks' own stay beside them, with the screen checks and
     /// the CPU besides the main thread's.
     @Test func aRecordCarriesTheScreensFramesAndTheTicksApart() {
@@ -116,8 +88,6 @@ struct ListBenchFramesSummaryTests {
         summary.renderCpuTotalMs = 12
         summary.gpuFrames = 10
         summary.gpuTotalMs = 4
-        summary.v1 = ListBenchFrames.Intervals([16.7, 16.6, 8.3], refreshMs: 8.33)
-        summary.v1Lag = 5
         var record = ListBenchRecord(platform: "mac", renderer: "metal", fixture: "n50", appearance: "light", phase: "collapse")
         record.take(summary)
         #expect(record.p95 == 41.7)
@@ -129,8 +99,6 @@ struct ListBenchFramesSummaryTests {
         #expect(record.counters["procCpuTotalMs"] == 900)
         #expect(record.counters["renderCpuTotalMs"] == 12)
         #expect(record.counters["gpuTotalMs"] == 4)
-        #expect(record.counters["v1P95"] == 16.7, "r21's meter's numbers ride beside the screen's")
-        #expect(record.counters["v1LagFrames"] == 5)
         var views = ListBenchRecord(platform: "mac", renderer: "old", fixture: "n50", appearance: "light", phase: "collapse")
         views.take(ListBenchFrames.Summary())
         #expect(views.counters["gpuTotalMs"] == nil, "a list of views has no GPU time of its own to report")

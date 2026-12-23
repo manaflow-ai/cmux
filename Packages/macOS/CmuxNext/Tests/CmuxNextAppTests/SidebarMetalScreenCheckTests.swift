@@ -92,26 +92,6 @@ struct SidebarMetalScreenCheckTests {
         #expect(check().lagging, "the frame on screen at the old offset does not lag")
         draw()
         #expect(!check().lagging)
-
-        // The bench's own read: the frame presented with the commit is on screen before its present callback comes
-        // back, which on a display that reports no present time is after the next tick. Regression: r21 (66c1ef3f)
-        // read the newest called-back frame, the one before the commit's, and counted lag on 2185 of 2227 ticks of the
-        // n5000 over-list fling on cmux19. The frame drawn here cannot have been presented yet: an in-transaction
-        // present goes out when the transaction commits, and the run loop does not run.
-        let surface = metal.view.surface
-        #expect(bench.presentsWithCommit, "the sidebar presents its frames in the transaction")
-        #expect(surface.transactionSerial == surface.frameSerial, "the frame drawn went out with the transaction")
-        surface.presents.presented(serial: surface.frameSerial, presentedTime: 0, now: CACurrentMediaTime())
-        subject.scrollOffset = 80
-        draw()
-        metal.hideRowViews(list)
-        #expect(surface.presents.newestPresented == surface.frameSerial - 1, "the frame before called back, not this one")
-        let onScreen = bench.screenCheck()
-        print("SCREENCHECK committed=\(onScreen) transaction=\(surface.transactionSerial) presented=\(surface.presents.newestPresented)")
-        #expect(!onScreen.lagging && !onScreen.viewLagging, "the frame sent with the commit reads as lagging: \(onScreen)")
-        #expect(onScreen.doubled == 0, "\(onScreen)")
-        // r21's meter, on the same state, reads the frame before the commit's (the `v1*` counters keep it).
-        #expect(bench.calledBackScreenCheck().lagging, "r21's meter reads the called-back frame, at the old offset")
     }
 
     private func settle(_ metal: SidebarMetalList, _ subject: SidebarListBenchSubject) {
