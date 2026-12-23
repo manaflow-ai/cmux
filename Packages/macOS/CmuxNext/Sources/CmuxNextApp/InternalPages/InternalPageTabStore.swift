@@ -43,13 +43,13 @@ final class InternalPageTabStore {
     }
     /// Store page tabs: each store (or provisional) tab id and the provider
     /// key its view and state live under.
-    @ObservationIgnored private(set) var storeKeys: [String: String] = [:] // written by setKey only: observed per tab, so a shown tab is named again
+    @ObservationIgnored private var storeKeys: [String: String] = [:] // written by setKey only: observed per tab, so a shown tab is named again
     private let observedKeys = ObservedMap<String, String>(sparse: true)
     let documentTitles = PageTabDocumentTitles() // file and folder tabs' names
     /// The daemon tree a store tab is in and whether it is this Mac's (the app sets it; tests leave nil).
     @ObservationIgnored var place: @MainActor (TabModel) -> (store: DaemonStore, local: Bool)? = { _ in nil }
     /// The daemon tree each store page tab belongs to.
-    @ObservationIgnored private(set) var storeTabStores: [String: DaemonStore] = [:]
+    @ObservationIgnored private var storeTabStores: [String: DaemonStore] = [:]
     /// Store page tabs a live tree has listed; gone from it, they closed.
     @ObservationIgnored private var seenLive: Set<String> = []
 
@@ -376,7 +376,7 @@ final class InternalPageTabStore {
         storeTabStores[id] = store
         if let window { windows[key] = window }
         watch(store)
-        LocalPageTab.page(of: key).flatMap { providers[$0] }?.tab(key, is: id, in: store)
+        (LocalPageTab.page(of: key).flatMap { providers[$0] } as? any DaemonTabPage)?.tab(key, is: id, in: store)
     }
 
     /// The tab closed: drop its view and tell its provider.

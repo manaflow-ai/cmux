@@ -12,14 +12,17 @@
 # On CI (GITHUB_ACTIONS or CI is true) by default; CMUX_RELOAD_SEED_SWIFTPM_ARTIFACTS=1 forces it, =0 skips it.
 # Fails soft: xcodebuild downloads whatever the seed missed.
 seed_swiftpm_binary_artifacts() {
-  local repo_root="$1"
+  local repo_root="$1" package_cache="${2:-}"
   case "${CMUX_RELOAD_SEED_SWIFTPM_ARTIFACTS:-auto}" in
     0 | no | off) return 0 ;;
     1 | yes | on) ;;
-    *) [[ "${GITHUB_ACTIONS:-}" == "true" || "${CI:-}" == "true" ]] || return 0 ;;
+    *) [[ "${GITHUB_ACTIONS:-}" == "true" || "${CI:-}" == "true" || -n "${CMUX_SWIFTPM_ARTIFACT_STORE:-}" ]] || return 0 ;;
   esac
   local seed="$repo_root/scripts/ci/swiftpm_prefetch_binary_artifacts.py"
   [[ -f "$seed" && -d "$repo_root/Packages/macOS/CmuxNext" ]] || return 0
+  local seed_args=()
+  [[ -n "${CMUX_SWIFTPM_ARTIFACT_STORE:-}" ]] && seed_args+=(--store "$CMUX_SWIFTPM_ARTIFACT_STORE")
+  [[ -n "$package_cache" ]] && seed_args+=(--cache "$package_cache/artifacts")
   echo "==> Seeding SwiftPM's shared binary-artifact cache (swiftpm_prefetch_binary_artifacts.py)"
-  python3 "$seed" --package-path "$repo_root/Packages/macOS/CmuxNext" || true
+  python3 "$seed" ${seed_args[@]+"${seed_args[@]}"} --package-path "$repo_root/Packages/macOS/CmuxNext" || true
 }

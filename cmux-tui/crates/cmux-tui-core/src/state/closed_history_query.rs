@@ -485,15 +485,17 @@ pub(crate) fn tab_statuses(connection: &Connection, tabs: &[&str]) -> anyhow::Re
     let mut live = connection
         .prepare("SELECT deleted_revision IS NULL FROM resource_tabs WHERE public_id = ?1")?;
     let mut statuses = Vec::with_capacity(tabs.len());
+    // The hex after `tab_` of each retired tab.
     let mut retired = HashSet::new();
     for tab in tabs {
-        let status = match live.query_row([tab], |row| row.get::<_, bool>(0)).optional()? {
-            Some(true) => "open",
-            Some(false) => {
-                retired.insert(*tab);
+        let live = live.query_row([tab], |row| row.get::<_, bool>(0)).optional()?;
+        let status = match (live, tab.strip_prefix("tab_")) {
+            (Some(true), _) => "open",
+            (Some(false), Some(hex)) => {
+                retired.insert(hex);
                 "gone"
             }
-            None => "unknown",
+            _ => "unknown",
         };
         statuses.push((*tab, status));
     }
@@ -505,13 +507,10 @@ pub(crate) fn tab_statuses(connection: &Connection, tabs: &[&str]) -> anyhow::Re
         let mut rows = records.query([])?;
         while let Some(row) = rows.next()? {
             let record = row.get::<_, String>(0)?;
-            for (start, _) in record.match_indices("tab_") {
-                let named = &record[start..];
-                let end = named[4..]
-                    .find(|c: char| !c.is_ascii_hexdigit())
-                    .map_or(named.len(), |i| i + 4);
-                if let Some(tab) = retired.get(&named[..end]) {
-                    reopenable.insert(*tab);
+            for named in record.split("tab_").skip(1) {
+                let hex = named.split(|c: char| !c.is_ascii_hexdigit()).next();
+                if let Some(hex) = hex.and_then(|hex| retired.get(hex)) {
+                    reopenable.insert(*hex);
                 }
             }
         }
@@ -519,7 +518,8 @@ pub(crate) fn tab_statuses(connection: &Connection, tabs: &[&str]) -> anyhow::Re
     Ok(statuses
         .into_iter()
         .map(|(tab, status)| {
-            let status = if reopenable.contains(tab) { "reopenable" } else { status };
+            let named = tab.strip_prefix("tab_").is_some_and(|hex| reopenable.contains(hex));
+            let status = if named { "reopenable" } else { status };
             json!({"tab": tab, "status": status})
         })
         .collect())

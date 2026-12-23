@@ -85,6 +85,13 @@ cache_root="${CMUX_NEXT_ACPMUX_CACHE:-$repo_root/cmux-tui/target/hosted/acpmux}"
 # override both paths are exactly what they were.
 profile_spec=""
 for profile_var in $(compgen -v CARGO_PROFILE_RELEASE_ | LC_ALL=C sort); do
+  # Cargo's Release profile defaults to incremental=false; rust-cache-env.sh
+  # explicitly exports CARGO_PROFILE_RELEASE_INCREMENTAL=false under kache/sccache.
+  # Ignore that no-op default so cached lanes share the same acpmux cache and
+  # Cargo target directory as plain Nightly/RC/DEV Release builds.
+  if [[ "$profile_var" == "CARGO_PROFILE_RELEASE_INCREMENTAL" ]] && [[ "${!profile_var}" == "false" || "${!profile_var}" == "0" ]]; then
+    continue
+  fi
   profile_spec+="${profile_var#CARGO_PROFILE_RELEASE_}=${!profile_var};"
 done
 profile_suffix=""
