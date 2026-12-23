@@ -11,7 +11,11 @@ package nonisolated enum StudioRefusal: Error {
 extension StudioDevice {
     package static var isEnabledBuild: Bool {
         let build = BuildIdentity(bundle: .main)
-        return build.kind == .dev && build.tag == "fexe-thin-lark-next"
+        // The device integration is a development feature, so every cmux-next
+        // dev artifact can exercise it. Keeping the production boundary here
+        // avoids coupling the sidebar to one dogfood tag and prevents a newly
+        // named dev build from silently losing its Cloud machine.
+        return build.kind == .dev
     }
 
     package var statusForCLI: JSONValue {
