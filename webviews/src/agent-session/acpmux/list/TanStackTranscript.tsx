@@ -104,7 +104,8 @@ import { type ListGlide } from "./listEngine";
 import { ListEstimator } from "./listEstimate";
 import { LIVE_RESIZE_MS } from "../conversation/liveResizeStep";
 import { useTranscriptView } from "../conversation/transcriptView";
-import { viewChat } from "../conversation/transcriptDisclosureModel";
+import { disclosureRevision } from "../conversation/disclosureStore";
+import { setSessionKeepThoughts, useKeepThoughtsContext, viewChat } from "../conversation/transcriptDisclosureModel";
 import { jumpGlide } from "./listGlide";
 import { OlderAsk } from "./listOlderAsk";
 import { pageScrollQuiet } from "../scrollQuiet";
@@ -1041,19 +1042,32 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     !openAt && refinedSession !== sessionKey && !(tookSession && refinedSession === "") ? ROUGH_ABOVE_PX : undefined;
   const [estimator] = useState(() => new ListEstimator());
   const [resizeSettled, setResizeSettled] = useState(0);
-  // The view its rows open by (Normal, Thinking, Verbose): the estimate opens what they open.
+  // The view its rows open by (Normal, Thinking, Verbose) and whether Normal keeps thoughts
+  // visible (Gemini / Antigravity): the estimate opens what ToolRun / ToolGroupRow open.
   const view = useTranscriptView(viewChat(sessionId));
-  const estimate = useMemo(
-    () =>
-      estimator.estimate(
-        rows,
-        rowWidth,
-        { registry, sessionId, look: chatLook, attachments: attachmentView, view },
-        roughAbove,
-        { settleToken: resizeSettled },
-      ),
-    [estimator, rows, rowWidth, registry, sessionId, chatLook, attachmentView, view, roughAbove, resizeSettled],
-  );
+  const keepThoughts = useKeepThoughtsContext();
+  const estimate = useMemo(() => {
+    setSessionKeepThoughts(sessionId, keepThoughts);
+    return estimator.estimate(
+      rows,
+      rowWidth,
+      { registry, sessionId, look: chatLook, attachments: attachmentView, view },
+      roughAbove,
+      { settleToken: resizeSettled },
+    );
+  }, [
+    estimator,
+    rows,
+    rowWidth,
+    registry,
+    sessionId,
+    chatLook,
+    attachmentView,
+    view,
+    keepThoughts,
+    roughAbove,
+    resizeSettled,
+  ]);
   useEffect(() => {
     if (!estimator.isPartial()) return;
     const timer = setTimeout(() => {
@@ -1227,6 +1241,17 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   const paddingStart = contentStart + origin + firstGap;
 
   const placedLayoutRef = useRef<PlacedLayout>(EMPTY_PLACED_LAYOUT);
+  // Tracks `${frameKey}:${row.id}` -> measurement signature for rows already cached in TanStack
+  // Virtual's `itemSizeCache` (bounded strictly under its 1024-entry cap) so warm `return` switches
+  // skip redundant `getBoundingClientRect()` passes during initial positioning.
+  const measuredKeysRef = useRef<Map<string, string>>(new Map());
+  const frameKeyRef = useRef(frameKey);
+  const measureSigBase = `${rowWidth}:${chatScale}:${view}:${keepThoughts ? 1 : 0}`;
+  const measureSigBaseRef = useRef(measureSigBase);
+  useLayoutEffect(() => {
+    frameKeyRef.current = frameKey;
+    measureSigBaseRef.current = measureSigBase;
+  });
 
   const measureRowElement = useCallback(
     (element: Element, entry?: ResizeObserverEntry) => {
@@ -1237,6 +1262,19 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       // commits new virtual rows). Both return undefined when hidden (`display: none`) or skipped,
       // preserving an already-measured height or estimate so hidden panes never poison `itemSizeCache`.
       const drawn = entry ? drawnHeightFromEntry(entry) : drawnHeightOf(element as HTMLElement);
+      if (drawn !== undefined && index >= 0 && index < rowsRef.current.length) {
+        const row = rowsRef.current[index]!;
+        const key = `${frameKeyRef.current}:${row.id}`;
+        const sig = `${row.version}:${measureSigBaseRef.current}:${disclosureRevision()}`;
+        const cache = measuredKeysRef.current;
+        cache.delete(key);
+        cache.set(key, sig);
+        while (cache.size > 512) {
+          const oldest = cache.keys().next().value;
+          if (oldest === undefined) break;
+          cache.delete(oldest);
+        }
+      }
       let body = drawn;
       if (body === undefined) {
         const rowId = element.getAttribute("data-row-id");
@@ -1551,6 +1589,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   // `.acpmux-row` nodes without invoking `flushSync` inside `useLayoutEffect` or triggering
   // estimate->actual scroll jumps during a resize.
   const remeasureMounted = useCallback(() => {
+    measuredKeysRef.current.clear();
     const host = thread.current;
     if (!host) {
       virtualApi.measure();
@@ -2273,11 +2312,23 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       });
     };
 
+    const syncMeasuredSpacer = (freshTotal: number) => {
+      if (Math.abs(freshTotal - placedLayoutRef.current.totalHeight) <= 0.5) return;
+      const spacer = el.querySelector<HTMLElement>(":scope > .acpmux-spacer");
+      if (spacer) spacer.style.height = `${freshTotal}px`;
+    };
+
     const applyOpenAt = (anchor: ScrollAnchor): boolean => {
       const idx = rowIndexOf(rows, anchor.rowId);
       if (idx === undefined) return false;
-      const rowTop = placedLayoutRef.current.geometry.topAt(idx);
-      const maxTop = Math.max(0, Math.max(el.scrollHeight, placedLayoutRef.current.totalHeight) - viewH);
+      const freshMeasurements = virtualApi.getMeasurements();
+      const freshTotal = Math.max(box.height, virtualApi.getTotalSize());
+      syncMeasuredSpacer(freshTotal);
+      const item = idx < freshMeasurements.length ? freshMeasurements[idx] : undefined;
+      const rowTop = item
+        ? item.start - contentStartRef.current - holdOffsetRef.current
+        : placedLayoutRef.current.geometry.topAt(idx);
+      const maxTop = Math.max(0, Math.max(el.scrollHeight, freshTotal) - viewH);
       const targetTop = Math.max(olderRoomPx, Math.min(maxTop, rowTop + anchor.offset));
       const landed = writeProgrammaticScrollTop(el, targetTop, "open");
       // Never sync TanStack Virtual to an unclamped targetTop while the DOM scroller clamped to 0,
@@ -2360,12 +2411,47 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     positionedSessionRef.current = sessionKey;
     pendingScrollRef.current = false;
     cancelResizeRestore();
-    // A chat switch within 150ms of scrolling or resizing in the previous chat can leave
-    // `virtualizer.isScrolling` set when the new chat's initial rows mount, causing `measureElement`
-    // to skip measuring them. Measure mounted rows synchronously before placing the initial scroll.
+    // Batch-measure only uncached mounted rows in one pure read-only pass (zero interleaved
+    // `scrollTop` writes during Commit 1, and zero forced `getBoundingClientRect()` calls on warm
+    // `return` switches where `itemSizeCache` already holds measured heights).
+    const cachedCount = virtualApi.getCachedSizeCount();
+    if (cachedCount === 0 && measuredKeysRef.current.size > 0) {
+      measuredKeysRef.current.clear();
+    }
     if (thread.current) {
+      const cache = measuredKeysRef.current;
+      const disclosureRev = disclosureRevision();
+      const measured: { index: number; size: number }[] = [];
       for (const node of thread.current.querySelectorAll<HTMLElement>(TRANSCRIPT_ROW)) {
-        virtualApi.remeasureElement(node);
+        const rawIndex = node.getAttribute("data-index");
+        if (rawIndex === null) continue;
+        const index = Number(rawIndex);
+        if (!Number.isInteger(index) || index < 0 || index >= rows.length) continue;
+        const row = rows[index]!;
+        const key = `${frameKey}:${row.id}`;
+        const sig = `${row.version}:${measureSigBase}:${disclosureRev}`;
+        if (cachedCount > 0 && virtualApi.hasCachedSize(index) && cache.get(key) === sig) {
+          cache.delete(key);
+          cache.set(key, sig);
+          continue;
+        }
+        const body = drawnHeightOf(node);
+        if (body === undefined) continue;
+        const gap = index + 1 < estimateGaps.length ? estimateGaps[index + 1]! : 0;
+        measured.push({ index, size: body + gap });
+        cache.delete(key);
+        cache.set(key, sig);
+      }
+      while (cache.size > 512) {
+        const oldest = cache.keys().next().value;
+        if (oldest === undefined) break;
+        cache.delete(oldest);
+      }
+      if (measured.length > 0) {
+        // Align virtualizer offset before `refreshItemSizes` so its internal `readOffsetIn`
+        // does not emit a synchronous `flushSync` notification inside `useLayoutEffect`.
+        virtualApi.syncOffset(el.scrollTop);
+        virtualApi.refreshItemSizes(measured);
       }
     }
     if (el.clientWidth > 0 && el.clientHeight > 0) {
@@ -2379,8 +2465,11 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       return;
     }
 
-    // Default open: jump cleanly to the end before first paint without clamping against stale scrollHeight.
-    const maxTop = Math.max(0, Math.max(el.scrollHeight, placedLayoutRef.current.totalHeight) - viewH);
+    // Default open: sync `.acpmux-spacer` to the freshly measured total size before writing
+    // `scrollTop` so the browser never clamps against stale pre-measurement `scrollHeight`.
+    const freshTotal = Math.max(box.height, virtualApi.getTotalSize());
+    syncMeasuredSpacer(freshTotal);
+    const maxTop = Math.max(0, Math.max(el.scrollHeight, freshTotal) - viewH);
     const landed = writeProgrammaticScrollTop(el, maxTop, "open");
     const synced = el.clientHeight > 0 ? landed : maxTop;
     virtualApi.syncOffset(synced);
@@ -2402,6 +2491,9 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     released,
     sessionId,
     sessionKey,
+    frameKey,
+    measureSigBase,
+    estimateGaps,
     rows,
     boxMeasured,
     box.height,
@@ -4188,7 +4280,11 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         rowWidth,
         expanded,
         observer: undefined,
-        measureRef: virtualApi.measureElement,
+        // Defer ref-attach measurement while Commit 1 is hidden (`pendingScroll`): our positioning
+        // layout effect batch-measures only uncached rows in one read-only pass (zero interleaved
+        // `scrollTop` thrash), and Commit 2 attaches ResizeObserver via `measureRef` against the
+        // warm `itemSizeCache`.
+        measureRef: pendingScroll ? undefined : virtualApi.measureElement,
         queueDrawn: NOOP_QUEUE_DRAWN,
         sentPromptIds,
         enters: arrivals.enters,

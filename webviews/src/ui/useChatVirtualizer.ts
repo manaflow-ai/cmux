@@ -44,6 +44,7 @@ export type ChatVirtualizerApi = {
   getMeasurements: () => VirtualItem[];
   getTotalSize: () => number;
   getCachedSizeCount: () => number;
+  hasCachedSize: (index: number) => boolean;
   getOffsetForIndex: (
     index: number,
     align?: ScrollToOptions["align"],
@@ -691,6 +692,11 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
     getMeasurements: () => freshMeasurements(latestRef.current),
     getTotalSize: () => latestRef.current.getTotalSize(),
     getCachedSizeCount: () => latestRef.current.itemSizeCache.size,
+    hasCachedSize: (index) => {
+      const instance = latestRef.current;
+      if (index < 0 || index >= instance.options.count) return false;
+      return instance.itemSizeCache.has(instance.options.getItemKey(index));
+    },
     getOffsetForIndex: (index, align) => latestRef.current.getOffsetForIndex(index, align),
     scrollToOffset: (toOffset, opts) => latestRef.current.scrollToOffset(toOffset, opts),
     scrollToIndex: (index, opts) => latestRef.current.scrollToIndex(index, opts),
