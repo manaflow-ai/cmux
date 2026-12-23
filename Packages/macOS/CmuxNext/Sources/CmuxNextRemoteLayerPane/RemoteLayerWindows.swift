@@ -41,7 +41,7 @@ public protocol RemoteLayerWindowHost: AnyObject {
 public final class RemoteLayerWindows {
     /// What the daemon must have: page tabs with a route, and a pinned dock that may hold a workspace's only tab.
     private static let needs: [DaemonCapability] = [.pageTabs, .pageTabRoute, .dockColumnRole, .pinnedDock, .pinnedDockAlone, .tabDrag]
-    private static let page = InternalPageID(rawValue: "remote-layer")
+    private static let page = InternalPageID.remoteLayer
     private static let origin = "cmux-next-helper-window"
 
     private enum Failure: Error, CustomStringConvertible {
