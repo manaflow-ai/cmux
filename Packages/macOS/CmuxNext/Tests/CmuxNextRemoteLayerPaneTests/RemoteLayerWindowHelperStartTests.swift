@@ -70,6 +70,16 @@ struct RemoteLayerWindowHelperStartTests {
         panes.close("refused")
     }
 
+    /// A row is named as the helper is listed: an app by its bundle's name, the bundled sample by its
+    /// own, any other bare executable by its file's.
+    @Test func aRowIsNamedAsTheHelperIsListed() async {
+        let app = URL(filePath: "/Applications/cmux.app")
+        let name = { (path: String) in await RemoteLayerWindows.name(of: .launch(path: path, arguments: []), appBundle: app) }
+        #expect(await name("/System/Applications/Calculator.app") == "Calculator")
+        #expect(await name(RemoteLayerPanes.sample(in: app).path) == RemoteLayerStrings.sampleName)
+        #expect(await name("/tmp/cmux-remote-layer-sample") == "cmux-remote-layer-sample", "only the one in this app")
+    }
+
     /// `fullWindow` takes no pane and needs a helper, said before the person is asked anything.
     @Test func aFullWindowTakesAHelperAndNoPane() {
         let source = RemoteLayerHelperSource.launch(path: "/h", arguments: [])

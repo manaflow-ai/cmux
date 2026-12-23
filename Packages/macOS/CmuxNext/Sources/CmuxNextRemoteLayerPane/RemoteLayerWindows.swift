@@ -102,8 +102,9 @@ public final class RemoteLayerWindows {
     }
 
     /// The row's name: the app's, as the approval card and the list of helpers say it.
-    private static func name(of source: RemoteLayerHelperSource) async -> String {
+    static func name(of source: RemoteLayerHelperSource, appBundle: URL = Bundle.main.bundleURL) async -> String {
         guard case .launch(let path, _) = source else { return source.displayName }
+        if path == RemoteLayerPanes.sample(in: appBundle).path { return RemoteLayerStrings.sampleName } // a bare executable
         return await RemoteLayerHelperLook.read(path: path).name
     }
 
