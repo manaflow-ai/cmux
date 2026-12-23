@@ -232,10 +232,34 @@ struct RemoteLayerAccessibilityHostTests {
         #expect(pane.focusAsked == 1)
     }
 
+    /// An assistive app's own request for the focus, through the accessibility API, for the text field with this
+    /// identifier under `token`. It blocks until this process's main thread answers: call it off that thread.
+    nonisolated static func askForFocus(under token: Data, field: String) -> AXError? {
+        typealias Make = @convention(c) (CFData) -> Unmanaged<AXUIElement>?
+        guard let make = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "_AXUIElementCreateWithRemoteToken"),
+              let root = unsafeBitCast(make, to: Make.self)(token as CFData)?.takeRetainedValue() else { return nil }
+        AXUIElementSetMessagingTimeout(root, 3)
+        func read(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+            var value: CFTypeRef?
+            return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
+        }
+        func find(_ element: AXUIElement, _ depth: Int) -> AXUIElement? {
+            if read(element, "AXRole") as? String == "AXTextField", read(element, "AXIdentifier") as? String == field { return element }
+            guard depth < 8 else { return nil }
+            return (read(element, "AXChildren") as? [AXUIElement])?.lazy.compactMap { find($0, depth + 1) }.first
+        }
+        return find(root, 0).map { AXUIElementSetAttributeValue($0, "AXFocused" as CFString, kCFBooleanTrue) }
+    }
+
+    /// Asked as an assistive app asks. The request object's own `setAttributeValue`, which `set` calls, is no stand-in
+    /// here: once code in the process has read a text field's label, as opening a pane does, AppKit's cell no longer
+    /// passes such a call on to its field, while a request through the API still moves the focus (2026-12-23).
     @Test func aFocusRequestMovesTheFocusFromAnotherField() async throws {
         let content = NSView(), first = NSTextField(string: ""), second = NSTextField(string: "")
         first.frame = NSRect(x: 0, y: 0, width: 100, height: 24)
         second.frame = NSRect(x: 0, y: 40, width: 100, height: 24)
+        first.setAccessibilityIdentifier("first")
+        second.setAccessibilityIdentifier("second")
         content.addSubview(first)
         content.addSubview(second)
         let pane = try Pane(content)
@@ -243,13 +267,15 @@ struct RemoteLayerAccessibilityHostTests {
         try await pane.until { pane.surface != nil }
         try pane.offer()
         try await pane.until { !pane.elements.isEmpty }
+        let token = try #require(pane.elements.first)
         try #require(pane.surface?.window.makeFirstResponder(first) == true)
         #expect(first.currentEditor() != nil)
-        let setter = #selector(NSAccessibilityProtocol.setAccessibilityFocused(_:))
-        try set("AXFocused", setter, to: true, on: try #require(second.cell))
-        #expect(second.currentEditor() != nil && first.currentEditor() == nil)
-        try set("AXFocused", setter, to: true, on: first)
-        #expect(first.currentEditor() != nil && second.currentEditor() == nil)
+        for (name, taker, other) in [("second", second, first), ("first", first, second)] {
+            let answer = await Task.detached { Self.askForFocus(under: token, field: name) }.value
+            #expect(answer == .success)
+            #expect(taker.currentEditor() != nil && other.currentEditor() == nil)
+        }
+        #expect(pane.focusAsked > 0)
     }
 
     /// As SwiftUI's elements are: the methods, without declaring `NSAccessibilityProtocol`.
