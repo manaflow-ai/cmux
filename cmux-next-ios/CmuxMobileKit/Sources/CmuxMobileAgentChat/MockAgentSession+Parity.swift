@@ -1,6 +1,7 @@
 // DEBUG and Demo builds only: mock content is never compiled into Production.
 #if DEBUG
 import CmuxMobileArtifacts
+import CmuxMobileModel
 import Foundation
 
 /// The mock session's history turn with subagents and artifacts, and its
