@@ -16,8 +16,10 @@ extension TabsKitTheme {
     /// and a neutral accent. Done keeps TabsKit's white checkmark, so the
     /// accent is a near-black in light mode and a mid gray in dark mode
     /// (the mobile white accent would hide the glyph).
-    public static var mobile: TabsKitTheme {
-        var tabs = TabsKitTheme()
+    /// One value: a theme made again has new color objects, so it is unequal to the last and every
+    /// view that reads the theme (each grid card) ran again whenever the screen above made one.
+    public static let mobile: TabsKitTheme = {
+        var tabs = TabsKitTheme.standard
         tabs.colors.label = theme.colors.label.color
         tabs.colors.secondaryLabel = theme.colors.label2.color
         tabs.colors.pageBackground = theme.colors.bg.color
@@ -45,7 +47,7 @@ extension TabsKitTheme {
         }
         #endif
         return tabs
-    }
+    }()
 }
 
 /// A workspace page shown as the detail of the Workspaces split view, the list in a sidebar
