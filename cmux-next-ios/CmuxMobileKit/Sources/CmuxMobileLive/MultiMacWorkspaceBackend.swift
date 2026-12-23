@@ -43,6 +43,13 @@ public final class MultiMacWorkspaceBackend: WorkspaceCreationBackend, Workspace
     // MARK: WorkspaceCreationBackend
 
     public func canCreate(on macID: String) -> Bool { on(macID)?.canCreate(on: macID) ?? false }
+    /// A Mac with a session of its own whose link is up, dialing, redialing or idle (a create
+    /// reopens it, ``backend(_:)``, and waits for it). Not one without a session (only the idle
+    /// stand-in answers for it) and not one whose account session ended (nothing redials).
+    public func canReach(on macID: String) -> Bool {
+        guard let session = coordinator?.session(macID: macID) else { return false }
+        return session.creation.canCreate(on: macID) || session.link.phase != .signedOut
+    }
     public func options(on macID: String) -> WorkspaceCreationOptions {
         on(macID)?.options(on: macID) ?? WorkspaceCreationOptions(directories: false, agents: [], browser: false, cloneFromGit: false,
                                                                    tapUsesLastDirectory: false)
