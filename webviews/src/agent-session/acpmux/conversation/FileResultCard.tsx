@@ -13,6 +13,7 @@ import { callChipHost } from "../chips/host";
 import { FileKindIcon } from "../chips/FileKindIcon";
 import { usePathInfo } from "../chips/linkStore";
 import { useMessageScope } from "../chips/messageScope";
+import { pathOpens } from "../chips/pathLook";
 import { isDeniedPath, pathName } from "../chips/paths";
 import { usePreview } from "./blockPartsModel";
 import { useMoreBelow } from "./moreBelow";
@@ -23,12 +24,10 @@ import { useLineWindow } from "./lineWindow";
 // The card is drawn with the diff card's lengths (`.cv-edit-diff`, editDiffBox.ts).
 import { EDIT_DIFF_VARS } from "./editDiffBox";
 import { CopyButton } from "./CopyButton";
+import { readRange, SEARCH_PREVIEW_ROWS, searchFold, searchRows, searchSummary } from "./fileCardWords";
 import type { FileCard, ReadPeek, SearchFile, SearchResult } from "./fileResults";
 import { useTranscriptReadOnly } from "./readOnly";
 import "./FileResultCard.css";
-
-/// Rows a search card shows (a file's line and each of its matches) before "Show all N files".
-const SEARCH_PREVIEW_ROWS = 16;
 
 export function FileResultCard({ id, card, reveal }: { id: string; card: FileCard; reveal: number }) {
   return card.kind === "read" ? (
@@ -55,7 +54,7 @@ function FileButton(props: FileButtonProps) {
 /// denied ones; until the host answers, the line is text too, so a click never goes nowhere.
 function HostFileButton({ path, line, className, label, children }: FileButtonProps) {
   const { info, answered, policy } = usePathInfo(path);
-  const opens = answered && (info?.place === "root" || (info?.place === "outside" && policy.outsideRoots !== "text"));
+  const opens = answered && pathOpens(info, policy);
   if (!opens) return <span className={className}>{children}</span>;
   return (
     <button
@@ -95,9 +94,7 @@ function ReadCard({ id, read, reveal }: { id: string; read: ReadPeek; reveal: nu
           <span className="cv-edit-diff__name">{pathName(read.path)}</span>
         </FileButton>
         <span className="cv-filepeek__range" data-find-skip>
-          {lines === 1
-            ? t("fileCards.oneLine", { n: read.start })
-            : t("fileCards.lineRange", { start: read.start, end: read.end })}
+          {readRange(t, read)}
         </span>
         <CopyButton text={read.code} label={t("code.copy")} className={`${cornerAction()} cv-edit-diff__copy`} />
       </div>
@@ -141,8 +138,7 @@ function SearchCard({
     setRevealed(reveal);
     if (reveal > 0) setAll(true);
   }
-  const rows = result.files.reduce((sum, file) => sum + 1 + file.matches.length, 0);
-  const long = rows > SEARCH_PREVIEW_ROWS;
+  const long = searchRows(result) > SEARCH_PREVIEW_ROWS;
   const files = useMemo(() => {
     if (all || !long) return result.files;
     // Files up to the cut, the last one's matches cut with it, so one file with thousands of matches
@@ -157,21 +153,13 @@ function SearchCard({
     }
     return shown;
   }, [all, long, result.files]);
-  const summary = [
-    // A text search that numbered its matches counts them; a files-only one counts files alone.
-    lines && result.matches > 0 ? t("fileCards.matches", { n: result.matches }) : undefined,
-    t("fileCards.files", { n: result.files.length }),
-    // The harness cut its own list short: the card says so rather than look complete.
-    result.truncated ? t("fileCards.truncated") : undefined,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const { more, less } = searchFold(t, result);
   return (
     <div id={id} className="cv-filematches" data-cut={(long && !all) || undefined}>
       {/* The cut list fades out; Show all is outside the fade, under it (conversation.css). */}
       <div className="cv-filematches__list">
         <div className="cv-filematches__summary" data-find-skip>
-          {summary}
+          {searchSummary(t, result, lines)}
         </div>
         {files.map((file) => (
           <div key={file.path} className="cv-filematches__file">
@@ -206,7 +194,7 @@ function SearchCard({
           className="cv-output-more"
           open={all}
           onToggle={() => setAll((value) => !value)}
-          label={all ? t("shell.showLess") : t("fileCards.showAllFiles", { n: result.files.length })}
+          label={all ? less : more}
         />
       )}
     </div>
