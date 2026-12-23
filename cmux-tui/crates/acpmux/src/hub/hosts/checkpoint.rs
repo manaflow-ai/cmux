@@ -58,12 +58,23 @@ const WRITE_BUDGET_BYTES_PER_SEC: u64 = 64 * 1024;
 /// The longest gap the budget asks for: a restart then reads at most an hour of records.
 const WRITE_GAP_MAX: std::time::Duration = std::time::Duration::from_secs(3600);
 
-/// Bytes of each chat's last checkpoint this daemon saved.
-static SAVED_BYTES: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, u64>>> =
-    std::sync::LazyLock::new(Default::default);
+/// Bytes of each chat's last checkpoint this daemon saved (bounded LRU, max 4,096 chats).
+static SAVED_BYTES: std::sync::LazyLock<
+    std::sync::Mutex<(std::collections::HashMap<String, (u64, u64)>, u64)>,
+> = std::sync::LazyLock::new(Default::default);
 
 fn note_saved_bytes(id: &str, bytes: u64) {
-    SAVED_BYTES.lock().unwrap_or_else(|e| e.into_inner()).insert(id.to_owned(), bytes);
+    let mut guard = SAVED_BYTES.lock().unwrap_or_else(|e| e.into_inner());
+    let (map, tick) = &mut *guard;
+    *tick = tick.wrapping_add(1);
+    let now = *tick;
+    if !map.contains_key(id) && map.len() >= 4096 {
+        let mut order: Vec<u64> = map.values().map(|(_, t)| *t).collect();
+        let cut = order.len() / 4;
+        let (_, &mut cutoff, _) = order.select_nth_unstable(cut);
+        map.retain(|_, (_, t)| *t > cutoff);
+    }
+    map.insert(id.to_owned(), (bytes, now));
 }
 
 /// The least gap between two turn-end saves of a chat whose last checkpoint was `bytes`: `floor`
@@ -75,7 +86,15 @@ pub(super) fn gap_for_bytes(bytes: u64, floor: std::time::Duration) -> std::time
 
 /// [`gap_for_bytes`] for chat `id`'s last saved checkpoint (`floor` when this daemon saved none).
 pub(super) fn write_gap(id: &str, floor: std::time::Duration) -> std::time::Duration {
-    let bytes = SAVED_BYTES.lock().unwrap_or_else(|e| e.into_inner()).get(id).copied().unwrap_or(0);
+    let mut guard = SAVED_BYTES.lock().unwrap_or_else(|e| e.into_inner());
+    let (map, tick) = &mut *guard;
+    let bytes = if let Some((b, t)) = map.get_mut(id) {
+        *tick = tick.wrapping_add(1);
+        *t = *tick;
+        *b
+    } else {
+        0
+    };
     gap_for_bytes(bytes, floor)
 }
 
@@ -197,6 +216,22 @@ mod write_budget_tests {
             after_bytes.len(),
             (1.0 - after_bytes.len() as f64 / legacy_bytes.len() as f64) * 100.0
         );
+    }
+    #[test]
+    fn saved_bytes_cache_is_lru_bounded_and_keeps_hot_chats() {
+        use super::{SAVED_BYTES, note_saved_bytes, write_gap};
+        let floor = Duration::from_secs(60);
+        let hot = "hot-chat-saved-bytes-test";
+        note_saved_bytes(hot, 25_146_959);
+        for i in 0..4200 {
+            if i % 500 == 0 {
+                let _ = write_gap(hot, floor);
+            }
+            note_saved_bytes(&format!("cold-chat-{i}"), 1_000_000);
+        }
+        let len = SAVED_BYTES.lock().unwrap().0.len();
+        assert!(len <= 4096, "expected SAVED_BYTES <= 4096, got {len}");
+        assert_eq!(write_gap(hot, floor), Duration::from_secs(383));
     }
 }
 
