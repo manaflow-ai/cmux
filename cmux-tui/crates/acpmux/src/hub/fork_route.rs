@@ -36,9 +36,16 @@ pub(super) fn inherited_model(
     same_harness: bool,
     parent: &crate::store::SessionMeta,
 ) -> Option<String> {
-    // Wherever the harness reports it: one that has it as a config option lists no `models`, and
-    // the fork ran at the new account's default model.
-    same_harness.then(|| super::super::model_options::current_model(parent)).flatten()
+    if !same_harness {
+        return None;
+    }
+    // Else wherever the harness reports it: one that has it as a config option lists no
+    // `models`, and the fork ran at the new account's default model.
+    let listed = parent.models.as_ref().and_then(|m| m.get("currentModelId"));
+    listed
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .or_else(|| super::super::model_options::current_model(parent))
 }
 
 /// Applies an explicit fork route binding, or copies the parent's chat route binding when staying

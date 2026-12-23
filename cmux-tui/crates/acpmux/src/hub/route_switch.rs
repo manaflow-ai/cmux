@@ -631,10 +631,6 @@ impl Hub {
                 {
                     return Ok(());
                 }
-                if session.route_switch_stops_work.load(Ordering::SeqCst) {
-                    // Whatever compaction ran ends with its agent.
-                    session.compacting.store(false, Ordering::SeqCst);
-                }
                 Self::take_route_switch(session);
                 if session.child.lock().await.is_none() {
                     return Ok(());
@@ -648,7 +644,10 @@ impl Hub {
     /// Takes a pending restart, and with it whether it may end the work below the chat: one
     /// switch's confirmation never carries over to a later restart. Whether one was pending.
     pub(super) fn take_route_switch(session: &Session) -> bool {
-        session.route_switch_stops_work.store(false, Ordering::SeqCst);
+        if session.route_switch_stops_work.swap(false, Ordering::SeqCst) {
+            // Whatever compaction ran ends with its agent.
+            session.compacting.store(false, Ordering::SeqCst);
+        }
         session.route_switch.swap(false, Ordering::SeqCst)
     }
 
