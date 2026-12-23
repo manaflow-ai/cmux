@@ -40,7 +40,7 @@ const say=(o)=>fetch('/result',{method:'POST',body:JSON.stringify({n,...o})});
 b.textContent=op; let busy=false;
 b.onclick=async()=>{ if(busy) return; busy=true;
   try{ const r=await (await fetch('/options?op='+op)).json();
-    if(op=='navigated') setTimeout(()=>{location='/gone'},8000);
+    if(op=='navigated') setTimeout(()=>{location='/gone?n='+n},8000);
     const c=op=='create'
       ? await navigator.credentials.create({publicKey:PublicKeyCredential.parseCreationOptionsFromJSON(r)})
       : await navigator.credentials.get({publicKey:PublicKeyCredential.parseRequestOptionsFromJSON(r)});
@@ -113,7 +113,6 @@ class Site:
     def __init__(self):
         self.lock = threading.Condition()
         self.results, self.challenge, self.credential = [], None, None
-        self.gone = threading.Event()  # the page of `navigated` went to /gone
         site = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -127,16 +126,15 @@ class Site:
             def do_GET(self):
                 if self.path.startswith("/options"):
                     return self.reply(json.dumps(site.options(self.path.rsplit("=", 1)[-1])).encode())
-                self.reply(b"<title>gone</title>gone" if self.path == "/gone" else PAGE.encode(), "text/html")
-                if self.path == "/gone":
-                    site.gone.set()
+                if not self.path.startswith("/gone"):
+                    return self.reply(PAGE.encode(), "text/html")
+                site.add({"n": self.path.rsplit("=", 1)[-1], "left": True})
+                self.reply(b"<title>gone</title>gone", "text/html")
 
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 self.reply(b"{}")
-                with site.lock:
-                    site.results.append(body)
-                    site.lock.notify_all()
+                site.add(body)
 
             def log_message(self, *_):
                 pass
@@ -154,6 +152,11 @@ class Site:
                     "authenticatorSelection": {"residentKey": "required", "userVerification": "preferred"}}
         return {"challenge": b64(self.challenge), "rpId": "localhost", "timeout": 110000, "userVerification": "preferred",
                 "allowCredentials": [{"type": "public-key", "id": self.credential[0]}] if self.credential else []}
+
+    def add(self, result):
+        with self.lock:
+            self.results.append(result)
+            self.lock.notify_all()
 
     def has(self, want):
         with self.lock:
@@ -242,8 +245,10 @@ def passkey_leg(*, simctl, udid, bundle_id, phone_env, phone_log, live, rpc, ui_
         return "conversation.transcript" in idents and not any(i.startswith("passkey.") for i in idents)
 
     def left():
-        if not site.gone.wait(20):
+        if not site.wait(lambda r: r.get("n") == str(page["n"]) and r.get("left"), 20):
             return "the page never left"
+        if site.has(ended):
+            return "the page had its answer before it left"
         return "" if wait(gone, 20) else "the sheet stayed after the page left"
 
     def wait(probe, seconds, every=0.5):
@@ -263,30 +268,34 @@ def passkey_leg(*, simctl, udid, bundle_id, phone_env, phone_log, live, rpc, ui_
 
     def ended(r):
         """The current page's one answer (each page has its own number `n`)."""
-        return r.get("n") == str(page["n"]) and not r.get("ready")
+        return r.get("n") == str(page["n"]) and not r.get("ready") and not r.get("left")
 
     def ask(op):
         """Opens a page for `op` and clicks it until the phone shows the sheet. The Mac hears that the phone listens a
         moment after its link is up, and a click before that ends at once with NotAllowedError: only then is another
         page opened, so a sheet on the phone is always this page's."""
-        for _ in range(4):
+        until = time.monotonic() + 90
+        while time.monotonic() < until:
             page["n"] += 1
             opened = rpc("action.run", {"action": "openBrowser", "focus": True,
                                         "args": {"url": f"{site.origin}/?op={op}&n={page['n']}", "engine": "cef"}}, timeout=90)
             if not site.wait(lambda r: r.get("n") == str(page["n"]) and r.get("ready"), 60):
                 return f"the page did not load ({json.dumps(opened)[:200]})"
             time.sleep(1)  # the page's first frame, so the click lands on its button
+            seen = False
             for _ in range(3):
                 clicked = rpc("debug.mouse", {"target": "page"})
                 if wait(lambda: site.has(ended) or sheet(), 20):
+                    seen = not site.has(ended)
                     break
             early = site.wait(ended, 0)
             if not early:
-                if sheet():
+                if seen:
                     return ""
                 print(f"passkey {op}: click {json.dumps(clicked)[:200]}; {reader_state(udid)[1]}", flush=True)
                 return "no sheet on the phone and no answer to the page in 60 s"
             print(f"passkey {op}: the page got {json.dumps(early)[:200]} before a sheet", flush=True)
+            time.sleep(3)
         return "the phone never showed the sheet"
 
     def notify(*args):
@@ -365,7 +374,8 @@ def passkey_leg(*, simctl, udid, bundle_id, phone_env, phone_log, live, rpc, ui_
         notify("-p", "com.apple.BiometricKit.enrollmentChanged")
         step("create", approved("create"))
         step("sign-in", approved("sign-in"))
-        step("declined", refused("declined", lambda: "" if ui_tap(udid, "passkey.decline") else "no decline button"))
+        decline = refused("declined", lambda: "" if ui_tap(udid, "passkey.decline") else "no decline button")
+        step("declined", lambda: decline() or ("" if wait(gone, 20) else "the app is not on its own screen after Don't Allow"))
         step("navigated", left)
         step("phone-gone", refused("phone-gone", lambda: (subprocess.run(simctl + ["terminate", udid, bundle_id],
                                                                          capture_output=True), "")[1], 60))

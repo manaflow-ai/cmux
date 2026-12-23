@@ -198,6 +198,35 @@ extension CEFSparePageSuites {
             #expect(SpareSpy.webAuthnModes.last.map { [$0.browser, $0.mode] } == [11, 0], "the person's input takes it back")
         }
 
+        /// SECURITY: the same for the usual Command-click, whose tab learns its opener only as the fork inserts it.
+        @Test func aTabThatLearnsItsOpenerLateIsRefusedToo() async throws {
+            let (runtime, root) = try Fixture.runtime()
+            defer { Fixture.tearDown(runtime, root) }
+            let (_, tab, _) = try Fixture.liveHost(runtime)
+            tab.markAgentDriven()
+            runtime.handle(.afterCreated(browser: 11, request: 0, window: 0, created: .none))
+            var created = CEFCreatedBy(opener: 10, disposition: .newBackgroundTab, userGesture: true, features: nil)
+            created.url = "https://github.com/sessions/sudo"
+            runtime.handle(.linkTabCreatedBy(browser: 11, created: created))
+            SpareSpy.windows[11] = 1
+            runtime.handle(CEFShimEvent(kind: 16, browser: 11, request: CEFForkTabEvent.inserted.rawValue, a: 1, b: 0, s1: "", s2: ""))
+            #expect(try await CEFAdoptedTabLoadingTests.adopted(11, runtime).webAuthnRefused)
+            #expect(SpareSpy.webAuthnModes.map { [$0.browser, $0.mode] } == [[10, 1], [11, 1]])
+        }
+
+        /// SECURITY: a Shift-click's tab names no opener at all: the window request it came from does.
+        @Test func aShiftClicksTabIsRefusedToo() throws {
+            let (runtime, root) = try Fixture.runtime()
+            defer { Fixture.tearDown(runtime, root) }
+            let (_, tab, _) = try Fixture.liveHost(runtime)
+            tab.markAgentDriven()
+            runtime.placements.record(window: 1, CEFPlacement(disposition: .foregroundTab, opener: 10))
+            SpareSpy.windows[11] = 1
+            runtime.handle(.afterCreated(browser: 11, request: 0, window: 1, created: .none))
+            #expect(try #require(runtime.tabsByBrowser[11]).webAuthnRefused)
+            #expect(SpareSpy.webAuthnModes.map { [$0.browser, $0.mode] } == [[10, 1], [11, 1]])
+        }
+
         /// A tab the person's page opens the same way keeps Chromium's passkeys.
         @Test func aTabThePersonsPageOpensMakesNoCalls() throws {
             let (runtime, root) = try Fixture.runtime()

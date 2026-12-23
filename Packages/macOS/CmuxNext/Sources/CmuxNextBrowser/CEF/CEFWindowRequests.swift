@@ -25,7 +25,7 @@ final class CEFWindowRequests {
         switch decision {
         case .insert(let anchor, let disposition):
             if let window = runtime.shim?.tabWindowID(anchor), window != 0 {
-                runtime.placements.record(window: window, CEFPlacement(disposition: disposition, bounds: request.bounds))
+                runtime.placements.record(window: window, CEFPlacement(disposition: disposition, bounds: request.bounds, opener: request.sourceBrowser))
             }
             return anchor
         case .openInNewTab(let url, let disposition):

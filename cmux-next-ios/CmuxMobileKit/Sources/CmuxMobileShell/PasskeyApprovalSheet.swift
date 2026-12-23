@@ -42,12 +42,12 @@ struct PasskeyApprovalSheet: View {
     private var answers: some View {
         VStack(spacing: 12) {
             // The whole host, never cut and never scrolled away from the buttons: it is what the person checks. Its
-            // size stops growing where the longest host still fits beside them.
+            // size stops growing so that the longest host (253 characters) still fits beside them.
             Text(verbatim: asked.request.host)
                 .font(.headline.monospaced())
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
-                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+                .dynamicTypeSize(...(asked.request.host.count > 60 ? DynamicTypeSize.large : .accessibility1))
                 .accessibilityIdentifier("passkey.site")
             if canAnswer {
                 Button { Task { await approvals.approve(asked.id) } } label: {

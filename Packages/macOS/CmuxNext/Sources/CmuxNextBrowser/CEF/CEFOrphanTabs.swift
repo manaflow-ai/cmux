@@ -44,6 +44,7 @@ final class CEFOrphanTabs {
         earlyEvents[browser] = []
         if let host = runtime.hosts.values.first(where: { $0.owns(window: window) }) {
             let placement = runtime.takePlacement(window: window, fallback: disposition, created: created)
+            noteRefusal(browser, opener: placement.opener)
             host.adoptChromiumTab(browser: browser, disposition: placement.disposition, bounds: placement.bounds, url: created.url)
             return
         }
@@ -67,6 +68,7 @@ final class CEFOrphanTabs {
         unplaced[browser] = nil
         guard let disposition = linkDisposition(browser: browser, created: created) else { return }
         let placement = runtime.takePlacement(window: window, fallback: disposition, created: created)
+        noteRefusal(browser, opener: placement.opener)
         // The event arrives inside Chromium's tab strip notification, which
         // forbids tab strip changes (the host may select the new tab): adopt
         // on the next main-actor turn.
@@ -80,8 +82,9 @@ final class CEFOrphanTabs {
     /// Command-click's or middle click's tab, or a window.open it ran): the shim matched it by its URL as the fork
     /// inserts it. It opens as the click asked (`placeUnplaced`), not as an unknown tab, which opens selected.
     func linkOpened(browser: Int32, created: CEFCreatedBy) {
+        // First: a tab that waits for a pane's window (`ledger`) is not in `unplaced`, and is refused all the same.
+        if runtime.tabsByBrowser[browser] == nil { noteRefusal(browser, opener: created.opener) }
         guard let waiting = unplaced[browser], waiting.disposition == .unknown else { return }
-        noteRefusal(browser, opener: created.opener)
         unplaced[browser] = created
     }
 
@@ -135,6 +138,7 @@ final class CEFOrphanTabs {
         for orphan in waiting {
             if host.owns(window: orphan.window) {
                 let placement = runtime.takePlacement(window: orphan.window, fallback: .foregroundTab)
+                noteRefusal(orphan.browser, opener: placement.opener)
                 host.adoptChromiumTab(browser: orphan.browser, disposition: placement.disposition, bounds: placement.bounds, url: orphan.url)
             } else if runtime.hosts.values.contains(where: \.isCreatingWindow) {
                 ledger.enqueue(orphan)
