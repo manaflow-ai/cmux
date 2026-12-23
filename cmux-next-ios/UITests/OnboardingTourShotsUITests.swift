@@ -97,18 +97,22 @@ final class OnboardingTourShotsUITests: UIStateCaptureCase {
         return found
     }
 
-    /// A picture of the page between two changes of cmux.com's headline, whose words fade into each other:
-    /// the first that is the same as the one before it.
+    /// A picture of the display between two changes of cmux.com's headline, whose words fade into each other:
+    /// one taken while the page was the same before and after. Only the page is compared, as an iPad's
+    /// workspace list beside it always moves.
     @MainActor
     private func still(_ app: XCUIApplication) -> XCUIScreenshot {
-        var last = Self.display(of: app)
+        let page = app.webViews.firstMatch
+        var before = page.screenshot().pngRepresentation
+        var shot = Self.display(of: app)
         for _ in 0..<15 {
+            let after = page.screenshot().pngRepresentation
+            if after == before { return shot }
             Self.pause(0.4)
-            let next = Self.display(of: app)
-            if next.pngRepresentation == last.pngRepresentation { return next }
-            last = next
+            before = page.screenshot().pngRepresentation
+            shot = Self.display(of: app)
         }
-        return last
+        return shot
     }
 
     /// Nil once `page` is drawn, else why not.
