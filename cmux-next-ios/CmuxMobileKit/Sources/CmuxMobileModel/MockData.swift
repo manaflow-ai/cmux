@@ -5,10 +5,12 @@ import Foundation
 extension AppStore {
     /// Sample data for previews, UI verification and first-run demos.
     public static func mock(now: Date = Date(), tabMemory: TabMemory = .standard, groupFolds: WorkspaceGroupFolds = .inMemory()) -> AppStore {
+        // CMUX_MOBILE_DEMO_PLAIN_MACS=1: no person's name, for setup's intro pictures.
+        let plain = ProcessInfo.processInfo.environment["CMUX_MOBILE_DEMO_PLAIN_MACS"] == "1"
         let teams = [
             // Two Macs, one asleep: the Workspaces list's realistic mix.
             Team(id: "team-manaflow", name: "Manaflow", macs: [
-                MacDevice(id: "mac-studio", name: "Aziz's Mac Studio", isOnline: true),
+                MacDevice(id: "mac-studio", name: plain ? "Mac Studio" : "Aziz's Mac Studio", isOnline: true),
                 MacDevice(id: "mbp", name: "MacBook Pro", isOnline: false, lastSeenAt: now.addingTimeInterval(-2 * 3600)),
             ]),
             Team(id: "personal-mock", name: "Personal", appearance: TeamAppearance(colorHex: "#30D158", emoji: "🌵"), macs: [

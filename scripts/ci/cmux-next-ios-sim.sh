@@ -97,6 +97,8 @@
 #               `xcodebuild test-without-building -xctestrun` on this host's iPhone, no FFI,
 #               xcodegen or app build. The ordinary isolated launch check still runs. Only warm ui= suites (no only=,
 #               cold suites, duress=, net= or profile). The controller pins the input to JOB.
+#             statusbar=clean   Apple's clean status bar (9:41, full signal and battery) while the ui=
+#               suites run, as in shots: the onboarding previews' captures (OnboardingTourShotsUITests)
 #             video   record the UI tests' iPhone screen (simctl recordVideo)
 #               to ui-video.mp4 in the artifact: before/after videos of a change;
 #               with ffmpeg on the host (Homebrew), also ui-video-small.mp4:
@@ -635,8 +637,9 @@ if [[ "$mode" == test && $# -gt 1 ]]; then
           { echo "cmux-next-ios-sim.sh: products= wants a ui-build step's job id (24 hex), got '$ui_products_job'" >&2; exit 2; } ;;
       video) ui_video=1 ;;
       slim) ui_slim=1 ;;
+      statusbar=clean) clean_status_bar=1 ;;
       profile) ui_profile=1 ;;
-      *) echo "cmux-next-ios-sim.sh: test takes only=LIST, ui=LIST, duress=SPEC, coldruns=N, net=PROFILE, config=debug|demo, products=JOB, video, slim and profile, got '$sel'" >&2; exit 2 ;;
+      *) echo "cmux-next-ios-sim.sh: test takes only=LIST, ui=LIST, duress=SPEC, coldruns=N, net=PROFILE, config=debug|demo, products=JOB, statusbar=clean, video, slim and profile, got '$sel'" >&2; exit 2 ;;
     esac
   done
   if [[ -n "$ui_products_job" ]]; then
@@ -2386,7 +2389,7 @@ if [[ $((${#ui_suites[@]} + ${#ui_cold[@]})) -gt 0 ]]; then
   # (sim_boot_appearance); the test runs use the booted device. The cold suites' reboots keep the prime.
   sim_boot_appearance "$ui_udid" "UI test"
   [[ $reduce_motion -eq 0 ]] || sim_boot_reduce_motion "$ui_udid" "UI test"
-  if [[ -n "$parity_base" ]]; then
+  if [[ -n "$parity_base" || "$clean_status_bar" == 1 ]]; then
     # ux-parity: both runs see the same clock and bars, and start with no app data (a warm pool iPhone may
     # hold an earlier step's app).
     sim_boot_and_wait "$ui_udid"
