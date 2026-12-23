@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "build": "5126933262801",
+  "notes": "notes/5126933262801.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 88011,
+      "title": "perf(webviews): bound githubRefsStore scan cache by UTF-16 chars and recycle WASM chat slots via LRU",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88004,
+      "title": "perf(webviews): eliminate forced synchronous layouts during streaming text",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88004/hv-d8ba5ee0a644-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 88001,
+      "title": "perf(cmux-next): bound lifetime caches in SubagentTabTitles, AgentSubagentPanes, WorkspaceUnreadMark, and WindowRecordSaver",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88009,
+      "title": "perf(cmux-next): accelerate connection-notices (3.5x), retry-prompts (2.4x), and state-roots (5.5x) static gates",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88000,
+      "title": "perf(webviews): eliminate 120Hz scroll timer churn, wheel forced layouts, and per-row PromptText ResizeObservers",
+      "author": "cmux-agents-ci-watch-3[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
