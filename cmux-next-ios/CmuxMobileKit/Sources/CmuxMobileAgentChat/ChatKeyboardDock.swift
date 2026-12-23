@@ -527,11 +527,6 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             externalRestBottom = rest
             externalRestBottomMax = restMax
             NSLayoutConstraint.activate([height, restMax, rest])
-            // The tab screen draws the stack: after a let-go it and the messages take each frame's place from the dock.
-            keyboardDock.settlesByFrameTo = { [weak self] in
-                guard let self, let rest = self.externalRestBottom?.constant else { return 0 }
-                return max(0, self.view.bounds.height - rest - Self.dockGap)
-            }
         }
 
         if let jump = jumpHost?.view {
@@ -1625,7 +1620,6 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         let up = notifiedTop(note) < view.bounds.maxY - 1
         // A drag sent the keyboard away: the composer starts to its resting shape with its way down. UIKit ends
         // the field's editing only once the keyboard is gone, 80 ms on, and the composer shrank that much later.
-        if !up, keyboardDock.isPulled, surface.composerFocused { surface.composerFocused = false }
         keyboardMoved(up: up, duration: max(UIView.inheritedAnimationDuration, noted))
     }
 
