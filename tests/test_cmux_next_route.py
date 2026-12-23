@@ -181,6 +181,9 @@ NOT_A_BUILD_INPUT = {
     # reload.sh's agent fast path (#77184) runs `hot-verify.py plan` to decide whether a build is needed at all; the
     # build never runs it, so neither it nor what it reads (ci/proof-record/, the look scripts) is a build input.
     "scripts/cmux-next/hot-verify.py",
+    # cmux_next_cas_bound (scripts/cmux-next/lib/compilation-cache.sh, sourced by reload.sh) runs this advisory
+    # post-build pruner to keep dead Xcode CAS generations under the disk cap; it never affects what the build makes.
+    "scripts/ci/prune-xcode-compilation-cache.py",
 }
 
 

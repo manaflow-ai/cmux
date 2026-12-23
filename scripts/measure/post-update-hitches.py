@@ -51,6 +51,7 @@ import ctypes
 import json
 import os
 import plistlib
+import pwd
 import re
 import select
 import shlex
@@ -783,6 +784,17 @@ def account_temp_dir():
     return out or "/tmp/"
 
 
+def account_home_dir() -> str:
+    """The step account home directory (matching passwd, independent of $HOME overrides)."""
+    try:
+        home = pwd.getpwuid(os.getuid()).pw_dir
+        if home:
+            return home
+    except (KeyError, OSError):
+        pass
+    return os.path.expanduser("~")
+
+
 def is_socket(path):
     """A socket file is there (never connects: a resident daemon is not touched)."""
     try:
@@ -797,6 +809,11 @@ NON_GUI_BUNDLED_CLI_PREFIXES = (
     "Contents/Resources/bin/cmux inference",
     "Contents/Resources/bin/cmux machine",
     "Contents/Resources/bin/acpmux machine",
+)
+CANONICAL_ACPMUX_PIPE_HOST_SOCKETS = (
+    "pipe-host.sock",
+    "pipe-host-broker.sock",
+    "pipe-host-dial.sock",
 )
 
 
@@ -861,8 +878,9 @@ def is_fleet_acpmux_launch_agent(command: str, bundle=None) -> bool:
     """The launchd-managed `com.acpmux.daemon` KeepAlive Background agent (`ai.manaflow.acpmux-user-daemon-load`):
     exact bare `/Applications/cmux NIGHTLY.app/Contents/Resources/bin/acpmux daemon run` with no extra flags.
     Serves the account's `~/.acpmux` (disjoint from this script's private `HOME/.acpmux`; TCP 47811 falls back
-    to a free loopback port). App-spawned (`--ready-fd`), self-swap (`--take-over`), helper (`__agent-host`,
-    `__pipe-host`), and non-canonical bundle copies are NOT excluded."""
+    to a free loopback port). App-spawned (`--ready-fd`), self-swap (`--take-over`), `__agent-host`, and
+    non-canonical bundle copies are NOT excluded. (Its canonical carrier pipe-host child is matched separately
+    by `is_fleet_acpmux_pipe_host`.)"""
     bundle = bundle_of(command) if bundle is None else bundle
     if not bundle or os.path.normpath(bundle) != CANONICAL_NIGHTLY_APP:
         return False
@@ -873,12 +891,44 @@ def is_fleet_acpmux_launch_agent(command: str, bundle=None) -> bool:
     return " ".join(rel.split()) == "Contents/Resources/bin/acpmux daemon run"
 
 
-def is_non_interfering_bundled_daemon(command: str, bundle=None) -> bool:
+def is_fleet_acpmux_pipe_host(command: str, bundle=None, home=None) -> bool:
+    """Carrier circuit pipe-host child (`hub_carrier_pipe_host.rs`) spawned on demand by the canonical
+    launchd-managed `com.acpmux.daemon`: `/Applications/cmux NIGHTLY.app/Contents/Resources/bin/acpmux __pipe-host
+    <home>/.acpmux/{pipe-host,pipe-host-broker,pipe-host-dial}.sock`. Runs its own single-threaded runtime serving
+    only that unix socket in the account's `~/.acpmux` (disjoint from this script's private `HOME/.acpmux`) and
+    never touches AppKit, WindowServer, defaults, or `cmux-tui` sockets. Ephemeral bundle copies, non-canonical
+    socket paths (`/tmp/...`, `/var/folders/...`, `builds/<key>`, other homes), and extra arguments are NOT
+    excluded."""
+    bundle = bundle_of(command) if bundle is None else bundle
+    if not bundle or os.path.normpath(bundle) != CANONICAL_NIGHTLY_APP:
+        return False
+    if home is None:
+        home = account_home_dir()
+    home = home.strip() if isinstance(home, str) else ""
+    if not home or not os.path.isabs(home):
+        return False
+    prefix = bundle + "/"
+    if not command.startswith(prefix):
+        return False
+    rel = command[len(prefix):]
+    cmd_prefix = "Contents/Resources/bin/acpmux __pipe-host"
+    if not _has_cmd_prefix(rel, cmd_prefix):
+        return False
+    sock = rel[len(cmd_prefix):].strip()
+    if not sock or not os.path.isabs(sock):
+        return False
+    norm_sock = _normalize_socket_path(sock)
+    acpmux_dir = _normalize_socket_path(os.path.join(home, ".acpmux"))
+    return any(norm_sock == os.path.join(acpmux_dir, name) for name in CANONICAL_ACPMUX_PIPE_HOST_SOCKETS)
+
+
+def is_non_interfering_bundled_daemon(command: str, bundle=None, home=None) -> bool:
     """Fleet-managed non-GUI bundled daemons that do not share WindowServer, defaults, or private-HOME sockets."""
     bundle = bundle_of(command) if bundle is None else bundle
     return (is_non_gui_bundled_cli(command, bundle)
             or is_fleet_nightly_cu_daemon(command, bundle)
-            or is_fleet_acpmux_launch_agent(command, bundle))
+            or is_fleet_acpmux_launch_agent(command, bundle)
+            or is_fleet_acpmux_pipe_host(command, bundle, home=home))
 
 
 def _fleet_cu_daemon_sockets(rows, uid: int, root: Path):
@@ -908,9 +958,11 @@ def _is_fleet_cu_daemon_socket(sock: str, uid: int, cu_sockets: set, has_fleet_c
     return True
 
 
-def other_copies(bundle_id, root: Path, rows=None):
+def other_copies(bundle_id, root: Path, rows=None, home=None):
     """Interfering processes of another copy of BUNDLE_ID (not under ROOT): its GUI app, daemons and acpmux.
     Excludes pure non-GUI bundled CLI/network helpers and canonical fleet background daemons."""
+    if home is None:
+        home = account_home_dir()
     found = []
     for pid, _pp, uid, _cpu, _rss, command in (ps_rows() if rows is None else rows):
         if uid != os.getuid() or under(command, root):
@@ -918,7 +970,7 @@ def other_copies(bundle_id, root: Path, rows=None):
         bundle = bundle_of(command)
         if not bundle or bundle_id_of(bundle) != bundle_id:
             continue
-        if is_non_interfering_bundled_daemon(command, bundle):
+        if is_non_interfering_bundled_daemon(command, bundle, home=home):
             continue
         found.append((pid, command[:200]))
     return found
