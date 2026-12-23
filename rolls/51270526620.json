@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51270526620",
+  "recorded_at": "2026-12-23T07:03:37Z",
+  "reason": "cmux-tui 2905bfa68d45 changes the image's cmux-tui (pinned faf75691ef35)",
+  "dry_run": false,
+  "cmux_tui": "2905bfa68d45c27d081dbad8d3e2ed9aca3e02b8",
+  "fixes": [
+    {
+      "sha": "08f339db5ddc7790fc602415b49f75b7a46a005b",
+      "mergedAt": "2026-12-23T06:24:21Z",
+      "subject": "fix(acpmux): enforce narrow_policy check in vm_boundary::mode_switch_allowed (#88003)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-23T07:03:37Z",
+    "snapshot_id": "sh-efe62d695b5b4681985f6c4a80e87dbc",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51270526620): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "4ea365718e18e6dac6c6730437a15c49d23001e7",
+    "image": "cloud-native-auto-2905bfa6-51270526620-1",
+    "revision": "ci-51270526620-1",
+    "at": "2026-12-23T07:03:37Z"
+  },
+  "rolled_back": false
+}
