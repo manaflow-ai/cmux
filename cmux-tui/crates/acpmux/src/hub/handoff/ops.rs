@@ -332,7 +332,7 @@ impl Hub {
             turn_id: None,
             created_at: at.clone(),
             updated_at: at,
-            drafts: Vec::new(),
+            drafts: std::collections::VecDeque::new(),
             web: false,
             cloud_mobile: false,
         };
