@@ -362,7 +362,7 @@ test("an opened card of edited files has them in one box right under it", async 
 test("a thought's line says it is a title, that a blank line parts it from its text, and how long it took", async () => {
   const b = new SimBuilder("thoughts", "a titled thought and a plain one").prompt("Plan the beds.");
   b.think("**Weigh the soil**\n\nHeavy beds drain late.", { chunks: 4, chunkMs: 1_500 }).tool("cat soil.txt");
-  b.think("Sand drains.\nClay holds.", { chunks: 1 }).tool("cat beds.txt").say("Two beds, both raised.").turnEnd();
+  b.think("Sand drains.\nClay holds.", { chunks: 2, chunkMs: 2_000 }).tool("cat beds.txt").say("Two beds, both raised.").turnEnd();
   const scenario = b.build();
   const pane = await chat(scenario);
   await pane.at(lastStep(scenario));
@@ -387,7 +387,9 @@ test("a thought's line says it is a title, that a blank line parts it from its t
 });
 
 test("an opened call has a card of its arguments and one of what came back, whoever draws its line", async () => {
-  const b = new SimBuilder("asks", "a call with arguments, one with no answer and an MCP server's").prompt("Will it rain?");
+  const b = new SimBuilder("asks", "a call with arguments, one with no answer and an MCP server's").prompt(
+    "Will it rain?",
+  );
   const says = (text: string) => ({ content: [{ type: "content", content: { type: "text", text } }] });
   const rawInput = { bed: "north", days: 3, tools: ["rake", "hose"], range: { from: "Monday", to: "Friday" } };
   call(b, "ask-1", { title: "forecast", kind: "other", rawInput }, says("Dry until Friday.\nThen rain."));
@@ -423,7 +425,10 @@ test("an opened call has a card of its arguments and one of what came back, whoe
     ];
     const lines = pane.app.rows.filter((row) => cards.some((card) => card.id.startsWith(`${row.id}:in:`)));
     const [first, second, third] = lines.map(({ id }) => id);
-    expect(under(first!)).toMatchObject([...asked, { k: ":out", head: "Output", text: "Dry until Friday.\nThen rain." }]);
+    expect(under(first!)).toMatchObject([
+      ...asked,
+      { k: ":out", head: "Output", text: "Dry until Friday.\nThen rain." },
+    ]);
     expect(under(third!)).toMatchObject([...asked, { k: ":out", head: "Output", text: "Dry until Friday." }]);
     const note = "Cover the **beds**";
     expect(under(second!)).toMatchObject([

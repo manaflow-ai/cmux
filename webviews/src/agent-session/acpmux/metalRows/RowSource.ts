@@ -380,7 +380,9 @@ export class RowSource {
     );
     const all = [...piece.own, ...read];
     piece.words = all.length ? all : undefined;
-    return piece.words && new Map(all.map((words) => [words.id, this.replies.read(words, piece.row.id, env, () => false)]));
+    return (
+      piece.words && new Map(all.map((words) => [words.id, this.replies.read(words, piece.row.id, env, () => false)]))
+    );
   }
 
   /** Fills `piece.rows`, a row that reads the same as `before`'s keeping its object. */
