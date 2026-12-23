@@ -10,7 +10,7 @@ import Testing
 @MainActor @Suite("Lines and buttons under the pointer")
 struct LineHoverTests {
     private struct Drawn {
-        var plates = 0
+        var plates = 0, fills: [SIMD4<Float>] = []
         var words: [SIMD4<Float>] = [], icons: [SIMD4<Float>] = []
         func count(_ ink: SIMD4<Float>) -> Int { words.filter { $0 == ink }.count }
     }
@@ -24,7 +24,9 @@ struct LineHoverTests {
         for quad in surface.renderer.instances {
             switch quad.kind & 0xFF {
             case 0: drawn.words.append(quad.color)
-            case 2: drawn.plates += 1
+            case 2:
+                drawn.plates += 1
+                drawn.fills.append(quad.color)
             case 4: drawn.icons.append(quad.color)
             default: break
             }
@@ -153,6 +155,19 @@ struct LineHoverTests {
         surface.hover(at: nil, now: 16)
         surface.hover(at: tile, now: 17)
         #expect(shown(18) == [0, 1])
+    }
+
+    /// An error card's plain button takes the accent at 10 % (`.cv-turn-auth-action:hover`), not the grey of an icon's button.
+    @Test func aFailuresButtonIsWashedInTheAccent() throws {
+        let fields = ["error", "The model is busy.", "again=Try again=1\tmodel=Switch model=0", "529"]
+        let title = MacAgentPaneMarks.card + fields.joined(separator: MacAgentPaneMarks.field)
+        let host = try PaneHost(items: [TranscriptItem(id: "e", role: .assistant, kind: .tool, title: title, text: [])])
+        let block = try #require(host.view.surface.viewport.frame().blocks.first)
+        let button = try #require(block.block.controls.first { $0.action == "model" })
+        let point = CGPoint(x: button.rect.midX, y: CGFloat(block.y) + button.rect.midY)
+        #expect(hit(host, point) == "e model")
+        let text = host.view.surface.renderer.color(MacColor.text.index), wash = SIMD4(text.x, text.y, text.z, 0.1)
+        #expect(!drawn(host, at: nil).fills.contains(wash) && drawn(host, at: point).fills.filter { $0 == wash }.count == 1)
     }
 
     /// An icon's button has the app's button corner, a circle's at most, and its icon takes the text's ink under the pointer.

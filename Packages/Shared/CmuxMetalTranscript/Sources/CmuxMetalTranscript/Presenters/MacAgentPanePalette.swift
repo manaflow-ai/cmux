@@ -61,6 +61,8 @@ enum MacColor: UInt8, CaseIterable {
     /// laid over the page's colour here. Its line stands inside its edge, `popoverRing` outside it. The near shadow of a popover
     /// (`--elevation-2`) and of a tooltip (`--elevation-1`), and the wide one under both.
     case popover, popoverLine, popoverHover, popoverShade, tooltipShade, popoverRing, popoverDrop
+    /// What the pointer lays over an error card's other buttons (`.cv-turn-auth-action:hover`: the accent, which is the text's ink, at 10 %).
+    case actionHover
 
     var index: ColorIndex { rawValue }
 }
@@ -159,6 +161,10 @@ enum MacAgentPanePalette {
         colors[Int(ColorRole.imageFill.rawValue)] = colors[Int(MacColor.card.rawValue)]
         let laid = { (over: RGBA, under: RGBA) in
             RGBA(over.r * over.a + under.r * (1 - over.a), over.g * over.a + under.g * (1 - over.a), over.b * over.a + under.b * (1 - over.a))
+        }
+        if theme?[String(describing: MacColor.actionHover)] == nil {
+            colors[Int(MacColor.actionHover.rawValue)] = colors[Int(MacColor.text.rawValue)]
+            colors[Int(MacColor.actionHover.rawValue)].a = 0.1
         }
         colors[Int(MacColor.ringTwice.rawValue)] = laid(colors[Int(MacColor.editCardEdge.rawValue)], colors[Int(MacColor.cardRing.rawValue)])
         colors[Int(MacColor.popover.rawValue)] = laid(colors[Int(MacColor.popover.rawValue)], background)
