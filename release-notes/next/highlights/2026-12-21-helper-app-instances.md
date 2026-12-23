@@ -1,6 +1,4 @@
-title: Helper apps remember each tab
-category: new
-docs: https://cmux.com/next/docs/settings
-gallery: pages.settings-helper-apps/remove
+title: Helper apps can remember each tab
+category: improved
 
-Open the same helper app in several tabs and each keeps its own state, through restarts and when you reopen the tab or its link. Remove one in Settings, Extensions and choose to keep or delete its data.
+A helper app open in several tabs can keep what you did in each, through restarts and when you reopen the tab with Cmd-Shift-T or its link. Helpers opened with arguments come back after a restart too.

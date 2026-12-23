@@ -89,7 +89,7 @@ public final class RemoteLayerPaneSession {
     weak var owner: RemoteLayerPanes?
     var surfaceID: RemoteLayerSurfaceID?
     /// The tab this pane is.
-    @ObservationIgnored var identity: RemoteLayerTabIdentity?
+    @ObservationIgnored let identity: RemoteLayerTabIdentity?
     @ObservationIgnored let access = RemoteLayerPaneAccess()
     var channel: (any RemoteLayerSessionChannel)?
     /// Bumped per start, so late callbacks of an earlier helper change nothing.

@@ -81,6 +81,7 @@ pub(crate) fn handles(operation: ResourceOperation) -> bool {
             | Op::ScreenGroupRemoveScreens
             | Op::ScreenGroupUngroup
             | Op::ClosedList
+            | Op::ClosedLookup
             | Op::ClosedReopen
             | Op::ClosedDelete
             | Op::WindowRecordList
@@ -667,6 +668,13 @@ pub(crate) fn dispatch(
                 closed_history_query::closed_items_in(connection, window.as_deref(), limit)
             })
             .map(Value::Array)
+        }
+        Op::ClosedLookup => {
+            ensure_session(mux, selectors)?;
+            let tabs = fields.get("tabs").and_then(Value::as_array).into_iter().flatten();
+            let tabs = tabs.filter_map(Value::as_str).collect::<Vec<_>>();
+            read(mux, |connection| closed_history_query::tab_statuses(connection, &tabs))
+                .map(Value::Array)
         }
         Op::ClosedReopen => {
             ensure_session(mux, selectors)?;

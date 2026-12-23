@@ -34,8 +34,9 @@ public final class RemoteLayerHelperRuntime {
         let args: [String]
         /// The tab the surface is.
         let identity: RemoteLayerTabIdentity?
-        /// The helper was sent `surface.open`; what comes for it before waits (RemoteLayerHelperRuntime+Storage.swift).
+        /// The helper was sent `surface.open`; what comes for it before waits (RemoteLayerHelperRuntime+Tabs.swift).
         var opened = false
+        let tabWait: DemandTimer
         let onMessage: @MainActor (RemoteLayerMessage) -> Void
         let onClose: @MainActor (RemoteLayerChannel.CloseReason) -> Void
         var open: RemoteLayerMessage.SurfaceOpen?
@@ -49,6 +50,7 @@ public final class RemoteLayerHelperRuntime {
             self.id = id
             self.args = args
             self.identity = identity
+            tabWait = DemandTimer(owner: "remote-layer.tab", clock: runtime.clock)
             self.onMessage = onMessage
             self.onClose = onClose
         }
@@ -102,6 +104,7 @@ public final class RemoteLayerHelperRuntime {
     let retry: DemandTimer
     let stable: DemandTimer
     let connectionTimeout: DemandTimer
+    let clock: any Clock<Duration>
     var supervising = false
     var quitting = false
     var exit: RemoteLayerHelperExit?
@@ -109,10 +112,6 @@ public final class RemoteLayerHelperRuntime {
     var onAccessRequest: ((RemoteLayerMessage.AccessRequest) -> Void)?
     var onStanding: ((RemoteLayerHelperStanding, RemoteLayerCmuxFacts?) -> Void)?
     var helperID: String?
-    /// Where helpers' storage is kept; nil keeps none.
-    var storage: RemoteLayerHelperStorage?
-    /// This run's storage, from its start.
-    var runStorage: RemoteLayerRunStorage?
     weak var owner: RemoteLayerPanes?
     var isRunning: Bool { channel != nil }
     var initialAppearance: RemoteLayerMessage.Appearance?
@@ -123,6 +122,7 @@ public final class RemoteLayerHelperRuntime {
          clock: any Clock<Duration> = ContinuousClock()) {
         self.source = source
         self.launcher = launcher
+        self.clock = clock
         retry = DemandTimer(owner: "remote-layer.restart", clock: clock)
         stable = DemandTimer(owner: "remote-layer.stable", clock: clock)
         connectionTimeout = DemandTimer(owner: "remote-layer.connect", clock: clock)
@@ -156,6 +156,7 @@ public final class RemoteLayerHelperRuntime {
                                                 active: active, canvas: true, cmux: grant.hello)
         greeting.versions = supportedRemoteLayerProtocolVersions.sorted()
         greeting.links = true
+        greeting.tabs = true
         return greeting
     }
 
@@ -180,6 +181,7 @@ public final class RemoteLayerHelperRuntime {
             greeting.versions = supportedRemoteLayerProtocolVersions.sorted()
             greeting.cmux = grant.hello
             greeting.links = true
+            greeting.tabs = true
             sentHello = channel.send(.hello(greeting))
             guard sentHello else { return false }
         }
@@ -192,8 +194,8 @@ public final class RemoteLayerHelperRuntime {
 
     func send(_ id: String, _ message: RemoteLayerMessage) -> Bool {
         guard let channel else { return false }
-        guard let ready, !waitsForStorage(id) || !message.isForOpenSurface else {
-            // More for a pane that waits for its values: the pointer moves over it for up to 5 seconds.
+        guard let ready, !waitsForTab(id) || message.isForProcess else {
+            // More for a pane that waits for its tab: the pointer moves over it for up to 5 seconds.
             guard pending.count < (self.ready == nil ? 256 : 4096) else { return false }
             pending.append((id, message))
             return true
@@ -205,10 +207,10 @@ public final class RemoteLayerHelperRuntime {
 
     private func remove(_ id: String) {
         let removed = surfaces.removeValue(forKey: id)
+        removed?.tabWait.cancel()
         pending.removeAll { $0.0 == id }
         if firstID == id { firstID = surfaces.keys.first }
-        runStorage?.close(id)
-        if ready?.version == 2, removed?.open != nil {
+        if ready?.version == 2, removed?.opened == true {
             channel?.send(.surfaceState(.init(id: id, state: .closed)))
             channel?.send(.surfaceClose(.init(id: id)))
         }
@@ -250,7 +252,6 @@ public final class RemoteLayerHelperRuntime {
     }
 
     func receive(_ message: RemoteLayerMessage) {
-        if runStorage?.take(message) == true { return }
         switch message {
         case .ready(let version):
             guard ready == nil else { return }
@@ -279,9 +280,9 @@ public final class RemoteLayerHelperRuntime {
                 notify(.init(event: active ? .cmuxActive : .cmuxInactive))
                 if idle { notify(.init(event: .idle)) }
             }
-            startStorage(version)
             for surface in Array(surfaces.values) {
                 surface.onMessage(message)
+                surface.opened = false
                 if surface.open != nil { _ = openSurface(surface) }
             }
             let queued = pending
@@ -294,6 +295,7 @@ public final class RemoteLayerHelperRuntime {
             default: surface.onMessage(payload)
             }
         case .accessRequest(let request): if !quitting { onAccessRequest?(request) }
+        case .tabsCheck(let check): answer(check)
         case .surfaceRequest(let request):
             if ready?.version == 2, handle?.preview == nil, !quitting { onSurfaceRequest?(request) }
         case .notify where ready?.version == 2:

@@ -8013,6 +8013,32 @@
       },
       "extra": false
     },
+    "TabLookup": {
+      "kind": "object",
+      "fields": {
+        "tab": {
+          "required": true,
+          "type": {
+            "kind": "resource_id",
+            "resource": "tab"
+          }
+        },
+        "status": {
+          "required": true,
+          "type": {
+            "kind": "enum",
+            "values": [
+              "open",
+              "reopenable",
+              "gone",
+              "unknown"
+            ]
+          },
+          "description": "`reopenable`: closed, and a closed group or a stash can bring it back under this id. `gone`: this session had it and nothing can. `unknown`: this session never had it."
+        }
+      },
+      "extra": false
+    },
     "ClosedDeleteResult": {
       "kind": "object",
       "fields": {
@@ -15263,39 +15289,6 @@
       },
       "extra": false
     },
-    "HelperStorage": {
-      "kind": "object",
-      "fields": {
-        "values": {
-          "required": true,
-          "type": {
-            "kind": "map",
-            "values": {
-              "kind": "ref",
-              "name": "JsonValue"
-            }
-          },
-          "description": "Every value of the scope by its key."
-        },
-        "directory": {
-          "required": true,
-          "type": {
-            "kind": "nullable",
-            "value": {
-              "kind": "primitive",
-              "name": "string"
-            }
-          },
-          "description": "The absolute path of the scope's folder. null for a session with no state on disk."
-        }
-      },
-      "extra": false
-    },
-    "HelperStorageChanged": {
-      "kind": "object",
-      "fields": {},
-      "extra": false
-    },
     "LaunchKeyRotation": {
       "kind": "object",
       "fields": {
@@ -22330,6 +22323,53 @@
         "items": {
           "kind": "ref",
           "name": "ClosedItemSnapshot"
+        }
+      },
+      "errors": [
+        "operation.failed",
+        "origin.forbidden",
+        "resource.not_found",
+        "selector.ambiguous",
+        "selector.invalid",
+        "selector.not_found",
+        "validation.invalid"
+      ]
+    },
+    "closed.lookup": {
+      "class": "read",
+      "idempotency": "forbidden",
+      "target": "closed",
+      "ancestors": [
+        "machine",
+        "session"
+      ],
+      "params": {
+        "selectors": {
+          "machine": "required",
+          "session": "required"
+        },
+        "fields": {
+          "tabs": {
+            "required": true,
+            "type": {
+              "kind": "array",
+              "items": {
+                "kind": "resource_id",
+                "resource": "tab"
+              },
+              "min_items": 1,
+              "max_items": 1000
+            },
+            "description": "The tabs to look up. Only the verified cmux app may ask."
+          }
+        },
+        "extra": false
+      },
+      "result": {
+        "kind": "array",
+        "items": {
+          "kind": "ref",
+          "name": "TabLookup"
         }
       },
       "errors": [
@@ -32526,181 +32566,6 @@
         "Runs the setup of a linked worktree again from the start, after a first approval or as a retry: it copies the .worktreeinclude files that are not there yet, then runs setup; the log goes on after a --- Setup started again --- line, and git.worktree.setup follows it.",
         "A repository's own setup or teardown (.cmux/worktree.toml, not replaced by the saved recipe) runs only once the person approved that recipe on this machine; the answer is kept by fingerprint in the repository's git folder and a changed recipe asks again. The saved recipe and include-only recipes need no approval.",
         "operation.failed details.reason is the machine reason: not_a_repository, no_working_directory, target_not_found, not_a_worktree, approval_required, recipe_changed (extra.fingerprint is the recipe in effect), setup_running (extra.state), store_failed or git_failed."
-      ]
-    },
-    "helper_storage.delete": {
-      "class": "mutation",
-      "idempotency": "required",
-      "target": "session",
-      "ancestors": [
-        "machine"
-      ],
-      "params": {
-        "selectors": {
-          "machine": "required",
-          "session": "required"
-        },
-        "fields": {
-          "helper": {
-            "required": true,
-            "type": {
-              "kind": "primitive",
-              "name": "string",
-              "min_length": 33,
-              "max_length": 33
-            },
-            "description": "The helper's storage key as the app derives it from the identity the person approved: h and 32 hex digits, never a path or a process id."
-          }
-        },
-        "extra": false
-      },
-      "result": {
-        "kind": "apply",
-        "name": "MutationResult",
-        "arguments": [
-          {
-            "kind": "ref",
-            "name": "HelperStorageChanged"
-          }
-        ]
-      },
-      "errors": [
-        "idempotency.conflict",
-        "operation.failed",
-        "origin.forbidden",
-        "selector.ambiguous",
-        "selector.invalid",
-        "selector.not_found",
-        "validation.invalid"
-      ],
-      "constraints": [
-        "The verified cmux app's own local connection only (as credential.mint): a helper app, an agent, a page, a link or any request that carries a credential gets origin.forbidden, so no helper names another helper. Not an MCP tool and not a CLI verb.",
-        "Removes every value and folder the helper's tabs and the helper itself saved, for good. The app sends it only after a person chose to delete the helper's data.",
-        "Revision is 0 and replayed false: deleting again removes nothing."
-      ]
-    },
-    "helper_storage.open": {
-      "class": "read",
-      "idempotency": "forbidden",
-      "target": "session",
-      "ancestors": [
-        "machine"
-      ],
-      "params": {
-        "selectors": {
-          "machine": "required",
-          "session": "required"
-        },
-        "fields": {
-          "helper": {
-            "required": true,
-            "type": {
-              "kind": "primitive",
-              "name": "string",
-              "min_length": 33,
-              "max_length": 33
-            },
-            "description": "The helper's storage key as the app derives it from the identity the person approved: h and 32 hex digits, never a path or a process id."
-          },
-          "tab": {
-            "required": false,
-            "type": {
-              "kind": "resource_id",
-              "resource": "tab"
-            },
-            "description": "The tab whose own storage this is (the instance). Absent: what all of the helper's tabs share."
-          }
-        },
-        "extra": false
-      },
-      "result": {
-        "kind": "ref",
-        "name": "HelperStorage"
-      },
-      "errors": [
-        "operation.failed",
-        "origin.forbidden",
-        "selector.ambiguous",
-        "selector.invalid",
-        "selector.not_found",
-        "validation.invalid"
-      ],
-      "constraints": [
-        "The verified cmux app's own local connection only (as credential.mint): a helper app, an agent, a page, a link or any request that carries a credential gets origin.forbidden, so no helper names another helper. Not an MCP tool and not a CLI verb.",
-        "Makes the scope and its folder (mode 0700) when they are new; repeating it changes nothing. No revision: the storage is not the registry's.",
-        "A tab's storage lives while the tab is open or a closed or stashed record can reopen it. closed.delete ends it with that record. A tab that becomes unreachable another way keeps its storage for 30 days.",
-        "A tab of an ephemeral (incognito) workspace has none: operation.failed details.extra.reason is incognito, else storage_failed."
-      ]
-    },
-    "helper_storage.write": {
-      "class": "mutation",
-      "idempotency": "required",
-      "target": "session",
-      "ancestors": [
-        "machine"
-      ],
-      "params": {
-        "selectors": {
-          "machine": "required",
-          "session": "required"
-        },
-        "fields": {
-          "helper": {
-            "required": true,
-            "type": {
-              "kind": "primitive",
-              "name": "string",
-              "min_length": 33,
-              "max_length": 33
-            },
-            "description": "The helper's storage key as the app derives it from the identity the person approved: h and 32 hex digits, never a path or a process id."
-          },
-          "tab": {
-            "required": false,
-            "type": {
-              "kind": "resource_id",
-              "resource": "tab"
-            },
-            "description": "The tab whose own storage this is (the instance). Absent: what all of the helper's tabs share."
-          },
-          "changes": {
-            "required": true,
-            "type": {
-              "kind": "map",
-              "values": {
-                "kind": "ref",
-                "name": "JsonValue"
-              }
-            },
-            "description": "The new value of each key; null deletes the key. A key is 1 to 256 bytes, a value at most 64 KiB of JSON."
-          }
-        },
-        "extra": false
-      },
-      "result": {
-        "kind": "apply",
-        "name": "MutationResult",
-        "arguments": [
-          {
-            "kind": "ref",
-            "name": "HelperStorageChanged"
-          }
-        ]
-      },
-      "errors": [
-        "idempotency.conflict",
-        "operation.failed",
-        "origin.forbidden",
-        "selector.ambiguous",
-        "selector.invalid",
-        "selector.not_found",
-        "validation.invalid"
-      ],
-      "constraints": [
-        "The verified cmux app's own local connection only (as credential.mint): a helper app, an agent, a page, a link or any request that carries a credential gets origin.forbidden, so no helper names another helper. Not an MCP tool and not a CLI verb.",
-        "All changes apply or none does. The values of one tab take at most 256 KiB and the shared ones 1 MiB; larger data goes into the scope's folder.",
-        "operation.failed details.extra.reason is key_invalid, value_too_large, storage_full, not_open (never opened, or deleted since) or storage_failed.",
-        "Revision is 0 and replayed false: the same write again stores the same values."
       ]
     },
     "history.backups.purge": {

@@ -1,7 +1,6 @@
 // Settings > Extensions > Helper Apps: the sample helper cmux carries is listed first, so a fresh
 // install has a helper to open, then each added one. Open forwards the helper's id and keeps the row;
-// Remove asks first what to do with the data the helper saved, then takes it out of the list; the
-// sample has no Remove.
+// Remove takes an added helper out of the list; the sample has no Remove.
 import { act, type ReactNode } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { afterAll, afterEach, expect, test } from "bun:test";
@@ -20,8 +19,6 @@ function WithQuery({ children }: { children: ReactNode }) {
   const store = useStore();
   return <QueryClientProvider client={store.queryClient}>{children}</QueryClientProvider>;
 }
-
-const CLOCK = "7WLXT3NR37.dev.example.clock";
 
 let page: Rendered | null = null;
 afterEach(() => {
@@ -67,54 +64,13 @@ test("Open forwards the helper's id and keeps the row", async () => {
   expect(rowIDs()).toContain("cmux.sample");
 });
 
-test("Remove asks what to do with the app's data; Cancel keeps the app; the sample has no Remove", async () => {
+test("Remove takes an added helper out; the sample has no Remove", async () => {
   await open();
   expect(button("cmux.sample", "remove")).toBeNull();
-  await click(button(CLOCK, "remove")!);
+  await click(button("7WLXT3NR37.dev.example.clock", "remove")!);
   await settle();
-  expect(card().querySelector("[data-helper-app-confirm]")!.textContent).toContain("Remove Clock?");
-  expect(page!.provider.helperAppRuns).toEqual([]);
-  await click(button(CLOCK, "cancel")!);
-  await settle();
-  expect(card().querySelector("[data-helper-app-confirm]")).toBeNull();
-  expect(rowIDs()).toEqual(["cmux.sample", CLOCK, "folder:Notes.app"]);
-});
-
-/** A key pressed where the keyboard is; whether the page let the button have it. */
-async function press(key: string, repeat = false): Promise<boolean> {
-  let reached = true;
-  await act(async () => {
-    reached = document.activeElement!.dispatchEvent(
-      new window.KeyboardEvent("keydown", { key, repeat, bubbles: true, cancelable: true }),
-    );
-  });
-  await settle();
-  return reached;
-}
-
-test("Remove's question starts on the choice that keeps the data; Escape cancels it and removes nothing", async () => {
-  await open();
-  await click(button(CLOCK, "remove")!);
-  await settle();
-  expect(document.activeElement).toBe(button(CLOCK, "removeKeep"));
-  await press("Escape");
-  expect(card().querySelector("[data-helper-app-confirm]")).toBeNull();
-  expect(document.activeElement).toBe(button(CLOCK, "remove"));
-  expect(page!.provider.helperAppRuns).toEqual([]);
-  expect(rowIDs()).toEqual(["cmux.sample", CLOCK, "folder:Notes.app"]);
-});
-
-// A button's own Return is the browser's: the page must stop only the one still held from Remove.
-test("a Return held on Remove answers nothing, a new one answers the button it is on, never the delete", async () => {
-  await open();
-  await click(button(CLOCK, "remove")!);
-  await settle();
-  expect(await press("Enter", true)).toBe(false);
-  expect(await press("Enter")).toBe(true);
-  expect(document.activeElement).toBe(button(CLOCK, "removeKeep"));
-  expect(button(CLOCK, "removeDelete")!.type).toBe("button");
-  expect(card().querySelector("form")).toBeNull();
-  expect(page!.provider.helperAppRuns).toEqual([]);
+  expect(page!.provider.helperAppRuns).toEqual([{ action: "remove", id: "7WLXT3NR37.dev.example.clock" }]);
+  expect(rowIDs()).toEqual(["cmux.sample", "folder:Notes.app"]);
 });
 
 // A helper put in the helpers folder is listed with its path; Open forwards its id (the app asks on its card
@@ -137,21 +93,6 @@ test("Show Helpers Folder asks the app to show the folder", async () => {
   await settle();
   expect(page!.provider.helperAppRuns).toEqual([{ action: "folder" }]);
 });
-
-for (const [choice, data] of [
-  ["removeKeep", "keep"],
-  ["removeDelete", "delete"],
-] as const) {
-  test(`${choice} takes the helper out and says to ${data} its data`, async () => {
-    await open();
-    await click(button(CLOCK, "remove")!);
-    await settle();
-    await click(button(CLOCK, choice)!);
-    await settle();
-    expect(page!.provider.helperAppRuns).toEqual([{ action: "remove", id: CLOCK, data }]);
-    expect(rowIDs()).toEqual(["cmux.sample", "folder:Notes.app"]);
-  });
-}
 
 test("no helper: one line; cmux not up: one line", async () => {
   await open((provider) => {

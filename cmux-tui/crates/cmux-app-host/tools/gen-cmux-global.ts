@@ -38,8 +38,8 @@ interface Op {
 
 /** Op families that share one scope family. */
 const SCOPE_FAMILY: Record<string, string> = { tab: "workspace", pane: "workspace", screen: "workspace", window: "workspace", session: "session", frontend_projection: "client" }
-/** Families apps never reach in phase 1 (grants, installs, accounts, pairing, raw client plumbing, origin confirmations, launch credentials, helper apps' saved data, browser page history). */
-const NEVER_FAMILIES = new Set(["install", "grant", "host", "pairing_request", "client", "request", "stream", "frontend_projection", "user", "app", "origin", "credential", "helper_storage", "history"])
+/** Families apps never reach in phase 1 (grants, installs, accounts, pairing, raw client plumbing, origin confirmations, launch credentials, browser page history). */
+const NEVER_FAMILIES = new Set(["install", "grant", "host", "pairing_request", "client", "request", "stream", "frontend_projection", "user", "app", "origin", "credential", "history"])
 const EXECUTE = /(^terminal\.input\.(write|keys|mouse)$|\.run$|^terminal\.(attach|project)$|^browser\.input\.|^session\.journal\.hook\.put$)/
 // team_vm.retired.export (cx-lyvg) hands out the whole team's files: a person's session only, never an app.
 // team.audit.list and team.members.remove (cx-3bi.4): the audit chain and member removal are a person's session only.
@@ -120,8 +120,8 @@ const CLOUD_API_CALLS = [
   "cloud.vm.tunnel_rotate_key",
 ]
 
-/** Ops no app may call, whatever their risk (cloud.machine.link_token mints dial tokens). */
-export const NEVER_OPS = new Set(["cloud.machine.link_token", ...CLOUD_API_CALLS])
+/** Ops no app may call, whatever their risk (cloud.machine.link_token mints dial tokens; closed.lookup is the cmux app's own, for a helper's tabs). */
+export const NEVER_OPS = new Set(["cloud.machine.link_token", "closed.lookup", ...CLOUD_API_CALLS])
 
 const readJSON = (p: string) => JSON.parse(readFileSync(join(repo, p), "utf8"))
 

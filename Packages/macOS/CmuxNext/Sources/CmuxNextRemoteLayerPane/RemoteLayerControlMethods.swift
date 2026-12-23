@@ -19,11 +19,11 @@ public struct RemoteLayerControlMethods {
     /// (``RemoteLayerApprovalPrompt/lifetime``), so the caller always hears its answer.
     public static let personWait: Duration = .seconds(200)
 
-    /// `caller`: the process on a call's connection. `hasPane`: whether a workspace has the `pane` an open
-    /// names. `open`: opens an admitted helper's tab where the App puts tabs.
+    /// `caller`: the process on a call's connection. `target`: the refusal of an open whose tab has no place (a `pane`
+    /// no workspace has), nil when it has one. `open`: opens an admitted helper's tab where the App puts tabs.
     /// `helpersFolder`: the folder whose helpers are listed and opened by name (``RemoteLayerPanes/helpersFolder(build:applicationSupport:)``).
     public static func make(_ panes: RemoteLayerPanes, appBundle: URL, helpersFolder: URL? = nil, caller: @escaping @Sendable (ControlCall) async -> ControlCallerProcess?,
-                            hasPane: @escaping @MainActor @Sendable (String) -> Bool = { _ in true },
+                            target: @escaping @MainActor @Sendable ([String: Any]) -> [String: Any]? = { _ in nil },
                             open: @escaping @MainActor @Sendable ([String: Any], RemoteLayerHelperSource?) -> [String: Any]) -> [ControlMethod] {
         var methods: [ControlMethod] = [
             .async("remoteLayer.open") { call in
@@ -41,7 +41,7 @@ public struct RemoteLayerControlMethods {
                     do { source = try RemoteLayerPanes.source(params, appBundle: appBundle) } catch { return try answer(["error": "\(error)"]) }
                 }
                 // Before the card: the person is not asked about a tab with no place now (a `pane` no workspace has).
-                try await placed(hasPane, call)
+                try await placed(target, call)
                 var admitted = Admission()
                 if let source { admitted = await admission(source, panes: panes, asker: await caller(call)) }
                 if let refusal = admitted.refusal { return try answer(refusal) }
@@ -79,12 +79,13 @@ public struct RemoteLayerControlMethods {
             },
             .async("remoteLayer.helpers.remove") { call in
                 guard let query = call.params["helper"]?.stringValue else { return try answer(["error": "pass helper", "code": "invalid_params"]) }
-                // What it saved stays unless the person said to delete it, on their click in Settings: no program's word
-                // deletes a person's data.
-                let deletes = call.params["data"]?.stringValue == "delete"
-                guard !deletes || deletesData(call) else { return try answer(onlyPersonDeletesData) }
-                return try await remove(panes, query, deletingData: deletes)
-            }.withDeadline(.fixed(.seconds(30))), // the daemon is asked again while it restarts
+                guard let removed = await panes.approvals.remove(query) else { return try answer(["error": "no added helper \(query)", "code": "not_found"]) }
+                // Trust only narrows: its open tabs stop showing it now (each start checks the list again).
+                let stopped = await panes.restartTabs(showing: removed.path, helperID: removed.id)
+                await panes.revokeAtDaemon(removed)
+                await panes.rereadAccess()
+                return try answer(["removed": RemoteLayerHelperApprovals.json(removed), "stopped_tabs": stopped])
+            },
             // Reads, or sets, what an added helper may use of cmux itself. Lowering asks nothing; raising asks the
             // person on the card and waits for their click, whoever calls (a helper with access too).
             .async("remoteLayer.helpers.access") { call in
@@ -151,16 +152,6 @@ public struct RemoteLayerControlMethods {
     /// program outside cmux, or one cmux cannot see, never gets another app's picture.
     nonisolated static func readsPictures(_ connection: ControlConnectionID, _ process: ControlCallerProcess?) -> Bool {
         connection == .inProcess || process?.insideCmux == true
-    }
-
-    /// Whether a call may delete what a helper saved: Settings' own, for the person's click (``SettingsHelperApps``).
-    nonisolated static func deletesData(_ call: ControlCall) -> Bool {
-        call.connection == .inProcess && call.request.callerApp == nil && call.params["origin"]?.stringValue == "user"
-    }
-
-    /// The refusal any other caller gets.
-    nonisolated static var onlyPersonDeletesData: [String: Any] {
-        ["error": "only a person deletes what a helper saved: Settings > Extensions > Helper Apps, Remove", "code": "person_only"]
     }
 
     /// The refusal a caller outside cmux gets from `remoteLayer.shot`.
@@ -258,11 +249,6 @@ public struct RemoteLayerControlMethods {
         return process.insideCmux ? .insideCmux(name) : .outsideCmux(name)
     }
 
-    @MainActor
-    private static func remove(_ panes: RemoteLayerPanes, _ helper: String, deletingData: Bool) async throws -> JSONValue {
-        try answer(await panes.removeHelper(helper, deletingData: deletingData))
-    }
-
     /// The refusal of an open with no pane for its tab: the one `key` names (no workspace has it), or none at all.
     public static func noPane(_ key: String?) -> [String: Any] {
         key.map { ["error": "no pane \($0)", "code": "not_found"] } ?? ["error": "no pane"]
@@ -272,10 +258,10 @@ public struct RemoteLayerControlMethods {
     /// `parked` says a `focus` the caller asked for moved nothing (the person's window stays on its workspace).
     public static func parked(_ tab: String) -> [String: Any] { ["tab": tab, "parked": true] }
 
-    /// Refuses an open whose `pane` no workspace has.
-    static func placed(_ hasPane: @MainActor @Sendable (String) -> Bool, _ call: ControlCall) throws {
-        guard let pane = call.params["pane"]?.stringValue, !hasPane(pane) else { return }
-        _ = try answer(noPane(pane))
+    /// Throws the App's refusal of the call's target (``make(_:appBundle:caller:target:open:)``), read on the main actor.
+    static func placed(_ target: @MainActor @Sendable ([String: Any]) -> [String: Any]?, _ call: ControlCall) throws {
+        guard let refusal = target(call.params.mapValues(\.foundationObject)) else { return }
+        _ = try answer(refusal.merging(["error": "no place for the tab"]) { kept, _ in kept })
     }
 
     /// The admitted helper's tab, opened on the main actor: one tab per call.

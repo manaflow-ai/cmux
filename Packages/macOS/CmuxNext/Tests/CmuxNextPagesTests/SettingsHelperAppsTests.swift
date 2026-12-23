@@ -55,23 +55,6 @@ import Testing
         #expect(calls.made.map { $0.1["helper"] } == [.string("cmux.sample"), .string("TEAM.dev.clock")])
     }
 
-    /// Remove deletes what the helper saved only when the person chose that; otherwise it says nothing of data.
-    @Test func removeDeletesDataOnlyWhenChosen() async throws {
-        let calls = Calls()
-        let part = Self.part(calls, answer: .value(["removed": ["id": "TEAM.dev.clock"]]))
-        for data in ["keep", "delete"] {
-            _ = try await part.call(SettingsHelperApps.runOp, params: ["action": "remove", "id": "TEAM.dev.clock", "data": .string(data)], context: Self.settings)
-        }
-        #expect(calls.made.map(\.1) == [["helper": "TEAM.dev.clock"], ["helper": "TEAM.dev.clock", "data": "delete", "origin": "user"]])
-    }
-
-    /// The control method answers its own failures as a value with `error`: the row shows it.
-    @Test func aFailureInTheReplyIsTheRowsError() async throws {
-        let part = Self.part(answer: .value(["error": "Clock was removed, but not what it saved", "code": "storage_failed"]))
-        let answer = try await part.call(SettingsHelperApps.runOp, params: ["action": "remove", "id": "TEAM.dev.clock", "data": "delete"], context: Self.settings)
-        #expect(answer["error"] == .string("Clock was removed, but not what it saved"))
-    }
-
     @Test func aRefusalComesBackAsTheRowsError() async throws {
         let part = Self.part(answer: .refused("the person declined to show /Applications/Clock.app this time"))
         let answer = try await part.call(SettingsHelperApps.runOp, params: ["action": "open", "id": "TEAM.dev.clock"], context: Self.settings)

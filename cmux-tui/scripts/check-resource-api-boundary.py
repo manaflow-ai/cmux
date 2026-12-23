@@ -1186,9 +1186,6 @@ def _validate_catalog_type(
                 "operations.settings.snapshot.result",
                 "errors.settings.invalid.details.fields.accepted",
                 "errors.settings.invalid.details.fields.value",
-                # What a helper app saves is its own data; the daemon keeps it as sent.
-                "operations.helper_storage.write.params.fields.changes.values",
-                "types.HelperStorage.fields.values.values",
                 # Browser devices are Chrome DevTools' JSONV1 device objects,
                 # verbatim, so a Chrome custom-device export reads unchanged
                 # and Chrome's new keys survive (browser-devices-v1, cx-ocbf3).

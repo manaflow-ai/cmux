@@ -24,18 +24,6 @@ public final class RemoteLayerPanes {
     private var openingOnce: RemoteLayerHelperSigner?
     /// A tab's title, icon or badge changed (by its key).
     public var onTabChange: ((String) -> Void)?
-    /// Which tab of cmux each key is. Its store tab's id is what `cmux tab` commands know it by: `remoteLayer.state`
-    /// prints it as `store_tab`, and every `tab` parameter takes it, so `cmux tab <store_tab> close` closes the tab
-    /// `helper open` opened.
-    private var identities: [String: RemoteLayerTabIdentity] = [:]
-    /// The link of the tab with a lasting id (the App's scheme).
-    public var tabLink: (String) -> String? = { "cmux://tab/\($0)" }
-    /// What helpers save through cmux (``storageBackend`` keeps it).
-    let storage = RemoteLayerHelperStorage()
-    public var storageBackend: RemoteLayerStorageBackend? {
-        get { storage.backend }
-        set { storage.backend = newValue }
-    }
     /// Tab `key`'s helper, named `name`, posted a notification (`title`, `body`): the App posts it as `cmux notify` does,
     /// on the tab. A build in Preview posts none (``RemoteLayerPaneSession/onNotify``).
     public var onNotify: ((_ key: String, _ name: String, _ title: String, _ body: String) -> Void)?
@@ -47,6 +35,17 @@ public final class RemoteLayerPanes {
     public var openLink: ((URL, Bool, NSView) -> Void)? = { url, background, view in
         LinkRouter.shared.open(url, background: background, source: LinkRouter.shared.sourceTab(view))
     }
+    /// Which tab of cmux each key is. Its store tab's id is what `cmux tab` commands know it by: `remoteLayer.state`
+    /// prints it as `store_tab`, and every `tab` parameter takes it, so `cmux tab <store_tab> close` closes the tab
+    /// `helper open` opened.
+    private var identities: [String: RemoteLayerTabIdentity] = [:]
+    /// The link of the tab with a lasting id (the App's scheme).
+    public var tabLink: (String) -> String? = { "cmux://tab/\($0)" }
+    /// Whether tab `key` is in an incognito window (the App's).
+    public var isIncognito: (String) -> Bool = { _ in false }
+    /// Where each tab is, by the daemon (``findTabs(link:)``); nil when it does not say.
+    public var findTabs: @Sendable ([String]) async -> [String: String]? = { _ in nil }
+    let helperTabs: RemoteLayerHelperTabs
     /// The helpers its panes started that are running now: the control socket's `cmuxOnly` mode refuses them and
     /// all they start (``RemoteLayerHelperPIDs``). Read from any thread.
     public nonisolated let helpers = RemoteLayerHelperPIDs()
@@ -69,8 +68,9 @@ public final class RemoteLayerPanes {
     private(set) var icons: [String: (app: String, image: CGImage)] = [:]
 
     public init(approvals: RemoteLayerHelperApprovals = RemoteLayerHelperApprovals(storage: .memory()), ownCode: RemoteLayerOwnCode = .none,
-                sourcePolicy: RemoteLayerHelperSourcePolicy = .init()) {
+                sourcePolicy: RemoteLayerHelperSourcePolicy = .init(), helperTabs: RemoteLayerHelperTabs = .init()) {
         self.approvals = approvals
+        self.helperTabs = helperTabs
         self.ownCode = ownCode
         self.sourcePolicy = sourcePolicy
         embedded = RemoteLayerEmbeddedApp(ownCode: ownCode)
@@ -108,6 +108,7 @@ public final class RemoteLayerPanes {
     func identity(_ key: String) -> RemoteLayerTabIdentity {
         if let known = identities[key] { return known }
         let made = RemoteLayerTabIdentity()
+        made.isIncognito = { [weak self] in self?.isIncognito(key) ?? true }
         identities[key] = made
         return made
     }

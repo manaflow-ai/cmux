@@ -72,16 +72,9 @@ public indirect enum RemoteLayerMessage: Equatable, Sendable {
     case surfaceRequest(SurfaceRequest)
     /// App-level lifecycle notification shared by all surfaces.
     case lifecycle(Lifecycle)
-
-    // MARK: Storage (RemoteLayerStorageMessages.swift)
-    /// cmux -> helper: what a scope holds.
-    case storage(Storage)
-    /// helper -> cmux: save these keys.
-    case storageSet(StorageSet)
-    /// cmux -> helper: whether a ``storageSet(_:)`` was kept.
-    case storageResult(StorageResult)
-    /// cmux -> helper: another process of the helper changed a scope.
-    case storageChanged(StorageChanged)
+    /// Asks cmux where the tabs behind some links are, and its answer (RemoteLayerTabMessages.swift).
+    case tabsCheck(TabsCheck)
+    case tabsStatus(TabsStatus)
 
     case unknown(String)
 }
@@ -130,10 +123,8 @@ extension RemoteLayerMessage {
         case .surfaceState: "surface"
         case .surfaceRequest: "surface.request"
         case .lifecycle: "lifecycle"
-        case .storage: "storage"
-        case .storageSet: "storage.set"
-        case .storageResult: "storage.result"
-        case .storageChanged: "storage.changed"
+        case .tabsCheck: "tabs.check"
+        case .tabsStatus: "tabs.status"
         case .unknown(let type): type
         }
     }
@@ -177,6 +168,8 @@ extension RemoteLayerMessage {
         /// True when this cmux opens a helper's web links (``OpenLink``); an older cmux leaves it out, and a helper then
         /// opens them itself.
         public var links: Bool?
+        /// True when this cmux answers ``TabsCheck``; an older cmux leaves it out and never answers.
+        public var tabs: Bool?
         public init(version: Int = remoteLayerProtocolVersion, geometry: Geometry, appearance: Appearance, focused: Bool, active: Bool,
                     canvas: Bool? = nil, cmux: CmuxAccess? = nil) {
             self.version = version

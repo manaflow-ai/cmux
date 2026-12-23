@@ -14,7 +14,7 @@ use rusqlite::{Transaction, params};
 use serde_json::Map;
 
 use crate::mux::*;
-use crate::state::closed_history_query::{closed_record, closed_tabs, keep_members, remove_closed};
+use crate::state::closed_history_query::{closed_record, keep_members, remove_closed};
 use crate::state::commit::{StateEffects, state_not_found};
 use crate::state::prelude::*;
 use crate::state::store::{StateChanges, StateCommit, state_delete, state_upsert};
@@ -134,8 +134,6 @@ struct Deleted {
     changes: Vec<Value>,
     /// Workspace keys of the deleted workspace members (their agent-home folders go).
     keys: Vec<String>,
-    /// The deleted tabs (what helper apps saved for them goes).
-    tabs: Vec<String>,
 }
 
 /// The groups an `all` request deletes: those closed at or after `since_ms`
@@ -194,7 +192,6 @@ fn delete_one(
             .collect(),
     };
     out.keys.extend(super::agent_home_moves::member_keys(&removed));
-    out.tabs.extend(tab_ids(&removed));
     let keep = match members {
         None => Vec::new(),
         Some(chosen) => {
@@ -228,18 +225,10 @@ fn delete_one(
     Ok(())
 }
 
-/// The durable tab ids of closed `members`.
-fn tab_ids(members: &[Value]) -> Vec<String> {
-    let record = serde_json::json!({"members": members});
-    let own = members.iter().map(|member| member.get("tab_id"));
-    let inner = closed_tabs(&record).into_iter().map(|tab| tab.get("tab_id"));
-    own.chain(inner).flatten().filter_map(Value::as_str).map(str::to_string).collect()
-}
-
 fn delete_in(
     transaction: &Transaction<'_>,
     request: &DeleteRequest,
-    gone: &std::sync::Mutex<(Vec<String>, Vec<String>)>,
+    keys: &std::sync::Mutex<Vec<String>>,
 ) -> anyhow::Result<StateChanges> {
     let mut out = Deleted::default();
     match &request.closed {
@@ -252,7 +241,7 @@ fn delete_in(
             }
         }
     }
-    *gone.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = (out.keys, out.tabs);
+    *keys.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = out.keys;
     Ok(StateChanges::new(
         serde_json::json!({"deleted": out.deleted, "updated": out.updated}),
         out.changes,
@@ -280,19 +269,18 @@ impl Mux {
         {
             return Ok(replay.into());
         }
-        let gone = std::sync::Mutex::new((Vec::new(), Vec::new()));
+        let keys = std::sync::Mutex::new(Vec::new());
         let commit = self.commit_state(
             mutation,
             OPERATION,
             &fingerprint,
             expected_revision,
             StateEffects::EVENTS_ONLY,
-            |transaction, _| delete_in(transaction, request, &gone),
+            |transaction, _| delete_in(transaction, request, &keys),
         )?;
         // The deleted workspaces' agent-home folders go to the app's Trash
         // (never one a live workspace uses).
-        let (keys, tabs) = gone.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
-        self.retire_helper_storage(&tabs);
+        let keys = keys.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
         if !keys.is_empty() {
             let live = |key: &str| {
                 self.with_state(|state| {

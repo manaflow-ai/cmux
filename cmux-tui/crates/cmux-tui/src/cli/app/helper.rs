@@ -62,11 +62,10 @@ cmux-next/helpers) by its name, as Settings > Extensions > Helper Apps does;
 being in the folder grants nothing, it asks as a path does. `open` leaves
 your focus alone unless --focus; into a pane of a workspace no window shows it
 opens the tab unselected and says `parked` (--focus then moves nothing).
-Opening a helper again adds a tab with a state of its own; `state` prints each
-tab's `link`, which shows that tab again and reopens it once closed, with what
-the helper saved for it. `remove` asks nothing; the helper's tabs stop showing
-it, and what it saved stays for the day you add it again (delete it in
-Settings > Extensions > Helper Apps). `reload` restarts a helper's tabs on the build you just made on
+`state` prints each tab's `link`, which shows that tab again and reopens it once
+closed.
+`remove` asks nothing; the helper's tabs stop
+showing it. `reload` restarts a helper's tabs on the build you just made on
 this Mac (it grants nothing: a new build shows in Preview, which none of your
 input reaches, until you choose Use This Build). `access` prints what an added
 helper may do with cmux itself: `none`, `see` (read workspaces, panes, tabs,

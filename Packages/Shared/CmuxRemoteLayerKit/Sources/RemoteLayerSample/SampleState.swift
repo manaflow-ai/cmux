@@ -1,45 +1,64 @@
 import AppKit
-import CmuxRemoteLayerKit
 
-/// What a pane of the sample keeps through cmux, so two panes of its one process show two states and each comes back as
-/// it was: its presses, checkbox, slider and typed text are the tab's own; the menu is one value all its panes share.
+/// What a pane of the sample keeps for its tab: the presses, checkbox, slider and typed text, so two panes of the one
+/// process show two states and each comes back as it was.
+struct SampleState: Codable, Equatable {
+    /// The tab's link, to ask cmux about it later.
+    var link: URL
+    var presses = 0
+    var checked = false
+    var level = 0.5
+    var text = ""
+}
+
+/// The sample's own files, one per tab, named by the tab's id (PROTOCOL.md, "Tabs that last"). Every cmux on this Mac
+/// that runs the sample shares the folder; the links in the files say whose tab each is.
+struct SampleFiles {
+    var folder = URL.applicationSupportDirectory.appending(path: "cmux-helper-sample/tabs", directoryHint: .isDirectory)
+
+    private func file(_ tab: String) -> URL { folder.appending(path: tab + ".json", directoryHint: .notDirectory) }
+
+    func load(_ tab: String) -> SampleState? {
+        (try? Data(contentsOf: file(tab))).flatMap { try? JSONDecoder().decode(SampleState.self, from: $0) }
+    }
+
+    func save(_ state: SampleState, for tab: String) throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try JSONEncoder().encode(state).write(to: file(tab), options: .atomic)
+    }
+
+    /// Each saved tab's link, with its file.
+    private var saved: [(link: URL, file: URL)] {
+        ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []).compactMap { file in
+            load(file.deletingPathExtension().lastPathComponent).map { ($0.link, file) }
+        }
+    }
+
+    var links: [URL] { saved.map(\.link) }
+
+    func delete(_ link: URL) {
+        for (saved, file) in saved where saved == link { try? FileManager.default.removeItem(at: file) }
+    }
+}
+
 extension SampleView {
-    private enum Key {
-        static let presses = "presses", checked = "checked", level = "level", text = "text", choice = "choice"
-    }
-
-    /// Shows what the pane and the helper saved, then saves each change.
-    func keep(in surface: RemoteLayerSurface, shared: RemoteLayerStorage) {
-        let mine = surface.storage
-        if let link = surface.link { log("link: \(link.absoluteString)") }
-        log(mine.isPersistent ? "storage: \(mine.keys.count) saved values" : "storage: not kept (\(mine.temporaryReason ?? "no answer"))")
-        showSaved(mine)
-        showChoice(shared)
-        save = { [weak self, weak mine, weak shared] in
-            guard let self, let mine, let shared else { return }
-            mine.set(presses, for: Key.presses)
-            mine.set(checkbox.state == .on, for: Key.checked)
-            mine.set(slider.doubleValue, for: Key.level)
-            mine.set(field.stringValue, for: Key.text)
-            shared.set(popup.titleOfSelectedItem, for: Key.choice)
-        }
-        mine.onError = { [weak self] in self?.log("storage: \($0.message)") }
-        // The menu of this pane follows a choice made in another.
-        shared.observe(self) { [weak self, weak shared] _ in
-            guard let self, let shared else { return }
-            showChoice(shared)
+    /// Shows what the tab saved, then saves each change. A tab that does not last (`instance` nil) saves nothing.
+    func keep(_ tab: String?, link: URL?, temporary: String?, in files: SampleFiles) {
+        guard let tab, let link else { return log("tab: not kept (\(temporary ?? "no lasting tab"))") }
+        log("tab: \(link.absoluteString)")
+        if let state = files.load(tab) { show(state) }
+        save = { [weak self] in
+            guard let self else { return }
+            let state = SampleState(link: link, presses: presses, checked: checkbox.state == .on, level: slider.doubleValue, text: field.stringValue)
+            do { try files.save(state, for: tab) } catch { log("tab: not saved: \(error.localizedDescription)") }
         }
     }
 
-    private func showSaved(_ mine: RemoteLayerStorage) {
-        presses = mine.value(for: Key.presses) ?? 0
+    private func show(_ state: SampleState) {
+        presses = state.presses
         button.title = presses == 0 ? "Press Me" : "Pressed \(presses)"
-        checkbox.state = mine.value(for: Key.checked) == true ? .on : .off
-        slider.doubleValue = mine.value(for: Key.level) ?? 0.5
-        field.stringValue = mine.value(for: Key.text) ?? ""
-    }
-
-    private func showChoice(_ shared: RemoteLayerStorage) {
-        if let choice: String = shared.value(for: Key.choice), popup.titleOfSelectedItem != choice { popup.selectItem(withTitle: choice) }
+        checkbox.state = state.checked ? .on : .off
+        slider.doubleValue = state.level
+        field.stringValue = state.text
     }
 }

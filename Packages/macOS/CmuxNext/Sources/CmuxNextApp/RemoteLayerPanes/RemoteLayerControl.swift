@@ -10,8 +10,8 @@ enum RemoteLayerControl {
         tabs.panes.controlReady(presence: services.feed.presence)
         return RemoteLayerControlMethods.make(tabs.panes, appBundle: Bundle.main.bundleURL, helpersFolder: RemoteLayerPanes.helpersFolder(), caller: { [server] call in
             server?.callerProcess(call.connection)
-        }, hasPane: { [weak services, weak tabs] pane in
-            services.flatMap { tabs?.has(pane, $0) } ?? true
+        }, target: { [weak services, weak tabs] params in
+            services.flatMap { tabs?.target(params, services: $0) }
         }, open: { [weak services, weak tabs] params, source in
             services.flatMap { tabs?.open(params, source: source, services: $0) } ?? ["error": "cmux is closing"]
         })

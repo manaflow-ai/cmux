@@ -285,7 +285,10 @@ final class DiffPageService: InternalPageProvider {
             tabClosed(key)
             return key
         }
-        services.pages.openAppTab(.diff, key, in: pane, focus: focus)
+        services.pages.open(.diff, in: pane.paneKey, of: pane.daemon.store, after: pane.stripModel.selectedID?.rawValue,
+                            window: window, key: key)
+        pane.apply(pane.snapshot())
+        if focus { reveal(key, in: pane) }
         return key
     }
 

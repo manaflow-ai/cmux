@@ -42,8 +42,6 @@ public final class RemoteLayerChannel: @unchecked Sendable {
         var fd: Int32
         var pending = Data()
         var writeSourceRunning = false
-        /// Closes once `pending` is written (``RemoteLayerChannel/closeWhenSent()``).
-        var closesWhenSent = false
         /// The read source is suspended: `queue` is ``maxInFlight`` behind, or a close waits for the backlog.
         var readSuspended = false
         var closed = false
@@ -149,16 +147,6 @@ public final class RemoteLayerChannel: @unchecked Sendable {
         outbox.close(reason)
     }
 
-    /// Closes the channel once the peer took every byte already sent: a helper that ends says its last words first. A
-    /// peer that reads nothing keeps it open; cmux ends such a helper after its grace.
-    public func closeWhenSent() {
-        let sent = state.withLock { state in
-            state.closesWhenSent = true
-            return state.pending.isEmpty
-        }
-        if sent { close() }
-    }
-
     public var isClosed: Bool { state.withLock { $0.closed } }
 
     /// Messages read and handed to `queue` but not handled yet: at most ``maxInFlight``.
@@ -191,7 +179,7 @@ public final class RemoteLayerChannel: @unchecked Sendable {
             }
             state.writeSourceRunning = false
             writeSource.suspend()
-            return state.closesWhenSent ? .closedHere : nil
+            return nil
         }
         if let failed { close(failed) }
     }

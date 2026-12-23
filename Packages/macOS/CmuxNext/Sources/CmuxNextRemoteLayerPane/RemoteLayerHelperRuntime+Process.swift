@@ -42,21 +42,14 @@ extension RemoteLayerHelperRuntime {
         let ending = RemoteLayerHelperEnding(pid: started.pid)
         self.ending = ending
         legacyAnswers = RemoteLayerFenceAnswers()
-        let runStorage = storage.map { RemoteLayerRunStorage(handle: started, service: $0) }
-        self.runStorage = runStorage
         channel = RemoteLayerMainChannel(fd: started.fd, label: "cmux.remote-layer.helper-runtime", peek: legacyAnswers.peek,
             onMessage: { [weak self] message in
-                guard let self, self.generation == run else {
-                    // A helper that was told to quit saves its last changes (``stop()``).
-                    _ = runStorage?.take(message)
-                    return
-                }
+                guard let self, self.generation == run else { return }
                 self.receive(message)
             }, onClose: { [weak self] reason in
                 guard let self, self.generation == run else { return }
                 self.closed(reason)
             })
-        runStorage?.send = { [weak channel] in channel?.send($0) ?? false }
         launcher.watchExit(of: started.pid) { [weak self] status in
             ending.markEnded()
             MainDelivery().run { [weak self] in
@@ -80,17 +73,15 @@ extension RemoteLayerHelperRuntime {
         channel?.close()
     }
 
-    private func invalidate(closing: Bool = true) {
+    private func invalidate() {
         generation += 1
         startTask?.cancel()
         startTask = nil
         stable.cancel()
         retry.cancel()
         connectionTimeout.cancel()
-        if closing { channel?.close() }
+        channel?.close()
         channel = nil
-        runStorage?.end()
-        runStorage = nil
         handle = nil
         ready = nil
         sentHello = false
@@ -103,17 +94,14 @@ extension RemoteLayerHelperRuntime {
     func stop() {
         supervising = false
         let ending = ending
-        // One that saves through cmux gets to send its last changes: cmux reads on until it closes its end.
-        let saving = ready?.storage == true ? channel : nil
         channel?.send(.quit)
-        invalidate(closing: saving == nil)
+        invalidate()
         surfaces.removeAll()
-        if saving != nil || (ending?.pid ?? 0) > 0 {
+        if let ending, ending.pid > 0 {
             let grace = DemandTimer(owner: "remote-layer.helper.quit")
-            grace.schedule(after: RemoteLayerPaneSession.quitGrace) { @MainActor [grace] in
+            grace.schedule(after: RemoteLayerPaneSession.quitGrace) { [grace] in
                 _ = grace
-                ending?.killUnlessEnded()
-                saving?.close()
+                ending.killUnlessEnded()
             }
         }
     }

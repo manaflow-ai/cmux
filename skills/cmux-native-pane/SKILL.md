@@ -101,13 +101,9 @@ let package = Package(
 EOF
 ```
 
-The app's entry point gives `RemoteLayerHelper` a closure that makes one tab's
-view, and calls `run()`. The person can open the app in several tabs: one
-process serves them all, the closure runs once per tab, and each tab is an
-instance with its own state (see "Several tabs, and state that stays"). With
-`rootView:` the SDK hosts a SwiftUI view sized by the pane, keeps its
-`@CmuxStorage` values and opens its links in cmux. Replace `ContentView` with
-what the person asked for:
+The app's entry point hands its view to `RemoteLayerHelper` and calls `run()`.
+A SwiftUI app passes its root view (`rootView:`): the SDK hosts it sized by the
+pane and opens its links in cmux. An AppKit app hands any `NSView` (`view:`). Replace `ContentView` with what the person asked for:
 
 ```sh
 NAME=Counter
@@ -118,7 +114,7 @@ import CmuxRemoteLayerKit
 import SwiftUI
 
 struct ContentView: View {
-    @CmuxStorage("count") private var count = 0  // cmux keeps it with this tab
+    @State private var count = 0
 
     var body: some View {
         VStack(spacing: 16) {
@@ -139,9 +135,7 @@ struct ContentView: View {
 }
 
 MainActor.assumeIsolated {
-    let helper = RemoteLayerHelper(name: "$NAME") { open, cmux in
-        RemoteLayerSurface(rootView: ContentView())  // one per tab; an NSView: RemoteLayerSurface(view:open:)
-    }
+    let helper = RemoteLayerHelper(name: "$NAME", rootView: ContentView())
     helper.run()  // connects to cmux and never returns
 }
 EOF
@@ -152,37 +146,35 @@ EOF
 
 ### Several tabs, and state that stays
 
-Do this by default, without being asked: a person expects two tabs of an app to
-be two documents, and what they did to be there after a restart.
+When the person may open the app in more than one tab, or would miss what they
+did in it after a restart, use the form that makes one view per tab. One process
+then serves every tab, and cmux says which tab each view is:
 
-- **Per tab:** put what the person would miss (the document, a selection, a
-  filter, a scroll place) in `@CmuxStorage("key")` instead of `@State`. Any
-  `Codable` value works. It comes back after the app is rebuilt or crashes,
-  after cmux relaunches, and when the person reopens the closed tab or opens
-  its link. A second tab starts from the default.
-- **For the whole app** (preferences, recent items):
-  `@CmuxStorage("key", scope: .shared)`. Every tab sees a change at once.
-- Keep `@State` for what may reset: hover, an open menu, text being typed.
-- **AppKit, or outside a view:** in the closure,
-  `let surface = RemoteLayerSurface(view: view, open: open)`, then `surface.storage["key"]`,
-  `surface.storage.set(value, for: "key")`, `surface.storage.value(for: "key")`;
-  `helper.storage` is the shared one. With `open:` the saved values are there
-  at once, so show them in the closure. `observe(view) { keys in ... }` says when they change.
-- **Large data** (images, a database, more than 64 KiB in one value or 256 KiB
-  in a tab): a file in `surface.storage.directory` or `helper.storage.directory`.
-  Never keep state in a global, `UserDefaults` or a file of your own for "the"
-  document: all tabs share the process, so two tabs would overwrite each other.
-- `surface.link` is the tab's `cmux://tab/` link: show or copy it where the
-  person may want to come back to exactly this tab.
-- `surface.storage.onError` hears a refused write (`value_too_large`,
-  `storage_full`): show its message.
-- Never store passwords or tokens in it: use the Keychain.
-- A new build in **Preview** starts empty and saves nothing (`isPersistent` is
-  false, `temporaryReason` is `preview`): the data is there again after the
-  person clicks Use This Build. Do not report it as lost.
+```swift
+let helper = RemoteLayerHelper(name: "Notes") { open, cmux in
+    // The tab's id and its link; nil when nothing should be kept (`open.temporary` says why).
+    guard let tab = open.instance, let link = open.link else {
+        return RemoteLayerSurface(rootView: NoteView(note: Note()))
+    }
+    return RemoteLayerSurface(rootView: NoteView(note: notes.load(tab) ?? Note(link: link)))
+}
+helper.cleanUpTabs(saved: { notes.links }, delete: { notes.delete($0) })
+helper.run()
+```
 
-Check it before you hand it over: open the app twice, change each tab, run
-`helper restart TAB` for one, and look that each shows its own state.
+- Save each tab's state in a file of the app's own, named by `open.instance`
+  (`~/Library/Application Support/NAME/tabs/<id>.json`), with `open.link` in it.
+  Never one file for "the" document: two tabs would overwrite each other.
+- The id stays the same when the app is rebuilt or crashes, cmux relaunches, the
+  tab moves, and the person reopens the closed tab (Cmd-Shift-T) or its link. A
+  new tab has a new id.
+- `cleanUpTabs` deletes the files of tabs nothing can bring back (`gone`), and
+  only those. Never delete because a tab closed, or on `unknown`.
+- `open.temporary` is `preview` (a new build the person has not chosen to use) or
+  `incognito`: start empty and save nothing. In Preview the data is not lost, it
+  shows after the person clicks Use This Build.
+
+The SDK's PROTOCOL.md, "Tabs that last", has the rest.
 
 ## 2. Build it against this cmux's SDK, as a signed app
 
@@ -434,7 +426,7 @@ In the app, `helper.cmux` (on the main actor) is the way in. Set it up in
 shows text with:
 
 ```swift
-let helper = RemoteLayerHelper(name: "Pilot") { open, cmux in RemoteLayerSurface(rootView: PilotView(model: model)) }
+let helper = RemoteLayerHelper(name: "Pilot", view: view)
 helper.cmux.onAccess = { level in  // .none, .see or .control; also helper.cmux.access
     guard level >= .see else { return model.show("No access to cmux yet.") }
     Task { @MainActor in
@@ -503,12 +495,10 @@ APP=$HOME/cmux-helpers/Counter/Counter.app
 
 Views:
 
-- **SwiftUI.** Use `RemoteLayerSurface(rootView:)` per tab (it hosts the view
-  in an `NSHostingView` with `sizingOptions = []`), or
-  `RemoteLayerHelper(name:rootView:)` for an app that is only ever one tab, and
-  a root view with `.frame(maxWidth: .infinity, maxHeight: .infinity)` and no minimum
+- **SwiftUI.** Use `RemoteLayerHelper(name:rootView:)` (it hosts the view
+  in an `NSHostingView` with `sizingOptions = []`) and a root view with `.frame(maxWidth: .infinity, maxHeight: .infinity)` and no minimum
   larger than a pane, so the pane's size wins. Light and dark follow cmux by themselves (`NSApp.appearance` is set);
-  `surface.onTheme` gives cmux's colors. Empty space shows the pane's
+  `helper.onTheme` gives cmux's colors. Empty space shows the pane's
   background.
 - **Links open in cmux.** Use SwiftUI's `Link` or `openURL` (under
   `rootView:`, or `RemoteLayerSurface(rootView:)` per pane) or `helper.open(url)` in AppKit code, never
@@ -520,12 +510,12 @@ Views:
   such content inside the view (an inline panel, a banner). Menus and pop-up
   buttons work.
 - **Resizing.** While the person resizes the pane, keep the view cheap:
-  `surface.onLiveResize = { resizing in ... }` says when a resize starts and
+  `helper.onLiveResize = { resizing in ... }` says when a resize starts and
   ends (and views read `inLiveResize`); show a placeholder for expensive
   content and skip animations until it ends. `onResize` runs inside the frame
   that shows the new size: keep it short.
-- **Title and changes.** `surface.setTitle("...")` names the tab. After a change
-  no input caused (a timer, finished work), call `surface.contentDidChange()` so
+- **Title and changes.** `helper.setTitle("...")` names the tab. After a change
+  no input caused (a timer, finished work), call `helper.contentDidChange()` so
   the accessibility tree and caret follow.
 - **Keep it cheap.** Every main-thread wake sends cmux a frame signal, and
   nothing tells the app its tab is hidden: no repeating timers or polling on
@@ -535,10 +525,9 @@ Views:
   and `helper.cmux.run` starts a process each time: never in a draw, a timer
   or a per-item loop; use one `cmux.events` stream and notify once per real
   change. Details: the SDK's `PROTOCOL.md`, "Performance".
-- **One process, many tabs.** Each `helper open` adds a tab to the running
-  process; the closure makes its view. A crash takes all its tabs, and each
-  comes back with its own state. (`RemoteLayerHelper(name:view:)`, with one
-  view, is the old form: it shows one tab only.)
+- **One copy per tab, or one for all.** With `rootView:` or `view:` a helper serves
+  one tab, and each `helper open` starts another copy; with the closure form one
+  process serves every tab (see "Several tabs, and state that stays").
 
 ## Performance and functionality
 
