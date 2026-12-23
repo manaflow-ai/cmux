@@ -172,6 +172,15 @@ final class Client {
             usleep(20000)
             post(.leftMouseUp, point)
             return ["ms": now() - t]
+        case "rightclick":
+            for type in [CGEventType.rightMouseDown, .rightMouseUp] {
+                CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .right)?.post(tap: .cghidEventTap)
+                usleep(20000)
+            }
+            return [:]
+        case "move":
+            post(.mouseMoved, point)
+            return [:]
         case "drag":  // the left button held from (x, y) to (tx, ty) in small steps, as a hand does
             let to = CGPoint(x: q["tx"] as? Double ?? 0, y: q["ty"] as? Double ?? 0)
             post(.mouseMoved, point)

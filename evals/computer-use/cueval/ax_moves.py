@@ -14,7 +14,7 @@ import re
 import subprocess
 import time
 
-from .ax_tier import SAMPLE, App, Invalid, Raw, cover, uncover, wait
+from .ax_tier import App, Invalid, Raw, cover, sample, uncover, wait
 
 WINDOW = {"window set": 30, "title bar drag": 10, "left edge drag": 10, "bottom edge drag": 10, "top edge drag": 10, "during a title bar drag": 10,
           "background: window set": 10, "covered: window set": 10, "idle: window set": 6}
@@ -188,7 +188,7 @@ def run(condition: str, app_path: str, out: str, axclient: str, cua_bin: str, se
                 app.start()
                 if right:  # a second helper in the right-hand pane, so that the divider moves its corner
                     app.action("focusRight")
-                    app.tab, app.pane = app.open(os.path.join(helper_from or app_path, SAMPLE)), 2
+                    app.tab, app.pane = app.open(sample(helper_from or app_path)), 2
                     wait(lambda: app.state(), 10)
                     time.sleep(2)
                 m = Moves(app, right)

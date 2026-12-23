@@ -21,9 +21,14 @@ import time
 
 from .mcp import McpClient
 
-SAMPLE = "Contents/Library/RemoteLayerSample/cmux-remote-layer-sample"
+SAMPLES = ["Contents/Library/RemoteLayerSample/" + n for n in ("Eval Reminders", "cmux-remote-layer-sample")]
 TEXT = {"draft", "search", "title", "kit-field"}          # one change per character is right for typed text
 VALUES = TEXT | {"priority", "kit-slider"}                  # and one per step for a slider
+
+
+def sample(app: str) -> str:
+    """The reminders helper in an .app: under its own name in newer eval builds, under the bundled sample's before."""
+    return next((p for p in (os.path.join(app, n) for n in SAMPLES) if os.path.exists(p)), os.path.join(app, SAMPLES[-1]))
 
 
 def wait(fn, seconds: float, step: float = 0.05):
@@ -63,7 +68,8 @@ class Invalid(Exception):
 class App:
     """The reminders app in one condition, with a recorder that has the keyboard beside it."""
 
-    def __init__(self, condition: str, app: str, run: str, raw: Raw, cua_bin: str, helper_from: str | None = None):
+    def __init__(self, condition: str, app: str, run: str, raw: Raw, cua_bin: str, helper_from: str | None = None, args=()):
+        self.args = list(args)  # more flags for the reminders app (EvalExtras.swift)
         self.helper_from = helper_from  # another .app's sample: an older one makes a new cmux show its copy
         self.condition, self.app, self.run, self.raw, self.cua_bin = condition, app, os.path.abspath(run), raw, cua_bin
         self.base = os.path.join(self.run, "eval")
@@ -103,12 +109,12 @@ class App:
         return self.rpc("action.run", {"action": name, "origin": "script", "focus": True})
 
     def start(self) -> None:
-        binary = os.path.join(self.helper_from or self.app, SAMPLE)
+        binary = sample(self.helper_from or self.app)
         if self.in_pane:
             self._start_cmux(binary)
         else:
             self.proc = subprocess.Popen([binary, "--eval-reminders", self.base, "--eval-size", "700x640",
-                                          "--eval-origin", "60,60"], env=self.env, stdin=subprocess.DEVNULL,
+                                          "--eval-origin", "60,60", *self.args], env=self.env, stdin=subprocess.DEVNULL,
                                          stdout=open(self.run + "/app.log", "w"), stderr=subprocess.STDOUT, start_new_session=True)
             self.pid = self.helper = self.proc.pid
         if not wait(lambda: self.state(), 20):
@@ -188,7 +194,7 @@ class App:
 
     def open(self, binary: str) -> str:
         for _ in range(6):
-            reply = self.rpc("remoteLayer.open", {"path": binary, "args": ["--eval-reminders", self.base] + (["--eval-no-elements"] if self.condition == "copy-new" else []), "focus": True})
+            reply = self.rpc("remoteLayer.open", {"path": binary, "args": ["--eval-reminders", self.base] + (["--eval-no-elements"] if self.condition == "copy-new" else []) + self.args, "focus": True})
             tab = reply.get("tab")
             if tab:
                 break
@@ -291,7 +297,7 @@ class App:
         if self.state().get("counts"):
             raise Invalid(f"reset not confirmed: {self.state()['counts']}")
         # In a window of its own, a value set through accessibility is shown and never reaches the app, so its reset leaves it.
-        for id, want in () if self.in_pane else (("detail-title", self.state()["values"]["title"]), ("kit-field", self.state()["values"]["kit"]["field"])):
+        for id, want in () if self.in_pane or "title" not in self.state()["values"] else (("detail-title", self.state()["values"]["title"]), ("kit-field", self.state()["values"]["kit"]["field"])):
             e = self.raw.ask("find", pid=self.pid, id=id, first=True)["found"]
             if e and e[0].get("AXValue") != want:
                 self.raw.ask("set", h=e[0]["h"], name="AXValue", value=want)
@@ -939,7 +945,7 @@ def serve(condition: str, app_path: str, out: str, axclient: str, cua: str, sess
     say = lambda **a: print(json.dumps(a), flush=True)
     try:
         app.start()
-        name = app.info.get("CFBundleName", "cmux") if app.in_pane else "cmux-remote-layer-sample"
+        name = app.info.get("CFBundleName", "cmux") if app.in_pane else os.path.basename(sample(app.app))
         say(ready=True, pid=app.pid, title=app.window.get("AXTitle"), app=name)
         terminal, recorded = "", 0
         for line in sys.stdin:

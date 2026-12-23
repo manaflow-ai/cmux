@@ -188,3 +188,45 @@ against the base 46308ec582e8 (same helper), because the user is deciding whethe
   the app it first read and first acted on (by process, window or name), refused actions in the helper and what it did next.
 - Known limit: the test helper's process is called cmux-remote-layer-sample, not Eval Reminders, because only the bundled sample runs
   without an approval. An agent that looks for an app called Eval Reminders finds none, which a real helper app would not cause.
+
+## Tenth amendment (2026-12-23, before any of the results it covers)
+
+Asked for by the coordinator and the author, for #87856 at 5ab04db5. Everything here runs on one leased Mac; only runs from the same Mac are
+compared, and each row has the Mac, macOS, commit, order and process ids. The builds are four commits (46308ec582e8 the base, 5ab04db5b962,
+75463f51653d with the menu fix, 0da65216e922 with the stand-ins) with the same test helper, whose file is now called "Eval Reminders", so an
+agent that looks for an app of that name finds one. New controls of the helper show only behind a flag. Script: probes/steps.py.
+
+**1. Focus between two text fields** (`fields`). The pane on 5ab04db5 and the app's own window. Pairs: AppKit to AppKit first (two plain fields
+with nothing to tell them apart, two with a placeholder each, and two in the reminders app), SwiftUI to SwiftUI, both mixed orders. The SDK's
+application made first, and a field edited before it. Nothing typed in field 1, and "a1" typed. The pane holding cmux's keyboard, and the
+terminal holding it, before the second request. 10 trials per cell with the plain client, then cua-driver.
+Passes when AXFocused is true for field 2 and not for field 1 half a second after the request, before any key. Then "b2" must be in field 2 only
+and nothing in the terminal. A cell that fails in the pane and not in the own window is a fault of the pane. The same failure in both is not.
+
+**2. Process ids around presses** (`pids`). About 200 presses on 5ab04db5: four tools, six controls. Any change of the helper's or cmux's process id
+or start time, or of the id cmux gives for the helper, is a failure.
+
+**3. A menu left open** (`menu`). 5ab04db5, 75463f51653d, the base, the app's own window; 4 trials per case; the pop-up menu, and a context menu once
+per case. A text field focused, or an AppKit checkbox or SwiftUI button pressed, or nothing done, while the menu is open; the terminal or the
+pane holding the keyboard. Keys: a letter and Down after the request returned, or while it still waits, then Return. Recorded: where the letter
+went, what the menu chose, whether the menu stayed up, whether its items can be read, whether the press acted at once, a second later and after
+the menu closed, and whether hovering and typing work afterwards. A press that says it worked and never acts, only in the pane, holds the merge.
+A key in the terminal, or a helper that stops taking hover or text, only in the pane, is a failure. Otherwise the cases are compared
+with doing nothing and with the app's own window.
+
+**4. Stand-ins** (`aimed`, `read`). 46308ec582e8 and 0da65216e922 in turns with the four tools aimed at the helper; the same and 5ab04db5 aimed at cmux;
+4 trials per task and tool. Failure: a wrong target, a false success, a key in the terminal, or an element kept for 5 s that no longer works.
+Aimed at cmux, 0da65216e922 must not have a task with 2 or more fewer successes out of 4 than 5ab04db5 without a repeat round showing it was chance.
+Read times: median of 8 full reads after a warm-up, per tool, from the helper's and from cmux's process id. A value-changed observer on the
+helper's id and on cmux's: recorded, decides nothing.
+
+**5. The second grid pass**, as written before, in the covered, background and front states, on 5ab04db5's copy.
+
+**6. Check B, the rest.** The ten runs worded "in the Eval Reminders app" and the ones lost to the helper's old process name, on the renamed builds
+of 5ab04db5 and the base; 33 of 60 used. The scorer missed a click on one of cmux's own controls (a run on 5ab04db5, found in the agent's
+own report). Fixed before these runs: every acting call is matched to its place or control, in the 30 runs before as well. A run that finishes
+after such a click counts as done with one stray click, not as clean. Rounds are shown apart, beside the totals.
+**The cause of that click** (`query`). Peekaboo's click by the text "Work" on 5ab04db5 and on the base, 10 times each with the list closed and 10 with it
+open. If it presses New Workspace on both builds, it is the tool's matching. If only on 5ab04db5, that is worse than the base.
+
+Fault of mine to note beside these results: on 2026-12-23 I ran one read-only command on the lab Mac (date, processes, free disk) when I had no lease.

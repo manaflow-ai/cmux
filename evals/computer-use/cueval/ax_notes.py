@@ -10,7 +10,7 @@ import os
 import signal
 import time
 
-from .ax_tier import SAMPLE, App, Raw, wait
+from .ax_tier import App, Raw, sample, wait
 
 NAMES = ["AXFocusedUIElementChanged", "AXValueChanged", "AXSelectedTextChanged", "AXTitleChanged", "AXMenuOpened", "AXMenuItemSelected",
          "AXWindowCreated", "AXLayoutChanged", "AXUIElementDestroyed", "AXSelectedChildrenChanged", "AXRowCountChanged"]
@@ -194,7 +194,7 @@ def run(condition: str, app_path: str, out: str, axclient: str, cua_bin: str, se
         def tabs():
             """Two tabs of one helper: only the front one shows, a press lands in it, and a handle of the hidden one is probed."""
             app.ready()
-            binary = os.path.join(app_path, SAMPLE)
+            binary = sample(app_path)
             field, plain = one("kit-field", "AXTextField", "Kit Field"), one("kit-plain", "AXButton", "Kit Plain")
             app.action("focusLeft")
             time.sleep(0.5)
