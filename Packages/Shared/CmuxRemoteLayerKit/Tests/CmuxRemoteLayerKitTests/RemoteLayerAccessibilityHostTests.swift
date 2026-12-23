@@ -63,7 +63,7 @@ struct RemoteLayerAccessibilityHostTests {
     }
 
     /// An assistive app's request to set `attribute`, as AppKit carries it out.
-    private func set(_ attribute: String, _ setter: Selector, to value: Any, on element: NSObject) throws {
+    func set(_ attribute: String, _ setter: Selector, to value: Any, on element: NSObject) throws {
         let kind = try #require(NSClassFromString("NSAccessibilityAttributeAccessorInfo") as? NSObject.Type)
         let accessor = kind.init()
         accessor.perform(NSSelectorFromString("setAttribute:"), with: attribute)
