@@ -274,11 +274,14 @@ struct InlineComposerPlaceModel: Equatable {
 /// The device picker and the folder chip, above the card.
 struct InlineComposerPlaceMenus: View, Equatable {
     let model: InlineComposerPlaceModel
+    /// A start is on its way: neither menu opens. Set on each menu, never around this view, where it
+    /// would be outside what `==` skips.
+    var sending = false
     var probe = "inline"
     let actions: InlineComposerMenuActions
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.actions === rhs.actions && lhs.model == rhs.model && lhs.probe == rhs.probe
+        lhs.actions === rhs.actions && lhs.model == rhs.model && lhs.sending == rhs.sending && lhs.probe == rhs.probe
     }
 
     #if DEBUG
@@ -320,7 +323,7 @@ struct InlineComposerPlaceMenus: View, Equatable {
                     InlineComposerChip(title: name ?? "Choose a folder", systemImage: "folder")
                 }
                 .menuOrder(.fixed)
-                .disabled(model.folders.isEmpty && !model.browses)
+                .disabled(sending || (model.folders.isEmpty && !model.browses))
                 .accessibilityLabel("Folder, \(name ?? "none")")
                 .accessibilityIdentifier("workspaces.inlineComposer.folder")
             }
@@ -352,6 +355,7 @@ struct InlineComposerPlaceMenus: View, Equatable {
                                systemImage: away == nil ? "laptopcomputer" : "exclamationmark.triangle")
         }
         .menuOrder(.fixed)
+        .disabled(sending)
         .accessibilityLabel(away.map { "Mac, \(name), \($0)" } ?? "Mac, \(name)")
         .accessibilityIdentifier("workspaces.inlineComposer.mac")
     }

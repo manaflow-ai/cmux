@@ -805,12 +805,12 @@ struct InlineComposerPlaceRow: View, Equatable {
         let creator = creator
         let sameNames = sameNames
         let actions = actions
+        let sending = sending
         MenuSnapshotHost(same: InlineComposerPlaceModel.same, passesWhileOpen: { $0.mac != $1.mac },
                          read: { InlineTaskComposer.placeModel(creator, sameNames: sameNames) }) { model, _ in
-            InlineComposerPlaceMenus(model: model, probe: InlineTaskComposer.probe(creator), actions: actions)
+            InlineComposerPlaceMenus(model: model, sending: sending, probe: InlineTaskComposer.probe(creator), actions: actions)
                 .equatable()
         }
-        .disabled(sending)
     }
 }
 #endif
