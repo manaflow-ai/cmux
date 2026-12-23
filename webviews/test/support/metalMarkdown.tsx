@@ -169,6 +169,7 @@ export async function gardenPane() {
     await import("../../src/agent-session/acpmux/conversation/helperLinks");
   const { ArtifactContext } = await import("../../src/agent-session/acpmux/conversation/artifactPreview");
   const { ImageViewerContext } = await import("../../src/agent-session/acpmux/conversation/imageViewerContext");
+  const { TurnActionsContext } = await import("../../src/agent-session/acpmux/conversation/turnActions");
   const { setSessionRefResolver, resetSessionRefs } =
     await import("../../src/agent-session/acpmux/conversation/sessionRefs");
   const { rememberSentAnnotations } = await import("../../src/agent-session/acpmux/annotations/annotationModel");
@@ -178,6 +179,16 @@ export async function gardenPane() {
   const open = (id: string) => void opened.push(id);
   const viewed: { src: string; alt: string; path?: string }[] = [];
   const view = (src: string, alt: string, path?: string) => void viewed.push({ src, alt, ...(path && { path }) });
+  /** The pictures the prompts sent, by id; a read of one that is not there fails. */
+  const sent = new Map<string, string>();
+  const read: string[] = [];
+  const actions = {
+    promptImage: async (id: string) => {
+      read.push(id);
+      if (!sent.has(id)) throw new Error("not now");
+      return sent.get(id);
+    },
+  };
   const chats = [
     { sessionId: "chat-beds", title: "Water the beds", harness: "codex", name: "beds" },
   ] as unknown as Parameters<InstanceType<typeof SessionHoverStore>["set"]>[0];
@@ -211,7 +222,9 @@ export async function gardenPane() {
         <HelperLinksContext.Provider value={helpers}>
           <ArtifactContext.Provider value={() => open("panel")}>
             <ImageViewerContext.Provider value={view}>
-              <StartedMentionsContext.Provider value={started}>{transcript}</StartedMentionsContext.Provider>
+              <TurnActionsContext.Provider value={actions}>
+                <StartedMentionsContext.Provider value={started}>{transcript}</StartedMentionsContext.Provider>
+              </TurnActionsContext.Provider>
             </ImageViewerContext.Provider>
           </ArtifactContext.Provider>
         </HelperLinksContext.Provider>
@@ -224,7 +237,59 @@ export async function gardenPane() {
     resetSessionRefs();
     resetLinkStore();
   };
-  return { around, opened, viewed, clear };
+  return { around, opened, viewed, sent, read, clear };
+}
+
+/** A PNG `width` by `height`, as far as its header. */
+export const png = (width: number, height: number): string => {
+  const bytes = Buffer.alloc(33);
+  bytes.write("\x89PNG\r\n\x1a\n\0\0\0\rIHDR", "latin1");
+  bytes.writeUInt32BE(width, 16);
+  bytes.writeUInt32BE(height, 20);
+  return `data:image/png;base64,${bytes.toString("base64")}`;
+};
+
+/** Pictures a prompt sent, as acpmux records them. */
+export const GATE = { id: "gate", mimeType: "image/png", name: "gate.png", width: 640, height: 480 };
+export const BEDS = { id: "beds", mimeType: "image/png", name: "beds.png", width: 1200, height: 300 };
+/** Sent before sizes were recorded. */
+export const SHED = { id: "shed", mimeType: "image/png", name: "shed.png" };
+
+type Picture = { id: string; mimeType: string; name: string; width?: number; height?: number };
+type Sent = { text: string; images?: Picture[]; inlineParts?: Record<string, unknown>[] };
+const words = (text: string) => ({ kind: "text", text });
+export const put = (image: Picture) => ({ kind: "image", ...image, placed: true });
+
+/** One prompt for each way its bubble can hold more than plain words or Markdown. */
+export const PROMPTS: Record<string, Sent> = {
+  "a link in its words": { text: "Read https://example.com/almanac first." },
+  "a picture in its words": {
+    text: "Paint the gate and the shed.",
+    images: [GATE],
+    inlineParts: [words("Paint the gate "), put(GATE), words(" and the shed.")],
+  },
+  "a picture by its Markdown": {
+    text: "Plant **these** beds:",
+    images: [BEDS],
+    inlineParts: [words("Plant **these** beds:"), put(BEDS), words("before June.")],
+  },
+  "pictures beside its words": { text: "Which is better?", images: [GATE, BEDS] },
+  "pictures and no words": {
+    text: "",
+    images: [GATE, BEDS],
+    inlineParts: [
+      { kind: "image", ...GATE },
+      { kind: "image", ...BEDS },
+    ],
+  },
+  "a picture of no known size": { text: "What is this?", images: [SHED] },
+};
+
+/** A chat with a turn for each of `prompts`. */
+export function promptsChat(prompts: readonly Sent[]): SimScenario {
+  const b = new SimBuilder("prompts", "a prompt of each kind");
+  for (const { text, ...more } of prompts) b.prompt(text, 1_000, more).say("Done.").turnEnd();
+  return b.build();
 }
 
 /** A chat with a turn for each of `replies`, each reply whole. */
@@ -279,6 +344,7 @@ export function blockWords(md: readonly MetalBlock[]): string[] {
     switch (block.b) {
       case "p":
       case "h":
+      case "w":
         return [inlineWords(block.i)];
       case "q":
         return blockWords(block.c);
@@ -350,6 +416,22 @@ async function recordOthers(): Promise<Named[]> {
   }
 }
 
+/** Each of PROMPTS as the row the page sends of it. */
+async function recordPrompts(): Promise<Named[]> {
+  const scenario = promptsChat(Object.values(PROMPTS));
+  const pane = await markdownPane(scenario);
+  try {
+    await pane.at(last(scenario));
+    const rows = (await allNear(pane)).filter((row) => row.k === "prompt");
+    return Object.entries(PROMPTS).map(([name, { text }], at) => {
+      const { seq: _, asks: _asked, ...row } = rows[at]!;
+      return { name, text, row: { ...row, id: name, v: 0 } };
+    });
+  } finally {
+    await pane.close();
+  }
+}
+
 /** `posts` with the list numbered from 1. */
 const numbered = (posts: readonly MetalBatch[]): MetalBatch[] =>
   posts.map((post) => ({ ...post, g: post.g - posts[0]!.g + 1 }));
@@ -379,6 +461,7 @@ export async function recordMarkdown() {
     spans: await recordReplies(SPANS),
     nested: await recordReplies(NESTED),
     others: await recordOthers(),
+    prompts: await recordPrompts(),
     stream: await recordStream(),
   };
 }

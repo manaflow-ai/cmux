@@ -57,9 +57,8 @@ await requireBrowserLane("metal-ink.browser.test.ts", async () => {
       const chars: string[] = [];
       let from = 0;
       const put = (to: number, style: number) => {
-        const color = style % 32 ? slot((style % 32) - 1) : PLAIN;
-        const look = `${color}${style & 32 ? " italic" : ""}${style & 64 ? " bold" : ""}`;
-        for (const char of line.slice(from, to)) chars.push(`${char} ${look}`);
+        const color = style ? slot(style - 1) : PLAIN;
+        for (const char of line.slice(from, to)) chars.push(`${char} ${color}`);
         from = to;
       };
       for (let left = runs[next++] ?? 0; left > 0; left -= 1) put(from + runs[next++]!, runs[next++]!);
@@ -126,9 +125,7 @@ await requireBrowserLane("metal-ink.browser.test.ts", async () => {
     expect(answers[0]!.n).toBe(edit.text!.length);
 
     const app = answers.slice(0, 4).map((ink) => painted(ink.at === "" ? edit : reply, ink));
-    // More than one colour in each, a slant and a weight in the Markdown.
     for (const card of app) expect(new Set(card.join("\n").match(/rgb\([^)]*\)/g)).size).toBeGreaterThan(2);
-    expect(app[3]!.join("\n")).toMatch(/ bold(?:\n[^]*)? italic/);
     for (const name of ["dark", "light"]) {
       await page.evaluate((name) => void (document.documentElement.dataset.theme = name), name);
       const colored = "diffs-container [data-line] span[style]";

@@ -105,6 +105,21 @@ export function knownImageSize(src: string): ImageSize | undefined {
   return header;
 }
 
+/// An image's natural size as far as the pane knows it: one the pane measured wins, then the producer's metadata, then
+/// the image's header.
+export function stableImageSize(
+  { id, src, entry }: { id?: string; src?: string; entry?: ImageEntry },
+  meta?: { width?: number; height?: number },
+): ImageSize | undefined {
+  return (
+    (id !== undefined ? sizes.get(`id:${id}`) : undefined) ??
+    (src !== undefined ? sizes.get(`src:${sourceKey(src)}`) : undefined) ??
+    (meta?.width && meta.height ? { width: meta.width, height: meta.height } : undefined) ??
+    entry?.size ??
+    (src !== undefined ? knownImageSize(src) : undefined)
+  );
+}
+
 /// The size a sent image `id` drew at, or that the pane read when it sent it.
 export function knownSentImageSize(id: string): ImageSize | undefined {
   return sizes.get(`id:${id}`) ?? entries.get(id)?.size;
@@ -476,13 +491,7 @@ export function useStableImage(source: StableImageSource, meta?: { width?: numbe
   const src = direct ?? entry?.src;
   const fade = useRef<{ src: string; fresh: boolean }>(undefined);
   if (src !== undefined && fade.current?.src !== src) fade.current = { src, fresh: !hasDrawn(src) };
-  // A size the pane measured wins, then the producer's metadata, then the image's header.
-  const size =
-    (id !== undefined ? sizes.get(`id:${id}`) : undefined) ??
-    (src !== undefined ? sizes.get(`src:${sourceKey(src)}`) : undefined) ??
-    (meta?.width && meta.height ? { width: meta.width, height: meta.height } : undefined) ??
-    entry?.size ??
-    (src !== undefined ? knownImageSize(src) : undefined);
+  const size = stableImageSize({ id, src, entry }, meta);
   const status =
     src !== undefined
       ? "ready"

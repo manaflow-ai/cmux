@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import type { AttachmentSource } from "../attachments";
-import { useT } from "../i18n";
+import { useT, type Translate } from "../i18n";
 import { callHost } from "./attachmentSources";
 
 /// Each app's icon once the host drew it: its data URL. Only answers are kept, for the page's life
@@ -21,8 +21,12 @@ function askIcon(bundleId: string): void {
   if (icons.has(bundleId) || asking.has(bundleId)) return;
   const at = failed.get(bundleId);
   if (at !== undefined && Date.now() - at < ICON_RETRY_MS) return;
+  void drawIcon(bundleId);
+}
+
+function drawIcon(bundleId: string): Promise<void> {
   asking.add(bundleId);
-  void callHost("attachment.sourceIcon", { bundleId })
+  return callHost("attachment.sourceIcon", { bundleId })
     .then((answer) => {
       const src = (answer as { src?: unknown } | null | undefined)?.src;
       return typeof src === "string" && src.startsWith("data:image/png;base64,") ? src : null;
@@ -57,9 +61,16 @@ export function useSourceIcon(bundleId: string | undefined): string | undefined 
   return src;
 }
 
+/// The icon of the app `bundleId` names, asked of the host unless it is known: for a reader that draws no badge itself.
+export async function sourceIcon(bundleId: string): Promise<string | undefined> {
+  if (!icons.has(bundleId)) await drawIcon(bundleId);
+  return icons.get(bundleId);
+}
+
+export const useSourceLabel = (source: AttachmentSource | undefined): string | undefined => sourceLabel(useT(), source);
+
 /// "From Google Chrome", or "From Google Chrome · github.com" for a download; undefined for none.
-export function useSourceLabel(source: AttachmentSource | undefined): string | undefined {
-  const t = useT();
+export function sourceLabel(t: Translate, source: AttachmentSource | undefined): string | undefined {
   if (!source) return undefined;
   return source.site
     ? t("attachment.sourceSite", { name: source.name, site: source.site })

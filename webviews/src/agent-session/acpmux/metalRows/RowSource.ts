@@ -13,7 +13,7 @@ import { Replies, type Words } from "./md/replies";
 import type { Reply } from "./md/reply";
 import { isBubble, projectRow } from "./projectRow";
 import { replace, RowList, type Change } from "./rowList";
-import type { MetalBatch, MetalInk, MetalOp, MetalReply, MetalRow } from "./schema";
+import type { MetalBatch, MetalInk, MetalOp, MetalPic, MetalReply, MetalRow } from "./schema";
 import { split } from "./split";
 import { flipWrap, WRAP, type Wraps } from "./wraps";
 
@@ -26,8 +26,9 @@ export const MOUNTED_CAPTURES = 12;
 /** Transcript rows from the end they are looked for in. */
 const MOUNTED_WITHIN = 200;
 
-/** Numbers of colours sent in one call, about. */
+/** Numbers of colours, and characters of pictures, sent in one call, about. */
 const INK_AT_ONCE = 16_000;
+const PICS_AT_ONCE = 400_000;
 
 /** The action that says a row with `asks` is near the reader. */
 export const NEAR = "near";
@@ -106,8 +107,9 @@ export class RowSource {
   private open = false;
   /** The reader sent a prompt the app was not told of. */
   private sent = false;
-  /** Colours the app asked for and was not sent yet. */
+  /** Colours and pictures the app asked for and was not sent yet. */
   private readonly ink: MetalInk[] = [];
+  private readonly pics: MetalPic[] = [];
 
   constructor(
     private readonly session: string,
@@ -213,6 +215,12 @@ export class RowSource {
   /** The colours of a block of a row go with the next call. */
   coloured(ink: MetalInk): void {
     this.ink.push(ink);
+    this.flushSoon();
+  }
+
+  /** The bytes of a picture go once the rows it is in have the box it is drawn in. */
+  pictured(pic: MetalPic): void {
+    this.pics.push(pic);
     this.flushSoon();
   }
 
@@ -399,7 +407,12 @@ export class RowSource {
         const reply = replies?.get(drawn.id);
         if (reply) {
           delete row.text;
-          row.md = reply.md;
+          const { md = [], over } = reply;
+          const [only] = md;
+          // A prompt's plain words are its `text`; one with no words has no bubble.
+          if (md.length === 1 && only?.b === "w" && typeof only.i === "string") row.text = only.i;
+          else if (md.length || row.k !== "prompt") row.md = md;
+          if (over.length) row.over = over;
           if (reply.asks) row.asks = true;
         }
         const old = kept.get(row.id);
@@ -525,6 +538,7 @@ export class RowSource {
     if (older.length && !this.stale.length)
       this.mount([...this.wanted.filter((one) => this.live.has(one.capture)), ...older]);
     else this.work(until);
+    if (this.pics.length) this.flushSoon();
   }
 
   /** Puts each of `parts`, in order, in place of the pieces it names. */
@@ -607,22 +621,20 @@ export class RowSource {
     // The first list waits for the cards near its end; older ones go in as they are read.
     if (!this.started && this.pieces.slice(-MOUNTED_CAPTURES).some((piece) => piece.waits)) return;
     const ops = this.list.take();
-    if (!ops.length && !this.ink.length && !(this.open && this.whole) && !(this.sent && this.started)) return;
+    const settled = !this.unsure.length && !this.stale.length;
+    const extra: Extra = {
+      ink: firstOf(this.ink, ({ runs }) => runs.length, INK_AT_ONCE),
+      pics: settled ? firstOf(this.pics, ({ data = "" }) => data.length, PICS_AT_ONCE) : undefined,
+    };
+    if (!ops.length && !extra.ink && !extra.pics && !(this.open && this.whole) && !(this.sent && this.started)) return;
     this.started = true;
     this.busy = true;
     this.open = !this.whole;
-    void this.deliver(ops, this.list.length, this.open, this.inkForOne());
-  }
-
-  /** The first of the colours to send, one block's at least. */
-  private inkForOne(): MetalInk[] {
-    let end = 0;
-    for (let size = 0; end < this.ink.length && size < INK_AT_ONCE; end += 1) size += this.ink[end]!.runs.length;
-    return this.ink.splice(0, end);
+    void this.deliver(ops, this.list.length, this.open, extra);
   }
 
   /** `open`: older rows follow (`work`), so the app waits to show these. */
-  private async deliver(ops: MetalOp[], count: number, open: boolean, ink: MetalInk[]): Promise<void> {
+  private async deliver(ops: MetalOp[], count: number, open: boolean, extra: Extra): Promise<void> {
     const parts = split(ops);
     const sent = this.sent || undefined;
     this.sent = false;
@@ -638,7 +650,7 @@ export class RowSource {
           count,
           ops: part,
           ...(sent && at === 0 && { sent }),
-          ...(ink.length > 0 && at === parts.length - 1 && { ink }),
+          ...(at === parts.length - 1 && extra),
         });
       } catch {
         reply = { resync: true };
@@ -658,6 +670,15 @@ export class RowSource {
     this.list.restart();
     this.open = false;
   }
+}
+
+type Extra = Pick<MetalBatch, "ink" | "pics">;
+
+/** Takes the first of `waiting` to send, one at least, `most` of them in all by their `size`; undefined when none waits. */
+function firstOf<One>(waiting: One[], size: (one: One) => number, most: number): One[] | undefined {
+  let end = 0;
+  for (let sum = 0; end < waiting.length && sum < most; end += 1) sum += size(waiting[end]!);
+  return end > 0 ? waiting.splice(0, end) : undefined;
 }
 
 /** Rows that also read `MetalTurnEnv`: a turn's header and its footer. */

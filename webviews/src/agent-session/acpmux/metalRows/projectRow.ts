@@ -100,13 +100,13 @@ function prompt(row: AcpmuxRow, env: MetalEnv, date: AcpmuxRow | undefined): Dra
     label ? [{ id: `${row.id}:note:${at}`, v: 0, k: "note", label, trailing: true } as MetalRow] : [],
   );
   const words = env.markdown?.prompt(row);
-  const press = words && drawWords(bubble, row, words, env);
-  const markdown = words?.markdown;
-  if (markdown) delete bubble.text;
+  if (!words) return { parts: [bubble, ...status, ...under], press: new Map() };
+  const { text, options } = words;
+  const { content, press } = drawWords(bubble, row, words, env);
   return {
     parts: [bubble, ...status, ...under],
     press: new Map(press && [[row.id, press]]),
-    ...(markdown && { words: [{ ...markdown, id: row.id }] }),
+    words: [{ id: row.id, text, content, options, streaming: false, messageAt: row.at }],
   };
 }
 

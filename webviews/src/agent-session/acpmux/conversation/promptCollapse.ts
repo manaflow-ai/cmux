@@ -284,6 +284,13 @@ function bodyPartText(part: PromptContentPart): string | undefined {
 export const drawnBody = (parts: readonly PromptContentPart[], join: PasteJoin) =>
   oneBody(parts, bodyPartText, join, "");
 
+/// The typed part a placed prompt starts with, by its place in its `drawnBody`, past attachments placed before it (as send
+/// reads the prompt's first word): its first word draws as a command when it names one. -1 when a paste starts it.
+export function firstTypedPart(body: readonly { kind: string; text?: string }[]): number {
+  const first = body.findIndex((part) => part.kind === "pasted" || (part.kind === "text" && part.text?.trim() !== ""));
+  return body[first]?.kind === "text" ? first : -1;
+}
+
 /// The parts a recorded prompt draws in its bubble in their order (UserBubble.tsx `hasInterleaved`),
 /// or undefined when it keeps the legacy bands above a bubble of its recorded text. Placed: the pane
 /// marked an attachment so, or text follows an attachment, which the old shape never has. A placed

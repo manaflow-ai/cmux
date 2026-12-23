@@ -20,7 +20,7 @@ scope.onmessage = ({ data: job }) => {
       ? fileThumbnail(job.file)
       : job.kind === "prepare"
         ? prepareImage(job.file)
-        : thumbnailOf(job.image);
+        : thumbnailOf(job.image, job.whole);
   void work.then(
     (value) => scope.postMessage({ id: job.id, value }),
     () => scope.postMessage({ id: job.id, value: undefined }),

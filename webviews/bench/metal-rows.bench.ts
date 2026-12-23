@@ -3,8 +3,11 @@
 // 1,000 and 10,000 rows, then a reply streamed into it. `bun bench/metal-rows.bench.ts`.
 import { AcpmuxDirectClient } from "../src/agent-session/acpmux/direct";
 import { turnViewFrom } from "../src/agent-session/acpmux/conversation/turns";
+import { skillWords } from "../src/agent-session/acpmux/conversation/skillWords";
 import { translatorFor } from "../src/agent-session/acpmux/i18n";
 import type { Capture, MetalEnv } from "../src/agent-session/acpmux/metalRows/drawn";
+import { Pictures } from "../src/agent-session/acpmux/metalRows/pictures";
+import { promptWords } from "../src/agent-session/acpmux/metalRows/promptWords";
 import { RowSource } from "../src/agent-session/acpmux/metalRows/RowSource";
 import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
 import { gardenChunk, gardenRun } from "../test/support/metalBenchChat";
@@ -49,9 +52,14 @@ const markdown: MetalEnv["markdown"] = {
     sessions: undefined,
     opensPanel: true,
     fileIcon: "typed",
+    pictures: new Pictures(
+      { later: (work) => void setTimeout(work), clock: () => performance.now() },
+      () => {},
+      () => {},
+    ),
   },
   reply: {},
-  prompt: () => undefined,
+  prompt: (row) => promptWords(row, { t: base.t, skills: skillWords(undefined), links: {}, view: "inline" }),
 };
 
 async function run(turns: number, open: boolean, blocks: boolean) {

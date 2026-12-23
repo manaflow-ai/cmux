@@ -2,85 +2,49 @@
 // (inkPool.ts), as numbers. The app draws a block plain until they come, so nothing waits for them.
 import { highlightsCode } from "../conversation/highlightLimits";
 import type { InkAsk } from "./asked";
+import { Asks, SLICE_MS, type AskPorts } from "./asks";
 import type { Coloured } from "./inkPool";
 import { blockAt } from "./md/place";
 import type { MetalInk, MetalRow } from "./schema";
 
-/** Blocks in work at once: the page's own cards wait in the same two workers. */
-const AT_ONCE = 4;
-/** Work done in one go before the page gets its turn back. */
-const SLICE_MS = 1;
 /** Past it a block stays plain: a worker's job has 2 s (highlightWatchdog.ts), and there may be others before it. */
 const GIVE_UP_MS = 10_000;
 
-export type InkPorts = {
-  find: (id: string) => MetalRow | undefined;
-  later: (work: () => void) => void;
-  clock: () => number;
-  send: (ink: MetalInk) => void;
-};
+export type InkPorts = AskPorts & { find: (id: string) => MetalRow | undefined; send: (ink: MetalInk) => void };
 
 type Code = { text: string; colour: ((signal: AbortSignal) => Promise<Coloured[] | undefined>) | undefined };
 
-const placeOf = ({ id, at }: InkAsk) => `${at} ${id}`;
-
 export class Ink {
-  private wanted: InkAsk[] = [];
-  private readonly inWork = new Set<string>();
-  /** The wait for each block in work. */
-  private readonly waits = new Set<AbortController>();
-  private queued = false;
-  private stopped = false;
+  private readonly asks: Asks<InkAsk>;
   private readonly styles = new Styles();
 
-  constructor(private readonly ports: InkPorts) {}
+  constructor(private readonly ports: InkPorts) {
+    this.asks = new Asks(
+      ports,
+      ({ id, at }) => `${at} ${id}`,
+      (ask, signal) => this.answer(ask, signal),
+      GIVE_UP_MS,
+    );
+  }
 
   /** What the app wants now, the nearest first, in place of what it wanted before. */
   ask(wanted: readonly InkAsk[]): void {
-    this.wanted = wanted.filter((one) => !this.inWork.has(placeOf(one)));
-    this.start();
+    this.asks.ask(wanted);
   }
 
   stop(): void {
-    this.stopped = true;
-    this.wanted = [];
-    for (const wait of this.waits) wait.abort();
+    this.asks.stop();
   }
 
-  private start(): void {
-    if (this.queued || !this.wanted.length) return;
-    this.queued = true;
-    this.ports.later(() => {
-      this.queued = false;
-      const until = this.ports.clock() + SLICE_MS;
-      while (this.wanted.length && this.inWork.size < AT_ONCE) {
-        if (this.ports.clock() > until) return this.start();
-        void this.answer(this.wanted.shift()!);
-      }
-    });
-  }
-
-  private async answer(ask: InkAsk): Promise<void> {
-    const place = placeOf(ask);
+  private async answer(ask: InkAsk, signal: AbortSignal): Promise<void> {
     const code = codeOf(this.ports.find(ask.id), ask.at);
     let runs: number[] = [];
-    if (code?.colour) {
-      const wait = new AbortController();
-      const limit = setTimeout(() => wait.abort(), GIVE_UP_MS);
-      this.waits.add(wait);
-      this.inWork.add(place);
-      try {
-        runs = await this.read((await code.colour(wait.signal)) ?? []);
-      } catch {
-        // It stays plain, as its card on the page does.
-      }
-      clearTimeout(limit);
-      this.waits.delete(wait);
-      this.inWork.delete(place);
+    try {
+      runs = await this.read((await code?.colour?.(signal)) ?? []);
+    } catch {
+      // It stays plain, as its card on the page does.
     }
-    if (this.stopped) return;
     this.ports.send({ ...ask, n: code?.text.length ?? 0, runs });
-    this.start();
   }
 
   /** Each line's stretches of one style, a slice at a time. */
@@ -115,10 +79,10 @@ function codeOf(row: MetalRow | undefined, at: string): Code | undefined {
   };
 }
 
-const ITALIC = 32;
-const BOLD = 64;
-
-/** A token's style as a number: its slot of the terminal palette from 1 (0 is the plain text), italic, bold. */
+/**
+ * A token's style as a number: its slot of the terminal palette from 1 (0 is the plain text). Pierre names a slant and a
+ * weight too, but by `light-dark()`, which CSS has for colours alone: no card draws them.
+ */
 class Styles {
   /** By the token's CSS, of which a theme has a few dozen (syntax-theme.ts). */
   private readonly known = new Map<string, number>();
@@ -154,8 +118,6 @@ class Styles {
     if (style === undefined) {
       const slot = /--diffs-token-dark:\s*var\(--agent-ansi-(\d+)/.exec(css)?.[1];
       style = slot === undefined ? 0 : Number(slot) + 1;
-      if (/--diffs-token-dark-font-style:\s*italic/.test(css)) style += ITALIC;
-      if (/--diffs-token-dark-font-weight:\s*bold/.test(css)) style += BOLD;
       this.known.set(css, style);
     }
     return style;

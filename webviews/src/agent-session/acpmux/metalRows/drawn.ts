@@ -4,7 +4,8 @@ import type { Translate } from "../i18n";
 import type { TranscriptView } from "../conversation/transcriptView";
 import { chooseDisclosure, disclosureOpen, type DisclosureLinks } from "../conversation/transcriptDisclosureModel";
 import type { ReferenceScope } from "../conversation/bareReferences";
-import type { DrawnMarkdown, WordOptions } from "../conversation/markdownReads";
+import type { WordOptions } from "../conversation/markdownReads";
+import type { PromptContent } from "./md/prompt";
 import type { MarkdownEnv } from "./md/reading";
 import type { Words } from "./md/replies";
 import type { MetalRow } from "./schema";
@@ -31,13 +32,20 @@ export type MetalTurnEnv = {
 export type MetalMarkdown = {
   env: MarkdownEnv;
   reply: WordOptions;
-  /** A prompt's words; undefined for one that has anything else in its bubble. */
+  /** What a prompt draws; undefined for one with something the rows have no shape for: only its words are sent. */
   prompt: (row: AcpmuxRow) => PromptWords | undefined;
 };
 
-/** `markdown`: they are written in it; else they are drawn as they are. `head`: they are so long that only this much of them
- * is drawn while the prompt is folded, which it always can be. */
-export type PromptWords = { text: string; markdown?: Omit<DrawnMarkdown, "place">; head?: () => string };
+export type PromptWords = {
+  /** What a copy writes. */
+  text: string;
+  options: WordOptions;
+  /** `folded`: as it is while the prompt is folded. */
+  content: (folded: boolean) => PromptContent;
+  /** How it folds: not at all, when it is taller than a folded prompt, or whatever it measures: it is so long that only its
+   * start is drawn then. */
+  folds: "never" | "tall" | "always";
+};
 
 /** The page state every row's words and open lines are read from, the same the components read. */
 export type MetalEnv = {

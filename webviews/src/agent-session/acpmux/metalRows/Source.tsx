@@ -21,12 +21,13 @@ import { SubagentClockContext } from "../subagents/subagentGroupModel";
 import { drawnNow, drawnPulse, subscribeDrawnNow } from "../transcript/drawnNow";
 import { SessionCwdContext } from "../turnChanges/sessionRows";
 import { useAppKeys } from "./appKeys";
-import { onMetalPress, onMetalInk } from "./asked";
+import { onMetalPress, onMetalInk, onMetalPics } from "./asked";
 import { CapturedRow, type Reads } from "./CapturedRow";
 import type { Capture, MetalEnv, MetalTurnEnv } from "./drawn";
 import { Ink } from "./ink";
 import { RowSource } from "./RowSource";
 import { useOverTranscriptReport } from "./overTranscript";
+import { Pictures } from "./pictures";
 import { pressCaptured } from "./press";
 import { METAL_ROWS_OP, type MetalBatch, type MetalReply } from "./schema";
 import { subscribeAnswers, useMetalMarkdown } from "./metalMarkdown";
@@ -85,7 +86,17 @@ export default function Source(props: SourceProps) {
         Date.now(),
       ),
   );
-  const env = useMetalEnv(props);
+  const [pictures] = useState(
+    () =>
+      new Pictures(
+        { later: laterPort(), clock: () => performance.now() },
+        (pic) => source.pictured(pic),
+        () => source.answered(),
+      ),
+  );
+  const { promptImage } = useContext(TurnActionsContext);
+  useLayoutEffect(() => pictures.readBy(promptImage), [pictures, promptImage]);
+  const env = useMetalEnv(props, pictures);
   // The rows as the transcript shows them: it draws a chunk of the running turn that the pane does not.
   const update = useEffectEvent(() =>
     source.update(drawnNow(rows), {
@@ -114,7 +125,7 @@ export default function Source(props: SourceProps) {
     };
   }, [source]);
   const words = env.markdown?.env;
-  const pressWords = useWordPress();
+  const pressWords = useWordPress(pictures);
   const annotations = useSentAnnotationsVersion();
   useEffect(() => source.answered(), [source, annotations]);
   useEffect(() => (words ? subscribeAnswers(words.sessions, () => source.answered()) : undefined), [source, words]);
@@ -151,6 +162,13 @@ export default function Source(props: SourceProps) {
       ink.stop();
     };
   }, [source]);
+  useEffect(() => {
+    const quiet = onMetalPics((wanted) => pictures.ask(wanted));
+    return () => {
+      quiet();
+      pictures.stop();
+    };
+  }, [pictures]);
   return (
     // A running line read here hears the chunks the transcript's own hears.
     <LiveLinePulseContext.Provider value={pulse}>
@@ -177,9 +195,9 @@ export default function Source(props: SourceProps) {
 const recordsOf = (client: SourceProps["client"]) => (id: string) => client?.current?.rowSeq(id);
 
 /// What the rows' components read around them, for the rows drawn without one (projectRow.ts).
-function useMetalEnv(props: SourceProps): Omit<MetalEnv, "folds" | "turnOpen" | "toggleTurn"> {
+function useMetalEnv(props: SourceProps, pictures: Pictures): Omit<MetalEnv, "folds" | "turnOpen" | "toggleTurn"> {
   const { sessionId, client } = props;
-  const words = useMetalMarkdown(props);
+  const words = useMetalMarkdown(props, pictures);
   const t = useT();
   const language = usePaneLanguage();
   const view = useTranscriptView(sessionId);

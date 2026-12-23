@@ -12,6 +12,7 @@ import { parseMarkdown, type MdBlock } from "../conversation/markdownModel";
 import { agentRef, resolveSessionRef } from "../conversation/sessionRefs";
 import { copyTable, tableMarkdown } from "../conversation/tableFormats";
 import { TurnActionsContext } from "../conversation/turnActions";
+import { useT } from "../i18n";
 import { openAppLink } from "../links";
 import { openNeedsYou } from "../needsYou/links";
 import { useStartedMentions } from "../started/startedSessionCardModel";
@@ -20,17 +21,19 @@ import { blockAt } from "./md/place";
 import type { Reply } from "./md/reply";
 import type { MetalBlock } from "./md/schema";
 import { openPicture } from "./openPicture";
+import type { Pictures } from "./pictures";
 
 type Fence = Extract<MetalBlock, { b: "c" }>;
 
 /// Runs `action`, of the words `reply`; false when it is no action of a Markdown.
-export function useWordPress(): (action: string, reply: Reply | undefined) => boolean {
+export function useWordPress(pictures: Pictures): (action: string, reply: Reply | undefined) => boolean {
   const subsessions = useContext(SubsessionContext);
   const mentions = useStartedMentions();
   const helpers = useHelperLinks();
   const openArtifact = useContext(ArtifactContext);
   const openImage = useContext(ImageViewerContext);
   const { showCall } = useContext(TurnActionsContext);
+  const t = useT();
   const openChat = subsessions?.openSender ?? subsessions?.open;
   return (action, reply) => {
     // A card's corner Copy: its message as it was written.
@@ -75,6 +78,12 @@ export function useWordPress(): (action: string, reply: Reply | undefined) => bo
       case "picture":
         if (openImage) void openPicture(rest, reply?.md, openImage);
         return true;
+      case "pic":
+        if (openImage) void pictures.open(rest, t, openImage);
+        return true;
+      case "again":
+        pictures.retry(rest);
+        return true;
       case "block": {
         const [place = "", what] = rest.split(":");
         const block = reply && blockAt(reply.md, place);
@@ -109,6 +118,8 @@ function tableOf({ words }: Reply, drawn: MetalBlock) {
     else if (block.type === "blockquote") block.children.forEach(read);
     else if (block.type === "list") for (const item of block.items) item.children.forEach(read);
   };
-  parseMarkdown(words.text, { messageAt: words.messageAt, commonmark: words.options.commonmark }).forEach(read);
+  const { text, content, messageAt, options } = words;
+  const markdown = content ? content.flatMap((part) => (part.type === "markdown" ? [part.text] : [])) : [text];
+  for (const one of markdown) parseMarkdown(one, { messageAt, commonmark: options.commonmark }).forEach(read);
   return written[shown.indexOf(drawn)];
 }
