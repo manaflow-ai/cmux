@@ -89,19 +89,19 @@ extension MacAgentPanePresenter {
             if shape.headed {
                 var name = DisplayBuilder()
                 name.append(shape.label, font: label, color: MacColor.codeText.index)
-                text.glyphs += TextLayoutEngine.layout(name, fonts: context.fonts, left: col.left + 46.5, top: top + 12.75,
+                text.glyphs += TextLayoutEngine.layout(name, fonts: context.fonts, left: col.left + 47, top: top + 12.75,
                                                        width: 300, lineHeight: .page(20), wrap: false).glyphs
                 icons.append(PlacedIcon(rect: CGRect(x: col.left + 21, y: top + 14.75, width: 16, height: 16),
                                         name: MacAgentPaneMarks.icon("code"), color: MacColor.codeText.index))
             }
-            // `cornerAction()`: a 26 px button around each 16 px glyph, radius 6, the pane's hover and pressed fills. A
+            // `cornerAction()`: a 26 px button around each 16 px glyph, radius 9, the pane's hover and pressed fills. A
             // header's Copy ends 18 in from the card; a corner's 6, centred on the first line.
             let copy = shape.headed ? CGRect(x: col.right - 44, y: top + 9.75, width: 26, height: 26)
                 : CGRect(x: col.right - 32, y: top + shape.lineHeight / 2, width: 26, height: 26)
             func button(_ rect: CGRect, icon: String, color: MacColor, action: String, name: String, block place: String? = nil) {
                 icons.append(PlacedIcon(rect: rect.insetBy(dx: 5, dy: 5), name: MacAgentPaneMarks.icon(icon), color: color.index,
                                         revealsOnHover: !shape.headed))
-                controls.append(PlacedControl(rect: rect, action: place.map { "block:\($0):\(action)" } ?? "\(action):\(block.extra)", label: name, radius: 6,
+                controls.append(PlacedControl(rect: rect, action: place.map { "block:\($0):\(action)" } ?? "\(action):\(block.extra)", label: name, radius: 9,
                                               hover: MacColor.controlHover.index, pressed: MacColor.controlPressed.index))
             }
             // The fence's opening offset in its message (`extra`; a snapshot rebases `start` to the block).

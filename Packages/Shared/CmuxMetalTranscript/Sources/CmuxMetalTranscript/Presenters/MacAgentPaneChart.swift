@@ -11,6 +11,8 @@ extension MacAgentPanePresenter {
         static let bar: CGFloat = 28, before: CGFloat = 10, after: CGFloat = 6, gap: CGFloat = 4, radius: Float = 8
         /// A button: 6 beside its word, or its 14 px icon, and 2 over and under its line.
         static let side: CGFloat = 6, icon: CGFloat = 14, tool: CGFloat = 26.75
+        /// How far an icon is under its button's top: it stands on the words' baseline.
+        static let drop: CGFloat = 3
         static let least: CGFloat = 120, pad: CGFloat = 12
         /// The picture stands on a line's baseline: under it is the rest of that line.
         static let under: CGFloat = 6.75
@@ -49,16 +51,11 @@ extension MacAgentPanePresenter {
     func chart(_ chart: RichChart, _ failure: String, y: CGFloat, left: CGFloat, width: CGFloat, context: BlockLayoutContext) -> LaidBlock {
         let box = chartBox(chart, failure, width: width, context: context), card = CGRect(x: left, y: y, width: width, height: box.height)
         var drawn = DrawnPieces()
-        // The bar's fill lies over the ring.
-        if chart.showsSource {
-            // The source's own ring closes the card.
-            for x in [card.minX, card.maxX - 1] where box.height > Chart.bar {
-                drawn.rects.append(PlacedRect(rect: CGRect(x: x, y: y + Chart.bar, width: 1, height: box.height - Chart.bar), color: MacColor.cardRing.index))
-            }
-        } else {
-            drawn.rects.append(PlacedRect(rect: card, color: TranscriptPalette.clear, radius: Chart.radius, strokeWidth: 1, strokeColor: MacColor.cardRing.index))
-        }
         drawn.rects.append(PlacedRect(rect: CGRect(x: left, y: y, width: width, height: Chart.bar), color: MacColor.card.index, radius: Chart.radius, corners: 3))
+        // The ring shows through the bar's fill. Over the source it has no foot: that is the source's own, one pixel down (it draws over this).
+        let ring = CGRect(x: left, y: y, width: width, height: box.height + (chart.showsSource ? 1 : 0))
+        drawn.rects.append(PlacedRect(rect: ring, color: TranscriptPalette.clear, radius: Chart.radius, corners: chart.showsSource ? 3 : 15, strokeWidth: 1,
+                                      strokeColor: MacColor.editCardEdge.index))
         let start = chartTools(chart, top: y, right: card.maxX - Chart.after, context: context, into: &drawn)
         drawn.glyphs += ellipsized(chart.label, font: faces.bar.regular, color: MacColor.chartInk.index, left: left + Chart.before, top: y + (Chart.bar - faces.bar.line) / 2,
                                    width: max(0, start - left - Chart.before), line: faces.bar.line, context: context).glyphs
@@ -86,7 +83,7 @@ extension MacAgentPanePresenter {
             let button = CGRect(x: x, y: top + (Chart.bar - Chart.tool) / 2, width: width, height: Chart.tool)
             x = button.maxX + Chart.gap
             if let icon = tool.icon {
-                drawn.icons.append(PlacedIcon(rect: CGRect(x: button.midX - Chart.icon / 2, y: button.midY - Chart.icon / 2, width: Chart.icon, height: Chart.icon),
+                drawn.icons.append(PlacedIcon(rect: CGRect(x: button.midX - Chart.icon / 2, y: button.minY + Chart.drop, width: Chart.icon, height: Chart.icon),
                                               name: icon, color: MacColor.text.index))
             } else {
                 var words = DisplayBuilder()
@@ -95,7 +92,7 @@ extension MacAgentPanePresenter {
                                                         lineHeight: .page(faces.bar.line), wrap: false).glyphs
             }
             drawn.controls.append(PlacedControl(rect: button, action: "block:\(chart.place):\(tool.id)", label: tool.label, radius: 4,
-                                                hover: MacColor.cardRing.index, pressed: MacColor.cardRing.index))
+                                                hover: MacColor.editCardEdge.index, pressed: MacColor.editCardEdge.index))
         }
         return start
     }

@@ -301,13 +301,15 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
     }
 
     /// One block's slice of a card (fill `--cv-codeblock-bg`, 1 px inset ring, radius 12): the ring as the outer
-    /// shape and the fill inset 1 px on its sides, and on its top and bottom where the card starts and ends.
+    /// shape and the fill inset 1 px on its sides, and on its top and bottom where the card starts and ends. `hangs`: under a
+    /// chart's bar, inside that card's own ring, which shows through this one's.
     func card(_ outer: CGRect, top: Bool, bottom: Bool, hangs: Bool = false) -> [PlacedRect] {
         let corners: UInt8 = (top && !hangs ? 3 : 0) | (bottom ? 12 : 0), radius: Float = hangs ? 8 : 12
         let inner = CGRect(x: outer.minX + 1, y: outer.minY + (top ? 1 : 0), width: outer.width - 2,
                            height: outer.height - (top ? 1 : 0) - (bottom ? 1 : 0))
-        return [PlacedRect(rect: outer, color: MacColor.cardRing.index, radius: corners == 0 ? 0 : radius, corners: corners),
-                PlacedRect(rect: inner, color: MacColor.card.index, radius: corners == 0 ? 0 : radius - 1, corners: corners)]
+        let fill = [PlacedRect(rect: outer, color: (hangs ? MacColor.ringTwice : .cardRing).index, radius: corners == 0 ? 0 : radius, corners: corners),
+                    PlacedRect(rect: inner, color: MacColor.card.index, radius: corners == 0 ? 0 : radius - 1, corners: corners)]
+        return hangs && top ? fill + [PlacedRect(rect: CGRect(x: inner.minX, y: outer.minY, width: inner.width, height: 1), color: MacColor.cardRing.index)] : fill
     }
 
     /// `plain`: its links are drawn already.

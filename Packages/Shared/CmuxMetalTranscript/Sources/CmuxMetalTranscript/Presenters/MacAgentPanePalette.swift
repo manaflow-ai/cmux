@@ -50,6 +50,8 @@ enum MacColor: UInt8, CaseIterable {
     case tableTools, bubbleCodeBackground
     /// What a chart's bar says it is (`.cv-diagram__lang`: 70 % of the text).
     case chartInk
+    /// Two rings on one pixel: a chart's card's and its source's.
+    case ringTwice
     /// The rule over what came since the reader looked (unread.css `--unread-accent`: the theme's accent).
     case unread
 
@@ -144,6 +146,8 @@ enum MacAgentPanePalette {
             colors[Int(ColorRole.background.rawValue)] = background
         }
         colors[Int(ColorRole.imageFill.rawValue)] = colors[Int(MacColor.card.rawValue)]
+        let ring = colors[Int(MacColor.cardRing.rawValue)], edge = colors[Int(MacColor.editCardEdge.rawValue)]
+        colors[Int(MacColor.ringTwice.rawValue)] = RGBA(edge.r * edge.a + ring.r * (1 - edge.a), edge.g * edge.a + ring.g * (1 - edge.a), edge.b * edge.a + ring.b * (1 - edge.a))
         colors[Int(ColorRole.text.rawValue)] = colors[Int(MacColor.text.rawValue)]
         // The pane's `::selection`: the theme's colour fit to what the selection's ends sit on (MacAgentPaneSelection).
         let rgb = { (color: RGBA) in MacAgentPaneSelection.RGB(r: Double(color.r), g: Double(color.g), b: Double(color.b)) }

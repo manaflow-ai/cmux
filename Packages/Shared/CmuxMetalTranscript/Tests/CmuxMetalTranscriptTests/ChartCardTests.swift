@@ -61,6 +61,8 @@ struct ChartCardTests {
         #expect(block.controls.filter { !$0.label.isEmpty }.map(\.label) == ["Code", "Expand", "Save"])
         let bar = try #require(block.controls.first { $0.label == "Save" }).rect, picture = try #require(block.controls.first { $0.label.isEmpty })
         #expect(picture.action == "block:1:expand" && picture.rect.minY >= bar.maxY && picture.rect.height == 120)
+        // An icon stands on the words' baseline, 3 under its button's top.
+        #expect(block.icons.map { $0.rect.minY - bar.minY } == [3, 3])
     }
 
     /// The source, once the reader opens it or when there is no picture, stands under the bar as the card's lower part.
@@ -76,6 +78,18 @@ struct ChartCardTests {
         #expect(foot == blocks[2].y && top.rect.minY == 0 && top.rect.minX == bar.minX && top.rect.width == bar.width)
         #expect(top.radius == 0 && last.radius == 8 && last.corners == 12)
         #expect(Double(blocks[1].block.height - bar.maxY) == (failed ? 38.75 : 0))
+        // The card's ring goes round the bar and down beside the reason; its foot is the source's, one line between the two.
+        let ring = try #require(blocks[1].block.rects.first { $0.strokeWidth == 1 })
+        #expect(ring.corners == 3 && ring.rect.minY == bar.minY && ring.rect.maxY == blocks[1].block.height + 1)
+        let line = try #require(blocks[2].block.rects.last)
+        #expect(line.rect == CGRect(x: top.rect.minX + 1, y: 0, width: top.rect.width - 2, height: 1) && line.color == MacColor.cardRing.index)
+    }
+
+    /// Under the bar two rings lie on each other at the card's sides and its foot (webviews at 1x: 197 of 255 in light, 80 in dark, where one
+    /// is 219 and 61).
+    @Test(arguments: [(false, 197), (true, 80)]) func itsRingsAreDrawnTwice(dark: Bool, level: Int) {
+        let color = MacAgentPanePresenter().palette(dark: dark)[MacColor.ringTwice.index]
+        #expect(abs(Int((color.r * 255).rounded()) - level) <= 1 && color.a == 1, "\(color)")
     }
 
     /// A copy across a chart writes its source as a fence, whichever of the two shows; the page's own leaves the drawing out.
