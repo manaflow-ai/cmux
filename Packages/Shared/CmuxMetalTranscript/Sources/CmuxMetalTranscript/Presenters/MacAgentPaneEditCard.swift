@@ -33,6 +33,13 @@ extension MacAgentPanePresenter {
         let inner = CGRect(x: col.left + 1, y: top + 1, width: outer.width - 2, height: outer.height - (closes ? 2 : 1))
         var rects = [PlacedRect(rect: outer, color: MacColor.cardRing.index, radius: 10, corners: closes ? 15 : 3),
                      PlacedRect(rect: inner, color: MacColor.editCard.index, radius: 9, corners: closes ? 15 : 3)]
+        // All of the head opens the card, and has a wash under what it says while the pointer is on it (turnChanges.css
+        // `.acpmux-edited-head[data-interactive]:hover`); on Undo it has none.
+        let alone = closes && file == nil
+        var wash = PlacedRect(rect: CGRect(x: inner.minX, y: inner.minY, width: inner.width, height: head - (alone ? 2 : 1)), color: MacColor.controlHover.index,
+                              radius: 9, corners: alone ? 15 : 3)
+        wash.pointed = (.control(0), true)
+        rects.append(wash)
         rects += file?.rects ?? []
         let mid = top + head / 2
         let box = CGRect(x: col.left + 11.5, y: mid - 20, width: 40, height: 40)
@@ -77,20 +84,19 @@ extension MacAgentPanePresenter {
             icons.append(PlacedIcon(rect: CGRect(x: button.maxX - 19, y: button.midY - 7, width: 14, height: 14),
                                     name: MacAgentPaneMarks.icon("action.undo"), color: MacColor.text.index))
         }
-        // Undo (UndoButton; a glyph alone keeps its name) and the card's disclosure (the whole header opens the diff,
-        // EditedFilesCard.tsx).
-        var controls = [
-            PlacedControl(rect: button, action: "undo", label: undoWords, radius: 6, hover: MacColor.controlHover.index,
-                          pressed: MacColor.controlPressed.index),
-            PlacedControl(rect: CGRect(x: col.right - 36.5, y: mid - 14, width: 28, height: 28), action: "toggle",
-                          label: Self.counted(parts), radius: 6, hover: MacColor.controlHover.index, pressed: MacColor.controlPressed.index),
-        ]
-        if fit == .glyph { controls[0] = controls[0].named() }
+        // Its disclosure (EditedFilesCard.tsx: the whole head, whose chevron lights), and over it Undo (UndoButton; a glyph alone
+        // keeps its name).
+        var controls = [openingLine(CGRect(x: col.left, y: top, width: width, height: head), label: Self.counted(parts), lit: icons[1].rect)]
+        if undoes {
+            let press = PlacedControl(rect: button, action: "undo", label: undoWords, radius: corner(on: 28), hover: MacColor.controlHover.index,
+                                      pressed: MacColor.controlPressed.index)
+            controls.append(fit == .glyph ? press.named() : press)
+        }
         // Its line is the file's name, cut to the card; the pointer's rest on it brings up all of its path.
         let path = Self.editPath(item)
         let named = path.isEmpty ? [] : [PlacedTip(rect: CGRect(x: textLeft, y: wordsTop, width: titleWidth, height: 20), words: path)]
         return finish(text, height: file?.height ?? top + head, rects: rects, icons: icons + (file?.icons ?? []),
-                      controls: controls.dropFirst(undoes ? 0 : 1) + (file?.controls ?? []), tips: named + (file?.tips ?? []))
+                      controls: controls + (file?.controls ?? []), tips: named + (file?.tips ?? []))
     }
 
     /// What VoiceOver calls an edit's disclosure: its name and the lines added and removed, which copy leaves out of its text.

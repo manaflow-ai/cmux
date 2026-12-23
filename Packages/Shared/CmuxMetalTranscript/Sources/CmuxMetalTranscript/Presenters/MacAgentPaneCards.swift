@@ -139,12 +139,13 @@ extension MacAgentPanePresenter {
             if x + width > col.right - 12 + 0.001, x > textLeft { x = textLeft; y += 36 }
             // Drawn on whole points, as a browser snaps a box's edges to pixels.
             let frame = CGRect(x: x.rounded(), y: y, width: (x + width).rounded() - x.rounded(), height: 28)
-            rects.append(primary ? PlacedRect(rect: frame, color: MacColor.actionFill.index, radius: 6)
-                                 : PlacedRect(rect: frame, color: TranscriptPalette.clear, radius: 6, strokeWidth: 1,
+            let radius = corner(on: 28)
+            rects.append(primary ? PlacedRect(rect: frame, color: MacColor.actionFill.index, radius: radius)
+                                 : PlacedRect(rect: frame, color: TranscriptPalette.clear, radius: radius, strokeWidth: 1,
                                               strokeColor: MacColor.controlLine.index))
             glyphs += line(spec[1], font: caption, color: primary ? .actionInk : .text, left: x + 9, top: y + 5,
                            width: width, height: 18).glyphs
-            controls.append(PlacedControl(rect: frame, action: spec[0], label: spec[1], radius: 6,
+            controls.append(PlacedControl(rect: frame, action: spec[0], label: spec[1], radius: radius,
                                           hover: primary ? MacColor.actionFillHover.index : MacColor.controlHover.index,
                                           pressed: primary ? MacColor.actionFillHover.index : MacColor.controlPressed.index))
             x += width + 8
@@ -178,8 +179,7 @@ extension MacAgentPanePresenter {
         let close = CGRect(x: col.right - 24, y: cardTop + 4, width: 20, height: 20)
         icons.append(PlacedIcon(rect: close.insetBy(dx: 3, dy: 3), name: MacAgentPaneMarks.icon("action.close"),
                                 color: MacColor.muted.index))
-        controls.append(PlacedControl(rect: close, action: "dismiss", label: "Close", radius: 6,
-                                      hover: MacColor.controlHover.index, pressed: MacColor.controlPressed.index).named())
+        controls.append(iconButton(close, action: "dismiss", label: "Close"))
         return LaidBlock(height: cardBottom + 11, glyphs: glyphs, rects: rects, icons: icons, lines: [], text: "",
                          links: [], linkRanges: [], imageFrame: nil, controls: controls)
     }
@@ -209,8 +209,7 @@ extension MacAgentPanePresenter {
             icons.append(PlacedIcon(rect: CGRect(x: frame.minX + (narrow ? 0 : 4), y: frame.midY - glyph / 2, width: glyph, height: glyph),
                                     name: MacAgentPaneMarks.icon(parts[1]), color: MacColor.muted.index))
             icons[icons.count - 1].isOffered = !visible
-            controls.append(PlacedControl(rect: frame, action: parts[0], label: parts.count > 2 ? parts[2] : Self.footerLabel(parts[0]), radius: 6,
-                                          hover: MacColor.controlHover.index, pressed: MacColor.controlPressed.index).named())
+            controls.append(iconButton(frame, action: parts[0], label: parts.count > 2 ? parts[2] : Self.footerLabel(parts[0])))
             x = frame.maxX
         }
         return LaidBlock(height: top + 21 + bottom, glyphs: [], rects: [], icons: icons, lines: [], text: "", links: [],

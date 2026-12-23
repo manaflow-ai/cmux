@@ -95,9 +95,7 @@ extension MacAgentPanePresenter {
             let glyph = CGRect(x: button.x - button.size / 2, y: mid - button.size / 2, width: button.size, height: button.size)
             icons.append(PlacedIcon(rect: glyph, name: MacAgentPaneMarks.icon(button.icon), color: button.color.index))
             let side = button.action.hasPrefix("open-changes:") ? 26 : fit.button
-            controls.append(PlacedControl(rect: CGRect(x: button.x - side / 2, y: mid - 13, width: side, height: 26), action: button.action,
-                                          label: button.label, radius: 6, hover: MacColor.controlHover.index,
-                                          pressed: MacColor.controlPressed.index).named())
+            controls.append(iconButton(CGRect(x: button.x - side / 2, y: mid - 13, width: side, height: 26), action: button.action, label: button.label))
         }
         // All of a name that is cut.
         let tips = long > fit.name ? [PlacedTip(rect: CGRect(x: nameLeft, y: top + head + 6, width: fit.name, height: 20), words: name)] : []

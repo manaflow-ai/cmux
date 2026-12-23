@@ -52,7 +52,7 @@ extension MacAgentPanePresenter {
                               left: left, top: top, width: max(0, right - left), context: context)
         if let words = hit.count { put(words, ageFont, x: min(right, left + text.maxLineWidth) + Found.after) }
         if let press = hit.press {
-            drawn.controls.append(PlacedControl(rect: row, action: press, label: hit.title, radius: 9, hover: MacColor.controlHover.index, pressed: MacColor.controlHover.index).named())
+            drawn.controls.append(PlacedControl(rect: row, action: press, label: hit.title, radius: corner(on: row.height), hover: MacColor.controlHover.index, pressed: MacColor.controlHover.index).named())
         }
         var foot = row.maxY
         if block.flags.contains(.lastInItem) {

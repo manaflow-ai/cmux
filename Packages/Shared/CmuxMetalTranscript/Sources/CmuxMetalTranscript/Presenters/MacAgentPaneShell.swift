@@ -55,8 +55,7 @@ extension MacAgentPanePresenter {
         if hasOutput {
             let copy = CGRect(x: end.x - 8, y: end.y - 8, width: 16, height: 16)
             icons.append(PlacedIcon(rect: copy, name: MacAgentPaneMarks.icon("action.copy"), color: MacColor.codeActions.index))
-            controls.append(PlacedControl(rect: copy.insetBy(dx: -5, dy: -5), action: "copy-shell", label: "Copy", radius: 6,
-                                          hover: MacColor.controlHover.index, pressed: MacColor.controlPressed.index).named())
+            controls.append(iconButton(copy.insetBy(dx: -5, dy: -5), action: "copy-shell", label: "Copy"))
         }
         if let wraps {
             let button = wrapButton(at: CGPoint(x: end.x - (hasOutput ? 26 : 0), y: end.y), wraps: wraps)
@@ -88,8 +87,7 @@ extension MacAgentPanePresenter {
         let glyph = CGRect(x: middle.x - 8, y: middle.y - 8, width: 16, height: 16)
         return (PlacedIcon(rect: glyph, name: MacAgentPaneMarks.icon("text.wrap"), color: (wraps ? MacColor.text : .codeActions).index,
                            revealsOnHover: true),
-                PlacedControl(rect: glyph.insetBy(dx: -5, dy: -5), action: "wrap", label: "Wrap lines", radius: 6,
-                              hover: MacColor.controlHover.index, pressed: MacColor.controlPressed.index).named())
+                iconButton(glyph.insetBy(dx: -5, dy: -5), action: "wrap", label: "Wrap lines"))
     }
 
     /// The top of the card a call's output that is not a shell's stands in, under a row ending at `rowBottom`: down to its first

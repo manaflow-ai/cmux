@@ -70,6 +70,14 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
     }
     private let zoomed = OSAllocatedUnfairLock<CGFloat>(initialState: 1)
 
+    /// The corner of every button the page draws (`--ds-radius-control`), the app's own: a person can change it. Set before the
+    /// rows are laid out.
+    public var buttonCorner: CGFloat {
+        get { rounding.withLock { $0 } }
+        set { rounding.withLock { $0 = newValue } }
+    }
+    private let rounding = OSAllocatedUnfairLock<CGFloat>(initialState: 9)
+
     /// The code font and the column the page has (MacAgentPaneLook).
     let worn = OSAllocatedUnfairLock(initialState: MacCodeFaces())
 
@@ -473,10 +481,10 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         let icons = folds
             ? [Self.chevron(after: col.proseLeft + text.maxLineWidth, mid: top + 12, open: open)]
             : []
-        let controls = folds
-            ? [PlacedControl(rect: CGRect(x: col.proseLeft, y: top + 1, width: text.maxLineWidth + 15, height: 22),
-                             action: "toggle", label: words, radius: 4)]
-            : []
+        let news = page?.news.map { newsWords($0, middle: top + 12, col: col, context: context) } ?? []
+        // The page's row: 32 around its line, as far as the column goes, or to the words over what is new.
+        let line = CGRect(x: col.proseLeft, y: top - 4, width: (news.first.map { CGFloat($0.x) - 8 } ?? col.right) - col.proseLeft, height: 32)
+        let controls = folds ? [openingLine(line, label: words)] : []
         // A failed turn's fold has no rule under it while its error card follows it (measured off the pane), only
         // opened over its work; nor has a closed fold of a turn with no reply (`data-alone`: the rule shows once it opens).
         let failed = page == nil && words.hasPrefix("Failed after ")
@@ -485,11 +493,10 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
             PlacedRect(rect: CGRect(x: col.proseLeft, y: top + 29, width: col.right - col.proseLeft, height: 1),
                        color: (page?.news == nil ? MacColor.rule : .unread).index),
         ]
-        let news = page?.news.map { newsWords($0, middle: top + 12, col: col, context: context) } ?? []
         // 16 of the 40 are the gap a reply has over it; the work an opened one shows has none.
         let height = top + 20 + (folds && open ? 16 : 0)
         return finish(text, height: height, rects: rules, icons: icons, controls: controls, changesAt: page?.nextTick(after: context.now))
-            .with(height: height, glyphs: news)
+            .with(height: height, glyphs: news, reach: folds ? [line] : [])
     }
 
     /// An opened edit's line (EditDiff.tsx, diffTheme.ts): 12/18 Menlo, a tinted row and a side bar for added and

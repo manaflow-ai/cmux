@@ -22,7 +22,7 @@ extension MacAgentPanePresenter {
         }
         let last = offer.before.isEmpty ? 0 : Self.lineWidth(offer.before, ageFont) + 8
         let left = right - last - offer.buttons.reduce(0) { $0 + Self.width($1) }
-        let buttons = Self.buttons(offer.buttons, left: left, top: top, rests: false)
+        let buttons = self.buttons(offer.buttons, left: left, top: top, rests: false)
         let time = offer.at.map { sentTime($0, end: left - 2, top: top, context: context) }
         // Its words keep the room of an hour's longest, so nothing moves as they change.
         let widest = max(time?.width ?? 0, Self.lineWidth(Self.messageAge(at: 0, now: 59 * 60_000), timeFont))
@@ -42,17 +42,16 @@ extension MacAgentPanePresenter {
     private static func width(_ button: RowOffer.Button) -> CGFloat { button.icon.hasPrefix("disclosure.") ? 16 : 24 }
 
     /// `buttons` from `left` on, their line's top at `top`. `rests`: they show without the pointer.
-    static func buttons(_ buttons: [RowOffer.Button], left: CGFloat, top: CGFloat, rests: Bool) -> (icons: [PlacedIcon], controls: [PlacedControl]) {
+    func buttons(_ buttons: [RowOffer.Button], left: CGFloat, top: CGFloat, rests: Bool) -> (icons: [PlacedIcon], controls: [PlacedControl]) {
         var icons: [PlacedIcon] = [], controls: [PlacedControl] = [], x = left
         for button in buttons {
-            let width = width(button), narrow = width < 24, glyph: CGFloat = narrow ? 12 : 16
+            let width = Self.width(button), narrow = width < 24, glyph: CGFloat = narrow ? 12 : 16
             let square = CGRect(x: x, y: top + 2, width: width, height: 24)
             var icon = PlacedIcon(rect: CGRect(x: square.minX + (narrow ? 0 : 4), y: square.midY - glyph / 2, width: glyph, height: glyph),
                                   name: MacPackIcon(button.icon, solid: button.isOn).atlasName, color: MacColor.muted.index)
             (icon.isOffered, icon.isDim) = (!rests, button.isOff)
-            var control = PlacedControl(rect: CGRect(x: x, y: top, width: width, height: offerLine), action: button.id, label: button.label, radius: Float(min(9, width / 2)),
-                                        hover: MacColor.controlHover.index, pressed: MacColor.controlPressed.index, hoverInk: MacColor.text.index)
-            (control.plate, control.isOff) = (square, button.isOff)
+            var control = iconButton(CGRect(x: x, y: top, width: width, height: Self.offerLine), action: button.id, label: button.label)
+            (control.plate, control.isOff, control.radius) = (square, button.isOff, corner(on: width))
             (control.tip, control.help) = (button.tip.isEmpty ? button.label : button.tip, button.help)
             if button.isOff, !button.tip.isEmpty { control.label += ": " + button.tip }
             icons.append(icon)
@@ -98,7 +97,7 @@ extension MacAgentPanePresenter {
             (top, gap, height) = (CGFloat(drop), 8, 0)
             reach = [CGRect(x: col.left - 4, y: top, width: col.right - col.left + 8, height: Self.offerLine)]
         }
-        let buttons = Self.buttons(offer.buttons, left: col.left - 4, top: top, rests: rests)
+        let buttons = self.buttons(offer.buttons, left: col.left - 4, top: top, rests: rests)
         var glyphs: [PlacedGlyph] = [], end = buttons.controls.last?.rect.maxX ?? col.left - 2
         if let words {
             var builder = DisplayBuilder()

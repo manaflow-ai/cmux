@@ -34,8 +34,7 @@ extension MacAgentPanePresenter {
             // It is faint until the pointer is on the card, and lit under it.
             var icon = PlacedIcon(rect: copy, name: MacAgentPaneMarks.icon("action.copy"), color: MacColor.muted.index, revealsOnHover: true)
             icon.rests = 0.45
-            var button = PlacedControl(rect: copy.insetBy(dx: -4, dy: -4), action: "copy-message", label: "Copy", radius: 6, hover: MacColor.controlHover.index,
-                                       pressed: MacColor.controlPressed.index, hoverInk: MacColor.text.index).named()
+            var button = iconButton(copy.insetBy(dx: -4, dy: -4), action: "copy-message", label: "Copy")
             button.doneInk = MacColor.text.index
             icons.append(icon)
             controls.append(button)

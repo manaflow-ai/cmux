@@ -34,9 +34,7 @@ extension MacAgentPanePresenter {
         var icons: [PlacedIcon] = [], controls: [PlacedControl] = []
         if page.toggles {
             icons.append(Self.chevron(after: col.proseLeft + text.maxLineWidth, mid: top + 16, open: open))
-            controls.append(PlacedControl(rect: CGRect(x: col.proseLeft - 4, y: top + 2, width: text.maxLineWidth + 23, height: 28),
-                                          action: "toggle", label: words, radius: 6, hover: MacColor.controlHover.index,
-                                          pressed: MacColor.controlPressed.index))
+            controls.append(openingLine(CGRect(x: col.proseLeft, y: top, width: col.right - col.proseLeft, height: text.bottom + 6 - top), label: words))
         }
         return finish(text, height: text.bottom + 6, icons: icons, controls: controls, changesAt: page.nextTick(after: context.now))
     }

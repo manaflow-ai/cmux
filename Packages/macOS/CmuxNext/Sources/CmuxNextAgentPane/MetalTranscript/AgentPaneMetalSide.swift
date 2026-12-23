@@ -175,6 +175,7 @@ final class AgentPaneMetalSide {
         side.presenter.footRoom = side.footRoom
         let zoom = pane.pageBoxZoom(nil)
         (side.presenter.zoom, side.view.zoom) = (zoom, zoom)
+        side.matchButtons()
         side.view.surface.viewport.setPageHeight(frame.height / zoom)
         if let half = side.metalFrame(pane, frame) {
             AgentPaneMetalResize.move(side.view, cover: side.cover, to: half) { side.restoreHeld() }

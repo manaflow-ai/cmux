@@ -22,6 +22,8 @@ public struct PlacedControl: Sendable {
     /// The ink of the glyphs and icons inside the control while it is hovered (a button's `:hover { color }`;
     /// `TranscriptPalette.clear`: their own).
     public var hoverInk: ColorIndex
+    /// The part of it that takes `hoverInk`, when that is not all of it (a tool line's words, `.cv-tool:hover > .cv-tool__text`).
+    public var lit: CGRect?
     /// The ink of its icon once it is done (``TranscriptViewport/did(_:ofItem:saying:)``; `TranscriptPalette.clear`: as it was).
     public var doneInk = TranscriptPalette.clear
     /// Shown dimmed: under the pointer it says why it cannot be pressed.
@@ -81,10 +83,10 @@ extension LaidBlock {
     }
 
     /// The ink a glyph or icon at `point` takes while control `hovered` of this block is hovered: the control's
-    /// `hoverInk` when the point is inside it, else nil (its own colour).
+    /// `hoverInk` when the point is inside what lights of it, else nil (its own colour).
     public func hoverInk(at point: CGPoint, hovered: Int?) -> ColorIndex? {
         guard let hovered, hovered < controls.count, controls[hovered].hoverInk != TranscriptPalette.clear,
-              controls[hovered].contains(point) else { return nil }
+              controls[hovered].lit?.contains(point) ?? controls[hovered].contains(point) else { return nil }
         return controls[hovered].hoverInk
     }
 }
