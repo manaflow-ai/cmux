@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "build": "5128741844401",
+  "notes": "notes/5128741844401.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 88038,
+      "title": "perf(webviews): pause background setInterval pollers while page is hidden",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88010,
+      "title": "perf(acpmux): bound store parts/checkpoint caches and release pinned Arc handles on eviction and delete",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88029,
+      "title": "ci(steps): migrate 6 pure-tree Linux unit suites to ci/steps.d (Slice 26)",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88025,
+      "title": "build(bundle): compress bundled symbol maps with XZ/LZMA (CMXSYM3, -3.81 MiB)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88025/hv-c65f03e04024-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
