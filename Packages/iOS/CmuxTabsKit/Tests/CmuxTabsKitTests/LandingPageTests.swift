@@ -17,6 +17,13 @@ struct LandingPageTests {
         #expect(!page.keepsUnseen("b", active: "b"))
     }
 
+    /// The page's rows fade in as a zoom lands, and go at once as one starts: no frame of the
+    /// zoom or the pinch keeps them, nor a neighbour's row on its way off.
+    @Test func pageRowsFadeOnlyOnTheWayIn() {
+        #expect(LandingPage.rowFade(onPage: true) == LandingPage.fade)
+        #expect(LandingPage.rowFade(onPage: false) == nil)
+    }
+
     /// The tab the grid was opened from has its page: it zooms itself, as before.
     @Test func theActiveTabsCardZoomsItsLivePage() {
         var page = LandingPage()

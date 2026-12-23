@@ -4687,7 +4687,16 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
 
     // MARK: Keyboard
 
+    /// The page takes taps: its host has not turned them off (`TerminalTabHost.expose`: the tab
+    /// grid's zoom took the page, a swipe, the page menu or the tab drawer). A tap whose touch
+    /// went down on the page before that and lifted after it is the page's no more: the tabs
+    /// button and a tap on the page right behind it (the page still under the finger as the zoom
+    /// began) gave the terminal the keyboard over the grid, where it covered the grid's Done and
+    /// (+) until the app was left (the tab zoom bench, 2026-12-21).
+    private var takesTaps: Bool { view.isUserInteractionEnabled }
+
     @objc private func tuiTapped(_ tap: UITapGestureRecognizer) {
+        guard takesTaps else { return }
         // A tap makes this phone the active device (Prefer the active device).
         model.session.noteInteraction()
         // A tap that ends a selection only ends it, as in the shell.
@@ -4710,6 +4719,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// A tap on the shell's rows: a web link opens where it can be reached (a public page on
     /// this iPhone, a dev server on the Mac); anywhere else the terminal takes the keyboard.
     @objc private func shellTapped(_ tap: UITapGestureRecognizer) {
+        guard takesTaps else { return }
         if !tapStoppedScroll, selection.selection == nil, tuiSelection.selection == nil, !model.isTUI,
            let url = shellLink(at: tap.location(in: scrollView)) {
             model.session.noteInteraction()
@@ -5021,6 +5031,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     #endif
 
     @objc private func terminalTapped() {
+        guard takesTaps else { return }
         #if DEBUG
         if CommandLine.arguments.contains("-CmuxMobileTermLog") { NSLog("mobileterm kbd tap t=%.3f first=%d", CACurrentMediaTime(), surface.isFirstResponder ? 1 : 0) }
         #endif

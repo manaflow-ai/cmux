@@ -46,6 +46,48 @@ import Testing
         await sync.unbind()
     }
 
+    /// While a tab zoom runs (`WorkspaceSync.holdsPublication`), what the frames gather waits and
+    /// goes out as one publication in the first frame after it; a motion that does not end holds
+    /// it a bounded number of frames.
+    @Test(.timeLimit(.minutes(1))) func aZoomHoldsPublicationsUntilItsFrameAfter() async throws {
+        let daemon = LiveFloodDaemon(load: LiveFloodRig.Load(workspaces: 30))
+        let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
+        await sync.bind(daemon, macID: "mac", owner: MockMacLink())
+        await sync.refresh()
+        await sync.waitForUpdates()
+        var frames: [@MainActor () -> Void] = []
+        sync.nextFrame = { frames.append($0) }
+        var moving = true
+        sync.motionHold = { moving }
+        var rows: [Set<String>] = []
+        sync.onRows = { _, ids, _ in rows.append(ids) }
+        let before = sync.publications
+        func runFrame() {
+            let now = frames
+            frames = []
+            for frame in now { frame() }
+        }
+        sync.handle(.titleChanged(surface: 1, title: "during"))
+        await sync.waitForUpdates()
+        for _ in 0..<5 { runFrame() }
+        #expect(sync.publications == before, "nothing is published while the zoom runs")
+        #expect(frames.count == 1, "the publication waits for the next frame")
+        moving = false
+        runFrame()
+        #expect(sync.publications == before + 1)
+        #expect(rows.count == 1)
+
+        // A motion that never ends holds a publication `motionHoldFrames` frames, no more.
+        moving = true
+        sync.handle(.titleChanged(surface: 2, title: "stuck"))
+        await sync.waitForUpdates()
+        for _ in 0...WorkspaceSync.motionHoldFrames { runFrame() }
+        #expect(sync.publications == before + 2)
+        #expect(frames.isEmpty)
+        await sync.daemon?.close()
+        await sync.unbind()
+    }
+
     /// Titles that wait for the drain while newer ones arrive for the same terminals are dropped:
     /// the queue holds one title a terminal, however far behind the drain is. It held every one
     /// (a 10,000-row list being read while 500 agents' spinners turned: the list then ran minutes

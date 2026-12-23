@@ -203,7 +203,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
                 native: NativeBrowserTabs = .shared, streamed: StreamedBrowserDirectory = .shared,
                 clock: any Clock<Duration> = ContinuousClock(), cardPictures: AgentCardPictureStore? = .standard) {
         self.store = store
-        rasterizer = AgentCardRasterizer(pictures: cardPictures)
+        rasterizer = AgentCardRasterizer(pictures: cardPictures, share: AgentCardRasterizer.share)
         self.clock = clock
         self.native = native
         self.streamed = streamed

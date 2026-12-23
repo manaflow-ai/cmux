@@ -344,8 +344,10 @@ import SwiftUI
             stopLink()
             return false
         }
-        // This frame is left to the page: the push, the slide, or the last still.
-        if now < notBefore || now - lastDraw < Self.spacing {
+        // This frame is left to the page: the push, the slide, the last still, or the person
+        // touching the screen (`TabsKitTouchQuiet`: a still is 70 to 190 ms of the main thread,
+        // and a tap that came during one waited for it).
+        if now < notBefore || now - lastDraw < Self.spacing || !TabsKitTouchQuiet.isQuiet {
             stopLink()
             wakeLater()
             return false
@@ -366,7 +368,7 @@ import SwiftUI
         let now = CACurrentMediaTime()
         let due = stale.filter { !followsScreen($0) }
             .map { (drawnAt[$0] ?? 0) + (intervals[$0] ?? Self.minInterval) - now }.min() ?? Self.minInterval
-        let soonest = max(due, notBefore - now, lastDraw + Self.spacing - now)
+        let soonest = max(due, notBefore - now, lastDraw + Self.spacing - now, TabsKitTouchQuiet.untilQuiet)
         retry = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(Int(max(soonest, 0.05) * 1000)))
             guard !Task.isCancelled else { return }

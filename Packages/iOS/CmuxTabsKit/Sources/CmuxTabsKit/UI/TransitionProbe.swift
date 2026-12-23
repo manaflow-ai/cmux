@@ -1,0 +1,214 @@
+#if os(iOS) && DEBUG
+import Darwin
+import ObjectiveC
+import QuartzCore
+import UIKit
+
+/// The transition logs' clock inputs (`CMUX_TABS_FRAME_LOG=1`, DEBUG): when the last touch lifted
+/// (read before the app dispatches it, so a button's action already sees it), and the main
+/// thread's run-loop turns (a turn longer than a frame inside a transition is a frame the main
+/// thread could not make). `TransitionInputs` holds the data; this installs the two observers.
+@MainActor
+enum TransitionProbe {
+    private(set) static var inputs = TransitionInputs()
+    private static var installed = false
+    private static var turnStart: Double?
+
+    /// Installs the touch and run-loop observers once.
+    static func install() {
+        guard !installed else { return }
+        installed = true
+        if let original = class_getInstanceMethod(UIApplication.self, #selector(UIApplication.sendEvent(_:))),
+           let probed = class_getInstanceMethod(UIApplication.self, #selector(UIApplication.cmuxTabsProbe_sendEvent(_:))) {
+            method_exchangeImplementations(original, probed)
+        }
+        // A turn: from the run loop waking (or starting its next pass) to its going to sleep (or
+        // its next pass), after Core Animation's commit (which runs before waiting, order 2,000,000).
+        let activities: CFRunLoopActivity = [.afterWaiting, .beforeTimers, .beforeWaiting, .exit]
+        let observer = CFRunLoopObserverCreateWithHandler(nil, activities.rawValue, true, Int(Int32.max)) { _, activity in
+            let now = CACurrentMediaTime()
+            MainActor.assumeIsolated { TransitionProbe.runLoop(activity, at: now) }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+        // An uncaught exception's name and reason, for a bench whose app crashed: the crash
+        // report keeps the throw's stack but not its reason (`Documents/tabs-exception.txt`). An
+        // earlier launch's goes first.
+        if let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
+            try? FileManager.default.removeItem(at: dir.appendingPathComponent(exceptionFile))
+        }
+        NSSetUncaughtExceptionHandler { exception in
+            let text = "\(exception.name.rawValue): \(exception.reason ?? "")\n"
+                + exception.callStackSymbols.prefix(24).joined(separator: "\n") + "\n"
+            guard let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+            try? Data(text.utf8).write(to: dir.appendingPathComponent(TransitionProbe.exceptionFile))
+        }
+    }
+
+    /// Where the uncaught exception handler writes, beside the frame log.
+    nonisolated static let exceptionFile = "tabs-exception.txt"
+
+    fileprivate static func touches(_ event: UIEvent) {
+        guard event.type == .touches, let touches = event.allTouches else { return }
+        for touch in touches where touch.phase == .ended || touch.phase == .cancelled {
+            inputs.touchLifted(at: touch.timestamp)
+        }
+    }
+
+    /// Where the zoom was (`TabZoomDriver`'s phase and target) when a touch came: the touch log's.
+    static var zoomPhase = ""
+
+    /// After dispatch: each touch that went down or lifted, with the view it was given (the window's
+    /// hit test) and the zoom's phase, one line each in `Documents/tabs-touches.jsonl`. The bench
+    /// reads them to tell a tap the grid took from one a page under it took. `arrived`: when the
+    /// event reached the app (`t` is the touch's own time), and `dispatchMs` the dispatch's length.
+    fileprivate static func dispatched(_ event: UIEvent, arrived: Double) {
+        guard event.type == .touches, let touches = event.allTouches else { return }
+        for touch in touches where touch.phase == .began || touch.phase == .ended {
+            var chain: [String] = []
+            var view = touch.view
+            while let v = view, chain.count < 8 {
+                chain.append(String(describing: type(of: v)))
+                view = v.superview
+            }
+            let point = touch.location(in: touch.window)
+            let row: [String: Any] = ["touch": touch.phase == .began ? "down" : "up", "t": (touch.timestamp * 1000).rounded() / 1000,
+                                      "arrived": (arrived * 1000).rounded() / 1000,
+                                      "dispatchMs": ((CACurrentMediaTime() - arrived) * 10000).rounded() / 10,
+                                      "x": Int(point.x), "y": Int(point.y), "view": chain, "zoom": zoomPhase,
+                                      "recognizers": (touch.gestureRecognizers ?? []).filter { $0.state != .possible && $0.state != .failed }
+                                          .map { String(describing: type(of: $0)) }]
+            append(row, to: "tabs-touches.jsonl")
+        }
+    }
+
+    private static func append(_ row: [String: Any], to name: String) {
+        guard let data = try? JSONSerialization.data(withJSONObject: row, options: [.sortedKeys]),
+              let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+        let url = dir.appendingPathComponent(name)
+        let bytes = data + Data("\n".utf8)
+        if let handle = try? FileHandle(forWritingTo: url) {
+            _ = try? handle.seekToEnd()
+            try? handle.write(contentsOf: bytes)
+            try? handle.close()
+        } else {
+            try? bytes.write(to: url)
+        }
+    }
+
+    private static func runLoop(_ activity: CFRunLoopActivity, at now: Double) {
+        switch activity {
+        case .afterWaiting:
+            turnStart = now
+        case .beforeTimers:
+            if let start = turnStart { inputs.turn(from: start, to: now) }
+            turnStart = now
+        case .beforeWaiting, .exit:
+            if let start = turnStart { inputs.turn(from: start, to: now) }
+            turnStart = nil
+        default:
+            break
+        }
+    }
+
+    /// The input of a transition starting now: the touch that lifted last, unclaimed.
+    static func claimInput() -> Double? { inputs.claim(now: CACurrentMediaTime()) }
+
+    /// Long turns (seconds) between `from` and now, each longer than `frame`.
+    static func longTurns(from: Double, frame: Double) -> [Double] {
+        inputs.longTurns(from: from, to: CACurrentMediaTime(), over: frame)
+    }
+
+    /// Appends one summary line to `Documents/tabs-zoom-frames.jsonl` and stdout.
+    static func write(_ summary: ZoomFrameLog.Summary) {
+        guard let data = try? JSONEncoder().encode(summary),
+              var row = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
+        // The machine's load as the row ends (a simulator app reads its Mac's): a frame missed on a
+        // Mac running hundreds of threads besides is read beside it.
+        var load = [0.0, 0.0, 0.0]
+        if getloadavg(&load, 3) == 3 { row["hostLoad"] = (load[0] * 10).rounded() / 10 }
+        row["hostCores"] = ProcessInfo.processInfo.activeProcessorCount
+        // On the touch log's clock: the transition began about `durationMs` before this.
+        row["writtenAt"] = (CACurrentMediaTime() * 1000).rounded() / 1000
+        guard let merged = try? JSONSerialization.data(withJSONObject: row, options: [.sortedKeys]),
+              let line = String(data: merged, encoding: .utf8) else { return }
+        print("TABZOOM_FRAMES \(line)")
+        guard let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+        let url = dir.appendingPathComponent("tabs-zoom-frames.jsonl")
+        let bytes = Data((line + "\n").utf8)
+        if let handle = try? FileHandle(forWritingTo: url) {
+            _ = try? handle.seekToEnd()
+            try? handle.write(contentsOf: bytes)
+            try? handle.close()
+        } else {
+            try? bytes.write(to: url)
+        }
+    }
+}
+
+extension UIApplication {
+    /// Swapped with `sendEvent(_:)` by `TransitionProbe.install()`: notes a lifting touch's
+    /// time, then dispatches the event.
+    @objc dynamic func cmuxTabsProbe_sendEvent(_ event: UIEvent) {
+        let arrived = CACurrentMediaTime()
+        MainActor.assumeIsolated { TransitionProbe.touches(event) }
+        cmuxTabsProbe_sendEvent(event)
+        MainActor.assumeIsolated { TransitionProbe.dispatched(event, arrived: arrived) }
+    }
+}
+
+/// Frame times of a grid reflow after a close (a card's ✕ or a swipe), on its own display link:
+/// from the close's input, through the first frame the grid moves in, to the reflow's end.
+@MainActor
+final class GridReflowLog: NSObject {
+    static let shared = GridReflowLog()
+    override private init() { super.init() }
+    private var log = ZoomFrameLog()
+    private var link: CADisplayLink?
+    private var settleAt: Double?
+    private var nominal = 1.0 / 60
+    private var maxFPS = 0
+    private var pendingMove = false
+
+    /// A close started (`kind`: `close` or `swipeClose`); its input is the touch that lifted.
+    func begin(kind: String) {
+        guard TabZoomDriver.logsFrames else { return }
+        if log.isRunning { finish(phase: "aborted") }
+        log.begin(at: CACurrentMediaTime(), toOverview: true, kind: kind, input: TransitionProbe.claimInput())
+        settleAt = nil
+        pendingMove = false
+        let l = CADisplayLink(target: self, selector: #selector(tick(_:)))
+        l.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        l.add(to: .main, forMode: .common)
+        link = l
+    }
+
+    /// The grid starts to move now (the reflow's first frame, or the swiped card's flight); it
+    /// settles `duration` seconds later.
+    func moving(for duration: Double) {
+        guard log.isRunning else { return }
+        if settleAt == nil { pendingMove = true }
+        settleAt = max(settleAt ?? 0, CACurrentMediaTime() + duration)
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        let frame = link.targetTimestamp - link.timestamp
+        nominal = frame
+        maxFPS = Int((1 / max(0.001, frame)).rounded())
+        log.frame(at: link.targetTimestamp, nominal: frame)
+        if pendingMove {
+            log.moved()
+            pendingMove = false
+        }
+        if let settleAt, link.targetTimestamp >= settleAt { finish(phase: "grid") }
+        // A close that never moved anything (refused, or no card to reflow) ends after 2 s.
+        else if settleAt == nil, link.targetTimestamp - log.windowStart > 2 { finish(phase: "aborted") }
+    }
+
+    private func finish(phase: String) {
+        link?.invalidate()
+        link = nil
+        let turns = TransitionProbe.longTurns(from: log.windowStart, frame: nominal)
+        if let summary = log.end(maxFPS: maxFPS, longTurns: turns, endPhase: phase) { TransitionProbe.write(summary) }
+    }
+}
+#endif

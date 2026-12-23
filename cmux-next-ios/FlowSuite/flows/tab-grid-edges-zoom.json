@@ -13,7 +13,6 @@
     "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/GridScroll.swift",
     "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabZoomDriver.swift",
     "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/Logic/OverviewLayout.swift",
-    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/Logic/ZoomStartHold.swift",
     "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/Logic/TabZoom.swift",
     "cmux-next-ios/UITests/TabGridEdgesUITests.swift"
   ]

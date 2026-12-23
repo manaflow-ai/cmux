@@ -44,15 +44,39 @@ public final class TerminalTabHost {
     /// A page's home was made: the controller moves into it (from a page being replaced).
     func claimPage(_ home: TerminalPageHome) {
         pageHomes.claim(home)
-        home.adopt(controller)
+        placeController()
     }
 
     /// A page's home goes. If it held the controller, the newest page left takes it, so the
     /// page that stays never ends up empty.
     func releasePage(_ home: TerminalPageHome) {
-        guard controllerMade else { return }
-        if let next = pageHomes.release(home, held: controller.parent === home) {
-            next.adopt(controller)
+        let next = pageHomes.release(home, held: controllerMade && controller.parent === home)
+        // Dropped inside a move (the page the controller was going to), the move itself goes on to
+        // the newest page left (`placeController`).
+        if next != nil { placeController() }
+    }
+
+    /// The controller is moving between pages (`placeController`).
+    private var placing = false
+
+    /// The controller goes to the newest page (`SharedContentHomes`), and only one move runs at a
+    /// time. A move takes the terminal's view out of the window, and what that runs (the page's
+    /// `viewWillDisappear`, a first responder resigning, the keyboard going, a layout of the pages
+    /// around it) can make or drop a page of this tab before the move is done. Moved into that page
+    /// from inside the first move, the controller was let go by the first move's end with its view
+    /// still in the new page, and taken as the first page's child, which UIKit refuses
+    /// (`UIViewControllerHierarchyInconsistency`, the tab bench after a new terminal from the grid's
+    /// (+) menu, 2026-12-21). So a page made or dropped meanwhile only changes the pages, and the
+    /// move goes on until the controller is in the newest page there is.
+    private func placeController() {
+        guard !placing else { return }
+        placing = true
+        defer { placing = false }
+        // Each pass ends in the newest page or finds it there; a bound against pages that keep
+        // coming in each other's moves.
+        for _ in 0..<8 {
+            guard let newest = pageHomes.homes.last, !newest.holds(controller) else { return }
+            newest.adopt(controller)
         }
     }
 
@@ -147,7 +171,11 @@ public final class TerminalTabHost {
 
     /// The tab grid is about to show this tab's card.
     public func prepareCard() {
-        model.captureSnapshot()
+        // The page's frame is copied here and composed off the main thread: this runs in the
+        // tap that opens the grid, before the zoom's first frame, and the composing on the main
+        // thread held that frame 8 to 10 ms (a 60 Hz frame's budget is 16.7). The page itself
+        // flies in the zoom; its card shows this still only once the grid has settled.
+        model.refreshCardSnapshot()
         // The grid opens: the page becomes a picture in its card. TabsKit
         // does not lay the page out again until it zooms back in, so it is
         // taken out of accessibility and hit-testing here; the page's next
@@ -532,20 +560,51 @@ final class TerminalPageHome: UIViewController {
         }
     }
 
-    /// Takes the controller from wherever it is.
+    /// Takes the controller from wherever it is: from its parent, and its view from wherever it
+    /// still is. A page SwiftUI took out can leave the controller with no parent while its view is
+    /// still inside that page's view (kept a moment for the removal); UIKit refuses a child whose
+    /// view another controller's view holds (`UIViewControllerHierarchyInconsistency`). The tab
+    /// bench's app crashed in `adopt` at base and at head; this is one refusal that ends there
+    /// (`TerminalPageHomeTests`).
+    ///
+    /// Letting go runs other code: the view leaving the window runs the page's `viewWillDisappear`,
+    /// a first responder resigning and the keyboard going, and those can put the controller in a
+    /// page again (the bench crashed in `adopt` once more: another page of the tab was made inside
+    /// the move and took the controller, `TerminalTabHost.placeController`). So the controller is
+    /// let go until it is free, whatever ran meanwhile, and never taken while its view is in
+    /// another controller's view.
     func adopt(_ controller: UIViewController) {
-        guard controller.parent !== self else { return }
-        if controller.parent != nil {
-            controller.willMove(toParent: nil)
-            controller.view.removeFromSuperview()
-            controller.removeFromParent()
+        guard !holds(controller) else { return }
+        for _ in 0..<4 where !Self.isFree(controller) {
+            Self.letGo(controller)
         }
+        guard Self.isFree(controller) else { return }
         addChild(controller)
         passInterfaceStyle()
         controller.view.frame = view.bounds
         controller.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(controller.view)
         controller.didMove(toParent: self)
+    }
+
+    /// This page shows `controller`: its child, its view in the page's.
+    func holds(_ controller: UIViewController) -> Bool {
+        controller.parent === self && controller.viewIfLoaded?.superview === viewIfLoaded
+    }
+
+    /// No parent, and its view (if made) in no other view.
+    private static func isFree(_ controller: UIViewController) -> Bool {
+        controller.parent == nil && controller.viewIfLoaded?.superview == nil
+    }
+
+    /// Takes `controller` out of its parent and its view out of wherever it is, each step only when
+    /// it is still needed: the steps before can have moved it.
+    private static func letGo(_ controller: UIViewController) {
+        let parent = controller.parent
+        if parent != nil { controller.willMove(toParent: nil) }
+        if let view = controller.viewIfLoaded, view.superview != nil { view.removeFromSuperview() }
+        // Another parent took it meanwhile: the next pass lets go of that one, told first.
+        if let now = controller.parent, now === parent { controller.removeFromParent() }
     }
 
     /// The page's light or dark goes to the controller over the controller's own terminal style, as
