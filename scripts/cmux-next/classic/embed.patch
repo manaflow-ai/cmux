@@ -842,7 +842,7 @@ index f85e4b0f816f..9b951f6360f3 100644
                  errorAlert.alertStyle = .warning
                  errorAlert.messageText = String(
 diff --git a/Sources/AppDelegate.swift b/Sources/AppDelegate.swift
-index a71fcac0125f..16db23358c95 100644
+index a71fcac0125f..05c187df4fc8 100644
 --- a/Sources/AppDelegate.swift
 +++ b/Sources/AppDelegate.swift
 @@ -1400,6 +1400,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
@@ -1148,7 +1148,37 @@ index a71fcac0125f..16db23358c95 100644
          replyToTerminateOnce(shouldQuit)
      }
  
-@@ -2517,7 +2390,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+@@ -2469,12 +2342,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+         let quitConfirmationStore = QuitConfirmationStore(defaults: .standard)
+         let confirmQuitMode = quitConfirmationStore.confirmQuitMode
+         let quitReason: QuitRequestReason = isRelaunchingForUpdate ? .updateRelaunch : Self.currentQuitRequestReason()
+-        let shouldEvaluateDirtyWorkspaces = Self.shouldEvaluateQuitConfirmationDirtyWorkspaces(
+-            isQuitWarningConfirmed: isQuitWarningConfirmed,
+-            buildFlavor: buildFlavor,
+-            confirmQuitMode: confirmQuitMode,
+-            quitReason: quitReason
+-        )
++        // The host has its own quit question, so Classic asks only what the host cannot know: whether
++        // one of Classic's terminals is busy. In a dev build too.
++        let shouldEvaluateDirtyWorkspaces = !isQuitWarningConfirmed && confirmQuitMode != .never
+         let hasDirtyWorkspaces = shouldEvaluateDirtyWorkspaces
+             ? hasQuitConfirmationDirtyWorkspaces()
+             : false
+@@ -2494,12 +2364,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+ 
+         // If the user already confirmed via the Cmd+Q shortcut warning dialog,
+         // or policy skips the warning, avoid a second alert.
+-        if !quitConfirmationStore.shouldShowConfirmation(
+-            isQuitWarningConfirmed: isQuitWarningConfirmed,
+-            hasDirtyWorkspaces: hasDirtyWorkspaces,
+-            isDevBuild: buildFlavor == .dev,
+-            quitReason: quitReason
+-        ) {
++        if !hasDirtyWorkspaces {
+             prepareForConfirmedAppTermination()
+             closeAllWebInspectorsBeforeAppTeardown()
+             let reason: String
+@@ -2517,7 +2382,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
              if deferTerminateForOwnedCleanupAndFreshSnapshot(reason: reason) {
                  return .terminateLater
              }
@@ -1156,7 +1186,7 @@ index a71fcac0125f..16db23358c95 100644
              StartupBreadcrumbLog.append("appDelegate.shouldTerminate.terminateNow", fields: ["reason": reason])
              return .terminateNow
          }
-@@ -2556,7 +2428,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+@@ -2556,7 +2420,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
  
      @discardableResult
      private func closeAllWebInspectorsBeforeAppTeardown() -> Int {
@@ -1165,7 +1195,7 @@ index a71fcac0125f..16db23358c95 100644
      }
      func applicationWillTerminate(_ notification: Notification) {
          cloudWorkspaceOperationController?.cancelAll()
-@@ -2578,7 +2450,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+@@ -2578,7 +2442,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
              _ = saveSessionSnapshotIncludingProcessDetectedIndexes(includeScrollback: true, removeWhenEmpty: false)
          }
          ClosedItemHistoryStore.shared.flushPendingSaves()
@@ -1173,7 +1203,7 @@ index a71fcac0125f..16db23358c95 100644
          sentryStopMemoryContextRefresh()
          // Plain quit detaches local ssh clients; explicit close already killed marked sessions.
          remoteTmuxController.detachAll()
-@@ -2843,11 +2714,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+@@ -2843,11 +2706,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
          }
          let task = Task {
              let pendingCrash = await GhosttyCrashBreadcrumb.pendingCrashFromDefaultStorage()
@@ -1185,7 +1215,7 @@ index a71fcac0125f..16db23358c95 100644
              return pendingCrash
          }
          pendingCrashScanTask = task
-@@ -6724,7 +6590,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+@@ -6724,7 +6582,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                    // windowless owner collides with an unrelated live window
                    // carrying the same identifier, closing by UUID must fail
                    // closed rather than finalizing the owner's manager.
@@ -1194,7 +1224,7 @@ index a71fcac0125f..16db23358c95 100644
                        mainWindowId(from: $0) == windowId
                    }) else {
                  return false
-@@ -7258,7 +7124,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+@@ -7258,7 +7116,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
          }
  #endif
          guard let workspace = tabManager?.selectedWorkspace,
@@ -1203,7 +1233,7 @@ index a71fcac0125f..16db23358c95 100644
                FileManager.default.isExecutableFile(atPath: cliURL.path) else {
              return false
          }
-@@ -8178,7 +8044,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+@@ -8178,7 +8036,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
          if let window {
              if !window.isKeyWindow {
                  if !NSApp.isActive {
@@ -1212,7 +1242,7 @@ index a71fcac0125f..16db23358c95 100644
                  }
                  window.makeKeyAndOrderFront(nil)
              }
-@@ -12403,7 +12269,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+@@ -12403,7 +12261,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
              return
          }
  
@@ -1221,7 +1251,7 @@ index a71fcac0125f..16db23358c95 100644
              window.contentView?.layoutSubtreeIfNeeded()
              if windowIndex == 0 {
                  window.contentView?.displayIfNeeded()
-@@ -12657,7 +12523,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+@@ -12657,7 +12515,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
          // few seconds; keep the deadline generous so the test doesn't flake.
          let deadline = Date().addingTimeInterval(20.0)
          func hasMainTerminalWindow() -> Bool {
@@ -1230,7 +1260,7 @@ index a71fcac0125f..16db23358c95 100644
                  guard let raw = window.identifier?.rawValue else { return false }
                  return raw == "cmux.main" || raw.hasPrefix("cmux.main.")
              }
-@@ -12735,7 +12601,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+@@ -12735,7 +12593,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
  
          let deadline = Date().addingTimeInterval(20.0)
          func mainWindowContextForUITest() -> (window: NSWindow, context: MainWindowContext)? {
@@ -1239,7 +1269,7 @@ index a71fcac0125f..16db23358c95 100644
                  guard let raw = window.identifier?.rawValue else { continue }
                  guard raw == "cmux.main" || raw.hasPrefix("cmux.main.") else { continue }
                  guard let context = self.contextForMainTerminalWindow(window),
-@@ -14302,7 +14168,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+@@ -14302,7 +14160,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
              "windowRouteFailure": "",
          ], at: path)
  
@@ -1248,7 +1278,7 @@ index a71fcac0125f..16db23358c95 100644
                FileManager.default.isExecutableFile(atPath: cliURL.path) else {
              writeMultiWindowNotificationTestData([
                  "windowRouteStatus": "0",
-@@ -14635,7 +14501,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+@@ -14635,7 +14493,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
      /// Installs event routing and stale SwiftUI proxy guards once during application setup.
      private func installWindowResponderSwizzles() {
          TextViewUndoRegistrationLifetime.install()
@@ -1256,7 +1286,7 @@ index a71fcac0125f..16db23358c95 100644
          _ = Self.didInstallApplicationSendActionSwizzle
          _ = Self.didInstallApplicationSendEventSwizzle
          _ = Self.didInstallWindowKeyEquivalentSwizzle
-@@ -14646,7 +14511,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+@@ -14646,7 +14503,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
  
      private func installShortcutMonitor() {
          // Local monitor only receives events when app is active (not global)
@@ -1265,7 +1295,7 @@ index a71fcac0125f..16db23358c95 100644
              matching: [.keyDown, .keyUp, .flagsChanged, .systemDefined]
          ) { [weak self] event in
              guard let self else { return event }
-@@ -14879,7 +14744,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+@@ -14879,7 +14736,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
      }
  
      func installReloadConfigurationMenuItemAction() {
@@ -1274,7 +1304,7 @@ index a71fcac0125f..16db23358c95 100644
          appMenu.delegate = self
          configureReloadConfigurationMenuItem(in: appMenu)
      }
-@@ -14895,7 +14760,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+@@ -14895,7 +14752,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
      }
  
      func menuNeedsUpdate(_ menu: NSMenu) {
@@ -1283,7 +1313,7 @@ index a71fcac0125f..16db23358c95 100644
          configureReloadConfigurationMenuItem(in: menu)
      }
  
-@@ -15127,7 +14992,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+@@ -15127,7 +14984,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
              String(localized: "dialog.closePane.title", defaultValue: "Close pane?"),
              String(localized: "dialog.closeWindow.title", defaultValue: "Close window?"),
          ]
@@ -1292,7 +1322,7 @@ index a71fcac0125f..16db23358c95 100644
              .compactMap { $0 as? NSPanel }
              .first { panel in
                  guard panel.isVisible, let root = panel.contentView else { return false }
-@@ -18580,7 +18445,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+@@ -18580,7 +18437,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
      }
  
      private func disableNativeTabbingShortcut() {
@@ -1301,7 +1331,7 @@ index a71fcac0125f..16db23358c95 100644
          disableMenuItemShortcut(in: menu, action: #selector(NSWindow.toggleTabBar(_:)))
      }
  
-@@ -18784,7 +18649,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+@@ -18784,7 +18641,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
              if !app.isTerminated {
                  _ = app.forceTerminate()
              }
@@ -1310,7 +1340,7 @@ index a71fcac0125f..16db23358c95 100644
          }
      }
  
-@@ -19139,7 +19004,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+@@ -19139,7 +18996,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
          guard let windowId = mainWindowId(from: window),
                let route = recoverableMainWindowRoute(windowId: windowId),
                route.window === window,
@@ -1319,7 +1349,7 @@ index a71fcac0125f..16db23358c95 100644
                let manager = route.tabManager else {
              return false
          }
-@@ -19487,7 +19352,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
+@@ -19487,7 +19344,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                  closedWindowHistorySuppressedWindowIds.insert(windowId)
              }
              if let exactWindow,
@@ -1328,7 +1358,7 @@ index a71fcac0125f..16db23358c95 100644
                  var vetoed = false
                  withPreconfirmedMainWindowClose(closeAlreadyConfirmed ? exactWindow : nil) {
                      if let onCancelled,
-@@ -19659,6 +19524,7 @@ private extension NSApplication {
+@@ -19659,6 +19516,7 @@ private extension NSApplication {
      }
  
      @objc func cmux_applicationSendEvent(_ event: NSEvent) {
@@ -1336,7 +1366,7 @@ index a71fcac0125f..16db23358c95 100644
          // WebKit sends a key no page handled back through here, to the key
          // window. For a key browser automation typed into a tab that is the
          // user's window: its terminal would get the text and its menus the
-@@ -19733,6 +19599,7 @@ private extension NSApplication {
+@@ -19733,6 +19591,7 @@ private extension NSApplication {
      }
  
      @objc func cmux_sendAction(_ action: Selector, to target: Any?, from sender: Any?) -> Bool {
@@ -1344,7 +1374,7 @@ index a71fcac0125f..16db23358c95 100644
          if AppDelegate.shared?.handleDetachedInspectorWindowCloseAction(
              action: action,
              target: target,
-@@ -19846,6 +19713,7 @@ private extension NSWindow {
+@@ -19846,6 +19705,7 @@ private extension NSWindow {
      }
  
      @objc func cmux_makeFirstResponder(_ responder: NSResponder?) -> Bool {
@@ -1352,7 +1382,7 @@ index a71fcac0125f..16db23358c95 100644
          if AppDelegate.shared?.browserFirstResponderBypass.isActive == true {
  #if DEBUG
              cmuxDebugLog(
-@@ -19987,6 +19855,7 @@ private extension NSWindow {
+@@ -19987,6 +19847,7 @@ private extension NSWindow {
      }
  
      @objc func cmux_sendEvent(_ event: NSEvent) {
@@ -1360,7 +1390,7 @@ index a71fcac0125f..16db23358c95 100644
          let cloudMountKeyEventForwarded =
              AppDelegate.shared?.forwardCloudMountKeyEvent(window: self, event: event) == true
          if cloudMountKeyEventForwarded {
-@@ -20151,6 +20020,7 @@ private extension NSWindow {
+@@ -20151,6 +20012,7 @@ private extension NSWindow {
      }
  
      @objc func cmux_performKeyEquivalent(with event: NSEvent) -> Bool {
@@ -1368,7 +1398,7 @@ index a71fcac0125f..16db23358c95 100644
  #if DEBUG
          let typingTimingStart = CmuxTypingTiming.start()
          defer {
-@@ -20569,7 +20439,7 @@ private extension NSWindow {
+@@ -20569,7 +20431,7 @@ private extension NSWindow {
  #endif
                  return true
              }
@@ -1377,7 +1407,7 @@ index a71fcac0125f..16db23358c95 100644
              let consumedByMenu = mainMenu.performKeyEquivalent(with: event)
  #if DEBUG
              if browserZoomShortcutTraceCandidate(
-@@ -20909,7 +20779,7 @@ extension AppDelegate: UpdateActionDelegate, UpdateActionsHost {
+@@ -20909,7 +20771,7 @@ extension AppDelegate: UpdateActionDelegate, UpdateActionsHost {
          isRelaunchingForUpdate = true
          persistSessionForUpdateRelaunch()
          NSApp.invalidateRestorableState()

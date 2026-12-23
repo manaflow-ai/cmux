@@ -79,6 +79,35 @@ import Testing
         #expect(app.mainMenu === entry.bar)
     }
 
+    /// macOS fills the Window menu again each time it is set, so both menu bars show the same one, with their own rows.
+    @Test func theWindowMenuIsSharedAndDoesNotGrow() throws {
+        let keys = Keys()
+        let app = NSApplication.shared
+        let saved = (app.mainMenu, app.windowsMenu, app.helpMenu)
+        defer { (app.mainMenu, app.windowsMenu, app.helpMenu) = saved }
+        app.mainMenu = MainMenu.make(registry: .standard())
+        let shared = try #require(app.windowsMenu)
+        let entry = Entry(), classic = keys.classic()
+        let window = NSMenuItem(title: "Window", action: nil, keyEquivalent: ""), help = NSMenuItem(title: "Help", action: nil, keyEquivalent: "")
+        window.submenu = NSMenu(title: "Window")
+        window.submenu?.addItem(withTitle: "Task Manager", action: nil, keyEquivalent: "")
+        entry.bar.items = [window, help]
+        classic.begin(entry)
+        let old = Self.window(ClassicWindow.self), new = Self.window(NSWindow.self)
+        entry.windows = [old]
+        func rows() -> [String] { shared.items.filter { !$0.isHidden && !$0.isSeparatorItem }.map(\.title) }
+        let own = try #require(shared.items.first { $0.representedObject as? String == "commandPalette" }), before = rows()
+        for _ in 0..<3 {
+            keys.window = old
+            entry.windowsChanged?()
+            #expect(window.submenu === shared && app.windowsMenu === shared)
+            #expect(rows().filter { $0 == "Task Manager" }.count == 1 && own.isHidden)
+            keys.window = new
+            entry.windowsChanged?()
+            #expect(rows() == before && !own.isHidden)
+        }
+    }
+
     /// Closing the last Classic window gives this app its menu bar back though no window became key.
     @Test func closingTheLastClassicWindowBringsTheMenusBack() {
         let keys = Keys()

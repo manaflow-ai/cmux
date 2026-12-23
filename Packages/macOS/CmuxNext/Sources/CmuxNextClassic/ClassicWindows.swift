@@ -26,9 +26,10 @@ package final class ClassicWindows {
     private let load: @MainActor (URL) async throws -> (any ClassicEntryPoint)?
     private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "classic")
 
+    private var windowMenu: SharedWindowMenu?
+
     struct MenuBar {
         let main: NSMenu
-        let windows: NSMenu?
         let help: NSMenu?
     }
 
@@ -132,22 +133,27 @@ package final class ClassicWindows {
             guard let bar = entry.menuBar(
                 titles: menuTitles(), appItems: parts.app, editMenu: parts.edit, windowItems: parts.window
             ) else { return }
-            classicMenus = MenuBar(main: bar, windows: bar.items.dropLast().last?.submenu, help: bar.items.last?.submenu)
+            classicMenus = MenuBar(main: bar, help: bar.items.last?.submenu)
+            windowMenu = SharedWindowMenu(
+                menu: app.windowsMenu, host: host.items.first { $0.submenu != nil && $0.submenu === app.windowsMenu },
+                classic: bar.items.dropLast().last
+            )
         }
         guard let classicMenus else { return }
-        hostMenus = MenuBar(main: host, windows: app.windowsMenu, help: app.helpMenu)
+        hostMenus = MenuBar(main: host, help: app.helpMenu)
+        windowMenu?.lend()
         show(classicMenus, in: app)
     }
 
     private func showHostMenus() {
         guard let hostMenus, let app = NSApp else { return }
         self.hostMenus = nil
+        windowMenu?.takeBack()
         show(hostMenus, in: app)
     }
 
     private func show(_ bar: MenuBar, in app: NSApplication) {
         app.mainMenu = bar.main
-        app.windowsMenu = bar.windows
         app.helpMenu = bar.help
     }
 
