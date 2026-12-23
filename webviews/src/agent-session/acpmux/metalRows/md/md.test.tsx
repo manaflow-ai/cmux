@@ -18,7 +18,9 @@ import {
   type MarkdownPane,
   DOT,
 } from "../../../../../test/support/metalMarkdown";
+import { newReferenceScopeCache, referenceScopes, setReferenceChat } from "../../conversation/bareReferences";
 import { SimBuilder, type SimScenario } from "../../sim/script";
+import { keepReferences } from "../../transcript/drawnReferences";
 import type { MetalOp, MetalRow } from "../schema";
 import type { MetalBlock, MetalSpan } from "./schema";
 import { unread } from "./spans";
@@ -150,6 +152,34 @@ test("a reply far above the reader asks for nothing until the app says it is nea
   expect(texts(pane.app.rows)[0]!.md).toMatchObject([
     { b: "p", i: ["In ", { t: "north.md", chip: "path" }, " and ", { t: "south.md", chip: "path" }, "."] },
   ]);
+});
+
+test("a bare number goes where the chat's rows say, also once they say another repository", async () => {
+  const pull = (repository: string) => `https://github.com/example-org/${repository}/pull/12`;
+  const scenario = repliesChat([`It is in ${pull("pond")}.`, "See #12.", "The shed is dry.", "Good.", "And wet."]);
+  const [third, fourth] = scenario.steps.flatMap(({ label }, at) => (label === "assistant delta" ? [at] : [])).slice(2);
+  const pane = await chat(scenario);
+  const cache = newReferenceScopeCache();
+  setReferenceChat(cache, scenario.sessionId, undefined);
+  /** The transcript has read its rows, the first reply naming `repository`. */
+  const read = (repository: string) => {
+    const rows = pane
+      .rows()
+      .map((row) => (row.text?.includes("pull/12") ? { ...row, text: `It is in ${pull(repository)}.` } : row));
+    return keepReferences(scenario.sessionId, { cache, scopeOf: referenceScopes(rows, cache) });
+  };
+  await pane.at(third!);
+  let gone = read("pond");
+  await pane.at(fourth!);
+  const [, before, plain] = texts(pane.app.rows);
+  expect(JSON.stringify(before!.md)).toContain(pull("pond"));
+  gone();
+  gone = read("shed");
+  await pane.at(last(scenario));
+  gone();
+  const [, after, same] = texts(pane.app.rows);
+  expect(JSON.stringify(after!.md)).toContain(pull("shed"));
+  expect(same).toEqual(plain!);
 });
 
 test("a press on a chip opens what it names, and one on a table's Open opens it in the panel", async () => {

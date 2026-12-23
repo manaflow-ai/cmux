@@ -13,6 +13,7 @@ import {
   type MdBlock,
 } from "../../conversation/markdownModel";
 import { ReplyScan } from "../../conversation/replyScan";
+import type { ReferenceScope } from "../../conversation/bareReferences";
 import { readBlock, readCall, type CallPart } from "./blocks";
 import { readFound, type FoundPart } from "./found";
 import { readBand, readLine, type PromptContent, type PromptPart } from "./prompt";
@@ -118,6 +119,13 @@ export class Reply {
   get waits(): boolean {
     for (const { reading } of this.kept.values()) if (reading.waits) return true;
     return false;
+  }
+
+  /** A bare `#N` in it is read by `scope` now. True when that changes nothing: there is none. */
+  rescope(scope: ReferenceScope | null): boolean {
+    if (!this.source || this.next || this.waits) return false;
+    this.source = { ...this.source, place: { ...this.source.place, scope } };
+    return true;
   }
 
   /** It is drawn without an answer nobody asked for. */
