@@ -76,9 +76,6 @@ import SwiftUI
 ///   at rest, the person types (or taps Jump to bottom).
 ///   `-CmuxMobileFloodBenchReportsFirst`: after each rebuild under a reader, the viewport of their
 ///   rows is reported 50 ms before Ghostty has it: the frames drawn before it come behind its report.
-/// - `-CmuxMobileFloodBenchPrunesLate`: the oldest rows dropped under a page away from the prompt are
-///   heard of 60 ms late: the viewports asked for meanwhile go by numbers Ghostty no longer has. The
-///   script's Jump to bottom waits for the moment the next rows are dropped as its glide arrives.
 /// - `-CmuxMobileFloodBenchSeconds 10`: flood length (26 with a scroll script).
 /// - `-CmuxMobileFloodBenchIdleSeconds 12`: the idle phase's length (3), and the phase label
 ///   reads `ready` once it began (the history is in, nothing arrives): time for a gesture from
@@ -362,7 +359,6 @@ final class TerminalFloodBench {
             scrollProbe.midReplayReports = CommandLine.arguments.contains("-CmuxMobileFloodBenchMidReplayReport")
             scrollProbe.midReplay = UserDefaults.standard.string(forKey: "CmuxMobileFloodBenchMidReplay")
             scrollProbe.reportsFirst = CommandLine.arguments.contains("-CmuxMobileFloodBenchReportsFirst")
-            scrollProbe.prunesLate = CommandLine.arguments.contains("-CmuxMobileFloodBenchPrunesLate")
             scrollProbe.start()
         }
         let thumbs = scrollMode != nil && UserDefaults.standard.bool(forKey: "CmuxMobileFloodBenchThumb") ? Task { [weak self] in
@@ -532,26 +528,17 @@ final class TerminalFloodBench {
             log("scroll \(flood ? "flood" : "idle") \(name): \(phase?.rawValue ?? "-") (expected \(expect.rawValue))")
             await rest(hold)
         }
-        // The rows are dropped at about the same count each time: a glide ahead of it.
-        func beforeADrop() async {
-            guard flood, scrollProbe.prunesLate, let full = scrollProbe.droppedAt else { return }
-            let deadline = clock.now + .seconds(4)
-            while !(40...110).contains(full - scrollProbe.rowCount), clock.now < deadline { try? await clock.sleep(for: .milliseconds(4)) }
-        }
         await rest(flood ? 2 : 0.5)
         if flood {
             // A look at the last screen: a dozen rows up, the newest rows still in the frame.
             await step("nudge up", expect: .reading, hold: 1.5) { model.benchFling(velocity: -400) }
-            await beforeADrop()
             await step("jump to bottom", expect: .following, hold: 1) { model.benchJumpToBottom() }
             await step("slow fling up", expect: .reading, hold: 1.5) { model.benchFling(velocity: -900) }
-            await beforeADrop()
             await step("jump to bottom", expect: .following, hold: 1) { model.benchJumpToBottom() }
         }
         await step("fling up", expect: .reading, hold: flood ? 2 : 1) { model.benchFling(velocity: -3500) }
         await step("fast fling up", expect: .reading, hold: 1) { model.benchFling(velocity: -7000) }
         await step("fling down", expect: .reading, hold: 1) { model.benchFling(velocity: 2500) }
-        await beforeADrop()
         await step("jump to bottom", expect: .following, hold: 1) { model.benchJumpToBottom() }
     }
 

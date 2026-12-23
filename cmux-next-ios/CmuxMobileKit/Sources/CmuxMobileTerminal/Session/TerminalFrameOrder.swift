@@ -25,6 +25,12 @@ public struct TerminalFrameOrder: Sendable {
     private static let kept = 12
     /// A row no scrollback holds: the viewport at the newest rows, which moves on by itself.
     public static let newestRows = Int(Int32.max)
+    /// A viewport asked for by a row among the newest ones, and the next one asked for before it was
+    /// heard whether it stayed there or moved on with the output: its frames are told by their pixels.
+    public static let eitherWay = Int(Int32.max) - 1
+
+    /// How the last viewport asked for by its row went on.
+    public enum End: Sendable { case atItsRow, withTheOutput, eitherWay }
 
     public init() {}
 
@@ -62,6 +68,14 @@ public struct TerminalFrameOrder: Sendable {
         if asks.count > Self.kept { asks.removeFirst(asks.count - Self.kept) }
     }
 
+    /// The next viewport is about to be asked for. A page dragged down to its end asks by a row, and
+    /// Ghostty follows the output from it: the frames of that request are at the newest rows, also the
+    /// ones presented once another was made.
+    public mutating func lastAskEnded(_ end: End) {
+        guard end != .atItsRow, let last = asks.last, last.row < Self.eitherWay else { return }
+        asks[asks.count - 1].row = end == .withTheOutput ? Self.newestRows : Self.eitherWay
+    }
+
     /// The replay of a rebuilt mirror is in after `drawn` draws: those show it half read.
     public mutating func replayParsed(drawn: UInt64) { replayDraws = Int(clamping: drawn) }
 
@@ -70,7 +84,7 @@ public struct TerminalFrameOrder: Sendable {
 
     /// Every row's number changed by `count` (a prune).
     public mutating func shiftRows(by count: Int) {
-        for index in asks.indices where asks[index].row != Self.newestRows { asks[index].row = max(0, asks[index].row + count) }
+        for index in asks.indices where asks[index].row < Self.eitherWay { asks[index].row = max(0, asks[index].row + count) }
     }
 
     /// The viewports the frame on screen can show: the one it shows for all that is known (nil: it
@@ -89,7 +103,8 @@ public struct TerminalFrameOrder: Sendable {
     /// Whether the frame on screen shows the viewport at `row`; nil: that one was never asked for
     /// (Ghostty's own, at the newest rows).
     public func shows(viewportAt row: Int) -> Answer? {
-        guard let viewports, viewports.known != Self.newestRows, wasAsked(for: row) else { return nil }
+        guard let viewports, wasAsked(for: row),
+              !([viewports.known].compactMap { $0 } + viewports.possible).contains(where: { $0 >= Self.eitherWay }) else { return nil }
         if viewports.possible.isEmpty { return viewports.known == row ? .yes : .no }
         return viewports.known == row || viewports.possible.contains(row) ? .unsure : .no
     }

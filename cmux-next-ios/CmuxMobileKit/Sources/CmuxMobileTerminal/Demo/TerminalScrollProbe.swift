@@ -276,11 +276,6 @@ public final class TerminalScrollProbe {
     /// `-CmuxMobileFloodBenchReportsFirst`: after a rebuild the frames of the viewport before the
     /// reader's come behind the reader's report (`TerminalViewController.benchReportsFirst`).
     public var reportsFirst = false
-    /// `-CmuxMobileFloodBenchPrunesLate`: rows dropped under a page away from the prompt are heard of 60 ms late.
-    public var prunesLate = false
-    /// The rows Ghostty has, and how many it had when it last dropped its oldest (about as many each time).
-    public var rowCount = 0
-    public var droppedAt: Int?
     /// Frames of other rows than the still's after a rebuild.
     private var otherRows = 0
     private var otherRowsLog: [String] = []

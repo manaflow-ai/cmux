@@ -1,0 +1,18 @@
+{
+  "id": "terminal-prompt-while-older-rows-load",
+  "title": "Typing or Jump to bottom while older rows load: the page goes to the prompt and stays there",
+  "source": [
+    "regression:terminal-prompt-while-older-rows-load",
+    "aziz:2026-12-21"
+  ],
+  "kit": [],
+  "ui": [
+    "TerminalOlderRowsWhileStreamingUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalViewController.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Demo/TerminalScrollProbe.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/TerminalFloodBench.swift",
+    "cmux-next-ios/UITests/TerminalOlderRowsWhileStreamingUITests.swift"
+  ]
+}

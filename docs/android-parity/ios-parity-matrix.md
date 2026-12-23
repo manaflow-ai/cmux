@@ -386,6 +386,7 @@ Several comparisons still need more than the linked tests cover.
 | `terminal-older-rows-one-frame` | TE-02 | Missing |
 | `terminal-open-no-false-shell-ended` | TE-01 | `TerminalProtocolTest#aParkedShellCanStartWhenShown` |
 | `terminal-parses-at-its-size` | TE-02 | `TerminalDeviceTest#rendererParsesReplayAtItsDeclaredGrid` |
+| `terminal-prompt-while-older-rows-load` | TE-02 | Missing |
 | `terminal-scroll-while-streaming` | TE-02 | `TerminalDeviceTest#scrollingWhileStreamingKeepsPaintedRowsAndCanReturnToTheTail` |
 | `terminal-size-claim-release` | TE-07 | `TerminalProtocolTest#backgroundAndLockReleaseTheClaimAndResumeReclaims` |
 | `terminal-size-steady-under-output` | TE-07 | `TerminalSizeDeviceTest#gridIsSteadyWhileOutputAdvances` |

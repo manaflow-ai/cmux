@@ -636,10 +636,10 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
         XCTAssertEqual(scroll["otherRowsAfterRebuild"] as? Int, 0, "frames of other rows than the reader's after a rebuild: \(scroll["otherRows"] ?? "-")")
     }
 
-    /// A reader on the oldest rows of a full copy had no Jump to bottom for the 20 s they stayed (a
-    /// run of the test above): a page that is clamped to its end and moved back in one step hides the
-    /// row and shows it again, and the row heard only that nothing had changed. It stayed away until
-    /// the page was back at the prompt.
+    /// Jump to bottom hidden and shown again in one step stays with a reader. (A reader on the oldest
+    /// rows of a full copy had none for 20 s in a run of the test above, after a frame of other rows
+    /// that hid it. This holds the row to its state; it does not bring that loss about: it passed
+    /// before the row counted its hides, too.)
     @MainActor
     func testJumpToBottomStaysWithAReaderWhenItIsHiddenAndShownInOneStep() throws {
         let app = XCUIApplication()

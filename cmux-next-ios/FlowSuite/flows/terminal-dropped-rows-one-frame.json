@@ -1,6 +1,6 @@
 {
   "id": "terminal-dropped-rows-one-frame",
-  "title": "A full copy drops its oldest rows while a reader scrolls or Jump to bottom arrives: no frame of other rows, no blank frame",
+  "title": "A full copy drops its oldest rows as Jump to bottom arrives: no blank frame",
   "source": [
     "regression:terminal-dropped-rows-one-frame",
     "aziz:2026-12-21"
