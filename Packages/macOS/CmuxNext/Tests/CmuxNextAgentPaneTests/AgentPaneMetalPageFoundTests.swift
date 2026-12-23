@@ -69,12 +69,16 @@ struct AgentPaneMetalPageFoundTests {
             let found = stride(from: 0.0, to: viewport.height, by: 0.25).lazy.compactMap { y in
                 viewport.control(at: CGPoint(x: 60, y: y)).map { (ref: $0, y: y) }
             }
-            return try #require(found.first { chat.document.control($0.ref)?.control.label == label }, "no \(label) in view")
+            let mine = found.first { hit in
+                let on = chat.document.control(hit.ref)
+                return on?.itemID == "two:out" && on?.control.label == label
+            }
+            return try #require(mine, "no \(label) in view")
         }
         let item = try #require(chat.document.items.firstIndex { $0.id == "two:out" })
         viewport.setTop(item: item, within: -100)
         let all = try button("Show all 5 files")
-        #expect(chat.document.control(all.ref)?.itemID == "two:out" && all.y > 400)
+        #expect(all.y > 400)
         chat.side.view.press(all.ref)
         while chat.document.items[item].fold?.open != true { await chat.drawn() }
         let less = try button("Show less")

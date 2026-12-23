@@ -24,6 +24,12 @@ nonisolated struct AgentPaneMetalPageRow: Codable, Equatable, Sendable {
         var icon: String?
         var primary: Bool?
         var disabled: Bool?
+        /// What its tooltip says when that is not `label`, and what VoiceOver says of it when asked for more.
+        var tip: String?
+        var help: String?
+        /// Whether it is set now, or opens a menu.
+        var on: Bool?
+        var menu: Bool?
     }
 
     /// Of a prompt that may be too long to show whole, which the view measures: the words of the line under it. `head`: its
@@ -40,6 +46,11 @@ nonisolated struct AgentPaneMetalPageRow: Codable, Equatable, Sendable {
         var open: Bool?
     }
 
+    struct Editing: Codable, Equatable, Sendable { var h: Double }
+
+    /// What came since the reader looked: its words, and the shorter ones for a narrow pane.
+    struct News: Codable, Equatable, Sendable { var label: String, word: String }
+
     var id: String
     var v: Int
     var k: Kind
@@ -47,6 +58,12 @@ nonisolated struct AgentPaneMetalPageRow: Codable, Equatable, Sendable {
     /// place is kept by (``AgentPaneScrollAnchor``).
     var row: String?
     var seq: Int?
+    /// The gap React leaves over the first row its transcript row makes; of what stands under a prompt, over it in the prompt's own
+    /// row; of the `end`, the room it is. None on a chat's first, on one that stands in the gap of the row under it, and in what an
+    /// older build kept.
+    var above: Double?
+    /// It takes no room: what stands in the gap under a prompt's bubble, and a footer whose buttons only come under the pointer.
+    var quiet: Bool?
     /// The opened runs of calls whose scroll boxes it is in, by their lines' ids, the outermost first.
     var run: [String]?
     /// Of a thought's line: it is a heading, and a blank line parts it from its text.
@@ -60,6 +77,8 @@ nonisolated struct AgentPaneMetalPageRow: Codable, Equatable, Sendable {
     /// Something in `md` waits for an answer the page has not asked for (a file's place, a chat's name): the app says once
     /// that the reader is near.
     var asks: Bool?
+    /// Of a prompt with no words while the page's editor of them is open (``AgentPaneMetalPageEditor``): how tall that is.
+    var editing: Editing?
     var label: String?
     var icon: String?
     var state: String?
@@ -83,8 +102,14 @@ nonisolated struct AgentPaneMetalPageRow: Codable, Equatable, Sendable {
     var raw: String?
     var image: String?
     var buttons: [Button]?
+    /// What the pointer's rest on its line brings up: of an `edit` the path of its one file, of a turn's retry why it is one.
+    var tip: String?
+    /// Of an `edit` that is closed: what its counts give way to under the pointer, a press on its head opening it.
+    var view: String?
     var date: String?
     var fold: Fold?
+    /// Of a `head`: what came since the reader looked begins with it.
+    var news: News?
     /// What a prompt was sent with, over its bubble. With no `text` and no `md` it has no bubble.
     var over: [PageBand]?
     var alone: Bool?
@@ -110,7 +135,11 @@ nonisolated struct AgentPaneMetalPageRow: Codable, Equatable, Sendable {
     var isOpened: Bool { k != .line || open == true }
 
     /// A footer with nothing in it is only where React's buttons come under the pointer.
-    var takesNoLine: Bool { k == .footer && (buttons ?? []).isEmpty && (word ?? "").isEmpty }
+    var takesNoLine: Bool { k == .footer && (quiet == true || (buttons ?? []).isEmpty && (word ?? "").isEmpty) }
+
+    /// It is the line over what came since the reader looked, whose words are its own, or the header that has it.
+    var since: News? { isSince ? News(label: label ?? "", word: word ?? "") : news }
+    var isSince: Bool { k == .note && look == "new" }
 
     /// The transcript row it draws; nil for the room under the last one.
     var made: AgentPaneMetalPlace.Row? { k == .end ? nil : .init(row: row ?? id, seq: seq) }
@@ -186,6 +215,10 @@ nonisolated struct AgentPaneMetalPageBatch: Decodable, Sendable {
     var colors: MacPageColors?
     /// What of the page's look the app draws in, told as its colours are.
     var look: MacPageLook?
+    /// The comments on its replies' words, with a list's first post and whenever they change.
+    var notes: Notes?
+    /// What to bring into view once its rows are in.
+    var go: Go?
 
     /// Whether these are rows of the chat `session`'s pane.
     static func shows(_ list: String, session: String?) -> Bool {

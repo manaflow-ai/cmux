@@ -42,6 +42,8 @@ final class TranscriptRenderer {
     private let inFlight = DispatchSemaphore(value: 3)
     var instances: [QuadInstance] = []
     private(set) var imageQuads: [(QuadInstance, MTLTexture)] = []
+    /// What is drawn over all that, pictures too (TranscriptRenderer+Notes.swift).
+    var above: [QuadInstance] = []
     /// The frame's boxes: a quad's kind carries its place here from bit 8 on. The first is no box.
     private(set) var bands = [QuadBand()]
     private let emptyTexture: MTLTexture
@@ -133,6 +135,8 @@ final class TranscriptRenderer {
         /// The control under the pointer, and whether it is held down (its hover or pressed fill).
         var control: TranscriptControlRef?
         var controlPressed = false
+        /// Whether a button of block `block` just did what it says; nil: none did.
+        var isDone: ((_ button: PlacedControl, _ block: Int) -> Bool)?
         /// The link under the pointer.
         var link: TranscriptLinkRef?
         /// What of block `block` the pointer is on: its control first, as a press goes to it.
@@ -140,15 +144,24 @@ final class TranscriptRenderer {
             if let control, control.block == block { return .control(control.index) }
             return link.flatMap { $0.block == block ? .link($0.index) : nil }
         }
-        /// The item under the pointer: its icons that reveal on hover draw.
-        var hoveredItem: Int?
-        /// The code card under the pointer (its lines' blocks): its corner buttons draw.
+        /// The code card under the pointer (its lines' blocks): the text under its corner buttons goes.
         var hoveredCard: Range<Int>?
-        /// The blocks of the item the pointer's own brings out: its buttons draw.
-        var revealed: Range<Int>?
+        /// The rows whose buttons and time show, and the cards whose corner buttons do, each by its blocks, and how much of them.
+        var rows: [(blocks: Range<Int>, ink: Float)] = []
+        var cards: [(blocks: Range<Int>, ink: Float)] = []
+        /// The blocks with a button that swaps its words under the pointer, and how far that is.
+        var swaps: [(blocks: Range<Int>, ink: Float)] = []
+
+        static func ink(_ shown: [(blocks: Range<Int>, ink: Float)], _ block: Int) -> Float {
+            shown.reduce(0) { $1.blocks.contains(block) ? max($0, $1.ink) : $0 }
+        }
         var scrollIndicator: CGRect?
         /// Find's matches, while it is open.
         var finder: TranscriptFinder?
+        /// The comments on its words, and the selection once the reader let go of it.
+        var notes: NoteBoard?
+        var tips: TipBoard?
+        var rests: TranscriptSelection?
         /// Points to move every block down by (the phone's rubber band).
         var shift: Float = 0
     }
@@ -165,6 +178,8 @@ final class TranscriptRenderer {
         let bg = palette.background
         atlas.setLightText(0.2126 * bg.r + 0.7152 * bg.g + 0.0722 * bg.b < 0.5)
 
+        overlay.notes?.frame(visible, rests: overlay.rests, width: viewport.document.context.width, now: started)
+        overlay.tips?.frame(visible, width: viewport.document.context.width, now: started)
         var generation = atlas.generation
         build(visible, document: viewport.document, overlay: overlay, scale: scale, width: width)
         if atlas.generation != generation {
@@ -178,54 +193,14 @@ final class TranscriptRenderer {
             inFlight.signal()
             return false
         }
-        guard let buffer = instanceBuffer(count: instances.count) else {
+        guard let commands = encode(into: drawable.texture) else {
             inFlight.signal()
             return false
         }
-        if !instances.isEmpty {
-            instances.withUnsafeBytes { raw in
-                if let base = raw.baseAddress { buffer.contents().copyMemory(from: base, byteCount: raw.count) }
-            }
-        }
-        let pass = MTLRenderPassDescriptor()
-        pass.colorAttachments[0].texture = drawable.texture
-        pass.colorAttachments[0].loadAction = .clear
-        pass.colorAttachments[0].storeAction = .store
-        let background = palette.background
-        pass.colorAttachments[0].clearColor = MTLClearColor(red: Double(background.r), green: Double(background.g),
-                                                            blue: Double(background.b), alpha: 1)
-        guard let commands = queue.makeCommandBuffer(),
-              let encoder = commands.makeRenderCommandEncoder(descriptor: pass) else {
-            inFlight.signal()
-            return false
-        }
-        var uniforms = SIMD2<Float>(Float(drawable.texture.width), Float(drawable.texture.height))
-        encoder.setRenderPipelineState(pipeline)
-        encoder.setVertexBuffer(buffer, offset: 0, index: 0)
-        encoder.setVertexBytes(&uniforms, length: MemoryLayout<SIMD2<Float>>.size, index: 1)
-        let bandBytes = bands.count * MemoryLayout<QuadBand>.stride
-        if bandBytes <= 4096 {
-            encoder.setVertexBytes(&bands, length: bandBytes, index: 2)
-        } else {
-            encoder.setVertexBuffer(device.makeBuffer(bytes: &bands, length: bandBytes, options: .storageModeShared), offset: 0, index: 2)
-        }
-        encoder.setFragmentTexture(atlas.mono, index: 0)
-        encoder.setFragmentTexture(atlas.color, index: 1)
-        encoder.setFragmentTexture(emptyTexture, index: 2)
-        if !instances.isEmpty {
-            encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: instances.count)
-        }
-        for (quad, texture) in imageQuads {
-            var quad = quad
-            encoder.setVertexBytes(&quad, length: MemoryLayout<QuadInstance>.stride, index: 0)
-            encoder.setFragmentTexture(texture, index: 2)
-            encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: 1)
-        }
-        encoder.endEncoding()
         let encoded = CACurrentMediaTime()
         let stats = stats
         let semaphore = inFlight
-        let quadCount = instances.count
+        let quadCount = instances.count + above.count
         #if targetEnvironment(simulator)
         // The simulator's drawables have no present callback: the GPU's end time stands in for the present time.
         let recordsPresent = active
@@ -252,6 +227,54 @@ final class TranscriptRenderer {
         return true
     }
 
+    /// Draws what was put together into `texture`; nil when the device has no memory left.
+    func encode(into texture: MTLTexture) -> MTLCommandBuffer? {
+        guard let buffer = instanceBuffer(count: instances.count + above.count) else { return nil }
+        let under = instances.count * MemoryLayout<QuadInstance>.stride
+        for (quads, at) in [(instances, 0), (above, under)] {
+            quads.withUnsafeBytes { raw in
+                if let base = raw.baseAddress { (buffer.contents() + at).copyMemory(from: base, byteCount: raw.count) }
+            }
+        }
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = texture
+        pass.colorAttachments[0].loadAction = .clear
+        pass.colorAttachments[0].storeAction = .store
+        let background = palette.background
+        pass.colorAttachments[0].clearColor = MTLClearColor(red: Double(background.r), green: Double(background.g),
+                                                            blue: Double(background.b), alpha: 1)
+        guard let commands = queue.makeCommandBuffer(),
+              let encoder = commands.makeRenderCommandEncoder(descriptor: pass) else { return nil }
+        var uniforms = SIMD2<Float>(Float(texture.width), Float(texture.height))
+        encoder.setRenderPipelineState(pipeline)
+        encoder.setVertexBuffer(buffer, offset: 0, index: 0)
+        encoder.setVertexBytes(&uniforms, length: MemoryLayout<SIMD2<Float>>.size, index: 1)
+        let bandBytes = bands.count * MemoryLayout<QuadBand>.stride
+        if bandBytes <= 4096 {
+            encoder.setVertexBytes(&bands, length: bandBytes, index: 2)
+        } else {
+            encoder.setVertexBuffer(device.makeBuffer(bytes: &bands, length: bandBytes, options: .storageModeShared), offset: 0, index: 2)
+        }
+        encoder.setFragmentTexture(atlas.mono, index: 0)
+        encoder.setFragmentTexture(atlas.color, index: 1)
+        encoder.setFragmentTexture(emptyTexture, index: 2)
+        if !instances.isEmpty {
+            encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: instances.count)
+        }
+        for (quad, texture) in imageQuads {
+            var quad = quad
+            encoder.setVertexBytes(&quad, length: MemoryLayout<QuadInstance>.stride, index: 0)
+            encoder.setFragmentTexture(texture, index: 2)
+            encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: 1)
+        }
+        if !above.isEmpty {
+            encoder.setVertexBuffer(buffer, offset: under, index: 0)
+            encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: above.count)
+        }
+        encoder.endEncoding()
+        return commands
+    }
+
     /// The next of three instance buffers, grown to hold `count` quads (nil when the device has no memory left:
     /// the frame is skipped).
     private func instanceBuffer(count: Int) -> MTLBuffer? {
@@ -272,7 +295,7 @@ final class TranscriptRenderer {
         return buffers[bufferIndex]
     }
 
-    private func color(_ index: ColorIndex) -> SIMD4<Float> {
+    func color(_ index: ColorIndex) -> SIMD4<Float> {
         let c = palette[index]
         return SIMD4(c.r, c.g, c.b, c.a)
     }
@@ -377,7 +400,7 @@ final class TranscriptRenderer {
 
     /// The nearest whole pixel, a half up on both sides of the view's top, as a browser rounds. A sum of heights can come out a
     /// hair under its half: that counts as one, so the line and the edge that meet there still do.
-    private static func whole(_ at: Float) -> Float { (at + 0.5 + 1 / 256).rounded(.down) }
+    static func whole(_ at: Float) -> Float { (at + 0.5 + 1 / 256).rounded(.down) }
 
     /// The pixels a rectangle runs over from `from` to `to`: where edges snap, from the nearest whole one to the nearest, and
     /// never none (Chromium's `ToPixelSnappedRect`).
@@ -420,6 +443,7 @@ final class TranscriptRenderer {
                        scale: Float, width: Float) {
         instances.removeAll(keepingCapacity: true)
         imageQuads.removeAll(keepingCapacity: true)
+        above.removeAll(keepingCapacity: true)
         bands.removeSubrange(1...)
         // Rectangles under text.
         let shift = overlay.shift, snaps = document.presenter.snapsEdges
@@ -477,7 +501,7 @@ final class TranscriptRenderer {
             let top = Float(block.y) + shift
             let cut = held(0, in: block, fades: false, shift: shift, scale: scale)
             let faded = held(0, in: block, fades: true, shift: shift, scale: scale)
-            let over = overlay.hoveredCard?.contains(block.index) == true || overlay.revealed?.contains(block.index) == true
+            let card = Overlay.ink(overlay.cards, block.index), row = Overlay.ink(overlay.rows, block.index)
             if let active = overlay.control, active.block == block.index, active.index < block.block.controls.count {
                 let control = block.block.controls[active.index]
                 let fill = overlay.controlPressed ? control.pressed : control.hover
@@ -485,24 +509,35 @@ final class TranscriptRenderer {
                     for rect in control.filled {
                         let across = Self.pixels(Float(rect.minX) * scale, Float(rect.maxX) * scale, snaps: snaps)
                         let down = Self.pixels((top + Float(rect.minY)) * scale, (top + Float(rect.maxY)) * scale, snaps: snaps)
+                        var ink = color(fill)
+                        if control.isOff { ink.w *= 0.5 }
                         instances.append(QuadInstance(
                             origin: SIMD2(across.at, down.at), size: SIMD2(across.length, down.length), uv: .zero,
-                            color: color(fill), radius: control.radius * scale, corners: 15, kind: 2 | cut))
+                            color: ink, radius: control.radius * scale, corners: 15, kind: 2 | cut))
                     }
                 }
             }
             let hovered = overlay.control?.block == block.index ? overlay.control?.index : nil
-            for icon in block.block.icons {
-                if !icon.isDrawn(hovered: over) { continue }
+            let done = overlay.isDone.map { isDone in block.block.controls.filter { isDone($0, block.index) } } ?? []
+            for var icon in block.block.icons {
+                var shows = icon.ink(card: card, row: row)
+                // A button that did it: a check for its mark, in full where its own is faint.
+                if let button = done.first(where: { $0.contains(CGPoint(x: icon.rect.midX, y: icon.rect.midY)) }), let mark = document.presenter.doneIcon {
+                    icon.name = mark
+                    if button.doneInk != TranscriptPalette.clear { (icon.color, shows) = (button.doneInk, 1) }
+                }
+                guard shows > 0 else { continue }
                 let ink = block.block.hoverInk(at: CGPoint(x: icon.rect.midX, y: icon.rect.midY), hovered: hovered) ?? icon.color
                 guard let entry = atlas.icon(named: icon.name, size: icon.rect.size, outline: icon.outline) else { continue }
                 // An equation's part goes with its words.
                 let slide = icon.outline == nil ? Slide() : scrolled(block, scale: scale, veiled: false)
+                var paint = tint(icon.tint, in: block.block) ?? color(ink)
+                paint.w *= shows
                 instances.append(QuadInstance(
                     origin: SIMD2(Self.whole(Float(icon.rect.minX) * scale - slide.by), Self.whole((top + Float(icon.rect.minY)) * scale)),
                     size: SIMD2(Float(entry.width), Float(entry.height)),
                     uv: SIMD4(Float(entry.x), Float(entry.y), Float(entry.width), Float(entry.height)),
-                    color: tint(icon.tint, in: block.block) ?? color(ink), radius: 0, corners: 0, kind: 4 | (icon.outline == nil ? cut : faded), clip: slide.clip))
+                    color: paint, radius: 0, corners: 0, kind: 4 | (icon.outline == nil ? cut : faded), clip: slide.clip))
             }
             /// On whole pixels, as a browser places an image: a fractional edge would lose a column (verifier on 215a408: the 34 pt
             /// chip drew 33 px wide). Its outline goes over it, on the same pixels (a browser paints an outline above the image).
@@ -530,6 +565,8 @@ final class TranscriptRenderer {
                 for quad in quads(over: picture, top: top, held: faded, scale: scale, snaps: snaps) { imageQuads.append((quad, emptyTexture)) }
             }
         }
+        if let notes = overlay.notes { draw(notes, visible, overlay: overlay, scale: scale, snaps: snaps) }
+        if let tip = overlay.tips?.shown { put(tip.card, at: tip.frame.origin, shift: overlay.shift, scale: scale) }
         // Find's matches, under a selection.
         let current = overlay.finder.flatMap { mark(visible, $0, overlay: overlay, scale: scale, snaps: snaps) }
         // Selection.
@@ -539,10 +576,8 @@ final class TranscriptRenderer {
                 .map { (item: document.items[Int(document.blocks[$0].item)], block: document.blocks[$0].kind) }
             let selectionColor = color(document.presenter.selectionColor(ends: ends))
             for block in visible {
-                // What the page makes unselectable (`user-select: none`: a "Worked for" label, a tool call's header
-                // button, its "more" row, chrome) shows no highlight, as copy leaves it out (verifier on 71af9a2).
-                let kind = document.blocks[block.index].kind
-                if kind == .toolHeader || kind == .toolMore || document.isChrome(block: block.index) { continue }
+                // What the page makes unselectable shows no highlight, as copy leaves it out (verifier on 71af9a2).
+                if document.isButton(block: block.index) { continue }
                 let length = (block.block.text as NSString).length
                 guard let (lower, upper) = selection.range(in: block.index, length: length) else { continue }
                 let slide = block.block.sideways?.shared?.isEmpty == true ? Slide()
@@ -563,8 +598,7 @@ final class TranscriptRenderer {
         var roleColors: [SIMD4<Float>] = (0..<256).map { color(ColorIndex($0)) }
         let steps = Float(GlyphAtlas.subpixelSteps)
         for block in visible {
-            let top = Float(block.y) + shift
-            let item = Int(document.blocks[block.index].item)
+            let top = Float(block.y) + shift, row = Overlay.ink(overlay.rows, block.index), swapped = Overlay.ink(overlay.swaps, block.index)
             let hovered = overlay.control?.block == block.index ? overlay.control?.index : nil
             let scrolls = scrolled(block, scale: scale, veiled: overlay.hoveredCard?.contains(block.index) == true)
             let glyphs = block.block.glyphs, faded = held(0, in: block, fades: true, shift: shift, scale: scale)
@@ -573,7 +607,8 @@ final class TranscriptRenderer {
                 let box = slide.clip
                 for index in run {
                     let glyph = glyphs[index]
-                    if !glyph.isDrawn(item: item, hovered: overlay.hoveredItem) { continue }
+                    let swap = glyph.swap, shows = glyph.revealsOnHover ? row : swap == .none ? 1 : swap == .comes ? swapped : 1 - swapped
+                    if shows <= 0 { continue }
                     let ink = hovered == nil ? nil
                         : block.block.hoverInk(at: CGPoint(x: CGFloat(glyph.x) + 1, y: CGFloat(glyph.y) - 4), hovered: hovered)
                     let penX = glyph.x * scale - slide.by
@@ -584,11 +619,13 @@ final class TranscriptRenderer {
                     guard let entry = atlas.entry(font: glyph.font, glyph: glyph.glyph, subpixel: subpixel) else { continue }
                     let baseline = Self.whole((top + glyph.y) * scale)
                     let own = match?.holds(glyph) == true ? match?.ink : tint(glyph.tint, in: block.block)
+                    var paint = entry.color ? SIMD4(1, 1, 1, 1) : own ?? roleColors[Int(ink ?? glyph.color)]
+                    paint.w *= shows
                     instances.append(QuadInstance(
                         origin: SIMD2(whole + Float(entry.left), baseline - Float(entry.top)),
                         size: SIMD2(Float(entry.width), Float(entry.height)),
                         uv: SIMD4(Float(entry.x), Float(entry.y), Float(entry.width), Float(entry.height)),
-                        color: entry.color ? SIMD4(1, 1, 1, 1) : own ?? roleColors[Int(ink ?? glyph.color)],
+                        color: paint,
                         radius: 0, corners: 0, kind: (entry.color ? 1 : 0) | faded, clip: box))
                 }
             }

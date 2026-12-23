@@ -35,7 +35,7 @@ extension MacAgentPanePresenter {
 
     /// The file row and its rules under an opened card's `head` px head at `top`; `height` is where the lines start.
     func editFileRow(_ item: TranscriptItem, top: CGFloat, head: CGFloat, col: Column, context: BlockLayoutContext)
-        -> (height: CGFloat, glyphs: [PlacedGlyph], rects: [PlacedRect], icons: [PlacedIcon], controls: [PlacedControl]) {
+        -> (height: CGFloat, glyphs: [PlacedGlyph], rects: [PlacedRect], icons: [PlacedIcon], controls: [PlacedControl], tips: [PlacedTip]) {
         let flags = Self.editFlags(item), folded = flags.contains("f"), frame = Self.diffFrame(item, col: col)
         let parts = MacAgentPaneMarks.title(item).split(separator: Character(MacAgentPaneMarks.field), omittingEmptySubsequences: false)
         func band(_ y: CGFloat, _ height: CGFloat, _ color: MacColor) -> PlacedRect {
@@ -58,7 +58,8 @@ extension MacAgentPanePresenter {
         let plain = flags.contains("s"), wraps = !flags.contains("n"), read = flags.contains("r"), icon = read ? Peek.icon : 0
         var added = laid(parts.count > 1 ? String(parts[1]) : "", read ? .muted : .diffAddCount)
         var removed = laid(parts.count > 2 ? String(parts[2]) : "", .diffDeleteCount)
-        let fit = Self.fileRowFit(name: laid(name, .codeText).maxLineWidth,
+        let long = laid(name, .codeText).maxLineWidth
+        let fit = Self.fileRowFit(name: long,
                                   counts: icon + added.maxLineWidth + 8 + removed.maxLineWidth, width: frame.right - frame.left, plain: plain, wraps: wraps)
         let nameLeft = frame.left + (plain ? 12 : 28) + icon
         let text = ellipsized(name, font: row, color: MacColor.codeText.index, left: nameLeft, top: top + head + 6,
@@ -94,11 +95,11 @@ extension MacAgentPanePresenter {
             let glyph = CGRect(x: button.x - button.size / 2, y: mid - button.size / 2, width: button.size, height: button.size)
             icons.append(PlacedIcon(rect: glyph, name: MacAgentPaneMarks.icon(button.icon), color: button.color.index))
             let side = button.action.hasPrefix("open-changes:") ? 26 : fit.button
-            controls.append(PlacedControl(rect: CGRect(x: button.x - side / 2, y: mid - 13, width: side, height: 26), action: button.action,
-                                          label: button.label, radius: 6, hover: MacColor.controlHover.index,
-                                          pressed: MacColor.controlPressed.index))
+            controls.append(iconButton(CGRect(x: button.x - side / 2, y: mid - 13, width: side, height: 26), action: button.action, label: button.label))
         }
-        return (top + head + 32, text.glyphs + added.glyphs + removed.glyphs, rects, icons, controls)
+        // All of a name that is cut.
+        let tips = long > fit.name ? [PlacedTip(rect: CGRect(x: nameLeft, y: top + head + 6, width: fit.name, height: 20), words: name)] : []
+        return (top + head + 32, text.glyphs + added.glyphs + removed.glyphs, rects, icons, controls, tips)
     }
 
     /// The file row's flex line (conversation.css `.cv-edit-diff__header`: 12 and 6 in, 8 apart; the toggle, its 12 px
@@ -233,7 +234,7 @@ extension MacAgentPanePresenter {
             if !range.isEmpty { mark = text[range.lowerBound] }
             // The +, - or space is drawn as the tint and the bar.
             appendSyntax(text, range.isEmpty ? range : (range.lowerBound + 1)..<range.upperBound,
-                         language: Self.language(path: Self.editPath(item)), ink: context.ink, into: &builder)
+                         language: Self.language(path: Self.editPath(item)), ink: context.ink, plain: .text, into: &builder)
         }
         builder.setTabs(every: Self.hanging(code))
         // `[data-line]`: a character of padding on each side; a line that wraps starts one further in and hangs two under itself.
@@ -297,29 +298,30 @@ extension MacAgentPanePresenter {
     }
 
     /// A line's code in the colours the page read for it (`ink`), or until it did in the file language's (the code fences'
-    /// tokenizer, ``MacAgentPaneSyntax``). `italics`: a comment is italic, as a code card draws it.
+    /// tokenizer, ``MacAgentPaneSyntax``). `italics`: a comment is italic, as a code card draws it. What has no colour of its own is
+    /// `plain`: a code card's is a little off the text's, an edit's is the text's (diffTheme.ts `fg`).
     func appendSyntax(_ bytes: UnsafeBufferPointer<UInt8>, _ range: Range<Int>, language: CodeLanguage, ink: ArraySlice<CodeInk.Run>?,
-                      italics: Bool = false, into builder: inout DisplayBuilder) {
-        if range.isEmpty { builder.append(" ", font: code, color: MacColor.codeText.index); return }
+                      italics: Bool = false, plain: MacColor = .codeText, into builder: inout DisplayBuilder) {
+        if range.isEmpty { builder.append(" ", font: code, color: plain.index); return }
         var at = range.lowerBound
         if let ink {
             for run in ink {
                 let end = min(at + Int(run.length), range.upperBound)
                 guard end > at else { continue }
                 builder.append(bytes: bytes, at..<end, font: run.bold ? codeBold : run.italic ? codeItalic : code,
-                               color: MacAgentPanePalette.ink(run.color).index)
+                               color: (MacAgentPanePalette.ink(run.color) ?? plain).index)
                 at = end
             }
-            if range.upperBound > at { builder.append(bytes: bytes, at..<range.upperBound, font: code, color: MacColor.codeText.index) }
+            if range.upperBound > at { builder.append(bytes: bytes, at..<range.upperBound, font: code, color: plain.index) }
             return
         }
         for (token, role) in MacAgentPaneSyntax.tokens(bytes, range, language: language) {
-            if token.lowerBound > at { builder.append(bytes: bytes, at..<token.lowerBound, font: code, color: MacColor.codeText.index) }
+            if token.lowerBound > at { builder.append(bytes: bytes, at..<token.lowerBound, font: code, color: plain.index) }
             builder.append(bytes: bytes, token, font: italics && role == .comment ? codeItalic : code,
                            color: MacAgentPanePalette.syntax(role).index)
             at = token.upperBound
         }
-        if range.upperBound > at { builder.append(bytes: bytes, at..<range.upperBound, font: code, color: MacColor.codeText.index) }
+        if range.upperBound > at { builder.append(bytes: bytes, at..<range.upperBound, font: code, color: plain.index) }
     }
 
     /// The file a patch is of, from its `--- a/<path>` line, or its `+++ b/<path>` one for a file it makes.

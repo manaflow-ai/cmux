@@ -2,6 +2,8 @@ import AppKit
 #if DEBUG || CMUX_BENCH_HOOKS
 import CmuxMetalTranscript
 import CmuxMetalTranscriptCore
+import CmuxNextDesign
+import CmuxNextDesignTokens
 
 /// The view's changes, from the records path or the page's rows (``AgentPaneMetalRowSource``).
 extension AgentPaneMetalSide {
@@ -40,6 +42,15 @@ extension AgentPaneMetalSide {
             } }
             if place != nil { restorePlace() }
         }
+    }
+
+    /// Rounds the buttons as the app's are, which the page is told too (`--cmux-button-radius`, `WebTheme.chromeControlVariables`).
+    func matchButtons() {
+        let corner = Metrics.buttonCornerRadius / max(DesignSettings.shared.uiScale, 0.01)
+        guard corner != presenter.buttonCorner else { return }
+        presenter.buttonCorner = corner
+        view.surface.viewport.relayout()
+        view.setNeedsRedraw()
     }
 
     /// Draws in the colours the page's theme has (``MacPageColors``), its code font and its column. The pane shows the page's own

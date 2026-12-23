@@ -78,7 +78,7 @@ nonisolated struct AgentPaneMetalPageList {
         case .splice:
             let end = op.at + (op.remove ?? 0), new = op.rows ?? []
             guard op.at >= 0, end <= rows.count, end >= op.at else { return false }
-            let next = drawn(from: end), stood = next.map(under)
+            let next = drawn(from: end), stood = next.map(under), over = offering(over: op.at), words = waiting(from: end)
             // Closed and opened again, a search shows its first rows again and an output its end, or its Markdown, as in the page.
             if !unfolded.isEmpty || !asCame.isEmpty {
                 let gone = Set(rows[op.at..<end].lazy.map(\.id)).subtracting(new.lazy.filter(\.isOpened).map(\.id))
@@ -91,6 +91,9 @@ nonisolated struct AgentPaneMetalPageList {
             let more = below.map { under($0) != stood ? $0 + 1 - last : 0 } ?? 0
             ops.append(.splice(op.at..<(end + more), (op.at..<(last + more)).map(item)))
             for index in op.at..<last { if let picture = picture(index) { ops.append(picture) } }
+            // So are words in its buttons' line under it, and the one whose buttons stand in the gap over it, when that gap changed.
+            if let words, let at = waiting(from: last)?.at, past(at) != words.past { ops.append(.splice(at..<(at + 1), [item(at)])) }
+            if let over, self.below(over.at) != over.below { ops.append(.splice(over.at..<(over.at + 1), [item(over.at)])) }
         case .text:
             guard rows.indices.contains(op.at), rows[op.at].id == op.id, let add = op.add else { return false }
             let next = drawn(from: op.at + 1), stood = next.map(under)
@@ -104,7 +107,7 @@ nonisolated struct AgentPaneMetalPageList {
             // again whole.
             let moved = moveWraps(rows[op.at].id, by: change)
             ops.append(moved || rows[op.at].k != .text && rows[op.at].k != .body ? .splice(op.at..<(op.at + 1), [item(op.at)])
-                : .leaves(op.at, PageReply.Change(range: change.range, text: inks.coloured(change.text))))
+                : .leaves(op.at, PageReply.Change(range: change.range, text: inks.coloured(change.text), same: change.same)))
         }
         return true
     }
@@ -124,11 +127,7 @@ nonisolated struct AgentPaneMetalPageList {
     /// The wrapped cards of message `id` go with their leaves when an edit above moves them. True when any did.
     private mutating func moveWraps(_ id: String, by change: PageReply.Change) -> Bool {
         guard let cards = wrapped[id] else { return false }
-        let moved = change.text.leaves.count - change.range.count
-        let now = Set(cards.compactMap { card -> Int? in
-            if card >= change.range.upperBound { return card + moved }
-            return card < change.range.lowerBound + change.text.leaves.count ? card : nil
-        })
+        let now = Set(cards.compactMap(change.now))
         guard now != cards else { return false }
         wrapped[id] = now.isEmpty ? nil : now
         return true
@@ -153,7 +152,7 @@ nonisolated struct AgentPaneMetalPageList {
     private func item(_ index: Int) -> TranscriptItem {
         let row = rows[index], under = under(index)
         return inks.coloured(AgentPaneMetalPageItem(row: row, above: under.above, past: under.past, wrapped: wrapped[row.id] ?? [],
-                                                   unfolded: unfolded.contains(row.id), asCame: asCame.contains(row.id)).item)
+                                                   unfolded: unfolded.contains(row.id), asCame: asCame.contains(row.id), below: below(index), edge: past(index)).item)
     }
 
     /// Every row's item, and the pictures in them.
@@ -190,6 +189,11 @@ nonisolated struct AgentPaneMetalPageList {
     }
 
     // MARK: Presses
+
+    /// Whether the button `id` of row `row` opens a menu under it, as Fork does with Option down.
+    func opens(_ id: String, on row: String, withOption: Bool) -> Bool {
+        rows.first { $0.id == row }?.buttons?.first { $0.id == id }.map { $0.menu == true || withOption && $0.icon == "agent.fork" } ?? false
+    }
 
     /// The page's action for the control `verb` the Metal view drew on row `id` (``AgentPaneMetalPageItem``); nil when the
     /// row has none.

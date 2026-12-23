@@ -133,6 +133,11 @@ final class AgentPaneMetalSide {
             if side.rows.owns { return side.rows.run(action, item: item, pane: pane) }
             AgentPaneMetalControls(pane: pane, view: side.view, feed: side.feed).run(action, item: item)
         }
+        side.view.onMenu = { [weak pane, weak side] pointed, point in
+            guard let pane, let side, side.rows.owns else { return false }
+            side.rows.menu(pointed, at: point, pane: pane)
+            return true
+        }
         side.keys.watch(side, pane)
         side.view.surface.onPicture = { [weak pane, weak side] src in
             guard let pane, let side else { return }
@@ -170,6 +175,7 @@ final class AgentPaneMetalSide {
         side.presenter.footRoom = side.footRoom
         let zoom = pane.pageBoxZoom(nil)
         (side.presenter.zoom, side.view.zoom) = (zoom, zoom)
+        side.matchButtons()
         side.view.surface.viewport.setPageHeight(frame.height / zoom)
         if let half = side.metalFrame(pane, frame) {
             AgentPaneMetalResize.move(side.view, cover: side.cover, to: half) { side.restoreHeld() }

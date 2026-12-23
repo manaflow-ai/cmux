@@ -24,11 +24,21 @@ public protocol TranscriptPresenter: AnyObject {
     var snapsEdges: Bool { get }
     /// The colors `ColorIndex` values name, per appearance.
     func palette(dark: Bool) -> TranscriptPalette
-    /// The item whose `revealsOnHover` icons show while the pointer is on `item` of `items` (a turn's buttons, for its rows).
-    func revealed(by item: Int, in items: [TranscriptItem]) -> Int?
+    /// The items whose ``RowOffer`` shows while the pointer is on `item` of `items` (a turn's buttons, for its rows).
+    func revealed(by item: Int, in items: [TranscriptItem]) -> [Int]
+    /// Whether what `item` offers fades in and out, or is there at once.
+    func fades(_ item: TranscriptItem) -> Bool
+    /// How far across a view this wide a row takes the pointer: beside it, the pointer is on no row.
+    func reach(width: CGFloat) -> ClosedRange<CGFloat>
     /// Whether `item` is the transcript's chrome (a reply's action row) rather than content: copy leaves it out
     /// and never treats it as a tool call, and accessibility shows only its controls (each a button).
     func isChrome(_ item: TranscriptItem) -> Bool
+    /// Whether a reader can comment on words of `item`: a reply, by its leaves (``TranscriptNote``).
+    func takesNotes(_ item: TranscriptItem) -> Bool
+    /// The mark of a button that just did what it says (``TranscriptViewport/did(_:ofItem:saying:)``); nil: it keeps its own.
+    var doneIcon: String? { get }
+    /// What the transcript draws over the words for their comments; nil: it draws none.
+    func drawn(_ part: NotePart, context: BlockLayoutContext) -> NoteCard?
     /// What VoiceOver says before an item's text ("Tool call, Run tests, completed. "); nil for the default. A
     /// row whose text already says what it is (a folded "Worked for 0s") returns "".
     func accessibilityKind(_ item: TranscriptItem) -> String?
@@ -68,7 +78,12 @@ public extension TranscriptPresenter {
     var trimsFences: Bool { false }
     var snapsEdges: Bool { false }
     func isChrome(_ item: TranscriptItem) -> Bool { false }
-    func revealed(by item: Int, in items: [TranscriptItem]) -> Int? { nil }
+    func takesNotes(_ item: TranscriptItem) -> Bool { false }
+    var doneIcon: String? { nil }
+    func drawn(_ part: NotePart, context: BlockLayoutContext) -> NoteCard? { nil }
+    func revealed(by item: Int, in items: [TranscriptItem]) -> [Int] { [] }
+    func fades(_ item: TranscriptItem) -> Bool { true }
+    func reach(width: CGFloat) -> ClosedRange<CGFloat> { -.infinity ... .infinity }
     func accessibilityKind(_ item: TranscriptItem) -> String? { nil }
     func pageCopyPrefix(_ block: Block, item: TranscriptItem) -> String? { nil }
     func selectionColor(ends: [(item: TranscriptItem, block: BlockKind)]) -> ColorIndex { ColorRole.selection.rawValue }
@@ -164,10 +179,10 @@ public enum TextLayoutEngine {
                               width: CGFloat, lineHeight: LineHeight, wrap: Bool = true,
                               inlineCode: InlineCodeStyle? = nil, hanging: CGFloat = 0, asPage: Bool = false,
                               strut: CTFont? = nil) -> TextLayout {
-        let text = TypesetText(builder, inlineCode: inlineCode)
+        let breaks = asPage ? PageLineBreaks(builder.string) : nil, text = TypesetText(builder, inlineCode: inlineCode, breaks: breaks)
         return layout(text, range: NSRange(location: 0, length: text.length), fonts: fonts, left: left, top: top,
                       width: width, lineHeight: lineHeight, wrap: wrap, inlineCode: inlineCode, hanging: hanging,
-                      breaks: asPage && wrap ? PageLineBreaks(builder.string) : nil, strut: strut)
+                      breaks: wrap ? breaks : nil, strut: strut)
     }
 
     /// Lays out `range` of `text` alone at its own place (a table's cell): its lines keep their indices into the
@@ -303,9 +318,11 @@ public struct TypesetText {
     let typesetter: CTTypesetter?
     public let length: Int
 
-    public init(_ builder: DisplayBuilder, inlineCode: InlineCodeStyle?) {
+    /// `breaks`: where the page may end its lines, whose long words are then in the page's pieces (``PageLineBreaks/apart(_:)``).
+    public init(_ builder: DisplayBuilder, inlineCode: InlineCodeStyle?, breaks: PageLineBreaks? = nil) {
         self.builder = builder
-        let attributed = BlockLayout.paddingInlineCode(builder.string, pad: inlineCode?.led == true ? 0 : inlineCode?.padX ?? 0) as CFAttributedString
+        let string = breaks?.apart(builder.string) ?? builder.string
+        let attributed = BlockLayout.paddingInlineCode(string, pad: inlineCode?.led == true ? 0 : inlineCode?.padX ?? 0) as CFAttributedString
         length = CFAttributedStringGetLength(attributed)
         typesetter = length > 0 ? CTTypesetterCreateWithAttributedString(attributed) : nil
     }

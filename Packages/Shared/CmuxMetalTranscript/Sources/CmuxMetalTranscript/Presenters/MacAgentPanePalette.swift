@@ -48,6 +48,19 @@ enum MacColor: UInt8, CaseIterable {
     case softInk, strongInk, pageInk, notesFill, scrim, scrimInk
     /// The buttons in a table's corner, and inline code in a prompt's bubble (`--cv-bubble-ink-wash`).
     case tableTools, bubbleCodeBackground
+    /// What a chart's bar says it is (`.cv-diagram__lang`: 70 % of the text).
+    case chartInk
+    /// Two rings on one pixel: a chart's card's and its source's.
+    case ringTwice
+    /// The rule over what came since the reader looked (unread.css `--unread-accent`: the theme's accent).
+    case unread
+    /// A comment on a reply's words: its mark (the theme's accent) and the number on it, and the wash behind the words (the accent
+    /// at 24 %).
+    case noteMark, noteMarkInk, noteWash
+    /// What floats over the words: its fill, its line and what the pointer puts over the fill. The page's fill is see-through; it is
+    /// laid over the page's colour here. Its line stands inside its edge, `popoverRing` outside it. The near shadow of a popover
+    /// (`--elevation-2`) and of a tooltip (`--elevation-1`), and the wide one under both.
+    case popover, popoverLine, popoverHover, popoverShade, tooltipShade, popoverRing, popoverDrop
 
     var index: ColorIndex { rawValue }
 }
@@ -88,7 +101,8 @@ enum MacAgentPanePalette {
             .messageRing: 0x414141, .messageCopy: 0x626262,
             .inkRaw: 0x32D74B, .inkStrong: 0xFFD60A, .inkHeading: 0x3198FF, .inkSlant: 0xC76EF4, .inkLink: 0x76D6FF,
             .chipLine: 0x505050, .pageInk: 0x1E1E1E, .notesFill: 0x323232, .scrimInk: 0xFFFFFF,
-            .tableTools: 0xAAAAAA, .bubbleCodeBackground: 0x4D4D4D,
+            .tableTools: 0xAAAAAA, .bubbleCodeBackground: 0x4D4D4D, .unread: 0xFFFFFF,
+            .noteMark: 0xFFFFFF, .noteMarkInk: 0x1E1E1E, .popover: 0x353535,
         ] : [
             .text: 0x000000, .muted: 0x616161, .activity: 0x6B6B6B, .inlineCodeBackground: 0xEAEBEB, .card: 0xF4F5F5,
             .cardRing: 0xDBDCDC, .codeText: 0x181818, .codeActions: 0x363636, .bubble: 0xDADBDB, .link: 0x0A66D7,
@@ -102,7 +116,8 @@ enum MacAgentPanePalette {
             .messageRing: 0xD7D8D8, .messageCopy: 0xB2B3B3,
             .inkRaw: 0x1E812D, .inkStrong: 0x897100, .inkHeading: 0x0972DB, .inkSlant: 0xA04CCB, .inkLink: 0x3F7991,
             .chipLine: 0xC6C7C7, .pageInk: 0xFEFFFF, .notesFill: 0xE7E8E8, .scrimInk: 0xFFFFFF,
-            .tableTools: 0x616161, .bubbleCodeBackground: 0xC9CACA,
+            .tableTools: 0x616161, .bubbleCodeBackground: 0xC9CACA, .unread: 0x000000,
+            .noteMark: 0x000000, .noteMarkInk: 0xFEFFFF, .popover: 0xFEFFFF,
         ]
         for (color, hex) in table { colors[Int(color.rawValue)] = RGBA(hex: hex) }
         // Translucent, as the page has them (MetalTranscript/page-colors.json): a diff's lines and numbers are its add and
@@ -110,10 +125,12 @@ enum MacAgentPanePalette {
         let tints: [(MacColor, UInt32, Float)] = dark
             ? [(.diffAddLine, 0x33A945, 0.14), (.diffDeleteLine, 0xDD7B75, 0.14), (.diffAddGutter, 0x33A945, 0.08),
                (.diffDeleteGutter, 0xDD7B75, 0.08), (.diffSeparator, 0xFFFFFF, 0.022), (.editCardEdge, 0xFFFFFF, 0.102),
-               (.outputThumb, 0xAAAAAA, 0.38), (.overlayThumb, 0xFFFFFF, 0.5)]
+               (.outputThumb, 0xAAAAAA, 0.38), (.overlayThumb, 0xFFFFFF, 0.5), (.popoverShade, 0x000000, 0.16), (.tooltipShade, 0x000000, 0.12),
+               (.popoverLine, 0xFFFFFF, 0.18), (.popoverRing, 0x000000, 0), (.popoverDrop, 0x000000, 0)]
             : [(.diffAddLine, 0x1E832E, 0.14), (.diffDeleteLine, 0xCC372E, 0.14), (.diffAddGutter, 0x1E832E, 0.08),
                (.diffDeleteGutter, 0xCC372E, 0.08), (.diffSeparator, 0x000000, 0.0165), (.editCardEdge, 0x000000, 0.1006),
-               (.outputThumb, 0x616161, 0.38), (.overlayThumb, 0x000000, 0.5)]
+               (.outputThumb, 0x616161, 0.38), (.overlayThumb, 0x000000, 0.5), (.popoverShade, 0x000000, 0.11), (.tooltipShade, 0x000000, 0.07),
+               (.popoverLine, 0x000000, 0.141), (.popoverRing, 0x000000, 0.12), (.popoverDrop, 0x000000, 0.14)]
         // A prompt piece's hover: what, laid over the chip's plate (chipFill), makes the page's `--agent-control-hover`.
         let around = dark
             ? words(text: 0xFFFFFF, muted: 0xAAAAAA, link: 0x53A0FF, pieceHover: (0x585858, 0.0593))
@@ -140,6 +157,11 @@ enum MacAgentPanePalette {
             colors[Int(ColorRole.background.rawValue)] = background
         }
         colors[Int(ColorRole.imageFill.rawValue)] = colors[Int(MacColor.card.rawValue)]
+        let laid = { (over: RGBA, under: RGBA) in
+            RGBA(over.r * over.a + under.r * (1 - over.a), over.g * over.a + under.g * (1 - over.a), over.b * over.a + under.b * (1 - over.a))
+        }
+        colors[Int(MacColor.ringTwice.rawValue)] = laid(colors[Int(MacColor.editCardEdge.rawValue)], colors[Int(MacColor.cardRing.rawValue)])
+        colors[Int(MacColor.popover.rawValue)] = laid(colors[Int(MacColor.popover.rawValue)], background)
         colors[Int(ColorRole.text.rawValue)] = colors[Int(MacColor.text.rawValue)]
         // The pane's `::selection`: the theme's colour fit to what the selection's ends sit on (MacAgentPaneSelection).
         let rgb = { (color: RGBA) in MacAgentPaneSelection.RGB(r: Double(color.r), g: Double(color.g), b: Double(color.b)) }
@@ -159,8 +181,8 @@ enum MacAgentPanePalette {
         [(.linkLine, link, 0.4), (.dots, text, 0.55), (.halo, text, 0.14), (.mutedDots, muted, 0.55), (.mutedHalo, muted, 0.14),
          (.badgeHover, text, 0.087), (.quietInk, text, 0.78), (.noteInk, text, 0.79), (.notesRule, text, 0.045), (.taskFill, muted, 0.1),
          (.taskLine, muted, 0.45), (.askedBar, muted, 0.58), (.pieceBack, text, 0.08), (.pieceOutline, text, 0.16),
-         (.chipFill, text, 0.02), (.pieceHover, pieceHover.0, pieceHover.1), (.softInk, text, 0.68), (.strongInk, text, 0.88),
-         (.scrim, 0x000000, 0.55)]
+         (.chipFill, text, 0.02), (.pieceHover, pieceHover.0, pieceHover.1), (.softInk, text, 0.68), (.chartInk, text, 0.7), (.strongInk, text, 0.88),
+         (.scrim, 0x000000, 0.55), (.noteWash, text, 0.24), (.popoverHover, text, 0.11)]
     }
 
     /// The palette entry of the selection fill over surface set `set` (bit 0 page, 1 bubble, 2 card).
@@ -182,8 +204,9 @@ enum MacAgentPanePalette {
         }
     }
 
-    /// The colour of a run the page read (``CodeInk/Run/color``): 1 + its slot of the terminal's palette (`--agent-ansi-N`).
-    static func ink(_ color: UInt8) -> MacColor {
+    /// The colour of a run the page read (``CodeInk/Run/color``): 1 + its slot of the terminal's palette (`--agent-ansi-N`); nil: the
+    /// colour of the words around it.
+    static func ink(_ color: UInt8) -> MacColor? {
         switch Int(color) - 1 {
         case 1: .tag
         case 2: .string
@@ -198,7 +221,7 @@ enum MacAgentPanePalette {
         case 12: .inkHeading
         case 13: .inkSlant
         case 14: .inkLink
-        default: .codeText
+        default: nil
         }
     }
 }

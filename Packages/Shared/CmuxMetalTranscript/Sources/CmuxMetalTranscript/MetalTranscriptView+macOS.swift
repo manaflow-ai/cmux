@@ -12,6 +12,16 @@ public final class MetalTranscriptNSView: NSView {
     /// A control in the transcript was pressed and released on (item id, action): the host runs the action the web
     /// pane runs for it.
     public var onControl: ((_ itemID: String, _ action: String) -> Void)?
+    /// A right click at a point of the view, on what it says (nil: on no row): true when the host opens a menu of its own.
+    public var onMenu: ((TranscriptPointed?, NSPoint) -> Bool)?
+    /// When the last control-click whose menu the host took was made: no press of its own.
+    var menuTaken: TimeInterval?
+    /// What the reader did with a comment on a reply's words, for the host that keeps them (MetalTranscriptView+macOSNotes.swift).
+    public var onNote: ((TranscriptNoteEvent) -> Void)?
+    /// What of a comment the press began on.
+    var pressedNote: NoteTarget?
+    /// Where the control pressed last is, in the transcript's points, for a menu the host opens at it.
+    public private(set) var controlFrame: CGRect?
     /// A key the transcript has no use for, while it has the keyboard: true when the host took it.
     public var onKey: ((NSEvent) -> Bool)?
     /// A paste (its action and sender) while the transcript has the keyboard: the host's composer takes it, as a page's does.
@@ -88,6 +98,8 @@ public final class MetalTranscriptNSView: NSView {
     /// `point` of the view, in the transcript's own points.
     public func inPage(_ point: CGPoint) -> CGPoint { CGPoint(x: point.x / zoom, y: point.y / zoom) }
     func inView(_ point: CGPoint) -> CGPoint { CGPoint(x: point.x * zoom, y: point.y * zoom) }
+    /// A rect of the transcript, in the view's coordinates.
+    public func inView(_ rect: CGRect) -> CGRect { rect.applying(CGAffineTransform(scaleX: zoom, y: zoom)) }
     /// A rect of the transcript in the view's coordinates turned upright, as VoiceOver's frames are.
     private func upright(_ rect: CGRect) -> NSRect {
         NSRect(x: rect.minX * zoom, y: bounds.height - rect.maxY * zoom, width: rect.width * zoom, height: rect.height * zoom)
@@ -124,12 +136,14 @@ public final class MetalTranscriptNSView: NSView {
         if let pointer = dragPointer { surface.autoscroll(pointer: pointer, frameSeconds: link.targetTimestamp - link.timestamp) }
         if surface.drawIfNeeded(layer: metalLayer, showsIndicator: true) {
             idleTicks = 0
+            if let pointer { hoverNote(at: pointer) }
             wakeForWords()
         } else {
             idleTicks += 1
             // Nothing changed for a few frames: stop waking up (an idle transcript costs no CPU).
             // A tick handler (the bench) still needs every frame, drawn or not.
-            if idleTicks > 4, onTick == nil { link.isPaused = true }
+            // So does a tooltip on its way.
+            if idleTicks > 4, onTick == nil, !surface.tips.isWaiting { link.isPaused = true }
         }
     }
 
@@ -244,9 +258,20 @@ public final class MetalTranscriptNSView: NSView {
 
     /// Runs the control `ref` as a click on it does.
     public func press(_ ref: TranscriptControlRef) {
-        guard let (itemID, control) = surface.document.control(ref) else { return }
+        guard let (itemID, control) = surface.document.control(ref), !control.isOff else { return }
         surface.viewport.pressed = (itemID, control.action)
+        if control.swaps {
+            surface.swapped = itemID
+            surface.hover(at: pointer)
+        }
+        controlFrame = control.rect.offsetBy(dx: 0, dy: CGFloat(surface.document.top(of: ref.block) - surface.viewport.offset))
         onControl?(itemID, control.action)
+    }
+
+    /// The button `action` of item `id` did what it says: a check and `word` for a moment.
+    public func did(_ action: String, ofItem id: String, saying word: String = "Copied") {
+        surface.viewport.did(action, ofItem: id, saying: word)
+        setNeedsRedraw()
     }
 
     /// Runs `edit`, the reader's press on item `id`'s disclosure, keeping that row or the control where it is on screen
@@ -270,6 +295,9 @@ public final class MetalTranscriptNSView: NSView {
 
     /// Marks what Find looks for and shows its current match (``TranscriptSurface/setFind(_:)``).
     public func setFind(_ find: TranscriptFind?) { surface.setFind(find); setNeedsRedraw() }
+
+    /// Brings items `row` into view (``TranscriptViewport/show(row:)``).
+    public func show(row: ClosedRange<Int>) { surface.viewport.show(row: row); surface.needsDraw = true; setNeedsRedraw() }
 
     public func scrollToBottom() { surface.viewport.scrollToBottom(); setNeedsRedraw() }
 
@@ -311,7 +339,9 @@ public final class MetalTranscriptNSView: NSView {
                     let ref = TranscriptControlRef(block: visible.index, index: index)
                     let element = TranscriptControlElement()
                     element.setAccessibilityRole(.button)
-                    element.setAccessibilityLabel(control.label)
+                    element.setAccessibilityLabel(surface.viewport.done(control, of: visible.index) ?? control.label)
+                    if !control.help.isEmpty { element.setAccessibilityHelp(control.help) }
+                    element.isOff = control.isOff
                     element.setAccessibilityParent(self)
                     let place = control.rect.offsetBy(dx: 0, dy: CGFloat(visible.y))
                     guard let frame = visible.shown(place) else { continue }
@@ -343,6 +373,15 @@ public final class MetalTranscriptNSView: NSView {
                     accessibilityCache.append(element)
                 }
             }
+            for (target, label, frame) in surface.noteButtons {
+                let element = TranscriptControlElement()
+                element.setAccessibilityRole(.button)
+                element.setAccessibilityLabel(label)
+                element.setAccessibilityParent(self)
+                element.setAccessibilityFrameInParentSpace(upright(frame))
+                element.press = { [weak self] in self?.press(target) }
+                accessibilityCache.append(element)
+            }
         }
         return accessibilityCache
     }
@@ -351,11 +390,12 @@ public final class MetalTranscriptNSView: NSView {
 /// A transcript control or link as VoiceOver sees it: pressing it runs the control's action or opens the link.
 private final class TranscriptControlElement: NSAccessibilityElement {
     var press: (() -> Void)?
+    var isOff = false
     /// Answers AXEnabled, or computer-use drivers do not index the element and cannot press it
     /// (AccessibilityEnabledRuntimeTests).
-    override func isAccessibilityEnabled() -> Bool { true }
+    override func isAccessibilityEnabled() -> Bool { !isOff }
     override func accessibilityPerformPress() -> Bool {
-        guard let press else { return false }
+        guard let press, !isOff else { return false }
         press()
         return true
     }

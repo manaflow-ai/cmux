@@ -10,6 +10,12 @@ public final class TranscriptSurface {
     public let viewport: TranscriptViewport
     let renderer: TranscriptRenderer
     let finder: TranscriptFinder
+    /// The comments on its replies' words (TranscriptSurface+Notes.swift).
+    public let notes: NoteBoard
+    /// What comes up as the pointer rests on something.
+    public let tips: TipBoard
+    /// The selection is not on its way to another: the button was let go, or a key made it.
+    public internal(set) var selectionRests = false { didSet { if selectionRests != oldValue { needsDraw = true } } }
     /// The current match's way into view (TranscriptSurface+Find.swift).
     var seeking: FindSeek?
     public var selection: TranscriptSelection? { didSet { needsDraw = true } }
@@ -17,21 +23,33 @@ public final class TranscriptSurface {
     public var hoveredControl: TranscriptControlRef? { didSet { if hoveredControl != oldValue { needsDraw = true } } }
     /// The link under the pointer.
     public var hoveredLink: TranscriptLinkRef? { didSet { if hoveredLink != oldValue { needsDraw = true } } }
-    /// The item under the pointer (``PlacedIcon/revealsOnHover``).
+    /// The item under the pointer.
     public var hoveredItem: Int? { didSet { if hoveredItem != oldValue { needsDraw = true } } }
     /// The code card under the pointer (its lines' blocks).
     private(set) var hoveredCard: Range<Int>? { didSet { if hoveredCard != oldValue { needsDraw = true } } }
 
-    /// The blocks of the item the pointer's own brings out (``TranscriptPresenter/revealed(by:in:)``).
-    private(set) var revealed: Range<Int>? { didSet { if revealed != oldValue { needsDraw = true } } }
+    /// What the pointer brings out, on its way in and out.
+    var reveal = HoverReveal()
 
     /// The pointer is at `point` now (nil: off the transcript).
-    func hover(at point: CGPoint?) {
+    func hover(at point: CGPoint?, now: Double = CACurrentMediaTime()) {
         hoveredItem = point.flatMap { viewport.item(at: $0) }
-        revealed = hoveredItem.flatMap { document.presenter.revealed(by: $0, in: document.items) }.map(document.itemRange(ofItem:))
         hoveredLink = point.flatMap { viewport.linkRef(at: $0) }
         hoveredCard = point.flatMap { viewport.card(at: $0) }
+        var places = (hoveredItem.map { document.presenter.revealed(by: $0, in: document.items) } ?? []).map { document.place(ofItem: $0) }
+        if let hoveredCard { places.append(document.place(ofCard: hoveredCard)) }
+        if let message = point.flatMap({ viewport.messageCard(at: $0) }) { places.append(document.place(ofCard: message)) }
+        let on = point.flatMap { viewport.control(at: $0) }, button = on.flatMap { document.control($0) }
+        if let on, let button, button.control.swaps {
+            if swapped != button.itemID { places.append(document.place(ofSwapIn: on.block)) }
+        } else {
+            swapped = nil
+        }
+        reveal.point(on: places, elsewhere: hoveredItem != nil, now: now)
+        if reveal.isMoving(now) { needsDraw = true }
     }
+    /// The row whose button that swaps its words was pressed, with the pointer still on it.
+    var swapped: String?
     public var controlPressed = false { didSet { if controlPressed != oldValue { needsDraw = true } } }
     public internal(set) var needsDraw = true
     /// Visible items as of the last frame (VoiceOver).
@@ -54,6 +72,8 @@ public final class TranscriptSurface {
         renderer.palette = presenter.palette(dark: false)
         viewport = TranscriptViewport(document: document)
         finder = TranscriptFinder(document: document)
+        notes = NoteBoard(viewport: viewport)
+        tips = TipBoard(viewport: viewport)
         viewport.onBackgroundLayout = { [weak self] in self?.setNeedsDraw() }
         viewport.onPictures = { [weak self] in self?.askPictures($0) }
     }
@@ -74,6 +94,7 @@ public final class TranscriptSurface {
         document.setItems(items)
         hoveredControl = nil
         hover(at: nil)
+        reveal = HoverReveal()
         controlPressed = false
         selection = nil
         caret = nil
@@ -96,6 +117,7 @@ public final class TranscriptSurface {
     public func append(_ items: [TranscriptItem]) {
         document.append(items)
         finder.forget()
+        notes.forget()
         viewport.contentChanged()
         needsDraw = true
     }
@@ -141,6 +163,7 @@ public final class TranscriptSurface {
     func visibleChanged() {
         lastVisible = []
         finder.forget()
+        notes.forget()
         onFrame?()
     }
 
@@ -213,23 +236,28 @@ public final class TranscriptSurface {
     public func drawIfNeeded(layer: CAMetalLayer, showsIndicator: Bool) -> Bool {
         let now = CACurrentMediaTime()
         let indicatorVisible = showsIndicator && now - lastScroll < 1.2
-        guard needsDraw || indicatorVisible || inMotion else { return false }
+        guard needsDraw || indicatorVisible || inMotion || tips.isDue(now) else { return false }
         needsDraw = false
         showMatch()
         var overlay = TranscriptRenderer.Overlay(selection: selection, control: hoveredControl,
                                                  controlPressed: controlPressed, scrollIndicator: nil,
                                                  shift: Float(-overscroll))
         overlay.link = hoveredLink
-        overlay.hoveredItem = hoveredItem
         overlay.hoveredCard = hoveredCard
-        overlay.revealed = revealed
+        overlay.rows = reveal.inks(now, cards: false, document.blocks(of:))
+        overlay.cards = reveal.inks(now, cards: true, document.blocks(of:))
+        overlay.swaps = reveal.inks(now, cards: true, swaps: true, document.blocks(of:))
+        if viewport.isAnyDone { overlay.isDone = { [viewport] in viewport.done($0, of: $1) != nil } }
         overlay.finder = finder.find == nil ? nil : finder
+        overlay.notes = notes
+        overlay.tips = tips
+        overlay.rests = selectionRests ? selection : nil
         if indicatorVisible { overlay.scrollIndicator = indicatorRect(width: layer.bounds.width / viewport.zoom) }
         renderer.draw(layer: layer, viewport: viewport, overlay: overlay, active: inMotion || indicatorVisible)
         lastVisible = viewport.lastFrameVisible
         onFrame?()
         // Fade window: keep drawing until it closes.
-        if indicatorVisible || viewport.sideways.isMoving || viewport.isJumping { needsDraw = true }
+        if indicatorVisible || viewport.sideways.isMoving || viewport.isJumping || reveal.isMoving(now) || notes.isMoving { needsDraw = true }
         return true
     }
 
@@ -254,10 +282,12 @@ public final class TranscriptSurface {
         viewport.link(at: point).flatMap(URL.init(string:))
     }
 
-    /// What Copy writes for the selection, by the web pane's rules (TranscriptCopy.swift).
+    /// What Copy writes for the selection, by the web pane's rules (TranscriptCopy.swift). Nil when nothing in it can be selected: the
+    /// clipboard keeps what it has.
     public var selectionClipboard: TranscriptClipboard? {
         guard let selection, !selection.isEmpty else { return nil }
-        return selection.clipboard(in: document)
+        let copied = selection.clipboard(in: document)
+        return copied.plain.isEmpty ? nil : copied
     }
 
     public var selectedText: String? {

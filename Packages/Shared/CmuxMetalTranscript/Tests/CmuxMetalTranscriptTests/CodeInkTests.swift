@@ -38,12 +38,13 @@ struct CodeInkTests {
         #expect(Self.inks(document, .codeLine, letters)[0] == "......")
     }
 
-    /// A patch's lines are coloured past their marks, a removed one and an added one each by its own.
+    /// A patch's lines are coloured past their marks, a removed one and an added one each by its own; the rest of them is the text's
+    /// colour, not a code card's (#000000 where Metal drew #191A1A, verify/6a9900de.md section 5).
     @Test func aPatchIsDrawnInTheColoursItIsGiven() throws {
         let patch = DiffCardTests.patch("@@ -1,2 +1,2 @@\n bed: 1\n-row: 2\n+row: x")
         let document = TranscriptDocument(metrics: .mac, width: 700, presenter: MacAgentPanePresenter())
         document.setItems([DiffCardTests.file(patch)])
-        let letters: [MacColor: Character] = [.codeText: ".", .type: "t", .constant: "3", .string: "s"]
+        let letters: [MacColor: Character] = [.text: ".", .type: "t", .constant: "3", .string: "s"]
         #expect(Self.inks(document, .diffLine, letters) == ["......", "......", "......"])
         var lines: [Range<Int>] = []
         Array(patch.utf8).withUnsafeBufferPointer { text in

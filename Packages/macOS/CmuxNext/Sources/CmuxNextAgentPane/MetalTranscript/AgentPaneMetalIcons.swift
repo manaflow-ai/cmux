@@ -65,12 +65,14 @@ nonisolated enum AgentPaneMetalIcons {
             context.setFillColor(ink)
             return context.fillPath(using: layer.rule.cgFillRule)
         }
-        context.setStrokeColor(ink)
+        context.setFillColor(ink)
         context.setLineWidth(line.map { layer.op.clears ? $0 * layer.width / authored : $0 } ?? layer.width)
         context.setLineCap(layer.cap.cgLineCap)
         context.setLineJoin(layer.join.cgLineJoin)
         if !layer.dash.isEmpty { context.setLineDash(phase: layer.dashPhase, lengths: layer.dash) }
-        context.strokePath()
+        // Its outline filled: a round end stroked at a pixel a point is up to 0.4 lighter than what it covers.
+        context.replacePathWithStrokedPath()
+        context.fillPath()
     }
 }
 #endif

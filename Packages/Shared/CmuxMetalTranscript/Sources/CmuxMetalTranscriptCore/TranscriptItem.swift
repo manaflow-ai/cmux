@@ -38,6 +38,13 @@ public struct TranscriptItem: Sendable {
     public var ink: CodeInk?
     /// The part of a tool call's drawn title that Find reads, UTF-16; nil: it is a summary, which Find leaves out.
     public var searched: Range<Int>?
+    /// Its buttons and its time, which come with the pointer.
+    public var offer: RowOffer?
+    /// What the pointer's rest on its line brings up, which the line does not say.
+    public var tip = ""
+
+    /// A prompt that is only room, `imageSize.height` tall, for a view its host lays over it: the editor of its words.
+    public var isRoom: Bool { role == .user && kind == .text && imageSize.height > 0 }
 
     public init(
         id: String,

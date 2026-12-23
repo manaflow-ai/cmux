@@ -33,8 +33,8 @@ struct AgentPaneMetalNarrowTests {
         let title = try #require(head.lines.first)
         let titleRight = title.origin.x + CGFloat(CTLineGetTypographicBounds(title.line, nil, nil, nil))
         let undo = try #require(head.controls.first { $0.action == "undo" })
-        let toggle = try #require(head.controls.first { $0.action == "toggle" })
-        #expect(titleRight <= toggle.rect.minX)
+        let toggle = try #require(head.controls.first { $0.action == "toggle" }?.lit)
+        #expect(titleRight <= toggle.minX - 6)
         // Under 297.5 of content the row reaches 8 past the column (`--cv-lead-outset`).
         let cardWidth = width - (width - 32 < 297.5 ? 22 : 30) - 16
         if cardWidth >= 360 {

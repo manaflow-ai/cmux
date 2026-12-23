@@ -32,6 +32,9 @@ public struct MacPackIcon: Equatable, Sendable {
 }
 
 extension MacAgentPanePresenter {
+    /// `CopyButton`'s Check.
+    public var doneIcon: String? { MacPackIcon("action.confirm").atlasName }
+
     /// What a row's chevron takes of its line, after the words.
     static let chevronRoom: CGFloat = 13.8125
 

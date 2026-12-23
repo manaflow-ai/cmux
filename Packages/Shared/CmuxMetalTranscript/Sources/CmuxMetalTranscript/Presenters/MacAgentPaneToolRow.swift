@@ -31,7 +31,8 @@ extension MacAgentPanePresenter {
         let prose = page?.thought == true && opened(item) && item.status != .running
         var builder = DisplayBuilder()
         let face = page?.heading == true ? Self.system(13, bold: true) : row
-        builder.append(prose ? verb : Self.oneLine(verb, font: face, width: room), font: face,
+        let said = prose ? verb : Self.oneLine(verb, font: face, width: room)
+        builder.append(said, font: face,
                        color: (prose && page?.heading != true ? MacColor.text : prose || item.status == .running ? .muted : .activity).index)
         for part in after {
             Self.space(part.room, font: row, color: part.color, to: &builder)
@@ -96,9 +97,11 @@ extension MacAgentPanePresenter {
         if discloses {
             let open = MacAgentPaneMarks.isOpen(item)
             icons.append(Self.chevron(after: col.proseLeft + 24 + text.maxLineWidth, mid: rowTop + 16, open: open))
-            controls.append(PlacedControl(rect: CGRect(x: col.proseLeft - 4, y: rowTop + 2, width: text.maxLineWidth + 48, height: 28),
-                                          action: "toggle", label: verb, radius: 6, hover: MacColor.controlHover.index,
-                                          pressed: MacColor.controlPressed.index))
+            // As far as the column goes, or to its picture's chip, which is not of the line (`.cv-tool-with-visual > .cv-tool`). Its
+            // words light under the pointer; its icon, its chevron and what has a colour of its own stay.
+            let end = picture && !opened(item) ? col.right - 42 : col.right, high = max(32, text.bottom - rowTop)
+            controls.append(openingLine(CGRect(x: col.proseLeft, y: rowTop, width: end - col.proseLeft, height: high), label: verb,
+                                        lit: CGRect(x: col.proseLeft + 24, y: rowTop, width: Self.lineWidth(said, face), height: high)))
         }
         // The chip crops to cover at the picture's radius 8; the opened picture keeps its shape at `.cv-thumb`'s 10.
         let chip = picture && !opened(item)

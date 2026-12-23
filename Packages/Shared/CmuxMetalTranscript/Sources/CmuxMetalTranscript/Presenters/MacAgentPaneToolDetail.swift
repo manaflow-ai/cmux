@@ -28,7 +28,7 @@ extension MacAgentPanePresenter {
     /// A call's machine name over its cards (`.cv-mcp-call__name`): 11/14 mono muted, 2 in, and the 12 under it.
     func callName(_ page: MacAgentPanePageRow, top: CGFloat, col: Column, context: BlockLayoutContext) -> LaidBlock {
         var builder = DisplayBuilder()
-        builder.append(page.label, font: callFace, color: MacColor.muted.index)
+        builder.append(page.label, font: keyFont, color: MacColor.muted.index)
         let text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: col.left + 2, top: top, width: col.right - col.left - 2, lineHeight: .page(14))
         return finish(text, height: text.bottom + 12)
     }
@@ -154,8 +154,7 @@ extension MacAgentPanePresenter {
         if !page.word.isEmpty {
             let button = CGRect(x: col.right - 24, y: top, width: 24, height: 24)
             icons.append(PlacedIcon(rect: button.insetBy(dx: 5, dy: 5), name: MacAgentPaneMarks.icon("action.copy"), color: MacColor.codeActions.index))
-            controls.append(PlacedControl(rect: button, action: "copy", label: page.word, radius: 6, hover: MacColor.controlHover.index,
-                                          pressed: MacColor.controlPressed.index))
+            controls.append(iconButton(button, action: "copy", label: page.word))
         }
         // A hook that let nothing through has a heading alone.
         guard context.itemLength > 0 || item.leaves != nil else { return finish(heading, height: top + 34, icons: icons, controls: controls) }

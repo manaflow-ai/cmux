@@ -55,8 +55,7 @@ extension MacAgentPanePresenter {
         if hasOutput {
             let copy = CGRect(x: end.x - 8, y: end.y - 8, width: 16, height: 16)
             icons.append(PlacedIcon(rect: copy, name: MacAgentPaneMarks.icon("action.copy"), color: MacColor.codeActions.index))
-            controls.append(PlacedControl(rect: copy.insetBy(dx: -5, dy: -5), action: "copy-shell", label: "Copy", radius: 6,
-                                          hover: MacColor.controlHover.index, pressed: MacColor.controlPressed.index))
+            controls.append(iconButton(copy.insetBy(dx: -5, dy: -5), action: "copy-shell", label: "Copy"))
         }
         if let wraps {
             let button = wrapButton(at: CGPoint(x: end.x - (hasOutput ? 26 : 0), y: end.y), wraps: wraps)
@@ -88,8 +87,7 @@ extension MacAgentPanePresenter {
         let glyph = CGRect(x: middle.x - 8, y: middle.y - 8, width: 16, height: 16)
         return (PlacedIcon(rect: glyph, name: MacAgentPaneMarks.icon("text.wrap"), color: (wraps ? MacColor.text : .codeActions).index,
                            revealsOnHover: true),
-                PlacedControl(rect: glyph.insetBy(dx: -5, dy: -5), action: "wrap", label: "Wrap lines", radius: 6,
-                              hover: MacColor.controlHover.index, pressed: MacColor.controlPressed.index))
+                iconButton(glyph.insetBy(dx: -5, dy: -5), action: "wrap", label: "Wrap lines"))
     }
 
     /// The top of the card a call's output that is not a shell's stands in, under a row ending at `rowBottom`: down to its first
@@ -154,7 +152,15 @@ extension MacAgentPanePresenter {
             box?.pad = 2 * frame.pad
             foot = shell ? foot + lane : lane
         }
+        foot += Self.underCut(block, item, shell: shell)
         return outputSlice(finish(text, height: text.bottom + foot, sideways: box), item: item, last: last, shell: shell, col: col, context: context)
+    }
+
+    /// The room between the "…" over a long output's end and its lines: a shell's box parts its pieces by 8 (`.cv-shell__body`
+    /// `gap`), any other's "…" is a line of its text.
+    static func underCut(_ block: Block, _ item: TranscriptItem, shell: Bool) -> CGFloat {
+        guard shell, block.start == 0, let fold = item.fold, fold.cut, !fold.open, item.leaves == nil else { return 0 }
+        return 8
     }
 
     /// One leaf of an output that is Markdown, in its card (ToolOutputBody.tsx, `.cv-tool-output__markdown`): read as a reply is, at a
@@ -379,7 +385,7 @@ extension MacAgentPanePresenter {
         var out: [(String, MacColor)] = [], at = 0
         for run in ink.line(at: 0) where at < bytes.count {
             let end = min(at + Int(run.length), bytes.count)
-            out.append((String(decoding: bytes[at..<end], as: UTF8.self), run.color == 0 ? .text : MacAgentPanePalette.ink(run.color)))
+            out.append((String(decoding: bytes[at..<end], as: UTF8.self), MacAgentPanePalette.ink(run.color) ?? .text))
             at = end
         }
         if at < bytes.count { out.append((String(decoding: bytes[at...], as: UTF8.self), .text)) }

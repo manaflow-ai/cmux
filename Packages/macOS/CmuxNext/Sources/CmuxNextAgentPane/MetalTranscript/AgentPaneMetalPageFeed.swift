@@ -20,6 +20,8 @@ actor AgentPaneMetalPageFeed {
         var asks: Set<String> = []
         /// What each of its rows stands for in the page's transcript.
         var rows: [String: AgentPaneMetalPlace.Row] = [:]
+        /// The row what came since the reader looked begins at (``AgentPaneMetalPageRow/since``), when there is any.
+        var since: String?
         /// The reader sent a prompt (``AgentPaneMetalPageBatch/sent``).
         var sent = false
         /// The page's Find, with a change of it and with every whole list.
@@ -28,6 +30,10 @@ actor AgentPaneMetalPageFeed {
         var colors: [MacPageColors] = []
         /// The page's look, told as its colours are.
         var look: MacPageLook?
+        /// The comments on replies' words, told as Find is.
+        var notes: AgentPaneMetalPageBatch.Notes?
+        /// What the page brings into view, by the rows of this change.
+        var go: AgentPaneMetalPageBatch.Go?
         /// The equations typeset since the last change; with a whole list, all there are.
         var equations: [Equation: EquationLayout] = [:]
         /// When it was made, off the main thread.
@@ -51,6 +57,10 @@ actor AgentPaneMetalPageFeed {
     private var colors: [MacPageColors] = []
     /// Its look, when the view was not told of it yet.
     private var look: MacPageLook?
+    /// The comments in ``list``, and whether the view was not told of them yet.
+    private var notes = AgentPaneMetalPageBatch.Notes.none, comments = false
+    /// What the page brings into view, when the view was not told of it yet.
+    private var go: AgentPaneMetalPageBatch.Go?
     /// The equations it was not given yet.
     private var equations: [Equation: EquationLayout] = [:]
 
@@ -72,8 +82,10 @@ actor AgentPaneMetalPageFeed {
             return true
         }
         if let sent = batch.pics, !sent.isEmpty { pictures(sent) }
-        if batch.g != list.number || batch.s != list.session { (given, find) = (false, .closed) }
+        if batch.g != list.number || batch.s != list.session { (given, find, notes, go) = (false, .closed, .none, nil) }
         if let new = batch.find { (find, finds) = (new, true) }
+        if let new = batch.notes { (notes, comments) = (new, true) }
+        if let new = batch.go { go = new }
         if let new = batch.colors { colors.append(new); snapshots.wear(new) }
         if let new = batch.look { look = new; snapshots.wear(new) }
         if batch.math != nil || batch.fonts != nil { equations.merge(snapshots.equations.take(batch.math ?? [], fonts: batch.fonts ?? [])) { $1 } }
@@ -84,7 +96,7 @@ actor AgentPaneMetalPageFeed {
         case .waits: return false
         case .ops(let ops, let rows):
             if given {
-                if !ops.isEmpty || sent || finds || !colors.isEmpty || look != nil || !equations.isEmpty { send(.ops(ops), rows: rows) }
+                if !ops.isEmpty || sent || finds || comments || go != nil || !colors.isEmpty || look != nil || !equations.isEmpty { send(.ops(ops), rows: rows) }
             } else if list.draws, reaches {
                 // A page that just loaded has no rows yet: what the view shows of the chat stays until it has.
                 giveWhole()
@@ -115,7 +127,7 @@ actor AgentPaneMetalPageFeed {
         let wrapped = list.wrapped
         list = AgentPaneMetalPageList(session: session, rows: rows, inks: snapshots.inks)
         list.wrapped = wrapped
-        (given, find) = (true, .closed)
+        (given, find, notes, go) = (true, .closed, .none, nil)
     }
 
     /// The view goes on drawing what it has: the page's list `number` starts under the row the reader is on, `place` (a page
@@ -141,7 +153,7 @@ actor AgentPaneMetalPageFeed {
     private func giveWhole() {
         given = true
         wanted = nil
-        finds = true
+        (finds, comments) = (true, true)
         equations = snapshots.equations.layouts
         let whole = list.whole
         send(.reset(whole.items, images: whole.images), rows: list.rows)
@@ -149,9 +161,9 @@ actor AgentPaneMetalPageFeed {
 
     private func send(_ change: AgentPaneMetalFeed.Change, rows: [AgentPaneMetalPageRow]) {
         apply(Update(session: list.session, number: list.number, change: change,
-                     asks: Set(rows.lazy.filter { $0.asks == true }.map(\.id)), rows: Self.made(rows), sent: sent, find: finds ? find : nil, colors: colors, look: look,
-                     equations: equations))
-        (sent, finds, colors, look, equations) = (false, false, [], nil, [:])
+                     asks: Set(rows.lazy.filter { $0.asks == true }.map(\.id)), rows: Self.made(rows), since: list.rows.last { $0.since != nil }?.id, sent: sent, find: finds ? find : nil, colors: colors, look: look,
+                     notes: comments ? notes : nil, go: go, equations: equations))
+        (sent, finds, comments, go, colors, look, equations) = (false, false, false, nil, [], nil, [:])
     }
 
     static func made(_ rows: [AgentPaneMetalPageRow]) -> [String: AgentPaneMetalPlace.Row] {
@@ -162,6 +174,9 @@ actor AgentPaneMetalPageFeed {
 
     /// The page's action for a control on row `id` (``AgentPaneMetalPageList/action(_:on:)``).
     func action(_ verb: String, on id: String) -> String? { list.action(verb, on: id) }
+
+    /// ``AgentPaneMetalPageList/opens(_:on:withOption:)``.
+    func opens(_ button: String, on id: String, withOption: Bool) -> Bool { list.opens(button, on: id, withOption: withOption) }
 
     /// Wrap lines on message `id`'s code card `card`: the app's own, which the page's row beside it does
     /// not follow.

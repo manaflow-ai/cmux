@@ -10,9 +10,9 @@ import Testing
 /// it took a line and the room under a turn's line was a guess: failed turns stood 78 apart where the page has them 40.
 @MainActor @Suite("Metal transcript, the page's room between rows")
 struct AgentPaneMetalPageRoomTests {
-    private typealias Json = [String: Any]
+    typealias Json = [String: Any]
 
-    private static func row(_ id: String, _ kind: String, _ fields: Json = [:]) -> Json {
+    static func row(_ id: String, _ kind: String, _ fields: Json = [:]) -> Json {
         (["id": id, "v": 1, "k": kind] as Json).merging(fields) { $1 }
     }
 
@@ -20,14 +20,14 @@ struct AgentPaneMetalPageRoomTests {
         row(id, "head", ["label": "Failed after 1s", "toggle": "toggle", "open": open, "alone": true])
     }
 
-    private static let copy: Json = ["id": "copy", "label": "Copy", "icon": "action.copy"]
+    static let copy: Json = ["id": "copy", "label": "Copy", "icon": "action.copy"]
 
-    private static func batch(_ ops: [Json], n: Int, count: Int) throws -> AgentPaneMetalPageBatch {
+    static func batch(_ ops: [Json], n: Int, count: Int) throws -> AgentPaneMetalPageBatch {
         let post: Json = ["s": "rooms", "g": 1, "n": n, "count": count, "ops": ops]
         return try JSONDecoder().decode(AgentPaneMetalPageBatch.self, from: Data(try AgentPaneMetalStreamReplay.frame(post).utf8))
     }
 
-    private static func list(_ rows: [Json]) throws -> AgentPaneMetalPageList {
+    static func list(_ rows: [Json]) throws -> AgentPaneMetalPageList {
         var list = AgentPaneMetalPageList()
         guard case .ops = list.take(try batch([["op": "splice", "at": 0, "remove": 0, "rows": rows]], n: 0, count: rows.count)) else {
             throw CocoaError(.coderInvalidValue)
@@ -36,7 +36,7 @@ struct AgentPaneMetalPageRoomTests {
     }
 
     /// Where each item's first line stands, or its first icon's middle when it has no line, by its id.
-    private static func places(_ items: [TranscriptItem]) throws -> [String: Double] {
+    static func places(_ items: [TranscriptItem]) throws -> [String: Double] {
         let view = try #require(MetalTranscriptNSView(presenter: MacAgentPanePresenter()))
         view.setFrameSize(NSSize(width: 800, height: 600))
         view.setItems(items)
@@ -91,6 +91,53 @@ struct AgentPaneMetalPageRoomTests {
         }
         #expect(range == 0..<3 && items.map(\.id) == ["a", "f", "b"] && items.map(\.title) == list.whole.items.prefix(3).map(\.title))
         #expect(try #require(try Self.places(list.whole.items)["b"]) == shut, "the line under an opened one with no work moved")
+    }
+
+    /// The gap over a row is the page's own number (webviews metalRows/gaps.ts), whatever the kinds of the two: from React's box
+    /// over it to its own, a turn's closed line having 40 in all, a one-line row 32, a footer 32.
+    @Test func aRowStandsWhereThePageSaysItDoes() throws {
+        let line = Self.row("a", "line", ["label": "Read bed.md", "icon": "tool.read"]), said = Self.row("a", "text", ["text": "Watered."])
+        let prompt = Self.row("a", "prompt", ["text": "Water the beds."])
+        /// From the baseline of what is over it to the foot of its box there: a one-line row's is 21 down in its box, a bubble's 26.
+        let foot: [(over: Json, left: Double)] = [(line, 11), (Self.head("a"), 19), (Self.head("a", open: true), 19), (said, 6.75), (prompt, 16.75)]
+        for (over, left) in foot {
+            for gap in [0.0, 8, 24, 37] {
+                func place(_ kind: String, _ fields: Json) throws -> Double {
+                    let at = try Self.places(try Self.list([over, Self.row("b", kind, fields.merging(["above": gap]) { $1 })]).whole.items)
+                    return try #require(at["b"]) - (try #require(at["a"])) - left - gap
+                }
+                let places = [try place("line", ["label": "Read shed.md", "icon": "tool.read"]), try place("text", ["text": "The shed too."]),
+                              try place("head", ["label": "Worked for 2s", "toggle": "toggle"]), try place("footer", ["alone": true, "buttons": [Self.copy]])]
+                // A line, a reply, a turn's line and a footer's buttons, in the middle of its 32.
+                #expect(places == [21, 16, 21, 16], "under \(over["k"] ?? ""), \(gap): \(places)")
+            }
+        }
+    }
+
+    /// What stands in the gap between two rows moves neither.
+    @Test func aStatusInTheGapMovesNothing() throws {
+        let prompt = Self.row("a", "prompt", ["text": "Water the beds."]), live = Self.row("b", "live", ["label": "Working", "above": 24])
+        let waits = Self.row("n", "note", ["label": "Waiting to be read", "trailing": true, "quiet": true, "above": 8])
+        let sent = Self.row("n", "note", ["label": "Sent from the shed", "trailing": true, "above": 4])
+        let bare = try Self.places(try Self.list([prompt, live]).whole.items), over = try Self.places(try Self.list([prompt, waits, live]).whole.items)
+        #expect(over["a"] == bare["a"] && over["b"] == bare["b"] && over["n"] != nil, "\(bare) but \(over)")
+        let under = try Self.places(try Self.list([prompt, sent, live]).whole.items)
+        #expect(try #require(under["b"]) - (try #require(bare["b"])) == 20)
+    }
+
+    /// The room under the chat is the page's too: 8 less under a line than under a turn's buttons.
+    @Test func theRoomUnderTheChatIsThePages() throws {
+        func height(_ gap: Double?) throws -> Double {
+            let fields: Json = gap.map { ["above": $0] } ?? [:]
+            let view = try #require(MetalTranscriptNSView(presenter: MacAgentPanePresenter()))
+            view.setFrameSize(NSSize(width: 800, height: 600))
+            view.setItems(try Self.list([Self.row("a", "line", ["label": "Read bed.md", "icon": "tool.read"]), Self.row("end", "end", fields)]).whole.items)
+            let document = view.surface.document
+            for block in 0..<document.blockCount { _ = document.laidBlock(block) }
+            return document.totalHeight
+        }
+        let none = try height(nil), line = try height(16), footer = try height(24)
+        #expect(footer == none && footer - line == 8, "\(none), \(line), \(footer)")
     }
 
     /// What a retry came to is beside the card's buttons, not a line of its sentence.

@@ -137,6 +137,8 @@ public final class TranscriptViewport {
 
     /// The control the reader pressed last, which ``keeping(itemID:inRowOf:_:)`` may hold in its place.
     public var pressed: (item: String, action: String)?
+    /// The buttons that say so now (``did(_:ofItem:saying:)``).
+    var done: [DoneControl] = []
     /// What the last press on a control at its item's foot held, and how far under the item's top the view was after it.
     var held: (item: String, foot: Bool, within: Double)?
 
@@ -289,9 +291,9 @@ public final class TranscriptViewport {
     /// The blocks the last frame drew (VoiceOver, hit tests between frames).
     public private(set) var lastFrameVisible: [VisibleBlock] = []
 
-    /// When the words of a block the last frame drew go stale (ms since 1970, ``LaidBlock/changesAt``): the host
+    /// When the words of a block the last frame drew go stale (ms since 1970, ``LaidBlock/changesAt``), or a done button's check: the host
     /// draws again then, as the page's one label clock wakes at the next minute a label's words change.
-    public var nextChange: Double? { lastFrameVisible.compactMap(\.block.changesAt).min() }
+    public var nextChange: Double? { (lastFrameVisible.compactMap(\.block.changesAt) + [doneEnds].compactMap(\.self)).min() }
 
     /// One visible block of a frame: its layout and its top relative to the viewport's top.
     public struct VisibleBlock {
@@ -360,6 +362,12 @@ public final class TranscriptViewport {
             }
             if !changed { break }
             pieces = document.pieces(in: offset, height: height)
+        }
+        // What hangs from a block just over the top shows there still.
+        for index in stride(from: (pieces.first?.index ?? 0) - 1, through: max(0, (pieces.first?.index ?? 0) - 3), by: -1) {
+            guard let laid = document.cachedBlock(index), let foot = laid.reach.map(\.maxY).max() else { continue }
+            let top = end(of: index) - Double(laid.height)
+            if top + Double(foot) > offset { pieces.insert(.init(index: index, top: top, bands: []), at: 0) }
         }
         // Each block on a whole pixel of its own drew a line under one 42.75 tall a pixel from where the page has it (verify on
         // 768eb1fe, M1: 0 and -1 by turns down one reply).
@@ -513,6 +521,7 @@ public struct TranscriptAccessibilityItem {
             // A long box's first and last line can show in two parts.
             if visible.index == lastBlock { continue }
             lastBlock = visible.index
+            if case .chart(let chart)? = document.items[item].leaf(of: document.blocks[visible.index])?.kind { current?.text.append(chart.label) }
             current?.text.append(InlineRoom.words(visible.block.text))
             current?.links.append(contentsOf: visible.block.links)
         }

@@ -70,7 +70,7 @@ struct AgentPaneMetalPageRowsTests {
         #expect(lines[0] == "Tidy the garden shed list.")
         #expect(lines[1].hasPrefix("Worked for ") && lines[1].hasSuffix("s"))
         #expect(lines[2] == "Twelve things, sorted.")
-        #expect(lines[3] == "[copy timeline]")
+        #expect(lines[3] == "[Copy, Show timeline]")
         // Nothing of it ticks any more.
         let ended = chat.lines
         chat.now += 90_000
@@ -95,7 +95,7 @@ struct AgentPaneMetalPageRowsTests {
         let ended = chat.lines
         #expect(ended.filter { !$0.hasPrefix("[") } == ["Write the garden guide.", whole, "Also add the pond", "The pond: keep it shaded."],
                 "\(ended)")
-        #expect(ended.last == "[copy]")
+        #expect(ended.last == "[Copy]")
         for line in ended { #expect(line.first?.isWhitespace == false, "a gap before \(line)") }
     }
 
@@ -105,7 +105,7 @@ struct AgentPaneMetalPageRowsTests {
     func aTurnStoppedWhileItsTextStreamsAddsNoLine() async throws {
         let chat = try Replay("stopped")
         for step in chat.steps { try await chat.play(step.label) }
-        #expect(chat.lines == ["Write the garden guide.", "The guide has two parts. The first covers the", "[copy]"])
+        #expect(chat.lines == ["Write the garden guide.", "The guide has two parts. The first covers the", "[Copy]"])
     }
 
     /// A reply the agent sends on its own, once its background command ended, stands 59 px under the last turn's buttons
@@ -117,8 +117,8 @@ struct AgentPaneMetalPageRowsTests {
         try await chat.play("answered")
         let rows = chat.rows
         let at = try #require(rows.firstIndex { $0.text == "There are forty seeds." }, "\(chat.lines)")
-        #expect(rows[at - 1].controls.contains { $0.action == "copy" }, "\(chat.lines)")
-        #expect(rows.indices.last == at + 1 && rows[at + 1].controls.contains { $0.action == "copy" }, "no buttons of its own: \(chat.lines)")
+        #expect(rows[at - 1].controls.contains { $0.label == "Copy" }, "\(chat.lines)")
+        #expect(rows.indices.last == at + 1 && rows[at + 1].controls.contains { $0.label == "Copy" }, "no buttons of its own: \(chat.lines)")
         let item = try #require(chat.document.items.firstIndex { $0.id == rows[at].item.id })
         let line = try #require(chat.document.laidBlock(chat.document.firstBlock(ofItem: item)).block.lines.first)
         // A line's middle is about 5 over its baseline at 14 px.

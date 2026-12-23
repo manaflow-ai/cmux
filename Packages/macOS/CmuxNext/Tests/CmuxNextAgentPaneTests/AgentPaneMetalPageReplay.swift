@@ -2,6 +2,7 @@ import AppKit
 import CmuxMetalTranscript
 import CmuxMetalTranscriptCore
 @testable import CmuxNextAgentPane
+import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextPages
 import CmuxNextWakeups
@@ -29,7 +30,7 @@ final class AgentPaneMetalPageReplay {
         var posts: [String]
     }
 
-    /// One drawn row: its words top to bottom (its buttons' actions when it has no words), and where it is.
+    /// One drawn row: its words top to bottom (its buttons' when it has none), and where it is.
     struct Row {
         var item: TranscriptItem
         var text: String
@@ -37,7 +38,7 @@ final class AgentPaneMetalPageReplay {
         var height: Double
         var controls: [PlacedControl]
 
-        var words: String { text.isEmpty ? "[\(controls.map(\.action).joined(separator: " "))]" : text }
+        var words: String { text.isEmpty ? "[\(controls.map(\.label).joined(separator: ", "))]" : text }
         /// The middle of its first button.
         var button: Double { top + Double(controls.first?.rect.midY ?? 0) }
     }
@@ -125,6 +126,21 @@ final class AgentPaneMetalPageReplay {
         return answer?["resync"]?.boolValue
     }
 
+    /// Tells the app that the clipboard took what the press `action` on row `id` copies, as the page does.
+    func copied(_ id: String, _ action: String, _ word: String) async {
+        let said: JSONValue = .object(["id": .string(id), "action": .string(action), "word": .string(word)])
+        _ = try? await pane.pageEvents?.call(AgentPageOps.namespace + "pane.metalRows", params: .object(["copied": said]), context: Self.context)
+    }
+
+    /// The buttons that say they did it, as "ROW: WORD".
+    func done() -> [String] {
+        (0..<document.blockCount).flatMap { block in
+            document.laidBlock(block).block.controls.compactMap { control in
+                side.view.surface.viewport.done(control, of: block).map { "\(document.items[Int(document.blocks[block].item)].id): \($0)" }
+            }
+        }
+    }
+
     /// Waits for the changes already on their way to the main thread.
     func drawn() async {
         await withCheckedContinuation { done in MainDelivery().later { done.resume() } }
@@ -151,14 +167,31 @@ final class AgentPaneMetalPageReplay {
         return [:]
     }
 
-    /// What the page is next told as `key`.
-    private func said(_ key: String) async throws -> Any? {
+    /// What the page is next told that has `key`: all of it.
+    func told(_ key: String) async throws -> [String: Any] {
         for await script in scripts {
-            guard let start = script.range(of: "{ detail: {\"\(key)\""), let end = script.range(of: " }));", options: .backwards) else { continue }
-            let detail = script[start.lowerBound..<end.lowerBound].dropFirst("{ detail: ".count)
-            return try #require(try JSONSerialization.jsonObject(with: Data(detail.utf8)) as? [String: Any])[key]
+            for line in script.split(separator: "\n") {
+                guard let start = line.range(of: "{ detail: {\""), let end = line.range(of: " }));", options: .backwards) else { continue }
+                let detail = Data(line[start.lowerBound..<end.lowerBound].dropFirst("{ detail: ".count).utf8)
+                let said = try #require(try JSONSerialization.jsonObject(with: detail) as? [String: Any])
+                if said[key] != nil { return said }
+            }
         }
-        return nil
+        return [:]
+    }
+
+    /// What the page is next told as `key`.
+    func said(_ key: String) async throws -> Any? { try await told(key)[key] }
+
+    /// Clicks the button `action` of the row that says `words`, where it is drawn; what the page is told of it.
+    func click(_ words: String, _ action: String) async throws -> [String: Any] {
+        let row = try #require(rows.first { $0.text.hasPrefix(words) }, "no row says \(words): \(lines)")
+        for block in 0..<document.blockCount where document.items[Int(document.blocks[block].item)].id == row.item.id {
+            guard let index = document.laidBlock(block).block.controls.firstIndex(where: { $0.action == action }) else { continue }
+            side.view.press(TranscriptControlRef(block: block, index: index))
+            return try await told("action")
+        }
+        throw CocoaError(.featureUnsupported)
     }
 
     /// The code the page is next asked the colours of: each card's or patch's row and its place in it.

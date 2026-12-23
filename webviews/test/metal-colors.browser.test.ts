@@ -16,6 +16,7 @@ import type { MetalColors } from "../src/agent-session/acpmux/metalRows/schema";
 import { TERMINAL_FONT_FALLBACK_STACK } from "../src/appearance";
 import { parseGhosttyTheme, type GhosttyTheme } from "../src/gallery/theme/ghostty";
 import { agentPaneTheme, themeTokens, webThemePayload } from "../src/gallery/theme/web";
+import { MOTION_MS } from "../src/motion/scale.generated";
 import { deriveAppTheme } from "../src/theme/appTheme";
 import type { MetalColorsPage } from "./browser/metal-colors.harness";
 import { requireBrowserLane } from "./support/requireBrowserLane";
@@ -155,7 +156,7 @@ await requireBrowserLane("metal-colors.browser.test.ts", async () => {
       await inPage(page, (app) => app.show());
       const first = await inPage(page, (app) => app.batches().filter((batch) => batch.colors).length);
       expect(first).toBe(1);
-      await apply(page, LIGHT, false, "120ms");
+      await apply(page, LIGHT, false, `${MOTION_MS.micro}ms`);
       await inPage(page, (app) => app.colored(2));
       const sent = await inPage(page, (app) => app.batches().flatMap((batch) => (batch.colors ? [batch.colors] : [])));
       expect(sent.map((colors) => colors.dark)).toEqual([true, false]);
@@ -163,7 +164,7 @@ await requireBrowserLane("metal-colors.browser.test.ts", async () => {
       const light = await colorsIn(LIGHT);
       for (const name of NAMES) expect(near(sent[1]!.roles[name]!, light.roles[name]!, 0.01), name).toBe(true);
       // The same theme again, then the next turn: its batches have rows and no colours, and none came between.
-      await apply(page, LIGHT, false, "120ms");
+      await apply(page, LIGHT, false, `${MOTION_MS.micro}ms`);
       const next = await inPage(page, (app) => app.more());
       expect(next.some((batch) => batch.ops.length > 0)).toBe(true);
       expect(next.filter((batch) => batch.colors)).toEqual([]);

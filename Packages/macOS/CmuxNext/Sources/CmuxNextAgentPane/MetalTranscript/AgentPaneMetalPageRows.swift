@@ -21,7 +21,7 @@ final class AgentPaneMetalPageRows {
     static let asks = "page md"
     static let event = "cmux-metal-rows"
 
-    private weak var side: AgentPaneMetalSide?
+    private(set) weak var side: AgentPaneMetalSide?
     private var feed: AgentPaneMetalPageFeed?
     /// Whether this pane's page was asked for its rows; nil before the first layout.
     private var asked: Bool?
@@ -31,6 +31,8 @@ final class AgentPaneMetalPageRows {
     private var pressed: String?
     /// The chat of the page's newest rows that were not the pane's own yet.
     private var early: String?
+    /// What the view calls the buttons the page was told of a press on, by their row and the page's name for them.
+    var sent: [[String]: String] = [:]
     /// The transcript row and record each drawn row stands for, by its id.
     private var made: [String: AgentPaneMetalPlace.Row] = [:]
     /// The rows of the page's list with something it asks for only once the reader is near, and those it was told of.
@@ -39,7 +41,7 @@ final class AgentPaneMetalPageRows {
     private var following: Bool?
     private lazy var ink = AgentPaneMetalPageAsk("agent-pane.metal.page-ink", AgentPaneMetalPageInkless.places) { [weak self] in self?.drew() }
     private lazy var equations = AgentPaneMetalPageAsk("agent-pane.metal.page-equations", AgentPaneMetalPageEquations.wanted) { [weak self] in self?.drew() }
-    private let readerRow = AgentPaneMetalReaderRow()
+    private let readerRow = AgentPaneMetalReaderRow(), editor = AgentPaneMetalPageEditor(), unread = AgentPaneMetalPageUnread(), notes = AgentPaneMetalPageNotes()
     /// How many of the page's changes the view drew, and what the last ones cost the main thread, ms (the debug state's).
     private(set) var changes = 0
     private(set) var costs: [Double] = []
@@ -50,6 +52,8 @@ final class AgentPaneMetalPageRows {
     private var waiting: Int?, waited: Int?
     /// The last answer to the feed about that list, on its way.
     private(set) var settling: Task<Void, Never>?
+    /// The last right click's wait for the page, and what shows its menu in place of the screen (AgentPaneMetalPageMenu.swift).
+    var menuWait: Task<Void, Never>?, showMenu: (@MainActor (NSMenu) -> Void)?
 
     init(side: AgentPaneMetalSide) { self.side = side }
 
@@ -69,6 +73,9 @@ final class AgentPaneMetalPageRows {
         let first = asked == nil
         asked = wants
         drawn = nil
+        editor.forget()
+        unread.forget()
+        notes.forget(side?.view)
         guard wants || !first else { return }
         if wants, feed == nil {
             AgentPaneTailCache.shared.metalRows.useAppDisk()
@@ -84,6 +91,7 @@ final class AgentPaneMetalPageRows {
                 guard let post = params["batch"]?.stringValue else {
                     let says = { (what: String) in params[what]?.boolValue == true }
                     if says("gaveUp") { side?.giveUp() }
+                    if let copied = params["copied"] { side?.rows.copied(copied) }
                     keys?.hear(jump: says("jump"), copy: says("copy"), pressed: says("pressed"))
                     return .null
                 }
@@ -103,6 +111,7 @@ final class AgentPaneMetalPageRows {
     func open(_ session: String, otherwise records: @escaping @MainActor () -> Void) -> Bool {
         drawn = nil
         pressed = nil
+        sent = [:]
         otherwise = nil
         waiting = nil
         waited = nil
@@ -163,13 +172,13 @@ final class AgentPaneMetalPageRows {
             let moves = drawn != update.number && !side.awaitingReset && side.place == nil && !viewport.followsBottom
             let place = moves ? AgentPaneMetalPlace.anchor(in: viewport, rows: drawnRows) : nil
             let found = place.map { AgentPaneMetalPlace.find($0, in: items, rows: update.rows) }
-            if let place, found == .notYet, waited != update.number, !update.sent { return wait(for: place, in: update.number) }
+            if let place, found == .notYet, waited != update.number, !update.sent, update.go?.isAsked != true { return wait(for: place, in: update.number) }
             waiting = nil
             patienceEnds.cancel()
             let document = side.view.surface.document
             let top = place.map { _ in document.items[Int(document.blocks[viewport.anchorBlock].item)].id }
             made = update.rows
-            if drawn != update.number { (told, following, asksPictures) = ([], nil, !wanted.isEmpty); ink.restart(); equations.restart(); readerRow.forget() }
+            if drawn != update.number { (told, following, asksPictures) = ([], nil, !wanted.isEmpty); ink.restart(); equations.restart(); readerRow.forget(); unread.forget() }
             asking = []
             // The records path's rows give way to the page's: the same chat under other ids.
             let reader = drawn == nil && moves ? AgentPaneMetalPlace.Reader(viewport) : nil
@@ -189,11 +198,14 @@ final class AgentPaneMetalPageRows {
                 return
             }
             made.merge(update.rows) { $1 }
-            side.apply(.ops(ops, kept: kept ?? taken(by: ops)), newest: side.newestSeq, made: update.made)
+            side.apply(.ops(ops, kept: kept ?? taken(by: ops) ?? editor.taken(by: ops)), newest: side.newestSeq, made: update.made)
         }
+        unread.took(update.since)
         // Their own prompt: React goes to the latest message with a send, even scrolled up (VirtualTranscript `sendMoves`).
         if update.sent { side.followEnd() }
         if let find = update.find { side.view.setFind(find.look) }
+        if let new = update.notes { notes.took(new, side) }
+        if let go = update.go { side.show(go) }
         // Rows kept from the last opening are not in the page's list: it is asked about its own.
         if update.number != 0 { asking.formUnion(update.asks.subtracting(told)) }
     }
@@ -226,6 +238,9 @@ final class AgentPaneMetalPageRows {
         guard let side, let pane = side.pane else { return }
         let viewport = side.view.surface.viewport, document = side.view.surface.document
         tell(pane, viewport)
+        editor.drew(side, pane)
+        notes.drew(side, pane)
+        if side.isSolo { unread.drew(side.view, pane) }
         if drawn.map({ $0 != 0 }) == true {
             if let code = ink.next(viewport, changes: changes) { pane.evaluateScript(Self.asks(for: code)) }
             if let math = equations.next(viewport, changes: changes) { pane.evaluateScript(Self.asks(for: math)) }
@@ -321,13 +336,14 @@ final class AgentPaneMetalPageRows {
         switch verb {
         case "copy-code", "copy-diff": own()
         case "copy-shell":
-            Task { [feed] in if let text = await feed?.output(of: item) { AgentPaneMetalControls.copy(text) } } // task-owner: one press; it ends with its copy
+            // task-owner: one press; it ends with its copy
+            Task { [feed, weak side] in if let text = await feed?.output(of: item), AgentPaneMetalControls.copy(text) { side?.view.did(action, ofItem: item) } }
         // In a message the page read: a chip's own action, given back as the page wrote it, and a table's or a card's.
         case "press" where action.hasPrefix("press:note:"):
             side?.view.scrollToNote(String(action.dropFirst("press:note:".count)), inItem: item)
         case "press", "block":
             AgentPanePersonInput.record(pane.model.transport.gestures, sources: pane.eventSources)
-            pane.evaluateScript(Self.press(verb == "press" ? String(action.dropFirst("press:".count)) : action, on: item))
+            send(verb == "press" ? String(action.dropFirst("press:".count)) : action, for: action, on: item, to: pane)
         case "picture-load":
             guard let side else { return }
             AgentPanePersonInput.record(pane.model.transport.gestures, sources: pane.eventSources)
@@ -337,19 +353,23 @@ final class AgentPaneMetalPageRows {
             guard let feed else { return own() }
             AgentPanePersonInput.record(pane.model.transport.gestures, sources: pane.eventSources)
             // task-owner: one press, the page's when it read the message, else the app's
-            Task { [weak pane] in
+            Task { [weak self, weak pane] in
                 guard let page = await feed.action(verb, on: item) else { return own() }
-                pane?.evaluateScript(Self.press(page, on: item))
+                self?.send(page, for: action, on: item, to: pane)
             }
         default:
             guard let feed else { return }
             // The press is the person's now; the page runs it a moment later.
             AgentPanePersonInput.record(pane.model.transport.gestures, sources: pane.eventSources)
+            let option = NSEvent.modifierFlags.contains(.option), from = side.flatMap { side in side.view.controlFrame.map { Self.onPage($0, of: side.view, in: pane) } }
             // task-owner: one press, sent to the page once its row's action is read
             Task { [weak self, weak pane] in
-                guard let page = await (verb == "unfold" ? feed.unfold(item) : feed.action(verb, on: item)), let pane else { return }
+                guard let page = await (verb == "unfold" ? feed.unfold(item) : feed.action(verb, on: item)) else { return }
+                let opens = await feed.opens(page, on: item, withOption: option)
                 self?.pressed = item
-                pane.evaluateScript(Self.press(page, on: item))
+                self?.send(page, for: action, on: item, from: opens ? from : nil, to: pane)
+                // Its editor has the page's focus before it shows.
+                if page == "edit" { pane?.focusChat() }
             }
         }
     }

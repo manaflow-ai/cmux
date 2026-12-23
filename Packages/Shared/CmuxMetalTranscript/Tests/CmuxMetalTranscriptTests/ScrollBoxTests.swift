@@ -222,6 +222,23 @@ struct ScrollBoxTests {
         #expect(try Self.view(item).surface.document.laidBlock(last).block.controls.map(\.label) == ["Show less"])
     }
 
+    /// A shell's box parts the "…" over a long output's end from its lines by 8 (`.cv-shell__body` `gap`); any other output's "…" is a
+    /// line of its text. Shown whole, neither has it.
+    @Test(arguments: [Call.shell, .output])
+    func aCutOutputsLinesStandUnderItsMark(call: Call) throws {
+        var item = call.item(lines: 1)
+        item.text = Array("\u{2026}\nbed 201\nbed 202".utf8)
+        func pitches(open: Bool) throws -> [Double] {
+            item.fold = RichFold(more: "Show all output", less: "Show less", open: open, cut: true)
+            let document = try Self.view(item).surface.document
+            let lines = document.itemRange(ofItem: 1).filter { document.blocks[$0].kind == .toolLine }
+            #expect(lines.count == 3)
+            return zip(lines, lines.dropFirst()).map { document.top(of: $1) - document.top(of: $0) }
+        }
+        #expect(try pitches(open: false) == (call == .shell ? [26, 18] : [18, 18]))
+        #expect(try pitches(open: true) == [18, 18])
+    }
+
     /// A thought is prose, not output: opened, it shows whole.
     @Test func anOpenedThoughtShowsWhole() throws {
         var row = MacAgentPanePageRow(kind: .line)

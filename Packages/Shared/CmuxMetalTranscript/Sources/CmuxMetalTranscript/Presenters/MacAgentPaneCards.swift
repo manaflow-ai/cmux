@@ -22,20 +22,36 @@ extension MacAgentPanePresenter {
     }
 
     /// A turn's buttons show while the pointer is on any of its rows, its prompt's apart, which has its own (list/useTurnPointer.ts).
-    public func revealed(by item: Int, in items: [TranscriptItem]) -> Int? {
+    /// Another agent's message shows its age too, and what stands under a prompt is the prompt's.
+    public func revealed(by item: Int, in items: [TranscriptItem]) -> [Int] {
+        if MacAgentPanePageRow(items[item])?.trailing == true, let prompt = items[..<item].lastIndex(where: { $0.role == .user }) { return [prompt] }
+        var shown = Self.isCard(items[item], "received") ? [item] : []
         for index in items[item...].indices {
-            let row = items[index]
-            if row.role == .user { return nil }
-            if row.kind == .tool, MacAgentPaneMarks.isCard(row), MacAgentPaneMarks.fields(row).first?.hasPrefix("footer") == true { return index }
+            if items[index].role == .user { return index == item ? [item] : shown }
+            if Self.isCard(items[index], "footer") { return shown + [index] }
         }
-        return nil
+        return shown
+    }
+
+    /// A prompt's buttons are there at once (conversation.css `.cv-user__actions`).
+    public func fades(_ item: TranscriptItem) -> Bool { item.role != .user }
+
+    public func reach(width: CGFloat) -> ClosedRange<CGFloat> { column(width).left ... max(column(width).left, column(width).right) }
+
+    private static func isCard(_ item: TranscriptItem, _ kind: String) -> Bool {
+        item.kind == .tool && MacAgentPaneMarks.isCard(item) && MacAgentPaneMarks.fields(item).first?.hasPrefix(kind) == true
     }
 
     /// What VoiceOver says before an item's text, from the drawn titles, never the mapping's marks or card fields: a
     /// fold row says only its line ("Worked for 0s", once), the error card its sentence, a row its label.
     public func accessibilityKind(_ item: TranscriptItem) -> String? {
         // An argument's own words are its name and value; the card's heading stands over the first.
-        if let page = MacAgentPanePageRow(item), page.kind != .line { return page.kind == .field && !page.head.isEmpty ? page.head + ", " : "" }
+        if let page = MacAgentPanePageRow(item), page.kind != .line {
+            // Drawn beside its text, or in place of any.
+            if let news = page.news { return page.kind == .head ? news.label + ". " : news.label }
+            if page.kind == .date { return page.label }
+            return page.kind == .field && !page.head.isEmpty ? page.head + ", " : ""
+        }
         if MacAgentPaneMarks.isFold(item) { return "" }
         if MacAgentPaneMarks.isCard(item) {
             let fields = MacAgentPaneMarks.fields(item)
@@ -46,7 +62,12 @@ extension MacAgentPanePresenter {
         case .tool:
             return item.status == .failed ? "Tool call, failed. " : "Tool call. "
         case .diff:
-            return item.status == .failed ? "Edit, failed. " : "Edit. "
+            // Its counts, or the lines a read has, are no text of the card's.
+            let counts = MacAgentPaneMarks.title(item).split(separator: Character(MacAgentPaneMarks.field), omittingEmptySubsequences: false).dropFirst().prefix(2)
+            var kind = Self.editFlags(item).contains("r") ? "Read" : "Edit"
+            if item.status == .failed { kind += ", failed" }
+            for count in counts where !count.isEmpty { kind += ", " + count }
+            return kind + ". "
         default: return nil
         }
     }
@@ -66,6 +87,12 @@ extension MacAgentPanePresenter {
         case "received": return receivedLine(item, fields: fields, top: top, col: col, context: context)
         case "received-group": return receivedGroup(item, fields: fields, top: top, col: col, context: context)
         case "received-details": return receivedDetails(item, top: top, col: col, context: context)
+        // The page's own rows bring their buttons beside the title.
+        case "footer" where item.offer != nil, "footer-rest" where item.offer != nil:
+            guard let offer = item.offer else { return Self.empty }
+            let words = fields.last.flatMap { $0.hasPrefix("say:") ? String($0.dropFirst(4)) : nil }
+            let foot = top + Self.footerRoom(fields.dropFirst().first, bare: offer.buttons.isEmpty)
+            return footer(offer, middle: foot + 5, height: foot + 21, rests: fields.first == "footer", words: words, col: col, context: context)
         case "footer": return footer(fields.dropFirst(), top: top, col: col, visible: true, bottom: 0)
         case "footer-rest": return footer(fields.dropFirst(), top: top, col: col, visible: false, bottom: 0)
         // The chat's last: the room the pane keeps under its last turn (``footRoom``; the Metal side has no composer of
@@ -112,12 +139,13 @@ extension MacAgentPanePresenter {
             if x + width > col.right - 12 + 0.001, x > textLeft { x = textLeft; y += 36 }
             // Drawn on whole points, as a browser snaps a box's edges to pixels.
             let frame = CGRect(x: x.rounded(), y: y, width: (x + width).rounded() - x.rounded(), height: 28)
-            rects.append(primary ? PlacedRect(rect: frame, color: MacColor.actionFill.index, radius: 6)
-                                 : PlacedRect(rect: frame, color: TranscriptPalette.clear, radius: 6, strokeWidth: 1,
+            let radius = corner(on: 28)
+            rects.append(primary ? PlacedRect(rect: frame, color: MacColor.actionFill.index, radius: radius)
+                                 : PlacedRect(rect: frame, color: TranscriptPalette.clear, radius: radius, strokeWidth: 1,
                                               strokeColor: MacColor.controlLine.index))
             glyphs += line(spec[1], font: caption, color: primary ? .actionInk : .text, left: x + 9, top: y + 5,
                            width: width, height: 18).glyphs
-            controls.append(PlacedControl(rect: frame, action: spec[0], label: spec[1], radius: 6,
+            controls.append(PlacedControl(rect: frame, action: spec[0], label: spec[1], radius: radius,
                                           hover: primary ? MacColor.actionFillHover.index : MacColor.controlHover.index,
                                           pressed: primary ? MacColor.actionFillHover.index : MacColor.controlPressed.index))
             x += width + 8
@@ -151,8 +179,7 @@ extension MacAgentPanePresenter {
         let close = CGRect(x: col.right - 24, y: cardTop + 4, width: 20, height: 20)
         icons.append(PlacedIcon(rect: close.insetBy(dx: 3, dy: 3), name: MacAgentPaneMarks.icon("action.close"),
                                 color: MacColor.muted.index))
-        controls.append(PlacedControl(rect: close, action: "dismiss", label: "Close", radius: 6,
-                                      hover: MacColor.controlHover.index, pressed: MacColor.controlPressed.index))
+        controls.append(iconButton(close, action: "dismiss", label: "Close"))
         return LaidBlock(height: cardBottom + 11, glyphs: glyphs, rects: rects, icons: icons, lines: [], text: "",
                          links: [], linkRanges: [], imageFrame: nil, controls: controls)
     }
@@ -170,25 +197,28 @@ extension MacAgentPanePresenter {
     /// the room to the next turn's fold: 48 from its line's middle to the fold's, open or closed (measured at 1x). A
     /// failed turn that said nothing keeps 16 under its "Failed after" row (`quiet`, verify on ea00197 fail-older-gap).
     private func footer(_ buttons: ArraySlice<String>, top: CGFloat, col: Column, visible: Bool, bottom: CGFloat) -> LaidBlock {
-        let bare = buttons.dropFirst().allSatisfy(\.isEmpty)
-        let rooms: [String: CGFloat] = bare ? ["pad": -0.5, "fold": 8, "quiet": -5] : ["pad": 19, "fold": 27, "card": 25]
-        let room = buttons.first.flatMap { rooms[$0] } ?? 0
-        let top = top + room
+        let named = buttons.first.map { ["pad", "fold", "card", "quiet"].contains($0) } ?? false
+        let top = top + Self.footerRoom(buttons.first, bare: buttons.dropFirst().allSatisfy(\.isEmpty))
         var icons: [PlacedIcon] = [], controls: [PlacedControl] = []
         var x = col.left - 4
-        for button in buttons where rooms[button] == nil {
+        for button in named ? buttons.dropFirst() : buttons {
             let parts = button.split(separator: "=").map(String.init)
             guard parts.count >= 2 else { continue }
             let narrow = parts[0] == "retry-model" || parts[1].hasPrefix("disclosure.")
             let frame = CGRect(x: x, y: top - 7, width: narrow ? 16 : 24, height: 24), glyph: CGFloat = narrow ? 12 : 16
             icons.append(PlacedIcon(rect: CGRect(x: frame.minX + (narrow ? 0 : 4), y: frame.midY - glyph / 2, width: glyph, height: glyph),
-                                    name: MacAgentPaneMarks.icon(parts[1]), color: MacColor.muted.index, revealsOnHover: !visible))
-            controls.append(PlacedControl(rect: frame, action: parts[0], label: parts.count > 2 ? parts[2] : Self.footerLabel(parts[0]), radius: 6,
-                                          hover: MacColor.controlHover.index, pressed: MacColor.controlPressed.index))
+                                    name: MacAgentPaneMarks.icon(parts[1]), color: MacColor.muted.index))
+            icons[icons.count - 1].isOffered = !visible
+            controls.append(iconButton(frame, action: parts[0], label: parts.count > 2 ? parts[2] : Self.footerLabel(parts[0])))
             x = frame.maxX
         }
         return LaidBlock(height: top + 21 + bottom, glyphs: [], rects: [], icons: icons, lines: [], text: "", links: [],
                          linkRanges: [], imageFrame: nil, controls: controls)
+    }
+
+    private static func footerRoom(_ name: String?, bare: Bool) -> CGFloat {
+        let rooms: [String: CGFloat] = bare ? ["pad": -0.5, "fold": 8, "quiet": -5] : ["pad": 19, "fold": 27, "card": 25]
+        return name.flatMap { rooms[$0] } ?? 0
     }
 
     private static func footerLabel(_ action: String) -> String {

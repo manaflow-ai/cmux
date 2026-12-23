@@ -95,7 +95,11 @@ struct RichCopy {
                 node = .table(rows.map { $0.map { Self.nest($0[...], []) } }, header: table.header && first)
                 lines += rows.map { row in row.map { $0.map(\.text).joined() }.joined(separator: "\t") }
             case .strip: continue
-            case .pictures:
+            // Its source, though a picture shows. Else that is the leaf after it, under why there is none.
+            case .chart(let chart) where !chart.showsSource:
+                node = .code(tag: Self.tag(chart.tag), chart.source)
+                lines.append(chart.source)
+            case .pictures, .chart:
                 // Their captions alone: a picture has no words.
                 let words = String(String.UnicodeScalarView(String(decoding: item.text[leaf.start..<leaf.end], as: UTF8.self).unicodeScalars.prefix(end ?? .max).dropFirst(start)))
                 guard !words.isEmpty else { continue }

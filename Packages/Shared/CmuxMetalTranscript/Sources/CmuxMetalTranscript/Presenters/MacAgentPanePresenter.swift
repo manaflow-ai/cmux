@@ -41,8 +41,10 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
     let caption = MacAgentPanePresenter.system(12, bold: false)
     /// A received line's age: React's `--text-caption` (11 px at the chat's default text scale).
     let ageFont = MacAgentPanePresenter.system(11, bold: false)
-    /// A call's machine name, in the page's own mono face (`--font-mono`).
-    let callFace = MacAgentPanePresenter.systemMono(11)
+    /// When a message was sent: figures of one width (conversation.css `.cv-user__time`, `.cv-turn-time`).
+    let timeFont = MacAgentPanePresenter.tabular(11, bold: false)
+    /// "3 new messages", beside a turn's line and as large (unread.css `.cv-since__tag`).
+    let sinceFont = MacAgentPanePresenter.tabular(14, bold: false)
 
     /// The theme's selection colour (`--cmux-text-selection`) in light and dark. The host sets it from the pane's own
     /// theme (``setSelectionBase(_:)``), the value its page gets, then redraws with the palette.
@@ -67,6 +69,14 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         set { zoomed.withLock { $0 = newValue } }
     }
     private let zoomed = OSAllocatedUnfairLock<CGFloat>(initialState: 1)
+
+    /// The corner of every button the page draws (`--ds-radius-control`), the app's own: a person can change it. Set before the
+    /// rows are laid out.
+    public var buttonCorner: CGFloat {
+        get { rounding.withLock { $0 } }
+        set { rounding.withLock { $0 = newValue } }
+    }
+    private let rounding = OSAllocatedUnfairLock<CGFloat>(initialState: 9)
 
     /// The code font and the column the page has (MacAgentPaneLook).
     let worn = OSAllocatedUnfairLock(initialState: MacCodeFaces())
@@ -175,26 +185,39 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         let title = MacAgentPaneMarks.split(item.title)
         var plain = item
         plain.title = title.title
-        return Double(gapAbove(plain, context)) + title.room
+        return Double(room(over: plain, title, context))
+    }
+
+    /// The room over `item`, whose title was `title`: the gap its kind has under the row above, and what the title adds; or what
+    /// the title says and no more. A chat's first row has the page's own.
+    func room(over item: TranscriptItem, _ title: (room: Double, whole: Bool, title: String), _ context: BlockLayoutContext) -> CGFloat {
+        title.whole && context.previous != nil ? CGFloat(title.room) : gapAbove(item, context) + CGFloat(title.room)
     }
 
     // MARK: Layout
 
     public func layout(_ block: Block, item: TranscriptItem, context: BlockLayoutContext) -> LaidBlock {
         let title = MacAgentPaneMarks.split(item.title)
-        guard title.title.utf8.count != item.title.utf8.count else { return laid(block, item: item, room: 0, context: context) }
+        guard title.title.utf8.count != item.title.utf8.count else { return tipped(laid(block, item: item, title, context: context), block, item) }
         var plain = item
         plain.title = title.title
-        return laid(block, item: plain, room: CGFloat(title.room), context: context)
+        return tipped(laid(block, item: plain, title, context: context), block, item)
     }
 
-    private func laid(_ block: Block, item: TranscriptItem, room: CGFloat, context: BlockLayoutContext) -> LaidBlock {
+    /// `laid` with the item's tooltip on its line's words.
+    private func tipped(_ laid: LaidBlock, _ block: Block, _ item: TranscriptItem) -> LaidBlock {
+        guard !item.tip.isEmpty, block.flags.contains(.firstInItem), let line = laid.lines.first else { return laid }
+        let width = CGFloat(CTLineGetTypographicBounds(line.line, nil, nil, nil))
+        return laid.with(height: laid.height, tips: [PlacedTip(rect: CGRect(x: line.origin.x, y: line.top, width: width, height: line.bottom - line.top), words: item.tip)])
+    }
+
+    private func laid(_ block: Block, item: TranscriptItem, _ title: (room: Double, whole: Bool, title: String), context: BlockLayoutContext) -> LaidBlock {
         let first = block.flags.contains(.firstInItem)
         // Normal detail draws no thought rows (chatDetail.ts:45-108).
         if item.kind == .thought, detail == .normal { return Self.empty }
         // An opened message's words keep their own room under their line (MacAgentPaneMessage).
         if MacAgentPaneMarks.isMessage(item) { return messageBody(block, item: item, col: column(context.width), context: context) }
-        let top = first ? gapAbove(item, context) + room : 0
+        let top = first ? room(over: item, title, context) : 0
         let col = column(context.width)
         if item.role == .user { return prompt(block, item: item, top: top, col: col, context: context) }
         switch block.kind {
@@ -237,6 +260,7 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
     public func estimate(_ block: Block, item: TranscriptItem, context: BlockLayoutContext) -> Double {
         if item.kind == .thought && detail == .normal || MacAgentPaneMarks.isHidden(item) { return 0 }
         let first = block.flags.contains(.firstInItem) ? 24.0 : 0
+        if item.isRoom { return first + Double(item.imageSize.height) }
         if item.kind == .tool, let page = MacAgentPanePageRow(item), page.kind == .field || page.kind == .result || page.kind == .found {
             if page.kind == .found { return estimateFound(block, item: item, page: page, context: context) }
             return estimateDetail(block, item: item, page: page, context: context)
@@ -256,7 +280,7 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
             let rows = wraps == false ? 1 : TextLayoutEngine.estimatedLines(bytes: Int(block.end - block.start), newlines: 0,
                                                                             columns: Int(max(20, frame.room / 7.23)))
             let foot = shell ? item.fold == nil ? 20 : 40 : 8 + outputFoot(item)
-            return Double(rows) * 18 + (block.flags.contains(.lastInItem) ? foot : 0)
+            return Double(rows) * 18 + Self.underCut(block, item, shell: shell) + (block.flags.contains(.lastInItem) ? foot : 0)
         case .codeLine: return estimateCode(block)
         case .image: return first + min(360, max(40, Double(item.imageSize.height)))
         default:
@@ -290,25 +314,27 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
     }
 
     /// One block's slice of a card (fill `--cv-codeblock-bg`, 1 px inset ring, radius 12): the ring as the outer
-    /// shape and the fill inset 1 px on its sides, and on its top and bottom where the card starts and ends.
-    func card(_ outer: CGRect, top: Bool, bottom: Bool) -> [PlacedRect] {
-        let corners: UInt8 = (top ? 3 : 0) | (bottom ? 12 : 0)
+    /// shape and the fill inset 1 px on its sides, and on its top and bottom where the card starts and ends. `hangs`: under a
+    /// chart's bar, inside that card's own ring, which shows through this one's.
+    func card(_ outer: CGRect, top: Bool, bottom: Bool, hangs: Bool = false) -> [PlacedRect] {
+        let corners: UInt8 = (top && !hangs ? 3 : 0) | (bottom ? 12 : 0), radius: Float = hangs ? 8 : 12
         let inner = CGRect(x: outer.minX + 1, y: outer.minY + (top ? 1 : 0), width: outer.width - 2,
                            height: outer.height - (top ? 1 : 0) - (bottom ? 1 : 0))
-        return [PlacedRect(rect: outer, color: MacColor.cardRing.index, radius: corners == 0 ? 0 : 12, corners: corners),
-                PlacedRect(rect: inner, color: MacColor.card.index, radius: corners == 0 ? 0 : 11, corners: corners)]
+        let fill = [PlacedRect(rect: outer, color: (hangs ? MacColor.ringTwice : .cardRing).index, radius: corners == 0 ? 0 : radius, corners: corners),
+                    PlacedRect(rect: inner, color: MacColor.card.index, radius: corners == 0 ? 0 : radius - 1, corners: corners)]
+        return hangs && top ? fill + [PlacedRect(rect: CGRect(x: inner.minX, y: outer.minY, width: inner.width, height: 1), color: MacColor.cardRing.index)] : fill
     }
 
     /// `plain`: its links are drawn already.
     func finish(_ text: TextLayout, height: CGFloat, rects: [PlacedRect] = [], icons: [PlacedIcon] = [],
                 imageFrame: CGRect? = nil, controls: [PlacedControl] = [], imageRadius: CGFloat = 8,
                 imageFills: Bool = false, imageOutline: ColorIndex = TranscriptPalette.clear,
-                changesAt: Double? = nil, sideways: SidewaysBox? = nil, plain: Bool = false) -> LaidBlock {
+                changesAt: Double? = nil, sideways: SidewaysBox? = nil, plain: Bool = false, tips: [PlacedTip] = []) -> LaidBlock {
         LaidBlock(height: height, glyphs: text.glyphs, rects: rects + text.rects + (plain ? [] : underlines(text.linkRanges, text.lines)),
                   icons: text.icons + icons,
                   lines: text.lines, text: text.string.string, links: text.links, linkRanges: text.linkRanges,
                   imageFrame: imageFrame, controls: controls, imageRadius: imageRadius, imageFills: imageFills,
-                  imageOutline: imageOutline, changesAt: changesAt, sideways: sideways)
+                  imageOutline: imageOutline, changesAt: changesAt, sideways: sideways, tips: tips)
     }
 
     /// A link's underline (`.is-web`): 1 px, 3 under the baseline, at 40 % of its colour until the pointer is on the link.
@@ -434,7 +460,11 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
     /// starts 40 under the row's top. `top` below is 4 down in it.
     /// `page`: the same line as the page drew it, whose time ticks while its turn runs (``MacAgentPanePageRow``).
     func foldRow(_ item: TranscriptItem, page: MacAgentPanePageRow?, top: CGFloat, col: Column, context: BlockLayoutContext) -> LaidBlock {
-        let words = page?.words(at: context.now) ?? MacAgentPaneMarks.title(item)
+        var words = page?.words(at: context.now) ?? MacAgentPaneMarks.title(item)
+        // Its words give way to "New" at its end, never to the longer ones (unread.css: `3ch` and a gap).
+        if page?.news != nil, col.proseWidth > 150 {
+            words = Self.oneLine(words, font: body, width: col.proseWidth - 3 * Self.lineWidth("0", body) - 8 - (page?.toggles == true ? 15 : 0))
+        }
         var builder = DisplayBuilder()
         builder.append(words, font: body, color: MacColor.muted.index)
         if let word = page?.word, !word.isEmpty { builder.append("  " + word, font: body, color: MacColor.failure.index) }
@@ -451,21 +481,22 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         let icons = folds
             ? [Self.chevron(after: col.proseLeft + text.maxLineWidth, mid: top + 12, open: open)]
             : []
-        let controls = folds
-            ? [PlacedControl(rect: CGRect(x: col.proseLeft, y: top + 1, width: text.maxLineWidth + 15, height: 22),
-                             action: "toggle", label: words, radius: 4)]
-            : []
+        let news = page?.news.map { newsWords($0, middle: top + 12, col: col, context: context) } ?? []
+        // The page's row: 32 around its line, as far as the column goes, or to the words over what is new.
+        let line = CGRect(x: col.proseLeft, y: top - 4, width: (news.first.map { CGFloat($0.x) - 8 } ?? col.right) - col.proseLeft, height: 32)
+        let controls = folds ? [openingLine(line, label: words)] : []
         // A failed turn's fold has no rule under it while its error card follows it (measured off the pane), only
         // opened over its work; nor has a closed fold of a turn with no reply (`data-alone`: the rule shows once it opens).
         let failed = page == nil && words.hasPrefix("Failed after ")
         let ruled = failed ? folds && open : open || !(page?.alone ?? MacAgentPaneMarks.isAlone(item))
         let rules = !ruled ? [] : [
             PlacedRect(rect: CGRect(x: col.proseLeft, y: top + 29, width: col.right - col.proseLeft, height: 1),
-                       color: MacColor.rule.index),
+                       color: (page?.news == nil ? MacColor.rule : .unread).index),
         ]
         // 16 of the 40 are the gap a reply has over it; the work an opened one shows has none.
-        return finish(text, height: top + 20 + (folds && open ? 16 : 0), rects: rules, icons: icons, controls: controls,
-                      changesAt: page?.nextTick(after: context.now))
+        let height = top + 20 + (folds && open ? 16 : 0)
+        return finish(text, height: height, rects: rules, icons: icons, controls: controls, changesAt: page?.nextTick(after: context.now))
+            .with(height: height, glyphs: news, reach: folds ? [line] : [])
     }
 
     /// An opened edit's line (EditDiff.tsx, diffTheme.ts): 12/18 Menlo, a tinted row and a side bar for added and
@@ -482,7 +513,7 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
             } else {
                 // The +, - or space mark is drawn as the tint and bar, over them the code in its file's colours.
                 appendSyntax(bytes, range.isEmpty ? range : (range.lowerBound + 1)..<range.upperBound,
-                             language: Self.language(path: Self.rowLabel(item).0), ink: context.ink, into: &builder)
+                             language: Self.language(path: Self.rowLabel(item).0), ink: context.ink, plain: .text, into: &builder)
             }
             builder.setTabs(every: Self.hanging(code))
             let text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: col.left + 12, top: 0,

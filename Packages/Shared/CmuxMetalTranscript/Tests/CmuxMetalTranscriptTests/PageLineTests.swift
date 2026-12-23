@@ -24,6 +24,39 @@ struct PageLineTests {
         #expect(lines.count > 3 && lines.allSatisfy { $0.origin.y - $0.top == 16 })
     }
 
+    /// The page shapes a word of 24 characters or more a piece at a time, between the places it may end a line, and a shorter
+    /// one whole (verify on 5df53f70, lv-brkp: Core Text kerned "_1" across them and put a piece too many on a line).
+    @Test func aLongWordIsAsWideAsItsPieces() throws {
+        let body = MacAgentPanePresenter().body
+        func width(_ words: String) throws -> CGFloat {
+            let line = try #require(try PageReplyTests.laid([.paragraph([PageSpan(words)])]).first?.lines.first)
+            return CGFloat(CTLineGetTypographicBounds(line.line, nil, nil, nil))
+        }
+        func apart(_ pieces: [String]) -> CGFloat { pieces.reduce(0) { $0 + MacAgentPanePresenter.lineWidth($1, body) } }
+        let long = ["abcdefghi_", "111111111_", "222222222_", "123456789"], short = ["abcdef_", "123456"]
+        let word = try width(long.joined()), whole = try width(short.joined())
+        #expect(abs(word - apart(long)) < 0.02, "\(word) of \(apart(long))")
+        #expect(abs(whole - MacAgentPanePresenter.lineWidth(short.joined(), body)) < 0.02)
+        #expect(apart(short) - whole > 1, "the font no longer kerns the pair")
+    }
+
+    /// A table's figures stay of one width in a word shaped so.
+    @Test func aLongWordInATableKeepsItsFigures() throws {
+        let pieces = ["abcdefghi_", "111111111_", "222222222_", "123456789"], word = pieces.joined()
+        let block = try PaneTableTests.table("| Bed |\n|---|\n| \(word) |\n", width: 800).block
+        let line = try #require(block.lines.first { (block.text as NSString).substring(with: $0.range).contains(word) })
+        let font = MacAgentPanePresenter.tabular(12.25, bold: false)
+        let wide = pieces.reduce(0) { $0 + MacAgentPanePresenter.lineWidth($1, font) }
+        #expect(abs(PaneTableTests.right(line) - line.origin.x - wide) < 0.02, "\(PaneTableTests.right(line) - line.origin.x) of \(wide)")
+    }
+
+    /// A prompt's bubble is as wide as its longest line on the page is, so that line stays one.
+    @Test func aPromptOfOneLongWordStaysOnItsLine() throws {
+        let word = "abcdefghi_" + Array(repeating: "123456789", count: 5).joined(separator: "_")
+        let rich = try PageReplyTests.view([.paragraph([PageSpan(word)])], role: .user).surface.document
+        #expect((0..<rich.blockCount).map { rich.laidBlock($0).block.lines.count } == [1])
+    }
+
     @Test func inlineCodesFillAndALinksUnderlineStandWhereThePagesDo() throws {
         let block = try #require(try Self.blocks("Oak `ash` [elm](https://example.com/elm).").first), line = try #require(block.lines.first)
         let fill = try #require(block.rects.first { $0.color == MacColor.inlineCodeBackground.index }).rect

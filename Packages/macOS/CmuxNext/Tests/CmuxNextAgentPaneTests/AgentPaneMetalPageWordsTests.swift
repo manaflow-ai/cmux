@@ -22,7 +22,9 @@ struct AgentPaneMetalPageWordsTests {
             for post in step.posts { _ = list.take(try JSONDecoder().decode(AgentPaneMetalPageBatch.self, from: Data(post.utf8))) }
             let drawn = Dictionary(chat.rows.map { ($0.item.id, $0) }, uniquingKeysWith: { first, _ in first })
             for row in list.rows where row.k != .end {
-                let shown = Self.packed((drawn[row.id]?.text ?? "") + (drawn[row.id]?.controls.map(\.label).joined() ?? ""))
+                // What VoiceOver says of it: its text, its buttons, and what neither has.
+                let kind = (drawn[row.id]?.item).flatMap(chat.document.presenter.accessibilityKind)
+                let shown = Self.packed((drawn[row.id]?.text ?? "") + (drawn[row.id]?.controls.map(\.label).joined() ?? "") + (kind ?? ""))
                 let missing = Self.words(row).filter { !shown.contains(Self.packed($0)) }
                 let runs = row.run ?? []
                 if let item = drawn[row.id]?.item, MacAgentPaneMarks.runs(item) != runs { wrong.append("\(step.label): \(row.id) is not in \(runs)") }

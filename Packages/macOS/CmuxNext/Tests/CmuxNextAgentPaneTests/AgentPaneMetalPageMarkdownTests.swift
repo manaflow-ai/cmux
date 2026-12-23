@@ -63,8 +63,8 @@ struct AgentPaneMetalPageMarkdownTests {
         var wrong: [String] = []
         for (index, row) in rows.enumerated() {
             let blocks = document.itemRange(ofItem: index).map { document.laidBlock($0).block }
-            let id = row["id"] as? String ?? "", shown = Self.packed(blocks.map(\.text).joined())
-            let missing = Self.words(row["md"] ?? 0).map(Self.packed).filter { !shown.contains($0) }
+            let id = row["id"] as? String ?? "", shown = Self.packed((document.presenter.accessibilityKind(document.items[index]) ?? "") + blocks.map(\.text).joined())
+            let missing = Self.words(row["md"] ?? 0).map(Self.packed).filter { !$0.isEmpty && !shown.contains($0) }
             if !missing.isEmpty { wrong.append("\(id) lacks \(missing) in \(shown)") }
             let actions = Set(blocks.flatMap(\.controls).map(\.action)), links = Set(blocks.flatMap(\.links))
             for press in Self.all("press", in: row) where !actions.contains("press:" + press) { wrong.append("\(id) has no \(press) in \(actions)") }
@@ -129,6 +129,21 @@ struct AgentPaneMetalPageMarkdownTests {
         #expect(try await chat.press("Open ", "press:path:12:/garden/north.md") == ["id": "chip", "action": "path:12:/garden/north.md"])
         #expect(try await chat.press("Beds:", "block:1:copy") == ["id": "table", "action": "block:1:copy"])
         #expect(try await chat.press("Water", "copy-message") == ["id": "message", "action": "copy"])
+    }
+
+    /// The page copies: once the clipboard took the words it says so, and the button that asked has a check, in the page's words.
+    /// Nothing does before that, nor for a press on another row's.
+    @Test(.timeLimit(.minutes(1)))
+    func aCopyThatWentThroughIsShownOnItsButton() async throws {
+        let chat = try Replay(nil), table: [String: Any] = ["b": "t", "head": ["Bed"], "rows": [["north"]]]
+        let rows = ["one", "two"].map { Self.reply($0, [Self.paragraph("Beds \($0):"), table]) } + [Reader.end]
+        try await chat.takes(Reader.whole(rows, session: chat.session, list: 1))
+        #expect(try await chat.press("Beds one:", "block:1:copy") == ["id": "one", "action": "block:1:copy"])
+        #expect(chat.done().isEmpty)
+        await chat.copied("two", "block:1:copy", "Copié")
+        #expect(chat.done().isEmpty)
+        await chat.copied("one", "block:1:copy", "Copié")
+        #expect(chat.done() == ["one: Copié"])
     }
 
     /// The page asks where a file is only for replies the reader comes near: it is told once of each, when it is within a

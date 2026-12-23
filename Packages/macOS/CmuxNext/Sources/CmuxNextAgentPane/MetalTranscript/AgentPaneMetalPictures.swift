@@ -13,6 +13,8 @@ struct AgentPaneMetalPictures {
 
     /// The most a picture draws: 480 by 360 points at 2x, and a wide one across a row's 968.
     nonisolated static let mostPixels = 1936
+    /// The most of one the page made to be drawn as it is: a tall diagram's.
+    nonisolated static let mostSent = 4096
 
     /// `clicked`: the person asked for it ("Load image"); else it loads only where the page would load it by itself.
     func load(_ src: String, clicked: Bool = false) {
@@ -27,12 +29,12 @@ struct AgentPaneMetalPictures {
         }
     }
 
-    /// Pictures prompts were sent with, as the page gave them.
+    /// Pictures prompts were sent with and charts, as the page gave them.
     func take(_ sent: [AgentPaneMetalPageBatch.Picture]) {
         // task-owner: one answer's pictures; a transcript that is gone by then takes nothing
         Task { [weak view = view] in
             for picture in sent {
-                guard let url = picture.data, let made = await Self.decode(url) else { continue }
+                guard let url = picture.data, let made = await Self.decode(url, most: Self.mostSent) else { continue }
                 view?.surface.setPicture(made.pixels, size: CGSize(width: picture.w, height: picture.h), for: RichPicture.sent(picture.id))
                 view?.setNeedsRedraw()
             }
@@ -44,9 +46,9 @@ struct AgentPaneMetalPictures {
         (reply["value"] as? [String: Any])?["src"] as? String
     }
 
-    /// The picture in a data URL, no larger than it draws, and its own size.
+    /// The picture in a data URL, no longer than `most` pixels on a side, and its own size.
     @concurrent
-    nonisolated static func decode(_ url: String) async -> (pixels: TranscriptPixels, size: CGSize)? {
+    nonisolated static func decode(_ url: String, most: Int = mostPixels) async -> (pixels: TranscriptPixels, size: CGSize)? {
         guard let comma = url.firstIndex(of: ","), url[..<comma].hasSuffix(";base64"), let data = Data(base64Encoded: String(url[url.index(after: comma)...])) else { return nil }
         // ImageIO reads no SVG (the host sends one without its scripts and links).
         if url.hasPrefix("data:image/svg+xml") { return drawing(data) }
@@ -55,7 +57,7 @@ struct AgentPaneMetalPictures {
               let width = facts[kCGImagePropertyPixelWidth] as? Double, let height = facts[kCGImagePropertyPixelHeight] as? Double,
               width * height <= Double(AgentPaneReplyImages.maximumPixels) else { return nil }
         let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
-                                        kCGImageSourceShouldCacheImmediately: true, kCGImageSourceThumbnailMaxPixelSize: mostPixels]
+                                        kCGImageSourceShouldCacheImmediately: true, kCGImageSourceThumbnailMaxPixelSize: most]
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary), let pixels = TranscriptPixels(image) else { return nil }
         // A photo's own turn (EXIF 5 to 8 lie on their side), as a browser's natural size has it.
         let turned = (facts[kCGImagePropertyOrientation] as? Int).map { $0 >= 5 } ?? false

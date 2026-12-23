@@ -16,8 +16,8 @@ import CmuxMetalTranscriptCore
 ///   then `field` and its flags (``shellTitle(_:flipped:table:)``);
 /// - a title starting with `page` is a row the page itself drew (``MacAgentPanePageRow``); `edit` starts an edited-files
 ///   card whatever its words, and `file` one file of an opened edit or card, both with the edit card's fields;
-/// - `room`, a number and `room` before any of these is more room over the row (points); names after the number, `field`
-///   before each, are the opened runs whose scroll boxes the row is in (``runs(_:)``).
+/// - `room`, a number and `room` before any of these is more room over the row (points), all of it when the number ends in `=`;
+///   names after the number, `field` before each, are the opened runs whose scroll boxes the row is in (``runs(_:)``).
 ///
 /// Icons are the cmux icon pack's, as the pane draws them (`conversation/icons.tsx`), not SF Symbols: the host draws each by
 /// its atlas name (``MacPackIcon``).
@@ -53,15 +53,16 @@ public enum MacAgentPaneMarks {
     }
     static func isFile(_ item: TranscriptItem) -> Bool { item.kind == .diff && split(item.title).title.hasPrefix(file) }
 
-    /// A title's room over its row, and the title without it.
-    static func split(_ title: String) -> (room: Double, title: String) {
-        guard title.hasPrefix(room), let end = title.dropFirst().firstIndex(of: Character(room)) else { return (0, title) }
-        return (Double(title[title.index(after: title.startIndex)..<end].prefix { $0 != Character(field) }) ?? 0, String(title[title.index(after: end)...]))
+    /// A title's room over its row, whether there is no more than that, and the title without it.
+    static func split(_ title: String) -> (room: Double, whole: Bool, title: String) {
+        guard title.hasPrefix(room), let end = title.dropFirst().firstIndex(of: Character(room)) else { return (0, false, title) }
+        let number = title[title.index(after: title.startIndex)..<end].prefix { $0 != Character(field) }, whole = number.hasSuffix("=")
+        return (Double(whole ? number.dropLast() : number) ?? 0, whole, String(title[title.index(after: end)...]))
     }
 
-    /// `title` with `points` more over its row, in the scroll boxes of the opened runs `runs`.
-    public static func roomed(_ title: String, _ points: Double, runs: [String] = []) -> String {
-        points == 0 && runs.isEmpty ? title : room + ([String(points)] + runs).joined(separator: field) + room + title
+    /// `title` with `points` more over its row (`whole`: no more than those), in the scroll boxes of the opened runs `runs`.
+    public static func roomed(_ title: String, _ points: Double, whole: Bool = false, runs: [String] = []) -> String {
+        points == 0 && !whole && runs.isEmpty ? title : room + ([String(points) + (whole ? "=" : "")] + runs).joined(separator: field) + room + title
     }
 
     /// The opened runs of calls whose scroll boxes (RunScroll.tsx `.cv-run-scroll`) the row is in, by their lines' ids, the

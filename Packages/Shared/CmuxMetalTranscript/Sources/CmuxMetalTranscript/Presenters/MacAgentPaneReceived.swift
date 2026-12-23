@@ -28,7 +28,7 @@ extension MacAgentPanePresenter {
             let minute = (context.now / 60_000).rounded(.down) * 60_000
             changesAt = Self.nextMessageAge(at: at, now: minute)
             var words = DisplayBuilder()
-            words.append(Self.messageAge(at: at, now: minute), font: ageFont, color: MacColor.muted.index)
+            words.append(Self.messageAge(at: at, now: minute), font: timeFont, color: MacColor.muted.index)
             let laid = TextLayoutEngine.layout(words, fonts: context.fonts, left: 0, top: mid - 9, width: 100_000,
                                                lineHeight: .page(18), wrap: false)
             age = TextLayoutEngine.layout(words, fonts: context.fonts, left: col.right - 16 - laid.maxLineWidth, top: mid - 9,

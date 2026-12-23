@@ -38,6 +38,7 @@ extension MetalTranscriptNSView {
     static let keyLine = 40.0, keyOverlap = 40.0
 
     override public func keyDown(with event: NSEvent) {
+        dismissTip()
         if let key = TranscriptKey(event), take(key) { return }
         if onKey?(event) == true { return }
         // A key a page has no use for makes no sound.
@@ -54,6 +55,7 @@ extension MetalTranscriptNSView {
         case .end: rideToEnd()
         case .select(let step, let forward):
             guard surface.stepSelection(step, forward: forward) else { return false }
+            surface.selectionRests = true
         }
         setNeedsRedraw()
         return true

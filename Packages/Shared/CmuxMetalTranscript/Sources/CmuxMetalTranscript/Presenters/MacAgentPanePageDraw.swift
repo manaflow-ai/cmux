@@ -10,6 +10,7 @@ extension MacAgentPanePresenter {
         switch page.kind {
         case .line: toolRow(item, page: page, top: top, col: col, context: context)
         case .head: foldRow(item, page: page, top: top, col: col, context: context)
+        case .note where page.news != nil: newsRow(page, top: top, col: col, context: context)
         case .note where page.trailing: trailingRow(page, top: top, col: col, context: context)
         case .note where page.names: callName(page, top: top, col: col, context: context)
         case .note where page.raw: rawRow(item, page, top: top, col: col, context: context)
@@ -33,16 +34,52 @@ extension MacAgentPanePresenter {
         var icons: [PlacedIcon] = [], controls: [PlacedControl] = []
         if page.toggles {
             icons.append(Self.chevron(after: col.proseLeft + text.maxLineWidth, mid: top + 16, open: open))
-            controls.append(PlacedControl(rect: CGRect(x: col.proseLeft - 4, y: top + 2, width: text.maxLineWidth + 23, height: 28),
-                                          action: "toggle", label: words, radius: 6, hover: MacColor.controlHover.index,
-                                          pressed: MacColor.controlPressed.index))
+            controls.append(openingLine(CGRect(x: col.proseLeft, y: top, width: col.right - col.proseLeft, height: text.bottom + 6 - top), label: words))
         }
         return finish(text, height: text.bottom + 6, icons: icons, controls: controls, changesAt: page.nextTick(after: context.now))
     }
 
-    /// Words under a bubble (conversation.css `.cv-user__pending`, `.cv-user__send-now`): 12/16 muted, ending at the bubble's
-    /// right edge; its press, when it has one, is the page's.
+    /// The line over what came since the reader looked (SinceDivider.tsx, unread.css): a rule in the accent across the column, its
+    /// words at the rule's end, both on the middle of its 16. Glyphs only, as a date.
+    private func newsRow(_ page: MacAgentPanePageRow, top: CGFloat, col: Column, context: BlockLayoutContext) -> LaidBlock {
+        guard let news = page.news else { return Self.empty }
+        // It stops short of the long words even where the short ones stand in their place: the two share a cell.
+        let end = col.right - Self.lineWidth(news.label, sinceFont) - 8
+        let rule = PlacedRect(rect: CGRect(x: col.proseLeft, y: top + 7.5, width: max(0, end - col.proseLeft), height: 1), color: MacColor.unread.index)
+        return LaidBlock(height: top + 16, glyphs: newsWords(news, middle: top + 8, col: col, context: context), rects: [rule], lines: [], text: "",
+                         links: [], linkRanges: [], imageFrame: nil)
+    }
+
+    /// Its words at the column's end, in a turn's line's type and ink: the short ones in a column of 360 or less, none at 150.
+    func newsWords(_ news: MacAgentPanePageRow.News, middle: CGFloat, col: Column, context: BlockLayoutContext) -> [PlacedGlyph] {
+        let room = col.right - col.proseLeft, words = room > 360 ? news.label : room > 150 ? news.word : ""
+        guard !words.isEmpty else { return [] }
+        var builder = DisplayBuilder()
+        builder.append(words, font: sinceFont, color: MacColor.muted.index)
+        return TextLayoutEngine.layout(builder, fonts: context.fonts, left: col.right - Self.lineWidth(words, sinceFont), top: middle - 10, width: 100_000,
+                                       lineHeight: .page(20), wrap: false).glyphs
+    }
+
+    /// Words in the line of a waiting prompt's buttons, over the middle of the gap: after a clock where the prompt's time is once
+    /// it got there (PromptDelivery.tsx), or Send now, whose words end on the bubble's edge (PendingSteer.tsx).
+    private func waitingRow(_ page: MacAgentPanePageRow, past: Double, top: CGFloat, col: Column, context: BlockLayoutContext) -> LaidBlock {
+        let sends = past == 0, font = sends ? ageFont : timeFont, width = Self.lineWidth(page.label, font), left = max(col.left, col.right - CGFloat(past) - width)
+        var builder = DisplayBuilder()
+        builder.append(page.label, font: font, color: MacColor.muted.index)
+        let text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: left, top: top, width: 100_000, lineHeight: .page(16), wrap: false)
+        guard sends else {
+            let clock = PlacedIcon(rect: CGRect(x: left - 20, y: top + 2, width: 12, height: 12), name: MacAgentPaneMarks.icon("time.waiting"), color: MacColor.muted.index)
+            return finish(text, height: text.bottom, icons: [clock])
+        }
+        let press = PlacedControl(rect: CGRect(x: left - 4, y: top - 6, width: width + 8, height: Self.offerLine), action: "toggle", label: page.label,
+                                  hoverInk: MacColor.text.index)
+        return finish(text, height: text.bottom, controls: page.toggles ? [press] : []).with(height: text.bottom, reach: [press.rect])
+    }
+
+    /// Words under a bubble (conversation.css `.cv-user__status`): 12/16 muted, ending 4 before the bubble's right edge; its press,
+    /// when it has one, is the page's.
     private func trailingRow(_ page: MacAgentPanePageRow, top: CGFloat, col: Column, context: BlockLayoutContext) -> LaidBlock {
+        if let past = page.past { return waitingRow(page, past: past, top: top, col: col, context: context) }
         let small = Self.system(12, bold: false)
         let width = Self.lineWidth(page.label, small).rounded(.up), left = max(col.left, col.right - width - 4)
         var builder = DisplayBuilder()
@@ -66,7 +103,7 @@ extension MacAgentPanePresenter {
 
     /// A footer with a word of its own beside its buttons ("Stopped", its field `say:<word>`), at the buttons' end.
     func footerWords(_ laid: LaidBlock, _ item: TranscriptItem, col: Column, context: BlockLayoutContext) -> LaidBlock {
-        guard let words = MacAgentPaneMarks.fields(item).last, words.hasPrefix("say:") else { return laid }
+        guard item.offer == nil, let words = MacAgentPaneMarks.fields(item).last, words.hasPrefix("say:") else { return laid }
         let last = laid.controls.last?.rect ?? CGRect(x: col.left - 2, y: laid.height - 26, width: 0, height: 20)
         var builder = DisplayBuilder()
         builder.append(String(words.dropFirst(4)), font: body, color: MacColor.muted.index)
@@ -104,6 +141,6 @@ extension MacAgentPanePresenter {
         // Its header's rule over itself is the card's edge when nothing stands over it.
         return LaidBlock(height: file.height + (closes ? frame.below : 0), glyphs: file.glyphs, rects: card + file.rects.dropFirst(joins ? 0 : 1),
                          icons: file.icons, lines: [], text: Self.editPath(item), links: [], linkRanges: [], imageFrame: nil,
-                         controls: file.controls)
+                         controls: file.controls, tips: file.tips)
     }
 }
