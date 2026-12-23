@@ -67,10 +67,10 @@ index c8a0e47b20af..dbe084f45be6 100644
          ), let image = NSImage(contentsOf: url) else {
 diff --git a/Packages/macOS/CmuxFoundation/Sources/CmuxFoundation/Embedding/ClassicHost.swift b/Packages/macOS/CmuxFoundation/Sources/CmuxFoundation/Embedding/ClassicHost.swift
 new file mode 100644
-index 000000000000..fe4da16dbead
+index 000000000000..0c8faab67df0
 --- /dev/null
 +++ b/Packages/macOS/CmuxFoundation/Sources/CmuxFoundation/Embedding/ClassicHost.swift
-@@ -0,0 +1,78 @@
+@@ -0,0 +1,79 @@
 +public import AppKit
 +public import Foundation
 +
@@ -94,7 +94,8 @@ index 000000000000..fe4da16dbead
 +    @MainActor private static var classicClasses: [ObjectIdentifier: Bool] = [:]
 +
 +    /// Whether Classic made this window, or a window Classic made owns it (a sheet, popover or child panel).
-+    @MainActor public static func owns(_ window: NSWindow?) -> Bool {
++    /// Callable, like `NSApp.windows`, from code not yet marked main-actor; all of it runs on the main thread.
++    @preconcurrency @MainActor public static func owns(_ window: NSWindow?) -> Bool {
 +        var next = window
 +        for _ in 0..<8 {
 +            guard let current = next else { return false }
