@@ -48,12 +48,27 @@ public enum PullDownSearchLists {
 
     /// Hides the field: the list starts the field's height down, and UIKit collapses the drawer once its offset
     /// passes the field; then the list settles on the new top so its first row sits right under the bar.
+    ///
+    /// Between the two the list rests the field's height past its new top. A UICollectionView never shows that: it
+    /// draws at the run loop's commit, after the settle. A list that draws on its own display link (the Metal
+    /// Workspaces list) can draw a frame there, a drawer's height past its top (its n5000 clip at 69ac7ef7). So such a
+    /// list lays the window out now, and once the drawer has collapsed it settles in the same turn.
     static func tuck(_ scroll: UIScrollView, field: CGFloat) {
-        scroll.setContentOffset(CGPoint(x: 0, y: -scroll.adjustedContentInset.top + field), animated: false)
+        let open = scroll.adjustedContentInset.top
+        scroll.setContentOffset(CGPoint(x: 0, y: -open + field), animated: false)
+        if settlesAtOnce(scroll) {
+            scroll.window?.layoutIfNeeded()
+            if scroll.adjustedContentInset.top < open - field / 2 {
+                return scroll.setContentOffset(CGPoint(x: 0, y: -scroll.adjustedContentInset.top), animated: false)
+            }
+        }
         DispatchQueue.main.async {
             scroll.setContentOffset(CGPoint(x: 0, y: -scroll.adjustedContentInset.top), animated: false)
         }
     }
+
+    /// Whether the tuck settles in its own turn: every list but a UICollectionView, which draws only at the commit.
+    static func settlesAtOnce(_ scroll: UIScrollView) -> Bool { !(scroll is UICollectionView) }
 
     /// The drawer's field height as the tuck measured it (0: no tuck yet).
     static var fieldHeight: CGFloat = 0
