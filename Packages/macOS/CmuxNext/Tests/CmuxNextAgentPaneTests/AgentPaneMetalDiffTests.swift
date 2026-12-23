@@ -49,6 +49,7 @@ enum MetalDiff {
             guard line.hasPrefix("\u{1}MD ") else { print(line); continue }
             let object = try JSONSerialization.jsonObject(with: Data(line.dropFirst(4).utf8)) as? [String: Any] ?? [:]
             switch object["op"] as? String {
+            case "replay" where object["kind"] as? String == "posts": try send(try await replayPosts(object))
             case "replay": try send(try await replay(object))
             case "done":
                 report = object["report"] as? String ?? ""
@@ -102,6 +103,72 @@ enum MetalDiff {
             answers.append(["steps": drawn, "faults": faults, "width": layout["width"] ?? 0])
         }
         return ["id": request["id"] ?? 0, "layouts": answers]
+    }
+
+    /// One replay of the page's posts (`kind: posts`): each step's posts, as the page made them for the same records, into a
+    /// real pane whose Metal half draws the page's rows (``AgentPaneMetalPageReplay``), per layout. After every step: the rows
+    /// the half draws (each item's words, or its buttons' labels when it has none, and its box), the frame's geometry faults,
+    /// and the posts the app answered with a resync.
+    @MainActor
+    static func replayPosts(_ request: [String: Any]) async throws -> [String: Any] {
+        #if DEBUG || CMUX_BENCH_HOOKS
+        let steps = request["steps"] as? [[String]] ?? []
+        let layouts = (request["layouts"] as? [[String: Any]] ?? [["width": 900, "height": 700]]).map { layout in
+            layout.compactMapValues { ($0 as? NSNumber)?.doubleValue }
+        }
+        let session = request["session"] as? String ?? ""
+        var answers: [[String: Any]] = []
+        for layout in layouts {
+            let height = layout["height"] ?? 700
+            let chat = try AgentPaneMetalPageReplay(nil, size: NSSize(width: layout["width"] ?? 900, height: height))
+            var shown: [[String: Any]] = [], drawn: [[String: Any]] = [], faults: [[String: Any]] = [], lost: [[String: Any]] = []
+            for (index, posts) in steps.enumerated() {
+                if let at = layout["resizeAt"], Int(at) == index { chat.layOut(NSSize(width: layout["resizeWidth"] ?? 320, height: height)) }
+                for (number, post) in posts.enumerated() {
+                    let mine = session.isEmpty ? post : post.replacingOccurrences(of: session, with: chat.session)
+                    if await chat.post(mine) == true { lost.append(["step": index, "post": number]) }
+                    await chat.drawn()
+                }
+                await chat.drawn()
+                let view = chat.side.view
+                faults += MetalDiffGeometry.faults(view.surface.viewport.frame().blocks, view: view, step: index)
+                let now = rows(chat.document)
+                var keep = 0
+                while keep < min(now.count, shown.count), NSDictionary(dictionary: now[keep]).isEqual(to: shown[keep]) { keep += 1 }
+                drawn.append(["keep": keep, "rows": Array(now[keep...]), "count": now.count])
+                shown = now
+            }
+            answers.append(["steps": drawn, "faults": faults, "lost": lost, "width": layout["width"] ?? 0])
+        }
+        return ["id": request["id"] ?? 0, "layouts": answers]
+        #else
+        return ["id": request["id"] ?? 0, "layouts": [[String: Any]]()]
+        #endif
+    }
+
+    /// The rows a document draws, top to bottom: each item that draws words or a labelled button, with its words, its buttons'
+    /// labels and its box.
+    @MainActor
+    static func rows(_ document: TranscriptDocument) -> [[String: Any]] {
+        var out: [[String: Any]] = []
+        var last: String?
+        for index in 0..<document.blockCount {
+            let laid = document.laidBlock(index).block
+            let labels = laid.controls.map(\.label).filter { !$0.isEmpty }
+            guard !laid.text.isEmpty || !labels.isEmpty else { continue }
+            let id = document.items[Int(document.blocks[index].item)].id
+            if id == last, var row = out.popLast() {
+                let text = row["text"] as? String ?? ""
+                row["text"] = text.isEmpty ? laid.text : laid.text.isEmpty ? text : text + "\n" + laid.text
+                row["labels"] = (row["labels"] as? [String] ?? []) + labels
+                row["height"] = (row["height"] as? Double ?? 0) + Double(laid.height)
+                out.append(row)
+            } else {
+                out.append(["id": id, "text": laid.text, "labels": labels, "top": document.top(of: index), "height": Double(laid.height)])
+            }
+            last = id
+        }
+        return out
     }
 
     /// What ``AgentPaneMetalSide``'s `apply` does with a change (its images aside: a picture's size is in its item).

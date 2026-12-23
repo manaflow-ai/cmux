@@ -77,9 +77,44 @@ type Random = ReturnType<typeof random>;
 
 // Words with multi-byte characters: accents (one code point and combining), CJK, emoji with ZWJ and flags.
 const WORDS = [
-  "the", "layout", "renders", "a", "row", "under", "fold", "café", "naïve", "re\u0301sume\u0301", "日本語", "テスト",
-  "👩‍💻", "🇺🇸", "🚀", "Grüße", "transcript", "streams", "chunk", "Ω", "build", "passes", "fails", "check", "über",
-  "token", "width", "height", "cursor", "→", "≤", "emoji", "👍🏽", "segment", "message", "agent", "tool", "shell",
+  "the",
+  "layout",
+  "renders",
+  "a",
+  "row",
+  "under",
+  "fold",
+  "café",
+  "naïve",
+  "re\u0301sume\u0301",
+  "日本語",
+  "テスト",
+  "👩‍💻",
+  "🇺🇸",
+  "🚀",
+  "Grüße",
+  "transcript",
+  "streams",
+  "chunk",
+  "Ω",
+  "build",
+  "passes",
+  "fails",
+  "check",
+  "über",
+  "token",
+  "width",
+  "height",
+  "cursor",
+  "→",
+  "≤",
+  "emoji",
+  "👍🏽",
+  "segment",
+  "message",
+  "agent",
+  "tool",
+  "shell",
 ];
 
 function words(rng: Random, count: number): string {
@@ -106,7 +141,9 @@ function table(rng: Random): string {
 
 function fence(rng: Random, closed: boolean): string {
   const lines = Array.from({ length: rng.int(1, 14) }, (_, index) =>
-    rng.chance(0.15) ? `let long${index} = "${"x".repeat(rng.int(80, 260))}";` : `let v${index} = ${index}; // ${rng.pick(WORDS)}`,
+    rng.chance(0.15)
+      ? `let long${index} = "${"x".repeat(rng.int(80, 260))}";`
+      : `let v${index} = ${index}; // ${rng.pick(WORDS)}`,
   );
   return `\`\`\`${rng.pick(["rust", "ts", "", "sh", "swift"])}\n${lines.join("\n")}${closed ? "\n```" : ""}`;
 }
@@ -118,7 +155,8 @@ function reply(rng: Random, openFence: boolean): string {
   for (let index = 0; index < count; index += 1) {
     const what = rng.int(0, 9);
     if (what <= 3) blocks.push(words(rng, rng.int(3, 40)));
-    else if (what === 4) blocks.push(Array.from({ length: rng.int(2, 5) }, () => `- ${words(rng, rng.int(2, 9))}`).join("\n"));
+    else if (what === 4)
+      blocks.push(Array.from({ length: rng.int(2, 5) }, () => `- ${words(rng, rng.int(2, 9))}`).join("\n"));
     else if (what === 5) blocks.push(`## ${words(rng, rng.int(1, 4))}`);
     else if (what === 6) blocks.push(table(rng));
     else blocks.push(fence(rng, true));
@@ -146,11 +184,21 @@ function cuts(rng: Random, text: string): number[] {
   return [...set].filter((at) => at > 0 && at < text.length).sort((a, b) => a - b);
 }
 
-const SHORT_COMMANDS = ["ls -la", "git status", "cargo test -p cmux-transcript", "rg -n retry src", "bun test test/a.test.ts", "cd webviews && bun run lint | tail -20", "ps -e | head"];
+const SHORT_COMMANDS = [
+  "ls -la",
+  "git status",
+  "cargo test -p cmux-transcript",
+  "rg -n retry src",
+  "bun test test/a.test.ts",
+  "cd webviews && bun run lint | tail -20",
+  "ps -e | head",
+];
 
 function heredoc(rng: Random): string {
   const lines = Array.from({ length: rng.int(50, 320) }, (_, index) =>
-    rng.chance(0.1) ? `  const row${index} = "${"y".repeat(rng.int(100, 300))}";` : `  step(${index}); // ${rng.pick(WORDS)}`,
+    rng.chance(0.1)
+      ? `  const row${index} = "${"y".repeat(rng.int(100, 300))}";`
+      : `  step(${index}); // ${rng.pick(WORDS)}`,
   );
   return `cat > /tmp/probe.mjs <<'EOF'\n${lines.join("\n")}\nEOF\nnode /tmp/probe.mjs`;
 }
@@ -160,26 +208,67 @@ function output(rng: Random): string {
   if (what === 0) return "";
   if (what === 1) return "ok";
   if (what === 2)
-    return ["  PID TTY           TIME CMD", ...Array.from({ length: rng.int(2, 20) }, (_, index) => `${String(100 + index).padStart(5)} ttys00${index % 9}    0:0${index % 9}.0${index % 7} /usr/bin/proc-${index}`)].join("\n");
+    return [
+      "  PID TTY           TIME CMD",
+      ...Array.from(
+        { length: rng.int(2, 20) },
+        (_, index) =>
+          `${String(100 + index).padStart(5)} ttys00${index % 9}    0:0${index % 9}.0${index % 7} /usr/bin/proc-${index}`,
+      ),
+    ].join("\n");
   if (what === 3) return "x".repeat(rng.int(300, 2000));
-  return Array.from({ length: rng.int(3, 60) }, (_, index) => `line ${index}: ${words(rng, rng.int(1, 12))}`).join("\n");
+  return Array.from({ length: rng.int(3, 60) }, (_, index) => `line ${index}: ${words(rng, rng.int(1, 12))}`).join(
+    "\n",
+  );
 }
 
 function tool(rng: Random): Step {
   const kind = rng.pick(["execute", "execute", "execute", "read", "edit"] as const);
   if (kind === "read") {
     const picture = rng.chance(0.4) ? { w: rng.int(20, 900), h: rng.int(20, 700) } : undefined;
-    return { k: "tool", tool: "read", input: picture ? "/tmp/shot.png" : "src/layout.rs", output: picture ? "" : output(rng), picture, failed: rng.chance(0.1) };
+    return {
+      k: "tool",
+      tool: "read",
+      input: picture ? "/tmp/shot.png" : "src/layout.rs",
+      output: picture ? "" : output(rng),
+      picture,
+      failed: rng.chance(0.1),
+    };
   }
-  if (kind === "edit") return { k: "tool", tool: "edit", input: rng.pick(["src/layout.rs", "webviews/src/a.ts", "README.md"]), output: "" };
+  if (kind === "edit")
+    return {
+      k: "tool",
+      tool: "edit",
+      input: rng.pick(["src/layout.rs", "webviews/src/a.ts", "README.md"]),
+      output: "",
+    };
   const shape = rng.int(0, 5);
   const input =
-    shape <= 2 ? rng.pick(SHORT_COMMANDS)
-      : shape === 3 ? `node -e "${"console.log(process.argv.join(' ')); ".repeat(rng.int(8, 30))}"`
+    shape <= 2
+      ? rng.pick(SHORT_COMMANDS)
+      : shape === 3
+        ? `node -e "${"console.log(process.argv.join(' ')); ".repeat(rng.int(8, 30))}"`
         : heredoc(rng);
   const text = output(rng);
-  const deltas = rng.chance(0.4) && text ? text.split("\n").reduce<string[]>((parts, line, index) => (index % 3 === 0 ? [...parts, `${line}\n`] : [...parts.slice(0, -1), `${parts.at(-1)}${line}\n`]), []) : undefined;
-  return { k: "tool", tool: "execute", input, output: text, failed: rng.chance(0.25), deltas, parallel: rng.chance(0.15) };
+  const deltas =
+    rng.chance(0.4) && text
+      ? text
+          .split("\n")
+          .reduce<string[]>(
+            (parts, line, index) =>
+              index % 3 === 0 ? [...parts, `${line}\n`] : [...parts.slice(0, -1), `${parts.at(-1)}${line}\n`],
+            [],
+          )
+      : undefined;
+  return {
+    k: "tool",
+    tool: "execute",
+    input,
+    output: text,
+    failed: rng.chance(0.25),
+    deltas,
+    parallel: rng.chance(0.15),
+  };
 }
 
 /** Chat `seed`: 1 to 6 turns of the shapes Aziz's chat broke on, plus the rest of what the pane draws. From seed
@@ -193,8 +282,17 @@ export function generate(seed: number): Chat {
   let message = 0;
   for (let index = 0; index < count; index += 1) {
     const opener: Opener = rng.chance(0.2)
-      ? { k: "incoming", kind: rng.pick(["agent_message", "notice"] as const), text: words(rng, rng.int(3, 30)), from: rng.pick(["lane-2", "merge-bot", "reviewer"]) }
-      : { k: "prompt", text: words(rng, rng.int(2, 60)), images: rng.chance(0.15) ? [{ w: rng.int(40, 1600), h: rng.int(40, 1200) }] : undefined };
+      ? {
+          k: "incoming",
+          kind: rng.pick(["agent_message", "notice"] as const),
+          text: words(rng, rng.int(3, 30)),
+          from: rng.pick(["lane-2", "merge-bot", "reviewer"]),
+        }
+      : {
+          k: "prompt",
+          text: words(rng, rng.int(2, 60)),
+          images: rng.chance(0.15) ? [{ w: rng.int(40, 1600), h: rng.int(40, 1200) }] : undefined,
+        };
     const steps: Step[] = [];
     const work = rng.int(0, 7);
     for (let at = 0; at < work; at += 1) {
@@ -216,7 +314,12 @@ export function generate(seed: number): Chat {
         steps.push({ k: "say", text: before, cuts: cuts(rng, before), message });
         steps.push({ k: "steer", text: words(rng, rng.int(2, 12)), read: rng.chance(0.8) });
         const after = reply(rng, false);
-        steps.push({ k: "say", text: after, cuts: cuts(rng, after), message: rng.chance(0.6) ? message : (message += 1) });
+        steps.push({
+          k: "say",
+          text: after,
+          cuts: cuts(rng, after),
+          message: rng.chance(0.6) ? message : (message += 1),
+        });
       }
     }
     // Most turns end on a reply, a few with a fence opened and never closed.
@@ -228,10 +331,20 @@ export function generate(seed: number): Chat {
     const last = index === count - 1;
     const roll = rng.next();
     const end: End =
-      last && roll < 0.2 ? { k: "open" }
-        : roll < 0.65 ? { k: "completed" }
-          : roll < 0.82 ? { k: "cancelled" }
-            : { k: "failed", error: rng.pick(["The model is overloaded.", "Request timed out after 600 s.", "invalid_api_key: the key was refused"]) };
+      last && roll < 0.2
+        ? { k: "open" }
+        : roll < 0.65
+          ? { k: "completed" }
+          : roll < 0.82
+            ? { k: "cancelled" }
+            : {
+                k: "failed",
+                error: rng.pick([
+                  "The model is overloaded.",
+                  "Request timed out after 600 s.",
+                  "invalid_api_key: the key was refused",
+                ]),
+              };
     turns.push({ opener, steps, end });
   }
   return { name: `seed-${seed}`, family, turns };
@@ -282,7 +395,13 @@ function lateEquation(rng: Random): { text: string; cuts: number[] } {
 
 /** A prompt with inline code and a table. */
 function codeTablePrompt(rng: Random): string {
-  const command = rng.pick(["make lint", "cargo fmt --check", "bun run gen", "rg -n TODO src", "swift build -c release"]);
+  const command = rng.pick([
+    "make lint",
+    "cargo fmt --check",
+    "bun run gen",
+    "rg -n TODO src",
+    "swift build -c release",
+  ]);
   const flag = rng.pick(["--quiet", "-j 8", "--offline", "--frozen"]);
   return `Compare \`${command}\` with and without \`${flag}\` and fill this in:\n\n${table(rng)}\n\nKeep \`${flag}\` in the last row.`;
 }
@@ -334,7 +453,8 @@ function stretched(seed: number): Chat {
       say(late.text, late.cuts);
     }
     const roll = rng.next();
-    const end: End = index === count - 1 && roll < 0.25 ? { k: "open" } : roll < 0.8 ? { k: "completed" } : { k: "cancelled" };
+    const end: End =
+      index === count - 1 && roll < 0.25 ? { k: "open" } : roll < 0.8 ? { k: "completed" } : { k: "cancelled" };
     turns.push({ opener: { k: "prompt", text, images }, steps, end });
   }
   return { name: `stretch-${seed}`, family, turns };
@@ -352,7 +472,7 @@ export function png(w: number, h: number): string {
   };
   const chunk = (type: string, data: Uint8Array) => {
     const body = new Uint8Array(4 + data.length);
-    body.set([...type].map((c) => c.charCodeAt(0)));
+    body.set(Array.from(type).map((c) => c.charCodeAt(0)));
     body.set(data, 4);
     const out = new Uint8Array(12 + data.length);
     const view = new DataView(out.buffer);
@@ -368,7 +488,12 @@ export function png(w: number, h: number): string {
   header.set([8, 0, 0, 0, 0], 8);
   const raw = new Uint8Array((w + 1) * h).fill(0x80);
   for (let row = 0; row < h; row += 1) raw[row * (w + 1)] = 0;
-  const parts = [new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", header), chunk("IDAT", deflateSync(raw)), chunk("IEND", new Uint8Array())];
+  const parts = [
+    new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", header),
+    chunk("IDAT", deflateSync(raw)),
+    chunk("IEND", new Uint8Array()),
+  ];
   return Buffer.concat(parts).toString("base64");
 }
 
@@ -411,12 +536,45 @@ function write(chat: Chat): { records: EventRecord[]; actions: PageAction[] } {
     const turnId = `turn-${index + 1}`;
     const promptId = `prompt-${index + 1}`;
     if (turn.opener.k === "prompt") {
-      const images = turn.opener.images?.map((image, n) => ({ id: `img-${index}-${n}`, mimeType: "image/png", name: `shot-${n}.png`, width: image.w, height: image.h }));
-      add("mux", "user_message", { text: turn.opener.text, promptId, turnId, client: "pane", _meta: { origin: { actor: "person" } }, ...(images ? { images } : {}) }, 4_000);
+      const images = turn.opener.images?.map((image, n) => ({
+        id: `img-${index}-${n}`,
+        mimeType: "image/png",
+        name: `shot-${n}.png`,
+        width: image.w,
+        height: image.h,
+      }));
+      add(
+        "mux",
+        "user_message",
+        {
+          text: turn.opener.text,
+          promptId,
+          turnId,
+          client: "pane",
+          _meta: { origin: { actor: "person" } },
+          ...(images ? { images } : {}),
+        },
+        4_000,
+      );
     } else {
-      const provenance: Record<string, unknown> = { kind: turn.opener.kind, from: `sim-host/${turn.opener.from}`, fromName: turn.opener.from, fromSessionId: "sim-0000-0000-0000-0000000000aa", to: SIM_SESSION };
-      if (turn.opener.kind === "notice") Object.assign(provenance, { display: "line", notice: { sender: turn.opener.from, severity: "info", title: turn.opener.text.slice(0, 60) } });
-      add("mux", "user_message", { text: turn.opener.text, promptId, turnId, client: "acpmux-cli#1", _meta: { provenance } }, 4_000);
+      const provenance: Record<string, unknown> = {
+        kind: turn.opener.kind,
+        from: `sim-host/${turn.opener.from}`,
+        fromName: turn.opener.from,
+        fromSessionId: "sim-0000-0000-0000-0000000000aa",
+        to: SIM_SESSION,
+      };
+      if (turn.opener.kind === "notice")
+        Object.assign(provenance, {
+          display: "line",
+          notice: { sender: turn.opener.from, severity: "info", title: turn.opener.text.slice(0, 60) },
+        });
+      add(
+        "mux",
+        "user_message",
+        { text: turn.opener.text, promptId, turnId, client: "acpmux-cli#1", _meta: { provenance } },
+        4_000,
+      );
     }
     add("mux", "status", { status: "running" }, 300);
     add("mux", "turn_started", { turnId, promptId }, 0);
@@ -424,12 +582,32 @@ function write(chat: Chat): { records: EventRecord[]; actions: PageAction[] } {
     let pending: { id: string; step: Extract<Step, { k: "tool" }> } | undefined;
     const finish = (id: string, step: Extract<Step, { k: "tool" }>) => {
       for (const data of step.deltas ?? [])
-        add("in", "tool_call_update", update("tool_call_update", { toolCallId: id, _meta: { terminal_output_delta: { data, terminal_id: `exec-${id}` } } }), 120);
+        add(
+          "in",
+          "tool_call_update",
+          update("tool_call_update", {
+            toolCallId: id,
+            _meta: { terminal_output_delta: { data, terminal_id: `exec-${id}` } },
+          }),
+          120,
+        );
       const content =
         step.tool === "edit"
-          ? [{ type: "diff", path: step.input, oldText: "fn a() {}\nlet x = 1;\n", newText: "fn a() {}\nlet x = 2;\nlet y = 3;\n" }]
+          ? [
+              {
+                type: "diff",
+                path: step.input,
+                oldText: "fn a() {}\nlet x = 1;\n",
+                newText: "fn a() {}\nlet x = 2;\nlet y = 3;\n",
+              },
+            ]
           : step.picture
-            ? [{ type: "content", content: { type: "image", data: png(step.picture.w, step.picture.h), mimeType: "image/png" } }]
+            ? [
+                {
+                  type: "content",
+                  content: { type: "image", data: png(step.picture.w, step.picture.h), mimeType: "image/png" },
+                },
+              ]
             : step.output
               ? [{ type: "content", content: { type: "text", text: step.output } }]
               : [];
@@ -440,7 +618,15 @@ function write(chat: Chat): { records: EventRecord[]; actions: PageAction[] } {
           toolCallId: id,
           status: step.failed ? "failed" : "completed",
           content,
-          ...(step.tool === "execute" ? { rawOutput: { exit_code: step.failed ? 1 : 0, duration_ms: 40, status: step.failed ? "failed" : "completed" } } : {}),
+          ...(step.tool === "execute"
+            ? {
+                rawOutput: {
+                  exit_code: step.failed ? 1 : 0,
+                  duration_ms: 40,
+                  status: step.failed ? "failed" : "completed",
+                },
+              }
+            : {}),
         }),
         600,
       );
@@ -454,7 +640,13 @@ function write(chat: Chat): { records: EventRecord[]; actions: PageAction[] } {
         pending = undefined;
       }
       if (step.k === "think") {
-        for (const part of split(step.text, step.cuts)) add("in", "agent_thought_chunk", update("agent_thought_chunk", { content: { type: "text", text: part } }), 90);
+        for (const part of split(step.text, step.cuts))
+          add(
+            "in",
+            "agent_thought_chunk",
+            update("agent_thought_chunk", { content: { type: "text", text: part } }),
+            90,
+          );
       } else if (step.k === "say") {
         if (step.message !== lastMessage) segment += 1;
         lastMessage = step.message;
@@ -462,14 +654,40 @@ function write(chat: Chat): { records: EventRecord[]; actions: PageAction[] } {
         const meta = { acpmux: { segment: `${turnId}.${segment}` } };
         const phase = (value: string) => ({ _meta: { codex: { phase: value } } });
         // Codex stamps a message's phase in an empty chunk before its text and after it (message_phases.rs).
-        if (chat.family === "codex") add("in", "agent_message_chunk", update("agent_message_chunk", { content: { type: "text", text: "" }, messageId, ...phase("commentary") }, meta), 60);
+        if (chat.family === "codex")
+          add(
+            "in",
+            "agent_message_chunk",
+            update(
+              "agent_message_chunk",
+              { content: { type: "text", text: "" }, messageId, ...phase("commentary") },
+              meta,
+            ),
+            60,
+          );
         for (const part of split(step.text, step.cuts))
-          add("in", "agent_message_chunk", update("agent_message_chunk", { content: { type: "text", text: part }, messageId }, meta), 70);
-        if (chat.family === "codex") add("in", "agent_message_chunk", update("agent_message_chunk", { content: { type: "text", text: "" }, messageId, ...phase("commentary") }, meta), 30);
+          add(
+            "in",
+            "agent_message_chunk",
+            update("agent_message_chunk", { content: { type: "text", text: part }, messageId }, meta),
+            70,
+          );
+        if (chat.family === "codex")
+          add(
+            "in",
+            "agent_message_chunk",
+            update(
+              "agent_message_chunk",
+              { content: { type: "text", text: "" }, messageId, ...phase("commentary") },
+              meta,
+            ),
+            30,
+          );
       } else if (step.k === "tool") {
         calls += 1;
         const id = `call-${calls}`;
-        const title = step.tool === "execute" ? step.input : step.tool === "read" ? `Read ${step.input}` : `Edit ${step.input}`;
+        const title =
+          step.tool === "execute" ? step.input : step.tool === "read" ? `Read ${step.input}` : `Edit ${step.input}`;
         add(
           "in",
           "tool_call",
@@ -478,7 +696,9 @@ function write(chat: Chat): { records: EventRecord[]; actions: PageAction[] } {
             title,
             kind: step.tool,
             status: "in_progress",
-            ...(step.tool === "execute" ? { rawInput: { command: step.input, cwd: "/work" } } : { rawInput: { file_path: step.input }, locations: [{ path: step.input }] }),
+            ...(step.tool === "execute"
+              ? { rawInput: { command: step.input, cwd: "/work" } }
+              : { rawInput: { file_path: step.input }, locations: [{ path: step.input }] }),
           }),
           300,
         );
@@ -491,19 +711,51 @@ function write(chat: Chat): { records: EventRecord[]; actions: PageAction[] } {
         else finish(id, step);
       } else if (step.k === "steer") {
         const steerId = `steer-${seq + 1}`;
-        add("mux", "user_message", { text: step.text, promptId: steerId, turnId, steer: true, client: "pane", _meta: { origin: { actor: "person" } } }, 300);
+        add(
+          "mux",
+          "user_message",
+          {
+            text: step.text,
+            promptId: steerId,
+            turnId,
+            steer: true,
+            client: "pane",
+            _meta: { origin: { actor: "person" } },
+          },
+          300,
+        );
         if (step.read) add("mux", "steer_read", { promptId: steerId, turnId }, 900);
       } else if (step.k === "message") {
-        add("mux", "user_message", {
-          text: step.text,
-          steer: true,
-          turnId,
-          promptId: `${promptId}-steer-${seq + 1}`,
-          client: "acpmux-peer#sim",
-          _meta: { provenance: { kind: "agent_message", from: "fromAgent", fromName: step.from, fromSessionId: "sim-0000-0000-0000-0000000000bb", to: SIM_SESSION } },
-        }, 400);
+        add(
+          "mux",
+          "user_message",
+          {
+            text: step.text,
+            steer: true,
+            turnId,
+            promptId: `${promptId}-steer-${seq + 1}`,
+            client: "acpmux-peer#sim",
+            _meta: {
+              provenance: {
+                kind: "agent_message",
+                from: "fromAgent",
+                fromName: step.from,
+                fromSessionId: "sim-0000-0000-0000-0000000000bb",
+                to: SIM_SESSION,
+              },
+            },
+          },
+          400,
+        );
       } else if (step.k === "picture") {
-        add("in", "agent_message_chunk", update("agent_message_chunk", { content: { type: "image", data: png(step.w, step.h), mimeType: "image/png" } }), 200);
+        add(
+          "in",
+          "agent_message_chunk",
+          update("agent_message_chunk", {
+            content: { type: "image", data: png(step.w, step.h), mimeType: "image/png" },
+          }),
+          200,
+        );
       } else if (step.k === "look") actions.push({ after: seq, look: step.display });
       else if (step.k === "resync") actions.push({ after: seq, resync: true });
     }
@@ -513,14 +765,19 @@ function write(chat: Chat): { records: EventRecord[]; actions: PageAction[] } {
     if (turn.end.k === "failed") add("mux", "turn_error", { turnId, error: turn.end.error }, 500);
     else add("mux", "turn_end", { turnId, stopReason: turn.end.k === "cancelled" ? "cancelled" : "end_turn" }, 500);
     const status = turn.end.k;
-    add("mux", "turn_result", {
-      status,
-      turnId,
-      promptId,
-      harness: chat.family,
-      stopReason: status === "cancelled" ? "cancelled" : "end_turn",
-      ...(turn.end.k === "failed" ? { error: turn.end.error, errorText: turn.end.error } : { outputTokens: 1200 }),
-    }, 20);
+    add(
+      "mux",
+      "turn_result",
+      {
+        status,
+        turnId,
+        promptId,
+        harness: chat.family,
+        stopReason: status === "cancelled" ? "cancelled" : "end_turn",
+        ...(turn.end.k === "failed" ? { error: turn.end.error, errorText: turn.end.error } : { outputTokens: 1200 }),
+      },
+      20,
+    );
     add("mux", "status", { status: "ready" }, 10);
   });
   return { records: out, actions };
@@ -534,27 +791,37 @@ export function* shrinks(chat: Chat): Generator<Chat> {
   for (let index = 0; index < chat.turns.length; index += 1) {
     const turn = chat.turns[index]!;
     const replace = (next: Turn) => withTurns(chat.turns.map((old, at) => (at === index ? next : old)));
-    for (let at = 0; at < turn.steps.length; at += 1) yield replace({ ...turn, steps: turn.steps.filter((_, n) => n !== at) });
+    for (let at = 0; at < turn.steps.length; at += 1)
+      yield replace({ ...turn, steps: turn.steps.filter((_, n) => n !== at) });
     if (turn.end.k !== "completed" && turn.end.k !== "open") yield replace({ ...turn, end: { k: "completed" } });
     // Halved by code point: a lone surrogate is no string acpmux could write (its JSON would not parse).
-    const opening = [...turn.opener.text];
-    if (opening.length > 12) yield replace({ ...turn, opener: { ...turn.opener, text: opening.slice(0, Math.ceil(opening.length / 2)).join("") } as Opener });
+    const opening = Array.from(turn.opener.text);
+    if (opening.length > 12)
+      yield replace({
+        ...turn,
+        opener: { ...turn.opener, text: opening.slice(0, Math.ceil(opening.length / 2)).join("") } as Opener,
+      });
     for (let at = 0; at < turn.steps.length; at += 1) {
       const step = turn.steps[at]!;
       const put = (next: Step) => replace({ ...turn, steps: turn.steps.map((old, n) => (n === at ? next : old)) });
       if ((step.k === "say" || step.k === "think") && step.text.length > 12) {
-        const points = [...step.text];
+        const points = Array.from(step.text);
         const half = points.slice(0, Math.ceil(points.length / 2)).join("");
         yield put({ ...step, text: half, cuts: step.cuts.filter((cut) => cut < half.length) });
       }
       if ((step.k === "say" || step.k === "think") && step.cuts.length > 0)
         yield put({ ...step, cuts: step.cuts.filter((_, n) => n % 2 === 1) });
       if (step.k === "tool") {
-        if (step.output.length > 8) yield put({ ...step, output: step.output.slice(0, Math.ceil(step.output.length / 2)) });
+        if (step.output.length > 8)
+          yield put({ ...step, output: step.output.slice(0, Math.ceil(step.output.length / 2)) });
         if (step.deltas) yield put({ ...step, deltas: undefined });
         if (step.parallel) yield put({ ...step, parallel: undefined });
         const lines = step.input.split("\n");
-        if (lines.length > 4) yield put({ ...step, input: [...lines.slice(0, Math.ceil(lines.length / 2)), ...lines.slice(-2)].join("\n") });
+        if (lines.length > 4)
+          yield put({
+            ...step,
+            input: [...lines.slice(0, Math.ceil(lines.length / 2)), ...lines.slice(-2)].join("\n"),
+          });
       }
     }
   }
