@@ -156,6 +156,16 @@ import Testing
                 "the favicon ink is \(drawnExtent) pt, expected \(SidebarStyle.rowFaviconOpticalSide) pt")
     }
 
+    /// A helper app's icon on its row (`SidebarFavicon.isAppIcon`) keeps its own colours on both sidebars, where a site's
+    /// icon of the same one ink takes the label colour: a tile of one ink would become a blank square.
+    @Test(arguments: [true, false]) func anAppIconIsNeverTinted(dark: Bool) throws {
+        let mark = Self.monoMark(white: !dark), renditions = SidebarFaviconRenditions(), ground = dark ? 0.02 : 0.9
+        let site = renditions.drawing(SidebarFavicon(mark), side: 16, scale: 2, ground: ground)
+        #expect(site.image.isTemplate, "the mark is one a site's icon is tinted for")
+        let app = renditions.drawing(SidebarFavicon(mark, isAppIcon: true), side: 16, scale: 2, ground: ground)
+        #expect(app.treatment == .smooth && !app.image.isTemplate)
+    }
+
     /// A band item draws its favicon through the same favicon path as a workspace row: on the dark sidebar a dark mono
     /// favicon turns into a template in the label colour, and a colourful one keeps its own colours.
     @Test func aBandItemTreatsItsFaviconAsAWorkspaceRowDoes() throws {

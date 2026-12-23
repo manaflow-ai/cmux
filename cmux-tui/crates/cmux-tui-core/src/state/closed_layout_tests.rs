@@ -773,7 +773,8 @@ fn a_reopened_full_window_helper_keeps_the_pane_beside_it() {
     assert_eq!(before[0].1, Some(helper_dock()));
     assert!(mux.close_workspace(workspace));
 
-    mutate(&mux, "closed.reopen", json!({}), "reopen-window-helper-pane");
+    // By the helper tab's id, as its `cmux://tab/` link asks: the whole workspace comes back.
+    mutate(&mux, "closed.reopen", json!({"tab": tabs[0]}), "reopen-window-helper-pane");
     assert_eq!(viewport_columns_of(&mux, "helper"), before);
     let after = public_tabs_of(&mux, "helper");
     assert_eq!(after.len(), 2, "the helper and its terminal, nothing else: {after:?}");

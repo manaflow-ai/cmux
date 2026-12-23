@@ -477,12 +477,13 @@ take the key. Every `tab` parameter below takes either. `link` is the tab's dura
 the sidebar. Its view fills the window's content with no tab strip, as Chief does, and what the person opens there (a
 split, a new tab, a link) opens in a pane beside it. The reply is `{"tab": KEY, "workspace": ID}`. It is a workspace
 whose one tab is the helper's, in the same pinned column as Chief's page: a click on the row's close button, Cmd-W while
-nothing is beside it, or `cmux workspace close ID` closes it, and Reopen Closed brings it back with what it saved.
+nothing is beside it, or `cmux workspace close ID` closes it. Reopen Closed or the tab's link brings it back, the same
+tab with the same id.
 
 - The row has the app's name and icon, from its bundle, before the helper runs and after it ends. A bare executable has
   cmux's plain app icon.
-- Every open makes a row of its own, an [instance](#instances-and-storage) with its own storage, in the active window.
-  All rows and tabs of a helper share its one process.
+- Every open makes a row of its own, with a tab id of its own, in the active window. All rows and tabs of a helper share
+  its one process.
 - The row stays in its place when cmux restarts, and its helper starts by itself, shown or not, when its code is still
   exactly what the person chose: cmux's own, or an added, `sealed` helper whose build has not changed. Any other waits
   for the person as a restored tab does: a changed build for Start and then Use This Build, one that is not sealed for
