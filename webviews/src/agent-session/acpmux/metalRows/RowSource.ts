@@ -42,7 +42,8 @@ type Piece = {
   waits: boolean;
   /** The choices its open cards wrap by; undefined when it has none. */
   wraps: Wraps | undefined;
-  /** The Markdown its rows show; undefined when they show none. */
+  /** The Markdown its own rows show, and with its captures'; undefined when they show none. */
+  own: Words[];
   words: Words[] | undefined;
   /** Where its Markdown is drawn: what its bare `#N` are read by. */
   scope: ReferenceScope | null;
@@ -323,9 +324,12 @@ export class RowSource {
     const turn = TURN_KINDS.has(row.kind);
     const open = turn ? env.turnOpen(row.id) : undefined;
     const scope = this.scopeAt(at);
-    const options = drawn.words && { ...drawn.words.options, githubRepository: env.repositoryAt(at) };
-    const words = options && { ...drawn.words!, options, place: { scope } };
-    if (words && !this.replies.read(words, row.id, env.markdown!.env, over)) return undefined;
+    const own = (drawn.words ?? []).map((one): Words => {
+      // A call's argument is drawn with no repository (conversation/ToolDetail.tsx).
+      const options = one.plain ? one.options : { ...one.options, githubRepository: env.repositoryAt(at) };
+      return { ...one, options, place: { scope } };
+    });
+    for (const words of own) if (!this.replies.read(words, row.id, env.markdown!.env, over)) return undefined;
     const piece: Piece = {
       row,
       date,
@@ -335,7 +339,8 @@ export class RowSource {
       rows: [],
       waits: false,
       wraps: undefined,
-      words: words && [words],
+      own,
+      words: undefined,
       scope,
       epoch: this.epoch,
       laid: undefined,
@@ -354,14 +359,12 @@ export class RowSource {
   private shown(piece: Piece): Map<string, Reply | undefined> | undefined {
     const env = this.env?.markdown?.env;
     if (!env) return undefined;
-    if (!piece.drawn.words) {
-      const read = piece.drawn.parts.flatMap((part) =>
-        isCapture(part) ? (this.read.get(part.capture)?.words ?? []) : [],
-      );
-      piece.words = read.length ? read : undefined;
-    }
-    if (!piece.words) return undefined;
-    return new Map(piece.words.map((words) => [words.id, this.replies.read(words, piece.row.id, env, () => false)]));
+    const read = piece.drawn.parts.flatMap((part) =>
+      isCapture(part) ? (this.read.get(part.capture)?.words ?? []) : [],
+    );
+    const all = [...piece.own, ...read];
+    piece.words = all.length ? all : undefined;
+    return piece.words && new Map(all.map((words) => [words.id, this.replies.read(words, piece.row.id, env, () => false)]));
   }
 
   /** Fills `piece.rows`, a row that reads the same as `before`'s keeping its object. */

@@ -1,4 +1,6 @@
+import type { AcpmuxActivity } from "../model";
 import { thoughtDuration, thoughtParts } from "./thoughts";
+import { formatDuration } from "./turns";
 
 export { thoughtDuration, thoughtParts };
 
@@ -35,6 +37,13 @@ export const thoughtLayout = {
 
 export type ThoughtHeader = "duration" | "preview";
 export type ThoughtFoldThreshold = "every" | "viewport" | "codex";
+
+/// A finished thought's time for its row's end: "12s" once dated and a second or more, unless the
+/// Debug choice `thoughtHeader` is "preview".
+export function thoughtTime(item: AcpmuxActivity): string | undefined {
+  const ms = thoughtLayout.header() === "duration" ? thoughtDuration(item) : undefined;
+  return ms !== undefined && ms >= 1000 ? formatDuration(ms) : undefined;
+}
 
 /// The most of a thought's line its button gives as its name: short enough for a screen reader to
 /// read (one unbroken line can be thousands of characters).

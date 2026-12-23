@@ -7,6 +7,7 @@ import { callChipHost } from "../chips/host";
 import { copyTextResult } from "../conversation/clipboard";
 import { ArtifactContext, artifactKind } from "../conversation/artifactPreview";
 import { useHelperLinks } from "../conversation/helperLinks";
+import { ImageViewerContext } from "../conversation/imageViewerContext";
 import { parseMarkdown, type MdBlock } from "../conversation/markdownModel";
 import { agentRef, resolveSessionRef } from "../conversation/sessionRefs";
 import { copyTable, tableMarkdown } from "../conversation/tableFormats";
@@ -17,6 +18,7 @@ import { useStartedMentions } from "../started/startedSessionCardModel";
 import { SubsessionContext } from "../subagents/subsessions";
 import type { Reply } from "./md/reply";
 import type { MetalBlock } from "./md/schema";
+import { openPicture } from "./openPicture";
 
 type Fence = Extract<MetalBlock, { b: "c" }>;
 
@@ -26,6 +28,7 @@ export function useWordPress(): (action: string, reply: Reply | undefined) => bo
   const mentions = useStartedMentions();
   const helpers = useHelperLinks();
   const openArtifact = useContext(ArtifactContext);
+  const openImage = useContext(ImageViewerContext);
   const { showCall } = useContext(TurnActionsContext);
   const openChat = subsessions?.openSender ?? subsessions?.open;
   return (action, reply) => {
@@ -67,6 +70,9 @@ export function useWordPress(): (action: string, reply: Reply | undefined) => bo
       }
       case "call":
         showCall?.(rest);
+        return true;
+      case "picture":
+        if (openImage) void openPicture(rest, reply?.md, openImage);
         return true;
       case "block": {
         const [place = "", what] = rest.split(":");

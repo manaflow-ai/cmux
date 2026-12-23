@@ -16,6 +16,7 @@ import {
   STREAMED,
   streamedChat,
   type MarkdownPane,
+  DOT,
 } from "../../../../../test/support/metalMarkdown";
 import { SimBuilder, type SimScenario } from "../../sim/script";
 import type { MetalOp, MetalRow } from "../schema";
@@ -172,6 +173,23 @@ test("a press on a chip opens what it names, and one on a table's Open opens it 
   await pane.press(path!.id, pressOf(path!));
   expect(pane.garden.opened).toEqual(["chat-water", expect.stringMatching(/^3fa85f64/), "panel"]);
   expect(pane.answers.opened).toEqual([{ path: "/garden/beds/north.swift", line: 12 }]);
+});
+
+test("a press on a picture opens the page's viewer on it, with its words and its file", async () => {
+  const scenario = repliesChat([BLOCKS.image, SPANS["an image in a line"], BLOCKS["an image the reply holds"]]);
+  const pane = await chat(scenario);
+  await pane.at(last(scenario));
+  const [shed, gate, dot] = texts(await allNear(pane));
+  pane.answers.bytes.of = DOT;
+  await pane.press(shed!.id, "picture:/garden/shed.png");
+  await pane.press(gate!.id, "picture:/garden/gate.png");
+  await pane.press(dot!.id, `picture:${DOT}`);
+  await pane.settle();
+  expect(pane.garden.viewed).toEqual([
+    { src: DOT, alt: "The shed", path: "/garden/shed.png" },
+    { src: DOT, alt: "the gate", path: "/garden/gate.png" },
+    { src: DOT, alt: "A dot" },
+  ]);
 });
 
 test("a prompt written in Markdown and an opened message from another agent are sent as it too", async () => {

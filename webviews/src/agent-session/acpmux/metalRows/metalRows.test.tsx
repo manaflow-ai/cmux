@@ -1,4 +1,5 @@
 // l10n-allow-file: test fixtures.
+import { act } from "react";
 import { afterEach, expect, test } from "bun:test";
 import {
   drawnShape,
@@ -12,6 +13,7 @@ import { RunInBackgroundContext } from "../conversation/runInBackground";
 import type { MetalRow } from "./schema";
 import { SCENARIOS } from "../sim/scenarios";
 import { SimBuilder, type SimScenario } from "../sim/script";
+import { JUMP_LATEST, JUMP_LATEST_SHOWN } from "../transcriptSelectors";
 
 let open: MetalRowsHarness | undefined;
 afterEach(async () => {
@@ -164,6 +166,18 @@ test("a failed turn's card comes with its words, and its Details opens from the 
   expect(card.open).toBeUndefined();
   const opened = await pane.press(card.id, card.toggle);
   expect(opened.find((row) => row.id === card.id)!.open).toBe(true);
+});
+
+test("a failed turn that gave no answer has no buttons under it once a later turn went well", async () => {
+  const b = new SimBuilder("past", "a turn that failed, then one that did not").prompt("Water the ferns.");
+  b.tool("fill can").fail("The tap answered 503: dry well").prompt("Try the pond instead.").say("The ferns are wet.");
+  const scenario = b.turnEnd().build();
+  const pane = await chat(scenario);
+  const rows = await pane.at(lastStep(scenario));
+  expect(rows.some((row) => row.k === "error")).toBe(false);
+  const feet = rows.filter((row) => row.k === "footer");
+  expect(feet.map((row) => row.buttons?.length ?? 0)).toEqual([0, expect.any(Number)]);
+  expect(feet[1]!.buttons!.length).toBeGreaterThan(0);
 });
 
 /** The lines without what only one side writes: Markdown's marks, and the live line's words, which its
@@ -344,6 +358,79 @@ test("an opened card of edited files has them in one box right under it", async 
   expect(rows.filter((row) => row.run?.includes(card.id))).toHaveLength(3);
 });
 
+test("a thought's line says it is a title, that a blank line parts it from its text, and how long it took", async () => {
+  const b = new SimBuilder("thoughts", "a titled thought and a plain one").prompt("Plan the beds.");
+  b.think("**Weigh the soil**\n\nHeavy beds drain late.", { chunks: 4, chunkMs: 1_500 }).tool("cat soil.txt");
+  b.think("Sand drains.\nClay holds.", { chunks: 1 }).tool("cat beds.txt").say("Two beds, both raised.").turnEnd();
+  const scenario = b.build();
+  const pane = await chat(scenario);
+  await pane.at(lastStep(scenario));
+  await openAll(pane);
+  const thoughts = pane.app.rows.filter((row) => row.icon === "tool.thought");
+  expect(thoughts.map(({ label, heading, gap, took, text }) => ({ label, heading, gap, took, text }))).toEqual([
+    {
+      label: "Weigh the soil",
+      heading: true,
+      gap: true,
+      took: expect.stringMatching(/^[45]s$/),
+      text: "Heavy beds drain late.",
+    },
+    { label: "Sand drains.", heading: undefined, gap: undefined, took: undefined, text: "Clay holds." },
+  ]);
+});
+
+test("an opened call has a card of its arguments and one of what came back, whoever draws its line", async () => {
+  const b = new SimBuilder("asks", "a call with arguments, one with no answer and an MCP server's").prompt("Will it rain?");
+  const says = (text: string) => ({ content: [{ type: "content", content: { type: "text", text } }] });
+  const rawInput = { bed: "north", days: 3, tools: ["rake", "hose"], range: { from: "Monday", to: "Friday" } };
+  call(b, "ask-1", { title: "forecast", kind: "other", rawInput }, says("Dry until Friday.\nThen rain."));
+  call(b, "ask-2", { title: "remind", kind: "other", rawInput: { note: "Cover the **beds**" } }, {});
+  const _meta = { claude: { tool: "mcp__weather__forecast" } };
+  call(b, "ask-3", { title: "mcp__weather__forecast", kind: "other", rawInput, _meta }, says("Dry until Friday."));
+  const scenario = b.say("Rain on Friday.").turnEnd().build();
+  const copied: string[] = [];
+  for (const markdown of [false, true]) {
+    const pane = await chat(scenario, { markdown });
+    const clipboard = { writeText: async (text: string) => void copied.push(text) };
+    Object.defineProperty(pane.dom.window.navigator, "clipboard", { value: clipboard });
+    await pane.at(lastStep(scenario));
+    await openAll(pane);
+    const cards = pane.app.rows.filter((row) => row.k === "field" || row.k === "result");
+    const under = (id: string) =>
+      cards.flatMap(({ id: own, head, label, text, md, look, joins, more }) =>
+        own.startsWith(`${id}:`) ? [{ k: own.slice(id.length), head, label, text, md, look, joins, more }] : [],
+      );
+    const asked = [
+      { k: ":in:bed", head: "Input", label: "bed", text: "north", look: "prose", joins: undefined, more: true },
+      { k: ":in:days", head: undefined, label: "days", text: "3", look: "value", joins: true, more: true },
+      { k: ":in:tools", head: undefined, label: "tools", text: "rake, hose", look: "prose", joins: true, more: true },
+      {
+        k: ":in:range",
+        head: undefined,
+        label: "range",
+        text: '{\n  "from": "Monday",\n  "to": "Friday"\n}',
+        look: "tree",
+        joins: true,
+        more: undefined,
+      },
+    ];
+    const lines = pane.app.rows.filter((row) => cards.some((card) => card.id.startsWith(`${row.id}:in:`)));
+    const [first, second, third] = lines.map(({ id }) => id);
+    expect(under(first!)).toMatchObject([...asked, { k: ":out", head: "Output", text: "Dry until Friday.\nThen rain." }]);
+    expect(under(third!)).toMatchObject([...asked, { k: ":out", head: "Output", text: "Dry until Friday." }]);
+    const note = "Cover the **beds**";
+    expect(under(second!)).toMatchObject([
+      markdown
+        ? { k: ":in:note", text: undefined, md: [{ b: "p", i: ["Cover the ", { t: "beds", f: 1 }] }] }
+        : { k: ":in:note", text: note, md: undefined, look: "markdown" },
+    ]);
+    for (const { id, buttons } of cards.filter((row) => row.k === "result")) await pane.press(id, buttons![0]!.id);
+    await pane.close();
+    open = undefined;
+  }
+  expect(copied).toEqual([1, 2].flatMap(() => ["Dry until Friday.\nThen rain.", "Dry until Friday."]));
+});
+
 test("an opened edit is a card a file, which says where it has no line numbers and where nothing changed", async () => {
   const b = new SimBuilder("edits", "one call that changes three files").prompt("Move the beds.");
   const edits = [
@@ -459,6 +546,36 @@ test("a prompt the reader sends takes the app to the chat's end at once, and onl
   expect(pane.app.batches.slice(before).map(({ sent, ops }) => ({ sent, ops }))).toEqual([{ sent: true, ops: [] }]);
   await pane.press(pane.app.rows[1]!.id);
   expect(pane.app.batches.slice(before + 1).some((batch) => batch.sent)).toBe(false);
+});
+
+test("Jump to latest shows by where the app's reader is while the app draws the transcript, and a press goes to it", async () => {
+  const { AppJump } = await import("./AppJump");
+  const { JumpToLatest } = await import("../transcript/JumpButtons");
+  const scenario = busyTurn().build();
+  let own = 0;
+  const pane = await chat(scenario, {
+    around: (transcript) => (
+      <>
+        <AppJump button={JumpToLatest} shown={false} working={false} lift={0} onJump={() => (own += 1)} />
+        {transcript}
+      </>
+    ),
+  });
+  await pane.at(lastStep(scenario));
+  const { document: page } = pane.dom.window;
+  const shown = () => page.querySelector<HTMLElement>(JUMP_LATEST_SHOWN);
+  // Side by side, the page's own transcript is there, and its own place.
+  await pane.following(false);
+  expect(shown()).toBeNull();
+  expect(page.querySelector(JUMP_LATEST)).not.toBeNull();
+
+  await act(async () => void (page.documentElement.dataset.metalTranscript = "solo"));
+  await pane.settle();
+  expect(shown()).not.toBeNull();
+  await act(async () => shown()!.click());
+  expect([pane.app.jumps, own]).toEqual([1, 1]);
+  await pane.following(true);
+  expect(shown()).toBeNull();
 });
 
 test("while the app draws over the transcript, it is told where the page's find bar and menus are", async () => {

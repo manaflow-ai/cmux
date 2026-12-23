@@ -97,6 +97,8 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
     generation: 0,
     /** What the page last said it draws over the transcript. */
     over: undefined as OverlayRect[] | undefined,
+    /** Presses of the page's Jump to latest. */
+    jumps: 0,
   };
   const overHeard: (() => void)[] = [];
   setNativeHost((method, params) => {
@@ -105,6 +107,8 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
       for (const heard of overHeard.splice(0)) heard();
     }
     if (method !== "pane.metalRows") return Promise.resolve(host?.(method, params));
+    if (params.jump) app.jumps += 1;
+    if (params.batch === undefined) return Promise.resolve({});
     const batch = JSON.parse(params.batch as string) as MetalBatch;
     app.batches.push(batch);
     if (batch.g !== app.generation) {
@@ -219,6 +223,12 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
       });
       await settle();
       return app.rows;
+    },
+    /** The app says whether its transcript is at the chat's end. */
+    async following(following: boolean) {
+      await act(async () => {
+        dom.window.dispatchEvent(new dom.window.CustomEvent("cmux-metal-rows", { detail: { following } }));
+      });
     },
     settle,
     /** What the page draws over the transcript, once its report has `count` of them (it measures each frame). */
