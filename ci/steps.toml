@@ -5390,6 +5390,7 @@ ignore = ["cmux-next-ios/verify/**", "**/*.md", "!cmux-next-ios/verify/agent-cli
           "cmux-next-ios/scripts/**", "cmux-next-ios/backend/**",
           "!cmux-next-ios/scripts/instant_perf_table.py", "!cmux-next-ios/scripts/generate-launch-mark.swift",
           "!cmux-next-ios/scripts/check-notification-extension.sh", "!cmux-next-ios/scripts/check-production-binary.sh",
+          "!cmux-next-ios/scripts/kit_recheck_alone.py",
           "!cmux-next-ios/CmuxMobileKit/**/Resources/**",
           "!Packages/Shared/**/Resources/**", "!Packages/iOS/**/Resources/**",
           # A Rust crate's tests/, benches/ and examples/ sources are their own Cargo targets: the FFI's release build
@@ -5536,6 +5537,7 @@ ignore = ["cmux-next-ios/verify/**", "**/*.md", "!cmux-next-ios/verify/agent-cli
           "cmux-next-ios/scripts/**", "cmux-next-ios/backend/**",
           "!cmux-next-ios/scripts/instant_perf_table.py", "!cmux-next-ios/scripts/generate-launch-mark.swift",
           "!cmux-next-ios/scripts/check-notification-extension.sh", "!cmux-next-ios/scripts/check-production-binary.sh",
+          "!cmux-next-ios/scripts/kit_recheck_alone.py",
           "!cmux-next-ios/CmuxMobileKit/**/Resources/**",
           "!Packages/Shared/**/Resources/**", "!Packages/iOS/**/Resources/**",
           # A Rust crate's tests/, benches/ and examples/ sources are their own Cargo targets: the FFI's release build
@@ -5634,7 +5636,18 @@ measured=0
   xcodebuild test-without-building -scheme CmuxMobileKit-Package -destination "id=$udid,arch=arm64" \
   -enableCodeCoverage NO -derivedDataPath "${CMUX_DERIVED_DATA_SLOT:-${RUNNER_TEMP:-$CI_TOOLS}/dd-ios-sim}" \
   CODE_SIGNING_ALLOWED=NO -quiet) || measured=$?
-(( sim )) || sim=$measured
+# A failed test runs once more with nothing beside it: one that passes alone was failed by a neighbour in the shared
+# process and is named in a warning; one that fails alone, a crash, a time out or a test that never ran stays red.
+if (( sim || measured )); then
+  recheck=0
+  (cd cmux-next-ios/CmuxMobileKit && python3 -I ../scripts/kit_recheck_alone.py \
+    --result "${RUNNER_TEMP:-$CI_TOOLS}/ios-sim-recheck" --timeout 600 --summary "${GITHUB_STEP_SUMMARY:-/dev/null}" \
+    --failed "$sim" "$bundle" --measured "$measured" "${RUNNER_TEMP:-$CI_TOOLS}/ios-sim-measured.xcresult" -- \
+    xcodebuild test-without-building -scheme CmuxMobileKit-Package -destination "id=$udid,arch=arm64" \
+    -enableCodeCoverage NO -derivedDataPath "${CMUX_DERIVED_DATA_SLOT:-${RUNNER_TEMP:-$CI_TOOLS}/dd-ios-sim}" \
+    CODE_SIGNING_ALLOWED=NO -quiet) || recheck=$?
+  if (( recheck )); then (( sim )) || sim=$measured; else sim=0; fi
+fi
 if [[ "$mode" == shadow && -f "$pool_dir/submitted" ]]; then
   # Advisory: the pool started before the swift tests, so a short wait is enough; its verdict never fails the step.
   pool="$(CMUX_IOS_SIM_POOL_DIR="$pool_dir" CMUX_IOS_SIM_POOL_WAIT=300 bash scripts/ci/ios-sim-pool.sh collect 2>/dev/null)"
