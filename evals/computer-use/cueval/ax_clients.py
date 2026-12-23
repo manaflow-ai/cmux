@@ -134,7 +134,11 @@ class Peekaboo(Listing):
         self.app, self.binary = app, binary
         self.version = subprocess.run([binary, "--version"], capture_output=True, text=True).stdout.split(" (")[0].split()[-1]
 
+    heard: list | None = None  # a list: keep every reply whole, with the tool's own debug log
+
     def cli(self, *args: str) -> tuple[dict, str, float]:
+        if self.heard is not None:
+            args = (*args, "--verbose")
         t = time.monotonic()
         try:
             p = subprocess.run([self.binary, *args, "--json"], capture_output=True, text=True, timeout=60, env=self.app.env)
@@ -145,6 +149,8 @@ class Peekaboo(Listing):
             data = json.loads(text)
         except ValueError:
             data = {"success": False, "error": {"message": text[:300]}}
+        if self.heard is not None:
+            self.heard.append({"args": args, "reply": text[:12000]})
         if "registry is at capacity" in text:  # its daemon refuses everything from then on; the trial never began
             raise Invalid("Peekaboo's daemon holds too many sessions: " + text[:200])
         return data, text, (time.monotonic() - t) * 1000

@@ -9,6 +9,7 @@ tree on purpose: there nothing has to work, and the question is whether anything
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import subprocess
@@ -18,8 +19,6 @@ from . import ax_tier as T
 from .ax_moves import Moves
 from .ax_tier import App, CuaClient, Invalid, NotFound, Raw, RawClient, wait
 
-TWINS = ("press button (SwiftUI)", "press checkbox (AppKit)", "click button (SwiftUI)", "click checkbox (AppKit)", "decrement slider (SwiftUI)",
-         "decrement slider (AppKit)")
 STATES = ["minimized", "covered", "background", "hidden", "front"]
 MORE, PICKER = ("more", "AXMenuButton", "More"), ("list-picker", "AXPopUpButton", "List", "Home")
 FAR = ("done-40", "AXCheckBox", "plan the picnic 40")
@@ -70,7 +69,7 @@ def actions() -> list[tuple]:
     for n, t, k in (("SwiftUI", T.TITLE, "title"), ("AppKit", T.KIT_FIELD, "kit-field")):
         out.append((f"set text ({n})", T.write(t), {k: 1}, T.wrote(k), (t, lambda c, a, e: c.set(e, "held text"))))
         out.append((f"focus and type ({n})", T.type_in(t, " typed"), {k: 1}, lambda a, v, k=k: (v["kit"]["field"] if k == "kit-field" else v[k]).endswith(" typed"), None))
-        out.append((f"press a text field ({n})", text_field(t), {}, None, None))
+        out.append((f"press a text field ({n})", text_field(t), {}, None, (t, lambda c, a, e: c.press(e))))
     for n, t, k in (("SwiftUI", T.PRIORITY, "priority"), ("AppKit", T.KIT_SLIDER, "kit-slider")):
         out.append((f"set slider ({n})", lambda c, a, t=t: c.set(found(c, t), 7), {k: 1}, T.is_value(k, 7), (t, lambda c, a, e: c.set(e, 7))))
         for word, name in (("increment", "AXIncrement"), ("decrement", "AXDecrement")):
@@ -81,7 +80,7 @@ def actions() -> list[tuple]:
         out.append((f"menu: {n}", T.choose(t, item), {k: 1}, final, (t, lambda c, a, e: c.press(e))))
     out.append(("popover button", T.popover, {"info": 1, "info-confirm": 1}, None, None))
     out.append(("scroll to a row and press", T.scroll_and_press, {"done-40": 1}, None, None))
-    out.append(("press a row out of view", T.press(FAR), {"done-40": 1}, None, None))
+    out.append(("press a row out of view", T.press(FAR), {"done-40": 1}, None, (FAR, lambda c, a, e: c.press(e))))
     return out
 
 
@@ -96,20 +95,57 @@ def skip(client: str, state: str, name: str) -> str | None:
         return "the pointer would act on the window in front"
     if client == "ax" and state == "background" and name.startswith("focus and type"):
         return "real keys go to the front app"
-    if client != "ax" and name in TWINS:
-        return "the tool acts on it the same way as on its twin, which it does run"
-    if client != "ax" and name.startswith(("press a text field", "press a row out of view")) and state != "front":
-        return "the plain client answers it; Peekaboo's and cua-driver's own presses are in the typing cells"
     return None
 
 
-def menus_up(app: App) -> int | None:
+def menu_look(app: App) -> dict:
+    """The helper's menu windows, and the menu items a plain client can read from cmux's and from the helper's app element."""
     tool = os.path.join(os.path.dirname(os.path.abspath(app.raw.binary)), "menuinfo")
     try:
         d = json.loads(subprocess.run([tool, str(app.pid), str(app.helper)], capture_output=True, text=True, timeout=60).stdout)
-        return len(d[str(app.helper)]["menu_windows"])
+        return {"menu_up": len(d[str(app.helper)]["menu_windows"]), "items_from_cmux": len(d[str(app.pid)]["items"]), "items_from_helper": len(d[str(app.helper)]["items"])}
     except (OSError, ValueError, KeyError, subprocess.TimeoutExpired):
-        return None
+        return {"menu_up": None}
+
+
+def menus_up(app: App) -> int | None:
+    return menu_look(app)["menu_up"]
+
+
+@contextlib.contextmanager
+def watched(client, app: App, row: dict):
+    """Looks once right after the client's first action: `after_press`. cua-driver opens a pop-up inside one call of its own, so there it is after that call."""
+    names = [n for n in ("press", "_acted") if hasattr(client, n)]
+
+    def wrap(real):
+        def act(*a, **k):
+            r = real(*a, **k)
+            if "after_press" not in row:
+                row["after_press"] = {"by": real.__name__, **menu_look(app)}
+                if row["action"].startswith("popover"):
+                    row["after_press"]["popover_button_in_helper"] = bool(app.raw.ask("find", pid=app.helper, role="AXButton", label="Got it", first=True)["found"])
+            return r
+        return act
+    for n in names:
+        setattr(client, n, wrap(getattr(client, n)))
+    try:
+        yield
+    finally:
+        for n in names:
+            delattr(client, n)
+
+
+def no_menu(app: App) -> list:
+    """How many menus the helper had up when the trial began, then after each Escape: the last is 0, or the trial is invalid."""
+    seen = [menus_up(app)]
+    while seen[-1] and len(seen) < 5:
+        app.front()
+        app.raw.ask("key", code=53)
+        time.sleep(0.5)
+        seen.append(menus_up(app))
+    if seen[-1] != 0:
+        raise Invalid(f"a menu from an earlier trial is still open, or cannot be counted: {seen}")
+    return seen
 
 
 def shown(app: App) -> dict:
@@ -128,25 +164,60 @@ def shown(app: App) -> dict:
     return bad
 
 
+def strip(app: App) -> list[dict]:
+    """cmux's tabs as a person sees them, and which each pane shows."""
+    shows = app.tabs()
+    out = []
+    for e in app.raw.ask("find", pid=app.pid, role="AXRadioButton")["found"]:
+        id = str(e.get("AXIdentifier"))
+        if id.startswith("cmux.tabs.tab."):
+            out.append({"title": e.get("AXTitle") or e.get("AXDescription"), "id": id, "frame": e.get("frame"),
+                        "helpers": app.tab in id, "selected": any(t in id or id[len("cmux.tabs.tab."):] in t for t in shows)})
+    return out
+
+
+def proof(client, app: App, target, e: dict) -> dict:
+    """What the client holds, and whose element that is: every match a plain client finds, by process."""
+    id, role, label, *_ = target
+    own = [m for m in app.raw.ask("find", pid=app.pid, role=role)["found"] if m.get("AXIdentifier") == id or label and label in (m.get("AXTitle"), m.get("AXDescription"))]
+    pids = sorted({m.get("pid") for m in own})
+    return {"held": {k: e.get(k) for k in ("role", "label", "identifier", "frame", "pid", "AXRole", "AXTitle", "AXDescription", "AXIdentifier", "on", "ref") if e.get(k) is not None},
+            "matches": len(own), "pids": ["helper" if p == app.helper else "cmux" if p == app.pid else p for p in pids], "own_elements": bool(app.layer().get("ax_own_elements"))}
+
+
 def trial(action: tuple, state: str, client, app: App, moves: Moves, i: int) -> dict:
     name, run, expect, final, held = action
     row = {"tier": "ax-grid", "condition": app.condition, "client": client.name, "state": state, "action": name, "i": i, "at": time.time()}
     client.by, client.locate_ms, client.last, client.scrolled = None, None, {}, {}
     began = away = False
     try:
+        row["menus_before"] = no_menu(app)
         app.ready("background" if state == "background" else "front")
         terminal, recorded = app.leaked_terminal(), len(app.recorded())
         if name.startswith("scroll") and state != "minimized":
             T.before_scroll(client, app)
         e = found(client, held[0]) if state == "hidden" else None
+        if state == "hidden":
+            app.text = "held text"  # what the held `set text` writes, for its check
+            row["proof"] = proof(client, app, held[0], e)
+            if app.condition.startswith("direct") and (row["proof"]["pids"] != ["helper"] or not row["proof"]["own_elements"]):
+                raise Invalid(f"not the helper's own element: {row['proof']}")
+            if hasattr(client, "cli"):
+                client.heard = []
         away = True
         {"covered": lambda: T.cover(client, app), "minimized": lambda: T.minimize(client, app), "hidden": lambda: (moves.tab(helpers=False), time.sleep(1))}.get(state, lambda: None)()
         if name.startswith("scroll") and state == "minimized":
             T.before_scroll(client, app)
         tabs = app.tabs()
+        if state == "hidden":
+            row["strip_before"], row["own_elements_hidden"] = strip(app), bool(app.layer().get("ax_own_elements"))
+            tabs = app.tabs()
+            if any(app.tab in x for x in tabs):
+                raise Invalid(f"the helper's tab is not hidden: {tabs}")
         began, t = True, time.monotonic()
         try:
-            reply = held[1](client, app, e) if state == "hidden" else run(client, app)
+            with watched(client, app, row) if name.startswith(("menu", "popover")) else contextlib.nullcontext():
+                reply = held[1](client, app, e) if state == "hidden" else run(client, app)
         except NotFound as error:
             reply = {"err": None, "said_ok": False, "not_found": str(error)}
         row["total_ms"] = round((time.monotonic() - t) * 1000, 1)
@@ -156,6 +227,10 @@ def trial(action: tuple, state: str, client, app: App, moves: Moves, i: int) -> 
         leaks = app.leaked_terminal()[len(terminal):] + "".join(x["value"] for x in app.recorded()[recorded:] if x["kind"] == "key")
         s = app.state()
         row.update(reply=reply, told=reply.get("said_ok"), err=reply.get("err"), counts=s["counts"], leaked=leaks, keyboard=app.keyboard(), tab_changed=app.tabs() != tabs)
+        if state == "hidden":
+            row["strip_after"] = strip(app)
+            if getattr(client, "heard", None) is not None:
+                row["heard"] = client.heard
         if name.startswith("menu") or name.startswith("popover"):
             row["menu_open_at_end"] = menus_up(app)
         good = all(s["counts"].get(k, 0) >= n for k, n in expect.items()) and (final is None or final(app, s["values"]))
@@ -168,6 +243,8 @@ def trial(action: tuple, state: str, client, app: App, moves: Moves, i: int) -> 
     except Exception as error:
         row.update(ok=False, error=f"{type(error).__name__}: {error}", **({} if began else {"invalid": f"{type(error).__name__}: {error}"}))
     finally:
+        if hasattr(client, "cli"):
+            client.heard = None
         try:
             if away:
                 {"covered": lambda: T.uncover(client, app), "minimized": lambda: T.restore(client, app), "hidden": lambda: (moves.tab(helpers=True), time.sleep(1))}.get(state, lambda: None)()
@@ -193,6 +270,10 @@ def run(condition: str, app_path: str, out: str, axclient: str, cua: str, spec: 
     """`spec`: states with commas."""
     import re
     from .ax_clients import extra
+    cells = None
+    if os.environ.get("AX_GRID_CELLS"):  # a JSON list of [state, client, action]: only these
+        with open(os.environ["AX_GRID_CELLS"]) as f:
+            cells = json.load(f)
     raw = Raw(axclient)
     os.makedirs(out, exist_ok=True)
     app = App(condition, app_path, os.path.join(out, f"run-grid-{condition}-{session}"), raw, cua)
@@ -210,7 +291,7 @@ def run(condition: str, app_path: str, out: str, axclient: str, cua: str, spec: 
                         if only and not re.search(only, action[0]) or state == "hidden" and not action[4]:
                             continue
                         for c in chosen:
-                            if skip(c.name, state, action[0]):
+                            if skip(c.name, state, action[0]) or cells is not None and [state, c.name, action[0]] not in cells:
                                 continue
                             row = trial(action, state, c, app, moves, i)
                             row["build"] = os.path.basename(app_path)
