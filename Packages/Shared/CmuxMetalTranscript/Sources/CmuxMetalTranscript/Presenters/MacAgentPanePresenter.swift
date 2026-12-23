@@ -190,10 +190,17 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
 
     public func layout(_ block: Block, item: TranscriptItem, context: BlockLayoutContext) -> LaidBlock {
         let title = MacAgentPaneMarks.split(item.title)
-        guard title.title.utf8.count != item.title.utf8.count else { return laid(block, item: item, title, context: context) }
+        guard title.title.utf8.count != item.title.utf8.count else { return tipped(laid(block, item: item, title, context: context), block, item) }
         var plain = item
         plain.title = title.title
-        return laid(block, item: plain, title, context: context)
+        return tipped(laid(block, item: plain, title, context: context), block, item)
+    }
+
+    /// `laid` with the item's tooltip on its line's words.
+    private func tipped(_ laid: LaidBlock, _ block: Block, _ item: TranscriptItem) -> LaidBlock {
+        guard !item.tip.isEmpty, block.flags.contains(.firstInItem), let line = laid.lines.first else { return laid }
+        let width = CGFloat(CTLineGetTypographicBounds(line.line, nil, nil, nil))
+        return laid.with(height: laid.height, tips: [PlacedTip(rect: CGRect(x: line.origin.x, y: line.top, width: width, height: line.bottom - line.top), words: item.tip)])
     }
 
     private func laid(_ block: Block, item: TranscriptItem, _ title: (room: Double, whole: Bool, title: String), context: BlockLayoutContext) -> LaidBlock {

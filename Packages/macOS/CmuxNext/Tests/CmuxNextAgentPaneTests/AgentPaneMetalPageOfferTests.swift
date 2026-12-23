@@ -43,6 +43,12 @@ struct AgentPaneMetalPageOfferTests {
         #expect(try Room.list([Room.row("a", "prompt", ["text": "Water the beds."])]).whole.items.first?.offer == nil)
     }
 
+    /// What a line has to say beyond its words, as the page's title does; an edit's is its file's path, on its card.
+    @Test func aLinesTitleComesWithIt() throws {
+        let rows = [Room.row("r", "live", ["label": "Trying again", "tip": "The service is busy"]), Room.row("e", "edit", ["label": "Edited north.md", "tip": "beds/north.md"])]
+        #expect(try Room.list(rows).whole.items.map(\.tip) == ["The service is busy", ""])
+    }
+
     /// A prompt is drawn again when what stands under it changes the gap, and only then.
     @Test func anEditUnderAPromptMovesItsButtons() throws {
         func ops(_ at: Int, remove: Int, _ rows: [Json], count: Int) throws -> [RowOffer.Place?] {

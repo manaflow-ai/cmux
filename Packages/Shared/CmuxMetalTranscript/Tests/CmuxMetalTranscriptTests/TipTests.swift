@@ -140,6 +140,17 @@ struct TipTests {
         #expect(tips.map(\.words) == [path, long])
     }
 
+    /// A line that has more to say than its words (why a turn tries again) says it over them, and nowhere beside them.
+    @Test func aLineSaysMoreOverItsWords() throws {
+        var line = TranscriptItem(id: "l", role: .assistant, kind: .tool, title: "Trying again in 5 s", text: [])
+        line.tip = "The service is busy"
+        let host = try PaneHost(items: [line]), block = try #require(host.view.surface.viewport.frame().blocks.first)
+        let tip = try #require(block.block.tips.first), drawn = MacAgentPanePresenter.lineWidth("Trying again in 5 s", MacAgentPanePresenter.system(14, bold: false))
+        #expect(tip.words == "The service is busy" && abs(tip.rect.width - drawn) < 2)
+        #expect(words(host, at: CGPoint(x: tip.rect.midX, y: tip.rect.midY + CGFloat(block.y))) == "The service is busy")
+        #expect(words(host, at: CGPoint(x: tip.rect.maxX + 40, y: tip.rect.midY + CGFloat(block.y))) == nil)
+    }
+
     /// As a browser writes it: a comma before the time, a plain space in it.
     @Test func theExactTimeReadsAsInAPage() {
         let day = DateComponents(calendar: Calendar(identifier: .gregorian), year: 2026, month: 10, day: 20, hour: 22, minute: 16)

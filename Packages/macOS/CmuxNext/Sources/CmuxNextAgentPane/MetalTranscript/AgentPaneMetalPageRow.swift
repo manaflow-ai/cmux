@@ -102,7 +102,7 @@ nonisolated struct AgentPaneMetalPageRow: Codable, Equatable, Sendable {
     var raw: String?
     var image: String?
     var buttons: [Button]?
-    /// Of an `edit`: what the pointer's rest on its line brings up (the path of its one file).
+    /// What the pointer's rest on its line brings up: of an `edit` the path of its one file, of a turn's retry why it is one.
     var tip: String?
     var date: String?
     var fold: Fold?

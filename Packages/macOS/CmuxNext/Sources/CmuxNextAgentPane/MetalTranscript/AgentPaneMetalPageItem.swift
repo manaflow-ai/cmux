@@ -67,6 +67,12 @@ nonisolated struct AgentPaneMetalPageItem {
     var below = AgentPaneMetalPageBelow(), edge: Double?
 
     var item: TranscriptItem {
+        var item = made
+        if row.k != .edit { item.tip = row.tip ?? "" } // an edit's is on its card (``edits``)
+        return item
+    }
+
+    private var made: TranscriptItem {
         switch row.k {
         case .prompt:
             return text(role: .user, title: row.date.map { MacAgentPaneMarks.date + $0 } ?? "")
