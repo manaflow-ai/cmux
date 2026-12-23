@@ -166,7 +166,7 @@ function entriesOf(row: Row, host: Element): Entry[] {
     }
     case "assistant":
       // `lead`: the reply's words start with a space (a steer's continuation " way is"): CommonMark drops it.
-      return [{ k: "reply", text: textOf(host), lead: /^[ \t\u00a0]/.test(host.textContent ?? ""), id }];
+      return [{ k: "reply", text: replyText(host), lead: /^[ \t\u00a0]/.test(host.textContent ?? ""), id }];
     case "turnSummary": {
       const cause = host.querySelector(".cv-turn-error__cause");
       return [...(cause ? [{ k: "failure", text: textOf(cause), id }] : []), { k: "footer", text: "", id }];
@@ -191,6 +191,14 @@ function entriesOf(row: Row, host: Element): Entry[] {
     default:
       return [{ k: row.kind, text: textOf(host), id }];
   }
+}
+
+/** A reply's words as compared: without its code blocks' headers (the language label, Copy, Wrap), which are
+ *  controls the Metal half draws as icons. */
+function replyText(host: Element): string {
+  const copy = host.cloneNode(true) as Element;
+  for (const node of copy.querySelectorAll(".cv-codeblock__header, .cv-codeblock__actions, .cv-table-tools")) node.remove();
+  return (copy.textContent ?? "").trim();
 }
 
 /** A call's words as compared: its first line, without a running call's timer and the shimmer's second copy. */

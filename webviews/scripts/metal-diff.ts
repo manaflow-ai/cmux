@@ -6,6 +6,7 @@
 //   --seeds A..<B          seeded adversarial chats A to B-1 (streams.ts `generate`)
 //   --fixtures --shard I/N the fixed chats (fixtures.ts), every Nth from the Ith
 //   --budget SECONDS       stop starting chats (and shrinking) after this long (default 150)
+//   --owner I/N            this shard's share of the shrinking (default: seeds A..<B as A/20 of 16, else --shard)
 //
 // Protocol: one JSON object a line. Stdin: the Swift side's hello ({op:"hello", marks}), then one answer a replay.
 // Stdout: lines starting "\u0001MD " are requests ({op:"replay", id, ...}) and the end ({op:"done", report}); any
@@ -78,14 +79,15 @@ for (const fixture of chats) {
   for (const s of sightings) await log(`metal-diff:   ${s.cls} @ step ${s.step} (${s.record}) ${s.layout}: ${s.message.split("\n")[0]}`);
 }
 
-/** The smallest chat that still shows `found`'s class: the first smaller chat that does, again, until none does. */
-async function shrink(found: Found): Promise<{ chat: Chat; sighting: Sighting; tries: number } | undefined> {
+/** The smallest chat that still shows `found`'s class by `deadline` (ms into the run): the first smaller chat that
+ *  does, again, until none does. */
+async function shrink(found: Found, deadline: number): Promise<{ chat: Chat; sighting: Sighting; tries: number } | undefined> {
   if (!found.source) return undefined;
   let chat = found.source, sighting: Sighting = found, tries = 0;
-  for (let progress = true; progress && elapsed() < budget; ) {
+  for (let progress = true; progress && elapsed() < deadline; ) {
     progress = false;
     for (const smaller of shrinks(chat)) {
-      if (elapsed() > budget) break;
+      if (elapsed() > deadline) break;
       tries += 1;
       const list = records(smaller);
       const seen = (await check(list, list[0]?.sessionId ?? "", smaller.family, replay, marks, layoutOf(found), found.layout === "cold"))
@@ -101,12 +103,25 @@ async function shrink(found: Found): Promise<{ chat: Chat; sighting: Sighting; t
   return { chat, sighting, tries };
 }
 
+// Every run of a check is split over shards (owner I of N): a class seen in many chats here is shrunk by the shard
+// that owns it (a hash of its name), so the shards share the shrinking; one seen once or twice is shrunk here too.
+const [owner, owners] = (option("--owner") ?? (seeds ? `${Math.floor(Number(seeds.split("..<")[0]) / 20)}/16` : option("--shard") ?? "0/1"))
+  .split("/").map(Number) as [number, number];
+const hash = (text: string) => [...text].reduce((sum, char) => (sum * 31 + char.codePointAt(0)!) >>> 0, 7);
+const mine = [...classes.values()].filter((found) => found.chats.length <= 2 || hash(found.cls) % owners === owner);
 const report: string[] = [];
+let left = mine.length;
 for (const found of classes.values()) {
   report.push(`DIVERGENCE ${found.cls}: in ${found.chats.length} chat(s) (${found.chats.slice(0, 6).join(", ")}${found.chats.length > 6 ? ", ..." : ""})`);
   report.push(`  first: ${found.chat} step ${found.step} (${found.record}) at ${found.layout}`);
   report.push(`    ${found.message}`);
-  const small = await shrink(found);
+  if (!mine.includes(found)) {
+    report.push(`  minimal: shrunk by shard ${hash(found.cls) % owners} of ${owners}`);
+    continue;
+  }
+  // Each class it shrinks gets an equal share of what is left of the budget.
+  const small = await shrink(found, elapsed() + Math.max(0, budget - elapsed()) / Math.max(1, left));
+  left -= 1;
   if (small) {
     report.push(`  minimal (${small.tries} tries): ${small.chat.turns.length} turn(s), ${records(small.chat).length} records, step ${small.sighting.step} (${small.sighting.record}) at ${small.sighting.layout}`);
     report.push(`    ${small.sighting.message}`);

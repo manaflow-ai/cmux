@@ -415,7 +415,9 @@ export function* shrinks(chat: Chat): Generator<Chat> {
     const replace = (next: Turn) => withTurns(chat.turns.map((old, at) => (at === index ? next : old)));
     for (let at = 0; at < turn.steps.length; at += 1) yield replace({ ...turn, steps: turn.steps.filter((_, n) => n !== at) });
     if (turn.end.k !== "completed" && turn.end.k !== "open") yield replace({ ...turn, end: { k: "completed" } });
-    if (turn.opener.text.length > 12) yield replace({ ...turn, opener: { ...turn.opener, text: turn.opener.text.slice(0, Math.ceil(turn.opener.text.length / 2)) } as Opener });
+    // Halved by code point: a lone surrogate is no string acpmux could write (its JSON would not parse).
+    const opening = [...turn.opener.text];
+    if (opening.length > 12) yield replace({ ...turn, opener: { ...turn.opener, text: opening.slice(0, Math.ceil(opening.length / 2)).join("") } as Opener });
     for (let at = 0; at < turn.steps.length; at += 1) {
       const step = turn.steps[at]!;
       const put = (next: Step) => replace({ ...turn, steps: turn.steps.map((old, n) => (n === at ? next : old)) });
