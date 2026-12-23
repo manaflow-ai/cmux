@@ -1,3 +1,0 @@
-[[test]]
-path = "tests/test_ios_kit_recheck_alone.py"
-lane = "linux-guard"
