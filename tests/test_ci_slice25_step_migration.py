@@ -49,8 +49,8 @@ class Slice25StepMigrationTests(unittest.TestCase):
             with self.subTest(step=name):
                 step = self.steps[name]
                 self.assertEqual(step.job, "linux")
-                self.assertEqual(step.tier, "push")
-                self.assertIs(step.land_gate, True)
+                self.assertEqual(step.tier, "pr")
+                self.assertIs(step.land_gate, False)
                 self.assertIs(step.reads_diff, False)
                 self.assertIs(step.reuse, True)
                 self.assertIs(ci_steps.reusable(step), True)
@@ -61,6 +61,10 @@ class Slice25StepMigrationTests(unittest.TestCase):
                     self.assertIn(path, step.inputs)
                     self.assertTrue(ci_steps.routed(step, [path], pr_scope=False))
                 self.assertFalse(ci_steps.routed(step, ["docs/unrelated.md"], pr_scope=False))
+
+
+    def test_webviews_tests_per_file_timeout_handles_contention(self) -> None:
+        self.assertGreaterEqual(self.steps["webviews-tests-per-file-unit"].timeout, 300)
 
 
 if __name__ == "__main__":

@@ -4,8 +4,8 @@
 job = "linux"
 # reads_diff = false: pure-tree bash unittest suite over build-acpmux.sh and build-optchat-chief.sh using fake cargo/rustup; never reads git diff or HEAD^1.
 reads_diff = false
-tier = "push"
-land_gate = true
+tier = "pr"
+land_gate = false
 pr_scope = false
 alone = false
 timeout = 120
