@@ -341,4 +341,4 @@ Order from here: step 4's second round on the stand-ins (running), then its othe
 - `tc`, 3 of 3 invalid: the camera and the cua-driver client were made in the same second and got one session name, so the driver refused the second; and in the third cycle reading the text off a picture failed inside Vision. Fixed: a session name of its own for each client; the reading runs in a fresh process, up to three tries, after the pictures are taken.
 - The rule gets stricter in one place. The app's list shows "water plants 1" too, so looking for the texts anywhere in the pane could not show a stale field. Both texts are now looked for only **inside the Title field's own frame**: before, the old text has to be there; after, the new text has to be there and the old one not.
 - `bh` was stopped after 7 rows: I read Launch Services' answer wrongly (so all rows said FAIL), and I was testing the text reading on the same Mac meanwhile. It runs again in full. The rows are in `steps/void/`.
-- Order now: `bh`, `tc`, `c10`, `tb`; then `bg`, started by hand.
+- Order now: `tc`, `c10`, `bh`, `tb`; then `bg`, started by hand.
