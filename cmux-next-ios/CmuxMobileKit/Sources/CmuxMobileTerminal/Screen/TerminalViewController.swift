@@ -2364,7 +2364,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// Notes of a hold's start and end left for the probe's timeline (a reader who scrolls down
     /// through held output starts and ends one per page of rows).
     private var readerHoldNotes = 12
-    /// The held output went over `readerHoldLimit`: it is fed until the queue is empty.
+    /// The held output went over `readerHoldLimit`, or a clear of the scrollback is behind it: it is
+    /// fed until the queue is empty.
     private var readerHoldSpent = false
     /// Output waits for the reader (the display link is stopped; `readerHoldMayEnd` starts it).
     private var readerHolding = false
@@ -2447,7 +2448,13 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         readerHolding = false
         readerDraining = !readerHoldSpent && output.pendingBytes > Self.readerDrainBudget
         probeCount("reader-hold-ended")
-        if output.clearsScrollback { probeCount("reader-hold-cleared") }
+        if output.clearsScrollback {
+            // The clear takes the rows the reader was on: nothing waits for them again before the queue
+            // is empty. (Its last bytes were taken and not parsed yet, more output came, and that was
+            // held for a reader on rows about to go.)
+            readerHoldSpent = true
+            probeCount("reader-hold-cleared")
+        }
         guard readerHoldNotes > 0 else { return }
         readerHoldNotes -= 1
         probeNote("output held for the reader goes on (\(output.pendingBytes) bytes waited); \(probeTopRow)")

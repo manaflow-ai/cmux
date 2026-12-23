@@ -697,8 +697,9 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
             // Up to where older rows are asked for, and at rest before they come.
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25))
                 .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)), withVelocity: .slow, thenHoldForDuration: 0.2)
+            // (No look at Jump to bottom here: on a slow host the rows came, and the key with them, before
+            // it. That the page was scrolled up then is what `bench-mid-replay-` below counts.)
             let jump = app.buttons["terminal.jumpToBottom"]
-            XCTAssertTrue(jump.waitForExistence(timeout: 5), "\(how): no Jump to bottom after a scroll up")
             hold(6)
             let shot = XCTAttachment(screenshot: app.screenshot())
             shot.name = "at-the-prompt-after-\(how)"
