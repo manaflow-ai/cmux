@@ -1,6 +1,7 @@
 import { useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { useExperimentSwitch } from "../../../experiments/switches";
 import { useSentAnnotationsVersion } from "../annotations/annotationModel";
+import { subscribeChatDisplay } from "../chatDisplay";
 import { CapacityWaitContext, waitsFor } from "../capacityWait";
 import { PresentationContext } from "../conversation/presentationContextModel";
 import { subscribeDisclosure } from "../conversation/disclosureStore";
@@ -158,6 +159,7 @@ export default function Source(props: SourceProps) {
   }, [source]);
   useEffect(() => watchPageColors(document, () => source.recolor()), [source]);
   useEffect(() => watchLook(window, () => source.relook()), [source]);
+  useEffect(() => subscribeChatDisplay(() => source.spread()), [source]);
   const words = env.markdown?.env;
   const pressWords = useWordPress(pictures, clips);
   const annotations = useSentAnnotationsVersion();

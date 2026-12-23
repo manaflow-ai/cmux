@@ -242,14 +242,16 @@
          "v": 0,
          "k": "head",
          "label": "Worked for 1s",
-         "toggle": "toggle"
+         "toggle": "toggle",
+         "above": 32
         },
         {
          "id": "assistant-7",
          "v": 0,
          "k": "text",
          "text": "Counting them in the background.",
-         "seq": 7
+         "seq": 7,
+         "above": 0
         },
         {
          "id": "summary-turn-1",
@@ -263,12 +265,14 @@
           }
          ],
          "seq": 10,
+         "above": 8,
          "shown": true
         },
         {
          "id": "end",
-         "v": 0,
-         "k": "end"
+         "v": 1,
+         "k": "end",
+         "above": 24
         }
        ]
       }
@@ -448,7 +452,8 @@
          "v": 1,
          "k": "head",
          "label": "Worked for 4s",
-         "toggle": "toggle"
+         "toggle": "toggle",
+         "above": 32
         }
        ]
       },
@@ -473,14 +478,16 @@
            "label": "Show timeline"
           }
          ],
-         "seq": 10
+         "seq": 10,
+         "above": 8
         },
         {
          "id": "assistant-16",
          "v": 0,
          "k": "text",
          "text": "There are forty seeds.",
-         "seq": 16
+         "seq": 16,
+         "above": 32
         },
         {
          "id": "backgroundEnd-bgturn-1",
@@ -494,6 +501,7 @@
           }
          ],
          "seq": 11,
+         "above": 8,
          "shown": true
         }
        ]

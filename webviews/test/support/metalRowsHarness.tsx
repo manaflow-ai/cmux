@@ -36,6 +36,8 @@ export type HarnessOptions = {
   busy?: boolean;
   /** The app draws a reply's parsed Markdown. */
   markdown?: boolean;
+  /** The transcript's rows, in place of the chat's. */
+  rows?: () => readonly AcpmuxRow[];
   /** What the pane provides around its transcript. */
   around?: (transcript: ReactNode) => ReactNode;
   /** The host's answer to any other call. */
@@ -162,6 +164,7 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
   const container = dom.window.document.querySelector("main")!;
 
   const viewed = (): readonly AcpmuxRow[] => {
+    if (options.rows) return options.rows();
     if (!snapshot) return [];
     last = turnViewFrom(
       snapshot.rows,

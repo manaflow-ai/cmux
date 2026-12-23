@@ -99,14 +99,16 @@
           "before": "Working for ",
           "after": "",
           "base": 1795237201300
-         }
+         },
+         "above": 32
         },
         {
          "id": "assistant-s-1",
          "v": 0,
          "k": "text",
          "text": "The guide has two parts. The first covers the ",
-         "seq": 4
+         "seq": 4,
+         "above": 0
         },
         {
          "id": "thinking-live",
@@ -117,12 +119,14 @@
           "after": "",
           "base": 1795237202000
          },
-         "v": 0
+         "v": 0,
+         "above": 8
         },
         {
          "id": "end",
-         "v": 0,
-         "k": "end"
+         "v": 1,
+         "k": "end",
+         "above": 24
         }
        ]
       }
@@ -169,21 +173,35 @@
          "id": "worked-user-1",
          "v": 1,
          "k": "head",
-         "label": "Worked for 1s"
+         "label": "Worked for 1s",
+         "above": 32
         }
        ]
       },
       {
        "op": "splice",
        "at": 3,
-       "remove": 0,
+       "remove": 1,
        "rows": [
         {
          "id": "user-5",
          "v": 0,
          "k": "prompt",
          "text": "Also add the pond",
-         "seq": 5
+         "seq": 5,
+         "above": 32
+        },
+        {
+         "id": "thinking-live",
+         "k": "live",
+         "state": "running",
+         "clock": {
+          "before": "Waiting on the model's next step ",
+          "after": "",
+          "base": 1795237202000
+         },
+         "v": 1,
+         "above": 24
         }
        ]
       },
@@ -197,7 +215,8 @@
          "k": "live",
          "state": "running",
          "label": "Thinking",
-         "v": 1
+         "v": 2,
+         "above": 24
         }
        ]
       },
@@ -410,14 +429,16 @@
       {
        "op": "splice",
        "at": 1,
-       "remove": 1,
-       "rows": []
-      },
-      {
-       "op": "splice",
-       "at": 2,
-       "remove": 0,
+       "remove": 2,
        "rows": [
+        {
+         "id": "assistant-s-1",
+         "v": 1,
+         "k": "text",
+         "text": "The guide has two parts. The first covers the beds and the paths between them.",
+         "seq": 4,
+         "above": 32
+        },
         {
          "id": "superseded-steer-5",
          "v": 0,
@@ -428,7 +449,8 @@
            "icon": "action.copy",
            "label": "Copy"
           }
-         ]
+         ],
+         "above": 8
         }
        ]
       },
@@ -442,7 +464,8 @@
          "v": 0,
          "k": "text",
          "text": "The pond: keep it shaded.",
-         "seq": 9
+         "seq": 9,
+         "above": 32
         },
         {
          "id": "summary-turn-1",
@@ -456,6 +479,7 @@
           }
          ],
          "seq": 11,
+         "above": 8,
          "shown": true
         }
        ]

@@ -884,14 +884,16 @@
          "v": 0,
          "k": "head",
          "label": "Worked for 13s",
-         "toggle": "toggle"
+         "toggle": "toggle",
+         "above": 32
         },
         {
          "id": "assistant-32",
          "v": 0,
          "k": "text",
          "text": "The boxes are up: two in the oak, two by the pond.",
-         "seq": 32
+         "seq": 32,
+         "above": 0
         },
         {
          "k": "edit",
@@ -910,7 +912,8 @@
          ],
          "id": "activity-24",
          "v": 0,
-         "seq": 24
+         "seq": 24,
+         "above": 16
         },
         {
          "id": "summary-turn-1",
@@ -929,12 +932,14 @@
           }
          ],
          "seq": 36,
+         "above": 8,
          "shown": true
         },
         {
          "id": "end",
-         "v": 0,
-         "k": "end"
+         "v": 1,
+         "k": "end",
+         "above": 24
         }
        ]
       }
@@ -959,7 +964,7 @@
       {
        "op": "splice",
        "at": 1,
-       "remove": 1,
+       "remove": 2,
        "rows": [
         {
          "id": "worked-user-1",
@@ -967,14 +972,16 @@
          "k": "head",
          "label": "Worked for 13s",
          "toggle": "toggle",
-         "open": true
+         "open": true,
+         "above": 32
         },
         {
          "id": "assistant-4",
          "v": 0,
          "k": "text",
          "text": "Reading the plans first.",
-         "seq": 4
+         "seq": 4,
+         "above": 0
         },
         {
          "id": "run:read-1",
@@ -985,14 +992,16 @@
          "word": "(1 failed)",
          "toggle": "toggle",
          "row": "activity-8",
-         "seq": 8
+         "seq": 8,
+         "above": 16
         },
         {
          "id": "assistant-21",
          "v": 0,
          "k": "text",
          "text": "One nail short. Changing the list.",
-         "seq": 21
+         "seq": 21,
+         "above": 16
         },
         {
          "id": "run:edit-1",
@@ -1005,7 +1014,16 @@
           "-1"
          ],
          "toggle": "toggle",
-         "row": "activity-24:fold"
+         "row": "activity-24:fold",
+         "above": 16
+        },
+        {
+         "id": "assistant-32",
+         "v": 1,
+         "k": "text",
+         "text": "The boxes are up: two in the oak, two by the pond.",
+         "seq": 32,
+         "above": 16
         }
        ]
       }
@@ -1042,7 +1060,8 @@
          "toggle": "toggle",
          "open": true,
          "row": "activity-8",
-         "seq": 8
+         "seq": 8,
+         "above": 16
         },
         {
          "id": "row:read-1",
@@ -1421,7 +1440,8 @@
          ],
          "toggle": "toggle",
          "open": true,
-         "row": "activity-24:fold"
+         "row": "activity-24:fold",
+         "above": 16
         },
         {
          "id": "group:edits:edit-1",

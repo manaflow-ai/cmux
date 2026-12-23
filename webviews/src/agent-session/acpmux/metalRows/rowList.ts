@@ -65,6 +65,13 @@ export class RowList {
     this.dress();
   }
 
+  /** The room under the last row. */
+  end(above: number): void {
+    const at = this.rows.length - 1;
+    const row = this.rows[at]!;
+    if (row.above !== above) this.put(at, 1, [{ ...row, above }]);
+  }
+
   /** What turns the list as it was last taken into this one. */
   take(): MetalOp[] {
     const { rows, sent, whole, ops } = this;

@@ -67,6 +67,9 @@ export type MetalRow = {
   k: MetalRowKind;
   /** The transcript row it is a line of, when that is not its `id`: what the reader's place is kept by. */
   row?: string;
+  /** The gap over the first row a transcript row makes, in px at Interface Size 1, not its own height or padding; the chat's
+   * first has none, nor one that stands in the gap of the row under it. Of the `end`: the room it is. */
+  above?: number;
   /** The record that row was made by, for the page of history a reopened chat reads first. */
   seq?: number;
   /**

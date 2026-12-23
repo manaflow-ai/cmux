@@ -2,6 +2,7 @@
 // Each transcript row is a piece: its own drawn rows, projected again only when the row or its open
 // state changed. Between two passes only the rows that are other objects are looked at, and the list
 // (rowList.ts) changes only where they stand, so a streamed chunk costs one piece.
+import { transcriptGapScale } from "../chatDisplay";
 import { OPEN, type ReferenceScope } from "../conversation/bareReferences";
 import { disclosureRevision, rowsChangedSince } from "../conversation/disclosureStore";
 import { DATE, WORKED, WORKING } from "../conversation/turns";
@@ -11,6 +12,7 @@ import { sameRow } from "./diffRows";
 import { isCapture, nothing, sameBase, type Capture, type Drawn, type MetalEnv, type MetalTurnEnv } from "./drawn";
 import type { Looking } from "./find";
 import { Equations } from "./equations";
+import { spaced, under, type Older, type Spaced } from "./gaps";
 import { Replies, type Words } from "./md/replies";
 import type { Reply } from "./md/reply";
 import { isBubble, projectRow } from "./projectRow";
@@ -49,17 +51,14 @@ const REFUSALS = 2;
 /** The action that says a row with `asks` is near the reader. */
 export const NEAR = "near";
 
-type Piece = {
-  row: AcpmuxRow;
+/** One transcript row. `rows`: `drawn` with its captures' rows in place. */
+type Piece = Spaced & {
   /** A bubble's date line; a date's own row once the bubble under it draws it. */
   date: AcpmuxRow | undefined;
   /** A header's fold and what a header or footer read (`MetalTurnEnv`); undefined for any other row. */
   open: boolean | undefined;
   turn: MetalTurnEnv | undefined;
   drawn: Drawn;
-  /** `drawn` with its captures' rows in place; undefined while one was never read. */
-  rows: MetalRow[];
-  waits: boolean;
   /** The choices its open cards wrap by; undefined when it has none. */
   wraps: Wraps | undefined;
   /** The Markdown its own rows show, and with its captures'; undefined when they show none. */
@@ -138,6 +137,7 @@ export class RowSource {
   /** What Find looks for, and what the app was told of it. */
   private looking: Looking | undefined;
   private finds: MetalFind = CLOSED;
+  private room = transcriptGapScale();
   /** The equations its rows have. */
   readonly equations: Equations;
   /** The theme's colours (colors.ts). */
@@ -240,16 +240,23 @@ export class RowSource {
     if (!piece) return;
     // One that reads as it did changes nothing (a mounted card drawn again): no pass over the chat.
     const moved = !same || piece.waits;
-    const { laid } = piece;
     if (moved) this.place(piece, { ...piece });
-    if (laid && laid !== piece.rows) {
-      const at = this.offset(this.pieces.lastIndexOf(piece));
-      piece.laid = piece.rows;
-      this.list.change([{ at, count: laid.length, rows: piece.rows }]);
+    if (piece.laid && piece.laid !== piece.rows) {
+      const from = this.pieces.lastIndexOf(piece);
+      this.lay([{ from, to: from + 1, pieces: [piece] }]);
     }
     this.late ||= moved;
     if (this.backlog().length && !(moved && this.live.has(key))) this.soon();
     else if (this.late) this.flushSoon();
+  }
+
+  /** The transcript's look has another room between its rows. */
+  spread(): void {
+    const room = transcriptGapScale();
+    if (room === this.room) return;
+    this.room = room;
+    this.lay([{ from: 0, to: this.pieces.length, pieces: [...this.pieces] }]);
+    this.flushSoon();
   }
 
   lastOf(key: string): readonly MetalRow[] {
@@ -408,8 +415,11 @@ export class RowSource {
       return { ...one, options, place: { scope } };
     });
     for (const words of own) if (!this.replies.read(words, row.id, env.markdown!.env, over)) return undefined;
+    const before = this.byId.get(row.id);
     const piece: Piece = {
       row,
+      mark: undefined,
+      above: before?.above,
       date,
       open,
       turn: turn ? env.turn : undefined,
@@ -428,7 +438,7 @@ export class RowSource {
         part.scope = scope;
         this.byCapture.set(part.capture, piece);
       }
-    this.place(piece, this.byId.get(row.id));
+    this.place(piece, before);
     this.byRow.set(row, piece);
     return piece;
   }
@@ -456,8 +466,9 @@ export class RowSource {
     const replies = this.shown(piece);
     piece.rows = piece.drawn.parts
       .flatMap((part) => (isCapture(part) ? this.lastOf(part.capture).map((row) => inBox(row, part.run)) : [part]))
-      .map((drawn) => {
+      .map((drawn, at) => {
         const row: MetalRow = { ...drawn, ...(drawn.id !== from && { row: from }), ...(seq !== undefined && { seq }) };
+        if (at === 0 && piece.above !== undefined) row.above = piece.above;
         const reply = replies?.get(drawn.id);
         // One read from its component does not say it while its Markdown shows.
         if (row.raw !== undefined) row.wrap ??= this.env?.wraps.output(row.text);
@@ -553,7 +564,8 @@ export class RowSource {
     }
     while (stale.length && (cut || stale.at(-1)! >= from)) stale.pop();
     const before = alone(0, 0);
-    this.lay([...before, ...changed(pieces, cut ? 0 : from, had - kept, next.reverse()), ...after]);
+    const parts = [...before, ...changed(pieces, cut ? 0 : from, had - kept, next.reverse()), ...after];
+    this.lay(parts, { rows, end: cut ? at + 1 : 0 });
     const first = rows.length - pieces.length;
     for (const row of left) stale.push(row - first);
     for (const piece of late) stale.push(piece + pieces.length - had);
@@ -599,10 +611,11 @@ export class RowSource {
     if (this.pics.length) this.flushSoon();
   }
 
-  /** Puts each of `parts`, in order, in place of the pieces it names. */
-  private lay(parts: Part[]): void {
+  /** Puts each of `now`, in order, in place of the pieces it names, under the rows `older` that have no piece yet. */
+  private lay(now: readonly Part[], older: Older = this.older()): void {
     const { pieces } = this;
-    if (!parts.length) return;
+    if (!now.length) return;
+    const parts = spaced(pieces, now, older);
     let walked = parts[0]!.from;
     let at = this.offset(walked);
     const changes: Change[] = [];
@@ -631,6 +644,11 @@ export class RowSource {
       if (words && !this.byId.has(row.id)) for (const { id } of words) this.replies.forget(id);
     for (const { from: start, to, pieces: placed } of parts.reverse()) replace(pieces, start, to - start, placed);
     this.list.change(changes);
+    this.list.end(under(pieces, older));
+  }
+
+  private older(): Older {
+    return { rows: this.known, end: this.known.length - this.pieces.length };
   }
 
   /** The list's rows of the pieces from `start` to `end`. */

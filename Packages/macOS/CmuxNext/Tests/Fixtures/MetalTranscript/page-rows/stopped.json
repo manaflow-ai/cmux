@@ -138,14 +138,16 @@
           "before": "Working for ",
           "after": "",
           "base": 1795237201300
-         }
+         },
+         "above": 32
         },
         {
          "id": "assistant-4",
          "v": 0,
          "k": "text",
          "text": "The guide has two parts. The first covers the",
-         "seq": 4
+         "seq": 4,
+         "above": 0
         },
         {
          "id": "thinking-live",
@@ -156,12 +158,14 @@
           "after": "",
           "base": 1795237202000
          },
-         "v": 0
+         "v": 0,
+         "above": 8
         },
         {
          "id": "end",
-         "v": 0,
-         "k": "end"
+         "v": 1,
+         "k": "end",
+         "above": 24
         }
        ]
       }
@@ -228,14 +232,17 @@
       {
        "op": "splice",
        "at": 1,
-       "remove": 1,
-       "rows": []
-      },
-      {
-       "op": "splice",
-       "at": 2,
-       "remove": 1,
-       "rows": []
+       "remove": 3,
+       "rows": [
+        {
+         "id": "assistant-4",
+         "v": 1,
+         "k": "text",
+         "text": "The guide has two parts. The first covers the",
+         "seq": 4,
+         "above": 32
+        }
+       ]
       },
       {
        "op": "splice",
@@ -254,6 +261,7 @@
          "id": "summary-turn-1",
          "v": 0,
          "seq": 8,
+         "above": 8,
          "shown": true
         }
        ]
