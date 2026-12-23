@@ -1336,6 +1336,22 @@ impl Store for JournalStore {
     fn on_log_grown(&self, hook: SealHook) {
         Store::on_log_grown(&self.inner.local, hook)
     }
+    fn forget_evicted(&self, id: &str) {
+        let pending = {
+            let mut order = self.inner.order.lock_or_recover();
+            let pending = order.metas.contains_key(id);
+            if !pending {
+                order.images.remove(id);
+            }
+            pending
+        };
+        if pending {
+            self.inner.local.parts.release_handles(id);
+        } else {
+            self.inner.local.parts.forget(id);
+        }
+        self.inner.local.forget_stamp(id);
+    }
     /// The `forget` record under the appends' lock, then the folder's removal off it, without a
     /// wait for the record: the replay never makes a folder that is gone again. Then the chat's
     /// repair file, if its repair failed at the open (after the folder: a crash between the two
