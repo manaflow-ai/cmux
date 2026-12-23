@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51291859417",
+  "recorded_at": "2026-12-23T09:09:41Z",
+  "reason": "cmux-tui 16e78309b3a8 changes the image's cmux-tui (pinned e44ec1a37d61)",
+  "dry_run": false,
+  "cmux_tui": "16e78309b3a8999605d2d6824cbdee451823a5b4",
+  "fixes": [
+    {
+      "sha": "16e78309b3a8999605d2d6824cbdee451823a5b4",
+      "mergedAt": "2026-12-23T00:40:11-08:00",
+      "subject": "perf(acpmux): park peer_starved 10 Hz canary when healthy and skip redundant wake_check timer (#88042)"
+    },
+    {
+      "sha": "31986a03bfa470731b0ef69d68d37155b2b9be09",
+      "mergedAt": "2026-12-23T00:22:22-08:00",
+      "subject": "fix(acpmux): close web-control races in check_dispatch and restore_web_control (#88032)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-23T09:09:41Z",
+    "snapshot_id": "sh-0c8dde6e28384a82a0e8514b8b330f28",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51291859417): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "b7aef348830f1893716edd935547895badf370ea",
+    "image": "cloud-native-auto-16e78309-51291859417-1",
+    "revision": "ci-51291859417-1",
+    "at": "2026-12-23T09:09:41Z"
+  },
+  "rolled_back": false
+}
