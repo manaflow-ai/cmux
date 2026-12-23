@@ -1550,6 +1550,14 @@ pub struct Hub {
     /// `prompt_refused` write (`web_control.rs` `check_dispatch`); it blocks its thread.
     #[cfg(test)]
     pub(super) refuse_seam: full_access_bound::WriteSeam,
+    /// Tests only: pause `check_dispatch` between its initial locked verdict check and
+    /// `trust_gate::check_dispatch` (`web_control.rs` `check_dispatch`).
+    #[cfg(test)]
+    pub(super) dispatch_trust_seam: full_access_bound::WriteSeam,
+    /// Tests only: pause `restore_web_control` between reading the mode and clearing
+    /// `web_control_ended` (`web_control.rs` `restore_web_control`); it blocks its thread.
+    #[cfg(test)]
+    pub(super) restore_seam: full_access_bound::WriteSeam,
     /// Tests only: delay a Stop before its notification reaches the child writer.
     #[cfg(test)]
     pub(super) cancel_write_seam: Arc<full_access_bound::WriteSeam>,

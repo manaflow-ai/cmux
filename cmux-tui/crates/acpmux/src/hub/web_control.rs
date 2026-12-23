@@ -323,8 +323,20 @@ impl Hub {
     /// new Web session to its asking default): an asking mode clears the
     /// sticky flag.
     pub(crate) fn restore_web_control(&self, session: &Session) {
-        let asks = self.web_session_asks(&session.meta());
-        if asks && session.web_control_ended.swap(false, Ordering::SeqCst) {
+        let restored = {
+            let m = session.meta.lock().unwrap_or_else(|e| e.into_inner());
+            let asks = self.web_session_asks(&m);
+            #[cfg(test)]
+            {
+                let seam = self.restore_seam.lock().unwrap_or_else(|e| e.into_inner()).take();
+                if let Some((arrived, release)) = seam {
+                    let _ = arrived.send(());
+                    let _ = release.blocking_recv();
+                }
+            }
+            asks && session.web_control_ended.swap(false, Ordering::SeqCst)
+        };
+        if restored {
             self.append(session, "mux", "remote_control_restored", json!({}));
         }
     }
@@ -389,9 +401,36 @@ impl Hub {
         Ok(())
     }
 
+    /// Locked verdict check for prompt dispatch: validates Web control,
+    /// Cloud mobile asking-mode floor, Full-access hold, and phone-as-app
+    /// revocation under `session.meta`.
+    fn dispatch_control_verdict(
+        &self,
+        session: &Session,
+        control: Control,
+        cloud_mobile: bool,
+        device: Option<&str>,
+        daemon_resume: bool,
+    ) -> Result<(), RpcError> {
+        let m = session.meta.lock().unwrap_or_else(|e| e.into_inner());
+        self.web_control_verdict_as(session, &m, control, device, daemon_resume)
+            .and_then(|()| {
+                if cloud_mobile && control == Control::Web && !self.cloud_mobile_mode_asks(&m) {
+                    return Err(RpcError::invalid_params(
+                        "Cloud mobile requires an asking mode (default, plan or ask)",
+                    ));
+                }
+                Ok(())
+            })
+            .and_then(|()| self.full_access_hold(&m, control, device))
+            .and_then(|()| self.phone_as_app_ended(control, device).map_or(Ok(()), Err))
+    }
+
     /// Checked again at dispatch, under the meta lock every mode, policy and
     /// rules write takes: the session may have changed since the guard ran,
-    /// or while this prompt waited in the queue. A refused prompt never
+    /// or while this prompt waited in the queue. Re-checked after
+    /// `trust_gate::check_dispatch` awaits so a concurrent mode, policy, or
+    /// Full-access change cannot bypass refusal. A refused prompt never
     /// reaches the harness; the log records `prompt_refused`.
     pub(super) async fn check_dispatch(
         self: &Arc<Self>,
@@ -405,31 +444,43 @@ impl Hub {
         client: &str,
         provenance: Option<&Value>,
     ) -> Result<(), RpcError> {
-        let refused = {
-            let m = session.meta.lock().unwrap_or_else(|e| e.into_inner());
-            self.web_control_verdict_as(session, &m, control, device, is_daemon_resume(provenance))
-                .and_then(|()| {
-                    if cloud_mobile && control == Control::Web && !self.cloud_mobile_mode_asks(&m) {
-                        return Err(RpcError::invalid_params(
-                            "Cloud mobile requires an asking mode (default, plan or ask)",
-                        ));
-                    }
-                    Ok(())
-                })
-                .and_then(|()| self.full_access_hold(&m, control, device))
-                .and_then(|()| self.phone_as_app_ended(control, device).map_or(Ok(()), Err))
-                .err()
-        };
+        let daemon_resume = is_daemon_resume(provenance);
+        let refused = self
+            .dispatch_control_verdict(session, control, cloud_mobile, device, daemon_resume)
+            .err();
         let refused = match refused {
             Some(e) => Some(e),
-            None => crate::server::trust_gate::check_dispatch(
-                self,
-                trust_gate,
-                control == Control::Web,
-                session,
-            )
-            .await
-            .err(),
+            None => {
+                #[cfg(test)]
+                {
+                    let seam =
+                        self.dispatch_trust_seam.lock().unwrap_or_else(|e| e.into_inner()).take();
+                    if let Some((arrived, release)) = seam {
+                        let _ = arrived.send(());
+                        let _ = release.await;
+                    }
+                }
+                let trust_err = crate::server::trust_gate::check_dispatch(
+                    self,
+                    trust_gate,
+                    control == Control::Web,
+                    session,
+                )
+                .await
+                .err();
+                match trust_err {
+                    Some(e) => Some(e),
+                    None => self
+                        .dispatch_control_verdict(
+                            session,
+                            control,
+                            cloud_mobile,
+                            device,
+                            daemon_resume,
+                        )
+                        .err(),
+                }
+            }
         };
         let Some(e) = refused else { return Ok(()) };
         // No trust answer read once the shutdown began is the shutdown's, not the person's: a

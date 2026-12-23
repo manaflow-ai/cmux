@@ -343,6 +343,10 @@ impl Hub {
             settle_seam: Default::default(),
             #[cfg(test)]
             refuse_seam: Default::default(),
+            #[cfg(test)]
+            dispatch_trust_seam: Default::default(),
+            #[cfg(test)]
+            restore_seam: Default::default(),
             harness_watch: Default::default(),
             watch_ticker: Default::default(),
             settings_watch: Default::default(),
