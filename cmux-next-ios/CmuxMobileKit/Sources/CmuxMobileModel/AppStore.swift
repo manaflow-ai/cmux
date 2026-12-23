@@ -308,7 +308,54 @@ public final class AppStore {
     /// Replaces a team's Macs (presence snapshot or update).
     public func setMacs(_ macs: [MacDevice], teamID: String) {
         guard let index = teams.firstIndex(where: { $0.id == teamID }), teams[index].macs != macs else { return }
+        notePresence(from: teams[index].macs, to: macs)
         teams[index].macs = macs
+    }
+
+    // MARK: Presence settling (T134)
+
+    /// How long a Mac that went quiet without a word (presence offline, no reason) counts as not
+    /// known to be gone. The Mac's signaling socket resets on its own (a Worker deploy, a network
+    /// change, the app returning from the background) and presence says offline meanwhile: most are
+    /// back in a second or two, the rig's longest took 13 to 16 s (``MacDevice/following(link:)``).
+    /// 20 s outlasts that with margin; a Mac really gone says so 20 s later, and a task sent
+    /// meanwhile waits for its link (60 s) before it gives the draft back.
+    public static let presenceSettle: TimeInterval = 20
+
+    /// When each Mac went quiet without a word, as this phone saw it go (from online).
+    @ObservationIgnored private var quietSince: [String: Date] = [:]
+    /// Bumped when a quiet Mac's window ends, so what reads ``isPresenceUnsettled(macID:)`` looks again.
+    private var presenceSettled = 0
+
+    /// Whether `macID` went quiet without a word less than ``presenceSettle`` ago: not known to be gone.
+    public func isPresenceUnsettled(macID: String) -> Bool {
+        _ = presenceSettled
+        guard let since = quietSince[macID] else { return false }
+        return now().timeIntervalSince(since) < Self.presenceSettle
+    }
+
+    /// Stamps a Mac that went from online to quiet without a word; one that is back, or said why it
+    /// went, has no stamp. A Mac first listed offline was not seen going: it is settled already.
+    private func notePresence(from old: [MacDevice], to new: [MacDevice]) {
+        let wasOnline = Set(old.filter(\.isOnline).map(\.id))
+        let at = now()
+        var stamped = false
+        for mac in new {
+            if mac.isOnline || mac.offlineReason != nil {
+                quietSince[mac.id] = nil
+            } else if quietSince[mac.id] == nil, wasOnline.contains(mac.id) {
+                quietSince[mac.id] = at
+                stamped = true
+            }
+        }
+        let listed = Set(new.map(\.id))
+        for id in Set(old.map(\.id)).subtracting(listed) { quietSince[id] = nil }
+        // One wake per stamp, each at its own window's end (a later stamp never delays an earlier one).
+        guard stamped else { return }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(Self.presenceSettle))
+            self?.presenceSettled &+= 1
+        }
     }
 
     /// The team's picked Mac (``Team/pickedMacID``): the one this phone focuses.
