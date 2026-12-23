@@ -28,6 +28,7 @@ struct RemoteLayerAccessibilityHostTests {
 
         init(_ content: NSView) throws {
             RemoteLayerApplication.adopt(.shared)
+            _ = ExitTrace.on
             window.isReleasedWhenClosed = false
             window.contentView?.addSubview(view)
             helper = RemoteLayerHelper(name: "test") { _, _ in RemoteLayerSurface(view: content) }
