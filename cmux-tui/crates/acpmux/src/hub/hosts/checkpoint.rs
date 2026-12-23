@@ -229,7 +229,7 @@ mod write_budget_tests {
             }
             note_saved_bytes(&format!("cold-chat-{i}"), 1_000_000);
         }
-        let len = SAVED_BYTES.lock().unwrap().0.len();
+        let len = SAVED_BYTES.lock().unwrap_or_else(|e| e.into_inner()).0.len();
         assert!(len <= 4096, "expected SAVED_BYTES <= 4096, got {len}");
         assert_eq!(write_gap(hot, floor), Duration::from_secs(383));
     }

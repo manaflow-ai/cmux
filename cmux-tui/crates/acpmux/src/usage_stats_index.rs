@@ -135,14 +135,14 @@ mod tests {
             let root = base.join(format!("r-{i}"));
             TranscriptIndex::lookup(&root, now + i as u64, IndexKind::Claude, |_| ());
         }
-        let len_after_insert = TRANSCRIPT_INDEX.lock().unwrap().len();
+        let len_after_insert = TRANSCRIPT_INDEX.lock().unwrap_or_else(|e| e.into_inner()).len();
         assert!(
             len_after_insert <= MAX_INDEX_ROOTS,
             "expected <= {MAX_INDEX_ROOTS}, got {len_after_insert}"
         );
 
         prune_transcript_index(now + INDEX_TTL_MS + 1_000);
-        let len_after_prune = TRANSCRIPT_INDEX.lock().unwrap().len();
+        let len_after_prune = TRANSCRIPT_INDEX.lock().unwrap_or_else(|e| e.into_inner()).len();
         assert_eq!(len_after_prune, 0, "all expired entries should be pruned");
     }
 
@@ -162,7 +162,7 @@ mod tests {
                 "global lock must be released during find"
             );
         });
-        let map = TRANSCRIPT_INDEX.lock().unwrap();
+        let map = TRANSCRIPT_INDEX.lock().unwrap_or_else(|e| e.into_inner());
         assert!(map.contains_key(&(root.clone(), IndexKind::Claude)));
         assert!(map.contains_key(&(root, IndexKind::Codex)));
     }

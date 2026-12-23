@@ -316,7 +316,7 @@ mod turn_lock_tests {
         for i in 0..(MAX_TURN_LOCKS + 32) {
             let _ = turn(&PathBuf::from(format!("/tmp/acpmux-turn-lock-idle-{i}")));
         }
-        let len = TURNS.lock().unwrap().len();
+        let len = TURNS.lock().unwrap_or_else(|e| e.into_inner()).len();
         assert!(len <= MAX_TURN_LOCKS, "expected TURNS <= {MAX_TURN_LOCKS}, got {len}");
         assert!(Arc::ptr_eq(&keep, &turn(&held)), "held folder lock must not be evicted");
         drop(a);
