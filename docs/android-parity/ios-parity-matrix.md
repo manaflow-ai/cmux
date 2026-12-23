@@ -368,6 +368,7 @@ Several comparisons still need more than the linked tests cover.
 | `terminal-composer-bar` | TE-04 | `TerminalNoticeDeviceTest#pasteGlyphMatchesTheShiftAndTabKeysInLightAndDark` |
 | `terminal-composer-empty-return` | TE-03 | `TerminalComposerDeviceTest#emptySendMeansReturnOnlyInAFullScreenProgram` |
 | `terminal-dock-every-tab` | TE-09 | `TerminalChatDockDeviceTest#everyConnectionStateKeepsItsOwnKeyRowAndComposer TerminalChatUiTest#chatHidesTheTerminalDockAndFindDismissesWithoutChangingFaces` |
+| `terminal-dropped-rows-one-frame` | TE-02 | Missing |
 | `terminal-field-dark-themes` | TE-04 | `TerminalComposerDeviceTest#coloredDarkThemesKeepTheirTintAtOneThreeNineAndSixteenLines` |
 | `terminal-field-steady-height` | TE-04 | `TerminalComposerDeviceTest#rimAndFillStaySteadyAsTheFieldGrows` |
 | `terminal-first-attach` | TE-01 | `TerminalDeviceTest#firstFrameAndComposerReachTheSameShell` |

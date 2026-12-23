@@ -1,0 +1,23 @@
+{
+  "id": "terminal-dropped-rows-one-frame",
+  "title": "A full copy drops its oldest rows while a reader scrolls or Jump to bottom arrives: no frame of other rows, no blank frame",
+  "source": [
+    "regression:terminal-dropped-rows-one-frame",
+    "aziz:2026-12-21"
+  ],
+  "kit": [],
+  "ui": [
+    "TerminalScrollWhileStreamingUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalViewController.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalEdgeGlide.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Ghostty/TerminalSurfaceView.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Session/TerminalHistoryPrune.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Session/TerminalPresentMatch.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Session/TerminalFrameOrder.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Demo/TerminalScrollProbe.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/TerminalFloodBench.swift",
+    "cmux-next-ios/UITests/TerminalScrollWhileStreamingUITests.swift"
+  ]
+}
