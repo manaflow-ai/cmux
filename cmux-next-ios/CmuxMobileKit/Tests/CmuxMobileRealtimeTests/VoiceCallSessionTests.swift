@@ -233,6 +233,20 @@ func liveCall(_ link: FakeLink = FakeLink(), toolbox: FakeToolbox = FakeToolbox(
         #expect(link.sentTypes.filter { $0 == "response.create" }.count == 1)
     }
 
+    /// Held mid-sentence: the call doesn't go on "listening", and what arrived is said after.
+    @Test func aHoldEndsListening() async {
+        let link = FakeLink()
+        let session = await liveCall(link)
+        link.deliver(#"{"type":"input_audio_buffer.speech_started","item_id":"u1"}"#)
+        await settle()
+        #expect(session.userSpeaking)
+        session.setHeld(true)
+        #expect(!session.userSpeaking)
+        session.chiefReplied("Tests passed.")
+        session.setHeld(false)
+        #expect(link.sentTypes.last == "response.create")
+    }
+
     /// The server starts an answer by itself to what was said as the hold began: not into silence.
     @Test func anAnswerTheServerStartsOnHoldWaits() async {
         let link = FakeLink()

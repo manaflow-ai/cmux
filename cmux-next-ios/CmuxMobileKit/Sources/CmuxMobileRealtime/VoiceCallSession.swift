@@ -186,6 +186,8 @@ public final class VoiceCallSession: Identifiable {
             // Cut off mid-answer: Chief says it when the call is back.
             if isLive, chiefSpeaking || responding, !hangUpAfterSpeech { owesResponse = true }
             interrupt()
+            // The microphone is off: nobody is heard, and nothing waits for them to finish.
+            userSpeaking = false
         }
         onHold = held
         link.setMicrophoneEnabled(!isMuted && !held)
@@ -253,7 +255,7 @@ public final class VoiceCallSession: Identifiable {
     func handle(_ event: RealtimeServerEvent) {
         switch event {
         case let .speechStarted(itemID):
-            userSpeaking = true
+            userSpeaking = !onHold
             if let itemID { upsert(itemID, role: .you, append: "", final: false) }
         case .speechStopped:
             userSpeaking = false
