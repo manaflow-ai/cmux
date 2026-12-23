@@ -18,6 +18,8 @@ import {
 } from "../src/pages/home-channels/chiefEditing";
 import type { HomeChief } from "../src/pages/home-channels/types";
 import type { ModelCatalog } from "../src/agent-session/acpmux/modelCatalogData";
+import { CLOUD_MODELS_FOCUS } from "../src/pages/settings/router";
+import { installCatalog } from "../src/pages/settings/strings";
 
 const identityT = (key: string, values?: Record<string, string | number>) =>
   values ? `${key}:${JSON.stringify(values)}` : key;
@@ -167,6 +169,40 @@ describe("perf-wave74: settings/search", () => {
 
     const rows = filterRows({ query: "font", valueOf: () => undefined });
     expect(rows.length).toBeGreaterThan(0);
+  });
+
+  test("filterPages handles Object.prototype keys like constructor safely", () => {
+    expect(filterPages({ query: "constructor" })).toEqual([]);
+    expect(filterPages({ query: "toString" })).toEqual([]);
+  });
+
+  test("page, exact-destination, and model-settings caches invalidate when installCatalog runs under same locale", () => {
+    const prevStrings = globalThis.__cmuxStrings;
+    try {
+      // Prime all three caches before installing localized catalog entries.
+      installCatalog({ en: {} });
+      expect(filterPages({ query: "xuniquedevicestoken" })).toEqual([]);
+      expect(exactSettingsDestination("xunique cloud models", false)).toBeUndefined();
+      expect(modelSettingsMatches("xuniquepersonalmodels")).toEqual({ models: false, cloud: false });
+
+      // Installing a new English catalog under the same locale must invalidate all three caches.
+      installCatalog({
+        en: {
+          "settingsPage.search.devicesWords": "xuniquedevicestoken",
+          "settingsWindow.cloud.models.title": "xunique cloud models",
+          "settingsWindow.models.personal.title": "xuniquepersonalmodels",
+        },
+      });
+      expect(filterPages({ query: "xuniquedevicestoken" }).some((c) => c.id === "devices")).toBe(true);
+      expect(exactSettingsDestination("xunique cloud models", false)).toEqual({
+        section: "cloud",
+        card: CLOUD_MODELS_FOCUS,
+      });
+      expect(modelSettingsMatches("xuniquepersonalmodels")).toEqual({ models: true, cloud: true });
+    } finally {
+      globalThis.__cmuxStrings = prevStrings;
+      installCatalog(prevStrings ?? {});
+    }
   });
 });
 

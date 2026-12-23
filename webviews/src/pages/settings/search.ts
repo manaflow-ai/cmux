@@ -27,7 +27,7 @@ import {
   type Phase1CustomRowKey,
 } from "./phase1Overhaul";
 import { ROW_LEVELS } from "./rowLevelsData";
-import { english, locale, t, text } from "./strings";
+import { english, locale, stringsTable, t, text } from "./strings";
 import { releaseFlagOn } from "../../experiments/releaseFlags";
 import { releaseGated } from "./labsGates";
 
@@ -795,6 +795,8 @@ const PAGE_WORDS: Readonly<Record<string, string>> = {
 
 type PageSearchEntry = {
   locale: string;
+  strings: object;
+  englishStrings: Record<string, string> | undefined;
   display: string;
   raw: string;
   displayNormalized: string;
@@ -806,8 +808,17 @@ const pageSearchCache = new WeakMap<Category, PageSearchEntry>();
 
 function pageSearchEntry(category: Category): PageSearchEntry {
   const activeLocale = locale();
+  const activeStrings = stringsTable();
+  const activeEnglish = globalThis.__cmuxStrings?.en;
   const cached = pageSearchCache.get(category);
-  if (cached && cached.locale === activeLocale) return cached;
+  if (
+    cached &&
+    cached.locale === activeLocale &&
+    cached.strings === activeStrings &&
+    cached.englishStrings === activeEnglish
+  ) {
+    return cached;
+  }
   const wordsKey = PAGE_WORDS[category.id];
   const localized = text(category.title);
   const display = localized.toLowerCase();
@@ -817,6 +828,8 @@ function pageSearchEntry(category: Category): PageSearchEntry {
     : `${display}\n${raw}`;
   const entry: PageSearchEntry = {
     locale: activeLocale,
+    strings: activeStrings,
+    englishStrings: activeEnglish,
     display,
     raw,
     displayNormalized: queryTerms(localized).join(" "),
@@ -839,7 +852,7 @@ function scorePageEntry(entry: PageSearchEntry, terms: readonly string[], phrase
   for (let i = 0; i < terms.length; i += 1) {
     const term = terms[i]!;
     if (hasPrefix(tokens, term)) continue;
-    const alts = SYNONYMS[term];
+    const alts = Object.hasOwn(SYNONYMS, term) ? SYNONYMS[term] : undefined;
     let matched = false;
     if (alts) {
       for (let j = 0; j < alts.length; j += 1) {
@@ -901,15 +914,36 @@ export function filterPages({ query, devBuild = false }: Pick<ListFilter, "query
   return [];
 }
 
-let exactDestCache: { locale: string; cloud: string; cloudEn: string; models: string; modelsEn: string } | undefined;
+let exactDestCache:
+  | {
+      locale: string;
+      strings: object;
+      englishStrings: Record<string, string> | undefined;
+      cloud: string;
+      cloudEn: string;
+      models: string;
+      modelsEn: string;
+    }
+  | undefined;
 
 function exactDestTitles() {
   const activeLocale = locale();
-  if (exactDestCache && exactDestCache.locale === activeLocale) return exactDestCache;
+  const activeStrings = stringsTable();
+  const activeEnglish = globalThis.__cmuxStrings?.en;
+  if (
+    exactDestCache &&
+    exactDestCache.locale === activeLocale &&
+    exactDestCache.strings === activeStrings &&
+    exactDestCache.englishStrings === activeEnglish
+  ) {
+    return exactDestCache;
+  }
   const cloudKey = "settingsWindow.cloud.models.title";
   const modelsKey = "settingsWindow.models.personal.title";
   exactDestCache = {
     locale: activeLocale,
+    strings: activeStrings,
+    englishStrings: activeEnglish,
     cloud: queryTerms(t(cloudKey)).join(" "),
     cloudEn: queryTerms(english(cloudKey)).join(" "),
     models: queryTerms(t(modelsKey)).join(" "),
@@ -940,6 +974,8 @@ export function exactSettingsDestination(
 
 type ModelSettingsIndex = {
   locale: string;
+  strings: object;
+  englishStrings: Record<string, string> | undefined;
   modelTokens: string[];
   cloudTokens: string[];
   cloudTitleTerms: Set<string>;
@@ -950,7 +986,16 @@ let modelSettingsCache: ModelSettingsIndex | undefined;
 
 function modelSettingsIndex(): ModelSettingsIndex {
   const activeLocale = locale();
-  if (modelSettingsCache && modelSettingsCache.locale === activeLocale) return modelSettingsCache;
+  const activeStrings = stringsTable();
+  const activeEnglish = globalThis.__cmuxStrings?.en;
+  if (
+    modelSettingsCache &&
+    modelSettingsCache.locale === activeLocale &&
+    modelSettingsCache.strings === activeStrings &&
+    modelSettingsCache.englishStrings === activeEnglish
+  ) {
+    return modelSettingsCache;
+  }
   const title = categoryById("models").title;
   const shared: string[] = [
     text(title),
@@ -967,6 +1012,8 @@ function modelSettingsIndex(): ModelSettingsIndex {
   const cloudTitle = t("settingsWindow.cloud.models.title");
   modelSettingsCache = {
     locale: activeLocale,
+    strings: activeStrings,
+    englishStrings: activeEnglish,
     modelTokens: tokenize(modelsText),
     cloudTokens: tokenize(`${modelsText} ${cloudTitle}`),
     cloudTitleTerms: new Set(queryTerms(cloudTitle)),
