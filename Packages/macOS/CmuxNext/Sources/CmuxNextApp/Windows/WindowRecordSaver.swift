@@ -260,12 +260,17 @@ final class WindowRecordSaver {
     /// after a switch reads no pane.
     private func selectedTabs(window: WindowRegistry.Window, in registry: WindowRegistry) -> [String: String] {
         guard let services, let memory = owner?.states[window.id]?.selection else { return [:] }
-        let record = window.isOpen ? selectedTabsCache[window.id, default: TabSelectionRecord()] : TabSelectionRecord()
-        return record.tabs(
-            of: memory, workspaces: window.workspaceIDs, stores: services.machines.daemons.map(\.store),
-            workspace: { services.workspace(id: $0) },
-            // The registry names the first window that lists a workspace: this one's list only for another's.
-            lists: { registry.owner(of: $0) == window.id || window.workspaceIDs.contains($0) })
+        let stores = services.machines.daemons.map(\.store)
+        let workspace: (String) -> WorkspaceModel? = { services.workspace(id: $0) }
+        // The registry names the first window that lists a workspace: this one's list only for another's.
+        let lists: (String) -> Bool = { registry.owner(of: $0) == window.id || window.workspaceIDs.contains($0) }
+        if window.isOpen {
+            return selectedTabsCache[window.id, default: TabSelectionRecord()].tabs(
+                of: memory, workspaces: window.workspaceIDs, stores: stores, workspace: workspace, lists: lists)
+        }
+        var closed = TabSelectionRecord()
+        return closed.tabs(
+            of: memory, workspaces: window.workspaceIDs, stores: stores, workspace: workspace, lists: lists)
     }
 }
 
