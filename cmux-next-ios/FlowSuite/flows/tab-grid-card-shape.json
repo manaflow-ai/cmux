@@ -4,6 +4,9 @@
   "source": [
     "aziz:2026-12-22-tab-grid-card-height"
   ],
+  "kit": [
+    "CmuxMobileWorkspacesTests/TabGridCardShapeTests"
+  ],
   "ui": [
     "TabGridCardShapeUITests"
   ],
