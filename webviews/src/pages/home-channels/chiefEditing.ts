@@ -153,6 +153,8 @@ function sameSortedList(a: readonly string[], b: readonly string[]): boolean {
     if (sortedSame) return true;
     return hasComma ? sa.join() === sb.join() : false;
   }
+  if (alen === 0) return blen === 1 && b[0] === "";
+  if (blen === 0) return alen === 1 && a[0] === "";
   for (let i = 0; i < alen; i += 1) {
     if (a[i]!.includes(",")) return [...a].sort().join() === [...b].sort().join();
   }

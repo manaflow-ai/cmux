@@ -9,7 +9,13 @@ import {
 } from "../src/pages/settings/search";
 import { byMachine, folderName } from "../src/pages/chief-views/model";
 import type { ChiefAgent } from "../src/pages/chief-views/types";
-import { engineChange, parseBackends, parseHistory, revisionChanges } from "../src/pages/home-channels/chiefEditing";
+import {
+  engineChange,
+  parseBackends,
+  parseHistory,
+  revisionChanges,
+  type RevisionField,
+} from "../src/pages/home-channels/chiefEditing";
 import type { HomeChief } from "../src/pages/home-channels/types";
 import type { ModelCatalog } from "../src/agent-session/acpmux/modelCatalogData";
 
@@ -253,10 +259,64 @@ describe("perf-wave74: home-channels/chiefEditing", () => {
     // Different element
     b.tools = ["read", "write"];
     expect(revisionChanges(a, b)).toEqual(["tools"]);
-    // Adversarial comma edge case: matches original `[...x].sort().join()`
+    // Adversarial comma & empty-string edge cases: match original `[...x].sort().join()`
     a.tools = ["a,b", "c"];
     b.tools = ["a", "b,c"];
     expect(revisionChanges(a, b)).toEqual([]);
+    a.tools = [""];
+    b.tools = [];
+    expect(revisionChanges(a, b)).toEqual([]);
+    expect(revisionChanges(b, a)).toEqual([]);
+    a.tools = [""];
+    b.tools = ["", ""];
+    expect(revisionChanges(a, b)).toEqual(["tools"]);
+    a.tools = [","];
+    b.tools = ["", ""];
+    expect(revisionChanges(a, b)).toEqual([]);
+    // Randomized equivalence fuzz against original `[...x].sort().join()` and `join("/")`
+    const tokens = ["", ",", "a", "b", "a,b", "b,c", ",,", "x/y", "/", "claude", "codex"];
+    let seed = 0x51a7c0de;
+    const next = () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed;
+    };
+    const randList = () => {
+      const len = next() % 5;
+      const out: string[] = [];
+      for (let k = 0; k < len; k += 1) out.push(tokens[next() % tokens.length]!);
+      return out;
+    };
+    for (let i = 0; i < 1000; i += 1) {
+      const r1 = baseChief();
+      const r2 = baseChief();
+      r1.tools = randList();
+      r2.tools = randList();
+      r1.harnesses = randList();
+      r2.harnesses = randList();
+      r1.selfEdit = randList();
+      r2.selfEdit = randList();
+      r1.engine = {
+        harness: tokens[next() % tokens.length]!,
+        model: tokens[next() % tokens.length]!,
+        effort: tokens[next() % tokens.length]!,
+      };
+      r2.engine = {
+        harness: tokens[next() % tokens.length]!,
+        model: tokens[next() % tokens.length]!,
+        effort: tokens[next() % tokens.length]!,
+      };
+      const expected: RevisionField[] = [];
+      if ([...r1.tools].sort().join() !== [...r2.tools].sort().join()) expected.push("tools");
+      if ([...r1.harnesses].sort().join() !== [...r2.harnesses].sort().join()) expected.push("harnesses");
+      if (
+        [r1.engine.harness, r1.engine.model, r1.engine.effort].join("/") !==
+        [r2.engine.harness, r2.engine.model, r2.engine.effort].join("/")
+      ) {
+        expected.push("engine");
+      }
+      if ([...r1.selfEdit].sort().join() !== [...r2.selfEdit].sort().join()) expected.push("selfEdit");
+      expect(revisionChanges(r1, r2)).toEqual(expected);
+    }
     // Engine slash edge case + locked toggle
     const c = baseChief();
     const d = baseChief();
