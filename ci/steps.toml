@@ -5595,7 +5595,12 @@ mac_start=$(date +%s)
 udid="$(python3 -I scripts/ci/ios_sim_udid.py)"
 bundle="${RUNNER_TEMP:-$CI_TOOLS}/ios-sim.xcresult"
 rm -rf "$bundle"
-(cd cmux-next-ios/CmuxMobileKit && xcodebuild test -scheme CmuxMobileKit-Package -destination "id=$udid,arch=arm64" \
+# Swift Testing starts every test at once unless capped: uncapped, about 6,400 tests shared one main thread and the
+# waits, time limits and frame budgets failed a different set each run (run 51192632146: 13 failed tests, then 6). The
+# width is the cores, as every other kit run caps it (tests/test_ci_kit_test_width.py).
+(cd cmux-next-ios/CmuxMobileKit && \
+  TEST_RUNNER_SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH="${SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH:-$(sysctl -n hw.physicalcpu 2>/dev/null || echo 4)}" \
+  xcodebuild test -scheme CmuxMobileKit-Package -destination "id=$udid,arch=arm64" \
   -enableCodeCoverage NO -derivedDataPath "${CMUX_DERIVED_DATA_SLOT:-${RUNNER_TEMP:-$CI_TOOLS}/dd-ios-sim}" \
   CODE_SIGNING_ALLOWED=NO -quiet -skip-testing:CmuxMobileInstantPerfTests -resultBundlePath "$bundle") || sim=$?
 mac_seconds=$(( $(date +%s) - mac_start ))
@@ -5689,7 +5694,9 @@ mkdir -p "$out"
 bash scripts/ci/ios_link_ffi.sh 4
 udid="$(python3 -I scripts/ci/ios_sim_udid.py)"
 # Not -quiet: the report reads each test's result and its MATRIX lines.
-(cd cmux-next-ios/CmuxMobileKit && xcodebuild test -scheme CmuxMobileKit-Package -destination "id=$udid,arch=arm64" \
+(cd cmux-next-ios/CmuxMobileKit && \
+  TEST_RUNNER_SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH="${SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH:-$(sysctl -n hw.physicalcpu 2>/dev/null || echo 4)}" \
+  xcodebuild test -scheme CmuxMobileKit-Package -destination "id=$udid,arch=arm64" \
   -enableCodeCoverage NO -derivedDataPath "${CMUX_DERIVED_DATA_SLOT:-${RUNNER_TEMP:-$CI_TOOLS}/dd-ios-sim}" \
   CODE_SIGNING_ALLOWED=NO \
   -only-testing:CmuxMobileLiveTests/ConnectivityMatrixTests \

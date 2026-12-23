@@ -5,7 +5,9 @@ Swift Testing starts every test of a plan at once in one runner. On a 6-vCPU hos
 CmuxMobileLiveTests started together, over 700 took over 10 s, and the wall-clock tests (time limits, deadlines,
 waits) failed a different set each run (cmux#64037 ios-fast jobs 141226850864, 141191977023; other PRs' jobs
 141224894123, 141220344838). The cap is TEST_RUNNER_SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH (TEST_RUNNER_
-carries it into the simulator's test process). This test fails a new kit test invocation that forgets it.
+carries it into the simulator's test process). This test fails a new kit test invocation that forgets it, in
+scripts/ci/*.sh and in ci/steps.toml: the PR step ios-kit there ran uncapped while every other run was capped, because
+this scan read only the scripts (run 51192632146: 13 failed simulator tests, then 6 others on the same commit).
 
 The macOS `swift test` runs of the kit (ci/steps.toml's ios-kit-macos, the kit workflow, the Mac fallback rerun) take
 the same cap without the prefix, SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: uncapped on a loaded fleet Mac, a
@@ -87,12 +89,12 @@ def kit_swift_test_runs(path: Path) -> list[tuple[int, str, bool]]:
 class KitTestWidthTest(unittest.TestCase):
     def test_every_kit_test_run_caps_swift_testing_width(self) -> None:
         found, missing = 0, []
-        for path in sorted((ROOT / "scripts" / "ci").glob("*.sh")):
+        for path in [*sorted((ROOT / "scripts" / "ci").glob("*.sh")), ROOT / "ci" / "steps.toml"]:
             for line, cmd, capped in kit_test_runs(path):
                 found += 1
                 if not capped:
                     missing.append(f"{path.relative_to(ROOT)}:{line}: {cmd[:160]}")
-        self.assertGreaterEqual(found, 4, "the scan found fewer kit test runs than exist; the matcher broke")
+        self.assertGreaterEqual(found, 6, "the scan found fewer kit test runs than exist; the matcher broke")
         self.assertEqual(missing, [], f"set {CAP} (the cores) on these kit test runs:\n" + "\n".join(missing))
 
     def test_every_kit_swift_test_run_caps_swift_testing_width(self) -> None:
