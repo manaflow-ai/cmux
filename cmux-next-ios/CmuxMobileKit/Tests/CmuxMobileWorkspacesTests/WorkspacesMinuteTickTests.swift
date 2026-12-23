@@ -32,7 +32,12 @@ import UIKit
         (counts["ws.list.body"] ?? 0) + (counts["ws.row.body"] ?? 0)
     }
 
-    @Test func aMinuteTickRebuildsNoRowOfAListInATabThatIsNotSelected() throws {
+    /// On iOS 27: this process has no window scene, and there iOS 26.5 never tells the hosted list
+    /// that it left the screen at the first tab switch (20 s waited). In the app iOS 26.5 does, on
+    /// every switch: `WorkspacesListClockUITests` checks it there.
+    @Test(.enabled(if: ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27,
+                   "iOS 26 reports no first tab switch to a list hosted without a window scene"))
+    func aMinuteTickRebuildsNoRowOfAListInATabThatIsNotSelected() throws {
         SurfaceMinuteClock.workspaces.hideAll()
         let store = AppStore.mock()
         let creator = WorkspaceCreator(store: store, backend: MockWorkspaceCreationBackend(latency: .zero))
