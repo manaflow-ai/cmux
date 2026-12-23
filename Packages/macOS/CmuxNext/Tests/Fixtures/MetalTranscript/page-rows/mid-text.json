@@ -88,6 +88,19 @@
          "v": 0,
          "k": "prompt",
          "text": "Write the garden guide.",
+         "buttons": [
+          {
+           "id": "copy",
+           "icon": "action.copy",
+           "label": "Copy"
+          },
+          {
+           "id": "bookmark",
+           "icon": "tabgroup.save",
+           "label": "Bookmark this turn"
+          }
+         ],
+         "at": 1795237201000,
          "seq": 1
         },
         {
@@ -188,6 +201,19 @@
          "v": 0,
          "k": "prompt",
          "text": "Also add the pond",
+         "buttons": [
+          {
+           "id": "copy",
+           "icon": "action.copy",
+           "label": "Copy"
+          },
+          {
+           "id": "bookmark",
+           "icon": "tabgroup.save",
+           "label": "Bookmark this turn"
+          }
+         ],
+         "at": 1795237202000,
          "seq": 5,
          "above": 32
         },
@@ -222,18 +248,35 @@
       },
       {
        "op": "splice",
-       "at": 4,
-       "remove": 0,
+       "at": 3,
+       "remove": 1,
        "rows": [
         {
+         "id": "user-5",
+         "v": 1,
+         "k": "prompt",
+         "text": "Also add the pond",
+         "buttons": [
+          {
+           "id": "b0",
+           "label": "Copy",
+           "icon": "action.copy"
+          }
+         ],
+         "seq": 5,
+         "above": 32
+        },
+        {
+         "id": "user-5:waits",
          "k": "note",
          "label": "Send now",
+         "look": "send",
          "toggle": "b1",
          "trailing": true,
          "quiet": true,
          "above": 8,
-         "id": "user-5#2",
          "v": 0,
+         "row": "user-5",
          "seq": 5
         }
        ]
@@ -431,7 +474,7 @@
       {
        "op": "splice",
        "at": 1,
-       "remove": 2,
+       "remove": 5,
        "rows": [
         {
          "id": "assistant-s-1",
@@ -445,6 +488,7 @@
          "id": "superseded-steer-5",
          "v": 0,
          "k": "footer",
+         "at": 1795237201700,
          "buttons": [
           {
            "id": "copy",
@@ -453,14 +497,28 @@
           }
          ],
          "above": 8
-        }
-       ]
-      },
-      {
-       "op": "splice",
-       "at": 4,
-       "remove": 2,
-       "rows": [
+        },
+        {
+         "id": "user-5",
+         "v": 2,
+         "k": "prompt",
+         "text": "Also add the pond",
+         "buttons": [
+          {
+           "id": "copy",
+           "icon": "action.copy",
+           "label": "Copy"
+          },
+          {
+           "id": "bookmark",
+           "icon": "tabgroup.save",
+           "label": "Bookmark this turn"
+          }
+         ],
+         "at": 1795237202000,
+         "seq": 5,
+         "above": 32
+        },
         {
          "id": "assistant-s-2",
          "v": 0,
@@ -473,6 +531,7 @@
          "id": "summary-turn-1",
          "v": 0,
          "k": "footer",
+         "at": 1795237203680,
          "buttons": [
           {
            "id": "copy",

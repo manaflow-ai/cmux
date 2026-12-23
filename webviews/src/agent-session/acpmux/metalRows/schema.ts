@@ -17,7 +17,22 @@ export type MetalClock = {
   from?: number;
 };
 
-export type MetalButton = { id: string; label: string; icon?: string; primary?: true; disabled?: true };
+/** "3 new messages", and "New" for a place too narrow for that. */
+export type MetalNews = { label: string; word: string };
+
+export type MetalButton = {
+  id: string;
+  label: string;
+  icon?: string;
+  primary?: true;
+  disabled?: true;
+  /** Its tooltip: a second line under `label`, and of a `disabled` one why it cannot be pressed, in place of `label`. */
+  tip?: string;
+  /** It is set now: a bookmark, a pin, the message being read aloud. */
+  on?: true;
+  /** It opens a menu: its press says where the app has it. */
+  menu?: true;
+};
 
 /**
  * - `prompt`: the person's bubble; `date` is the timestamp line over it, `over` what it sent, between them. No `text` and no
@@ -37,7 +52,7 @@ export type MetalButton = { id: string; label: string; icon?: string; primary?: 
  * - `edit`: an edited-files card; open, each of its files is a `diff` row under it (`joins`).
  * - `error`: a failed turn's card; `text` is its raw error.
  * - `received`: another agent's message line; `body` is its opened words, Markdown as a `text`'s are.
- * - `footer`: a turn's buttons.
+ * - `footer`: a turn's buttons. `quiet`: it has no line, and they come over the gap under the row above it.
  * - `note`: any other row's words.
  * - `end`: the room under the last row.
  */
@@ -136,9 +151,11 @@ export type MetalRow = {
    * How a `field`'s value is drawn: `prose` wraps, `value` is one word or number, `tree` is indented JSON, `markdown` is
    * Markdown, its `md` with it. A `result` with `markdown` is Markdown's source; without it, it is an output's text.
    * Of a `note` at an opened server call's cards: `name` is the call's own over them, `raw` the line under them that opens
-   * the call as it came, a `text`.
+   * the call as it came, a `text`. Of one under a prompt: `send` is its Send now, whatever it says, at the bubble's edge.
+   * `new` is the line over what came since the reader looked, a rule in the accent with `label` at its end, or `word` where that
+   * has no room.
    */
-  look?: "prose" | "value" | "tree" | "markdown" | "name" | "raw";
+  look?: "prose" | "value" | "tree" | "markdown" | "name" | "raw" | "send" | "new";
   /** Of an output with `markdown`: the words of the line under its card that shows its `text` in place of its `md`, `wrap` then
    * being its Wrap lines. Which of the two shows is the app's to keep. */
   raw?: string;
@@ -149,12 +166,17 @@ export type MetalRow = {
   wrap?: boolean;
   /** A picture the call returned, as a data URL: a chip at the line's end, whole once open. */
   image?: string;
+  /** Of a `prompt`, the row under its bubble, which shows under the pointer. */
   buttons?: MetalButton[];
+  /** A `footer` or a `note` that takes no room: it is in the gap under the row over it. */
+  quiet?: true;
   date?: string;
+  /** Of a `head`: what came since the reader looked begins with it. Its rule is in the accent, and this is at its end. */
+  news?: MetalNews;
+  /** A `prompt` is open for typing: in its bubble's place is an empty box `h` tall, which the page's own editor stands over. */
+  editing?: { h: number };
   /** A `note` or an `error` under a prompt's bubble, at its right edge: how it was sent, its Send now, or why it was not. */
   trailing?: true;
-  /** It takes no room: it is in the gap under the row over it. */
-  quiet?: true;
   /** A `diff` or a `field` in the card of the row above it, and one that another follows in the same card. */
   joins?: true;
   more?: true;
@@ -166,6 +188,7 @@ export type MetalRow = {
   alone?: true;
   shown?: true;
   tone?: number;
+  /** When a `received` came, a `prompt` was sent or a turn ended, in epoch ms: its age is said by its buttons. */
   at?: number;
   /** Of a `line` or a `note`: the part of its `label` that Find reads, from and to. The rest, and any other line, says what is
    * under it in short, which Find leaves out (`data-find-skip`). */

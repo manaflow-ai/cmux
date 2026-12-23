@@ -3478,6 +3478,19 @@
     "id": "prompt",
     "v": 0,
     "k": "prompt",
+    "buttons": [
+     {
+      "id": "copy",
+      "icon": "action.copy",
+      "label": "Copy"
+     },
+     {
+      "id": "bookmark",
+      "icon": "tabgroup.save",
+      "label": "Bookmark this turn"
+     }
+    ],
+    "at": 1795237201000,
     "md": [
      {
       "b": "p",
@@ -3575,6 +3588,19 @@
     "id": "a link in its words",
     "v": 0,
     "k": "prompt",
+    "buttons": [
+     {
+      "id": "copy",
+      "icon": "action.copy",
+      "label": "Copy"
+     },
+     {
+      "id": "bookmark",
+      "icon": "tabgroup.save",
+      "label": "Bookmark this turn"
+     }
+    ],
+    "at": 1795237201000,
     "md": [
      {
       "b": "w",
@@ -3598,6 +3624,19 @@
     "id": "a picture in its words",
     "v": 0,
     "k": "prompt",
+    "buttons": [
+     {
+      "id": "copy",
+      "icon": "action.copy",
+      "label": "Copy"
+     },
+     {
+      "id": "bookmark",
+      "icon": "tabgroup.save",
+      "label": "Bookmark this turn"
+     }
+    ],
+    "at": 1795237203230,
     "md": [
      {
       "b": "w",
@@ -3628,6 +3667,19 @@
     "id": "a picture by its Markdown",
     "v": 0,
     "k": "prompt",
+    "buttons": [
+     {
+      "id": "copy",
+      "icon": "action.copy",
+      "label": "Copy"
+     },
+     {
+      "id": "bookmark",
+      "icon": "tabgroup.save",
+      "label": "Bookmark this turn"
+     }
+    ],
+    "at": 1795237205460,
     "md": [
      {
       "b": "p",
@@ -3668,6 +3720,19 @@
     "id": "pictures beside its words",
     "v": 0,
     "k": "prompt",
+    "buttons": [
+     {
+      "id": "copy",
+      "icon": "action.copy",
+      "label": "Copy"
+     },
+     {
+      "id": "bookmark",
+      "icon": "tabgroup.save",
+      "label": "Bookmark this turn"
+     }
+    ],
+    "at": 1795237207690,
     "md": [
      {
       "b": "w",
@@ -3706,6 +3771,19 @@
     "id": "pictures and no words",
     "v": 0,
     "k": "prompt",
+    "buttons": [
+     {
+      "id": "copy",
+      "icon": "action.copy",
+      "label": "Copy"
+     },
+     {
+      "id": "bookmark",
+      "icon": "tabgroup.save",
+      "label": "Bookmark this turn"
+     }
+    ],
+    "at": 1795237209920,
     "over": [
      {
       "look": "placed",
@@ -3739,6 +3817,19 @@
     "id": "a picture of no known size",
     "v": 0,
     "k": "prompt",
+    "buttons": [
+     {
+      "id": "copy",
+      "icon": "action.copy",
+      "label": "Copy"
+     },
+     {
+      "id": "bookmark",
+      "icon": "tabgroup.save",
+      "label": "Bookmark this turn"
+     }
+    ],
+    "at": 1795237212150,
     "md": [
      {
       "b": "w",
@@ -3769,6 +3860,19 @@
     "id": "files in its words",
     "v": 0,
     "k": "prompt",
+    "buttons": [
+     {
+      "id": "copy",
+      "icon": "action.copy",
+      "label": "Copy"
+     },
+     {
+      "id": "bookmark",
+      "icon": "tabgroup.save",
+      "label": "Bookmark this turn"
+     }
+    ],
+    "at": 1795237214380,
     "md": [
      {
       "b": "w",
@@ -3834,6 +3938,19 @@
     "id": "files beside its words",
     "v": 0,
     "k": "prompt",
+    "buttons": [
+     {
+      "id": "copy",
+      "icon": "action.copy",
+      "label": "Copy"
+     },
+     {
+      "id": "bookmark",
+      "icon": "tabgroup.save",
+      "label": "Bookmark this turn"
+     }
+    ],
+    "at": 1795237216610,
     "md": [
      {
       "b": "w",
@@ -3871,6 +3988,19 @@
     "id": "a file and no words",
     "v": 0,
     "k": "prompt",
+    "buttons": [
+     {
+      "id": "copy",
+      "icon": "action.copy",
+      "label": "Copy"
+     },
+     {
+      "id": "bookmark",
+      "icon": "tabgroup.save",
+      "label": "Bookmark this turn"
+     }
+    ],
+    "at": 1795237218840,
     "over": [
      {
       "look": "placed",
@@ -3895,6 +4025,19 @@
     "id": "a text file with no file behind it",
     "v": 0,
     "k": "prompt",
+    "buttons": [
+     {
+      "id": "copy",
+      "icon": "action.copy",
+      "label": "Copy"
+     },
+     {
+      "id": "bookmark",
+      "icon": "tabgroup.save",
+      "label": "Bookmark this turn"
+     }
+    ],
+    "at": 1795237221070,
     "md": [
      {
       "b": "w",
@@ -3925,6 +4068,19 @@
     "id": "an image by its file's link",
     "v": 0,
     "k": "prompt",
+    "buttons": [
+     {
+      "id": "copy",
+      "icon": "action.copy",
+      "label": "Copy"
+     },
+     {
+      "id": "bookmark",
+      "icon": "tabgroup.save",
+      "label": "Bookmark this turn"
+     }
+    ],
+    "at": 1795237223300,
     "md": [
      {
       "b": "w",
@@ -3955,6 +4111,19 @@
     "id": "a clip in its words",
     "v": 0,
     "k": "prompt",
+    "buttons": [
+     {
+      "id": "copy",
+      "icon": "action.copy",
+      "label": "Copy"
+     },
+     {
+      "id": "bookmark",
+      "icon": "tabgroup.save",
+      "label": "Bookmark this turn"
+     }
+    ],
+    "at": 1795237225530,
     "md": [
      {
       "b": "w",
@@ -3987,6 +4156,19 @@
     "id": "a clip with no frame",
     "v": 0,
     "k": "prompt",
+    "buttons": [
+     {
+      "id": "copy",
+      "icon": "action.copy",
+      "label": "Copy"
+     },
+     {
+      "id": "bookmark",
+      "icon": "tabgroup.save",
+      "label": "Bookmark this turn"
+     }
+    ],
+    "at": 1795237227760,
     "md": [
      {
       "b": "w",
@@ -4017,6 +4199,19 @@
     "id": "a pick on a page",
     "v": 0,
     "k": "prompt",
+    "buttons": [
+     {
+      "id": "copy",
+      "icon": "action.copy",
+      "label": "Copy"
+     },
+     {
+      "id": "bookmark",
+      "icon": "tabgroup.save",
+      "label": "Bookmark this turn"
+     }
+    ],
+    "at": 1795237229990,
     "md": [
      {
       "b": "w",
@@ -4051,6 +4246,19 @@
     "id": "a pick in the browser",
     "v": 0,
     "k": "prompt",
+    "buttons": [
+     {
+      "id": "copy",
+      "icon": "action.copy",
+      "label": "Copy"
+     },
+     {
+      "id": "bookmark",
+      "icon": "tabgroup.save",
+      "label": "Bookmark this turn"
+     }
+    ],
+    "at": 1795237232220,
     "md": [
      {
       "b": "strip",
@@ -4076,6 +4284,19 @@
     "id": "another agent's paste",
     "v": 0,
     "k": "prompt",
+    "buttons": [
+     {
+      "id": "copy",
+      "icon": "action.copy",
+      "label": "Copy"
+     },
+     {
+      "id": "bookmark",
+      "icon": "tabgroup.save",
+      "label": "Bookmark this turn"
+     }
+    ],
+    "at": 1795237234450,
     "md": [
      {
       "b": "w",
@@ -4101,6 +4322,19 @@
     "id": "annotations with it",
     "v": 0,
     "k": "prompt",
+    "buttons": [
+     {
+      "id": "copy",
+      "icon": "action.copy",
+      "label": "Copy"
+     },
+     {
+      "id": "bookmark",
+      "icon": "tabgroup.save",
+      "label": "Bookmark this turn"
+     }
+    ],
+    "at": 1795237236680,
     "text": "Water both.",
     "over": [
      {
@@ -4368,6 +4602,19 @@
         "id": "user-1",
         "v": 0,
         "k": "prompt",
+        "buttons": [
+         {
+          "id": "copy",
+          "icon": "action.copy",
+          "label": "Copy"
+         },
+         {
+          "id": "bookmark",
+          "icon": "tabgroup.save",
+          "label": "Bookmark this turn"
+         }
+        ],
+        "at": 1795237201000,
         "seq": 1,
         "text": "What is the plan?"
        },
@@ -4740,6 +4987,7 @@
         "id": "summary-turn-1",
         "v": 0,
         "k": "footer",
+        "at": 1795237202520,
         "buttons": [
          {
           "id": "copy",
@@ -4761,6 +5009,19 @@
     "id": "user-1",
     "v": 0,
     "k": "prompt",
+    "buttons": [
+     {
+      "id": "copy",
+      "icon": "action.copy",
+      "label": "Copy"
+     },
+     {
+      "id": "bookmark",
+      "icon": "tabgroup.save",
+      "label": "Bookmark this turn"
+     }
+    ],
+    "at": 1795237201000,
     "seq": 1,
     "text": "What is the plan?"
    },
@@ -4875,6 +5136,7 @@
     "id": "summary-turn-1",
     "v": 0,
     "k": "footer",
+    "at": 1795237202520,
     "buttons": [
      {
       "id": "copy",

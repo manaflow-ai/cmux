@@ -25,7 +25,7 @@
 //   it back. A quiet mark has none.
 //
 // Every shape, colour and motion is a token (unread.css; check-design-tokens.ts TOKEN_ONLY_FILES).
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 import { experimentArm } from "../../../experiments/experiment";
 import { ContextMenu, type ContextMenuItem } from "../../../ui/ContextMenu";
 import { setUnreadBannerMode, useUnreadBannerMode } from "../chatDisplay";
@@ -33,10 +33,8 @@ import { useT } from "../i18n";
 import type { AcpmuxSince } from "../model";
 import { RecapNote } from "./RecapNote";
 import { ArrowDown, ChevronLeft, ChevronRight } from "./icons";
-import { pageAttention } from "../attention";
 import {
   bannerShown,
-  dissipateUnread,
   markUnreadRead,
   noteUnreadMounted,
   noteUnreadSide,
@@ -48,6 +46,7 @@ import {
   type UnreadBannerMode,
 } from "./unreadState";
 import { sinceLook } from "./sinceLook.experiment";
+import { SINCE_DWELL_MS, useDissipate } from "./unreadDwell";
 import "./unread.css";
 import { intl } from "../../../ui/intl";
 import { newMessagesLabel, shownCount } from "./newMessagesLabel";
@@ -61,7 +60,8 @@ const useUnreadView = () => useSyncExternalStore(subscribeUnread, readUnread, re
 function useSinceObserver(mark: string, inPlace: boolean) {
   return useCallback(
     (node: HTMLElement | null) => {
-      if (!node) return;
+      // One drawn off the page, for the app's transcript (metalRows/CapturedRow.tsx), is nowhere to the reader.
+      if (!node?.isConnected) return;
       const root = node.closest(".acpmux-scroll");
       const target = node.querySelector(".cv-since__line") ?? node;
       noteUnreadMounted(mark);
@@ -82,50 +82,6 @@ function useSinceObserver(mark: string, inPlace: boolean) {
     },
     [mark, inPlace],
   );
-}
-
-/// How long the line stays on screen to a reader at the pane before it dissipates: long enough to
-/// see where they left off, short enough that it is gone by the time they read on.
-export const SINCE_DWELL_MS = 3000;
-
-/// Whether a reader is at the pane: the page shows, its window has focus and their hand was on it
-/// lately (attention.ts). Unfocused or away, the line holds.
-function readerAtPane(): boolean {
-  if (typeof document === "undefined") return false;
-  return document.visibilityState !== "hidden" && document.hasFocus() && (pageAttention()?.present() ?? true);
-}
-
-/// Follows `readerAtPane` while `on`: the page's visibility, the window's focus and the reader's
-/// attention. Nothing is listened to while the line is not on screen.
-function useReaderAtPane(on: boolean): boolean {
-  const [here, setHere] = useState(false);
-  useEffect(() => {
-    if (!on) return undefined;
-    const check = () => setHere(readerAtPane());
-    check();
-    const attention = pageAttention()?.subscribe(check);
-    window.addEventListener("focus", check);
-    window.addEventListener("blur", check);
-    document.addEventListener("visibilitychange", check);
-    return () => {
-      attention?.();
-      window.removeEventListener("focus", check);
-      window.removeEventListener("blur", check);
-      document.removeEventListener("visibilitychange", check);
-    };
-  }, [on]);
-  return on && here;
-}
-
-/// Dissipates the line once it has been on screen to a reader at the pane for SINCE_DWELL_MS. The
-/// clock starts over when they look away, unfocus the window or scroll it off.
-function useDissipate(mark: string, onScreen: boolean, dwellMs: number): void {
-  const here = useReaderAtPane(onScreen);
-  useEffect(() => {
-    if (!here) return undefined;
-    const timer = setTimeout(() => dissipateUnread(mark), dwellMs);
-    return () => clearTimeout(timer);
-  }, [here, mark, dwellMs]);
 }
 
 /// How the line is drawn (sinceLook.experiment.ts); the gallery compares them.

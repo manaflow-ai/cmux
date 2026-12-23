@@ -324,6 +324,19 @@
          "v": 0,
          "k": "prompt",
          "text": "Move the beds.",
+         "buttons": [
+          {
+           "id": "copy",
+           "icon": "action.copy",
+           "label": "Copy"
+          },
+          {
+           "id": "bookmark",
+           "icon": "tabgroup.save",
+           "label": "Bookmark this turn"
+          }
+         ],
+         "at": 1795237201000,
          "seq": 1
         },
         {
@@ -366,6 +379,7 @@
          "id": "summary-turn-1",
          "v": 0,
          "k": "footer",
+         "at": 1795237205760,
          "buttons": [
           {
            "id": "copy",

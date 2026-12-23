@@ -160,7 +160,7 @@ test("what stands under a message says how far under it, and whether the row und
   const text = "Water the beds.";
   const waiting = { steer: "waiting", steerPromptId: "s-1" } as const;
   const from = { promptId: "s", harness: "claude", label: "Shed desk", sessionId: "s-1", confirmed: false };
-  const rows = [
+  let rows = [
     row("cli", "user", { text, viaCli: "gate", agentText: { from: "Fern" }, status: "Starting" }),
     row("desk", "user", { text, viaCli: "gate", sentFrom: from, status: "Starting" } as Partial<AcpmuxRow>),
     row("refused", "user", { text, failed: true, error: "The tap is shut.", viaCli: "gate" }),
@@ -196,7 +196,7 @@ test("what stands under a message says how far under it, and whether the row und
   expect(under("picture")).toEqual([["note: Send now", 6, undefined]]);
   // A note keeps its name once its message is read.
   const [note] = app.filter((one) => one.row === "waits");
-  rows[3] = { ...rows[3]!, version: 2, steer: undefined };
+  rows = rows.map((one) => (one.id === "waits" ? { ...one, version: 2, steer: undefined } : one));
   const read = await open.at(scenario.steps.length - 1, 12);
   expect(read.filter((one) => one.row === "waits").map(({ id }) => id)).toEqual([note!.id]);
 });

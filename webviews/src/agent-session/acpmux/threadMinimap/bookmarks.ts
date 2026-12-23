@@ -176,9 +176,14 @@ export function useBookmarks(
   return {
     marks: shown,
     toggle: (seq) => {
-      if (sessionId && transport) toggleWith(transport, sessionId, seq, !shown.has(seq));
+      if (sessionId) toggleMark(sessionId, seq);
     },
   };
+}
+
+/// Marks record `seq` of the session, or takes its mark off.
+export function toggleMark(sessionId: string, seq: number): void {
+  if (transport) toggleWith(transport, sessionId, seq, !(marks.get(sessionId) ?? NONE).has(seq));
 }
 
 function subscribe(listener: () => void): () => void {

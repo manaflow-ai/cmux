@@ -44,17 +44,24 @@ function overAll({ rows, end }: Older): Room[] {
   return found.slice(0, 2).map((row, at) => ({ row, mark: gridMark(row, found[at + 1], found[at + 2]) }));
 }
 
+/** Where in a gap the middle of a date is, and of the unread line; the two share it (conversation.css `.cv-date-line`). */
+const IN_GAP: Record<string, readonly [alone: number, shared: number]> = {
+  [DATE]: [1 / 2, 1 / 4],
+  [SINCE_DIVIDER]: [1 / 2, 3 / 4],
+};
+
 /** Where its words stand in the gap over `next`, if one is under it; whether they stood elsewhere. */
-function hang(piece: Spaced, gap?: number, next?: AcpmuxRow): boolean {
-  const at = piece.row.kind === DATE ? 0 : piece.rows.length - 1;
+function hang(piece: Spaced, gap?: number, next?: AcpmuxRow, shared = false): boolean {
+  const place = standsInGap(piece.row) ? IN_GAP[piece.row.kind] : undefined;
+  const at = place ? 0 : piece.rows.length - 1;
   const row = piece.rows[at];
   if (row?.k !== "note" || !row.quiet) return false;
-  // A date is in the middle, its line 16 tall. A waiting prompt's buttons are 28, in the middle of a turn's gap, or of a
+  // A line of words is 16 tall. A waiting prompt's buttons are 28, in the middle of a turn's gap, or of a
   // block's over a running turn's line, whatever gap that has (conversation.css `.acpmux-row--before-indicator`).
-  const date = gap === undefined ? undefined : gap / 2 - 8;
-  const above = at === 0 ? date : next && rowMark(next) === MARK_INDICATOR ? 4 : 8;
+  const line = place && gap !== undefined ? gap * place[shared ? 1 : 0] - 8 : undefined;
+  const above = place ? line : next && rowMark(next) === MARK_INDICATOR ? 4 : 8;
   if (row.above === above) return false;
-  if (at === 0) piece.above = above;
+  if (place) piece.above = above;
   piece.rows = piece.rows.map((one) => (one === row ? lifted(row, above) : one));
   return true;
 }
@@ -70,11 +77,15 @@ function over(pieces: readonly Spaced[], at: number, older: Older): Over {
 function put(piece: Spaced, above: Over): Over {
   const [last, before] = above;
   const room = takesRoom(piece);
-  if (!room && piece.row.kind === DATE) return above;
+  if (!room && standsInGap(piece.row)) return above;
   piece.mark = room ? gridMark(piece.row, last?.row, before?.row) : undefined;
   piece.above = room && last ? transcriptGap(last.mark!, piece.mark!) * transcriptGapScale() : undefined;
-  const [first] = piece.rows;
-  if (first && first.above !== piece.above) piece.rows = [lifted(first, piece.above), ...piece.rows.slice(1)];
+  const [first, second] = piece.rows;
+  // The words over a recap are in the gap over its card, and end 4 over that (unread.css `[data-recap]`).
+  const words = second && first?.look === "new";
+  const aboves = words ? [piece.above === undefined ? undefined : piece.above - 20, piece.above] : [piece.above];
+  if (first && aboves.some((above, at) => piece.rows[at]!.above !== above))
+    piece.rows = piece.rows.map((row, at) => (at < aboves.length ? lifted(row, aboves[at]) : row));
   return room ? [piece, last] : above;
 }
 
@@ -99,7 +110,9 @@ export function spaced<One extends Spaced>(
       hung.push(piece);
       return false;
     }
-    const moved = hung.filter((one) => hang(one, piece.above, piece.row));
+    const lines = hung.filter((one) => standsInGap(one.row) && one.rows.length > 0);
+    const shared = lines.length > 1 || (lines[0]?.row.kind === SINCE_DIVIDER && piece.rows[0]?.date !== undefined);
+    const moved = hung.filter((one) => hang(one, piece.above, piece.row, shared));
     hung = [piece];
     return moved.length > 0;
   };

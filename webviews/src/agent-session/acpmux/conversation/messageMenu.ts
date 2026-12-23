@@ -435,6 +435,35 @@ export function openReportedImage(): boolean {
   return Boolean(image);
 }
 
+/// What a right-click is on: a row, the text selected there, the part, a picture and what a click on it opens.
+export type Pointed = {
+  rowId?: string | null;
+  selection?: string;
+  part?: MenuPart;
+  opens?: HTMLElement;
+  picture?: HTMLImageElement;
+};
+
+function reportOf({ rowId, selection, part: pointed, opens, picture }: Pointed): MessageMenuReport | null {
+  const message = (rowId && source?.(rowId)) || undefined;
+  reportedImage = opens;
+  reportedPicture = picture && (picture.currentSrc || picture.getAttribute("src")) ? picture : undefined;
+  // A selection stands for the part under it, except a link: WebKit selects on right-click, and a link keeps Open Link
+  // and Copy Link (Leo, 2026-11-09: "feel like this should have a copy link button").
+  const part = !selection ? pointed : pointed?.link ? { link: pointed.link } : undefined;
+  if (!message && !selection && !reportedImage && !reportedPicture && !part) return null;
+  return {
+    ...message,
+    ...(selection ? { selection } : {}),
+    ...(reportedImage ? { openImage: true as const } : {}),
+    ...(reportedPicture ? { image: true as const } : {}),
+    ...(part ? { part } : {}),
+  };
+}
+
+/// Reports a right-click in the app's own transcript as one here is, for the menu it opens next (metalRows/rightClick.ts).
+export const reportPointed = (pointed: Pointed): void => menuHandler()?.postMessage(reportOf(pointed));
+
 /// Reports the message under the pointer on every `contextmenu` in `doc` (capture, so a row that
 /// stops the event still reports). Returns the remover.
 export function installMessageMenuReporter(
@@ -447,26 +476,10 @@ export function installMessageMenuReporter(
     // A read-only transcript (a guest's) has no owner menu: report nothing from inside it.
     if (target?.closest?.("[data-read-only-transcript]")) return;
     const rowId = target?.closest?.("[data-row-id]")?.getAttribute("data-row-id");
-    const message = (rowId && source?.(rowId)) || undefined;
-    reportedImage = target?.closest?.<HTMLElement>("[data-open-image]") ?? undefined;
-    const picture = reportedImage?.querySelector("img") ?? target?.closest?.("img") ?? undefined;
-    reportedPicture = picture && (picture.currentSrc || picture.getAttribute("src")) ? picture : undefined;
-    const selection = selectionAt(doc, target);
-    // A selection stands for the part under it, except a link: WebKit selects on right-click, and a link keeps Open Link
-    // and Copy Link (Leo, 2026-11-09: "feel like this should have a copy link button").
-    const pointed = menuPartAt(target);
-    const part = !selection ? pointed : pointed?.link ? { link: pointed.link } : undefined;
-    const body: MessageMenuReport | null =
-      message || selection || reportedImage || reportedPicture || part
-        ? {
-            ...message,
-            ...(selection ? { selection } : {}),
-            ...(reportedImage ? { openImage: true as const } : {}),
-            ...(reportedPicture ? { image: true as const } : {}),
-            ...(part ? { part } : {}),
-          }
-        : null;
-    handler()?.postMessage(body);
+    const opens = target?.closest?.<HTMLElement>("[data-open-image]") ?? undefined;
+    const picture = opens?.querySelector("img") ?? target?.closest?.("img") ?? undefined;
+    const part = menuPartAt(target);
+    handler()?.postMessage(reportOf({ rowId, selection: selectionAt(doc, target), part, opens, picture }));
   };
   const closed = (event: Event) => {
     if ((event as CustomEvent<unknown>).detail === openPopup?.id) clearMessagePopup();

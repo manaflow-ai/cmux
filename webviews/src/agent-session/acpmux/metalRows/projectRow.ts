@@ -22,17 +22,19 @@ import {
 } from "../conversation/turns";
 import { isVisiblyEmptyMessage } from "../conversation/visibleMessage";
 import { workedLine } from "../conversation/workedLine.experiment";
-import { forkWithFeedback } from "../conversation/messageActionsModel";
 import { canReadAloud, readAloud } from "../conversation/readAloud";
-import { hasMessageMenuHost } from "../conversation/messageMenu";
-import { onlyQuietThoughts, type AcpmuxRow } from "../model";
+import { hasMessageMenuHost, openMessageMenu } from "../conversation/messageMenu";
+import { hasPromptActions } from "../conversation/promptActions";
+import { onlyQuietThoughts, SINCE_DIVIDER, type AcpmuxRow } from "../model";
 import { copyMarkdownResult } from "../richClipboard";
 import { rowKind } from "../virtualTranscriptModel";
+import { addFork, addMark, Buttons, promptButtons } from "./actions";
+import { standIn } from "./appRect";
 import { nothing, pressShown, TOGGLE, type Drawn, type MetalEnv } from "./drawn";
 import { drawWords } from "./promptWords";
 import { projectTools } from "./projectTools";
 import { noteUnder } from "./readRow";
-import type { MetalButton, MetalRow } from "./schema";
+import type { MetalNews, MetalRow } from "./schema";
 
 const rows = (...parts: MetalRow[]): Drawn => ({ parts, press: new Map() });
 
@@ -43,7 +45,13 @@ export const isBubble = (row: AcpmuxRow | undefined): boolean =>
   !isVisiblyEmptyMessage(row);
 
 /** `date`: the date row right before a bubble, drawn as part of it. */
-export function projectRow(row: AcpmuxRow, env: MetalEnv, date?: AcpmuxRow): Drawn | undefined {
+/** `date`: the one over a prompt; `news`: what the unread line `row` says, `own` right under a message of the person's. */
+export function projectRow(
+  row: AcpmuxRow,
+  env: MetalEnv,
+  date?: AcpmuxRow,
+  news?: MetalNews & { own: boolean },
+): Drawn | undefined {
   switch (rowKind(row)) {
     case "user":
       return prompt(row, env, date);
@@ -55,6 +63,8 @@ export function projectRow(row: AcpmuxRow, env: MetalEnv, date?: AcpmuxRow): Dra
       return hasTimestamp(row.at)
         ? rows({ id: row.id, v: 0, k: "note", quiet: true, date: dateText(row, env) })
         : nothing();
+    case SINCE_DIVIDER:
+      return since(row, news);
     case WORKED:
       return row.turnPhase === "running" ? running(row, env) : worked(row, env);
     case WORKING:
@@ -64,6 +74,27 @@ export function projectRow(row: AcpmuxRow, env: MetalEnv, date?: AcpmuxRow): Dra
     default:
       return undefined;
   }
+}
+
+/** The unread line while it shows, and the recap of what came under it, read from its card. */
+function since(row: AcpmuxRow, news: (MetalNews & { own: boolean }) | undefined): Drawn {
+  const { id, since } = row;
+  const parts: Drawn["parts"] = [];
+  if (news) {
+    const { own, label, word } = news;
+    parts.push({
+      id: `${id}:new`,
+      v: 0,
+      k: "note",
+      look: "new",
+      quiet: true,
+      label,
+      word,
+      ...(own && { trailing: true }),
+    });
+  }
+  if (since?.recap) parts.push({ capture: id, row, whole: true });
+  return { parts, press: new Map() };
 }
 
 function reply(row: AcpmuxRow, { markdown }: MetalEnv): Drawn {
@@ -86,13 +117,22 @@ function prompt(row: AcpmuxRow, env: MetalEnv, date: AcpmuxRow | undefined): Dra
   const bubble: MetalRow = { id: row.id, v: 0, k: "prompt", text: row.text ?? "" };
   if (date && hasTimestamp(date.at)) bubble.date = dateText(date, env);
   const under = underBubble(row, env);
+  const { editing } = env.actions;
+  if (editing?.id === row.id)
+    return { parts: [{ ...bubble, text: "", editing: { h: editing.h } }, ...under], press: new Map() };
   const words = env.markdown?.prompt(row);
-  if (!words) return { parts: [bubble, ...under], press: new Map() };
+  const buttons = hasPromptActions(row) ? promptButtons(row, words?.text ?? row.text ?? "", env) : undefined;
+  if (buttons) bubble.buttons = buttons.list;
+  // One that waits says so in the time's place, which its component knows (readRow.ts `status`).
+  if (buttons) bubble.at = row.at;
+  if (!words) return { parts: [bubble, ...under], press: new Map(buttons && [[row.id, buttons.press]]) };
   const { text, options } = words;
   const { content, press } = drawWords(bubble, row, words, env);
   return {
     parts: [bubble, ...under],
-    press: new Map([[row.id, press]]),
+    press: new Map([
+      [row.id, (action, from) => (buttons?.has(action) ? buttons.press(action, from) : press(action, from))],
+    ]),
     words: [{ id: row.id, text, content, options, streaming: false, messageAt: row.at }],
   };
 }
@@ -166,27 +206,40 @@ function footer(row: AcpmuxRow, env: MetalEnv): Drawn | undefined {
   const { t } = env;
   const copy = row.turnCopy ? turnCopyText(t, row.turnCopy) : row.text;
   if (row.toolCount === 0 && !row.text && !copy && !row.turnWork?.length && !row.changedFiles) return nothing();
-  const buttons: MetalButton[] = [];
-  const runs = new Map<string, () => void>();
-  if (!isEmptyFooter(row) && !env.turn.messages) {
-    // `run` defaults to the button React drew for the row, whose panel or menu opens on it.
-    const button = (id: string, icon: string, label: string, run = () => pressShown(row.id, label)) => {
-      buttons.push({ id, icon, label });
-      runs.set(id, run);
-    };
-    if (copy) button("copy", "action.copy", t("turn.copy"), () => void copyMarkdownResult(copy));
+  // It has no line: its buttons come over the gap under the pointer.
+  const quiet = isEmptyFooter(row);
+  const buttons = new Buttons();
+  const foot: MetalRow = { id: row.id, v: 0, k: "footer", ...(quiet && { quiet }) };
+  if (!env.turn.messages) {
+    if (copy)
+      buttons.add({ id: "copy", icon: "action.copy", label: t("turn.copy") }, () => void copyMarkdownResult(copy));
     const { seq, text } = row;
-    if (seq !== undefined && env.turn.forks !== undefined) {
-      button("fork", "agent.fork", t("turn.fork"), () => void forkWithFeedback(seq, () => env.fork?.(seq)));
-      if (env.turn.forks !== "any" && env.turn.forks !== seq) buttons.at(-1)!.disabled = true;
+    const { forks } = env.turn;
+    if (seq !== undefined && forks !== undefined && !env.readOnly)
+      addFork(buttons, env, seq, forks === "any" || forks === seq ? undefined : t("turn.forkLatestOnly"));
+    addMark(buttons, env, row.id);
+    if (row.turnWork?.length) {
+      const label = t("turn.timeline.show");
+      // Its panel opens in the row React drew.
+      buttons.add({ id: "timeline", icon: "time.waiting", label }, () => pressShown(row.id, label));
     }
-    if (row.turnWork?.length) button("timeline", "time.waiting", t("turn.timeline.show"));
-    if (text && canReadAloud())
-      button("speak", "media.audio", t("message.readAloud"), () => readAloud(row.id, text, env.language));
-    const again = env.turn.sendsAgain && (row.status === undefined || row.status === "completed") && offersRetry(row);
-    if (((row.text && row.answerId) || again) && hasMessageMenuHost() && !env.readOnly)
-      button("more", "action.more", t("message.moreMenu"));
+    if (text && canReadAloud()) {
+      const on = env.actions.reading === row.id;
+      const label = t(on ? "message.stopReading" : "message.readAloud");
+      buttons.add({ id: "speak", icon: "media.audio", label, ...(on && { on }) }, () =>
+        readAloud(row.id, text, env.language),
+      );
+    }
+    const again =
+      !quiet && env.turn.sendsAgain && (row.status === undefined || row.status === "completed") && offersRetry(row);
+    if (((text && row.answerId) || again) && hasMessageMenuHost() && !env.readOnly) {
+      const label = t("message.moreMenu");
+      buttons.add({ id: "more", icon: "action.more", label, menu: true }, (from) =>
+        from ? openMessageMenu(row.answerId ?? row.id, standIn(from)) : pressShown(row.id, label),
+      );
+    }
+    foot.at = row.at;
   }
-  const foot: MetalRow = { id: row.id, v: 0, k: "footer", ...(buttons.length > 0 && { buttons }) };
-  return { parts: [foot], press: new Map([[row.id, (action) => runs.get(action)?.()]]) };
+  if (buttons.list.length) foot.buttons = buttons.list;
+  return { parts: [foot], press: new Map([[row.id, buttons.press]]) };
 }

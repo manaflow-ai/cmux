@@ -235,6 +235,19 @@
          "v": 0,
          "k": "prompt",
          "text": "Count the seeds in the shed.",
+         "buttons": [
+          {
+           "id": "copy",
+           "icon": "action.copy",
+           "label": "Copy"
+          },
+          {
+           "id": "bookmark",
+           "icon": "tabgroup.save",
+           "label": "Bookmark this turn"
+          }
+         ],
+         "at": 1795237201000,
          "seq": 1
         },
         {
@@ -257,6 +270,7 @@
          "id": "summary-turn-1",
          "v": 0,
          "k": "footer",
+         "at": 1795237202980,
          "buttons": [
           {
            "id": "copy",
@@ -466,6 +480,7 @@
          "id": "summary-turn-1",
          "v": 1,
          "k": "footer",
+         "at": 1795237202980,
          "buttons": [
           {
            "id": "copy",
@@ -493,6 +508,7 @@
          "id": "backgroundEnd-bgturn-1",
          "v": 0,
          "k": "footer",
+         "at": 1795237206510,
          "buttons": [
           {
            "id": "copy",

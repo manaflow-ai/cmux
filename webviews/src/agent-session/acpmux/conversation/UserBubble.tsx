@@ -41,7 +41,8 @@ import { useT } from "../i18n";
 import { imageLabel } from "../imageLabel";
 import { liftInlineImages, withoutDataUris } from "../inlineImages";
 import { PendingDelivery } from "./PromptDelivery";
-import { resendsItself, usePendingShown } from "./promptDeliveryModel";
+import { hasPromptActions, promptActions } from "./promptActions";
+import { usePendingShown } from "./promptDeliveryModel";
 import { ImageIcon, Pencil } from "./icons";
 import { Button } from "../../../ui/Button";
 import { Tooltip } from "../../../ui/Tooltip";
@@ -104,10 +105,12 @@ export function UserBubble({
   const [editing, setEditing] = useState(false);
   // A prompt still on its way says so in its footer's time slot only (PromptDelivery.tsx).
   const pendingShown = usePendingShown(row.delivery, Boolean(row.steer || row.queued || row.delivery?.queued));
-  const through = edit?.seqs.get(row.id);
   // Fork goes through the prompt's own turn, as right-click Fork does, so the new chat keeps it.
-  const own = promptTurns?.get(row.id);
-  const forkThrough = fork && own !== undefined && (forkAny || own === forkSeq) ? own : undefined;
+  const { through, keepsEdit, forkThrough, forksLater, keepsFork } = promptActions(row, {
+    edits: edit?.seqs,
+    turns: promptTurns,
+    forks: fork && (forkAny ? "any" : (forkSeq ?? -1)),
+  });
   // Every recorded non-text part is an attachment, including documents, audio and pasted blocks that are not legacy file chips.
   const hasAttachment = Boolean(
     row.images?.length ||
@@ -148,46 +151,20 @@ export function UserBubble({
   // An open editor survives chat changes (reconnect, a turn starting), keeping the draft; Send waits until the prompt can be forked before again. A failed resend (fork refused, reader opened another chat) keeps the draft open too.
   if (editing) {
     return (
-      <PromptEditor
-        initial={editable}
-        canSend={edit !== undefined && through !== undefined}
-        onCancel={() => setEditing(false)}
-        onSend={async (value) => {
-          if (!edit || through === undefined) return;
-          // Skills go as `/$name` again, a named skill keeping its name where a command shares it, and skills added in the editor too.
-          // A prompt that went with response annotations goes again with them (annotationModel.ts).
-          const sent = withRequest(
-            given.text ?? givenText,
-            withSkillDollars(value, skills, pickedSkillsOf(given.text ?? givenText, skills)),
-          );
-          if (await edit.send(row.id, through, sent)) setEditing(false);
-        }}
-      />
+      <PromptEdit rowId={row.id} sent={given.text ?? givenText} initial={editable} onDone={() => setEditing(false)} />
     );
   }
   // An answered prompt of an agent that forks only from its latest reply keeps the control and says why, rather than showing it on the latest prompt alone (Leo, 2026-11-11: "why are only some chats forkable").
   const forkButton =
     forkThrough !== undefined ? (
       <ForkButton throughSeq={forkThrough} onFork={() => forkWithFeedback(forkThrough, () => fork!(forkThrough))} />
-    ) : fork && own !== undefined ? (
+    ) : forksLater ? (
       <ForkButton onFork={() => undefined} unavailable={t("turn.forkLatestOnly")} />
     ) : null;
-  // A prompt whose turn has not ended yet gets Edit and Fork when it ends (editPrompt.ts: both read
-  // the turn summary after it). Until then they draw dimmed in their places and say why, so the row
-  // never widens and Copy never jumps left as the turn ends (snappy-bench `compaction`: a `/compact`
-  // turn ends within its watch), and the row's last glyph still ends on the bubble's edge. Their
-  // places were invisible boxes before, which left the shown age and Copy two buttons short of the
-  // bubble's edge under every prompt of a running turn (https://github.com/manaflow-ai/cmux/issues/74115).
-  const awaitsTurn = own === undefined && !row.failed && !row.queued;
-  const keepsEdit =
-    awaitsTurn && through === undefined && edit !== undefined && row.steer === undefined && Boolean(row.text);
-  const keepsFork = awaitsTurn && forkButton === null && fork !== undefined;
   // A prompt held while its agent starts keeps the footer too (time and Copy), so nothing moves
   // once it goes (Leo, 2026-11-01: "then the stupid bad layout shift"). An annotation-only prompt
   // keeps its footer too (both while queued and once landed).
-  const footer =
-    (!row.failed || resendsItself(row.delivery)) &&
-    Boolean(text || hasAttachment || annotated?.annotations.length || pending);
+  const footer = hasPromptActions(row) && Boolean(text || hasAttachment || annotated?.annotations.length || pending);
   const legacyAttachments = (
     <>
       {content.images && (
@@ -521,6 +498,41 @@ function SentLinkedImage({
       read={read}
       path={path}
       fallback={chip}
+    />
+  );
+}
+
+/// A sent prompt open for typing, here or over the app's transcript (metalRows/AppEdit.tsx): Send goes through the turn
+/// before it. `sent` is the text it went with. `onDone` once it is sent or left.
+export function PromptEdit({
+  rowId,
+  sent,
+  initial,
+  onChange,
+  onDone,
+}: {
+  rowId: string;
+  sent: string;
+  initial: string;
+  onChange?(text: string): void;
+  onDone(): void;
+}) {
+  const { edit } = useContext(TurnActionsContext);
+  const skills = useContext(SkillWordsContext);
+  const through = edit?.seqs.get(rowId);
+  return (
+    <PromptEditor
+      initial={initial}
+      canSend={through !== undefined}
+      onChange={onChange}
+      onCancel={onDone}
+      onSend={async (value) => {
+        if (!edit || through === undefined) return;
+        // Skills go as `/$name` again, a named skill keeping its name where a command shares it, and skills added in the editor too.
+        // A prompt that went with response annotations goes again with them (annotationModel.ts).
+        const again = withRequest(sent, withSkillDollars(value, skills, pickedSkillsOf(sent, skills)));
+        if (await edit.send(rowId, through, again)) onDone();
+      }}
     />
   );
 }

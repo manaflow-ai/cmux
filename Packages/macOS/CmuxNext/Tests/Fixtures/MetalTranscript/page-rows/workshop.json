@@ -877,6 +877,19 @@
          "v": 0,
          "k": "prompt",
          "text": "Put up the bird boxes.",
+         "buttons": [
+          {
+           "id": "copy",
+           "icon": "action.copy",
+           "label": "Copy"
+          },
+          {
+           "id": "bookmark",
+           "icon": "tabgroup.save",
+           "label": "Bookmark this turn"
+          }
+         ],
+         "at": 1795237201000,
          "seq": 1
         },
         {
@@ -919,6 +932,7 @@
          "id": "summary-turn-1",
          "v": 0,
          "k": "footer",
+         "at": 1795237214200,
          "buttons": [
           {
            "id": "copy",

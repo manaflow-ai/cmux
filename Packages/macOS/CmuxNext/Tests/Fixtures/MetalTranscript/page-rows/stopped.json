@@ -127,6 +127,19 @@
          "v": 0,
          "k": "prompt",
          "text": "Write the garden guide.",
+         "buttons": [
+          {
+           "id": "copy",
+           "icon": "action.copy",
+           "label": "Copy"
+          },
+          {
+           "id": "bookmark",
+           "icon": "tabgroup.save",
+           "label": "Bookmark this turn"
+          }
+         ],
+         "at": 1795237201000,
          "seq": 1
         },
         {
@@ -258,6 +271,7 @@
            "icon": "action.copy"
           }
          ],
+         "at": 1795237202780,
          "id": "summary-turn-1",
          "v": 0,
          "seq": 8,
