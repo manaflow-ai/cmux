@@ -242,3 +242,8 @@ The request is made whatever the field offers. Worse than the base: a cell where
 chance would give (Fisher's exact test, two-sided, below 0.05; at 10 a side that is 10 against 5 or fewer). "Not offered" on the base and "offered but
 didn't move" on 5ab04db5 are different results and are reported as such: the second tells a tool it can do something that then doesn't happen.
 If lease time runs short, this step on both builds comes before everything else.
+
+**Two additions from the coordinator, 2026-12-23, before any result.** If 5ab04db5 moves the focus in fewer trials of a cell than the base, but not by enough
+to call, the cell is "undecided", never "not worse": 20 more trials a side on the same Mac, then judged on all 30 with the same test. If still
+fewer and still not enough to call, it stays "undecided" with both counts. And any "offered but didn't move" on 5ab04db5 goes to the coordinator as a
+problem to decide on, whatever the base does, because a tool would believe the focus moved.
