@@ -108,6 +108,7 @@ final class SidebarMetalList {
         self.view = view
         view.surface.rendersOffMain = Self.rendersOffMain
         view.surface.presentsWithTransaction = !Self.rendersOffMain
+        view.drawsAtTurnEnd = !Self.rendersOffMain
         self.presenter = presenter
         presenter.owner = self
         images.onNew = { [weak view] key, image in view?.setImage(image, forKey: key) }

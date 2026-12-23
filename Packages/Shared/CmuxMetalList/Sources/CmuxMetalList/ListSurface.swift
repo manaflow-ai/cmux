@@ -12,6 +12,12 @@ public final class ListSurface {
     public let engine: ListLayoutEngine
     let renderer: ListRenderer
     public var stats: ListFrameStats { renderer.stats }
+    /// What reached the screen: each presented frame's serial and time, GPU and render-thread times (a bench's).
+    public var presents: ListPresentLog { renderer.presents }
+    /// The serial of the newest frame made (`drawIfNeeded`), 0 before any; the present log names frames by it.
+    public private(set) var frameSerial = 0
+    /// After each frame is made and handed to the renderer, with its serial (a bench keeps what each frame showed).
+    public var onFrameMade: ((Int, ListFrame) -> Void)?
     /// Frames that waited a tick because every drawable was in use (`ListDrawableGate`).
     public private(set) var framesDeferred = 0
     /// What every frame is drawn with (the renderer takes it with each frame, on whichever thread draws it).
@@ -161,14 +167,15 @@ public final class ListSurface {
 
     /// Draws a frame when one is due. Returns whether it drew. Off the main thread (`rendersOffMain`) the frame is
     /// handed to the render queue; `synchronously` then waits for it to be presented (a live resize, which must not
-    /// show a stretched frame).
+    /// show a stretched frame). `waitsForDrawable`: the frame may not wait a tick (`MetalListView.drawDueFrame`).
     @discardableResult
-    public func drawIfNeeded(layer: CAMetalLayer, now: CFTimeInterval, synchronously: Bool = false) -> Bool {
+    public func drawIfNeeded(layer: CAMetalLayer, now: CFTimeInterval, synchronously: Bool = false,
+                             waitsForDrawable: Bool = false) -> Bool {
         guard wantsFrame else { return false }
         let started = CACurrentMediaTime()
         // Every drawable in use: the layer's next one would block until the screen lets one go. The frame waits a tick
         // (still due, so the frame loop keeps running) and the main thread takes its events meanwhile.
-        guard renderer.drawables.isOpen(now: started) else {
+        guard waitsForDrawable || renderer.drawables.isOpen(now: started) else {
             framesDeferred += 1
             return true
         }
@@ -182,9 +189,13 @@ public final class ListSurface {
             return true
         }
         let laidOut = CACurrentMediaTime()
+        // A frame handed to the renderer (a skipped one shows nothing new, and keeps the serial of the one it shows).
+        frameSerial += 1
+        onFrameMade?(frameSerial, frame)
         if let renderQueue {
             let job = ListRenderJob(frame: frame, scale: scale, settings: settings, pictures: .resolved(pictures(for: frame)),
-                                    started: started, active: inMotion, recordsFrame: false, laidOut: laidOut)
+                                    started: started, active: inMotion, recordsFrame: false, laidOut: laidOut,
+                                    serial: frameSerial)
             if layer.presentsWithTransaction { layer.presentsWithTransaction = false }
             mustDraw = false
             renderQueue.submit(job, layer: layer)
@@ -196,7 +207,8 @@ public final class ListSurface {
             let inTransaction = presentsWithTransaction
             if layer.presentsWithTransaction != inTransaction { layer.presentsWithTransaction = inTransaction }
             let drew = renderer.draw(ListRenderJob(frame: frame, scale: scale, settings: settings, started: started,
-                                                   active: inMotion, inTransaction: inTransaction, laidOut: laidOut),
+                                                   active: inMotion, inTransaction: inTransaction, laidOut: laidOut,
+                                                   serial: frameSerial),
                                      layer: layer)
             mustDraw = !drew
             if !drew { frameLost(frame) }

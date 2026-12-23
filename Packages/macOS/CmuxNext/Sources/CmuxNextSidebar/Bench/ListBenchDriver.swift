@@ -69,7 +69,7 @@ public final class ListBenchDriver {
         self.subject = subject
         self.options = options
         frames = ListBenchFrames(view: subject.hostView)
-        frames.blankCheck = { [weak subject] in subject?.blankSlots() ?? 0 }
+        frames.subject = subject
     }
 
     /// `run()`'s records as their `LISTBENCH {json}` lines.

@@ -38,6 +38,8 @@ struct ListRenderJob {
     var inTransaction = false
     /// When the main thread finished laying the frame out (`ListFrameSteps.layout`); 0: at `started`.
     var laidOut: CFTimeInterval = 0
+    /// The surface's serial of the frame (`ListSurface.frameSerial`), logged when it is presented (`ListPresentLog`).
+    var serial = 0
 }
 
 /// Where a frame's host pictures come from.
@@ -74,6 +76,8 @@ final class ListRenderer {
     /// The clear colour of the frame being drawn (`ListRenderSettings`).
     private(set) var background: ListColor?
     let stats = ListFrameStats()
+    /// What reached the screen, for a bench (`ListSurface.presents`).
+    let presents = ListPresentLog()
     /// The drawables handed out and not on screen yet: a frame waits a tick when every one is in use (`ListSurface`).
     let drawables = ListDrawableGate()
     /// Row bounds over the frame being drawn (`ListRenderSettings`).
@@ -178,14 +182,18 @@ final class ListRenderer {
         drawables.took(now: encoded)
         let quadCount = quads.count
         let active = job.active
+        let presents = presents
+        let serial = job.serial
         #if targetEnvironment(simulator)
         let recordsPresent = active
         #endif
         commands.addCompletedHandler { buffer in
             stats.recordGPU((buffer.gpuEndTime - buffer.gpuStartTime) * 1000)
+            presents.gpu(ms: (buffer.gpuEndTime - buffer.gpuStartTime) * 1000)
             #if targetEnvironment(simulator)
             // The simulator's drawables have no present callback: the GPU's end time stands in.
             if recordsPresent { stats.recordPresented(buffer.gpuEndTime) }
+            presents.presented(serial: serial, presentedTime: 0, now: CACurrentMediaTime())
             drawables.shown()
             #endif
             semaphore.signal()
@@ -193,6 +201,7 @@ final class ListRenderer {
         #if !targetEnvironment(simulator)
         drawable.addPresentedHandler { shown in
             if active { stats.recordPresented(shown.presentedTime) }
+            presents.presented(serial: serial, presentedTime: shown.presentedTime, now: CACurrentMediaTime())
             drawables.shown()
         }
         #endif

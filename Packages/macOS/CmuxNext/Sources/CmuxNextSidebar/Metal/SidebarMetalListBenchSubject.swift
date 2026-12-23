@@ -14,6 +14,16 @@ public final class SidebarMetalListBenchSubject: ListBenchSubject {
     private var deferredSeen = 0
     private var lostSeen = 0
     private var sparesSeen = (made: 0, taken: 0)
+    /// What each recent frame made showed, by its serial (`ListSurface.frameSerial`): the screen check reads the one
+    /// presented last.
+    private var shown: [Int: ShownFrame] = [:]
+
+    /// A frame's scroll offset and, by row id, whether the frame draws the row's own content (not a row its view draws,
+    /// whose slot holds only its group-line slices) and how opaque.
+    struct ShownFrame {
+        var offset: Double
+        var rows: [String: (content: Bool, opacity: CGFloat)]
+    }
 
     /// The Metal subject over `base`'s list, or nil when that list draws with views.
     public static func wrapping(_ base: SidebarListBenchSubject) -> SidebarMetalListBenchSubject? {
@@ -22,8 +32,64 @@ public final class SidebarMetalListBenchSubject: ListBenchSubject {
 
     init(_ base: SidebarListBenchSubject) {
         self.base = base
-        if let metal = base.list.metal { engineSeen = metal.view.engine.counters }
+        if let metal = base.list.metal {
+            engineSeen = metal.view.engine.counters
+            metal.view.surface.onFrameMade = { [weak self] serial, frame in self?.made(serial, frame) }
+        }
     }
+
+    private func made(_ serial: Int, _ frame: ListFrame) {
+        guard let metal = base.list.metal, let list = metal.list else { return }
+        let live = Set(metal.liveRows.map(SidebarMetalRow.id))
+        var rows: [String: (content: Bool, opacity: CGFloat)] = [:]
+        for row in frame.rows where row.index != nil {
+            let content = !row.display.items.isEmpty && !live.contains(row.id)
+                && !(row.row?.content(as: SidebarMetalRow.self).map { metal.leavesSlot($0.key, in: list) } ?? false)
+            rows[row.id] = (content, row.opacity)
+        }
+        shown[serial] = ShownFrame(offset: frame.offset, rows: rows)
+        shown[serial - 16] = nil
+    }
+
+    /// The frame on screen (the newest presented; the newest made before any present) against the list's views: a
+    /// visible slot neither fills is blank, one both fill is doubled (r19 over-list fling: a slot under the pointer
+    /// showed nothing and the row "unread menu" showed twice, while the built frame counted no blank row).
+    public func screenCheck() -> ListBenchScreen {
+        guard let surface = base.list.metal?.view.surface else { return ListBenchScreen(blank: base.blankSlots()) }
+        let presented = surface.presents.newestPresented
+        return screenCheck(of: shown[presented] == nil ? surface.frameSerial : presented)
+    }
+
+    /// The check against the frame of `serial` (one of the last 16 made; else today's subject's blank slots).
+    func screenCheck(of serial: Int) -> ListBenchScreen {
+        guard let metal = base.list.metal, let clip = base.list.enclosingScrollView?.contentView,
+              let frame = shown[serial] else {
+            return ListBenchScreen(blank: base.blankSlots())
+        }
+        var check = ListBenchScreen()
+        var viewShown = false
+        for row in base.rowsInView() {
+            switch row.key {
+            case .workspace, .group, .block: break
+            default: continue
+            }
+            if base.list.suppressed.contains(row.key) { continue }
+            let view = base.showsView(row.key)
+            let drawn = frame.rows[SidebarMetalRow.id(row.key)].map { $0.content && $0.opacity > 0.01 } ?? false
+            if view { viewShown = true }
+            if !view, !drawn { check.blank += 1 }
+            if view, drawn { check.doubled += 1 }
+        }
+        let offset = SidebarMetalList.shownOffset(clip.bounds.minY, scale: clip.window?.backingScaleFactor ?? 2)
+        check.lagging = abs(frame.offset - offset) > 0.01
+        check.viewLagging = check.lagging && viewShown
+        return check
+    }
+
+    public var frameDue: Bool { base.list.metal?.view.surface.wantsFrame ?? false }
+    public var madeSerial: Int { base.list.metal?.view.surface.frameSerial ?? 0 }
+    public func beginPresents() { base.list.metal?.view.surface.presents.begin() }
+    public func endPresents() -> ListPresentLog.Taken? { base.list.metal?.view.surface.presents.end() }
 
     public var renderer: String { "metal" }
     public var hostView: NSView { base.hostView }

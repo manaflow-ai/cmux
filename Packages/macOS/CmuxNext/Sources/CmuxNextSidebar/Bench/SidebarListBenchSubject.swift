@@ -107,7 +107,7 @@ public final class SidebarListBenchSubject: ListBenchSubject {
 
     /// The rows whose vertical extent meets the viewport, read from the layout alone: the per-tick checks below run on
     /// every frame, and a row's full frame (`frame(for:)`, through the list's row geometry) costs them most of their time.
-    private func rowsInView() -> [SidebarRow] {
+    func rowsInView() -> [SidebarRow] {
         let visible = clip.bounds
         return list.displayed.rowIndices(from: visible.minY, to: visible.maxY).compactMap { index in
             let row = list.displayed.rows[index]
@@ -210,12 +210,16 @@ public final class SidebarListBenchSubject: ListBenchSubject {
             default: continue
             }
             if list.suppressed.contains(row.key) { continue }
-            guard let view = list.rowViews[row.key], view.superview != nil, !view.isHidden, view.alphaValue > 0.01 else {
-                blank += 1
-                continue
-            }
+            if !showsView(row.key) { blank += 1 }
         }
         return blank
+    }
+
+    /// Whether `key`'s row view shows: in the list, not hidden (the Metal list hides the views it draws by their layer)
+    /// and not faded out.
+    func showsView(_ key: SidebarRowKey) -> Bool {
+        guard let view = list.rowViews[key], view.superview != nil, !view.isHidden, view.alphaValue > 0.01 else { return false }
+        return view.layer?.isHidden != true
     }
 
     public func drawnRows() -> Int {
