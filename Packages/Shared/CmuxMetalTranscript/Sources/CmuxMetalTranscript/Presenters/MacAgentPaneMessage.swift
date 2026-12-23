@@ -96,14 +96,9 @@ extension MacAgentPanePresenter {
                          text: "", links: [], linkRanges: [], imageFrame: nil, controls: [control])
     }
 
-    /// One line of an opened message's Details: the prompt as the agent got it, in its own output card (`.cv-tool-output`:
-    /// 12/18 Menlo muted, padded 8 and 12, the card's ring and radius) under the Details line, the card's edge. Past 240 it
-    /// scrolls (``plainBox(_:)``). Under the card the error card keeps React's 26.
-    func detailsLine(_ block: Block, item: TranscriptItem, col: Column, context: BlockLayoutContext) -> LaidBlock {
-        plainLine(block, item: item, in: Self.detailsCard(col), context: context)
-    }
-
-    /// That card, which starts at the message's words, and the 7 under it.
+    /// An opened message's Details: the prompt as the agent got it, in its own output card (`.cv-tool-output`: 12/18 Menlo muted,
+    /// padded 8 and 12, the card's ring and radius) under the Details line, which starts at the message's words, and the 7 under it.
+    /// Past 240 it scrolls (``plainBox(_:)``). Under the card the error card keeps React's 26.
     static func detailsCard(_ col: Column) -> PlainCard { PlainCard(left: col.left + 16, right: col.right, pad: 12, line: 18, ink: .muted, foot: 7) }
 
     /// Fields: `aside`, small words of their own under a message ("Replied"), and "1" when they say what failed

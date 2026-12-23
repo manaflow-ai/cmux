@@ -45,6 +45,7 @@ extension MacAgentPanePresenter {
     /// What VoiceOver says before an item's text, from the drawn titles, never the mapping's marks or card fields: a
     /// fold row says only its line ("Worked for 0s", once), the error card its sentence, a row its label.
     public func accessibilityKind(_ item: TranscriptItem) -> String? {
+        if item.role == .user, let sender = item.leaves?.lazy.compactMap(\.sender).first { return sender.label + ". " }
         // An argument's own words are its name and value; the card's heading stands over the first.
         if let page = MacAgentPanePageRow(item), page.kind != .line {
             // Drawn beside its text, or in place of any.
@@ -87,6 +88,7 @@ extension MacAgentPanePresenter {
         case "received": return receivedLine(item, fields: fields, top: top, col: col, context: context)
         case "received-group": return receivedGroup(item, fields: fields, top: top, col: col, context: context)
         case "received-details": return receivedDetails(item, fields: fields, top: top, col: col, context: context)
+        case "context": return contextLine(item, fields: fields, top: top, col: col, context: context)
         case "aside": return asideRow(fields, top: top, col: col, context: context)
         // The page's own rows bring their buttons beside the title.
         case "footer" where item.offer != nil, "footer-rest" where item.offer != nil:

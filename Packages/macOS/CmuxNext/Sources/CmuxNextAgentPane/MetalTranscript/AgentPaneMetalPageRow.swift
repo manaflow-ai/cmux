@@ -33,7 +33,7 @@ nonisolated struct AgentPaneMetalPageRow: Codable, Equatable, Sendable {
     }
 
     /// Of a prompt that may be too long to show whole, which the view measures: the words of the line under it. `head`: its
-    /// `text` is only the start of its words until it is open. Of a `found`: `rows` of it show until the reader opens it, which
+    /// `text` is only the start of its words until it is open; `rows`, the lines it then shows when that is not twenty. Of a `found`: `rows` of it show until the reader opens it, which
     /// the page is not told. Nor is it of an output's, whose end shows until then: `tail`, its most lines and characters. But of one
     /// that is Markdown the page sends what shows: `press` is its action, `open` whether all of it does.
     struct Fold: Codable, Equatable, Sendable {
@@ -116,6 +116,8 @@ nonisolated struct AgentPaneMetalPageRow: Codable, Equatable, Sendable {
     var news: News?
     /// What a prompt was sent with, over its bubble. With no `text` and no `md` it has no bubble.
     var over: [PageBand]?
+    /// Of a prompt the Chief sent for the person: who sent it.
+    var from: PageSender?
     var alone: Bool?
     var shown: Bool?
     var trailing: Bool?
@@ -160,9 +162,9 @@ nonisolated struct AgentPaneMetalPageRow: Codable, Equatable, Sendable {
 
     /// Its words by leaf: what the page read, and a prompt with more to it than words.
     var rich: RichText? {
-        guard k == .prompt, fold != nil || over != nil else { return md?.rich }
+        guard k == .prompt, fold != nil || over != nil || from != nil else { return md?.rich }
         let words = text.flatMap { $0.isEmpty ? nil : [PageBlock.typed(PageWords([PageSpan($0)]))] }
-        return (md ?? PageReply(words ?? [])).prompt(under: over ?? [])
+        return (md ?? PageReply(words ?? [])).prompt(under: over ?? [], from: from)
     }
 
     /// The picture's base64, from its data URL.

@@ -159,6 +159,9 @@ struct RowJumpTests {
         surface.show(item: try item("p21", host), under: 35, ride: nil, flash: true, now: now)
         surface.show(item: try item("p22", host), under: 35, ride: .step, flash: false, now: now)
         #expect(surface.lit(now) == nil)
+        // One that lands on a line over its bubble lights the bubble.
+        surface.show(item: try item("p21", host), under: 35, ride: nil, flash: true, lights: try item("p22", host), now: now)
+        #expect(surface.lit(now)?.blocks == host.document.itemRange(ofItem: try item("p22", host)))
     }
 }
 #endif

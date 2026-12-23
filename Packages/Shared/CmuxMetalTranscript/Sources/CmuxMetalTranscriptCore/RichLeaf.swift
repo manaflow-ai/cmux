@@ -102,6 +102,8 @@ public struct RichLeaf: Sendable, Equatable {
 
     /// Whether it stands over its message's bubble.
     public var isOver: Bool { if case .strip(let strip) = kind { strip.over } else { false } }
+    /// Who its message is from, when it says that.
+    public var sender: RichSender? { if case .strip(let strip) = kind, case .sender(let sender)? = strip.pieces.first { sender } else { nil } }
     /// Whether it is a row of what its message was sent with, in the bubble under all of its words. Picks are among them.
     public var isUnder: Bool { if case .strip(let strip) = kind { !strip.over && strip.look != .picks } else { false } }
 

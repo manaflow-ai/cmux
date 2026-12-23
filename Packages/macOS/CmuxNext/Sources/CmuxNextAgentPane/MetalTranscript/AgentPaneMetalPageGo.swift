@@ -44,7 +44,10 @@ extension AgentPaneMetalSide {
         guard go.isAsked || surface.viewport.isEndBound else { return }
         let isIts = { (item: TranscriptItem) in item.id == row || made[item.id]?.row == row }
         guard let first = items.firstIndex(where: isIts), let last = items.lastIndex(where: isIts) else { return }
-        if let under = go.under { return view.show(item: first, under: under, ride: go.ride.flatMap(RowRide.init), flash: go.flash == true) }
+        if let under = go.under {
+            // What the Chief showed its agent stands over the bubble that lights.
+            return view.show(item: first, under: under, ride: go.ride.flatMap(RowRide.init), flash: go.flash == true, lights: items[first...last].firstIndex { $0.id == row })
+        }
         view.show(row: first...last)
     }
 }

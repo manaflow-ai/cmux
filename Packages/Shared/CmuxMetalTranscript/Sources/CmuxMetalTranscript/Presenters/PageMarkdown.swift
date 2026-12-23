@@ -58,6 +58,14 @@ public struct PageBand: Codable, Equatable, Sendable {
     public var pieces: [PagePiece]
 }
 
+/// Who sent a prompt for the person, over its bubble (webviews metalRows `MetalRow.from`): what says so, after the picture `pic` its bytes
+/// are asked by, or letters.
+public struct PageSender: Codable, Equatable, Sendable {
+    public var label: String
+    public var pic: String?, text: String?
+    public init(label: String, pic: String? = nil, text: String? = nil) { self.label = label; self.pic = pic; self.text = text }
+}
+
 /// What a prompt was sent with (webviews metalRows `MetalPiece`): a picture, a clip, a file, something picked on a page.
 public struct PagePiece: Codable, Equatable, Sendable {
     /// `pic`, `clip`, `file`, `pick`, `notes`.

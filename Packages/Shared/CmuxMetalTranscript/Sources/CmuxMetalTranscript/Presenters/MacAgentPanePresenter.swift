@@ -39,6 +39,8 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         .map { (MacAgentPanePresenter.system($0.0, bold: true), $0.1) }
     let prose: LineHeight = .page(22.75)
     let caption = MacAgentPanePresenter.system(12, bold: false)
+    /// The browser's own fixed font, where a rule names none.
+    let fixed = MacAgentPanePresenter.mono(12)
     /// A received line's age: React's `--text-caption` (11 px at the chat's default text scale).
     let ageFont = MacAgentPanePresenter.system(11, bold: false)
     /// When a message was sent: figures of one width (conversation.css `.cv-user__time`, `.cv-turn-time`).
@@ -77,6 +79,9 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         set { rounding.withLock { $0 = newValue } }
     }
     private let rounding = OSAllocatedUnfairLock<CGFloat>(initialState: 9)
+
+    /// How wide the lines of the context opened last are, by its row (MacAgentPaneChief).
+    let shownWidth = OSAllocatedUnfairLock<(key: String, width: CGFloat)?>(initialState: nil)
 
     /// The code font and the column the page has (MacAgentPaneLook).
     let worn = OSAllocatedUnfairLock(initialState: MacCodeFaces())
@@ -257,9 +262,10 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
             return pageRow(item, page, top: top, col: col, context: context)
         case .toolLine where MacAgentPanePageRow(item)?.thought == true:
             return opened(item) ? thoughtLine(block, item: item, col: col, context: context) : Self.empty
-        // An opened message's Details: the envelope on the card's left edge (MacAgentPaneMessage).
+        // An opened message's Details, and what came with the Chief's prompt.
         case .toolLine where MacAgentPaneMarks.isCard(item), .toolMore where MacAgentPaneMarks.isCard(item):
-            return opened(item) ? detailsLine(block, item: item, col: col, context: context) : Self.empty
+            guard opened(item), let card = plainCard(item, context) else { return Self.empty }
+            return plainLine(block, item: item, in: card, context: context)
         case _ where item.kind == .tool:
             let page = MacAgentPanePageRow(item)
             if page?.kind == .found { return foundLine(block, item: item, col: col, context: context) }
@@ -472,9 +478,13 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
     /// The timestamp line over the turn (DateLine.tsx, `.cv-date-line`): 14/20 muted, centred across the column in
     /// the gap over the bubble. Glyphs only, so copy and VoiceOver skip it as the pane's chrome.
     func dateLine(_ item: TranscriptItem, top: CGFloat, col: Column, context: BlockLayoutContext) -> [PlacedGlyph] {
-        guard item.title.hasPrefix(MacAgentPaneMarks.date) else { return [] }
+        item.title.hasPrefix(MacAgentPaneMarks.date) ? dateLine(String(item.title.dropFirst()), top: top, col: col, context: context) : []
+    }
+
+    /// `words` in the middle of the room over what starts at `top`.
+    func dateLine(_ words: String, top: CGFloat, col: Column, context: BlockLayoutContext) -> [PlacedGlyph] {
         var date = DisplayBuilder()
-        date.append(String(item.title.dropFirst()), font: body, color: MacColor.muted.index)
+        date.append(words, font: body, color: MacColor.muted.index)
         let width = TextLayoutEngine.layout(date, fonts: context.fonts, left: 0, top: 0, width: 600, lineHeight: .page(20),
                                             wrap: false).maxLineWidth
         return TextLayoutEngine.layout(date, fonts: context.fonts, left: ((col.left + col.right - width) / 2).rounded(),

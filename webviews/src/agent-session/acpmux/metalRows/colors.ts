@@ -132,9 +132,10 @@ export const PAGE_COLOR_ROLES: readonly Role[] = [
   // A sender's name under the pointer, where a click opens its chat (AgentTag.css): its ring is inside its edge.
   ["senderHover", share(TEXT, 16), "page"],
   ["senderRing", share(TEXT, 30), "senderHover"],
-  // An opened message's ring and its corner Copy at rest (AgentMessageRow.css card look, CardCopy.css), on the card.
+  // An opened message's ring (AgentMessageRow.css card look), on the card.
   ["messageRing", share(TEXT, 12), "card"],
-  ["messageCopy", share(MUTED, 45), "card"],
+  // What the Chief showed its agent with a prompt (conversation.css .cv-user__context-text).
+  ["contextFill", "var(--cv-bubble)", "page"],
   // The thumb of an output's box: its muted ink at 38% (scrollers.ts SIDEWAYS_THUMB, .cv-shell__body's colour).
   ["outputThumb", share(MUTED, 38)],
   // Around a reply's words: a path chip's dots (chips.css .cv-chip__label, and an elsewhere chip's in the muted ink), a

@@ -86,13 +86,19 @@ public struct PageReply: Sendable {
         return isField ? room + blocks[index - 1].fieldMargins.under + blocks[index].fieldMargins.over : room
     }
 
-    /// The leaves of a prompt: what stands over its bubble (`bands`), then these blocks in the bubble.
-    public func prompt(under bands: [PageBand]) -> RichText {
+    /// The leaves of a prompt: what stands over its bubble (`bands`, and right over it who sent it for the person), then these blocks
+    /// in the bubble.
+    public func prompt(under bands: [PageBand], from sender: PageSender? = nil) -> RichText {
         var text = RichText()
         for band in bands {
             var leaf = RichLeaf(.strip(band.rich(over: true)))
             // `--cv-user-attachment-gap`; what has its own 2 under it keeps 2 less, and the notes' chip 8.
             leaf.tail = band.pieces.contains { $0.p == "notes" } ? 8 : band.look == RichStrip.Look.placed.rawValue ? 4 : 6
+            text.leaves.append(leaf)
+        }
+        if let sender {
+            var leaf = RichLeaf(.strip(RichStrip(.sender, [.sender(sender.rich)], over: true)))
+            leaf.tail = 2
             text.leaves.append(leaf)
         }
         let first = text.leaves.count
@@ -520,6 +526,10 @@ private enum PageChip {
         default: MacAgentPaneMarks.icon(name)
         }
     }
+}
+
+private extension PageSender {
+    var rich: RichSender { RichSender(label, picture: pic.map(RichPicture.sent), letters: text ?? "") }
 }
 
 private extension PageBand {

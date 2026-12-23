@@ -304,9 +304,9 @@ public final class MetalTranscriptNSView: NSView {
 
     /// Puts the top of item `item` `under` points below the view's (``TranscriptViewport/show(item:under:ride:now:)``), over a `ride` unless
     /// the reader wants less motion. `flash`: the prompt's bubble lights up for a moment.
-    public func show(item: Int, under: Double, ride: RowRide?, flash: Bool) {
+    public func show(item: Int, under: Double, ride: RowRide?, flash: Bool, lights: Int? = nil) {
         let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        surface.show(item: item, under: under, ride: still ? nil : ride, flash: flash && !still)
+        surface.show(item: item, under: under, ride: still ? nil : ride, flash: flash && !still, lights: lights)
         setNeedsRedraw()
     }
 

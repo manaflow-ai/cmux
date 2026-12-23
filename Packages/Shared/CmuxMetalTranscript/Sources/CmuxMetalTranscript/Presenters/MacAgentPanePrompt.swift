@@ -109,15 +109,18 @@ extension MacAgentPanePresenter {
         // Twenty lines of the narrowest letters are shorter than this.
         guard let leaves = item.leaves else { return false }
         guard item.text.count <= 4_000 else { return true }
-        let most = Self.mostWords(column(context.width)), limit = Bubble.lines * faces.prose.line + 1
+        let most = Self.mostWords(column(context.width)), limit = shownLines(item) + 1
         let width = richWidth(leaves, item.text, most: most, context: context)
         return richHeight(item, leaves.filter { !$0.isOver && !$0.isUnder }, col: Column(left: 0, right: width + 1), most: limit, context: context) > limit
     }
 
+    /// How tall what shows of a folded prompt is.
+    private func shownLines(_ item: TranscriptItem) -> CGFloat { (item.fold?.lines.map { CGFloat($0) } ?? Bubble.lines) * faces.prose.line }
+
     /// The box a long prompt's words are cut to, the last line going clear.
     func promptBox(_ item: TranscriptItem, context: BlockLayoutContext) -> ScrollBoxRule? {
         guard let fold = item.fold, !fold.open, context.boxed else { return nil }
-        var rule = ScrollBoxRule(height: Double(Bubble.lines * faces.prose.line))
+        var rule = ScrollBoxRule(height: Double(shownLines(item)))
         var plain = item
         let title = MacAgentPaneMarks.split(item.title)
         plain.title = title.title
@@ -135,7 +138,8 @@ extension MacAgentPanePresenter {
     /// last keeps its pictures' room outside it.
     private func band(_ strip: RichStrip, top: CGFloat, col: Column, context: BlockLayoutContext) -> LaidBlock {
         let out: CGFloat = strip.look == .placed ? 4 : 0
-        let width = (col.right - col.left) * Bubble.share + 2 * out
+        // `.cv-user__from`: as wide as the column if its words are.
+        let width = (col.right - col.left) * (strip.look == .sender ? 1 : Bubble.share) + 2 * out
         return self.strip(strip, top: top, left: col.right + out - width, width: width, context: context)
     }
 }

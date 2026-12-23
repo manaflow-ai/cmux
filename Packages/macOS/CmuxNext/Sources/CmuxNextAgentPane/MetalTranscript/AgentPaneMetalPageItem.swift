@@ -14,7 +14,7 @@ import Foundation
 /// | `field`, `result` | `.tool` titled ``MacAgentPanePageRow``: one argument of an opened call, what it returned |
 /// | `found` | `.tool` titled ``MacAgentPanePageRow``, a leaf for each file and line; a read's lines a `.diff` that changes none |
 /// | `diff`, `edit` | `.diff`: one file's patch in a card, an edited-files card's head |
-/// | `error`, `received`, `footer`, `end` | `.tool` titled as a card, as is the `note` under an opened message (`details`) |
+/// | `error`, `received`, `footer`, `end` | `.tool` titled as a card, as is the `note` under an opened message (`details`) and the one over a prompt of the Chief's (`context`) |
 nonisolated struct AgentPaneMetalPageItem {
     /// What a row's room depends on: the row over it.
     enum Above: Equatable {
@@ -100,6 +100,8 @@ nonisolated struct AgentPaneMetalPageItem {
         case .body: return text(role: .assistant, title: MacAgentPaneMarks.wrapTitle(MacAgentPaneMarks.message, cards: Array(wrapped)))
         case .note where row.look == "details":
             return tool(card(["received-details", row.label ?? ""]), text: row.open == true ? row.text ?? "" : "")
+        case .note where row.look == "context":
+            return tool(card(["context", row.label ?? "", row.buttons?.first?.label ?? "", row.date ?? ""]), text: row.open == true ? row.text ?? "" : "")
         case .note where row.look == "aside": return tool(card(["aside", row.label ?? "", row.state == "failed" ? "1" : ""]))
         case .note where row.editing != nil: return text(role: .assistant, title: "")
         case .line, .head, .live, .note, .face: return words
@@ -132,7 +134,7 @@ nonisolated struct AgentPaneMetalPageItem {
         }
         if let rich = row.rich {
             var item = TranscriptItem(id: row.id, role: role, kind: .text, title: title, rich: rich)
-            item.fold = row.fold.map { RichFold(more: $0.more, less: $0.less, open: row.open == true, cut: $0.head == true && row.open != true) }
+            item.fold = row.fold.map { RichFold(more: $0.more, less: $0.less, open: row.open == true, cut: $0.head == true && row.open != true, lines: $0.rows) }
             item.offer = row.offer(over: below)
             return item
         }

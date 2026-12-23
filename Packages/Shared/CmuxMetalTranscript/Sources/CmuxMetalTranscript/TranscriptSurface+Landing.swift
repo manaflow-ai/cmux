@@ -22,10 +22,11 @@ struct Landing {
 }
 
 extension TranscriptSurface {
-    /// ``TranscriptViewport/show(item:under:ride:now:)``. `flash`: its bubble lights up.
-    func show(item: Int, under: Double, ride: RowRide?, flash: Bool, now: Double = CACurrentMediaTime()) {
-        guard document.items.indices.contains(item) else { return }
-        landing = flash ? Landing(item: document.items[item].id, began: now) : nil
+    /// ``TranscriptViewport/show(item:under:ride:now:)``. `flash`: its bubble lights up, or that of item `lights`, when
+    /// the row it begins has more over its bubble.
+    func show(item: Int, under: Double, ride: RowRide?, flash: Bool, lights: Int? = nil, now: Double = CACurrentMediaTime()) {
+        guard document.items.indices.contains(item), document.items.indices.contains(lights ?? item) else { return }
+        landing = flash ? Landing(item: document.items[lights ?? item].id, began: now) : nil
         viewport.show(item: item, under: under, ride: ride)
         needsDraw = true
     }

@@ -13,6 +13,15 @@ public enum RichPiece: Sendable, Equatable {
     case pick(RichPick)
     /// The numbers of the notes a prompt was sent with, in words.
     case notes(String)
+    case sender(RichSender)
+}
+
+/// Who sent a prompt for the person: their picture or their letters, in a disc, before words that say so.
+public struct RichSender: Sendable, Equatable {
+    /// What its bytes are asked by.
+    public var picture: String?
+    public var letters: String, label: String
+    public init(_ label: String, picture: String? = nil, letters: String = "") { self.label = label; self.picture = picture; self.letters = letters }
 }
 
 /// Something picked on a page or in an app: two rows of words beside a mark, and all it says under them once it is open.
@@ -50,8 +59,8 @@ public struct RichChip: Sendable, Equatable {
 /// Things a prompt was sent with, in a row of their own that wraps.
 public struct RichStrip: Sendable, Equatable {
     /// The page's bands: `images`, `files`, and `placed`, what the person had put among the words when they are shown over them
-    /// all the same. `picks` stand under each other, among the words.
-    public enum Look: String, Sendable { case images, files, placed, picks }
+    /// all the same. `picks` stand under each other, among the words. `sender` is one line right over the bubble.
+    public enum Look: String, Sendable { case images, files, placed, picks, sender }
     public var look: Look
     public var pieces: [RichPiece]
     /// Over the message's bubble, at its right edge; else in the bubble, under the words.
@@ -69,7 +78,9 @@ public struct RichFold: Sendable, Equatable {
     public var cut: Bool
     /// How many of its leaves show; nil: as much as its presenter has room for.
     public var rows: Int?
-    public init(more: String, less: String, open: Bool, cut: Bool = false, rows: Int? = nil) {
-        self.more = more; self.less = less; self.open = open; self.cut = cut; self.rows = rows
+    /// Of a prompt: how many of its lines show; nil: as many as its presenter shows of one.
+    public var lines: Int?
+    public init(more: String, less: String, open: Bool, cut: Bool = false, rows: Int? = nil, lines: Int? = nil) {
+        self.more = more; self.less = less; self.open = open; self.cut = cut; self.rows = rows; self.lines = lines
     }
 }

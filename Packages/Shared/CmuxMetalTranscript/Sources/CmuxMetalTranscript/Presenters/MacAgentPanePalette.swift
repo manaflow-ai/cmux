@@ -19,9 +19,9 @@ enum MacColor: UInt8, CaseIterable {
     /// Another agent's name chip (`--cv-chip-bg`, `--cv-chip-ink`) and the five sender tones' ink (agentTones.ts,
     /// subagents.css `--agent-tone-ink`).
     case agentTag, agentTagInk, tone0, tone1, tone2, tone3, tone4
-    /// An opened message's card ring (`.cv-agentmsg__card`: the text at 12% over the card) and its corner Copy at rest
-    /// (`.cv-card-copy`: the muted ink at 45% over the card).
-    case messageRing, messageCopy
+    /// An opened message's card ring (`.cv-agentmsg__card`: the text at 12% over the card), and the plate of what the Chief showed its
+    /// agent (`--cv-bubble`: the text at 5% over the page).
+    case messageRing, contextFill
     /// A picture chip's outline over the picture (`.cv-thumb--sized .cv-thumb__img`: the text at 12%, translucent).
     case mediaOutline
     /// Behind a changed line's number (diffWeight.ts `DIFF_GUTTER_TINT`: 8% where its code has 14%), between a removed line's
@@ -103,7 +103,7 @@ enum MacAgentPanePalette {
             .editCard: 0x272727, .editBox: 0x383838, .editAdd: 0x47B258, .editDelete: 0xE08882,
             .controlHover: 0x343434, .controlPressed: 0x343434,
             .actionFill: 0xFFFFFF, .actionFillHover: 0xFFFFFF, .actionInk: 0x1E1E1E, .controlLine: 0x4A4A4A, .listMark: 0xFF5F56,
-            .messageRing: 0x414141, .messageCopy: 0x626262,
+            .messageRing: 0x414141, .contextFill: 0x292929,
             .inkRaw: 0x32D74B, .inkStrong: 0xFFD60A, .inkHeading: 0x3198FF, .inkSlant: 0xC76EF4, .inkLink: 0x76D6FF,
             .chipLine: 0x505050, .pageInk: 0x1E1E1E, .notesFill: 0x323232, .scrimInk: 0xFFFFFF,
             .tableTools: 0xAAAAAA, .bubbleCodeBackground: 0x4D4D4D, .unread: 0xFFFFFF,
@@ -119,7 +119,7 @@ enum MacAgentPanePalette {
             .editCard: 0xF4F5F5, .editBox: 0xE0E1E1, .editAdd: 0x1B752A, .editDelete: 0xB83129,
             .controlHover: 0xE5E6E6, .controlPressed: 0xE5E6E6,
             .actionFill: 0x000000, .actionFillHover: 0x000000, .actionInk: 0xFFFFFF, .controlLine: 0xCDCECE, .listMark: 0xD13930,
-            .messageRing: 0xD7D8D8, .messageCopy: 0xB2B3B3,
+            .messageRing: 0xD7D8D8, .contextFill: 0xF1F2F2,
             .inkRaw: 0x1E812D, .inkStrong: 0x897100, .inkHeading: 0x0972DB, .inkSlant: 0xA04CCB, .inkLink: 0x3F7991,
             .chipLine: 0xC6C7C7, .pageInk: 0xFEFFFF, .notesFill: 0xE7E8E8, .scrimInk: 0xFFFFFF,
             .tableTools: 0x616161, .bubbleCodeBackground: 0xC9CACA, .unread: 0x000000,

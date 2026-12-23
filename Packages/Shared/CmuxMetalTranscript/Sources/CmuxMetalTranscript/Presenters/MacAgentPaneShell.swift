@@ -223,7 +223,7 @@ extension MacAgentPanePresenter {
 
     public func overflowsBox(_ item: TranscriptItem, lines: Int, context: BlockLayoutContext) -> Bool {
         if item.role == .user { return promptOverflows(item, context: context) }
-        if MacAgentPaneMarks.isDetails(item) { return opened(item) && plainOverflows(item, in: Self.detailsCard(column(item, context)), lines: lines, context: context) }
+        if let card = plainCard(item, context) { return opened(item) && plainOverflows(item, in: card, lines: lines, context: context) }
         guard item.kind == .tool, opened(item), !MacAgentPaneMarks.isCard(item), !MacAgentPaneMarks.isHidden(item),
               MacAgentPanePageRow(item)?.thought != true else { return false }
         if let page = MacAgentPanePageRow(item), page.kind == .field { return fieldOverflows(item, page, lines: lines, context: context) }
@@ -254,7 +254,7 @@ extension MacAgentPanePresenter {
     /// shows its files' lines whole.
     public func lineBox(_ item: TranscriptItem, context: BlockLayoutContext) -> ScrollBoxRule? {
         if item.role == .user { return promptBox(item, context: context) }
-        if MacAgentPaneMarks.isDetails(item) { return opened(item) ? plainBox(Self.detailsCard(column(item, context))) : nil }
+        if let card = plainCard(item, context) { return opened(item) ? plainBox(card) : nil }
         guard opened(item), !MacAgentPaneMarks.isCard(item), !MacAgentPaneMarks.isHidden(item) else { return nil }
         let col = column(item, context)
         var rule = ScrollBoxRule(height: 8 * 18)

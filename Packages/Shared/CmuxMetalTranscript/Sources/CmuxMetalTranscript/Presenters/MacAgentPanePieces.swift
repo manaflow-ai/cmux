@@ -70,6 +70,7 @@ extension MacAgentPanePresenter {
         case .notes(let label):
             let width = 2 * (1 + Piece.side) + Piece.notesIcon + 4 + Self.lineWidth(label, pieceFaces.notes) + 4
             return CGSize(width: min(width, Piece.notes.width, most), height: Piece.notes.height)
+        case .sender(let sender): return CGSize(width: min(senderWidth(sender), most), height: Self.senderLine)
         }
     }
 
@@ -142,6 +143,7 @@ extension MacAgentPanePresenter {
         case .chip(let chip): self.chip(chip, in: rect, context: context, into: &drawn)
         case .pick(let pick): self.pick(pick, in: rect, context: context, into: &drawn)
         case .notes(let label): notes(label, in: rect, context: context, into: &drawn)
+        case .sender(let sender): self.sender(sender, in: rect, context: context, into: &drawn)
         }
     }
 
