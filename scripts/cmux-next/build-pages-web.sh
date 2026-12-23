@@ -69,6 +69,9 @@ SPLIT_STRINGS="settings home-channels onboarding"
 # Pages that also carry a subset of the agent pane's table (generated/pane-strings.json, for the
 # pane rows they reuse): it ships the same way, as pane-locales/<locale>.js into __cmuxPaneStrings.
 SPLIT_PANE_STRINGS="home-channels cloud-studio"
+# Pages whose transcript colors code as the agent pane's does: Pierre's worker beside the page
+# (acpmux/conversation/highlightPool.ts), the one build-agent-pane-web.sh makes. Without it code stays plain.
+HIGHLIGHT_WORKER_PAGES="cloud-studio"
 # Pages kept unpacked (pack-pages.mjs --keep): the first window's, and onboarding (a first launch's).
 UNPACKED_PAGES="home-channels,sidebar-chats,setup-card,onboarding"
 command -v bun >/dev/null 2>&1 || { echo "error: bun is required to build the pages" >&2; exit 1; }
@@ -147,6 +150,7 @@ $pane_loader" ;;
     printf '\n</script>\n</body>\n</html>\n'
   } | perl -pe 's/[ \t]+$//' > "$WORK/$page/index.html"
 done
+bun scripts/agent-pane/bundle.mjs node_modules/@pierre/diffs/dist/worker/worker.js src/agent-session/acpmux/shiki "$WORK/highlight-worker.js"
 # The pages the first window never shows are stored raw-deflated and inflated in memory when a page
 # asks for them (scripts/pages/pack-pages.mjs, CmuxNextPages PagePackedFile.swift; CMUX-570). Home,
 # what the first window shows with it (its messages, the sidebar's chats, the setup card) and the
@@ -166,6 +170,9 @@ for page in $PAGES; do
     else
       rm -f "$OUT_ROOT/$page/app.js"
     fi
+    case " $HIGHLIGHT_WORKER_PAGES " in
+      *" $page "*) cp "$WORK/highlight-worker.js" "$OUT_ROOT/$page/highlight-worker.js" ;;
+    esac
     for dir in locales pane-locales; do
       if [ -d "$WORK/$page/$dir" ]; then
         rm -rf "${OUT_ROOT:?}/$page/$dir"

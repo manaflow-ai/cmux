@@ -22,10 +22,12 @@ export type CloudTranscriptProps = {
   rows: readonly StudioRow[];
   working: boolean;
   more: boolean;
+  /** Messages sent from here: each one takes the reader to the end, as in a local chat. */
+  sends: number;
   onHistory(): void;
 };
 
-export function CloudTranscript({ sessionId, agent, rows, working, more, onHistory }: CloudTranscriptProps) {
+export function CloudTranscript({ sessionId, agent, rows, working, more, sends, onHistory }: CloudTranscriptProps) {
   const [snapshot, setSnapshot] = useState<AcpmuxSnapshot>();
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   const feed = useRef<Feed | undefined>(undefined);
@@ -103,6 +105,8 @@ export function CloudTranscript({ sessionId, agent, rows, working, more, onHisto
         onToggleActivity={toggle}
         working={working}
         readOnly
+        sends={sends}
+        jumpButton
         showMinimap={false}
         canLoadOlder={more}
         historyFrom={snapshot?.historyFrom}

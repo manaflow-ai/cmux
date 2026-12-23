@@ -61,6 +61,7 @@ export type CloudStudioScreenProps = {
 /** The screen over one state: the page's, or a gallery fixture's. */
 export function CloudStudioScreen({ state, draft, onDraft, onCall, client = null }: CloudStudioScreenProps) {
   const { rows: log, pending, question } = state;
+  const [sends, setSends] = useState(0);
   const rows = useMemo(() => shownRows({ rows: log, ...(pending ? { pending } : {}) }), [log, pending]);
   // Until the Mac says which chat this is, nothing is drawn: never a new chat that then fills.
   if (!state.session) return <section className="acpmux-shell" aria-busy="true" />;
@@ -74,6 +75,7 @@ export function CloudStudioScreen({ state, draft, onDraft, onCall, client = null
       onCall("draft", { text: "" });
     } else onCall("submit", { text });
     onDraft("");
+    setSends((count) => count + 1);
   };
   const composer: CloudComposerProps = {
     state,
@@ -112,6 +114,7 @@ export function CloudStudioScreen({ state, draft, onDraft, onCall, client = null
             rows={rows}
             working={state.busy}
             more={state.more}
+            sends={sends}
             onHistory={() => onCall("history")}
           />
         </div>
