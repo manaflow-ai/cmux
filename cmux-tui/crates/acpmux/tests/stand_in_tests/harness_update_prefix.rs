@@ -10,17 +10,22 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-struct Scratch(PathBuf);
+struct Scratch(tempfile::TempDir);
 impl Scratch {
     fn new(name: &str) -> Self {
-        let root = std::env::temp_dir()
-            .join(format!("acpmux-update-prefix-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(&root).unwrap();
+        let root = tempfile::Builder::new()
+            .prefix(&format!("acpmux-update-prefix-{name}-"))
+            .tempdir()
+            .expect("create an isolated npm update fixture directory");
         Self(root)
     }
 
+    fn path(&self) -> &Path {
+        self.0.path()
+    }
+
     fn manager(&self, default: &Path) -> PathBuf {
-        let program = self.0.join("npm");
+        let program = self.path().join("npm");
         let default = serde_json::to_string(&default.to_str().unwrap()).unwrap();
         std::fs::write(
             &program,
@@ -36,28 +41,23 @@ impl Scratch {
     fn install(&self, prefix: &Path) -> (Install, PathBuf) {
         let real = prefix.join("lib/node_modules/@manaflow-ai/codex/bin/codex.js");
         std::fs::create_dir_all(real.parent().unwrap()).unwrap();
-        let install = detect("codex", Some(&real), &self.0);
+        let install = detect("codex", Some(&real), self.path());
         assert_eq!(install.channel, Channel::Npm);
         assert_eq!(install.package.as_deref(), Some("@manaflow-ai/codex"));
         (install, real)
-    }
-}
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
 #[test]
 fn cmux_next_harness_health_npm_update_scratch_roots_are_isolated() {
     let first = Scratch::new("same-name");
-    let marker = first.0.join("updated");
+    let marker = first.path().join("updated");
     std::fs::write(&marker, "first").expect("write first fixture marker");
 
     let second = Scratch::new("same-name");
-    assert_ne!(first.0, second.0, "same-name fixtures need distinct roots");
-    assert!(!second.0.join("updated").exists(), "a new root inherited a stale marker");
-    let second_root = second.0.clone();
+    assert_ne!(first.path(), second.path(), "same-name fixtures need distinct roots");
+    assert!(!second.path().join("updated").exists(), "a new root inherited a stale marker");
+    let second_root = second.path().to_path_buf();
     drop(first);
     assert!(second_root.is_dir(), "dropping one fixture removed another fixture");
     drop(second);
@@ -67,16 +67,20 @@ fn cmux_next_harness_health_npm_update_scratch_roots_are_isolated() {
 #[test]
 fn cmux_next_harness_health_npm_update_targets_the_detected_prefix_and_fork() {
     let root = Scratch::new("selected");
-    let default = root.0.join("shell-default");
+    let default = root.path().join("shell-default");
     std::fs::create_dir_all(&default).unwrap();
     let manager = root.manager(&default);
     for name in ["node-v22", "node prefix with spaces", "node-'quoted-λ"] {
-        let prefix = root.0.join(name);
+        let prefix = root.path().join(name);
         let (install, real) = root.install(&prefix);
-        let plan = update_plan(&install, Some(&real), Some(&real), &root.0).unwrap();
+        let plan = update_plan(&install, Some(&real), Some(&real), root.path()).unwrap();
         // Execute the production plan's arguments with a hermetic package
         // manager that records the target. The user's npm never runs.
-        assert!(Command::new(&manager).args(&plan.argv[1..]).status().unwrap().success());
+        let status = Command::new(&manager).args(&plan.argv[1..]).status();
+        assert!(
+            matches!(&status, Ok(exit) if exit.success()),
+            "stand-in npm at {manager:?} failed for prefix {prefix:?}: {status:?}"
+        );
         assert_eq!(
             std::fs::read_to_string(prefix.join("updated")).ok().as_deref(),
             Some("@manaflow-ai/codex@latest"),
@@ -90,12 +94,12 @@ fn cmux_next_harness_health_npm_update_targets_the_detected_prefix_and_fork() {
 fn cmux_next_harness_health_npm_update_refuses_an_unknown_or_invalid_target() {
     let root = Scratch::new("unknown");
     for writes in
-        [None, Some(PathBuf::from("relative/lib/node_modules")), Some(root.0.join("other"))]
+        [None, Some(PathBuf::from("relative/lib/node_modules")), Some(root.path().join("other"))]
     {
         let install =
             Install { channel: Channel::Npm, package: Some("@manaflow-ai/codex".into()), writes };
         assert!(
-            update_plan(&install, None, None, &root.0).is_none(),
+            update_plan(&install, None, None, root.path()).is_none(),
             "an unknown target must not fall back to the current npm prefix"
         );
     }
@@ -104,14 +108,14 @@ fn cmux_next_harness_health_npm_update_refuses_an_unknown_or_invalid_target() {
 #[tokio::test]
 async fn cmux_next_harness_health_npm_update_keeps_distinct_installations_in_a_batch() {
     let root = Scratch::new("batch");
-    let default = root.0.join("shell-default");
+    let default = root.path().join("shell-default");
     std::fs::create_dir_all(&default).unwrap();
     let manager = root.manager(&default);
     let mut rows = Vec::new();
     for id in ["node-v20", "node-v22"] {
-        let prefix = root.0.join(id);
+        let prefix = root.path().join(id);
         let (install, real) = root.install(&prefix);
-        let mut plan = update_plan(&install, Some(&real), Some(&real), &root.0).unwrap();
+        let mut plan = update_plan(&install, Some(&real), Some(&real), root.path()).unwrap();
         plan.argv[0] = manager.to_str().unwrap().to_owned();
         rows.push(
             serde_json::from_value::<HarnessHealth>(json!({
@@ -126,7 +130,7 @@ async fn cmux_next_harness_health_npm_update_keeps_distinct_installations_in_a_b
     let (_, outcomes) = service.run_updates(async { rows }, None).await;
     assert_eq!(outcomes.len(), 2);
     for id in ["node-v20", "node-v22"] {
-        assert!(root.0.join(id).join("updated").exists(), "{id} was incorrectly deduplicated");
+        assert!(root.path().join(id).join("updated").exists(), "{id} was incorrectly deduplicated");
     }
     assert!(!default.join("updated").exists());
 }
@@ -147,9 +151,9 @@ fn cmux_next_harness_health_npm_update_leaves_brew_plans_unchanged() {
 fn cmux_next_harness_health_npm_update_refuses_legacy_or_mismatched_cached_plans() {
     use acpmux::harness_health::auto::updatable;
     let root = Scratch::new("saved");
-    let prefix = root.0.join("selected");
+    let prefix = root.path().join("selected");
     let (install, real) = root.install(&prefix);
-    let plan = update_plan(&install, Some(&real), Some(&real), &root.0).unwrap();
+    let plan = update_plan(&install, Some(&real), Some(&real), root.path()).unwrap();
     let mut row = serde_json::from_value::<HarnessHealth>(json!({
         "id":"fork", "program":"codex", "path":real, "channel":"npm",
         "package":"@manaflow-ai/codex", "version":"1.0.0", "latest":"2.0.0",
@@ -179,10 +183,10 @@ fn cmux_next_harness_health_npm_update_refuses_legacy_or_mismatched_cached_plans
 fn cmux_next_harness_health_npm_update_hides_unbound_saved_commands_from_all_consumers() {
     use acpmux::harness_health::Settings;
     let root = Scratch::new("cache-read");
-    let cache = root.0.join("health.json");
-    let prefix = root.0.join("selected");
+    let cache = root.path().join("health.json");
+    let prefix = root.path().join("selected");
     let (install, real) = root.install(&prefix);
-    let plan = update_plan(&install, Some(&real), Some(&real), &root.0).unwrap();
+    let plan = update_plan(&install, Some(&real), Some(&real), root.path()).unwrap();
     let bound = json!({
         "id":"bound", "program":"codex", "path":real, "channel":"npm",
         "package":"@manaflow-ai/codex", "version":"1.0.0", "latest":"2.0.0",
@@ -199,7 +203,11 @@ fn cmux_next_harness_health_npm_update_hides_unbound_saved_commands_from_all_con
     elevated["update"]["elevated"] = json!(true);
     std::fs::write(&cache, json!([old, foreign, bound, elevated]).to_string()).unwrap();
     let service = HealthService::new();
-    service.attach(Settings { cache: Some(cache), home: root.0.clone(), ..Settings::default() });
+    service.attach(Settings {
+        cache: Some(cache),
+        home: root.path().to_path_buf(),
+        ..Settings::default()
+    });
     let rows = service.rows();
     assert_eq!(rows.len(), 4);
     for row in &rows[..2] {
