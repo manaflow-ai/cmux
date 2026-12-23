@@ -117,11 +117,23 @@ import UIKit
         var body: some View { TabsView(source: source, isShowingOverview: $grid.shows).tabsKitTheme(theme) }
     }
 
+    /// The theme made again on each run of the screen above, as `WorkspaceScreen.tabs` makes it.
+    struct RebuiltScreen: View {
+        let source: CardSource
+        @Bindable var grid: Grid
+        var body: some View {
+            var theme = TabsKitTheme.mobile
+            theme.metrics.pageSwipeEdge = grid.shows ? 20 : 20
+            return TabsView(source: source, isShowingOverview: $grid.shows).tabsKitTheme(theme)
+        }
+    }
+
     /// DIAGNOSTIC: every run of a card while the grid opens, and why.
-    @Test(arguments: ["default", "set", "default2", "set2"]) func diagCardRuns(_ kind: String) async {
+    @Test(arguments: ["default", "set", "rebuilt", "default2", "set2", "rebuilt2"]) func diagCardRuns(_ kind: String) async {
         let source = CardSource(), grid = Grid()
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
-        window.rootViewController = kind.hasPrefix("set")
+        window.rootViewController = kind.hasPrefix("rebuilt") ? UIHostingController(rootView: RebuiltScreen(source: source, grid: grid))
+            : kind.hasPrefix("set")
             ? UIHostingController(rootView: ThemedScreen(source: source, grid: grid, theme: TabsKitTheme()))
             : UIHostingController(rootView: Screen(source: source, grid: grid))
         window.makeKeyAndVisible()
