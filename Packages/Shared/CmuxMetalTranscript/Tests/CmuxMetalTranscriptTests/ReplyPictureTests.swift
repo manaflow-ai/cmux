@@ -25,7 +25,8 @@ struct ReplyPictureTests {
     static func picture(_ width: Int, _ height: Int) throws -> TranscriptPixels {
         let context = try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
                                              space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        return try #require(TranscriptPixels(try #require(context.makeImage())))
+        let image = try #require(context.makeImage())
+        return try #require(TranscriptPixels(image))
     }
 
     static func placed(_ view: MetalTranscriptNSView) -> [PlacedPicture] {

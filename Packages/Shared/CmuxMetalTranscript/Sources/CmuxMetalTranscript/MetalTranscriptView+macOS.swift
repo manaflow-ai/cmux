@@ -40,13 +40,15 @@ public final class MetalTranscriptNSView: NSView {
         didSet { if openings != oldValue { cutOpenings() } }
     }
 
-    public init?(metrics: TranscriptMetrics = .mac, presenter: TranscriptPresenter = DefaultTranscriptPresenter()) {
+    /// `icons`: draws the host's own by name, at a size in points and a scale; nil for a name that is not one (an SF Symbol's).
+    public init?(metrics: TranscriptMetrics = .mac, presenter: TranscriptPresenter = DefaultTranscriptPresenter(),
+                 icons: @escaping (_ name: String, _ size: CGSize, _ scale: CGFloat) -> CGImage? = { _, _, _ in nil }) {
         guard let surface = TranscriptSurface(metrics: metrics, scale: NSScreen.main?.backingScaleFactor ?? 2,
                                               presenter: presenter) else {
             return nil
         }
         self.surface = surface
-        surface.renderer.atlas.iconSource = symbolImage
+        surface.renderer.atlas.iconSource = { [icons] name, size, scale in icons(name, size, scale) ?? symbolImage(name, size, scale) }
         super.init(frame: .zero)
         wantsLayer = true
         layerContentsRedrawPolicy = .never

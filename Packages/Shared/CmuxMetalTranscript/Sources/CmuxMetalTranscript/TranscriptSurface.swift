@@ -22,9 +22,13 @@ public final class TranscriptSurface {
     /// The code card under the pointer (its lines' blocks).
     private(set) var hoveredCard: Range<Int>? { didSet { if hoveredCard != oldValue { needsDraw = true } } }
 
+    /// The blocks of the item the pointer's own brings out (``TranscriptPresenter/revealed(by:in:)``).
+    private(set) var revealed: Range<Int>? { didSet { if revealed != oldValue { needsDraw = true } } }
+
     /// The pointer is at `point` now (nil: off the transcript).
     func hover(at point: CGPoint?) {
         hoveredItem = point.flatMap { viewport.item(at: $0) }
+        revealed = hoveredItem.flatMap { document.presenter.revealed(by: $0, in: document.items) }.map(document.itemRange(ofItem:))
         hoveredLink = point.flatMap { viewport.linkRef(at: $0) }
         hoveredCard = point.flatMap { viewport.card(at: $0) }
     }
@@ -213,6 +217,7 @@ public final class TranscriptSurface {
         overlay.link = hoveredLink
         overlay.hoveredItem = hoveredItem
         overlay.hoveredCard = hoveredCard
+        overlay.revealed = revealed
         overlay.finder = finder.find == nil ? nil : finder
         if indicatorVisible { overlay.scrollIndicator = indicatorRect(width: layer.bounds.width / viewport.zoom) }
         renderer.draw(layer: layer, viewport: viewport, overlay: overlay, active: inMotion || indicatorVisible)

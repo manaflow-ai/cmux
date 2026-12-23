@@ -24,6 +24,8 @@ public protocol TranscriptPresenter: AnyObject {
     var snapsEdges: Bool { get }
     /// The colors `ColorIndex` values name, per appearance.
     func palette(dark: Bool) -> TranscriptPalette
+    /// The item whose `revealsOnHover` icons show while the pointer is on `item` of `items` (a turn's buttons, for its rows).
+    func revealed(by item: Int, in items: [TranscriptItem]) -> Int?
     /// Whether `item` is the transcript's chrome (a reply's action row) rather than content: copy leaves it out
     /// and never treats it as a tool call, and accessibility shows only its controls (each a button).
     func isChrome(_ item: TranscriptItem) -> Bool
@@ -66,6 +68,7 @@ public extension TranscriptPresenter {
     var trimsFences: Bool { false }
     var snapsEdges: Bool { false }
     func isChrome(_ item: TranscriptItem) -> Bool { false }
+    func revealed(by item: Int, in items: [TranscriptItem]) -> Int? { nil }
     func accessibilityKind(_ item: TranscriptItem) -> String? { nil }
     func pageCopyPrefix(_ block: Block, item: TranscriptItem) -> String? { nil }
     func selectionColor(ends: [(item: TranscriptItem, block: BlockKind)]) -> ColorIndex { ColorRole.selection.rawValue }

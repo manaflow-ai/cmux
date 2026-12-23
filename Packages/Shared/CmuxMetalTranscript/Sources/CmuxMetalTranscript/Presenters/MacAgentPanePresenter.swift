@@ -449,9 +449,7 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         let folds = page?.toggles ?? (item.status == .completed)
         let open = MacAgentPaneMarks.isOpen(item)
         let icons = folds
-            ? [PlacedIcon(rect: CGRect(x: col.proseLeft + text.maxLineWidth + 5, y: top + 7, width: 10, height: 10),
-                          name: MacAgentPaneMarks.icon(open ? "disclosure.expanded" : "disclosure.collapsed"),
-                          color: MacColor.muted.index)]
+            ? [Self.chevron(after: col.proseLeft + text.maxLineWidth, mid: top + 12, open: open)]
             : []
         let controls = folds
             ? [PlacedControl(rect: CGRect(x: col.proseLeft, y: top + 1, width: text.maxLineWidth + 15, height: 22),

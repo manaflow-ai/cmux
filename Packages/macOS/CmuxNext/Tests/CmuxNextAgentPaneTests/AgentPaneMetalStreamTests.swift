@@ -95,6 +95,6 @@ struct AgentPaneMetalStreamTests {
         #expect(chart.laid.text.contains("\u{2026}"))
         let failed = shells.filter { $0.item.status == .failed }
         #expect(failed.count == 5)
-        #expect(failed.allSatisfy { $0.laid.text.hasSuffix("  failed") })
+        #expect(failed.allSatisfy { $0.laid.text.hasSuffix(" failed") })
     }
 }

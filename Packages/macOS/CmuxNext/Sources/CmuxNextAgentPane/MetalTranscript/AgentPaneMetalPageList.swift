@@ -78,7 +78,7 @@ nonisolated struct AgentPaneMetalPageList {
         case .splice:
             let end = op.at + (op.remove ?? 0), new = op.rows ?? []
             guard op.at >= 0, end <= rows.count, end >= op.at else { return false }
-            let under = above(end)
+            let next = drawn(from: end), stood = next.map(under)
             // Closed and opened again, a search shows its first rows again and an output its end, or its Markdown, as in the page.
             if !unfolded.isEmpty || !asCame.isEmpty {
                 let gone = Set(rows[op.at..<end].lazy.map(\.id)).subtracting(new.lazy.filter(\.isOpened).map(\.id))
@@ -86,18 +86,18 @@ nonisolated struct AgentPaneMetalPageList {
                 asCame.subtract(gone)
             }
             rows.replaceSubrange(op.at..<end, with: new)
-            // The row under the edit is drawn again with it when what it stands under changed.
-            let last = op.at + new.count, moved = last < rows.count && above(last) != under
-            let made = op.at..<(last + (moved ? 1 : 0))
-            ops.append(.splice(op.at..<(end + (moved ? 1 : 0)), made.map(item)))
+            // The row under the edit is drawn again with it when what it stands under changed, past footers that take no line.
+            let last = op.at + new.count, below = next.map { $0 + last - end }
+            let more = below.map { under($0) != stood ? $0 + 1 - last : 0 } ?? 0
+            ops.append(.splice(op.at..<(end + more), (op.at..<(last + more)).map(item)))
             for index in op.at..<last { if let picture = picture(index) { ops.append(picture) } }
         case .text:
             guard rows.indices.contains(op.at), rows[op.at].id == op.id, let add = op.add else { return false }
-            let under = above(op.at + 1)
+            let next = drawn(from: op.at + 1), stood = next.map(under)
             if rows[op.at].text == nil { rows[op.at].text = "" }
             rows[op.at].text?.append(add)
             ops.append(rows[op.at].k == .text ? .text(op.at, Array(add.utf8)) : .splice(op.at..<(op.at + 1), [item(op.at)]))
-            if op.at + 1 < rows.count, above(op.at + 1) != under { ops.append(.splice((op.at + 1)..<(op.at + 2), [item(op.at + 1)])) }
+            if let next, under(next) != stood { ops.append(.splice(next..<(next + 1), [item(next)])) }
         case .md, .code:
             guard rows.indices.contains(op.at), rows[op.at].id == op.id, let change = change(op) else { return false }
             // A prompt's bubble is as wide as its widest line, and an argument's blocks have spacing of their own: laid out
@@ -136,15 +136,24 @@ nonisolated struct AgentPaneMetalPageList {
 
     // MARK: Items
 
-    /// What the row at `index` stands under.
-    private func above(_ index: Int) -> AgentPaneMetalPageItem.Above {
-        AgentPaneMetalPageItem.Above(index > 0 && index <= rows.count ? rows[index - 1] : nil)
+    /// What the row at `index` stands under: the last over it that takes a line. `past`: one that takes none is between.
+    private struct Under: Equatable {
+        var above: AgentPaneMetalPageItem.Above, past: Bool
     }
 
+    private func under(_ index: Int) -> Under {
+        guard index > 0, index <= rows.count else { return Under(above: .init(nil), past: false) }
+        let drawn = rows[..<index].lastIndex { !$0.takesNoLine }
+        return Under(above: .init(drawn.map { rows[$0] }), past: drawn != index - 1)
+    }
+
+    /// The first row from `index` on that takes a line: what stands under an edit over it.
+    private func drawn(from index: Int) -> Int? { rows[index...].firstIndex { !$0.takesNoLine } }
+
     private func item(_ index: Int) -> TranscriptItem {
-        let row = rows[index]
-        return inks.coloured(AgentPaneMetalPageItem(row: row, above: above(index), wrapped: wrapped[row.id] ?? [], unfolded: unfolded.contains(row.id),
-                                                   asCame: asCame.contains(row.id)).item)
+        let row = rows[index], under = under(index)
+        return inks.coloured(AgentPaneMetalPageItem(row: row, above: under.above, past: under.past, wrapped: wrapped[row.id] ?? [],
+                                                   unfolded: unfolded.contains(row.id), asCame: asCame.contains(row.id)).item)
     }
 
     /// Every row's item, and the pictures in them.

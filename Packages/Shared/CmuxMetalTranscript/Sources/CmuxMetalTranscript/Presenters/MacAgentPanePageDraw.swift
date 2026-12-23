@@ -29,12 +29,10 @@ extension MacAgentPanePresenter {
         builder.append(words, font: body, color: MacColor.muted.index)
         if let time = page.time(at: context.now) { builder.append("  " + time, font: body, color: MacColor.muted.index) }
         let text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: col.proseLeft, top: top + 6,
-                                           width: col.proseWidth - (page.toggles ? 15 : 0), lineHeight: .page(20), wrap: page.kind == .note)
+                                           width: col.proseWidth - (page.toggles ? Self.chevronRoom : 0), lineHeight: .page(20), wrap: page.kind == .note)
         var icons: [PlacedIcon] = [], controls: [PlacedControl] = []
         if page.toggles {
-            icons.append(PlacedIcon(rect: CGRect(x: col.proseLeft + text.maxLineWidth + 5, y: top + 11, width: 10, height: 10),
-                                    name: MacAgentPaneMarks.icon(open ? "disclosure.expanded" : "disclosure.collapsed"),
-                                    color: MacColor.muted.index))
+            icons.append(Self.chevron(after: col.proseLeft + text.maxLineWidth, mid: top + 16, open: open))
             controls.append(PlacedControl(rect: CGRect(x: col.proseLeft - 4, y: top + 2, width: text.maxLineWidth + 23, height: 28),
                                           action: "toggle", label: words, radius: 6, hover: MacColor.controlHover.index,
                                           pressed: MacColor.controlPressed.index))

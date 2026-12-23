@@ -123,6 +123,12 @@ public struct MacAgentPanePageRow: Equatable, Sendable {
         return clock.before + Self.duration(now - clock.base) + clock.after
     }
 
+    /// The widest time of `time`'s shape (ui/Typography.tsx `clockSizer`): two digits a unit, and always the lower units.
+    static func widest(_ time: String) -> String {
+        if let hours = time.firstIndex(of: "h") { return String(repeating: "0", count: max(2, time.distance(from: time.startIndex, to: hours))) + "h 00m 00s" }
+        return time.contains("m") ? "00m 00s" : "00s"
+    }
+
     /// When its time next reads otherwise.
     func nextTick(after now: Double) -> Double? {
         guard let clock else { return nil }

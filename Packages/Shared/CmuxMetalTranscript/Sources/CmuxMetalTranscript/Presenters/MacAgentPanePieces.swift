@@ -202,7 +202,7 @@ extension MacAgentPanePresenter {
                                               line: 15, context: context).glyphs)]
         } else {
             placed.over = [.rect(PlacedRect(rect: mark, color: MacColor.bubble.index, radius: Float(play / 2))),
-                       .icon(PlacedIcon(rect: CGRect(x: rect.midX - 7, y: rect.midY - 8, width: 16, height: 16), name: MacAgentPaneMarks.icon("media.play"), color: MacColor.text.index))]
+                       .icon(PlacedIcon(rect: CGRect(x: rect.midX - 7, y: rect.midY - 8, width: 16, height: 16), name: MacPackIcon("media.play", solid: true).atlasName, color: MacColor.text.index))]
         }
         if let time, !time.isEmpty {
             let width = Self.lineWidth(time, pieceFaces.time) + 8, label = CGRect(x: rect.maxX - 6 - width, y: rect.maxY - 6 - 16.8, width: width, height: 16.8)

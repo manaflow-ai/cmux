@@ -111,7 +111,7 @@ final class AgentPaneMetalPageRows {
         if let ready = AgentPaneTailCache.shared.metalRows.take(session) {
             Task { await feed.show(ready.rows, of: session) } // task-owner: the feed's copy of what the view draws now
             let kept = AgentPaneTailCache.shared.metalRows
-            draw(.init(session: session, number: 0, change: .reset(ready.items, images: ready.images), icons: ready.icons,
+            draw(.init(session: session, number: 0, change: .reset(ready.items, images: ready.images),
                         rows: AgentPaneMetalPageFeed.made(ready.rows), colors: kept.colors, look: kept.look), how: "launch")
             return true
         }
@@ -153,7 +153,6 @@ final class AgentPaneMetalPageRows {
         guard let side, let change = update.change else { return }
         let began = ContinuousClock.now
         defer { note(ContinuousClock.now - began) }
-        AgentPaneMetalSide.register(update.icons)
         side.wear(update.colors, look: update.look)
         switch change {
         case .reset(let items, _):

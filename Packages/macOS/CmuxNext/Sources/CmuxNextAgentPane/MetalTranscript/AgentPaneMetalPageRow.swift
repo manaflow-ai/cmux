@@ -107,6 +107,9 @@ nonisolated struct AgentPaneMetalPageRow: Codable, Equatable, Sendable {
     /// What it opens shows: a line's output is in the line's own row, any other row is there only then.
     var isOpened: Bool { k != .line || open == true }
 
+    /// A footer with nothing in it is only where React's buttons come under the pointer.
+    var takesNoLine: Bool { k == .footer && (buttons ?? []).isEmpty && (word ?? "").isEmpty }
+
     /// The transcript row it draws; nil for the room under the last one.
     var made: AgentPaneMetalPlace.Row? { k == .end ? nil : .init(row: row ?? id, seq: seq) }
 

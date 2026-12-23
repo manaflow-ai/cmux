@@ -68,7 +68,7 @@ extension MacAgentPanePresenter {
         let mid = top + head + 16
         var icons = plain ? [] : [
             PlacedIcon(rect: CGRect(x: frame.left + 12, y: mid - 6, width: 12, height: 12),
-                       name: MacAgentPaneMarks.icon(folded ? "disclosure.collapsed" : "disclosure.expanded"),
+                       name: MacPackIcon("disclosure.expanded", turned: folded ? -90 : 0).atlasName,
                        color: MacColor.muted.index),
         ]
         var controls = plain ? [] : [

@@ -30,7 +30,6 @@ nonisolated final class AgentPaneMetalRowSnapshots: Sendable {
         var rows: [Row]
         var items: [TranscriptItem]
         var images: [(String, String)]
-        var icons: Set<String>
     }
 
     private struct State {
@@ -157,7 +156,7 @@ nonisolated final class AgentPaneMetalRowSnapshots: Sendable {
             for file in AgentPaneMetalLaunchTails.newest(in: directory) {
                 guard let kept = Self.read(file) else { continue }
                 let whole = AgentPaneMetalPageList(session: kept.session, rows: kept.rows).whole
-                let ready = Ready(rows: kept.rows, items: whole.items, images: whole.images, icons: AgentPaneMetalPageFeed.icons(kept.rows))
+                let ready = Ready(rows: kept.rows, items: whole.items, images: whole.images)
                 state.withLock { state in
                     state.ready[kept.session] = ready
                     // The newest file's, which is read first; a page that runs already knows better.

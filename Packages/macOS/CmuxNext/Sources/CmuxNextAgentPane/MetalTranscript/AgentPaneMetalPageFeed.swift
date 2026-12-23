@@ -16,8 +16,6 @@ actor AgentPaneMetalPageFeed {
         var number: Int
         /// nil: nothing is kept for the chat (``AgentPaneMetalPageFeed/open(_:kept:)``), so the records path draws it.
         var change: AgentPaneMetalFeed.Change?
-        /// The pack icons in it, for the view's atlas.
-        var icons: Set<String> = []
         /// The rows that wait for the reader to be near (``AgentPaneMetalPageRow/asks``).
         var asks: Set<String> = []
         /// What each of its rows stands for in the page's transcript.
@@ -144,26 +142,13 @@ actor AgentPaneMetalPageFeed {
     }
 
     private func send(_ change: AgentPaneMetalFeed.Change, rows: [AgentPaneMetalPageRow]) {
-        var icons = Self.icons(rows)
-        if case .ops(let ops, _) = change {
-            for case .leaves(_, let change) in ops { icons.formUnion(MacAgentPaneMarks.packIcons(in: change.text)) }
-        }
-        apply(Update(session: list.session, number: list.number, change: change, icons: icons,
+        apply(Update(session: list.session, number: list.number, change: change,
                      asks: Set(rows.lazy.filter { $0.asks == true }.map(\.id)), rows: Self.made(rows), sent: sent, find: finds ? find : nil, colors: colors, look: look))
         (sent, finds, colors, look) = (false, false, [], nil)
     }
 
     static func made(_ rows: [AgentPaneMetalPageRow]) -> [String: AgentPaneMetalPlace.Row] {
         Dictionary(rows.compactMap { row in row.made.map { (row.id, $0) } }) { $1 }
-    }
-
-    static func icons(_ rows: some Sequence<AgentPaneMetalPageRow>) -> Set<String> {
-        rows.reduce(into: []) { icons, row in
-            if let icon = row.icon { icons.insert(icon) }
-            for button in row.buttons ?? [] { if let icon = button.icon { icons.insert(icon) } }
-            if let rich = row.rich { icons.formUnion(MacAgentPaneMarks.packIcons(in: rich)) }
-            if case .peek(let peek)? = row.md?.blocks.first { icons.insert(peek.icon) }
-        }
     }
 
     // MARK: The reader's presses

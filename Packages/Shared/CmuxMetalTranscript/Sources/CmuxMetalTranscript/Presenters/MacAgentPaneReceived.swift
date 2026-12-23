@@ -54,22 +54,20 @@ extension MacAgentPanePresenter {
             text.glyphs[index].x += Float(previewLeft - (chip.minX + 4 + nameWidth + space))
         }
         let end = shown ? previewLeft + cut.maxLineWidth : chip.maxX
-        let chevron = CGRect(x: end + 5.5, y: mid - 5, width: 10, height: 10)
-        // React draws the mark at 14 px on a label line (Icon `row`: the 24 grid cropped to `2.5 2.5 19 19`); the
-        // atlas draws the whole grid, so the same ink is 14 × 24 / 19 px.
-        let glyph: CGFloat = 14 * 24 / 19
+        let chevron = Self.chevron(after: end, mid: mid, open: open)
+        // At 14 px on a label line (Icon `row`: the pack's 24 grid cropped to `2.5 2.5 19 19`).
+        let glyph: CGFloat = 14
         let icons = [
             PlacedIcon(rect: CGRect(x: col.left + 8 - glyph / 2, y: mid - glyph / 2, width: glyph, height: glyph),
-                       name: MacAgentPaneMarks.icon("task.ai"), color: MacColor.tone0.index + UInt8(tone)),
-            PlacedIcon(rect: chevron, name: MacAgentPaneMarks.icon(open ? "disclosure.expanded" : "disclosure.collapsed"),
-                       color: MacColor.muted.index),
+                       name: MacPackIcon("task.ai", row: true).atlasName, color: MacColor.tone0.index + UInt8(tone)),
+            chevron,
         ]
         text.glyphs += (age?.glyphs ?? []).map { glyph in
             var glyph = glyph
             glyph.revealsOnHover = true
             return glyph
         }
-        let controls = [PlacedControl(rect: CGRect(x: col.left - 4, y: top + 2, width: chevron.maxX + 4 - (col.left - 4), height: 28),
+        let controls = [PlacedControl(rect: CGRect(x: col.left - 4, y: top + 2, width: chevron.rect.maxX + 4 - (col.left - 4), height: 28),
                                       action: "toggle", label: shown ? "\(name) \(first)" : name, radius: 6)]
         return finish(text, height: top + 32, rects: [PlacedRect(rect: chip, color: MacColor.agentTag.index, radius: 4)],
                       icons: icons, controls: controls, changesAt: changesAt)

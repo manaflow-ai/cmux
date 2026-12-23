@@ -19,8 +19,8 @@ import CmuxMetalTranscriptCore
 /// - `room`, a number and `room` before any of these is more room over the row (points); names after the number, `field`
 ///   before each, are the opened runs whose scroll boxes the row is in (``runs(_:)``).
 ///
-/// Icons are the cmux icon pack's, as the pane draws them (`conversation/icons.tsx`), not SF Symbols: the host
-/// registers each pack drawing under `icon(name)` (``packIcons``).
+/// Icons are the cmux icon pack's, as the pane draws them (`conversation/icons.tsx`), not SF Symbols: the host draws each by
+/// its atlas name (``MacPackIcon``).
 public enum MacAgentPaneMarks {
     public static var open: String { "\u{1D}" }
     public static var hidden: String { "\u{1E}" }
@@ -41,44 +41,8 @@ public enum MacAgentPaneMarks {
     public static var file: String { "\u{15}" }
     public static var room: String { "\u{14}" }
 
-    /// The pack icons the presenter draws.
-    public static var packIcons: [String] {
-        ["code", "action.copy", "text.wrap", "disclosure.collapsed", "disclosure.expanded", "disclosure.folded",
-         "action.edit", "tool.shell", "tool.read", "tool.group", "diff.file", "action.undo", "action.retry",
-         "agent.fork", "action.close", "status.failure", "media.audio", "action.more", "time.waiting", "link.external",
-         "task.ai", "view.expand", "site.permission.images"]
-    }
-
-    /// The atlas name of pack icon `name`.
-    public static func icon(_ name: String) -> String { iconPrefix + name }
-    private static let iconPrefix = "cmux-icon:"
-
-    /// The pack icons the chips in `text` draw.
-    public static func packIcons(in text: RichText) -> Set<String> {
-        var icons: Set<String> = []
-        func add(_ icon: String?) { if let icon, icon.hasPrefix(iconPrefix) { icons.insert(String(icon.dropFirst(iconPrefix.count))) } }
-        func see(_ piece: RichPiece?) {
-            switch piece {
-            case .chip(let chip): add(chip.icon)
-            case .pick(let pick): add(pick.icon)
-            case .clip: icons.insert("media.play")
-            case .notes: icons.insert("agent.chat")
-            case .sent(let picture): if picture.state == .load { icons.insert("site.permission.images") }
-            case .thumb, nil: break
-            }
-        }
-        func read(_ runs: [RichRun]) {
-            for run in runs { add(run.link?.icon); see(run.piece) }
-        }
-        for leaf in text.leaves {
-            read(leaf.runs)
-            for case .paste in leaf.marks.map(\.kind) { icons.insert("agent.bot") }
-            if case .strip(let strip) = leaf.kind { strip.pieces.forEach { see($0) } }
-            if case .hit(let hit) = leaf.kind { add(hit.icon) }
-            if case .table(let table) = leaf.kind { for row in table.rows { row.forEach(read) } }
-        }
-        return icons
-    }
+    /// The atlas name of pack icon `name` (``MacPackIcon``).
+    public static func icon(_ name: String) -> String { MacPackIcon(name).atlasName }
 
     static func isOpen(_ item: TranscriptItem) -> Bool { item.title.hasSuffix(open) }
     static func isHidden(_ item: TranscriptItem) -> Bool { item.title == hidden }

@@ -49,9 +49,9 @@ extension MacAgentPanePresenter {
         if !icon.isEmpty {
             drawn.icons.append(PlacedIcon(rect: CGRect(x: origin.x, y: origin.y, width: 16, height: 16), name: MacAgentPaneMarks.icon(icon), color: MacColor.muted.index))
         }
-        let chevron = CGRect(x: left + width + gap, y: origin.y + 2, width: 12, height: 12)
-        drawn.icons.append(PlacedIcon(rect: chevron, name: MacAgentPaneMarks.icon(open ? "disclosure.expanded" : "disclosure.collapsed"), color: MacColor.muted.index))
-        drawn.controls = [PlacedControl(rect: CGRect(x: origin.x, y: origin.y, width: chevron.maxX - origin.x, height: 16), action: action, label: words,
+        let chevron = Self.chevron(after: left + width, gap: gap, mid: origin.y + 8, open: open)
+        drawn.icons.append(chevron)
+        drawn.controls = [PlacedControl(rect: CGRect(x: origin.x, y: origin.y, width: chevron.rect.maxX - origin.x, height: 16), action: action, label: words,
                                         hoverInk: MacColor.text.index)]
         return drawn
     }

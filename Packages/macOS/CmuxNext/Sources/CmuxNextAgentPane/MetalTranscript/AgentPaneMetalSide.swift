@@ -4,7 +4,6 @@ import CmuxMetalTranscript
 import CmuxMetalTranscriptCore
 import CmuxNextDesign
 import CmuxNextDesignTokens
-import CmuxNextIcons
 import CmuxNextWakeups
 import ObjectiveC
 import os
@@ -82,9 +81,8 @@ final class AgentPaneMetalSide {
 
     private init?() {
         let began = Date()
-        Self.register(MacAgentPaneMarks.packIcons)
         let presenter = MacAgentPanePresenter()
-        guard let view = MetalTranscriptNSView(presenter: presenter) else { return nil }
+        guard let view = MetalTranscriptNSView(presenter: presenter, icons: AgentPaneMetalIcons.draw) else { return nil }
         self.view = view
         self.presenter = presenter
         cover = AgentPaneMetalCover { [presenter] dark in presenter.palette(dark: dark).background }

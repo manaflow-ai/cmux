@@ -75,7 +75,7 @@ struct AgentPaneMetalPageMarkdownTests {
         }
         #expect(wrong.isEmpty, "\(wrong.prefix(12).joined(separator: "\n"))")
         // Its chips' icons are the pack's drawings.
-        for icon in Set((0..<document.blockCount).flatMap { document.laidBlock($0).block.icons.map(\.name) }) where icon.hasPrefix("cmux-icon:") { #expect(NSImage(named: icon) != nil, "\(icon) is not registered") }
+        for icon in Set((0..<document.blockCount).flatMap { document.laidBlock($0).block.icons.map(\.name) }) where icon.hasPrefix("cmux-icon:") { #expect(AgentPaneMetalIcons.draw(icon, CGSize(width: 14, height: 14), 1) != nil, "\(icon) is not drawn") }
     }
 
     /// As a reply streams, after every post the view shows what the page's list drawn whole would: no block left from before,

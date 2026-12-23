@@ -2,7 +2,6 @@ import AppKit
 #if DEBUG || CMUX_BENCH_HOOKS
 import CmuxMetalTranscript
 import CmuxMetalTranscriptCore
-import CmuxNextIcons
 
 /// The view's changes, from the records path or the page's rows (``AgentPaneMetalRowSource``).
 extension AgentPaneMetalSide {
@@ -75,16 +74,6 @@ extension AgentPaneMetalSide {
         imagesSet.insert(id)
         view.surface.setImage(image, forItemID: id)
         view.setNeedsRedraw()
-    }
-
-    /// The pane draws its icons from the cmux icon pack, not SF Symbols: each one the presenter names, or a page row, is
-    /// registered as a named image under its atlas name (``MacAgentPaneMarks/icon(_:)``), which the atlas looks up by name.
-    static func register(_ names: some Sequence<String>) {
-        for name in names where NSImage(named: MacAgentPaneMarks.icon(name)) == nil {
-            let image = NSImage.icon(IconName(name), size: 20)
-            image.isTemplate = true
-            image.setName(MacAgentPaneMarks.icon(name))
-        }
     }
 }
 #endif

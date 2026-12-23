@@ -18,7 +18,9 @@ import Foundation
 nonisolated struct AgentPaneMetalPageItem {
     /// What a row's room depends on: the row over it.
     enum Above: Equatable {
-        case none, prompt, text(fenced: Bool), head(open: Bool), line, trailing, file, detail, footer, error
+        case none, prompt, text(fenced: Bool), head(open: Bool), line, trailing, file, detail, error
+        /// `stays`: a failed turn's, whose buttons show at rest.
+        case footer(stays: Bool)
         /// An edited-files card: its head, or one of its files.
         case card(file: Bool)
 
@@ -38,7 +40,7 @@ nonisolated struct AgentPaneMetalPageItem {
             case .diff: self = row.joins == true ? .card(file: true) : .file
             case .edit: self = .card(file: false)
             case .field, .result, .found: self = .detail
-            case .footer: self = .footer
+            case .footer: self = .footer(stays: row.alone == true)
             case .error: self = .error
             case .end: self = .none
             }
@@ -46,7 +48,10 @@ nonisolated struct AgentPaneMetalPageItem {
     }
 
     let row: AgentPaneMetalPageRow
+    /// The row over it that draws something.
     let above: Above
+    /// A footer with nothing in it is between the two, which takes no line (conversation.css `.cv-turn-actions--empty`).
+    var past = false
     /// Its code cards the reader wraps, by where their fences open, or by their leaves (``PageReply``). Kept on this side: the
     /// page's own row is not drawn.
     let wrapped: Set<Int>
@@ -66,10 +71,13 @@ nonisolated struct AgentPaneMetalPageItem {
         case .found: return found
         case .diff: return file
         case .edit: return edits
-        case .error: return tool(card(["error", sentence, actions, row.text ?? "", Self.isWork(above) ? "row" : "", row.toggle == nil ? "plain" : ""]))
+        case .error:
+            return tool(card(["error", row.label ?? "", actions, row.text ?? "", Self.isWork(above) ? "row" : "", row.toggle == nil ? "plain" : "", row.word ?? ""]))
         case .received:
             return tool(card(["received", row.label ?? "", row.word ?? "", String(row.tone ?? 0), row.at.map { String($0) } ?? ""]))
-        case .footer: return tool(card([row.shown == true ? "footer" : "footer-rest", footerRoom] + footerButtons + (row.word.map { ["say:" + $0] } ?? [])))
+        case .footer where row.takesNoLine:
+            return TranscriptItem(id: row.id, role: .assistant, kind: .tool, title: MacAgentPaneMarks.hidden, text: [])
+        case .footer: return tool(card([row.shown == true || row.alone == true ? "footer" : "footer-rest", footerRoom] + footerButtons + (row.word.map { ["say:" + $0] } ?? [])))
         case .end: return tool(card(["end"]))
         }
     }
@@ -245,8 +253,6 @@ nonisolated struct AgentPaneMetalPageItem {
 
     // MARK: Cards
 
-    private var sentence: String { [row.label, row.word].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: "\n") }
-
     /// An error card's buttons but its ×, which the card draws itself.
     private var actions: String {
         (row.buttons ?? []).filter { $0.icon != "action.close" }
@@ -276,22 +282,43 @@ nonisolated struct AgentPaneMetalPageItem {
         }
     }
 
-    /// Points more over the row than the presenter's own gap (``MacAgentPanePresenter``, by the kinds of the two items): the
-    /// pairs React spaces by what they are (transcriptGrid.ts `transcriptGap`), which their kinds do not say.
-    private var room: Double {
+    /// Points more over the row than the presenter's own gap (``MacAgentPanePresenter/gapAbove``), which goes by the kinds of the
+    /// two items and takes an empty footer between them for a line.
+    private var room: Double { between + (past ? passed : 0) }
+
+    /// What the presenter's gap under a line falls short of the one under what is over the empty footer.
+    private var passed: Double {
+        switch (above, row.k) {
+        case (.prompt, .head): 36
+        case (.prompt, .line), (.prompt, .live), (.prompt, .note), (.prompt, .diff): 32
+        case (.prompt, .text), (.prompt, .edit), (.text, .line), (.text, .head), (.text, .live), (.text, .note), (.text, .diff): 16
+        case (.text, .text): 8
+        default: 0
+        }
+    }
+
+    /// The pairs React spaces by what they are (transcriptGrid.ts `transcriptGap`), which their kinds do not say. A turn's line is
+    /// in a 40 px row (its rule at the end of it), of which its drawing takes 20 from the 4th on while it is closed, and all but
+    /// those 4 while it is open.
+    private var between: Double {
         switch (row.k, above) {
         // A turn that began by itself, right under the one before: its turn's room.
         case (.text, .footer): 16
-        case (.head, .footer): 29
-        case (.head, .line), (.head, .file), (.head, .detail), (.head, .card), (.head, .error): 21
-        case (.head, .text): 5
+        // One that failed under one whose buttons stay.
+        case (.head, .footer(stays: true)): 4
+        case (.head, .footer), (.head, .line), (.head, .file), (.head, .detail), (.head, .card), (.head, .error), (.head, .head(open: false)): 20
+        case (.head, .head(open: true)): 4
+        case (.head, .text): 12
+        case (.prompt, .head(open: false)): 16
         // The status under a bubble (waiting to be read, how it was sent) belongs to it: 9 under it, the live line 13 under.
         case (.note, .prompt) where row.trailing == true: -15
         case (.live, .trailing): -3
         case (_, .trailing): 13
         // Under a turn's closed line the first row of its work clears the line's rule.
-        case (.line, .head(open: false)), (.live, .head(open: false)), (.received, .head(open: false)), (.note, .head(open: false)): 16
-        case (.line, .footer), (.received, .footer), (.note, .footer), (.live, .footer): 16
+        case (.line, .head(open: false)), (.live, .head(open: false)), (.note, .head(open: false)): 16
+        // Another agent's message there begins the next turn.
+        case (.received, .head(open: false)): 32
+        case (.line, .footer), (.received, .footer), (.live, .footer): 16
         case (.received, .prompt): 32
         case (.received, .text), (.received, .card), (.line, .card), (.note, .card): 16
         // The live line stands 8 under any row, a block under a bubble.

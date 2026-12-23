@@ -144,6 +144,8 @@ final class TranscriptRenderer {
         var hoveredItem: Int?
         /// The code card under the pointer (its lines' blocks): its corner buttons draw.
         var hoveredCard: Range<Int>?
+        /// The blocks of the item the pointer's own brings out: its buttons draw.
+        var revealed: Range<Int>?
         var scrollIndicator: CGRect?
         /// Find's matches, while it is open.
         var finder: TranscriptFinder?
@@ -438,7 +440,7 @@ final class TranscriptRenderer {
             let top = Float(block.y) + shift
             let cut = held(0, in: block, fades: false, shift: shift, scale: scale)
             let faded = held(0, in: block, fades: true, shift: shift, scale: scale)
-            let over = overlay.hoveredCard?.contains(block.index) == true
+            let over = overlay.hoveredCard?.contains(block.index) == true || overlay.revealed?.contains(block.index) == true
             if let active = overlay.control, active.block == block.index, active.index < block.block.controls.count {
                 let control = block.block.controls[active.index]
                 let fill = overlay.controlPressed ? control.pressed : control.hover
