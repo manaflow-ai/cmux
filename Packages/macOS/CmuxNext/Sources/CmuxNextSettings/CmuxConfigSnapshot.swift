@@ -287,6 +287,8 @@ public struct CmuxConfigSnapshot: Sendable, Equatable {
     public var newTerminalOpensWorkspace: Bool = NewTerminalWorkspaceSetting.fallback
     /// `tabs.nativeNewTabPage`: the native (Swift) New Tab page instead of the web one; off when unset or invalid.
     public var nativeNewTabPage: Bool = NativeNewTabPageSetting.fallback
+    /// `tabs.newTabOpensAddresses`: the web New Tab page opens a typed URL or path; on when unset or invalid.
+    public var newTabOpensAddresses: Bool = NewTabOpensAddressesSetting.fallback
     /// `tabs.overflow`; shrink when unset or invalid.
     public var tabOverflow: TabOverflow = TabOverflowSetting.fallback
     /// `tabs.shellIconTheme`; default (the `>_` glyph) when unset or invalid.
@@ -517,6 +519,7 @@ public struct CmuxConfigSnapshot: Sendable, Equatable {
             + Self.captureScreenshotGlobalHotKeyDiagnostics(root) + AgentPaneReplySetting.parse(root).1
         snapshot.diagnostics += [NewTabTemplate.parse(root).1, NewTabPosition.parse(root).1, NewTabPosition.parseButton(root).1].compactMap(\.self)
         snapshot.take(NativeNewTabPageSetting.parse(root), \.nativeNewTabPage)
+        snapshot.take(NewTabOpensAddressesSetting.parse(root), \.newTabOpensAddresses)
         snapshot.take(TabOverflowSetting.parse(root), \.tabOverflow)
         snapshot.take(TabShellIconThemeSetting.parse(root), \.tabShellIconTheme)
         snapshot.take(VerticalTabsSetting.parse(root), \.verticalTabs)

@@ -95,6 +95,9 @@ public nonisolated struct AgentPaneNewTab: Codable, Sendable, Equatable {
     /// connection says so: a send that names `@computer-use` decides on that machine, never on this Mac's Computer Use
     /// Setup (review round 3 of #48024).
     public var startsRemote: Bool?
+    /// false: Open Typed Addresses is off (`tabs.newTabOpensAddresses`): a typed URL or path is a prompt,
+    /// with no address rows; nil opens it as an address.
+    public var addresses: Bool?
     /// false: Show All Chats on New Tab is off (`sidebar.showChats`): the page lists the recent
     /// chats only, never All chats; nil lists All chats where the template does.
     public var allChats: Bool?
@@ -159,6 +162,13 @@ extension AgentPaneNewTab {
         var page = self
         page.startedProject = startedProject
         page.cloudStartedProject = cloudStartedProject
+        return page
+    }
+
+    /// The page that sends a typed URL or path as a prompt when `opens` is false (`tabs.newTabOpensAddresses`).
+    public func openingAddresses(_ opens: Bool) -> AgentPaneNewTab {
+        var page = self
+        page.addresses = opens ? nil : false
         return page
     }
 

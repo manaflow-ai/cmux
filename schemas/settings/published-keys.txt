@@ -974,6 +974,7 @@ tabs.newTabClock.show
 tabs.newTabClock.weight
 tabs.newTabKind
 tabs.newTabNowPlaying
+tabs.newTabOpensAddresses
 tabs.newTabPosition
 tabs.newTabTemplate
 tabs.newTabWidgets.actions

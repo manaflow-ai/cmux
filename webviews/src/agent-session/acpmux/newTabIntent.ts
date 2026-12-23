@@ -23,6 +23,8 @@ export type NewTabIntentOptions = {
   /// 2026-11-26: a picked `/emil-ask-emil` offered `file:///emil-ask-emil` on top). The page alone
   /// knows them; the Swift `NewTabIntent` (CLI, MCP) has no agent list.
   commands?: ReadonlySet<string>;
+  /// false: no text is an address (`tabs.newTabOpensAddresses` off); a URL or path is a prompt.
+  addresses?: false;
 };
 
 /// The leading character that turns the tab into a terminal.
@@ -126,7 +128,7 @@ export function classifyNewTabInput(input: string, options: NewTabIntentOptions 
   if (!trimmed) return { kind: "none" };
   if (containsPairingLink(trimmed)) return { kind: "refused", reason: "pairing_link" };
   if (trimmed.startsWith(TERMINAL_PREFIX)) return { kind: "terminal", command: trimmed.slice(1).trim() };
-  const url = newTabURL(trimmed, options.home, options.commands);
+  const url = options.addresses === false ? undefined : newTabURL(trimmed, options.home, options.commands);
   if (url) return { kind: "url", url };
   return { kind: "prompt", text: trimmed };
 }

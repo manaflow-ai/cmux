@@ -24,6 +24,20 @@ for (const row of rows) {
 
 const ask = { harness: "claude", agent: "Claude Code", model: "Claude Opus 5.5" };
 
+// tabs.newTabOpensAddresses off: nothing typed is an address, so a URL or path is the prompt.
+test("addresses false: a URL, a host and a path are prompts, and no row opens them", () => {
+  const url = "https://github.com/manaflow-ai/cmux/pull/153";
+  for (const input of [url, "example.com", "localhost:3000", "~/src", "/etc/hosts"]) {
+    expect(classifyNewTabInput(input, { home: table.home, addresses: false })).toEqual({ kind: "prompt", text: input });
+    expect(isAddress(input, table.home, undefined, false)).toBe(false);
+  }
+  const list = screenRows(url, { omnibar: EMPTY_OMNIBAR, ask, addresses: false });
+  expect(list.some((row) => row.type === "open")).toBe(false);
+  expect(list[defaultSelection(list)]?.type).toBe("ask");
+  expect(classifyNewTabInput("!ls", { addresses: false })).toEqual({ kind: "terminal", command: "ls" });
+  expect(classifyNewTabInput(url, { home: table.home }).kind).toBe("url");
+});
+
 test("go/gday opens http://go/gday first, with the web search and Ask still offered", () => {
   const list = screenRows("go/gday", { omnibar: EMPTY_OMNIBAR, ask });
   expect(list[0]).toEqual({ type: "open", url: "http://go/gday", text: "go/gday" });

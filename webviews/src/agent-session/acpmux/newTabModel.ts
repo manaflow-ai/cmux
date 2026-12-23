@@ -109,6 +109,8 @@ export type NewTabHost = {
   privateChatLists?: boolean;
   /// Chats start on another machine (inherited SSH or Cloud context: AgentPaneNewTab `warmedOnThisMac(false)`), known before the client connects, so a send naming `@computer-use` holds as that machine's setup, not this Mac's (CMUX-682).
   startsRemote?: boolean;
+  /// false: New Tab Opens Addresses is off (`tabs.newTabOpensAddresses`); a typed URL or path is a prompt.
+  addresses?: false;
   /// false: Show All Chats on New Tab is off (`sidebar.showChats`); list recent chats only. Unset lists All chats where the template does.
   allChats?: false;
   /// Ranking of the rows under the field (newtab/screenModel.ts SuggestionOrder); unset is default.
@@ -204,6 +206,7 @@ export function newTabHost(handshake: { newTab?: unknown; cwd?: unknown }): NewT
     ...(object.history === true ? { history: true } : {}),
     ...(object.privateChatLists === true ? { privateChatLists: true } : {}),
     ...(object.startsRemote === true ? { startsRemote: true } : {}),
+    ...(object.addresses === false ? { addresses: false as const } : {}),
     ...(object.allChats === false ? { allChats: false as const } : {}),
     ...(order ? { suggestionOrder: order } : {}),
     ...(start ? { start } : {}),

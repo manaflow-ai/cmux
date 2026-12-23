@@ -90,6 +90,32 @@
           ]
         },
         {
+          "key": "tabs.newTabOpensAddresses",
+          "note": "Whether the web New Tab page reads a typed or pasted URL or path as an address (on, the default: an Open row, Open in Profile… and Open in New Profile, and Return opens it in a tab). Off, the text is a prompt for the agent and no row offers to open it. Read by the web page only.",
+          "title": {
+            "key": "settings.tabs.newTabOpensAddresses",
+            "text": "Open Typed Addresses"
+          },
+          "help": {
+            "key": "settings.tabs.newTabOpensAddresses.help",
+            "text": "A URL or path typed on the New Tab page opens it in a tab. Off, it is sent to the agent as the prompt."
+          },
+          "kind": "toggle",
+          "swift_owner": "NewTabOpensAddressesSetting",
+          "default": true,
+          "keywords": [
+            "new tab",
+            "url",
+            "address",
+            "link",
+            "paste",
+            "prompt",
+            "browser",
+            "profile",
+            "open"
+          ]
+        },
+        {
           "key": "tabs.newTabApp",
           "note": "An extension's view over the New Tab composer (cmux.newtab/1), by app id; it never replaces the page or the composer. Unset (the default) draws no view; a missing, hidden, disabled, failing or slow app leaves the slot empty. The Apps page's Use as New Tab sets it. Read by the web page only.",
           "title": {

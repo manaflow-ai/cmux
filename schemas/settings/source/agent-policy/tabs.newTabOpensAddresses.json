@@ -1,0 +1,4 @@
+{
+  "agent": "settable",
+  "why": "Whether the New Tab page reads a typed URL as an address or a prompt; ends no work."
+}

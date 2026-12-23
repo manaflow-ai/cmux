@@ -398,6 +398,9 @@ type Props = NewTabScreenActions & {
   template?: ScreenTemplate;
   /// Row ranking under the field (screenModel.ts SuggestionOrder); unset is default.
   suggestionOrder?: SuggestionOrder;
+  /// False: New Tab Opens Addresses is off (`tabs.newTabOpensAddresses`): a typed URL or path is a
+  /// prompt, never an address row or a page Return opens.
+  addresses?: false;
   /// False: Show All Chats on New Tab is off (`sidebar.showChats`): recent chats show where the template
   /// would list All chats.
   allChats?: boolean;
@@ -472,7 +475,7 @@ export function NewTabScreen(props: Props) {
   const nt = useNt();
   // Shown or opened content appears at once; exits keep their fades (noEntryMotion.ts).
   useNoEntryMotion();
-  const { snapshot, omnibar = EMPTY_OMNIBAR, location, lastAgent, home, now, inputToken } = props;
+  const { snapshot, omnibar = EMPTY_OMNIBAR, location, lastAgent, home, addresses, now, inputToken } = props;
   // NewTabPage resolves the host's unset template, but stay safe when mounted directly (gallery,
   // tests, embedders): the default is Minimal, not the retired stage.
   const template: ScreenTemplate = props.template ?? screenTemplate(DEFAULT_NEW_TAB_TEMPLATE);
@@ -1155,7 +1158,7 @@ export function NewTabScreen(props: Props) {
     // Held for Computer Use before anything starts (an Ask row's click too): the prompt stays.
     // cmux's own commands go first (`/import @computer-use` opens its picker); an address is no prompt.
     if (command.intercept(prompt, agent, attachments.length, true)) return false;
-    if (prompt && !isAddress(prompt, home, commandNames.leading) && holdsSend(prompt)) return false;
+    if (prompt && !isAddress(prompt, home, commandNames.leading, addresses) && holdsSend(prompt)) return false;
     // A Codex skill typed or picked as `/name` goes as `/$name` (slashCommands.ts withSkillDollars),
     // read against the asking harness's list: an Ask row for another harness has none.
     const listed = snapshot.summary?.sessionId ? snapshot.summary.harness : harness;
@@ -1450,7 +1453,10 @@ export function NewTabScreen(props: Props) {
   const fieldMention = promptMention?.text === text ? promptMention : undefined;
   // An address (a path, a URL) is never a prompt: no plugin picker over `My @computer-use notes.md`.
   const atWord: { query: string; start?: number } | undefined =
-    shell || commandAt || profilePick || isAddress(withoutInlineTokens(text).trim(), home, commandNames.leading)
+    shell ||
+    commandAt ||
+    profilePick ||
+    isAddress(withoutInlineTokens(text).trim(), home, commandNames.leading, addresses)
       ? undefined
       : fieldMention
         ? fieldMention.query === undefined
@@ -1548,7 +1554,8 @@ export function NewTabScreen(props: Props) {
   // listing answers later (omnibarReads.ts), never in the keystroke's turn.
   // A draft using a skill or command (blue) is for an agent: only Ask (``offered``), no folder read
   // for its `/name`. An address stays one (a wrapped URL line `/emil-color/docs`), as with a plugin.
-  const usingCommand = usesCommand(typed, commandNames) && !isAddress(typed.trim(), home, commandNames.leading);
+  const usingCommand =
+    usesCommand(typed, commandNames) && !isAddress(typed.trim(), home, commandNames.leading, addresses);
   const barText = touched && !shell && !commandTyping && !profilePick && !usingCommand ? typed : "";
   // Chats' folders newest first, kept as chats change (sessionList.ts `FolderRecency`): another
   // chat working sorts no chat again.
@@ -1569,7 +1576,8 @@ export function NewTabScreen(props: Props) {
     props.completeFolder,
   );
   const computeRowsFor = (rawTyped: string, rawText: string, isTouched: boolean) => {
-    const isUsingCmd = usesCommand(rawTyped, commandNames) && !isAddress(rawTyped.trim(), home, commandNames.leading);
+    const isUsingCmd =
+      usesCommand(rawTyped, commandNames) && !isAddress(rawTyped.trim(), home, commandNames.leading, addresses);
     const nextSuggested = profilePick
       ? profileRows(rawTyped, profilePick.url, profiles ?? [])
       : isTouched && !shell && !commandTyping
@@ -1577,6 +1585,7 @@ export function NewTabScreen(props: Props) {
             screenRows(rawTyped, {
               omnibar: profiles ? omnibar : { ...omnibar, profiles: undefined },
               home,
+              ...(addresses === false ? { addresses } : {}),
               translate: nt,
               create: props.onCreate ? ["terminal", "browser", "chat"] : ["chat"],
               ...(ask ? { ask } : {}),
@@ -1603,7 +1612,7 @@ export function NewTabScreen(props: Props) {
         ? attachedRows(nextSuggested)
         : isUsingCmd
           ? commandRows(nextSuggested)
-          : toolMentionsIn(rawText).length > 0 && !isAddress(rawTyped.trim(), home, commandNames.leading)
+          : toolMentionsIn(rawText).length > 0 && !isAddress(rawTyped.trim(), home, commandNames.leading, addresses)
             ? nextSuggested.filter((row) => row.type === "ask" || row === nextExactRow)
             : nextSuggested;
     return { suggested: nextSuggested, offeredNow: nextOffered };
@@ -1647,7 +1656,7 @@ export function NewTabScreen(props: Props) {
   // What Return does otherwise (command, address, tab, search) is said beside Send before it is
   // pressed (David Beyer 2026-11-20 typed words that ran as a shell command); same row submit takes (screenModel returnRow).
   const returns = returnRow(rows, offered, current, {
-    address: isAddress(typed.trim(), home, commandNames.leading),
+    address: isAddress(typed.trim(), home, commandNames.leading, addresses),
     attachments: attachments.length,
   });
   const returnAction =
@@ -2096,12 +2105,12 @@ export function NewTabScreen(props: Props) {
     // Held for Computer Use before anything waits or spends the gesture, when Return asks an agent (not a named tab or workspace): the prompt stays.
     const navigates = (() => {
       const chosen = returnRow(liveRows, liveOffered, liveCurrent, {
-        address: isAddress(prompt, home, commandNames.leading),
+        address: isAddress(prompt, home, commandNames.leading, addresses),
         attachments: attachments.length,
       });
       return (
         (chosen.takes && chosen.row !== undefined && chosen.row.type !== "ask") ||
-        isAddress(prompt, home, commandNames.leading)
+        isAddress(prompt, home, commandNames.leading, addresses)
       );
     })();
     // A pairing link (room secret) is never searched, asked or opened: the host refuses it with the address bar's word and the page keeps the text.
@@ -2113,14 +2122,14 @@ export function NewTabScreen(props: Props) {
     // Closed suggestions still answer Return with their top row ("reddit" opens reddit.com), as does an address with no row selected (no prompt to send).
     // Navigation keeps staged files in chat; an explicit creation command keeps its own action.
     const { row, takes: keeps } = returnRow(liveRows, liveOffered, liveCurrent, {
-      address: isAddress(prompt, home, commandNames.leading),
+      address: isAddress(prompt, home, commandNames.leading, addresses),
       attachments: attachments.length,
     });
     // With no harness, a default text suggestion would search before setup opens. Keyboard-selected rows and navigation matches keep their actions.
     if (
       !harness &&
       prompt &&
-      !isAddress(prompt, home, commandNames.leading) &&
+      !isAddress(prompt, home, commandNames.leading, addresses) &&
       row?.type === "search" &&
       (textPending || selected === undefined)
     ) {
@@ -2129,7 +2138,7 @@ export function NewTabScreen(props: Props) {
     }
     if (row && keeps) return activate(row, beside);
     // Pasted or dropped attachments alone are a prompt, as in chat.
-    if (attachments.length === 0 && (!prompt || isAddress(prompt, home, commandNames.leading))) {
+    if (attachments.length === 0 && (!prompt || isAddress(prompt, home, commandNames.leading, addresses))) {
       // A fresh install has no harness: Return on the empty composer opens the same setup as the Add harness chip; addresses follow the normal path above.
       if (!prompt && !harness) openSetup();
       return;
@@ -2208,7 +2217,7 @@ export function NewTabScreen(props: Props) {
     const prompt = empty || shell ? "" : typed.trim();
     const asked = askChat(
       agent,
-      prompt && !isAddress(prompt, home, commandNames.leading) && !pairingLinkRefused(prompt) ? prompt : "",
+      prompt && !isAddress(prompt, home, commandNames.leading, addresses) && !pairingLinkRefused(prompt) ? prompt : "",
       project,
       model,
     );

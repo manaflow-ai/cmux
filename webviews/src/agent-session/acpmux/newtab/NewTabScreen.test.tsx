@@ -2406,6 +2406,40 @@ test("Open in New Profile from the address's rows makes a profile with the defau
   expect(made).toEqual([["https://example.com", undefined]]);
 });
 
+// User 2026-12-23: a pasted pull request URL should go to the agent, never a browser or a profile.
+test("tabs.newTabOpensAddresses off: a pasted URL has no address rows and Return asks the agent", async () => {
+  const asks: unknown[][] = [];
+  const opened: string[] = [];
+  await act(async () => {
+    root!.render(
+      <NewTabScreen
+        snapshot={noChat()}
+        omnibar={profileOmnibar}
+        addresses={false}
+        onAsk={(...args) => void asks.push(args)}
+        onOpen={(url) => void opened.push(url)}
+        onOpenInProfile={() => {}}
+        onOpenInNewProfile={() => {}}
+        onSearch={() => {}}
+        onShell={() => {}}
+        onJump={() => {}}
+        onOpenSession={() => {}}
+        onShowAll={() => {}}
+      />,
+    );
+  });
+  const url = "https://github.com/manaflow-ai/cmux/pull/153";
+  const field = await typePrompt(url);
+  const types = [...container.ownerDocument.querySelectorAll<HTMLElement>(".nt-row")].map((row) => row.dataset.type);
+  expect(types).not.toContain("open");
+  expect(types).not.toContain("inProfile");
+  expect(types).not.toContain("newProfile");
+  await press(field, "Enter");
+  expect(opened).toEqual([]);
+  expect(asks.length).toBe(1);
+  expect(asks[0]?.[1]).toBe(url);
+});
+
 /// Empty project opens the project-name field on a New Tab that can create a project.
 async function renderNewProject(onNewProject: (name: string) => Promise<string>, asks: unknown[][]): Promise<void> {
   await act(async () => {

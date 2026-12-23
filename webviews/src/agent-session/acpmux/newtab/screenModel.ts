@@ -15,7 +15,7 @@ import {
   type OmnibarRow,
 } from "../omnibar";
 import { activityTime, listed, normalizedSessionEntry, sessionMark, type AcpmuxSessionEntry } from "../sessionList";
-import { classifyNewTabInput, TERMINAL_PREFIX, type NewTabIntent } from "../newTabIntent";
+import { classifyNewTabInput, TERMINAL_PREFIX, type NewTabIntent, type NewTabIntentOptions } from "../newTabIntent";
 import { resumeReference } from "../resumeCommand";
 import { commandLikeness, isMultiline } from "./commandIntent";
 import { type Translate, translate } from "../i18n";
@@ -160,6 +160,8 @@ export function screenRows(
   context: {
     omnibar: OmnibarContext;
     home?: string;
+    /// false: typed text is never an address (`tabs.newTabOpensAddresses` off).
+    addresses?: false;
     ask?: ScreenAsk;
     order?: SuggestionOrder;
   } & ScreenAgentSources,
@@ -169,11 +171,10 @@ export function screenRows(
 
 /// A typed web address gets Open in Profile… (with several profiles) and Open in New Profile under
 /// its open row, when the host names profiles. Files, searches and prompts get none.
-function withProfileRows(rows: ScreenRow[], text: string, context: { omnibar: OmnibarContext; home?: string }) {
+function withProfileRows(rows: ScreenRow[], text: string, context: { omnibar: OmnibarContext } & IntentContext) {
   const profiles = context.omnibar.profiles;
   if (!profiles || !rows.length) return rows;
-  const intent =
-    typingPort(text, context.home) ?? classifyNewTabInput(text, context.home ? { home: context.home } : {});
+  const intent = typingPort(text, context) ?? classifyNewTabInput(text, intentOptions(context));
   if (intent.kind !== "url" || !/^https?:/i.test(intent.url)) return rows;
   const url = intent.url;
   const address = canonicalAddress(url);
@@ -225,21 +226,26 @@ function profileScore(needle: string, name: string): number {
   return 0.5;
 }
 
+type IntentContext = { home?: string | undefined; addresses?: false | undefined };
+
+function intentOptions({ home, addresses }: IntentContext): NewTabIntentOptions {
+  return { ...(home ? { home } : {}), ...(addresses === false ? { addresses } : {}) };
+}
+
 /// An address with its port still to come (`localhost:`): keeps the row it had a key ago so rows
 /// don't jump while the port is typed (28 px down, up, down; agent-pane.new-tab#create-strip-narrow).
-function typingPort(text: string, home?: string): { kind: "url"; url: string } | undefined {
+function typingPort(text: string, context: IntentContext): { kind: "url"; url: string } | undefined {
   const trimmed = text.trim();
   if (!trimmed.endsWith(":") || trimmed.endsWith("::")) return undefined;
-  const intent = classifyNewTabInput(trimmed.slice(0, -1), home ? { home } : {});
+  const intent = classifyNewTabInput(trimmed.slice(0, -1), intentOptions(context));
   return intent.kind === "url" && !intent.url.startsWith("file:") ? intent : undefined;
 }
 
 function navigationRows(
   text: string,
-  context: { omnibar: OmnibarContext; home?: string; ask?: ScreenAsk; order?: SuggestionOrder } & ScreenAgentSources,
+  context: { omnibar: OmnibarContext; ask?: ScreenAsk; order?: SuggestionOrder } & IntentContext & ScreenAgentSources,
 ): ScreenRow[] {
-  const intent =
-    typingPort(text, context.home) ?? classifyNewTabInput(text, context.home ? { home: context.home } : {});
+  const intent = typingPort(text, context) ?? classifyNewTabInput(text, intentOptions(context));
   // A pairing link offers nothing: no search, Ask, address or create row.
   if (intent.kind === "none" || intent.kind === "terminal" || intent.kind === "refused") return [];
   // A chat to resume leads (user 2026-11-20: "resuming claude sessions needs to 'just work'"). Typed
@@ -254,7 +260,7 @@ function navigationRows(
 function typedRows(
   text: string,
   intent: Exclude<NewTabIntent, { kind: "none" | "terminal" | "refused" }>,
-  context: { omnibar: OmnibarContext; home?: string; ask?: ScreenAsk; order?: SuggestionOrder } & ScreenAgentSources,
+  context: { omnibar: OmnibarContext; ask?: ScreenAsk; order?: SuggestionOrder } & IntentContext & ScreenAgentSources,
 ): ScreenRow[] {
   const order = context.order ?? DEFAULT_SUGGESTION_ORDER;
   const query = text.trim();
@@ -303,7 +309,7 @@ function typedRows(
   const found = suggestions([...open, ...completed, ...matches(query, context.omnibar)], context.omnibar);
   // Leads above Ask: the address, the page a site's whole name or host-like word completes
   // ("reddit", "reddit.c"; "reddi" or "app" ask), or a tab or workspace named exactly that.
-  const addressTop = open.length > 0 || namesSite(query, completed[0]);
+  const addressTop = context.addresses !== false && (open.length > 0 || namesSite(query, completed[0]));
   const top = addressTop ? found[0] : exactMatch(query, found, context.omnibar);
   const rest = found.filter((row) => row !== top);
   const cap = order === "minimal" ? MINIMAL_MATCH_ROWS : MAX_MATCH_ROWS;
@@ -480,9 +486,12 @@ export function inlineCompletion(text: string, rows: readonly ScreenRow[]): stri
 }
 
 /// Whether Return on `text` with no row is an address (never a prompt). A `/name` naming one of
-/// the agent's `commands` is a prompt (newTabIntent.ts `commands`).
-export function isAddress(text: string, home?: string, commands?: ReadonlySet<string>): boolean {
-  return classifyNewTabInput(text, { ...(home ? { home } : {}), ...(commands ? { commands } : {}) }).kind === "url";
+/// the agent's `commands` is a prompt (newTabIntent.ts `commands`); with `addresses` false nothing is.
+export function isAddress(text: string, home?: string, commands?: ReadonlySet<string>, addresses?: false): boolean {
+  return (
+    classifyNewTabInput(text, { ...intentOptions({ home, addresses }), ...(commands ? { commands } : {}) }).kind ===
+    "url"
+  );
 }
 
 /// Whether `text` is refused outright (an old pairing link): never a prompt, search or address;

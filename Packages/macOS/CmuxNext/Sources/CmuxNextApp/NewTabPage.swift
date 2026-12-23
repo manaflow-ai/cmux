@@ -129,6 +129,7 @@ enum NewTabPage {
             home: machine.home,
             template: services.settings?.snapshot.newTabTemplate?.rawValue
         ).showingApp(services.settings?.snapshot.newTabApp).showingClock(services.settings?.snapshot.newTabClock).dismissingHarnessHint(services.newTabChoices.harnessHintDismissed).listingAllChats(showsAllChats(services))
+            .openingAddresses(services.settings?.snapshot.newTabOpensAddresses ?? true)
             .startingIn(machine.remoteFolders == nil ? services.newTabChoices : nil)
             .warmedOnThisMac(machine.remoteFolders == nil)
     }
@@ -142,6 +143,7 @@ enum NewTabPage {
             lastPicks: services.newTabChoices.picks, home: NSHomeDirectory(),
             template: services.settings?.snapshot.newTabTemplate?.rawValue
         ).showingApp(services.settings?.snapshot.newTabApp).showingClock(services.settings?.snapshot.newTabClock).dismissingHarnessHint(services.newTabChoices.harnessHintDismissed).listingAllChats(showsAllChats(services))
+            .openingAddresses(services.settings?.snapshot.newTabOpensAddresses ?? true)
             .startingIn(services.newTabChoices).warmedOnThisMac().parkedSpare()
     }
 

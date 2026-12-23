@@ -1159,6 +1159,7 @@ export function drawPaneBody({
                       // The host answers only for a page on this Mac; another machine's keeps the refusal.
                       {...(!quick ? { localPaths } : {})}
                       template={screenTemplate(shownTemplate(newTab))}
+                      {...(newTab.addresses === false ? { addresses: false } : {})}
                       {...(newTab.allChats === false ? { allChats: false } : {})}
                       {...(newTab.suggestionOrder ? { suggestionOrder: newTab.suggestionOrder } : {})}
                       // Until the deferred chat lists its commands, the page's own list stays: an empty one
