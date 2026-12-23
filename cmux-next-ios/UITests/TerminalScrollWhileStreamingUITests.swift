@@ -43,6 +43,18 @@ final class TerminalScrollWhileStreamingUITests: XCTestCase {
         try run(name: "agent-long-session", workload: Self.busyAgent + ["-CmuxMobileFloodBenchPrefillRows", "14000"], pruned: true)
     }
 
+    /// The same with each prune heard of 60 ms late: the page goes on asking for viewports by numbers
+    /// Ghostty no longer has, and each named rows a page of them (about 890) further on. Without a
+    /// late report it happened when a request fell between a prune and its report.
+    @MainActor
+    func testRowsDroppedBeforeAScrollIsAskedForShowNoOtherRows() throws {
+        let counters = try run(name: "agent-prune-late", workload: Self.busyAgent + ["-CmuxMobileFloodBenchPrefillRows", "14000", "-CmuxMobileFloodBenchPrunesLate"],
+                               pruned: true)
+        func sum(_ prefix: String) -> Int { counters.filter { $0.key.hasPrefix(prefix) }.values.reduce(0, +) }
+        XCTAssertGreaterThan(sum("bench-prune-late."), 0, "no prune was heard of late: \(counters)")
+        XCTAssertGreaterThan(sum("viewport-corrected."), 0, "no viewport was asked for between a prune and its report: \(counters)")
+    }
+
     /// `cat` of a big file: 10 Mbit/s of output, about 290 rows per display frame. The scrollback
     /// (8 MiB, about 11,600 of these rows) turns over in under a second, so no row stays for a
     /// reader to hold: the rows under them are the oldest ones left, as in any terminal at its
@@ -151,8 +163,9 @@ final class TerminalScrollWhileStreamingUITests: XCTestCase {
     /// simulator draws nothing for its first seconds (``AgentCLIHybridBenchUITests``).
     @MainActor private static var warmedUp = false
 
-    @MainActor
-    private func run(name: String, workload: [String], rowsStay: Bool = true, pruned: Bool = false) throws {
+    /// Returns the screen's counters.
+    @MainActor @discardableResult
+    private func run(name: String, workload: [String], rowsStay: Bool = true, pruned: Bool = false) throws -> [String: Int] {
         if !Self.warmedUp {
             Self.warmedUp = true
             let warm = XCUIApplication()
@@ -219,5 +232,6 @@ final class TerminalScrollWhileStreamingUITests: XCTestCase {
         // Following: on the last row once the output stopped.
         XCTAssertEqual(scroll["restPhase"] as? String, "following", "the page follows after the flood")
         XCTAssertLessThanOrEqual(scroll["restBelowBottomPt"] as? Double ?? .infinity, 0.5, "the page rests on the last row")
+        return scroll["counters"] as? [String: Int] ?? [:]
     }
 }

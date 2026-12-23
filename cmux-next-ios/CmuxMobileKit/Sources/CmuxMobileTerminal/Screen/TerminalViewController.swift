@@ -2357,6 +2357,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     static let readerHoldLimit = 6 << 20
     /// The fewest and the most rows the mirror dropped at once, since its last reset.
     private var prunePage: (least: Int, most: Int)?
+    /// The rows of one of Ghostty's pages at these columns, by the prunes seen (the count goes by the
+    /// width alone, so it is kept over a rebuild).
+    private var droppedPage: (columns: Int, rows: Int)?
     /// (A count taken with a viewport request out can be a few rows: never less than 128, under a
     /// page of any grid a phone or an iPad shows; about 230 rows at 200 columns.)
     private var prunePageLeast: Int { max(128, prunePage?.least ?? 1024) }
@@ -2563,7 +2566,11 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // Nor a clear and reprint (`ESC[3J`: most of the rows go; a prune for newer rows takes a page of them).
         if reportColumns == surface.grid.columns, rows < scrollbar.total {
             mirrorFilled("its oldest \(rows) rows were pruned for newer ones")
-            if rows > 0 { prunePage = (min(prunePage?.least ?? rows, rows), max(prunePage?.most ?? rows, rows)) }
+            if rows > 0 {
+                prunePage = (min(prunePage?.least ?? rows, rows), max(prunePage?.most ?? rows, rows))
+                let columns = surface.grid.columns
+                droppedPage = (columns, max(droppedPage?.columns == columns ? droppedPage?.rows ?? 0 : 0, rows))
+            }
         }
         scroll.shiftRows(by: -rows)
         presentedTop -= rows
@@ -3015,10 +3022,39 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// or one beside it), and a witness row is looked for around where it should be: the
     /// distance is the estimate's error. No witness in the viewport: the estimate stands.
     private func verifiedPrune(_ estimate: Int, shrink: Int) -> Int {
+        guard !pruneWitnesses.isEmpty, surface.grid.rows > 2, viewportTop >= estimate else { return estimate }
+        guard let pruned = prunedByRows(estimate, shrink: shrink) else {
+            probeNote("a prune of \(estimate) rows by the counts: no row read before it is in the viewport")
+            return estimate
+        }
+        if pruned != estimate { probeNote("a prune of \(estimate) rows by the counts is \(pruned) by the rows read") }
+        return pruned
+    }
+
+    /// The viewport was just asked for by a number from the last report. Rows dropped since then (the
+    /// report of it is on its way) leave that number to a row a page of rows further on, and the page
+    /// showed those for a frame, about 890 rows from the reader's. A row read before tells, in the
+    /// same turn: the viewport is asked for again by the number its rows have now, before Ghostty
+    /// draws it. The page keeps the old numbers until the report comes (`historyPruned`).
+    private func correctRequest(top: Int) {
         let last = surface.grid.rows - 2
-        guard !pruneWitnesses.isEmpty, last > 0, viewportTop >= estimate else { return estimate }
+        guard mirrorIsFull || scrollbar.total >= Self.pruneWatchRows, last > 0,
+              let page = droppedPage, page.columns == surface.grid.columns, top >= page.rows,
+              let witness = pruneWitnesses.last(where: { $0.row >= top && $0.row - top <= last }),
+              surface.viewportPairText(witness.row - top) != witness.pair else { return }
+        let pruned = prunedByRows(page.rows, shrink: 1)
+        // (Not found: the rows changed where they are.)
+        surface.scroll(toRow: top - (pruned ?? 0), named: top)
+        if pruned != nil { probeCount("viewport-corrected") }
+    }
+
+    /// How many of the oldest rows are gone, about `estimate`, by the rows read before: Ghostty's
+    /// viewport is put where the rows of the last request are by the estimate, and a witness is
+    /// looked for around its place. Nil: none is there.
+    private func prunedByRows(_ estimate: Int, shrink: Int) -> Int? {
+        let last = surface.grid.rows - 2
         let top = viewportTop - estimate
-        surface.scroll(toRow: top)
+        surface.scroll(toRow: top, named: viewportTop)
         // (Each pair of the viewport is read once at most, whatever the witnesses.)
         var read: [Int: String] = [:]
         func pair(at y: Int) -> String {
@@ -3033,12 +3069,10 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             for witness in pruneWitnesses.reversed() {
                 let y = witness.row - estimate - top + delta
                 guard y >= 0, y <= last, pair(at: y) == witness.pair else { continue }
-                if delta != 0 { probeNote("a prune of \(estimate) rows by the counts is \(estimate - delta) by the rows read") }
                 return estimate - delta
             }
         }
-        probeNote("a prune of \(estimate) rows by the counts: no row read before it is in the viewport")
-        return estimate
+        return nil
     }
 
     /// The replay's rows as text, for the search that puts a reader back on theirs: read off the
@@ -3400,7 +3434,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         switch event {
         case .scrollbar(let total, let offset, let visible):
             #if DEBUG
-            if benchReportsWait { return }
+            if benchReportsWait || benchHoldsPrune(total: total, offset: offset, visible: visible) { return }
             #endif
             measured("scrollbar") { scrollbarReported(total: total, offset: offset, visible: visible) }
         case .cellSize:
@@ -4131,6 +4165,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         measured("viewport-request") {
             if wantsEnd { surface.scrollToNewestRows() } else { surface.scroll(toRow: top) }
         }
+        if !wantsEnd, !model.isTUI { correctRequest(top: top) }
         // (A pinned viewport's rows; a full-screen app has no scrollback to prune.)
         if !wantsEnd, top < maxTop, !model.isTUI { keepPruneWitnesses(top: top) }
     }
@@ -4340,6 +4375,25 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     private var probeHeldRows: (rows: TerminalHeldRows, until: CFTimeInterval)?
     /// The bench's (`TerminalScrollProbe.reportsFirst`): reports wait while a request is late.
     private var benchReportsWait = false
+
+    /// The bench's (`TerminalScrollProbe.prunesLate`): a prune under a page away from the prompt is
+    /// heard 60 ms late (a report waits behind whatever the main thread does), so the viewports asked
+    /// for meanwhile go by numbers Ghostty no longer has.
+    private var benchLateReport: (total: Int, offset: Int, visible: Int)?
+    private func benchHoldsPrune(total: Int, offset: Int, visible: Int) -> Bool {
+        guard TerminalScrollProbe.shared?.prunesLate == true else { return false }
+        let waits = benchLateReport != nil
+        guard waits || (mirrorIsFull && total < scrollbar.total && !following && !replayGate.isReplaying && !rebuildAwaitsReport) else { return false }
+        benchLateReport = (total, offset, visible)
+        guard !waits else { return true }
+        probeCount("bench-prune-late")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { [weak self] in
+            guard let self, let late = self.benchLateReport else { return }
+            self.benchLateReport = nil
+            self.scrollbarReported(total: late.total, offset: late.offset, visible: late.visible)
+        }
+        return true
+    }
 
     /// The bench's: after a rebuild the viewport asked for is reported at once and reaches Ghostty
     /// 50 ms later. The frames drawn meanwhile are of the viewport before it, presented behind its

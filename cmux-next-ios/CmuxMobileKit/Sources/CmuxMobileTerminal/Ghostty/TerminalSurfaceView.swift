@@ -710,18 +710,20 @@ final class TerminalSurfaceView: UIView {
 
     /// Asks Ghostty to move the viewport so `row` (0 = oldest scrollback row)
     /// is its top row. The frame for it is presented asynchronously (`onPresent`).
-    func scroll(toRow row: Int) {
+    /// `named`: the row's number as the page has it, when Ghostty's is another one (rows it dropped
+    /// that the page has not heard of yet).
+    func scroll(toRow row: Int, named: Int? = nil) {
         guard let surface else { return }
         #if DEBUG
         if lateScroll != nil {
             lateScroll?.row = row
-            frameOrder.asked(row: row, drawn: .max)
+            frameOrder.asked(row: named ?? row, drawn: .max)
             lateScroll?.asked(row)
             return
         }
         #endif
         pinnedRow = row
-        frameOrder.asked(row: row, drawn: renderedFrames)
+        frameOrder.asked(row: named ?? row, drawn: renderedFrames)
         scrollViewport(row)
         ghostty_surface_refresh(surface)
     }
