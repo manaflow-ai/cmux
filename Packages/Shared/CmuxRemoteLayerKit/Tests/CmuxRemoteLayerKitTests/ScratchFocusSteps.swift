@@ -23,7 +23,7 @@ import Testing
             let done = original(window, selector, responder)
             MainActor.assumeIsolated {
                 let name = responder.map { ($0 as? NSTextField)?.placeholderString ?? "\(type(of: $0))" } ?? "nil"
-                let from = Thread.callStackSymbols.dropFirst(2).prefix(9).map { $0.split(separator: " ", maxSplits: 3).last.map(String.init)?.prefix(70) ?? "" }
+                let from = Thread.callStackSymbols.dropFirst(8).prefix(12).map { $0.split(separator: " ", maxSplits: 3).last.map(String.init)?.prefix(70) ?? "" }
                 calls.append("MAKE \(name) \(done) < " + from.joined(separator: " < "))
             }
             return done
@@ -78,7 +78,7 @@ import Testing
                 let done = ask(to.cell!)
                 let moved = who(window) == to.placeholderString
                 print("STEP \(step), \(kind), \(way): \(moved ? "MOVED" : "STAYED") from \(before) (\(start)) to \(who(window)), answered \(done), class \(NSStringFromClass(object_getClass(NSApp)!)), app key window \(NSApp.keyWindow.map { "\(type(of: $0))" } ?? "none")")
-                if !moved || step.hasPrefix("0") || step.hasPrefix("7") { for call in calls where call.hasPrefix("MAKE") { print("STEP      \(call)") } }
+                if !moved || step.hasPrefix("0") { for call in calls where call.hasPrefix("MAKE") { print("STEP      \(call)") } }
             }
         }
     }
@@ -125,5 +125,46 @@ import Testing
         }
         pane.close()
         window.close()
+    }
+}
+
+@MainActor @Suite("Scratch adopt first", .serialized) struct FocusAdoptFirstTests {
+    typealias Steps = FocusStepsScratchTests
+    /// The application is the SDK's before anything edits a field or observes it.
+    @Test func adoptFirst() async throws {
+        print("STEP adopted \(RemoteLayerApplication.adopt(.shared))")
+        let (window, made) = Steps.plain()
+        Steps.tell("0 adopted first", window, made)
+        RemoteLayerScrolling.useMainThreadScrolling()
+        RemoteLayerAccessibility.enableClientAccessibility(NSApp)
+        Steps.tell("1 scrolling, client accessibility", window, made)
+        print("STEP serve \(RemoteLayerRemoteElement.serveRemotely())")
+        Steps.tell("2 remote app", window, made)
+        print("STEP listening \(RemoteLayerAccessibilityRequests.listening)")
+        Steps.tell("3 listener", window, made)
+        try await Steps.pane("4", beside: (window, made))
+        window.close()
+    }
+}
+
+@MainActor @Suite("Scratch pane first", .serialized) struct FocusPaneFirstTests {
+    @Test func paneFirst() async throws { try await FocusStepsScratchTests.pane("0", beside: nil) }
+}
+
+extension FocusStepsScratchTests {
+    static func pane(_ step: String, beside plain: (NSWindow, [NSTextField])?) async throws {
+        let content = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 200)), inside = fields(in: content)
+        let pane = try RemoteLayerAccessibilityHostTests.Pane(content)
+        defer { pane.close() }
+        try await pane.until { pane.surface != nil }
+        let shown = try #require(pane.surface?.window)
+        tell("\(step) pane open, in it", shown, inside)
+        if let plain { tell("\(step) pane open, plain window", plain.0, plain.1) }
+        try pane.offer()
+        try await pane.until { !pane.elements.isEmpty }
+        tell("\(step) pane offered, in it", shown, inside)
+        if let plain { tell("\(step) pane offered, plain window", plain.0, plain.1) }
+        try await Task.sleep(for: .milliseconds(500))
+        tell("\(step) later, in it", shown, inside)
     }
 }
