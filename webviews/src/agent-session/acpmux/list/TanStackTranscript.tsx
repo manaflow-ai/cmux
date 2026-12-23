@@ -102,6 +102,7 @@ import { installDockWheelHold, installWheelPassThrough, wheelPixels } from "../w
 import { type ListGlide } from "./listEngine";
 import { ListEstimator } from "./listEstimate";
 import { useTranscriptView } from "../conversation/transcriptView";
+import { disclosureRevision } from "../conversation/disclosureStore";
 import { setSessionKeepThoughts, useKeepThoughtsContext, viewChat } from "../conversation/transcriptDisclosureModel";
 import { jumpGlide } from "./listGlide";
 import { OlderAsk } from "./listOlderAsk";
@@ -1241,7 +1242,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       if (drawn !== undefined && index >= 0 && index < rowsRef.current.length) {
         const row = rowsRef.current[index]!;
         const key = `${frameKeyRef.current}:${row.id}`;
-        const sig = `${row.version}:${measureSigBaseRef.current}`;
+        const sig = `${row.version}:${measureSigBaseRef.current}:${disclosureRevision()}`;
         const cache = measuredKeysRef.current;
         cache.delete(key);
         cache.set(key, sig);
@@ -2263,7 +2264,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       const rowTop = item
         ? item.start - contentStartRef.current - holdOffsetRef.current
         : placedLayoutRef.current.geometry.topAt(idx);
-      const maxTop = Math.max(0, Math.max(el.scrollHeight, freshTotal, placedLayoutRef.current.totalHeight) - viewH);
+      const maxTop = Math.max(0, Math.max(el.scrollHeight, freshTotal) - viewH);
       const targetTop = Math.max(olderRoomPx, Math.min(maxTop, rowTop + anchor.offset));
       const landed = writeProgrammaticScrollTop(el, targetTop, "open");
       // Never sync TanStack Virtual to an unclamped targetTop while the DOM scroller clamped to 0,
@@ -2355,6 +2356,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     }
     if (thread.current) {
       const cache = measuredKeysRef.current;
+      const disclosureRev = disclosureRevision();
       const measured: { index: number; size: number }[] = [];
       for (const node of thread.current.querySelectorAll<HTMLElement>(TRANSCRIPT_ROW)) {
         const rawIndex = node.getAttribute("data-index");
@@ -2363,8 +2365,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         if (!Number.isInteger(index) || index < 0 || index >= rows.length) continue;
         const row = rows[index]!;
         const key = `${frameKey}:${row.id}`;
-        const sig = `${row.version}:${measureSigBase}`;
-        if (cachedCount > 0 && cache.get(key) === sig) {
+        const sig = `${row.version}:${measureSigBase}:${disclosureRev}`;
+        if (cachedCount > 0 && virtualApi.hasCachedSize(index) && cache.get(key) === sig) {
           cache.delete(key);
           cache.set(key, sig);
           continue;
@@ -2403,7 +2405,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     // `scrollTop` so the browser never clamps against stale pre-measurement `scrollHeight`.
     const freshTotal = Math.max(box.height, virtualApi.getTotalSize());
     syncMeasuredSpacer(freshTotal);
-    const maxTop = Math.max(0, Math.max(el.scrollHeight, freshTotal, placedLayoutRef.current.totalHeight) - viewH);
+    const maxTop = Math.max(0, Math.max(el.scrollHeight, freshTotal) - viewH);
     const landed = writeProgrammaticScrollTop(el, maxTop, "open");
     const synced = el.clientHeight > 0 ? landed : maxTop;
     virtualApi.syncOffset(synced);

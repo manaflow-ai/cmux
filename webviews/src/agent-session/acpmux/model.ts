@@ -3560,7 +3560,7 @@ function closedBlocksHeight(entry: PreparedRow, width: number): { height: number
   let height = kept.height;
   entry.measuredBlocks = closed.length - kept.count;
   for (let index = kept.count; index < closed.length; index += 1)
-    height += blockHeight(closed[index]!, width, entry.prepared, kept.used, index === 0);
+    height += blockHeight(closed[index]!, width, entry.prepared, kept.used, true, index === 0);
   entry.closedHeight = { key, count: closed.length, last: closed.at(-1), height, used: kept.used };
   return entry.closedHeight;
 }
@@ -3621,7 +3621,7 @@ function listHeight(
       } else {
         itemHeight = Math.max(0, parts.length - 1) * gap;
         for (let i = 0; i < parts.length; i += 1) {
-          itemHeight += blockHeight(parts[i]!, inner, prepared, used);
+          itemHeight += blockHeight(parts[i]!, inner, prepared, used, false, i === 0);
         }
       }
       // An empty or still-streaming item still draws its bullet's line.
@@ -3647,13 +3647,15 @@ export function codeCardHeight(text: string, info: string | undefined, width: nu
   return chrome + lines.length * lineHeight + (scrolls ? SCROLLBAR_HEIGHT : 0);
 }
 
-/// Heading height following `conversation.css` (`.cv-h1`..`.cv-h4`), omitting top margin when
-/// `first` (`.cv-md > :first-child { margin-top: 0 }`).
+/// Heading height following `conversation.css` (`.cv-h1`..`.cv-h4`). Direct children of `.cv-md`
+/// have `margin-block: 0` (`.cv-md > :is(..., .cv-h, ...)`, spaced by `.cv-md` flex gap); headings
+/// nested inside blockquotes or list items retain their vertical margins (omitting top margin when `first`).
 function headingHeight(
   block: Tokens.Heading,
   width: number,
   prepared: Map<string, PreparedText | null>,
   used: Set<string> | undefined,
+  inMd: boolean,
   first: boolean,
 ): number {
   const { lineHeight } = metrics();
@@ -3661,15 +3663,9 @@ function headingHeight(
   const depth = Math.min(block.depth ?? 4, 4);
   const scale = depth === 1 ? 1.5 : depth === 2 ? 1.25 : depth === 3 ? 1.125 : 1;
   const headingLine =
-    depth === 1
-      ? Math.max(lineHeight, baseFont * 2)
-      : depth === 2
-        ? Math.max(lineHeight, baseFont * (24 / 14))
-        : depth === 3
-          ? Math.max(lineHeight, baseFont * (22 / 14))
-          : lineHeight;
-  const marginTop = first ? 0 : depth === 1 ? 20 : depth === 2 ? 15 : depth === 3 ? 15 : 16;
-  const marginBottom = depth === 1 ? 12 : depth === 2 ? 3.5 : depth === 3 ? 5 : 4;
+    depth === 1 ? baseFont * 2 : depth === 2 ? baseFont * (24 / 14) : depth === 3 ? baseFont * (22 / 14) : lineHeight;
+  const marginTop = inMd || first ? 0 : depth === 1 ? 20 : depth === 2 ? 15 : depth === 3 ? 15 : 16;
+  const marginBottom = inMd ? 0 : depth === 1 ? 12 : depth === 2 ? 3.5 : depth === 3 ? 5 : 4;
   const text = measuredText(block.tokens, block.text);
   return textHeight(text, Math.max(80, width / scale), prepared, used, headingLine) + marginTop + marginBottom;
 }
@@ -3677,9 +3673,10 @@ function headingHeight(
 /// Table height accounting for wrapped cells across columns (`.cv-table td` wraps long prose in
 /// Gemini/Antigravity summaries instead of staying on one 40px line).
 function tableHeight(table: Tokens.Table, width: number): number {
+  const { lineHeight } = metrics();
   const cols = Math.max(1, table.header?.length ?? 1);
   const colWidth = Math.max(60, width / cols - 20);
-  const charWidth = FALLBACK_CHAR_WIDTH * (metrics().lineHeight / 21);
+  const charWidth = FALLBACK_CHAR_WIDTH * (lineHeight / 21);
   const perLine = Math.max(8, Math.floor(colWidth / Math.max(4, charWidth)));
   const rowHeight = (cells: readonly Tokens.TableCell[]) => {
     let maxLines = 1;
@@ -3696,7 +3693,7 @@ function tableHeight(table: Tokens.Table, width: number): number {
       }
       if (lines > maxLines) maxLines = lines;
     }
-    return maxLines <= 1 ? TABLE_ROW_HEIGHT : maxLines * 20 + 17;
+    return maxLines <= 1 ? TABLE_ROW_HEIGHT : maxLines * lineHeight + 18;
   };
   let total = table.header ? rowHeight(table.header) : TABLE_ROW_HEIGHT;
   for (let r = 0; r < table.rows.length; r += 1) {
@@ -3710,6 +3707,7 @@ function blockHeight(
   width: number,
   prepared: Map<string, PreparedText | null>,
   used?: Set<string>,
+  inMd = true,
   first = false,
 ): number {
   switch (block.type) {
@@ -3721,9 +3719,15 @@ function blockHeight(
       const children = quote.tokens?.filter((token) => token.type !== "space");
       if (children && children.length > 0) {
         const gap = blockGap();
-        let total = Math.max(0, children.length - 1) * gap;
+        let total = 0;
         for (let i = 0; i < children.length; i += 1) {
-          total += blockHeight(children[i]!, inner, prepared, used, i === 0);
+          const child = children[i]!;
+          const next = i + 1 < children.length ? children[i + 1] : undefined;
+          total += blockHeight(child, inner, prepared, used, false, i === 0);
+          // `.cv-quote > .cv-p` sets `margin-block: 0` (consecutive paragraphs sit flush).
+          if (next && !(child.type === "paragraph" && next.type === "paragraph")) {
+            total += gap;
+          }
         }
         return total;
       }
@@ -3736,7 +3740,7 @@ function blockHeight(
     case "table":
       return tableHeight(block as Tokens.Table, width);
     case "heading":
-      return headingHeight(block as Tokens.Heading, width, prepared, used, first);
+      return headingHeight(block as Tokens.Heading, width, prepared, used, inMd, first);
     case "paragraph":
     case "text":
       return textHeight(
@@ -4085,7 +4089,7 @@ function measuredRowHeight(
         keptPrepared = closed.used;
         let height = (entry.blocks.length - 1) * blockGap() + closed.height;
         for (let index = entry.closedBlocks.length; index < entry.blocks.length; index += 1)
-          height += blockHeight(entry.blocks[index]!, contentWidth, entry.prepared, usedPrepared, index === 0);
+          height += blockHeight(entry.blocks[index]!, contentWidth, entry.prepared, usedPrepared, true, index === 0);
         entry.measuredBlocks! += entry.blocks.length - entry.closedBlocks.length;
         return height;
       };

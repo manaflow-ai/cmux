@@ -9,6 +9,7 @@ import { createRoot } from "react-dom/client";
 import { JSDOM, VirtualConsole } from "jsdom";
 import { codeCardHeight, layoutConversation, openRunBody, type AcpmuxActivity, type AcpmuxRow } from "./model";
 import { TRANSCRIPT_LINE_ROW as LINE } from "./transcriptGrid";
+import { notifyDisclosure } from "./conversation/disclosureStore";
 import {
   KeepThoughtsContext,
   resetTranscriptDisclosure,
@@ -98,20 +99,32 @@ describe("rich Markdown & roughAbove height estimates", () => {
     expect(hCode! - hPlain!).toBeGreaterThanOrEqual(codeCardHeight(code, "ts", width - 28));
   });
 
-  test("headings reserve CSS vertical margins (omitting top margin on first child)", () => {
-    const firstHeading = reply("h1", "## Overview\n\nBody paragraph.");
+  test("headings use CSS heading line-height/scale without phantom .cv-md vertical margins", () => {
+    const h1Reply = reply("h1", "# A long heading title that wraps cleanly at heading scale\n\nBody paragraph.");
     const midHeading = reply("h2", "Intro paragraph.\n\n## Overview\n\nBody paragraph.");
     const noHeading = reply("h3", "Intro paragraph.\n\nOverview\n\nBody paragraph.");
-    const [hFirst, hMid, hPlain] = layoutConversation([firstHeading, midHeading, noHeading], 720).heights;
-    expect(hMid!).toBeGreaterThan(hPlain! + 15);
-    expect(hMid! - hFirst!).toBeGreaterThan(30);
+    const quotedHeading = reply("h4", "> Intro\n>\n> ## Overview");
+    const quotedPlain = reply("h5", "> Intro\n>\n> Overview");
+    const [h1, hMid, hPlain, hQuoted, hQuotedPlain] = layoutConversation(
+      [h1Reply, midHeading, noHeading, quotedHeading, quotedPlain],
+      720,
+    ).heights;
+    // Direct child of `.cv-md` has `margin-block: 0` (conversation.css): only heading line-height differs (+1.25px for h2).
+    expect(hMid!).toBeGreaterThan(hPlain!);
+    expect(hMid! - hPlain!).toBeLessThan(6);
+    expect(h1!).toBeGreaterThan(50);
+    // Inside a blockquote (not direct child of `.cv-md`), `.cv-h2` retains vertical margins (15px + 3.5px).
+    expect(hQuoted! - hQuotedPlain!).toBeGreaterThan(15);
   });
 
-  test("multi-paragraph blockquote sums child blocks with block gaps", () => {
+  test("multi-paragraph blockquote sums paragraphs flush and reserves height for nested code blocks", () => {
     const quote = reply("q1", "> First quoted paragraph.\n>\n> Second quoted paragraph.\n>\n> Third quoted paragraph.");
     const single = reply("q2", "> First quoted paragraph.");
-    const [hQuote, hSingle] = layoutConversation([quote, single], 720).heights;
-    expect(hQuote!).toBeGreaterThan(hSingle! * 2.5);
+    const quoteWithCode = reply("q3", "> Note:\n>\n> ```ts\n> const a = 1;\n> const b = 2;\n> ```");
+    const [hQuote, hSingle, hQuoteCode] = layoutConversation([quote, single, quoteWithCode], 720).heights;
+    // `.cv-quote > .cv-p` sets `margin-block: 0`, so 3 single-line paragraphs equal 3x single height.
+    expect(hQuote!).toBeCloseTo(hSingle! * 3, 1);
+    expect(hQuoteCode!).toBeGreaterThan(hSingle! + codeCardHeight("const a = 1;\nconst b = 2;", "ts", 720 - 21));
   });
 
   test("table with long wrapping cells estimates taller than 40px per row", () => {
@@ -278,6 +291,37 @@ describe("TanStackTranscript chat-switch batch measurement & spacer sync", () =>
       });
       expect(rowRectReads).toBe(0);
       expect(scroller.scrollTop).toBeGreaterThan(parseFloat(spacer.style.height) - VIEWPORT - 2);
+
+      // Toggling a disclosure while away invalidates the warm measurement signature so returning re-measures.
+      await act(async () => {
+        root.render(
+          <KeepThoughtsContext.Provider value={true}>
+            <VirtualTranscript
+              streams
+              sessionId="chat-b"
+              rows={rowsB}
+              expanded={expanded}
+              onToggleActivity={() => {}}
+            />
+          </KeepThoughtsContext.Provider>,
+        );
+      });
+      notifyDisclosure("chat-a");
+      rowRectReads = 0;
+      await act(async () => {
+        root.render(
+          <KeepThoughtsContext.Provider value={true}>
+            <VirtualTranscript
+              streams
+              sessionId="chat-a"
+              rows={rowsA}
+              expanded={expanded}
+              onToggleActivity={() => {}}
+            />
+          </KeepThoughtsContext.Provider>,
+        );
+      });
+      expect(rowRectReads).toBeGreaterThan(0);
     } finally {
       await act(async () => root.unmount());
       stage.remove();
