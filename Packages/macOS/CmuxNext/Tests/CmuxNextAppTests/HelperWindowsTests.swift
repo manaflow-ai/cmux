@@ -86,19 +86,28 @@ struct HelperWindowsTests {
                 #expect(helper.view.hidesStrip)
             }
 
-            // The helper focused, panes beside it: Cmd-W closes nothing.
-            let tabs = Self.panes(made.workspace).flatMap(\.tabs).map(\.id)
-            let content = try #require(window.content), id = try #require(content.handles.paneIDs[helper.pane.handle])
-            PaneHandlers.focus(id, in: content)
-            try await PasswordManagerRouteTests.until({ window.focusedPane === helper })
-            Self.press(services, "closeTab")
-            try await services.daemon.appliedThroughSyncBarrier()
-            #expect(Self.panes(made.workspace).flatMap(\.tabs).map(\.id) == tabs)
+            // The helper focused, panes beside it: Cmd-W closes nothing. With a pane beside it focused, it closes that
+            // pane's tab: the commands run in order, so what is left after each one shows what the one before it did.
+            func focus(_ pane: PaneModel) async throws {
+                let content = try #require(window.content), id = try #require(content.handles.paneIDs[pane.handle])
+                PaneHandlers.focus(id, in: content)
+                try await PasswordManagerRouteTests.until({ window.focusedPane?.pane === pane }, report: { "pane \(pane.id) never took the focus" })
+            }
+            for left in [2, 1] {
+                try await focus(helper.pane)
+                Self.press(services, "closeTab")
+                let beside = try #require(Self.panes(made.workspace).last { $0 !== helper.pane })
+                let kept = Self.panes(made.workspace).flatMap(\.tabs).map(\.id).filter { $0 != beside.tabs.first?.id }
+                try await focus(beside)
+                Self.press(services, "closeTab")
+                try await PasswordManagerRouteTests.until({ Self.panes(made.workspace).flatMap(\.tabs).count == left }, report: {
+                    "\(left) left: \(Self.panes(made.workspace).map { $0.tabs.map(\.id) })"
+                })
+                #expect(Set(Self.panes(made.workspace).flatMap(\.tabs).map(\.id)) == Set(kept))
+            }
 
             // Alone again, it closes the row.
-            let beside = Self.panes(made.workspace).filter { $0 !== helper.pane }.flatMap(\.tabs).map(\.surface)
-            try await services.daemon.connection?.closeTabs(beside, endTerminals: true)
-            try await PasswordManagerRouteTests.until({ helper.isLoneWindowHelper && window.focusedPane === helper })
+            try await PasswordManagerRouteTests.until({ helper.isLoneWindowHelper && window.focusedPane === helper }, report: { "the helper is not alone and focused" })
             Self.press(services, "closeTab")
             try await PasswordManagerRouteTests.until({ services.daemon.store.workspace(id: made.workspace.id) == nil }, report: { "Cmd-W left the row" })
 
