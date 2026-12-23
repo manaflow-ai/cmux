@@ -45,12 +45,13 @@ struct PasswordManagerRouteTests {
     /// run again (the app's `NSApp.sendEvent` by default; a test whose window is never key passes its window's).
     /// `environment` is the app's launch environment (empty by default; a test of a first-run page turns onboarding on).
     /// `memoryPressureSource`: one the test drives (normal unless it sets a level), never the kernel's (`AppServices.init`).
-    /// `installKey`: the daemon then knows the app by it, as the installed app's (what only the verified app may ask).
-    static func withApp(installKey: FrontendInstallKey? = nil, home: String = NSHomeDirectory(), environment: [String: String] = [:],
+    /// `verified`: the app proves itself to the daemon with an install key, as the installed app (what only it may ask).
+    static func withApp(verified: Bool = false, home: String = NSHomeDirectory(), environment: [String: String] = [:],
                         agentPaneEnvironment: [String: String]? = nil, memoryPressureSource: any MemoryPressureSource = ManualMemoryPressureSource(),
                         heldKeyReplay: @escaping HeldKeyReplay = { event, _, _ in NSApp?.sendEvent(event) },
                         _ body: (AppServices, DaemonConnection) async throws -> Void) async throws {
         let binary = try #require(SameTreeDaemonBinary.url)
+        let installKey: FrontendInstallKey? = verified ? FrontendInstallKey.generate() : nil
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("cn-pwroute-\(UUID().uuidString.prefix(8))")
         var reaped = false
         defer { if reaped { try? FileManager.default.removeItem(at: root) } }

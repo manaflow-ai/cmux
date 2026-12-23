@@ -1,6 +1,5 @@
 @testable import CmuxNextApp
 import CmuxNextControl
-import CmuxNextDaemon
 import CmuxNextPages
 @testable import CmuxNextRemoteLayerPane
 import CmuxNextSettings
@@ -25,7 +24,7 @@ struct RemoteLayerHelperRemoveTests {
     }
 
     @Test func removeKeepsOrDeletesOnDiskWhatThePersonChose() async throws {
-        try await PasswordManagerRouteTests.withApp(installKey: .generate()) { services, _ in
+        try await PasswordManagerRouteTests.withApp(verified: true) { services, _ in
             let backend = RemoteLayerStorageBackend.daemon(link: services.daemon.cloudAPILink)
             let panes = RemoteLayerPanes(approvals: RemoteLayerHelperApprovals(storage: .memory()))
             panes.storageBackend = backend
