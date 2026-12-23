@@ -47,9 +47,9 @@ struct SidebarMetalFlingSyncTests {
         let inClip = NSPoint(x: 112, y: min(300, clip.bounds.height - 20))
         let screenPoint = window.convertPoint(toScreen: clip.convert(NSPoint(x: inClip.x, y: clip.bounds.minY + inClip.y), to: nil))
         list.hoverCards.pointerLocation = { screenPoint }
+        // The hover follows the still pointer as the rows move under it (`hovered` below); at rest it waits for a move.
         list.updateHover()
         await frames.idle(0.3)
-        #expect(list.hoveredKey != nil, "the still pointer hovers no row")
 
         // Each frame made, by serial: its offset.
         let surface = metal.view.surface

@@ -1,6 +1,7 @@
 import AppKit
 import CmuxMetalListCore
 import CmuxNextDesign
+import CmuxNextWakeups
 import QuartzCore
 
 // Drawing one Metal row: a row view of the row's class, configured by the list's own `configure` for the row now (its
@@ -112,10 +113,12 @@ extension SidebarMetalList {
 
     /// Whether this turn's frame is at another scroll offset than the frame on screen while one of the list's own
     /// views shows (a hovered or live row, the stuck header, a block) on a window in sight: left for a later tick, the
-    /// commit would show that view apart from the Metal rows.
+    /// commit would show that view apart from the Metal rows. In sight as the app's frame loops judge it
+    /// (`FrameScheduler.windowIsOutOfSight`): the window's raw occlusion state says nothing visible for a window shown a
+    /// moment ago (a display step's window: 4 of 27 fling commits still showed the views 100 pt from the rows).
     func viewsMoveApart() -> Bool {
-        guard let list, view.engine.offset != view.engine.lastFrame.offset,
-              view.window?.occlusionState.contains(.visible) == true else { return false }
+        guard let list, let window = view.window, view.engine.offset != view.engine.lastFrame.offset,
+              !FrameScheduler.windowIsOutOfSight(window) else { return false }
         return list.rowViews.values.contains { !$0.isHidden && $0.layer?.isHidden == false }
     }
 
