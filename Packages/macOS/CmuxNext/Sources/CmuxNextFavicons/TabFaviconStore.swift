@@ -1,5 +1,5 @@
 import AppKit
-public import CmuxNextBrowser
+public import CmuxNextBrowserCore
 import CmuxNextCompat
 public import CmuxNextTabs
 import CmuxNextWakeups
@@ -106,7 +106,7 @@ public final class TabFaviconStore {
     /// site whose icon was known (an in-site navigation, a reload, a fetch that failed or is still out, a cold start, a
     /// tab made again): the origin's last good icon stands in until a new one arrives. `persist` off for an incognito tab.
     /// `fetching` off reads only what is here (a list of every bookmark must not fetch every site's icon).
-    public func face(for address: String?, profile: BrowserProfileID, tab: (any BrowserTab)? = nil, page: URL? = nil,
+    public func face(for address: String?, profile: BrowserProfileID, tab: (any FaviconTabSource)? = nil, page: URL? = nil,
                      origin: String? = nil, persist: Bool = true, fetching: Bool = true) -> TabImage? {
         let fresh = fetching ? image(for: address, profile: profile, tab: tab) : known(at: address, profile: profile, tab: tab)
         return kept.face(fresh: fresh, origin: origin ?? OriginFaviconKeeper.origin(of: page), profile: profile, persist: persist,
@@ -118,7 +118,7 @@ public final class TabFaviconStore {
     /// immediately without stalling behind a slow network fetch. Only when no disk icon is kept does it wait for the
     /// in-flight network fetch. When a kept disk icon is returned while a network fetch is still running, `onFresh` is
     /// called on the main actor if that fetch lands a fresher image (and the origin keeper is updated too).
-    public func settledFace(for address: String?, profile: BrowserProfileID, tab: (any BrowserTab)? = nil,
+    public func settledFace(for address: String?, profile: BrowserProfileID, tab: (any FaviconTabSource)? = nil,
                             origin: String?, persist: Bool = true, fetching: Bool = true,
                             onFresh: (@MainActor (TabImage) -> Void)? = nil) async -> TabImage? {
         let read = { self.face(for: address, profile: profile, tab: tab, origin: origin, persist: persist, fetching: fetching) }
@@ -143,7 +143,7 @@ public final class TabFaviconStore {
         return nil
     }
 
-    private func registerFreshWaiter(address: String?, profile: BrowserProfileID, tab: (any BrowserTab)?,
+    private func registerFreshWaiter(address: String?, profile: BrowserProfileID, tab: (any FaviconTabSource)?,
                                      origin: String?, persist: Bool, current: TabImage,
                                      onFresh: (@MainActor (TabImage) -> Void)?) {
         guard origin != nil || onFresh != nil, let address, let url = URL(string: address) else { return }
@@ -156,7 +156,7 @@ public final class TabFaviconStore {
 
     /// The icon at `address` already here, never fetched: the store's own, else the one a page's engine already
     /// fetched (``adopt(_:tab:)``).
-    private func known(at address: String?, profile: BrowserProfileID, tab: (any BrowserTab)?) -> TabImage? {
+    private func known(at address: String?, profile: BrowserProfileID, tab: (any FaviconTabSource)?) -> TabImage? {
         guard let address, let url = URL(string: address) else { return nil }
         let key = Key(profile: profile, url: url)
         _ = changes[key]
@@ -166,7 +166,7 @@ public final class TabFaviconStore {
     /// The icon at `address` for a page of `profile`, or nil while it loads
     /// (the caller shows a globe) or when there is none. `tab`, the live page the icon is
     /// for, fetches it as that page would (a Chromium tab through its own request context).
-    public func image(for address: String?, profile: BrowserProfileID, tab: (any BrowserTab)? = nil) -> TabImage? {
+    public func image(for address: String?, profile: BrowserProfileID, tab: (any FaviconTabSource)? = nil) -> TabImage? {
         guard let address, let url = URL(string: address),
               let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https"
         else { return nil }
@@ -185,7 +185,7 @@ public final class TabFaviconStore {
     /// the failure memory ends (#42435). Reading the live page's `favicon` maps the reading scope again when that
     /// page's own fetch lands. A read writes nothing observed (no other scope maps again in the middle of an
     /// update): the icon is kept in ``adopted``, and the held-off address keeps its failure until its memory ends.
-    private func adopt(_ key: Key, tab: (any BrowserTab)?) -> TabImage? {
+    private func adopt(_ key: Key, tab: (any FaviconTabSource)?) -> TabImage? {
         _ = tab?.favicon
         guard let icon = loader.cachedFavicon(at: key.url, profile: key.profile) else { return nil }
         if let kept = adopted.peek(key), kept.source === icon { return kept.image }
@@ -215,7 +215,7 @@ public final class TabFaviconStore {
         URL(string: address).flatMap { pending[Key(profile: profile, url: $0)] }
     }
 
-    private func load(_ key: Key, tab: (any BrowserTab)?) {
+    private func load(_ key: Key, tab: (any FaviconTabSource)?) {
         guard !failed.contains(key), pending[key] == nil else { return }
         pending[key] = Task { [weak self, weak tab, loader] in
             let icon: NSImage?

@@ -110,8 +110,15 @@ public final class AgentActivitySocketSource: AgentActivitySource {
     nonisolated static func request(_ configuration: Configuration, _ method: String, _ args: [String: Any]) async throws -> [String: Any] {
         let line = AgentActivityWire.requestLine(method: method, name: nil, args: args, authToken: configuration.authToken,
                                                  hostAuthToken: configuration.hostAuthToken)
-        let data = try await AgentActivityLineConnection.oneShot(path: configuration.socketPath, send: line, deadline: .seconds(5),
+        let data: Data
+        do {
+            data = try await AgentActivityLineConnection.oneShot(path: configuration.socketPath, send: line, deadline: .seconds(5),
                                                                  acceptsServer: isOwnUser)
+        } catch LineConnectionError.timedOut {
+            throw AgentActivitySourceError.timedOut
+        } catch LineConnectionError.closed {
+            throw AgentActivitySourceError.closed
+        }
         guard let reply = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw AgentActivitySourceError.malformed
         }

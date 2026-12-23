@@ -1,5 +1,5 @@
 public import AppKit
-public import CmuxNextBrowser
+public import CmuxNextBrowserCore
 public import CmuxNextCompat
 import CmuxNextWakeups
 public import Foundation
@@ -90,7 +90,7 @@ public final class ChromiumWarmup {
             self.warmStart = warmStart
         }
 
-        init(engine: CEFEngine) {
+        init(engine: any ChromiumWarmupEngine) {
             self.init(isAvailable: { [weak engine] in engine?.availability == .available },
                       preload: { [weak engine] in engine?.preload() },
                       usedRecently: { [weak engine] window in await engine?.usedRecently(within: window) ?? false },
@@ -99,7 +99,7 @@ public final class ChromiumWarmup {
         }
     }
 
-    private let engine: CEFEngine
+    private let engine: any ChromiumWarmupEngine
     private let loading: Loading
     private let policy: Policy
     private let now: @MainActor () -> TimeInterval
@@ -136,7 +136,7 @@ public final class ChromiumWarmup {
     ///   warning or critical level closes the spare Chromium page and none is made until a reading is normal
     ///   again (`CEFEngine.followMemoryPressure`). Nil (tests): no such hold.
     public convenience init(
-        engine: CEFEngine,
+        engine: any ChromiumWarmupEngine,
         policy: Policy = Policy(),
         clock: any Clock<Duration> = ContinuousClock(),
         now: @escaping @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
@@ -149,7 +149,7 @@ public final class ChromiumWarmup {
 
     /// `init(engine:...)` with the load and start steps of `loading` (tests).
     init(
-        engine: CEFEngine,
+        engine: any ChromiumWarmupEngine,
         loading: Loading,
         policy: Policy = Policy(),
         clock: any Clock<Duration> = ContinuousClock(),
