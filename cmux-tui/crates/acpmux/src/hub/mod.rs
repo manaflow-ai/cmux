@@ -432,6 +432,7 @@ mod retention;
 pub(crate) mod review_queue;
 #[cfg(test)]
 mod review_queue_tests;
+mod route_restart;
 mod route_switch;
 pub(crate) mod row_log;
 mod rows_source;
