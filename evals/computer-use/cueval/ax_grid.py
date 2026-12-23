@@ -177,12 +177,21 @@ def strip(app: App) -> list[dict]:
 
 
 def proof(client, app: App, target, e: dict) -> dict:
-    """What the client holds, and whose element that is: every match a plain client finds, by process."""
+    """What the client holds, and which route the pane is on. Both routes' elements answer with cmux's pid, so that cannot tell:
+    in one pass over the tree, the held element, its way up, and the actions of the app's two text fields. cmux's copy of a field
+    lists AXPress and the helper's own does not. What cmux says of itself is asked beside it (`own_elements`)."""
     id, role, label, *_ = target
-    own = [m for m in app.raw.ask("find", pid=app.pid, role=role)["found"] if m.get("AXIdentifier") == id or label and label in (m.get("AXTitle"), m.get("AXDescription"))]
-    pids = sorted({m.get("pid") for m in own})
+    nodes, up, own, fields = app.raw.ask("tree", pid=app.pid)["nodes"], [], [], {}
+    for n in nodes:
+        del up[n["depth"]:]
+        up.append(n.get("AXRole"))
+        if n.get("AXIdentifier") in ("detail-title", "kit-field") or n.get("AXRole") == "AXTextField" and n.get("AXDescription", n.get("AXTitle")) in ("Title", "Kit Field"):
+            fields[n.get("AXIdentifier") or n.get("AXDescription") or n.get("AXTitle")] = n["actions"]
+        if n.get("AXRole") == role and (n.get("AXIdentifier") == id or label and label in (n.get("AXTitle"), n.get("AXDescription"))):
+            own.append({k: n.get(k) for k in ("AXIdentifier", "AXTitle", "AXDescription", "frame", "pid", "actions")} | {"way_up": list(up)})
+    press = {"AXPress" in f for f in fields.values()}
     return {"held": {k: e.get(k) for k in ("role", "label", "identifier", "frame", "pid", "AXRole", "AXTitle", "AXDescription", "AXIdentifier", "on", "ref") if e.get(k) is not None},
-            "matches": len(own), "pids": ["helper" if p == app.helper else "cmux" if p == app.pid else p for p in pids], "own_elements": bool(app.layer().get("ax_own_elements"))}
+            "matches": own[:4], "nodes": len(nodes), "field_actions": fields, "route": {(True,): "copy", (False,): "direct"}.get(tuple(press), "unclear")}
 
 
 def trial(action: tuple, state: str, client, app: App, moves: Moves, i: int) -> dict:
@@ -196,12 +205,14 @@ def trial(action: tuple, state: str, client, app: App, moves: Moves, i: int) -> 
         terminal, recorded = app.leaked_terminal(), len(app.recorded())
         if name.startswith("scroll") and state != "minimized":
             T.before_scroll(client, app)
+        owned = bool(app.layer().get("ax_own_elements")) if state == "hidden" else None
         e = found(client, held[0]) if state == "hidden" else None
         if state == "hidden":
             app.text = "held text"  # what the held `set text` writes, for its check
-            row["proof"] = proof(client, app, held[0], e)
-            if app.condition.startswith("direct") and (row["proof"]["pids"] != ["helper"] or not row["proof"]["own_elements"]):
-                raise Invalid(f"not the helper's own element: {row['proof']}")
+            row["proof"] = proof(client, app, held[0], e) | {"own_elements": [owned, bool(app.layer().get("ax_own_elements"))]}
+            route = "direct" if app.condition.startswith("direct") else "copy"
+            if row["proof"]["own_elements"] != [route == "direct"] * 2 or route == "direct" != row["proof"]["route"] or not row["proof"]["matches"]:
+                raise Invalid(f"not surely the {route} route: {row['proof']['own_elements']}, {row['proof']['field_actions']}")
             if hasattr(client, "cli"):
                 client.heard = []
         away = True

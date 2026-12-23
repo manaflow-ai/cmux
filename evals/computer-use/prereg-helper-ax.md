@@ -134,3 +134,30 @@ limit changed.
 branch (c45cf977: 0c146ac0 with its follow-up), action by action in five window states, because one press that worked on the base was found lost on the branch. It judges the copy, not
 direct, and changes no criterion. A first pass has two rounds, a second two more; cua-driver and Peekaboo skip controls whose twin they do run. The old copy gives the AppKit slider no
 name, so there it is found as the one slider that is not Priority.
+
+## Ninth amendment (2026-12-22, before any of the results it covers)
+
+Asked for by the user through the coordinator, and by the author, for the merge of 5ab04db5. These decide that merge and are
+reported beside the scored sessions, not added to them.
+
+**Direct route with the helper's tab hidden** (5ab04db5). SwiftUI toggle, AppKit checkbox, toggle in a list; plain client,
+cua-driver, Peekaboo; 4 trials each. Fine: the right control acted once, or the tool got an error and nothing acted. Not fine: a
+wrong target, a change of the tab shown included, or a tool told it worked when nothing acted. A trial counts only if cmux says the
+pane is direct before and after the lookup, the app's text fields list no AXPress, and the tab was hidden just before the press.
+
+**Two fields in a row** (a focus request overtaking the client's own keys; found in 2 of 12 trials with the plain client on
+direct). Peekaboo and cua-driver at their own speed: 100 trials per tool standalone and on 5ab04db5, 40 on 0c146ac0. cua-driver's
+`run_steps`: 40 standalone, 40 on 5ab04db5. Plain client: 100 with no pause in each setup, 40 waiting for the first field's text, 40
+with a 50 ms pause on 5ab04db5. Setups in turns. Counted per posted letter: wrong field, lost, doubled, terminal. A field never found
+is "not run". Peekaboo's trouble with one field is counted apart.
+
+**Check A, tools aimed at the helper app itself.** Base cbd98326 and 5ab04db5, by pid and by name where the tool takes one, 4 trials
+per case: listing, picture (cua-driver only: the others have no Screen Recording permission here, "not tested"), press by element,
+bring forward and type, focus a field and type, click by place. Worse on 5ab04db5 than on the base: a key in the terminal, a wrong
+target, a false success, or cmux left without the keyboard, where the base has none or fewer. Then Command-Q and Command-W with the
+helper active, 3 trials each, with and without a main menu, on 5ab04db5 and the base 46308ec582e8 (its helper had to be rebuilt).
+
+**Check B, everyday tasks by a model** (replaces the planned agent tier, inside the same limit of 60 trials, one pilot used). A fresh
+Claude with a plain instruction and one tool; five tasks: add, edit, menus, scroll to a row, switch tabs and finish an edit. cua-driver
+and Peekaboo; base cbd98326 (copy) and 5ab04db5 (direct); 2 trials each, 40 in all; then one each standalone for scale, if the time
+allows. Peekaboo has no pictures here. My own run is practice and is not scored, since I know the app's code.
