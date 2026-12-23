@@ -101,8 +101,7 @@ public final class RemoteLayerPaneSession {
     var readySeen = false
     var surfaceHidden = false
     var visibility: RemoteLayerMessage.SurfaceState?
-    /// Whether other windows hide all of the pane's window, asked when macOS does not call it visible (tests stand in).
-    @ObservationIgnored var isBehindOthers: @MainActor (NSWindow) -> Bool = { $0.isBehindOtherWindows }
+    @ObservationIgnored var isBehindOthers: @MainActor (NSWindow) -> Bool = { $0.isBehindOtherWindows } // tests stand in
     @ObservationIgnored private var ending: RemoteLayerHelperEnding?
     var helloSent = false
     @ObservationIgnored var launching: Task<Void, Never>?
