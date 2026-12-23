@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51266510000",
+  "recorded_at": "2026-12-23T06:43:39Z",
+  "reason": "cmux-tui f2a6f8c87e72 changes the image's cmux-tui (pinned c46f3b0b1b68)",
+  "dry_run": false,
+  "cmux_tui": "f2a6f8c87e724dcfbe46002c28d435b5c014752d",
+  "fixes": [
+    {
+      "sha": "86b72ff6f32ee32dfa8f0de837d311c47389b497",
+      "mergedAt": "2026-12-23T06:03:26Z",
+      "subject": "fix(updater,computer-use): silently pre-warm Gatekeeper via gktool scan before swapping staged bundles (#87901)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-23T06:43:39Z",
+    "snapshot_id": "sh-396f3a1f97254be1be7e1dde40f6bd82",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51266510000): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "566da69fd5d070bb309830a566efa21815aa405c",
+    "image": "cloud-native-auto-f2a6f8c8-51266510000-1",
+    "revision": "ci-51266510000-1",
+    "at": "2026-12-23T06:43:39Z"
+  },
+  "rolled_back": false
+}
