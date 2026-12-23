@@ -91,7 +91,7 @@ struct StudioChatReactTests {
     }
 
     @Test func aPageIntentIsCheckedBeforeTheChatHearsIt() throws {
-        func intent(_ op: String, _ params: [String: JSONValue] = [:]) throws -> StudioPageIntent {
+        func intent(_ op: String, _ params: [String: CmuxNextSettings.JSONValue] = [:]) throws -> StudioPageIntent {
             try StudioPageIntent(op: "cmux.cloudStudio." + op, params: .object(params))
         }
         #expect(try intent("configure", ["effort": .string("high")]) == .configure(effort: "high", mode: nil))
