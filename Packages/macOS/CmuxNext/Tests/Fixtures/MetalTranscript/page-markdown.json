@@ -344,7 +344,18 @@
       "lang": "mermaid",
       "code": "graph LR\n  shed --> beds",
       "label": "mermaid",
-      "as": "chart"
+      "wrap": false,
+      "as": "chart",
+      "chart": {
+       "label": "mermaid",
+       "pic": "chart:code:mermaid:27:5avg0z:1ows787",
+       "tools": [
+        {
+         "id": "code",
+         "label": "Code"
+        }
+       ]
+      }
      }
     ],
     "above": 0

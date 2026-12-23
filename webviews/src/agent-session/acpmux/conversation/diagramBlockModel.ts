@@ -16,3 +16,7 @@ export function isChart(lang: string, code: string): boolean {
     return false;
   }
 }
+
+/// What the source under a chart's bar is highlighted and named as.
+export const chartSourceLanguage = (lang: string): "mermaid" | "json" =>
+  lang.toLowerCase() === "mermaid" ? "mermaid" : "json";

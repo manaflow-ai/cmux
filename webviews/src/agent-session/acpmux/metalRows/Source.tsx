@@ -24,9 +24,11 @@ import { PromptMarksSession } from "../threadMinimap/promptMarks";
 import { drawnNow, drawnPulse, subscribeDrawnNow } from "../transcript/drawnNow";
 import { SessionCwdContext } from "../turnChanges/sessionRows";
 import { useAppKeys } from "./appKeys";
+import { AppCharts } from "./AppCharts";
 import { AppEdit } from "./AppEdit";
 import { onMetalPress, onMetalInk, onMetalPics, onMetalMath, onMetalMenu } from "./asked";
 import { CapturedRow, type Reads } from "./CapturedRow";
+import { Charts, isChartPic, type ChartView } from "./charts";
 import { Clips, type Playing } from "./clips";
 import { readPageColors, watchPageColors } from "./colors";
 import type { Capture, MetalEnv, MetalTurnEnv } from "./drawn";
@@ -140,10 +142,20 @@ export default function Source(props: SourceProps) {
   );
   const [playing, setPlaying] = useState<Playing>();
   const [clips] = useState(() => new Clips(() => source.answered(), setPlaying));
+  const [chart, setChart] = useState<ChartView>();
+  const [charts] = useState(
+    () =>
+      new Charts(
+        { later: laterPort(), clock: () => performance.now() },
+        (pic) => source.pictured(pic),
+        () => source.answered(),
+        setChart,
+      ),
+  );
   const { promptImage } = useContext(TurnActionsContext);
   useLayoutEffect(() => pictures.readBy(promptImage), [pictures, promptImage]);
   const { edit, box, editing } = useEditing(rows);
-  const env = useMetalEnv(props, pictures, clips, edit, box);
+  const env = useMetalEnv(props, pictures, clips, charts, edit, box);
   // The rows as the transcript shows them: it draws a chunk of the running turn that the pane does not.
   const update = useEffectEvent(() =>
     source.update(drawnNow(rows), {
@@ -179,12 +191,19 @@ export default function Source(props: SourceProps) {
       source.stop();
     };
   }, [source]);
-  useEffect(() => watchPageColors(document, () => source.recolor()), [source]);
+  useEffect(
+    () =>
+      watchPageColors(document, () => {
+        source.recolor();
+        charts.recolor();
+      }),
+    [source, charts],
+  );
   useEffect(() => watchLook(window, () => source.relook()), [source]);
   useEffect(() => subscribeChatDisplay(() => source.spread()), [source]);
   const { t } = env;
   const words = env.markdown?.env;
-  const pressWords = useWordPress(pictures, clips);
+  const pressWords = useWordPress(pictures, clips, charts);
   const annotations = useSentAnnotationsVersion();
   useEffect(() => source.answered(), [source, annotations]);
   useEffect(() => (words ? subscribeAnswers(words.sessions, () => source.answered()) : undefined), [source, words]);
@@ -225,12 +244,16 @@ export default function Source(props: SourceProps) {
     };
   }, [source]);
   useEffect(() => {
-    const quiet = onMetalPics((wanted) => pictures.ask(wanted));
+    const quiet = onMetalPics((wanted) => {
+      pictures.ask(wanted.filter((id) => !isChartPic(id)));
+      charts.ask(wanted.filter(isChartPic));
+    });
     return () => {
       quiet();
       pictures.stop();
+      charts.stop();
     };
-  }, [pictures]);
+  }, [pictures, charts]);
   useEffect(() => onMetalMath((wanted) => source.equations.ask(wanted)), [source]);
   return (
     // A running line read here hears the chunks the transcript's own hears.
@@ -254,6 +277,7 @@ export default function Source(props: SourceProps) {
         ))}
       </PromptMarksSession.Provider>
       {editing && <AppEdit key={editing.row.id} {...editing} />}
+      <AppCharts charts={charts} view={chart} onClose={() => setChart(undefined)} />
       {playing && (
         <VideoViewer
           src={playing.src}
@@ -279,11 +303,12 @@ function useMetalEnv(
   props: SourceProps,
   pictures: Pictures,
   clips: Clips,
+  charts: Charts,
   edit: MetalEnv["edit"],
   box: EditBox | undefined,
 ): Omit<MetalEnv, "folds" | "turnOpen" | "toggleTurn"> {
   const { sessionId, client } = props;
-  const words = useMetalMarkdown(props, pictures, clips);
+  const words = useMetalMarkdown(props, pictures, clips, charts);
   const t = useT();
   const language = usePaneLanguage();
   const view = useTranscriptView(sessionId);

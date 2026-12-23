@@ -9,6 +9,7 @@ import type { InkEdit, MetalInkPage } from "./browser/metal-ink.harness";
 import { blockAt } from "../src/agent-session/acpmux/metalRows/md/place";
 import type { MathAsk } from "../src/agent-session/acpmux/metalRows/asked";
 import type { MetalInk, MetalMath, MetalRow } from "../src/agent-session/acpmux/metalRows/schema";
+import { apart } from "./support/apart";
 import { devHighlightWorker } from "./support/devHighlightWorker";
 import { probeEngineOrSkip, requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
@@ -169,42 +170,6 @@ await requireBrowserLane("metal-ink.browser.test.ts", async () => {
     await page.close();
   });
 
-  /// What part of the solid pixels of each of two pictures has none of its colour within `radius` of its place in the other.
-  const apart = (page: Page, pictures: string[], radius: number) =>
-    page.evaluate(
-      async ([pictures, radius]) => {
-        const [one, other] = await Promise.all(
-          pictures.map(async (picture) => {
-            const image = await createImageBitmap(await (await fetch(`data:image/png;base64,${picture}`)).blob());
-            const pen = new OffscreenCanvas(image.width, image.height).getContext("2d")!;
-            pen.drawImage(image, 0, 0);
-            return pen.getImageData(0, 0, image.width, image.height);
-          }),
-        );
-        const missing = (from: ImageData, to: ImageData) => {
-          let solid = 0;
-          let lone = 0;
-          for (let at = 0; at < from.data.length; at += 4) {
-            const color = from.data.subarray(at, at + 3);
-            if (Math.min(...color) > 40) continue;
-            solid += 1;
-            const x = (at / 4) % from.width;
-            const y = Math.floor(at / 4 / from.width);
-            let found = false;
-            for (let v = Math.max(0, y - radius); !found && v <= Math.min(to.height - 1, y + radius); v += 1)
-              for (let u = Math.max(0, x - radius); !found && u <= Math.min(to.width - 1, x + radius); u += 1) {
-                const there = (v * to.width + u) * 4;
-                found = [0, 1, 2].every((part) => Math.abs(color[part]! - to.data[there + part]!) < 60);
-              }
-            if (!found) lone += 1;
-          }
-          return solid ? lone / solid : 1;
-        };
-        return Math.max(missing(one!, other!), missing(other!, one!));
-      },
-      [pictures, radius] as const,
-    );
-
   // Pixels of a text of 100 px. Chromium rounds a font's height at each size an equation has it in; the app's page does not.
   for (const [name, engine, radius] of [
     ["chromium", chromium, 3],
@@ -244,7 +209,7 @@ await requireBrowserLane("metal-ink.browser.test.ts", async () => {
       const off: Record<string, number> = {};
       for (const [at, ask] of EQUATIONS.entries()) {
         const page_ = await picture(ask);
-        off[ask.tex] = await apart(page, [page_, await picture(ask, answers[at])], radius);
+        off[ask.tex] = await apart(page, [page_, await picture(ask, answers[at])], { radius, solid: 215 });
       }
       console.log(name, off);
       for (const [tex, part] of Object.entries(off)) expect(part, tex).toBeLessThan(0.002);
@@ -252,7 +217,10 @@ await requireBrowserLane("metal-ink.browser.test.ts", async () => {
       const moved = structuredClone(answers[0]!);
       const run = moved.ink!.flatMap(({ g = [] }) => g).at(-1)!;
       run[2] += 40;
-      const seen = await apart(page, [await picture(EQUATIONS[0]!), await picture(EQUATIONS[0]!, moved)], radius);
+      const seen = await apart(page, [await picture(EQUATIONS[0]!), await picture(EQUATIONS[0]!, moved)], {
+        radius,
+        solid: 215,
+      });
       expect(seen).toBeGreaterThan(0.01);
 
       const next = block("y=\\frac{1}{x}");

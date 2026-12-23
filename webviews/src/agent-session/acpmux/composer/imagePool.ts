@@ -5,7 +5,7 @@
 // Worker, or the engine cannot draw in one, the work runs on the page as before; a worker that fails
 // or stops answering fails its jobs (the file then goes as a file) and is replaced, never handing
 // them to the page.
-import { prepareImage, thumbnailOf, type PreparedImage, type Thumb } from "./imageWork";
+import { pngOf, prepareImage, thumbnailOf, type PreparedImage, type Thumb } from "./imageWork";
 
 /// The worker's file, beside the bundled page.
 export const IMAGE_WORKER_FILE = "image-worker.js";
@@ -16,7 +16,8 @@ export const imageJobDeadline = { ms: 20_000 };
 export type ImageJob =
   | { id: number; kind: "prepare"; file: Blob }
   | { id: number; kind: "fileThumb"; file: Blob }
-  | { id: number; kind: "thumb"; image: { mimeType: string; data: string }; whole?: boolean };
+  | { id: number; kind: "thumb"; image: { mimeType: string; data: string }; whole?: boolean }
+  | { id: number; kind: "png"; bitmap: ImageBitmap };
 /// `unsupported`: the worker cannot draw (no OffscreenCanvas there); the page does the job.
 export type ImageJobResult = { id: number; value: PreparedImage | Thumb | undefined; unsupported?: boolean };
 type Job = ImageJob extends infer J ? (J extends ImageJob ? Omit<J, "id"> : never) : never;
@@ -120,6 +121,7 @@ function stopWorker(stopped: WorkerSlot, then: "page" | "fresh") {
 function here(job: Job): Promise<PreparedImage | Thumb | undefined> {
   // Path links are already sendable. Display work for them never falls back to the typing thread.
   if (job.kind === "fileThumb") return Promise.resolve(undefined);
+  if (job.kind === "png") return pngOf(job.bitmap);
   return job.kind === "prepare" ? prepareImage(job.file) : thumbnailOf(job.image, job.whole);
 }
 
@@ -178,6 +180,10 @@ export function thumbnailOffThread(
 ): Promise<Thumb | undefined> {
   return run({ kind: "thumb", image, ...(whole && { whole }) }) as Promise<Thumb | undefined>;
 }
+
+/// `bitmap` as a PNG of its own size, made off the main thread.
+export const pngOffThread = (bitmap: ImageBitmap): Promise<Thumb | undefined> =>
+  run({ kind: "png", bitmap }) as Promise<Thumb | undefined>;
 
 /// How long a picture's decode may hold what shows it (`decoded`).
 const DECODE_WAIT_MS = 100;

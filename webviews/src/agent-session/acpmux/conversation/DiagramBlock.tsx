@@ -11,26 +11,17 @@
 // above the source. A ```chart fence (small JSON, chartSpec.ts) compiles to a Vega-Lite spec and
 // draws the same way; Code shows what the agent wrote.
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import {
-  cancelDiagram,
-  DiagramLibraries,
-  DiagramLoadError,
-  renderMermaid,
-  renderVega,
-} from "../../../pages/markdown/diagrams";
+import { cancelDiagram, DiagramLoadError } from "../../../pages/markdown/diagrams";
 import { useT } from "../i18n";
 import { useViewportReach } from "../useNearViewport";
-import { postNative } from "../native";
-import { copyText } from "./clipboard";
-import { chartSpec } from "./chartSpec";
-import { chartBox } from "./chartBox";
 import { CodeBlock } from "./CodeBlock";
+import { chartSourceLanguage } from "./diagramBlockModel";
+import { diagramOf, drawDiagram, refusalWords, saveDiagram } from "./diagramDraw";
 import { DiagramViewer } from "./DiagramViewer";
 import { Button } from "../../../ui/Button";
 import { Tooltip } from "../../../ui/Tooltip";
 import { Check, Expand, SaveTray } from "./icons";
 import { useUnsettledHeight } from "./unsettledHeights";
-const libraries = new DiagramLibraries((name) => new URL(`__lib/${name}.js`, document.baseURI).href);
 
 export function DiagramBlock({ lang, code, actions }: { lang: string; code: string; actions?: ReactNode }) {
   const t = useT();
@@ -44,11 +35,7 @@ export function DiagramBlock({ lang, code, actions }: { lang: string; code: stri
   const [saved, setSaved] = useState(false);
   const [drawn, setDrawn] = useState(false);
   const [viewerSvg, setViewerSvg] = useState<SVGSVGElement | null>(null);
-  const language = lang.toLowerCase();
-  const mode = language === "mermaid" ? "mermaid" : language === "vega" ? "vega" : "vega-lite";
-  const label = language === "chart" ? "chart" : mode;
-  const spec = useMemo(() => (language === "chart" ? (chartSpec(code) ?? code) : code), [language, code]);
-  const reserve = useMemo(() => (mode === "mermaid" ? undefined : chartBox(spec)), [mode, spec]);
+  const { label, mode, spec, box: reserve } = useMemo(() => diagramOf(lang, code), [lang, code]);
   // Until it is drawn (or refused) a chart with no reserved box (a Mermaid diagram, a chart whose
   // size its spec does not give) is not at its height: an opening chat waits for it
   // (unsettledHeights.ts), while it is near enough to draw. One a screen or more away (or in a hidden
@@ -63,9 +50,7 @@ export function DiagramBlock({ lang, code, actions }: { lang: string; code: stri
     setDrawn(false);
     setSaved(false);
     setViewerSvg(null);
-    const drawing =
-      mode === "mermaid" ? renderMermaid(libraries, spec, target) : renderVega(libraries, mode, spec, target);
-    drawing.then(
+    drawDiagram({ mode, spec }, target).then(
       () => {
         if (live) setDrawn(true);
       },
@@ -93,13 +78,7 @@ export function DiagramBlock({ lang, code, actions }: { lang: string; code: stri
 
   const saveSvg = () => {
     const svg = chart.current?.querySelector("svg");
-    if (!svg) return;
-    const text = new XMLSerializer().serializeToString(svg);
-    // The host's save panel (`pane.saveFile`, as the side panel's Save); a host that has none, or
-    // failed to write, is as good as none: copy the SVG instead.
-    void postNative<boolean>("pane.saveFile", { text, suggestedName: mode, kind: "svg" })
-      .then((done) => setSaved(done === true))
-      .catch(() => void copyText(text));
+    if (svg) void saveDiagram(svg, mode).then((done) => done !== undefined && setSaved(done));
   };
 
   return (
@@ -138,11 +117,7 @@ export function DiagramBlock({ lang, code, actions }: { lang: string; code: stri
         </span>
         {actions}
       </div>
-      {failure && (
-        <div className="cv-diagram__error">
-          {failure.reason === null ? t("diagram.unavailable") : t("diagram.failed", { reason: failure.reason })}
-        </div>
-      )}
+      {failure && <div className="cv-diagram__error">{refusalWords(t, failure.reason)}</div>}
       {/* Click opens the diagram zoom lightbox (the Expand button above gives keyboard access). */}
       {/* oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions */}
       <div
@@ -166,7 +141,7 @@ export function DiagramBlock({ lang, code, actions }: { lang: string; code: stri
             : undefined
         }
       />
-      {(showCode || failure) && <CodeBlock code={code} lang={mode === "mermaid" ? "mermaid" : "json"} />}
+      {(showCode || failure) && <CodeBlock code={code} lang={chartSourceLanguage(lang)} />}
       {viewerSvg && (
         <DiagramViewer
           svg={viewerSvg}

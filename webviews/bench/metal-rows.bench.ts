@@ -6,6 +6,7 @@ import { turnViewFrom } from "../src/agent-session/acpmux/conversation/turns";
 import { skillWords } from "../src/agent-session/acpmux/conversation/skillWords";
 import { translatorFor } from "../src/agent-session/acpmux/i18n";
 import type { Capture, MetalEnv } from "../src/agent-session/acpmux/metalRows/drawn";
+import { Charts } from "../src/agent-session/acpmux/metalRows/charts";
 import { Clips } from "../src/agent-session/acpmux/metalRows/clips";
 import { Pictures } from "../src/agent-session/acpmux/metalRows/pictures";
 import { promptWords } from "../src/agent-session/acpmux/metalRows/promptWords";
@@ -68,6 +69,12 @@ const markdown: MetalEnv["markdown"] = {
       () => {},
     ),
     clips: new Clips(
+      () => {},
+      () => {},
+    ),
+    charts: new Charts(
+      { later: (work) => void setTimeout(work), clock: () => performance.now() },
+      () => {},
       () => {},
       () => {},
     ),
