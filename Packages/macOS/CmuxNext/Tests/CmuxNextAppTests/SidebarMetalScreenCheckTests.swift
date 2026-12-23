@@ -49,11 +49,18 @@ struct SidebarMetalScreenCheckTests {
             }
             #expect(surface.frameSerial > before, "no frame was made")
         }
+        // One turn of the app: the display link's frame, then the flush before Core Animation's commit, which shows and
+        // hides the row views for the rows that frame drew (a view the frame realized shows until then).
+        func turn() {
+            draw()
+            metal.flush()
+        }
         // The frame just made, whenever the GPU presents it (the bench reads the newest presented).
         func check() -> ListBenchScreen { bench.screenCheck(of: metal.view.surface.frameSerial) }
-        draw()
+        turn()
         let still = check()
-        #expect(still == ListBenchScreen(), "a settled list: \(still)")
+        #expect(still == ListBenchScreen(),
+                "a settled list: \(still), live \(metal.liveRows), selected view hidden \(list.rowViews[key]?.layer?.isHidden == true)")
 
         let view = try #require(list.rowViews[key]?.layer, "the selected row has no view")
         #expect(view.isHidden, "the Metal list draws the selected row with its view hidden")
@@ -68,13 +75,13 @@ struct SidebarMetalScreenCheckTests {
         let empty = check()
         #expect(empty.blank == 1, "a slot neither fills: \(empty)")
         metal.liveRows.remove(key)
-        draw()
-        #expect(check().blank == 0)
+        turn()
+        #expect(check() == ListBenchScreen())
 
         // The clip moved and no frame was made for it yet: the frame on screen lags the views.
         subject.scrollOffset = 40
         #expect(check().lagging, "the frame on screen at the old offset does not lag")
-        draw()
+        turn()
         #expect(!check().lagging)
     }
 
