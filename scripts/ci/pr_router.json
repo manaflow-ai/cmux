@@ -649,6 +649,26 @@
    "affects_why": "AgentPaneTransportBudgets times the agent pane's transport (CmuxNextAgentPane: the inbound scan, request ids and key check, the page host's chat tail) through AcpmuxPaneInboundScanBench's and AgentPaneTransportBenchParse's fixtures; a change touching none of them moves no PANE-BUDGET number.",
    "skip_docs_only": true
   },
+  "cmux-next-remote-layer-kit.yml": {
+   "types": [
+    "opened",
+    "synchronize",
+    "reopened",
+    "ready_for_review"
+   ],
+   "paths": [
+    "Packages/Shared/CmuxRemoteLayerKit/**",
+    "ci/steps.d/remote-layer-kit-swift.toml",
+    ".github/workflows/cmux-next-remote-layer-kit.yml"
+   ],
+   "affects": [
+    "Packages/Shared/CmuxRemoteLayerKit/**",
+    "ci/steps.d/remote-layer-kit-swift.toml",
+    ".github/workflows/cmux-next-remote-layer-kit.yml"
+   ],
+   "affects_why": "The helper SDK (CmuxRemoteLayerKit) has no local path dependency, so its three test targets read only its own folder, and the step file that names what to run.",
+   "skip_docs_only": true
+  },
   "cmux-next-sidebar-bench.yml": {
    "types": [
     "opened",

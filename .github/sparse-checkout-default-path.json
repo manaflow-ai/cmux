@@ -110,6 +110,7 @@
     "cmux-next-pr-autofix.yml:generated-exports",
     "cmux-next-pr-pipeline-ios-batch.yml:kit-sim-fleet",
     "cmux-next-react-doctor.yml:fast-check-route",
+    "cmux-next-remote-layer-kit.yml:suites-fleet",
     "cmux-next-scale-fixture.yml:harness",
     "cmux-next-scale-fixture.yml:measure-fleet",
     "cmux-next-sidebar-bench.yml:bench-fleet",

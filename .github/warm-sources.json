@@ -415,6 +415,7 @@
     "cmux-next-fast-gates.yml:compile-swift-tests": {"class": "fleet-dispatch", "warm": [], "exempt": "reads the build fleet's test-target compile verdict for the head (fleet_compile_result.py); the compile runs on the fleet, not in this job"},
     "cmux-next-ios-pagedlist-stress.yml:stress": {"class": "ios", "warm": ["ssd-cas"]},
     "cmux-next-pane-transport-bench.yml:bench-fleet": {"class": "fleet-dispatch", "warm": ["deriveddata-reuse"]},
+    "cmux-next-remote-layer-kit.yml:suites-fleet": {"class": "fleet-dispatch", "warm": ["deriveddata-reuse"]},
     "cmux-next-size-budget.yml:web-host": {"class": "webview", "warm": [], "exempt": "cold: builds the web host (build-web-host.sh) from a clean tree for its first-load budget; no warm source wired yet"},
     "cmux-next.yml:compile-status": {"class": "pr-release-compile", "warm": [], "exempt": "compiles nothing: waits for the fleet Release compile's verdict and publishes it as cmux-next/compile (its step script's name says compile)"},
     "cmux-next.yml:compile-status-handoff": {"class": "pr-release-compile", "warm": [], "exempt": "compiles nothing: publishes the fallback compile's verdict as cmux-next/compile (its step script's name says compile)"},

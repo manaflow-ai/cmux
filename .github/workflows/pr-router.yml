@@ -879,6 +879,18 @@ jobs:
       contents: read
       id-token: write  # its callee's packed-slot job submits by OIDC on the public route; GitHub checks the callee's permissions at startup
 
+  cmux-next-remote-layer-kit:
+    name: cmux-next helper SDK tests
+    needs: route
+    if: ${{ contains(fromJSON(needs.route.outputs.start || '[]'), 'cmux-next-remote-layer-kit.yml') }}
+    uses: ./.github/workflows/cmux-next-remote-layer-kit.yml
+    concurrency:
+      group: pr-router-callee-${{ github.event.pull_request.number || github.run_id }}-cmux-next-remote-layer-kit-${{ needs.route.outputs.qkey || github.run_id }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write  # its callee's packed-slot job submits by OIDC on the public route; GitHub checks the callee's permissions at startup
+
   cmux-next-ui-shells:
     name: ui shells build
     needs: route

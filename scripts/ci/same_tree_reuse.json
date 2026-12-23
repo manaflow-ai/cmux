@@ -443,6 +443,7 @@
    "machine-channel-pr-head": "calls a reusable workflow: no step here can record its pass",
    "size-budget": "calls a reusable workflow: no step here can record its pass",
    "cmux-next-pane-transport-bench": "calls a reusable workflow: no step here can record its pass",
+   "cmux-next-remote-layer-kit": "calls a reusable workflow: no step here can record its pass",
    "cmux-next-ui-shells": "calls a reusable workflow: no step here can record its pass",
    "cmux-next-sidebar-bench": "calls a reusable workflow: no step here can record its pass",
    "swift-logic-ratchet": "calls a reusable workflow: no step here can record its pass",
