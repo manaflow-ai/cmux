@@ -1463,11 +1463,15 @@ about = "the CI artifact transport's and fallback's Python tests (node product c
 inputs = [
   ".github/workflows/ci.yml",
   ".github/workflows/ci-macos.yml",
+  ".github/workflows/nightly.yml",
   "workers/ci-artifacts/**",
+  "scripts/ci/_vendor/**",
+  "scripts/ci/ci_process_tree.py",
   "scripts/ci/restore-r2-artifact.py",
   "scripts/ci/parallel_artifact_download.py",
   "scripts/ci/deadline_http.py",
   "tests/test_ci_parallel_artifact_transport.py",
+  "tests/test-execution.d/ci.toml",
   "scripts/ci/node_product_cache.py",
   "docs/ci/node-product-cache-maintenance.md",
   "scripts/ci/peer_product_source.py",
@@ -1482,6 +1486,7 @@ inputs = [
   "tests/test_ci_r2_artifact.py",
   ".github/actions/download-test-product/action.yml",
   "scripts/ci/measure-r2-artifact-run.py",
+  "tests/fleet_test_host.py",
   "tests/git_fixture_env.py",
 ]
 ignore = ["**/*.md"]
