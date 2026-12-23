@@ -53,14 +53,26 @@ public final class MetalListView: NSView {
     private var dueTickTime: CFTimeInterval?
     /// A tick in this turn left a frame due (motion) for the turn's draw.
     public var hasDueTick: Bool { dueTickTime != nil }
-    /// Draws in AppKit's display pass too (`onDisplay`, from `updateLayer`): each frame made due marks the view for
-    /// display, so the owner can draw it inside the update cycle, after its layout and before it flushes the
-    /// transaction. AppKit runs the pass only for a view whose redraw policy asks for it: with `.never` (the policy
-    /// otherwise, as AppKit never draws the Metal layer) `needsDisplay` called nothing (r22 on cmux19, display pass
-    /// only: 0 frames drawn in the cycle of 2,060 ticks).
+    /// Draws in AppKit's display pass too (`onDisplay`): each frame made due marks `displayPass` for display, so the
+    /// owner can draw it inside the update cycle, after its layout and before it flushes the transaction. The pass runs
+    /// on a plain layer-backed subview: AppKit reaches `updateLayer` through the layer's `display`, which the Metal
+    /// layer does not forward (r22 on cmux19, display pass only: 0 frames drawn in the cycle of 2,060 ticks, and still 0
+    /// of 1,913 with this view's redraw policy asking for the pass).
     public var displayDraws = false {
-        didSet { layerContentsRedrawPolicy = displayDraws ? .onSetNeedsDisplay : .never }
+        didSet {
+            guard displayDraws != oldValue else { return }
+            if displayDraws {
+                displayPass.onDisplay = { [weak self] in self?.onDisplay?() }
+                addSubview(displayPass)
+            } else {
+                displayPass.removeFromSuperview()
+            }
+        }
     }
+    /// Carries AppKit's display pass for this view (`displayDraws`): empty, 1 pt, draws nothing.
+    let displayPass = ListDisplayPassView(frame: NSRect(x: 0, y: 0, width: 1, height: 1))
+    /// Whether a frame made due waits for this cycle's display pass.
+    public var displayPassPending: Bool { displayDraws && displayPass.needsDisplay }
     /// From AppKit's display pass while `displayDraws` (the owner draws its due frame).
     public var onDisplay: (() -> Void)?
     /// Each time a frame is made due (a change, a scroll, a tick in motion): the owner may arrange to draw it in the
@@ -98,9 +110,6 @@ public final class MetalListView: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     override public func makeBackingLayer() -> CALayer { metalLayer }
-    /// AppKit never draws into the Metal layer: its display pass only calls `updateLayer`.
-    override public var wantsUpdateLayer: Bool { true }
-    override public func updateLayer() { if displayDraws { onDisplay?() } }
     override public var isFlipped: Bool { true }
     override public var acceptsFirstResponder: Bool { acceptsKeyFocus }
     override public func acceptsFirstMouse(for event: NSEvent?) -> Bool { clickThrough }
@@ -198,7 +207,7 @@ public final class MetalListView: NSView {
     }
 
     private func frameMadeDue() {
-        if displayDraws { needsDisplay = true }
+        if displayDraws { displayPass.needsDisplay = true }
         onFrameMadeDue?()
     }
 
@@ -464,3 +473,24 @@ func macSymbolImage(_ symbol: ListSymbol, _ scale: CGFloat) -> CGImage? {
     return context.makeImage()
 }
 #endif
+
+/// A view that only carries AppKit's display pass for a Metal list (`MetalListView.displayDraws`): its layer is a plain
+/// one, whose `display` reaches `updateLayer`, and it draws nothing into it. It takes no clicks and is no accessibility
+/// element.
+final class ListDisplayPassView: NSView {
+    var onDisplay: (() -> Void)?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layerContentsRedrawPolicy = .onSetNeedsDisplay
+        setAccessibilityElement(false)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() { onDisplay?() }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}

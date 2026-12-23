@@ -135,8 +135,9 @@ struct SidebarMetalScreenCheckTests {
     /// A scroll that no frame loop makes (a trackpad's scroll event) draws its frame in AppKit's display pass, after the
     /// cycle's layout has placed the list's views and before the cycle flushes them.
     ///
-    /// Regression: the Metal view's redraw policy was `.never`, so its display pass never ran (r22 on cmux19, display
-    /// pass only: 0 of 2,060 ticks drew in the cycle, and 482 of 585 recorded frames showed rows and views apart).
+    /// Regression: the display pass never reached the Metal view's `updateLayer` (its layer does not forward `display`):
+    /// r22 on cmux19, display pass only, 0 of 2,060 ticks drew in the cycle and 482 of 585 recorded frames showed rows
+    /// and views apart; r22d, with the view's redraw policy asking for the pass, still 0 of 1,913.
     @Test func aScrollDrawsItsFrameInTheDisplayPass() throws {
         let host = SidebarListBenchHost()
         let subject = host.current().subject
@@ -153,13 +154,12 @@ struct SidebarMetalScreenCheckTests {
         try SidebarMetalStuckFoldTests.settleHost(subject)
         settle(metal, subject)
         #expect(SidebarMetalList.commitDraw & 1 != 0, "the display pass draws the Metal list's due frame")
-        #expect(metal.view.layerContentsRedrawPolicy == .onSetNeedsDisplay, "AppKit skips the display pass of the Metal view")
         let surface = metal.view.surface
         let clip = try #require(subject.list.enclosingScrollView?.contentView)
         Thread.sleep(forTimeInterval: 0.15)
         let before = surface.frameSerial, inCycle = metal.counters.framesInCycle
         subject.scrollOffset = 240
-        #expect(metal.view.needsDisplay, "the scroll did not mark the Metal view for the display pass")
+        #expect(metal.view.displayPassPending, "the scroll did not mark the display pass")
         subject.hostView.window?.displayIfNeeded()
         let offset = SidebarMetalList.shownOffset(clip.bounds.minY, scale: clip.window?.backingScaleFactor ?? 2)
         print("DISPLAYPASS serial \(before)->\(surface.frameSerial) offset \(metal.view.engine.lastFrame.offset) clip \(offset) inCycle \(metal.counters.framesInCycle - inCycle)")
