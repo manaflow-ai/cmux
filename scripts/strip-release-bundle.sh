@@ -115,6 +115,8 @@ if [ -f "$APP_PATH/Contents/Resources/bin/cmux" ] && [ ! -L "$APP_PATH/Contents/
 fi
 strip_executable "$APP_PATH/Contents/Resources/bin/cmux"
 strip_executable "$APP_PATH/Contents/Resources/bin/cmux-diff-sidecar"
+strip_executable "$APP_PATH/Contents/Resources/bin/cmux-holder"
+strip_executable "$APP_PATH/Contents/Resources/bin/cmux-launch-preread"
 # Every other helper in bin/ and libexec/ keeps its global symbols: the
 # nightly's optchat-chief, cmux-app-host, cmux-browser-host, cmux-cloud, ghostty
 # and libexec/cmux-server-helper. bin/cmux-tui and bin/acpmux are symlinks to
@@ -123,7 +125,10 @@ for helper_dir in bin libexec; do
   [ -d "$APP_PATH/Contents/Resources/$helper_dir" ] || continue
   while IFS= read -r -d '' binary; do
     case "$binary" in
-      "$APP_PATH/Contents/Resources/bin/cmux" | "$APP_PATH/Contents/Resources/bin/cmux-diff-sidecar") continue ;;
+      "$APP_PATH/Contents/Resources/bin/cmux" \
+      | "$APP_PATH/Contents/Resources/bin/cmux-diff-sidecar" \
+      | "$APP_PATH/Contents/Resources/bin/cmux-holder" \
+      | "$APP_PATH/Contents/Resources/bin/cmux-launch-preread") continue ;;
     esac
     strip_if_macho "$binary"
   done < <(find "$APP_PATH/Contents/Resources/$helper_dir" -maxdepth 1 -print0 | sort -z)
@@ -159,15 +164,31 @@ if [ -d "$APP_PATH/Contents/Frameworks" ]; then
 fi
 
 # The remote browser host (Contents/Helpers/cmux-remote-browser-host.app,
-# scripts/cmux-next/embed-remote-browser-host.sh) and its Chromium helper apps,
-# like the cmux Helper apps above. The pinned host binary carried 0.8 MB of
-# local symbols (cmux#42190). The CEF framework symlink in its Frameworks is
-# not followed.
+# scripts/cmux-next/embed-remote-browser-host.sh) and its Chromium helper apps.
+# The host binary is a standalone cmux Rust/ObjC++ executable and strips fully;
+# its nested CEF Helper*.app subprocesses keep their global symbols (-S -x)
+# like Contents/Frameworks/cmux Helper*.app above. The CEF framework symlink in
+# its Frameworks is not followed.
 if [ -d "$APP_PATH/Contents/Helpers" ]; then
   while IFS= read -r -d '' binary; do
-    strip_if_macho "$binary"
+    case "$binary" in
+      */Contents/Frameworks/*) strip_if_macho "$binary" ;;
+      *) strip_executable "$binary" ;;
+    esac
   done < <(find "$APP_PATH/Contents/Helpers" -maxdepth 7 -path '*/cmux-remote-browser-host*.app/Contents/MacOS/*' -type f -print0 | sort -z)
 fi
+
+# The Screen Sharing helper app (Contents/Library/<app> Helper.app,
+# scripts/cmux-next/bundle-screen-sharing-helper.sh) and the sample remote-layer
+# helper (Contents/Library/RemoteLayerSample, bundle-remote-layer-sample.sh).
+# sign-cmux-bundle.sh and sign-cmux-bundle-helpers.sh re-sign both before
+# notarization.
+if [ -d "$APP_PATH/Contents/Library" ]; then
+  while IFS= read -r -d '' binary; do
+    strip_executable "$binary"
+  done < <(find "$APP_PATH/Contents/Library" -maxdepth 4 -path '*/Contents/Library/* Helper.app/Contents/MacOS/cmux-screen-sharing' -type f -print0 | sort -z)
+fi
+strip_executable "$APP_PATH/Contents/Library/RemoteLayerSample/cmux-remote-layer-sample"
 
 if [ -d "$APP_PATH/Contents/Library/SystemExtensions" ]; then
   while IFS= read -r -d '' binary; do

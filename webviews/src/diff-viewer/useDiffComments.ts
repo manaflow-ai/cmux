@@ -60,6 +60,7 @@ function nextBatch<Batch extends { ids: string[]; versions: Record<string, strin
 export function useDiffComments({
   bridgeAvailable,
   canSend,
+  comments,
   dispatch,
   latestState,
   repoRoot,
@@ -67,6 +68,7 @@ export function useDiffComments({
 }: {
   bridgeAvailable: boolean;
   canSend: boolean;
+  comments?: readonly DiffCommentRecord[];
   dispatch: React.Dispatch<AppAction>;
   latestState: React.MutableRefObject<AppState>;
   repoRoot: string | null;
@@ -122,6 +124,9 @@ export function useDiffComments({
     }
   }, [activeRepoRoot, bridgeAvailable, commentsThreads, onLoaded, repoRoot]);
 
+  const hasAwaiting =
+    comments != null ? comments.some((comment) => comment.sentIn != null && comment.resolved !== true) : undefined;
+
   useEffect(() => {
     if (!commentsThreads || !bridgeAvailable || repoRoot == null) {
       return;
@@ -129,8 +134,24 @@ export function useDiffComments({
     // Only a thread sent to the agent and still open can gain an answer the page has not written.
     const awaitingAgent = () =>
       latestState.current.comments.some((comment) => comment.sentIn != null && comment.resolved !== true);
+    const shouldPoll = () => document.visibilityState === "visible" && (hasAwaiting ?? awaitingAgent());
+    let interval: number | undefined;
+    const syncPolling = () => {
+      window.clearInterval(interval);
+      interval = undefined;
+      if (!shouldPoll()) return;
+      interval = window.setInterval(() => {
+        if (shouldPoll()) {
+          void refreshComments();
+        } else {
+          window.clearInterval(interval);
+          interval = undefined;
+        }
+      }, 4000);
+    };
     const refresh = () => {
-      if (document.visibilityState === "visible" && awaitingAgent()) {
+      syncPolling();
+      if (shouldPoll()) {
         void refreshComments();
       }
     };
@@ -138,13 +159,13 @@ export function useDiffComments({
     const onVisibilityChange = () => refresh();
     window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onVisibilityChange);
-    const interval = window.setInterval(refresh, 4000);
+    syncPolling();
     return () => {
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.clearInterval(interval);
     };
-  }, [bridgeAvailable, commentsThreads, latestState, refreshComments, repoRoot]);
+  }, [bridgeAvailable, commentsThreads, hasAwaiting, latestState, refreshComments, repoRoot]);
 
   const onGutterUtilityClick = (range: SelectedLineRange, context: { item: DiffItem }) => {
     const side: DiffCommentSide = range.side === "deletions" ? "deletions" : "additions";

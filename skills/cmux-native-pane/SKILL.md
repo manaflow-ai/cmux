@@ -49,11 +49,28 @@ no accent tint on `.glassProminent`), as in a window that is not key: the
 helper's window never is, and nothing in the view changes that. Accent colors
 on controls go with it: `.glassEffect(.regular.tint(.blue))`, `.glassProminent`
 and `.borderedProminent` with `.tint(.blue)` are blue in an active window and
-grey in a pane (`.regular.interactive()` has no color to keep), so never let a
-control's accent color alone carry meaning in a pane. `helper shot`
-puts the theme background under your view's picture but draws glass flat
-(AppKit's drawing, not the screen's): judge glass on screen. PROTOCOL.md, "The
-pane's background", has the detail.
+grey in a pane (`.regular.interactive()` has no color to keep).
+
+For a control that must keep its color (a primary action, a status), draw the
+fill yourself: a `ButtonStyle` whose body puts the label on a `Color` shape is
+not a system accent, so it stays that color in a pane, as your own drawing
+(the sample's stripes) does. The sample's `--glass` row has one, "Own fill":
+
+```swift
+struct OwnFillButtonStyle: ButtonStyle {
+    let fill: Color
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .padding(.horizontal, 10).padding(.vertical, 4)
+            .foregroundStyle(.white)
+            .background(fill.opacity(configuration.isPressed ? 0.75 : 1), in: Capsule())
+    }
+}
+```
+
+`helper shot` puts the theme background under your view's picture but draws
+glass flat (AppKit's drawing, not the screen's): judge glass on screen.
+PROTOCOL.md, "The pane's background", has the detail.
 
 ## 1. Make the project
 
@@ -85,8 +102,8 @@ EOF
 ```
 
 The app's entry point hands its view to `RemoteLayerHelper` and calls `run()`.
-A SwiftUI view goes in an `NSHostingView`; an AppKit app hands any `NSView` the
-same way. Replace `ContentView` with what the person asked for:
+A SwiftUI app passes its root view (`rootView:`): the SDK hosts it sized by the
+pane and opens its links in cmux. An AppKit app hands any `NSView` (`view:`). Replace `ContentView` with what the person asked for:
 
 ```sh
 NAME=Counter
@@ -118,10 +135,7 @@ struct ContentView: View {
 }
 
 MainActor.assumeIsolated {
-    _ = RemoteLayerApplication.shared  // the SDK's application, before any view
-    let view = NSHostingView(rootView: ContentView())
-    view.sizingOptions = []  // the pane sets the size, not the SwiftUI content
-    let helper = RemoteLayerHelper(name: "$NAME", view: view)
+    let helper = RemoteLayerHelper(name: "$NAME", rootView: ContentView())
     helper.run()  // connects to cmux and never returns
 }
 EOF
@@ -449,11 +463,16 @@ APP=$HOME/cmux-helpers/Counter/Counter.app
 
 Views:
 
-- **SwiftUI.** Use `NSHostingView` with `sizingOptions = []` and a root view
-  with `.frame(maxWidth: .infinity, maxHeight: .infinity)` and no minimum
+- **SwiftUI.** Use `RemoteLayerHelper(name:rootView:)` (it hosts the view
+  in an `NSHostingView` with `sizingOptions = []`) and a root view with `.frame(maxWidth: .infinity, maxHeight: .infinity)` and no minimum
   larger than a pane, so the pane's size wins. Light and dark follow cmux by themselves (`NSApp.appearance` is set);
   `helper.onTheme` gives cmux's colors. Empty space shows the pane's
   background.
+- **Links open in cmux.** Use SwiftUI's `Link` or `openURL` (under
+  `rootView:`, or `RemoteLayerSurface(rootView:)` per pane) or `helper.open(url)` in AppKit code, never
+  `NSWorkspace.shared.open`: a web link then opens as one clicked in a cmux
+  terminal does (the person's link settings, a browser tab beside the pane).
+  Other schemes and an older cmux fall back to the system.
 - **Not shown yet:** anything AppKit puts in a window of its own: `.alert`,
   `.sheet`, `.popover`, `.help` tooltips, `NSAlert`, sheets, popovers. Show
   such content inside the view (an inline panel, a banner). Menus and pop-up

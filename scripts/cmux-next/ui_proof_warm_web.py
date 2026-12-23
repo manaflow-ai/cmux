@@ -42,6 +42,7 @@ if str(HERE) not in sys.path:
 
 import ui_proof_clip  # noqa: E402
 import ui_proof_exec  # noqa: E402
+import ui_proof_math  # noqa: E402
 import ui_proof_suites  # noqa: E402
 
 WARM_WEB_BACKEND = "warm-web-daemon"
@@ -983,6 +984,19 @@ def assemble_proof_out(
         "filmstrip": filmstrip_meta,
     }
     (out_dir / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+    warm_web_report = {
+        "shots": all_shots,
+        "frame_budgets": agg_frame_budgets,
+        "pixel_diffs": [
+            {
+                **pd,
+                **({"changedPercent": pd["changed_percent"]} if "changed_percent" in pd and "changedPercent" not in pd else {}),
+            }
+            for pd in pixel_diffs
+        ],
+        "total_ms": round(float(all_phases.get("total") or 0.0) * 1000.0, 2),
+    }
+    (out_dir / "warm-web-report.json").write_text(json.dumps(warm_web_report, indent=2) + "\n", encoding="utf-8")
 
     # 7. Package standalone ui-proof artifact bundle (when requested).
     if ui_proof_dir is not None:
@@ -1072,6 +1086,128 @@ def _import_ci_modules(ci_dir: Path = SCRIPTS_CI_DIR):
     return ui_proof_verdict, proof_record
 
 
+def _report_has_diff_pct(report: dict[str, Any]) -> bool:
+    for shot in report.get("shots") or []:
+        if isinstance(shot, dict) and isinstance(shot.get("diff"), dict):
+            pct = shot["diff"].get("changedPercent")
+            if isinstance(pct, (int, float)) and not isinstance(pct, bool):
+                return True
+    for pd in report.get("pixel_diffs") or []:
+        if isinstance(pd, dict):
+            pct = pd.get("changedPercent") if pd.get("changedPercent") is not None else pd.get("changed_percent")
+            if isinstance(pct, (int, float)) and not isinstance(pct, bool):
+                return True
+    return False
+
+
+def _synthesize_warm_web_report_from_receipt(out_dir: Path, receipt: dict[str, Any]) -> dict[str, Any] | None:
+    hw = receipt.get("host_world")
+    if not isinstance(hw, dict):
+        return None
+    inv = hw.get("invariants") if isinstance(hw.get("invariants"), dict) else {}
+    fb = hw.get("frame_budgets") if isinstance(hw.get("frame_budgets"), dict) else {}
+    raw_pds = hw.get("pixel_diffs") if isinstance(hw.get("pixel_diffs"), list) else []
+    pixel_diffs = [
+        {
+            **pd,
+            **({"changedPercent": pd["changed_percent"]} if "changed_percent" in pd and "changedPercent" not in pd else {}),
+        }
+        for pd in raw_pds
+        if isinstance(pd, dict)
+    ]
+    steps = [s for s in (receipt.get("steps") or []) if isinstance(s, dict) and s.get("kind") == "warm-web-shot"]
+    shots: list[dict[str, Any]] = []
+    if steps:
+        for idx, st in enumerate(steps):
+            viols: list[dict[str, Any]] = []
+            if not st.get("ok"):
+                err_txt = str(st.get("error") or "warm-web shot failed")
+                kind = "invariant-violation"
+                m = re.search(r"\[([a-z0-9-]+)\]", err_txt)
+                if m:
+                    kind = m.group(1)
+                viols.append({"kind": kind, "message": err_txt})
+            shots.append({"id": str(st.get("name") or f"shot-{idx + 1}"), "ok": bool(st.get("ok")), "violations": viols})
+    else:
+        shot_count = int(inv.get("shot_count") or 0)
+        passed_shots = int(inv.get("passed_shots") or 0)
+        for idx in range(shot_count):
+            shots.append({"id": f"shot-{idx + 1}", "ok": idx < passed_shots, "violations": []})
+
+    console_viols: list[dict[str, Any]] = []
+    console_path = out_dir / "page" / "console.jsonl"
+    if console_path.is_file():
+        for raw_ln in console_path.read_text(encoding="utf-8", errors="replace").splitlines():
+            ln = raw_ln.strip()
+            if not ln:
+                continue
+            try:
+                ev = json.loads(ln)
+            except ValueError:
+                ev = {"message": ln}
+            console_viols.append({"kind": "console-error", "message": str(ev.get("message") or ln)})
+
+    return {
+        "shots": shots,
+        "frame_budgets": fb,
+        "pixel_diffs": pixel_diffs,
+        "violations": console_viols,
+    }
+
+
+def _build_warm_web_math_proof(
+    out_dir: Path,
+    *,
+    receipt: dict[str, Any],
+    visual: dict[str, Any],
+    repo: str,
+    pr: int,
+    head: str,
+    base_sha: str,
+    pushed_at: float | None,
+    now: float | None,
+) -> dict[str, Any] | None:
+    report_path = out_dir / "warm-web-report.json"
+    report: dict[str, Any] | None = None
+    if report_path.is_file():
+        try:
+            loaded = json.loads(report_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                report = loaded
+        except (OSError, ValueError):
+            report = None
+    if report is None:
+        report = _synthesize_warm_web_report_from_receipt(out_dir, receipt)
+    if report is None:
+        return None
+
+    extra_assertions: list[dict[str, Any]] = []
+    if int(visual.get("baselined") or 0) > 0:
+        extra_assertions.append({
+            "name": "changed_shots",
+            "op": ">=",
+            "actual": int(visual.get("changed") or 0),
+            "expected": 1,
+            "unit": "shots",
+        })
+
+    math_rec = ui_proof_math.from_warm_web_report(
+        report,
+        repo=repo,
+        pr=int(pr),
+        head=head,
+        base_sha=base_sha,
+        runner=WARM_WEB_BACKEND,
+        max_pixel_diff_pct=100.0 if _report_has_diff_pct(report) else None,
+        extra_assertions=extra_assertions or None,
+        report_dir=out_dir,
+        pushed_at=pushed_at,
+        now=now,
+    )
+    mp = math_rec.get("math_proof")
+    return mp if isinstance(mp, dict) else None
+
+
 def build_warm_web_record(
     out_dir: Path,
     *,
@@ -1140,6 +1276,32 @@ def build_warm_web_record(
             existing_note = str(record["runs"][0].get("note") or "").strip()
             record["runs"][0]["note"] = (f"{msg}; {existing_note}" if existing_note else msg)[:300]
         record["verdict"] = "fail"
+
+    # Attach Tier 0/1 mathematical invariant proof payload via ui_proof_math.from_warm_web_report.
+    math_proof = _build_warm_web_math_proof(
+        out_dir,
+        receipt=receipt,
+        visual=visual,
+        repo=repo,
+        pr=int(pr),
+        head=head,
+        base_sha=base_sha,
+        pushed_at=pushed_at,
+        now=now,
+    )
+    if math_proof is not None:
+        if math_proof.get("failed", 0) > 0 and record.get("verdict") == "pass":
+            bad_names = [str(a.get("name") or "?") for a in (math_proof.get("assertions") or []) if not a.get("passed")][:5]
+            msg = f"math_proof failed: {', '.join(bad_names) or 'invariant failed'}"
+            if record.get("runs"):
+                record["runs"][0]["result"] = "fail"
+                existing_note = str(record["runs"][0].get("note") or "").strip()
+                record["runs"][0]["note"] = (f"{msg}; {existing_note}" if existing_note else msg)[:300]
+            record["verdict"] = "fail"
+        if record.get("verdict") != "pass":
+            math_proof["passed"] = False
+        record["math_proof"] = math_proof
+
     bad = proof_record.problems(record)
     if bad:
         raise ValueError("warm-web proof record invalid: " + "; ".join(bad))
@@ -1159,6 +1321,17 @@ def build_warm_web_record(
             + ")"
         )
         summary_md = summary_md + extra
+    if (
+        isinstance(record.get("math_proof"), dict)
+        and "| invariant | actual | expected | result |" not in summary_md
+        and "| Assertion | Actual | Bound | Status |" not in summary_md
+    ):
+        math_table = ui_proof_math.render_assertion_table(
+            record["math_proof"],
+            header="| invariant | actual | expected | result |",
+        )
+        if math_table:
+            summary_md = f"{summary_md}\n\n{math_table}"
 
     rendered = proof_record.render(record, summary_md)
     (out_dir / "proof-record.md").write_text(rendered, encoding="utf-8")

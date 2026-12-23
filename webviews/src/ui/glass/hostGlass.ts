@@ -64,6 +64,8 @@ import {
 const SEE_THROUGH_ATTRIBUTE = "data-cmux-see-through";
 
 export const HOST_GLASS_ATTRIBUTE = "data-host-glass";
+/** Opt-out marker for high-churn subtrees (e.g., streaming transcript rows) that never mount host glass. */
+export const HOST_GLASS_INERT_ATTRIBUTE = "data-host-glass-inert";
 /** On a surface: "1" once the App draws its glass, "0" when the page draws its own (past the deadline
  * or an App that cannot). */
 export const HOST_GLASS_DRAWN_ATTRIBUTE = "data-host-glass-drawn";
@@ -539,9 +541,12 @@ export function reportHostGlass(
       }, HOST_GLASS_DEADLINE_MS),
     );
   };
+  const isInert = (node: Node | null): boolean =>
+    node instanceof view.Element && node.closest(`[${HOST_GLASS_INERT_ATTRIBUTE}]`) !== null;
   const collect = (node: Node): boolean => {
     if (node.nodeType !== 1) return false;
     const element = node as Element;
+    if (element.hasAttribute(HOST_GLASS_INERT_ATTRIBUTE)) return false;
     let found = false;
     if (element.hasAttribute(HOST_GLASS_ATTRIBUTE)) {
       adopt(element);
@@ -558,6 +563,13 @@ export function reportHostGlass(
   const containsTracked = (target: Node | null): boolean => {
     if (!target || ids.size === 0) return false;
     for (const element of ids.keys()) if (target.contains(element)) return true;
+    return false;
+  };
+  const affectsTracked = (target: EventTarget | null): boolean => {
+    if (!(target instanceof view.Element)) return true;
+    if (target === root || target === doc.body) return true;
+    if (ids.has(target)) return true;
+    for (const element of ids.keys()) if (target.contains(element) || element.contains(target)) return true;
     return false;
   };
   const observer = new view.MutationObserver((records) => {
@@ -591,7 +603,9 @@ export function reportHostGlass(
         continue;
       }
       let adopted = false;
-      for (const node of record.addedNodes) if (collect(node)) adopted = true;
+      if (record.addedNodes.length > 0 && !isInert(record.target)) {
+        for (const node of record.addedNodes) if (collect(node)) adopted = true;
+      }
       if (adopted) {
         changed = true;
         continue;
@@ -642,9 +656,14 @@ export function reportHostGlass(
   // only scrolls of the viewport or an ancestor containing a tracked glass surface can move it directly.
   const follow = (event?: Event) => {
     if (ids.size === 0) return;
-    if (event?.type === "scroll") {
-      const target = event.target;
-      if (target instanceof view.Element && target !== root && target !== doc.body && !containsTracked(target)) return;
+    if (event) {
+      if (event.type === "scroll") {
+        const target = event.target;
+        if (target instanceof view.Element && target !== root && target !== doc.body && !containsTracked(target))
+          return;
+      } else if (event.type === "transitionrun" || event.type === "transitionend" || event.type === "animationstart") {
+        if (!affectsTracked(event.target)) return;
+      }
     }
     kick();
   };
