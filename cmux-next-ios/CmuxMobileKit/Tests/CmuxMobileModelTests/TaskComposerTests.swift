@@ -344,6 +344,54 @@ import Testing
         #expect(draft.picks.isEmpty && draft.macID == "mbp")
     }
 
+    /// Aziz, 2026-12-22: "Bring back the device picker". It lists every Mac of the team: one that is
+    /// offline stays, after the ones that can start, and says so.
+    @Test func thePickerListsEveryMacAndSaysWhichAreOffline() throws {
+        let (store, creator, backend) = make()
+        #expect(creator.taskMacs.map(\.id) == ["mac-studio"])
+        #expect(creator.taskMacChoices.map(\.id) == ["mac-studio", "mbp"])
+        #expect(creator.taskMacChoices.map(\.unavailable) == [nil, "Offline"])
+        let mbp = try #require(store.teams[0].macs.firstIndex { $0.id == "mbp" })
+        store.teams[0].macs[mbp].offlineReason = .sleep
+        #expect(creator.taskMacChoices.last?.unavailable == "Offline · Asleep")
+        // Online, but this phone has no link to it.
+        store.teams[0].macs[mbp].offlineReason = nil
+        store.teams[0].macs[mbp].isOnline = true
+        #expect(creator.taskMacChoices.last?.unavailable == "Not connected")
+        backend.creatable = ["mac-studio", "mbp"]
+        #expect(creator.taskMacChoices.allSatisfy(\.canStart))
+        backend.options = WorkspaceCreationOptions(directories: true, agents: [], browser: true)
+        #expect(creator.taskMacChoices.map(\.unavailable) == ["No agents set up", "No agents set up"])
+    }
+
+    /// The task runs on the Mac picked for it, and on no other: while that Mac is away the start is
+    /// refused by name and the draft stays; back again, it starts there.
+    @Test func aPickedMacGetsTheTaskOrNoMacDoes() async throws {
+        let (store, creator, backend) = make()
+        backend.creatable = ["mac-studio", "mbp"]
+        let mbp = try #require(store.teams[0].macs.firstIndex { $0.id == "mbp" })
+        store.teams[0].macs[mbp].isOnline = true
+        creator.taskDraft = Self.chat(TaskDraft(prompt: "go", directory: nil))
+        #expect(creator.taskMac(for: creator.taskDraft)?.id == "mac-studio")
+        creator.taskDraft.chooseMac("mbp")
+        #expect(creator.taskMac(for: creator.taskDraft)?.id == "mbp")
+
+        store.teams[0].macs[mbp].isOnline = false
+        #expect(creator.taskMac(for: creator.taskDraft) == nil, "the task moved to another Mac")
+        #expect(creator.taskBlocker(creator.taskDraft) == .macUnavailable(name: "MacBook Pro", state: "Offline"))
+        #expect(creator.startTask(creator.taskDraft).isEmpty)
+        #expect(creator.taskDraft.prompt == "go" && backend.requests.isEmpty)
+
+        store.teams[0].macs[mbp].isOnline = true
+        #expect(creator.startTask(creator.taskDraft).count == 1)
+        await creator.settle()
+        #expect(backend.requests.map(\.macID) == ["mbp"])
+        // The next task only defaults to it: with it away, another Mac takes the task.
+        #expect(creator.taskDraft.macID == "mbp" && !creator.taskDraft.macPicked)
+        store.teams[0].macs[mbp].isOnline = false
+        #expect(creator.taskMac(for: creator.taskDraft)?.id == "mac-studio")
+    }
+
     /// A8: Start clears what the task said (prompt, photos, name) and keeps its agents, Mac and folder.
     @Test func startClearsTheNameToo() async throws {
         let (_, creator, _) = make()

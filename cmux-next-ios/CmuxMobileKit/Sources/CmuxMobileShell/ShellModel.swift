@@ -414,6 +414,14 @@ final class ShellModel {
                 return team
             }
         }
+        // `-cmux-mobile-mock-one-mac`: the team has the one online Mac (the composer's device picker).
+        if CommandLine.arguments.contains("-cmux-mobile-mock-one-mac") {
+            store.teams = store.teams.map { team in
+                var team = team
+                team.macs = team.macs.filter { $0.id != "mbp" }
+                return team
+            }
+        }
         // `-cmux-mobile-mock-macs-offline YES`: every Mac of every team is offline (Workspaces'
         // "Your Macs are offline"); `-cmux-mobile-mock-no-workspaces YES`: no row is kept, so the
         // list has nothing to show (WorkspacesOfflineOnceUITests).
@@ -451,6 +459,27 @@ final class ShellModel {
         let draftsFolder = mockMode ? nil : Self.taskDraftsFolder(account: auth.user?.id)
         #endif
         creator = WorkspaceCreator(store: store, backend: offlineCreation, taskDrafts: TaskDraftStore(directory: draftsFolder))
+        #if DEBUG
+        // `-cmux-mobile-mock-picked-mac-drops SECONDS`: the Mac picked in the composer goes to sleep
+        // that long after the pick (DevicePickerUITests).
+        if mockMode, let seconds = UserDefaults.standard.string(forKey: "cmux-mobile-mock-picked-mac-drops").flatMap(Double.init) {
+            // task-owner: one mock launch's own drop.
+            Task { @MainActor [creator, store] in
+                _ = await ObservationWait({ creator.taskDraft.macPicked }, budget: .seconds(120)).value
+                guard let picked = creator.taskDraft.macID else { return }
+                try? await Task.sleep(for: .seconds(seconds))
+                store.teams = store.teams.map { team in
+                    var team = team
+                    team.macs = team.macs.map { mac in
+                        var mac = mac
+                        if mac.id == picked { mac.isOnline = false; mac.offlineReason = .sleep }
+                        return mac
+                    }
+                    return team
+                }
+            }
+        }
+        #endif
         // A new chat's folder chip lists what the inline composer's does (recent folders, Browse Folders…).
         creator.installChatFolderChoices()
         #if DEBUG

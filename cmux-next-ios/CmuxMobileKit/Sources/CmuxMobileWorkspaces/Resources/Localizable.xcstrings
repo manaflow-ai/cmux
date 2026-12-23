@@ -2696,6 +2696,21 @@
           }
         }
       }
+    },
+    "workspaces.inlineComposer.mac.none": {
+      "comment": "The new task composer's device picker with no Mac to start on.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Choose a Mac"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Mac auswählen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Choisir un Mac"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "اختر جهاز Mac"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Elegir un Mac"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "選擇 Mac"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "选择 Mac"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Mac 선택"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Macを選択"}}
+      }
     }
   },
   "version": "1.0"

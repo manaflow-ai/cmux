@@ -14,7 +14,7 @@ import UIKit
 /// They are built again now only when what they show changes (`InlineComposerMenus`).
 @MainActor
 @Suite(.serialized) struct InlineComposerMenusStillTests {
-    private static let menus = ["attach", "agent", "folder"]
+    private static let menus = ["attach", "agent", "mac", "folder"]
 
     private func settle(_ seconds: TimeInterval = 0.4) {
         RunLoop.current.run(until: Date().addingTimeInterval(seconds))
@@ -76,6 +76,31 @@ import UIKit
         for (name, count) in counts(creator) {
             #expect(count == before[name],
                     "\(name) was built \(count - before[name, default: 0]) more times over 20 letters typed and 20 publishes of agents at work (the Mac and folder row ran \(place) more times; its last models: \(seen.joined(separator: " | ")))")
+        }
+    }
+
+    /// The device picker stays in the open composer whatever the team's Macs are doing: one Mac,
+    /// several, or all but one offline (Aziz, 2026-12-22: it was gone with one Mac online).
+    @Test func theDevicePickerIsThereWithOneSeveralAndOfflineMacs() throws {
+        for (online, only) in [(["mac-studio"], true), (["mac-studio", "mbp"], false), (["mac-studio"], false)] {
+            let store = AppStore.mock()
+            store.teams[0].macs = store.teams[0].macs.filter { !only || $0.id == "mac-studio" }.map {
+                var mac = $0
+                mac.isOnline = online.contains(mac.id)
+                return mac
+            }
+            let creator = WorkspaceCreator(store: store, backend: MockWorkspaceCreationBackend(latency: .zero))
+            let composer = InlineTaskComposer(creator: creator, sameNames: MacNameDisambiguation(creator.availableMacs),
+                                              composeOpen: false, expanded: .constant(true))
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+            window.rootViewController = UIHostingController(rootView: composer)
+            window.makeKeyAndVisible()
+            defer { window.isHidden = true }
+            settle(1)
+            let model = InlineTaskComposer.placeModel(creator, sameNames: MacNameDisambiguation(creator.availableMacs))
+            #expect(MenuBuildProbe.count("\(InlineTaskComposer.probe(creator)).mac") > 0, "no device picker with \(online), only: \(only)")
+            #expect(model.macs.count == (only ? 1 : 2))
+            #expect(model.macs.filter { $0.unavailable != nil }.map(\.id) == (only || online.count == 2 ? [] : ["mbp"]))
         }
     }
 

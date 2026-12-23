@@ -1,0 +1,21 @@
+{
+  "id": "composer-device-picker",
+  "title": "The Workspaces composer always shows its device picker beside the folder chip: with one Mac, with several, and with the others offline. Offline Macs are listed as offline and can't be picked; a task goes to the picked Mac, or to none while that Mac is away",
+  "source": [
+    "regression:composer-device-picker",
+    "aziz:2026-12-22"
+  ],
+  "kit": [
+    "CmuxMobileModelTests/TaskComposerTests",
+    "CmuxMobileWorkspacesTests/InlineComposerMenusStillTests"
+  ],
+  "ui": [
+    "DevicePickerUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/TaskComposer.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/InlineComposerMenus.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/InlineTaskComposer.swift",
+    "cmux-next-ios/UITests/DevicePickerUITests.swift"
+  ]
+}

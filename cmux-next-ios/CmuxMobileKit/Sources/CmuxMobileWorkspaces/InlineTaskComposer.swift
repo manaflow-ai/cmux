@@ -389,11 +389,11 @@ struct InlineTaskComposer: View {
 
     // MARK: Where it runs
 
-    /// The Mac (when the team has several) and the folder, above the card, read through a
+    /// The device picker and the folder, above the card, read through a
     /// `MenuSnapshot`: the Mac's recent folders reorder as its agents work, and the composer's own
     /// body never reads them, so neither an open menu nor the card is rebuilt by it.
     private var placeRow: some View {
-        InlineComposerPlaceRow(creator: creator, sameNames: sameNames, actions: wiredMenuActions)
+        InlineComposerPlaceRow(creator: creator, sameNames: sameNames, sending: sending, actions: wiredMenuActions)
             .equatable()
     }
 
@@ -407,10 +407,16 @@ struct InlineTaskComposer: View {
         let mac = creator.taskMac(for: draft)
         let recent = mac.map { creator.taskFolders(on: $0.id) } ?? []
         let folder = mac.flatMap { creator.taskFolder(for: draft, on: $0.id) }
-        let macs = creator.taskMacs
+        // Every Mac of the team, one or many, online or not: the picker never leaves the composer
+        // (2026-12-22: listing only the Macs that could start, and only when there were two, took
+        // it away whenever the others went offline).
+        let macs = creator.taskMacChoices.map {
+            InlineComposerPlaceModel.Mac(id: $0.id, name: sameNames.displayName($0.mac), unavailable: $0.unavailable)
+        }
+        let shown = mac?.id ?? creator.unavailablePick(draft)?.id
         return InlineComposerPlaceModel(
-            macs: macs.count > 1 ? macs.map { .init(id: $0.id, name: sameNames.displayName($0)) } : [],
-            mac: mac.map { .init(id: $0.id, name: sameNames.displayName($0)) },
+            macs: macs,
+            mac: macs.first { $0.id == shown },
             folders: (folder.map { recent.contains($0) ? [] : [$0] } ?? []) + recent,
             folder: folder,
             browses: mac.map { creator.folders.offersBrowsing(on: $0.id) } ?? false
@@ -465,7 +471,7 @@ struct InlineTaskComposer: View {
             if creator.taskDraft.macID == nil || creator.taskDraft.macID == mac.id {
                 // The Mac shown is the draft's: naming it keeps the agent, model and effort picked
                 // (`chooseFolder` treats a nil Mac as a switch and clears them).
-                creator.taskDraft.macID = mac.id
+                creator.taskDraft.chooseMac(mac.id, keepingPicks: true)
                 creator.taskDraft.directory = path
             } else {
                 creator.taskDraft.chooseFolder(path, on: mac.id)
@@ -782,10 +788,13 @@ private struct InlineComposerDemoHooks: ViewModifier {
 struct InlineComposerPlaceRow: View, Equatable {
     let creator: WorkspaceCreator
     let sameNames: MacNameDisambiguation
+    /// A start is on its way: where it runs is settled, so neither menu opens.
+    let sending: Bool
     let actions: InlineComposerMenuActions
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.creator === rhs.creator && lhs.actions === rhs.actions && lhs.sameNames == rhs.sameNames
+            && lhs.sending == rhs.sending
     }
 
     var body: some View {
@@ -797,6 +806,7 @@ struct InlineComposerPlaceRow: View, Equatable {
             InlineComposerPlaceMenus(model: model, probe: InlineTaskComposer.probe(creator), actions: actions)
                 .equatable()
         }
+        .disabled(sending)
     }
 }
 #endif

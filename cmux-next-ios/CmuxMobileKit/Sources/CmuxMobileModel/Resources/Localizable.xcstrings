@@ -136,6 +136,51 @@
         "ja": {"stringUnit": {"state": "translated", "value": "オンライン"}}
       }
     },
+    "mobile.task.mac.noAgents": {
+      "comment": "A Mac in the new task device picker with no agent to run a task.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "No agents set up"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Keine Agenten eingerichtet"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Aucun agent configuré"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "لم يتم إعداد أي وكيل"}},
+        "es": {"stringUnit": {"state": "translated", "value": "No hay agentes configurados"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "尚未設定代理程式"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "未设置智能体"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "설정된 에이전트 없음"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "エージェント未設定"}}
+      }
+    },
+    "mobile.task.mac.notConnected": {
+      "comment": "A Mac in the new task device picker that is online but not linked to this iPhone.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Not connected"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Nicht verbunden"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Non connecté"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "غير مرتبط"}},
+        "es": {"stringUnit": {"state": "translated", "value": "No conectado"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "未連線"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "未连接"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "연결되지 않음"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "未接続"}}
+      }
+    },
+    "mobile.task.macUnavailable": {
+      "comment": "Why a task did not start: the Mac picked for it is away. First the Mac name, then its state (Offline).",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "%1$@ can't start this task now (%2$@). Choose another Mac, or try again when it's back."}},
+        "de": {"stringUnit": {"state": "translated", "value": "%1$@ kann diese Aufgabe gerade nicht starten (%2$@). Wähle einen anderen Mac oder versuche es erneut, wenn er wieder da ist."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "%1$@ ne peut pas démarrer cette tâche pour le moment (%2$@). Choisissez un autre Mac ou réessayez à son retour."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "لا يمكن لـ %1$@ بدء هذه المهمة الآن (%2$@). اختر جهاز Mac آخر أو أعد المحاولة عند عودته."}},
+        "es": {"stringUnit": {"state": "translated", "value": "%1$@ no puede iniciar esta tarea ahora (%2$@). Elige otro Mac o inténtalo de nuevo cuando vuelva."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "%1$@ 目前無法開始此任務（%2$@）。請選擇其他 Mac，或等它恢復後再試。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "%1$@ 现在无法开始此任务（%2$@）。请选择其他 Mac，或等它恢复后重试。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "%1$@에서 지금 이 작업을 시작할 수 없습니다(%2$@). 다른 Mac을 선택하거나 다시 연결되면 시도하세요."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "%1$@では今このタスクを開始できません（%2$@）。別のMacを選ぶか、復帰後にもう一度お試しください。"}}
+      }
+    },
     "mobile.presence.offline": {
       "comment": "Mac connection state.",
       "extractionState": "manual",
