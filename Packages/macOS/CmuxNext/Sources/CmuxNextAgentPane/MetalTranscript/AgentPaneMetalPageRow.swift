@@ -28,12 +28,13 @@ nonisolated struct AgentPaneMetalPageRow: Codable, Equatable, Sendable {
 
     /// Of a prompt that may be too long to show whole, which the view measures: the words of the line under it. `head`: its
     /// `text` is only the start of its words until it is open. Of a `found`: `rows` of it show until the reader opens it, which
-    /// the page is not told.
+    /// the page is not told. Nor is it of an output's, whose end shows until then: `tail`, its most lines and characters.
     struct Fold: Codable, Equatable, Sendable {
         var more: String
         var less: String
         var head: Bool?
         var rows: Int?
+        var tail: [Int]?
     }
 
     var id: String

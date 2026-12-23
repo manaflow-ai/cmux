@@ -78,9 +78,10 @@ final class AgentPaneMetalPageRows {
         }
         pane.pageEvents?.onMetalRows = nil
         if wants, let feed {
-            pane.pageEvents?.onMetalRows = { [weak pane, weak keys = side?.keys] params in
+            pane.pageEvents?.onMetalRows = { [weak pane, weak side, weak keys = side?.keys] params in
                 guard let post = params["batch"]?.stringValue else {
                     let says = { (what: String) in params[what]?.boolValue == true }
+                    if says("gaveUp") { side?.giveUp() }
                     keys?.hear(jump: says("jump"), copy: says("copy"), pressed: says("pressed"))
                     return .null
                 }
@@ -306,7 +307,9 @@ final class AgentPaneMetalPageRows {
         }
         let own = { [weak side] in if let side { AgentPaneMetalControls(pane: pane, view: side.view, feed: nil).run(action, item: item) } }
         switch verb {
-        case "copy-code", "copy-shell", "copy-diff": own()
+        case "copy-code", "copy-diff": own()
+        case "copy-shell":
+            Task { [feed] in if let text = await feed?.output(of: item) { AgentPaneMetalControls.copy(text) } } // task-owner: one press; it ends with its copy
         // In a message the page read: a chip's own action, given back as the page wrote it, and a table's or a card's.
         case "press" where action.hasPrefix("press:note:"):
             side?.view.scrollToNote(String(action.dropFirst("press:note:".count)), inItem: item)

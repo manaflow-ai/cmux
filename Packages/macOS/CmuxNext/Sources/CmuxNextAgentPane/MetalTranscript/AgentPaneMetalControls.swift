@@ -42,19 +42,19 @@ struct AgentPaneMetalControls {
             feed?.toggle("dismissed:" + item)
             clickPage(".cv-turn-error__dismiss", text: nil)
         case "copy-code":
-            if let text = codeText(item: item, offset: Int(argument) ?? 0) { copy(text) }
+            if let text = codeText(item: item, offset: Int(argument) ?? 0) { Self.copy(text) }
         case "copy-shell":
-            if let row = view.surface.document.items.first(where: { $0.id == item }) { copy(String(decoding: row.text, as: UTF8.self)) }
+            if let row = view.surface.document.items.first(where: { $0.id == item }) { Self.copy(String(decoding: row.text, as: UTF8.self)) }
         case "toggle-file": feed?.toggle("file:" + item)
         case "wrap-diff": feed?.toggle("wrapdiff:" + item)
         case "copy-diff":
-            if let card = view.surface.document.items.first(where: { $0.id == item }) { copy(Self.patch(card.text)) }
+            if let card = view.surface.document.items.first(where: { $0.id == item }) { Self.copy(Self.patch(card.text)) }
         case "open-changes": openChanges(path: argument)
         case "copy-turn": clickPage(".cv-message-footer-row .cv-iconbtn", text: "Copy")
         case "timeline": clickPage(".cv-waterfall-toggle", text: nil)
         case "copy":
             if let reply = view.surface.document.items.first(where: { $0.id == argument }) {
-                copy(String(decoding: reply.text, as: UTF8.self))
+                Self.copy(String(decoding: reply.text, as: UTF8.self))
             }
         case "retry":
             pageAction("chat.retryPrompt", argument.isEmpty ? [:] : ["rowId": argument])
@@ -63,7 +63,7 @@ struct AgentPaneMetalControls {
         case "continue": clickPage(".cv-turn-error .cv-turn-auth-action", text: "Continue")
         case "retry-footer": clickPage(".cv-turn-retry .cv-iconbtn", text: "Retry")
         case "copy-message":
-            if let body = view.surface.document.items.first(where: { $0.id == item }) { copy(String(decoding: body.text, as: UTF8.self)) }
+            if let body = view.surface.document.items.first(where: { $0.id == item }) { Self.copy(String(decoding: body.text, as: UTF8.self)) }
         case "compact":
             pageAction("chat.send", ["text": "/compact"])
         case "sign-in": clickPage(".cv-turn-error .cv-turn-auth-action", text: "Sign in again")
@@ -127,7 +127,7 @@ struct AgentPaneMetalControls {
             """)
     }
 
-    private func copy(_ text: String) {
+    static func copy(_ text: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
     }

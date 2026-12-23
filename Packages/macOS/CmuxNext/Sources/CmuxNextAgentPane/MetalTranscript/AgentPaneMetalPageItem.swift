@@ -50,7 +50,7 @@ nonisolated struct AgentPaneMetalPageItem {
     /// Its code cards the reader wraps, by where their fences open, or by their leaves (``PageReply``). Kept on this side: the
     /// page's own row is not drawn.
     let wrapped: Set<Int>
-    /// The reader pressed its Show all: a `found`'s, which is the app's own too.
+    /// The reader pressed its Show all: a `found`'s or an output's, which is the app's own too.
     var unfolded = false
 
     var item: TranscriptItem {
@@ -119,10 +119,33 @@ nonisolated struct AgentPaneMetalPageItem {
         page.follows = row.follows == true
         page.step = row.run?.isEmpty == false
         (page.heading, page.gap) = (row.heading == true, row.gap == true)
-        let output = row.open == true ? row.text ?? "" : ""
+        let output = row.open == true ? self.output : (text: "", fold: nil)
         page.wraps = row.wrap
         let status: TranscriptItem.Status = row.state == "running" ? .running : row.word == nil || row.k == .head ? .completed : .failed
-        return tool(page.title, status: status, text: output, image: row.imageData.map(AgentPaneMetalRecords.imageSize) ?? .zero)
+        var item = tool(page.title, status: status, text: output.text, image: row.imageData.map(AgentPaneMetalRecords.imageSize) ?? .zero)
+        item.fold = output.fold
+        return item
+    }
+
+    /// What shows of the row's output: of a long one its end, until the reader asks for all of it.
+    private var output: (text: String, fold: RichFold?) {
+        let text = row.text ?? ""
+        guard let fold = row.fold, let most = fold.tail, most.count == 2, let tail = Self.tail(text, lines: most[0], units: most[1]) else { return (text, nil) }
+        return (unfolded ? text : "\u{2026}\n" + tail, RichFold(more: fold.more, less: fold.less, open: unfolded, cut: true))
+    }
+
+    /// The last `lines` lines of `text`, and no more than `units` characters of them as the page counts them (toolOutputModel.ts
+    /// `outputTail`); nil: it has no more. A line break at its end begins no line.
+    static func tail(_ text: String, lines: Int, units: Int) -> Substring? {
+        let bytes = text.utf8, breaks = UInt8(ascii: "\n")
+        var at = bytes.last == breaks ? bytes.index(before: bytes.endIndex) : bytes.endIndex, left = lines
+        while left > 0, let line = bytes[..<at].lastIndex(of: breaks) { (at, left) = (line, left - 1) }
+        var start = left > 0 ? text.startIndex : bytes.index(after: at)
+        if let far = text.utf16.index(text.endIndex, offsetBy: -units, limitedBy: text.startIndex), far > start {
+            // Never from inside a character.
+            start = far.samePosition(in: text.unicodeScalars) ?? text.utf16.index(after: far)
+        }
+        return start > text.startIndex ? text[start...] : nil
     }
 
     /// One argument of an opened call, or what the call returned: always open, it has no line of its own to press.
@@ -134,7 +157,10 @@ nonisolated struct AgentPaneMetalPageItem {
         page.wraps = row.wrap
         let title = MacAgentPaneMarks.roomed(page.title, room, runs: (row.run ?? []).map(Self.plain)) + MacAgentPaneMarks.open
         if let md = row.md { return TranscriptItem(id: row.id, role: .assistant, kind: .tool, title: title, rich: PageReply(md.blocks, field: true).rich) }
-        return TranscriptItem(id: row.id, role: .assistant, kind: .tool, title: title, status: .completed, text: Array((row.text ?? "").utf8))
+        let output = self.output
+        var item = TranscriptItem(id: row.id, role: .assistant, kind: .tool, title: title, status: .completed, string: output.text)
+        item.fold = output.fold
+        return item
     }
 
     // MARK: What was found

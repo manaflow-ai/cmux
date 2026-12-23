@@ -291,7 +291,8 @@ public final class TranscriptDocument {
 
     /// The box `item`'s output or diff lines (among its blocks, `range`) show in.
     private func lineBox(_ item: TranscriptItem, _ range: Range<Int>) -> ScrollBox? {
-        if let fold = item.fold { return foldBox(item, fold, range) }
+        // A long output's box is any output's: its fold is only the row at the card's foot.
+        if let fold = item.fold, item.kind != .tool || item.leaves != nil { return foldBox(item, fold, range) }
         guard item.kind == .tool || item.kind == .diff else { return nil }
         func isLine(_ index: Int) -> Bool {
             let kind = blocks[index].kind

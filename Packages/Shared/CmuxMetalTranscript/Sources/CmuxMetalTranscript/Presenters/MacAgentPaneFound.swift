@@ -65,15 +65,15 @@ extension MacAgentPanePresenter {
     }
 
     /// The words that open what is cut short, or close it (ExpandRow.tsx, `.cv-expand-row`): 12 px and muted from `left` on a `line` px
-    /// line, 6 under the top of `row`, all of which is their target. Under the pointer they alone go to full ink, on a tint 2 px over and
+    /// line, `over` under the top of `row`, all of which is their target. Under the pointer they alone go to full ink, on a tint 2 px over and
     /// under them.
-    func moreRow(_ fold: RichFold, action: String, in row: CGRect, left: CGFloat, line: CGFloat, context: BlockLayoutContext) -> DrawnPieces {
+    func moreRow(_ fold: RichFold, action: String, in row: CGRect, left: CGFloat, line: CGFloat, over: CGFloat = 6, context: BlockLayoutContext) -> DrawnPieces {
         let font = faces.captions.regular, label = fold.open ? fold.less : fold.more, width = ceil(Self.lineWidth(label, font))
         var drawn = DrawnPieces()
-        drawn.glyphs = ellipsized(label, font: font, color: MacColor.muted.index, left: left, top: row.minY + 6, width: width + 1, line: line, context: context).glyphs
+        drawn.glyphs = ellipsized(label, font: font, color: MacColor.muted.index, left: left, top: row.minY + over, width: width + 1, line: line, context: context).glyphs
         var control = PlacedControl(rect: row, action: action, label: label, radius: 4, hover: MacColor.controlHover.index, pressed: MacColor.controlHover.index,
                                     hoverInk: MacColor.text.index)
-        control.plate = CGRect(x: left - 8, y: row.minY + 4, width: width + 16, height: line + 4)
+        control.plate = CGRect(x: left - 8, y: row.minY + over - 2, width: width + 16, height: line + 4)
         drawn.controls = [control]
         return drawn
     }

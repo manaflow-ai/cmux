@@ -6,9 +6,9 @@ import CmuxMetalTranscriptCore
 import Foundation
 import Testing
 
-/// What an opened search or read found is drawn from the page's rows as its cards. Up to 65217beb the app had no such row and
-/// dropped every post with one.
-@MainActor @Suite("The page's found cards in Metal")
+/// What an opened search or read found is drawn from the page's rows as its cards, and a long output as its end. Up to 65217beb the
+/// app had no such row and dropped every post with one, and an output of any length was drawn from its first line.
+@MainActor @Suite("The page's found cards and long outputs in Metal")
 struct AgentPaneMetalPageFoundTests {
     typealias Reader = AgentPaneMetalPageReaderTests
 
@@ -49,6 +49,32 @@ struct AgentPaneMetalPageFoundTests {
         let open: [String: Any] = ["op": "splice", "at": 0, "remove": 1, "rows": [Self.call("search", "Searched for oak"), Self.search]]
         await chat.takes(try AgentPaneMetalStreamReplay.frame(["s": chat.session, "g": 1, "n": 2, "count": 4, "ops": [open]]))
         #expect(try height() == folded)
+    }
+
+    /// Of an output past the page's limits its end shows, as in the page (toolOutputModel.ts `outputTail`), until Show all.
+    @Test(.timeLimit(.minutes(1)))
+    func aLongOutputShowsItsEnd() async throws {
+        let chat = try AgentPaneMetalPageReplay(nil)
+        func printed(_ id: String, _ text: String, tail: [Int] = [400, 40_000]) -> [String: Any] {
+            var row = Self.call(id, "Ran \(id)")
+            row["cmd"] = "seq"
+            row["text"] = text
+            row["wrap"] = true
+            row["fold"] = ["more": "Show all output", "less": "Show less", "tail": tail] as [String: Any]
+            return row
+        }
+        let rows = [printed("lines", (1...500).map(String.init).joined(separator: "\n") + "\n"), printed("one", String(repeating: "a", count: 40_001)),
+                    printed("trees", String(repeating: "\u{1F333}", count: 4), tail: [400, 5]), printed("short", "1\n2"), Reader.end]
+        await chat.takes(try Reader.whole(rows, session: chat.session, list: 1))
+        func text(_ id: String) throws -> String { String(decoding: try #require(chat.document.items.first { $0.id == id }).text, as: UTF8.self) }
+        #expect(try text("lines") == "\u{2026}\n" + (101...500).map { "\($0)\n" }.joined())
+        #expect(try text("one") == "\u{2026}\n" + String(repeating: "a", count: 40_000))
+        // Five of its eight units: half a tree is none.
+        #expect(try text("trees") == "\u{2026}\n\u{1F333}\u{1F333}")
+        #expect(try text("short") == "1\n2" && chat.document.items.map { $0.fold != nil } == [true, true, true, false, false])
+        chat.side.view.onControl?("lines", "unfold")
+        while try text("lines").hasPrefix("\u{2026}") { await chat.drawn() }
+        #expect(try text("lines").hasPrefix("1\n2\n") && chat.document.items.first?.fold?.open == true)
     }
 
     /// A read's lines are numbered as the file numbers them, in a card whose name opens it and whose Copy is the page's.

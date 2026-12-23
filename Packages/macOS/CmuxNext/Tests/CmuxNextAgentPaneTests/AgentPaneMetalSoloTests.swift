@@ -64,6 +64,24 @@ struct AgentPaneMetalSoloTests {
         return last.height - (try #require(last.controls.map(\.rect.maxY).max()))
     }
 
+    /// Rows this app cannot read are asked for again, and once the page gives them up the pane shows React's transcript, not the last
+    /// rows that did read. Up to 65217beb such a post was answered as taken, and the chat stood still.
+    @Test(.timeLimit(.minutes(1))) func aPageThatGivesUpHasItsTranscriptBack() async throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: "metal-solo-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let chat = try AgentPaneMetalPageReplay(nil, solo: Self.store(file: file))
+        let row: [String: Any] = ["id": "reply", "v": 1, "k": "text", "seq": 1, "text": "Oak"]
+        await chat.takes(try AgentPaneMetalPageReaderTests.whole([row, AgentPaneMetalPageReaderTests.end], session: chat.session, list: 1))
+        #expect(chat.side.view.superview === chat.pane && Self.pageMark(chat.pane, scripts: []) == "solo")
+        let later: [String: Any] = ["op": "splice", "at": 0, "remove": 1, "rows": [["id": "reply", "v": 2, "k": "of a later page"] as [String: Any]]]
+        let asksAgain = await chat.post(try AgentPaneMetalStreamReplay.frame(["s": chat.session, "g": 1, "n": 1, "count": 2, "ops": [later]]))
+        #expect(asksAgain == true && chat.side.on)
+        _ = try await chat.pane.pageEvents?.call(AgentPageOps.namespace + "pane.metalRows", params: .object(["gaveUp": .bool(true)]),
+                                                 context: AgentPaneMetalPageReplay.context)
+        chat.layOut(Self.frame.size)
+        #expect(!chat.side.on && chat.side.view.superview == nil && Self.pageMark(chat.pane, scripts: []) == "split")
+    }
+
     /// Metal only: the page keeps the whole frame (its composer stays where it is), Metal covers all of it above the
     /// stack the page reported at full width, as native UI the page leaves to it, over the page in the pane, and the
     /// page hides its own transcript. A taller stack (a draft's new line) lays the pane out again, Metal's foot at its top.

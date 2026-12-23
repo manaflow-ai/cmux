@@ -229,7 +229,8 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
             let frame = Self.outputFrame(shell: shell, wraps: wraps, boxed: false, col: column(context.width))
             let rows = wraps == false ? 1 : TextLayoutEngine.estimatedLines(bytes: Int(block.end - block.start), newlines: 0,
                                                                             columns: Int(max(20, frame.room / 7.23)))
-            return Double(rows) * 18 + (block.flags.contains(.lastInItem) ? shell ? 20 : 16 : 0)
+            let foot = (shell ? 20 : 16) + (item.fold == nil ? 0 : shell ? 20 : 32)
+            return Double(rows) * 18 + Double(block.flags.contains(.lastInItem) ? foot : 0)
         case .codeLine: return estimateCode(block)
         case .image: return first + min(360, max(40, Double(item.imageSize.height)))
         default:

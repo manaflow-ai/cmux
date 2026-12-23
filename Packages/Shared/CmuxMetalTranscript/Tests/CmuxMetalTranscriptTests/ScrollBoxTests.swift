@@ -202,6 +202,26 @@ struct ScrollBoxTests {
         #expect(thumbs().isEmpty && !viewport.sideways.isMoving)
     }
 
+    /// Under the end of a longer output is Show all, the card's whole bottom row (`.cv-output-more`), 32 tall; a Shell card's takes in
+    /// its 12 of padding. The box over it is any output's.
+    @Test(arguments: [Call.shell, .output])
+    func aCutOutputsCardEndsInShowAll(call: Call) throws {
+        var item = call.item(lines: 90)
+        let plain = try Self.view(item)
+        item.fold = RichFold(more: "Show all output", less: "Show less", open: false, cut: true)
+        let view = try Self.view(item), document = view.surface.document, last = document.itemRange(ofItem: 1).upperBound - 1
+        let band = try #require(Self.shown(view).band)
+        #expect(band.bottom - band.top == 144 && band.fadeBottom == 28)
+        #expect(Self.callHeight(view) - Self.callHeight(plain) == (call == .shell ? 20 : 32))
+        let row = try #require(document.laidBlock(last).block.controls.first)
+        #expect(row.action == "unfold" && row.label == "Show all output" && row.rect.height == 32 && row.rect.width == 754)
+        // It is pressed where it shows, under the box, though the last line is far down in it.
+        let pressed = view.surface.viewport.control(at: CGPoint(x: 700, y: band.bottom + 20))
+        #expect(pressed == TranscriptControlRef(block: last, index: 0))
+        item.fold = RichFold(more: "Show all output", less: "Show less", open: true, cut: true)
+        #expect(try Self.view(item).surface.document.laidBlock(last).block.controls.map(\.label) == ["Show less"])
+    }
+
     /// A thought is prose, not output: opened, it shows whole.
     @Test func anOpenedThoughtShowsWhole() throws {
         var row = MacAgentPanePageRow(kind: .line)

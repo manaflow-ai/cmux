@@ -60,7 +60,7 @@ public struct RichStrip: Sendable, Equatable {
 }
 
 /// A long prompt, or a long list of what a search found, shows its first lines until it is opened. Whether a prompt is long is the
-/// presenter's to measure.
+/// presenter's to measure. A long output's text is only its end until then, and its card's foot has the line.
 public struct RichFold: Sendable, Equatable {
     /// The words of the line under it, closed and open.
     public var more: String, less: String

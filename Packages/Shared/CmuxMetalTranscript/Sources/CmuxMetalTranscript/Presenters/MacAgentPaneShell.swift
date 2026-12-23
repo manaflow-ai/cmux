@@ -154,10 +154,21 @@ extension MacAgentPanePresenter {
             box?.pad = 2 * frame.pad
             foot = shell ? foot + lane : lane
         }
+        // Of a long one only the end is here: Show all is the card's whole bottom row (`.cv-output-more`).
+        var more = DrawnPieces()
+        if last, let fold = item.fold {
+            let row = CGRect(x: col.left, y: text.bottom + foot - (shell ? 12 : 0), width: col.right - col.left, height: Self.outputMore)
+            more = moreRow(fold, action: "unfold", in: row, left: col.left + 12, line: 16, over: 8, context: context)
+            foot = row.maxY - text.bottom
+        }
         let outer = CGRect(x: col.left, y: 0, width: col.right - col.left, height: text.bottom + foot)
         let under = !last ? 0 : MacAgentPanePageRow(item)?.kind == .result ? Self.resultRoom : 8
-        return finish(text, height: outer.height + under, rects: card(outer, top: false, bottom: last), sideways: box)
+        let laid = finish(text, height: outer.height + under, rects: card(outer, top: false, bottom: last), sideways: box)
+        return laid.with(height: laid.height, glyphs: more.glyphs, controls: more.controls)
     }
+
+    /// The row at the foot of a long output's card, which takes a Shell card's 12 of padding.
+    private static let outputMore: CGFloat = 32
 
     /// The room under a shell's unwrapped output for the thumb: while a line runs past the box, and all the while its command
     /// runs, so a line that starts or stops running past moves nothing (`.cv-shell__body[data-live]`).
@@ -217,13 +228,13 @@ extension MacAgentPanePresenter {
         if shell {
             let live = item.status == .running
             rule.under = button == false ? Double(Self.shellLane(live: live, runWidth: context.runWidth, room: frame.room - 8)) : 0
-            rule.foot = rule.under + 20
+            rule.foot = rule.under + (item.fold == nil ? 20 : Double(Self.outputMore) + 8)
             rule.contains = true
             rule.follows = live
         } else {
             rule.over = 8
             rule.under = 8
-            rule.foot = 8 + (page?.kind == .result ? Double(Self.resultRoom) : 8)
+            rule.foot = 8 + (page?.kind == .result ? Double(Self.resultRoom) : 8) + (item.fold == nil ? 0 : Double(Self.outputMore))
             // It runs down the card's paddings too, but for the one the sideways thumb takes.
             bar.over = 8
             bar.under = button == false && context.runWidth > frame.room - 8 + 0.5 ? 0 : 8

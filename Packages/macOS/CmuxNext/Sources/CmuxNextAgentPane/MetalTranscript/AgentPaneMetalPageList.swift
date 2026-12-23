@@ -28,7 +28,7 @@ nonisolated struct AgentPaneMetalPageList {
     /// The rows whose Wrap lines the reader flipped, across the page's lists: a message's with the places its flipped code
     /// cards' fences open at, or their leaves.
     var wrapped: [String: Set<Int>] = [:]
-    /// The searches whose Show all the reader pressed, while the page has their rows.
+    /// The searches and outputs whose Show all the reader pressed, while the page has their rows.
     private var unfolded: Set<String> = []
     private var next = 0
     private var parts: [AgentPaneMetalPageBatch.Op] = []
@@ -77,7 +77,7 @@ nonisolated struct AgentPaneMetalPageList {
             let end = op.at + (op.remove ?? 0), new = op.rows ?? []
             guard op.at >= 0, end <= rows.count, end >= op.at else { return false }
             let under = above(end)
-            // Closed and opened again, a search shows its first rows again, as in the page.
+            // Closed and opened again, a search shows its first rows again and an output its end, as in the page.
             if !unfolded.isEmpty { unfolded.subtract(Set(rows[op.at..<end].map(\.id)).subtracting(new.map(\.id))) }
             rows.replaceSubrange(op.at..<end, with: new)
             // The row under the edit is drawn again with it when what it stands under changed.
@@ -159,7 +159,7 @@ nonisolated struct AgentPaneMetalPageList {
         return [.splice(index..<(index + 1), [item(index)])]
     }
 
-    /// The reader's Show all, or Show less, on search `id` (``AgentPaneMetalPageItem/unfolded``).
+    /// The reader's Show all, or Show less, on search or output `id` (``AgentPaneMetalPageItem/unfolded``).
     mutating func unfold(_ id: String) -> [Op] {
         guard let index = rows.firstIndex(where: { $0.id == id }) else { return [] }
         unfolded.formSymmetricDifference([id])

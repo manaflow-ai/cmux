@@ -93,6 +93,15 @@ extension AgentPaneMetalSide {
         pane.applyNativeRects()
     }
 
+    /// The page stopped sending rows this app cannot read (it is of another build): the pane shows React's transcript, which needs
+    /// none, and not the last rows that did read.
+    func giveUp() {
+        guard on, let pane else { return }
+        on = false
+        step("the page gave up")
+        pane.needsLayout = true
+    }
+
     /// How tall the page's bottom stack is for a page at `frame`, from its last report; while the page is held away (its
     /// report is of where it was) or has not reported, what it last was.
     private func stackHeight(_ pane: AgentPaneView, in frame: NSRect) -> CGFloat {

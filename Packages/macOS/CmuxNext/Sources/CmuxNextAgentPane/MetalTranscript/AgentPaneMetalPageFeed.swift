@@ -49,13 +49,13 @@ actor AgentPaneMetalPageFeed {
         list = AgentPaneMetalPageList(inks: snapshots.inks)
     }
 
-    /// Takes one post. True when it does not follow the last one, and the page should send its whole list again.
+    /// Takes one post. True when it does not follow the last one or does not read, and the page should send its whole list again:
+    /// it stops after a second list the app took nothing of (metalRows, `gaveUp`).
     /// `keeps`: the chat's rows may be kept for its next opening (never an incognito chat's).
     func take(_ post: String, keeps: Bool) -> Bool {
         guard let batch = try? JSONDecoder().decode(AgentPaneMetalPageBatch.self, from: Data(post.utf8)) else {
-            // Answered as taken: the same rows sent again would read no better.
             Self.logger.error("a post of the page's rows does not read (\(post.utf8.count, privacy: .public) bytes)")
-            return false
+            return true
         }
         if let sent = batch.pics, !sent.isEmpty { pictures(sent) }
         if batch.g != list.number || batch.s != list.session { given = false }
@@ -161,7 +161,10 @@ actor AgentPaneMetalPageFeed {
         if given, !ops.isEmpty { send(.ops(ops, kept: id), rows: []) }
     }
 
-    /// Show all, or Show less, on search `id`: the app's own too.
+    /// All of what the call of row `id` printed, of which the view may have only the end.
+    func output(of id: String) -> String? { list.rows.first { $0.id == id }?.text }
+
+    /// Show all, or Show less, on search or output `id`: the app's own too.
     func unfold(_ id: String) {
         let ops = list.unfold(id)
         if given, !ops.isEmpty { send(.ops(ops, kept: id), rows: []) }
