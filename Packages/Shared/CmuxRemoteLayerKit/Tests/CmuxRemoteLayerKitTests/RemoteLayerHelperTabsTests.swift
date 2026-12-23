@@ -8,7 +8,7 @@ import Testing
     typealias Status = RemoteLayerHelper.TabStatus
 
     /// cmux's end: the questions sent to it, while it is connected.
-    final class Cmux {
+    @MainActor final class Cmux {
         var questions: [RemoteLayerMessage.TabsCheck] = []
         var takes = true
         func connect(_ tabs: RemoteLayerTabQuestions) {
