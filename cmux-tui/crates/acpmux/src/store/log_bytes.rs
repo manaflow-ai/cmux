@@ -238,7 +238,23 @@ pub fn line_seq(line: &[u8]) -> Option<u64> {
     }
 }
 
+/// Most chat log stamps kept in `Writers::stamps` (matching `segment_table::MAX_CHATS`).
+const MAX_STAMPS: usize = 16_384;
+
+fn cache_stamp(writers: &mut Writers, id: &str, count: u64) {
+    if !writers.stamps.contains_key(id) && writers.stamps.len() >= MAX_STAMPS {
+        let open = &writers.open;
+        writers.stamps.retain(|chat, _| open.contains_key(chat));
+    }
+    writers.stamps.insert(id.to_owned(), count);
+}
+
 impl LocalStore {
+    /// Drops chat `id`'s cached log stamp when evicted or deleted.
+    pub(super) fn forget_stamp(&self, id: &str) {
+        self.lock_writers().stamps.remove(id);
+    }
+
     /// `Store::log_stamp`.
     pub(super) fn read_stamp(&self, id: &str) -> Result<u64> {
         let mut writers = self.lock_writers();
@@ -258,7 +274,7 @@ impl LocalStore {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0,
             Err(e) => return Err(e).with_context(|| format!("read chat {id}'s log count")),
         };
-        writers.stamps.insert(id.to_owned(), count);
+        cache_stamp(writers, id, count);
         Ok(count)
     }
 
@@ -270,7 +286,7 @@ impl LocalStore {
             &self.dir(id).join(STAMP),
             count.to_string().as_bytes(),
         )?;
-        writers.stamps.insert(id.to_owned(), count);
+        cache_stamp(writers, id, count);
         Ok(())
     }
 

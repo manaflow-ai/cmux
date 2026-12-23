@@ -39,12 +39,20 @@ function createIntent() {
   const quietListeners = new Set<() => void>();
   let quietTimer: ReturnType<typeof setTimeout> | undefined;
   const scheduleQuiet = () => {
-    clearTimeout(quietTimer);
-    quietTimer = undefined;
-    if (pressed || quietListeners.size === 0 || at === -Infinity) return;
+    if (pressed || quietListeners.size === 0 || at === -Infinity) {
+      if (quietTimer !== undefined) {
+        clearTimeout(quietTimer);
+        quietTimer = undefined;
+      }
+      return;
+    }
+    // Trailing deadline: `at` only advances on input, so an already-armed timer wakes early,
+    // observes `performance.now() - at < USER_SCROLL_INTENT_MS`, and reschedules once for the remainder.
+    if (quietTimer !== undefined) return;
     quietTimer = setTimeout(
       () => {
         quietTimer = undefined;
+        if (pressed || quietListeners.size === 0 || at === -Infinity) return;
         if (performance.now() - at < USER_SCROLL_INTENT_MS) {
           scheduleQuiet();
           return;

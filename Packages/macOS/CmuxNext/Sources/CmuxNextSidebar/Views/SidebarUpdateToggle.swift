@@ -148,6 +148,7 @@ final class SidebarUpdateToggle: NSView {
             box.cornerRadius = track.height / 2
             knob.frame = Self.knobFrame(in: trackFrame, isOn: isOn)
             knob.cornerRadius = knob.frame.height / 2
+            knob.shadowPath = knob.bounds.isEmpty ? nil : CGPath(ellipseIn: knob.bounds, transform: nil)
             knob.isHidden = false
             mark.isHidden = true
             let x = trackFrame.maxX + Metrics.space2
@@ -158,6 +159,7 @@ final class SidebarUpdateToggle: NSView {
             box.cornerRadius = Metrics.controlCornerRadius
             hasLaidOutSwitch = false
             knob.isHidden = true
+            knob.shadowPath = nil
             let inset = side * 0.18
             mark.image = NSImage.icon(.stateSelected, size: side - 2 * inset)
             mark.frame = boxFrame.insetBy(dx: inset, dy: inset)

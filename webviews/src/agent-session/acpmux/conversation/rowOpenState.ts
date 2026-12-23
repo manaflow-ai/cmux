@@ -20,7 +20,7 @@ import { cardOpen } from "../turnChanges/openStore";
 import { inboxThreadKey } from "./inboxNotice";
 import { messageOpened } from "./incomingOpened";
 import { thoughtChoicesNaming } from "./thoughtChoices";
-import { choicesNaming } from "./transcriptDisclosureModel";
+import { choicesNaming, sessionKeepThoughts } from "./transcriptDisclosureModel";
 
 /// The ids a row's disclosures are keyed under: its own and its calls'.
 function keyedIds(row: AcpmuxRow, into: string[]): void {
@@ -38,6 +38,7 @@ export function rowOpenState(sessionId: string | undefined, row: AcpmuxRow): str
   let flags = "";
   if (row.foldOpen) flags += "w";
   if (row.runOpen) flags += "r";
+  if (row.kind === "activity" && sessionKeepThoughts(sessionId)) flags += "k";
   if (messageOpened(sessionId, row.id)) flags += "m";
   if (row.inboxThread && messageOpened(sessionId, inboxThreadKey(row.id, row.inboxThread.threadId))) flags += "t";
   if (cardOpen(row.id)) flags += "c";

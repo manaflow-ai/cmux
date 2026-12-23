@@ -73,10 +73,24 @@ def _blank(m: re.Match) -> str:
     return text[:quote + 1] + blanked + text[len(text) - tail:]
 
 
+_MASKED_SIMPLE = re.compile(r'//[^\n]*|"(?:\\.|[^"\\\n])*"', re.S)
+
+
+def _blank_simple(m: re.Match) -> str:
+    text = m.group()
+    if text[0] == "/":
+        return " " * len(text)
+    if "\n" not in text:
+        return '"' + " " * (len(text) - 2) + '"'
+    return '"' + _NOT_NEWLINE.sub(" ", text[1:-1]) + '"'
+
+
 def mask_code(text: str) -> str:
     """TEXT with comments and string contents blanked, same length and line breaks."""
     if "/" not in text and '"' not in text:
         return text
+    if "/*" not in text and '#"' not in text and '"""' not in text:
+        return _MASKED_SIMPLE.sub(_blank_simple, text)
     return _MASKED.sub(_blank, text)
 
 
@@ -280,6 +294,8 @@ def brace_map(masked: str) -> dict[int, int]:
 
 
 def declarations(path: str, masked: str, closers: dict[int, int]) -> list[Decl]:
+    if "func" not in masked and "var" not in masked and "subscript" not in masked:
+        return []
     decls = []
     for m in DECL.finditer(masked):
         name = m.group("func") or m.group("var") or "subscript"
@@ -335,18 +351,40 @@ class Source(NamedTuple):
 
 def _collect_swift_paths(root: str) -> list[tuple[str, str]]:
     sources_dir = os.path.join(root, PACKAGE, "Sources")
-    root_prefix = root.rstrip(os.sep) + os.sep
+    if not os.path.isdir(sources_dir):
+        return []
+    sep = os.sep
+    root_prefix = root.rstrip(sep) + sep
     prefix_len = len(root_prefix)
     items: list[tuple[str, str]] = []
-    for dirpath, _, files in os.walk(sources_dir):
-        for filename in files:
-            if not filename.endswith(".swift"):
+    stack = [sources_dir]
+    while stack:
+        dirpath = stack.pop()
+        try:
+            with os.scandir(dirpath) as it:
+                entries = list(it)
+        except OSError:
+            continue
+        for entry in entries:
+            try:
+                is_dir = entry.is_dir(follow_symlinks=True)
+            except OSError:
                 continue
-            path = os.path.join(dirpath, filename)
+            if is_dir:
+                try:
+                    is_link = entry.is_symlink()
+                except OSError:
+                    continue
+                if not is_link:
+                    stack.append(entry.path)
+                continue
+            if not entry.name.endswith(".swift"):
+                continue
+            path = entry.path
             if path.startswith(root_prefix):
-                relative = path[prefix_len:].replace(os.sep, "/")
+                relative = path[prefix_len:] if sep == "/" else path[prefix_len:].replace(sep, "/")
             else:
-                relative = os.path.relpath(path, root).replace(os.sep, "/")
+                relative = os.path.relpath(path, root).replace(sep, "/")
             items.append((relative, path))
     items.sort(key=lambda pair: pair[0])
     return items
@@ -731,48 +769,281 @@ def file_hits(
     return hits
 
 
+def _usable_cpus() -> int:
+    try:
+        return len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return os.cpu_count() or 1
+
+
+def _summarize_chunk(
+    items: list[tuple[str, str]],
+) -> list[tuple[str, str, list[tuple[str, bool, tuple[str, ...], tuple[str, ...]]], tuple[str, ...], bool, tuple[str, ...], bool, bool]]:
+    """Extract compact call-graph and row/sink-relevance summaries per file without pickling full Source/tokens."""
+    out = []
+    bisect_left = bisect.bisect_left
+    empty_tuple: tuple[str, ...] = ()
+    for relative, path in items:
+        with open(path, "rb") as handle:
+            text = handle.read().decode("utf-8", errors="replace")
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        masked = mask_code(text)
+        closers = brace_map(masked)
+        decls = declarations(relative, masked, closers)
+        s = Source(relative, text, masked, [], decls, closers)
+        regions = _row_regions(s)
+        if decls or regions:
+            tok_offsets, tok_names = tokens(s)
+            seed_starts, seed_ends = _seed_spans(s)
+            spans = param_spans(s)
+        else:
+            tok_offsets, tok_names = [], []
+            seed_starts, seed_ends = [], []
+            spans = {}
+        n_tok = len(tok_offsets)
+        has_spans = bool(spans)
+
+        decl_records: list[tuple[str, bool, tuple[str, ...], tuple[str, ...]]] = []
+        has_bare_json = False
+        text_has_json = "JSONValue" in text
+        for d in decls:
+            d_open = d.open
+            d_end = d.end
+            if text_has_json and not has_bare_json:
+                for _lbl, loc, typ in d.params:
+                    if "JSONValue" in typ and loc in masked[d_open:d_end]:
+                        if re.search(rf"(?<![\w.]){re.escape(loc)}\s*[,)]", masked[d_open:d_end]):
+                            has_bare_json = True
+                            break
+            has_seed = False
+            if seed_starts:
+                si = bisect_left(seed_starts, d_open)
+                has_seed = si < len(seed_starts) and seed_ends[si] <= d_end
+            qual: set[str] = set()
+            unqual: set[str] = set()
+            ti = bisect_left(tok_offsets, d_open)
+            while ti < n_tok:
+                o = tok_offsets[ti]
+                if o >= d_end:
+                    break
+                n = tok_names[ti]
+                ti += 1
+                prev_ch = masked[o - 1] if o > 0 else ""
+                if prev_ch not in ". \t":
+                    is_unqual = True
+                elif prev_ch == ".":
+                    is_unqual = False
+                else:
+                    is_unqual = _unqualified(masked, o)
+                if has_spans and is_unqual and n in spans and masked[o] != ".":
+                    if any(a < o < b for a, b in spans[n]):
+                        continue
+                if is_unqual:
+                    unqual.add(n)
+                else:
+                    qual.add(n)
+            decl_records.append((
+                d.name,
+                has_seed,
+                tuple(qual) if qual else empty_tuple,
+                tuple(unqual) if unqual else empty_tuple,
+            ))
+
+        if seed_starts:
+            seed_set: list[str] = []
+            for pos in seed_starts:
+                d = _innermost(decls, pos)
+                if d is not None:
+                    seed_set.append(d.name)
+            seed_decl_names = tuple(dict.fromkeys(seed_set)) if seed_set else empty_tuple
+        else:
+            seed_decl_names = empty_tuple
+
+        has_row_seed = False
+        row_callees: set[str] = set()
+        if regions:
+            for start, end, _region in regions:
+                if not has_row_seed and seed_starts:
+                    si = bisect_left(seed_starts, start)
+                    while si < len(seed_starts) and seed_starts[si] < end:
+                        if seed_ends[si] <= end:
+                            has_row_seed = True
+                            break
+                        si += 1
+                ti = bisect_left(tok_offsets, start)
+                while ti < n_tok:
+                    o = tok_offsets[ti]
+                    if o >= end:
+                        break
+                    n = tok_names[ti]
+                    ti += 1
+                    if has_spans and n in spans and masked[o] != "." and _unqualified(masked, o):
+                        if any(a < o < b for a, b in spans[n]):
+                            continue
+                    row_callees.add(n)
+
+        has_file_root = "fileRoot" in text
+        out.append((
+            relative,
+            path,
+            decl_records,
+            seed_decl_names,
+            has_row_seed,
+            tuple(row_callees) if row_callees else empty_tuple,
+            has_bare_json,
+            has_file_root,
+        ))
+    return out
+
+
+def _reach_from_summaries(
+    summaries: list[tuple[str, str, list[tuple[str, bool, tuple[str, ...], tuple[str, ...]]], tuple[str, ...], bool, tuple[str, ...], bool, bool]],
+) -> dict[str, str]:
+    counts: dict[str, int] = {}
+    for _rel, _path, decl_records, _sdn, _hrs, _rc, _hj, _hfr in summaries:
+        for dname, _hs, _q, _u in decl_records:
+            counts[dname] = counts.get(dname, 0) + 1
+
+    def _run_pass(local_by_rel: dict[str, set[str]]) -> dict[str, str]:
+        via: dict[str, str] = {}
+        callers: dict[str, set[str]] = {}
+        has_local = bool(local_by_rel)
+        for rel, _path, decl_records, seed_decl_names, _hrs, _rc, _hj, _hfr in summaries:
+            s_local = local_by_rel.get(rel) if has_local else None
+            for dname, _hs, qual, unqual in decl_records:
+                if dname in NOT_FOLLOWED or counts.get(dname, 0) >= AMBIGUOUS_AT:
+                    continue
+                for n in qual:
+                    callers.setdefault(n, set()).add(dname)
+                if s_local:
+                    for n in unqual:
+                        if n not in s_local:
+                            callers.setdefault(n, set()).add(dname)
+                else:
+                    for n in unqual:
+                        callers.setdefault(n, set()).add(dname)
+            for dname in seed_decl_names:
+                if dname not in NOT_FOLLOWED and counts.get(dname, 0) < AMBIGUOUS_AT and dname not in via:
+                    via[dname] = SEED_NAME
+        queue = list(via)
+        while queue:
+            callee = queue.pop()
+            for caller in sorted(callers.get(callee, ())):
+                if caller not in via:
+                    via[caller] = callee
+                    queue.append(caller)
+        return via
+
+    via = _run_pass({})
+    local_by_rel: dict[str, set[str]] = {}
+    any_local = False
+    for rel, _path, decl_records, _sdn, _hrs, _rc, _hj, _hfr in summaries:
+        out_clean: dict[str, bool] = {}
+        for dname, has_seed, qual, unqual in decl_records:
+            clean = not has_seed and not any(n in via and n != dname for n in qual) and not any(
+                n in via and n != dname for n in unqual
+            )
+            out_clean[dname] = out_clean.get(dname, True) and clean
+        cleaned = {n for n, is_clean in out_clean.items() if is_clean}
+        if cleaned:
+            any_local = True
+            local_by_rel[rel] = cleaned
+    return _run_pass(local_by_rel) if any_local else via
+
+
 def collect(root: str) -> dict[str, dict[str, list[tuple[int, str]]]]:
     extend_seed(root)
     items = _collect_swift_paths(root)
-    sources: list[Source] = []
-    toks: dict[str, tuple[list[int], list[str]]] = {}
-    seed_cache: dict[str, tuple[list[int], list[int]]] = {}
-    workers = min(os.cpu_count() or 1, 8)
-    if (
+    workers = min(_usable_cpus(), 8)
+    use_summary_pool = (
         len(items) >= 256
         and workers >= 2
+        and sys.platform != "win32"
         and threading.active_count() == 1
-        and getattr(sys.modules.get(__name__), "_load_chunk_with_tokens", None) is _load_chunk_with_tokens
-    ):
+        and getattr(sys.modules.get(__name__), "_summarize_chunk", None) is _summarize_chunk
+    )
+    if use_summary_pool:
         try:
             import multiprocessing
-            from concurrent.futures import ProcessPoolExecutor
 
-            chunk_size = max(64, (len(items) + workers * 2 - 1) // (workers * 2))
+            chunk_size = max(64, (len(items) + workers * 4 - 1) // (workers * 4))
             chunks = [items[i:i + chunk_size] for i in range(0, len(items), chunk_size)]
-            with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("fork")) as pool:
-                for batch in pool.map(_load_chunk_with_tokens, chunks):
-                    for s, t, seeds in batch:
-                        sources.append(s)
-                        toks[s.path] = t
-                        seed_cache[s.path] = seeds
+            ctx = multiprocessing.get_context("fork")
+            pool = ctx.Pool(processes=workers)
         except (OSError, ValueError):
-            sources = load(root)
-            toks = {s.path: tokens(s) for s in sources}
-            seed_cache = {}
-    else:
-        sources = load(root)
-        toks = {s.path: tokens(s) for s in sources}
+            use_summary_pool = False
+        else:
+            try:
+                batches = pool.map(_summarize_chunk, chunks)
+                summaries = [entry for batch in batches for entry in batch]
+                via = _reach_from_summaries(summaries)
+                via_keys = via.keys()
+                row_items: list[tuple[str, str]] = []
+                sink_items: list[tuple[str, str]] = []
+                file_items: list[tuple[str, str]] = []
+                needed_paths: dict[str, str] = {}
+                for rel, path, _dr, _sdn, has_row_seed, row_callees, has_json, has_file_root in summaries:
+                    need_row = has_row_seed or any(n in via_keys for n in row_callees)
+                    if need_row:
+                        row_items.append((rel, path))
+                        needed_paths[rel] = path
+                    if has_json:
+                        sink_items.append((rel, path))
+                        needed_paths[rel] = path
+                    if has_file_root:
+                        file_items.append((rel, path))
+                        needed_paths[rel] = path
+                needed_list = sorted(needed_paths.items())
+                parsed_by_rel: dict[str, Source] = {}
+                toks: dict[str, tuple[list[int], list[str]]] = {}
+                seed_cache: dict[str, tuple[list[int], list[int]]] = {}
+                if len(needed_list) >= 32 and getattr(sys.modules.get(__name__), "_load_chunk_with_tokens", None) is _load_chunk_with_tokens:
+                    n_chunk = max(16, (len(needed_list) + workers * 2 - 1) // (workers * 2))
+                    n_chunks = [needed_list[i:i + n_chunk] for i in range(0, len(needed_list), n_chunk)]
+                    for batch in pool.map(_load_chunk_with_tokens, n_chunks):
+                        for s, t, seeds in batch:
+                            parsed_by_rel[s.path] = s
+                            toks[s.path] = t
+                            seed_cache[s.path] = seeds
+                else:
+                    for rel, path in needed_list:
+                        s = _parse_source(rel, path)
+                        parsed_by_rel[rel] = s
+                        toks[rel] = tokens(s)
+                        seed_cache[rel] = _seed_spans(s)
+                pool.close()
+                pool.join()
+            except BaseException:
+                pool.terminate()
+                pool.join()
+                raise
+            row_sources = [parsed_by_rel[rel] for rel, _ in row_items]
+            sink_sources = [parsed_by_rel[rel] for rel, _ in sink_items]
+            file_sources = [parsed_by_rel[rel] for rel, _ in file_items]
+            result: dict[str, dict[str, list[tuple[int, str]]]] = {}
+            for f, line, rule, text in (
+                row_hits(row_sources, via, toks, seed_cache=seed_cache)
+                + file_hits(file_sources, sinks(sink_sources, via, seed_cache=seed_cache), seed_cache=seed_cache)
+            ):
+                result.setdefault(f, {}).setdefault(rule, []).append((line, text))
+            for rules in result.values():
+                for hit_items in rules.values():
+                    hit_items.sort()
+            return result
+    sources = load(root)
+    toks = {s.path: tokens(s) for s in sources}
+    seed_cache = {s.path: _seed_spans(s) for s in sources}
     via = reach(sources, toks, seed_cache=seed_cache)
-    result: dict[str, dict[str, list[tuple[int, str]]]] = {}
+    result = {}
     for f, line, rule, text in (
         row_hits(sources, via, toks, seed_cache=seed_cache)
         + file_hits(sources, sinks(sources, via, seed_cache=seed_cache), seed_cache=seed_cache)
     ):
         result.setdefault(f, {}).setdefault(rule, []).append((line, text))
     for rules in result.values():
-        for items in rules.values():
-            items.sort()
+        for hit_items in rules.values():
+            hit_items.sort()
     return result
 
 
