@@ -112,7 +112,7 @@ extension UpdaterService {
         }
         var state = ["readyCard": String(readyCard != nil), "noticeCard": card?.kind ?? "none"]
         state["closedVersion"] = updateSnooze.closedVersion
-        state["remindAfter"] = updateSnooze.remindAfter.map { ISO8601DateFormatter().string(from: $0) }
+        state["remindAfter"] = updateSnooze.remindAfter.map { $0.formatted(.iso8601) }
         return state
     }
 }

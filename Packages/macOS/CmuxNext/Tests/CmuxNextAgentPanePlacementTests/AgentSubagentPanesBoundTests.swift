@@ -2,15 +2,30 @@
 import Testing
 
 @MainActor @Suite(.serialized) struct AgentSubagentPanesBoundTests {
-    @Test func idleSessionsEvictOldestPastCapWhileKeepingActive() {
-        let total = AgentSubagentPanes.maxSessions + 16
-        for i in 0..<total {
-            let panes = AgentSubagentPanes.chat("bound-sess-\(i)", source: "src-\(i)")
-            panes.record("agent-\(i)", tab: "sub-tab-\(i)")
-        }
-        // Earliest idle session was evicted once maxSessions was exceeded.
-        #expect(AgentSubagentPanes.opener(ofTab: "sub-tab-0", resolve: { $0 }) == nil)
-        // Most recent session remains tracked.
-        #expect(AgentSubagentPanes.opener(ofTab: "sub-tab-\(total - 1)", resolve: { $0 }) == "src-\(total - 1)")
+    @Test func dropRemovesClosedSourceImmediatelyAndDeferredBusyTrackerOnFinish() {
+        let closed = AgentSubagentPanes.chat("drop-sess-closed", source: "src-closed")
+        closed.record("agent-a", tab: "sub-tab-closed")
+
+        let open = AgentSubagentPanes.chat("drop-sess-open", source: "src-open")
+        open.record("agent-b", tab: "sub-tab-open")
+
+        let busy = AgentSubagentPanes.chat("drop-sess-busy", source: "src-busy")
+        busy.record("agent-c", tab: "sub-tab-busy")
+        #expect(busy.begin("agent-next", focus: false, chat: "src-busy"))
+
+        AgentSubagentPanes.drop(source: "src-closed")
+        AgentSubagentPanes.drop(source: "src-busy")
+
+        // Closed idle tracker removed immediately; open and in-flight trackers kept.
+        #expect(AgentSubagentPanes.opener(ofTab: "sub-tab-closed", resolve: { $0 }) == nil)
+        #expect(AgentSubagentPanes.opener(ofTab: "sub-tab-open", resolve: { $0 }) == "src-open")
+        #expect(AgentSubagentPanes.opener(ofTab: "sub-tab-busy", resolve: { $0 }) == "src-busy")
+
+        // Once the busy tracker finishes its final open, it removes itself automatically.
+        #expect(busy.finish() == nil)
+        #expect(AgentSubagentPanes.opener(ofTab: "sub-tab-busy", resolve: { $0 }) == nil)
+
+        // Clean up remaining test tracker.
+        AgentSubagentPanes.drop(source: "src-open")
     }
 }
