@@ -10,6 +10,7 @@ import Testing
 @MainActor @Suite(.serialized, .enabled("needs a display") { await MainActor.run { !NSScreen.screens.isEmpty } })
 struct RemoteLayerHelperStartTests {
     @Test func withNothingToReachItStartsNothing() {
+        _ = ExitTrace.on
         let helper = RemoteLayerHelper(name: "start-test", view: NSView())
         // No CMUX_REMOTE_LAYER_FD, CMUX_REMOTE_LAYER_LISTEN or --listen in a test run, and no path given.
         #expect(!helper.start())
