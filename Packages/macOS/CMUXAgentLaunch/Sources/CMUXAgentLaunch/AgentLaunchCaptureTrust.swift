@@ -35,6 +35,7 @@ public enum AgentLaunchCaptureTrust {
         "muse": ["muse"],
         "omp": ["omp"],
         "opencode": ["opencode", "omo", "omx", "omc"],
+        "perplexity": ["perplexity"],
         "pi": ["pi", "omp"],
         "qoder": ["qodercli", "qoder"],
         "rovodev": ["rovodev", "rovo", "rovo-dev"],

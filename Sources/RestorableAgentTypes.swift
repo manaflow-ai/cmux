@@ -21,6 +21,7 @@ enum RestorableAgentKind: Codable, Hashable, Sendable {
     case kimi
     case muse
     case ollama
+    case perplexity
     case custom(String)
 
     static let allCases: [RestorableAgentKind] = [
@@ -41,6 +42,7 @@ enum RestorableAgentKind: Codable, Hashable, Sendable {
         .codebuddy,
         .factory,
         .qoder,
+        .perplexity,
         // Kimi, Muse and Ollama are registry-owned like Pi/Grok/Antigravity: leaving them
         // out keeps their ids available to pre-existing custom Vault registrations
         // while direct native values still encode.
@@ -68,6 +70,7 @@ enum RestorableAgentKind: Codable, Hashable, Sendable {
         case "kimi": self = .kimi
         case "muse": self = .muse
         case "ollama": self = .ollama
+        case "perplexity": self = .perplexity
         default:
             guard CmuxVaultAgentRegistration.isValidID(value) else { return nil }
             self = .custom(value)
@@ -106,6 +109,7 @@ enum RestorableAgentKind: Codable, Hashable, Sendable {
         case .kimi: return "kimi"
         case .muse: return "muse"
         case .ollama: return "ollama"
+        case .perplexity: return "perplexity"
         case .custom(let id): return id
         }
     }
@@ -141,6 +145,8 @@ enum RestorableAgentKind: Codable, Hashable, Sendable {
             return String(localized: "agent.muse.displayName", defaultValue: "Muse Code")
         case .ollama:
             return String(localized: "agent.ollama.displayName", defaultValue: "Ollama")
+        case .perplexity:
+            return String(localized: "agent.perplexity.displayName", defaultValue: "Perplexity")
         case .custom(let id): return id
         }
     }
