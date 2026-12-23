@@ -278,6 +278,10 @@ export type MetalBatch = {
   find?: MetalFind;
   math?: MetalMath[];
   fonts?: MetalFont[];
+  /** The theme's colours (colors.ts): with a list's first batch, and again only once they changed. */
+  colors?: MetalColors;
+  /** The chat's look (look.ts): with a list's first batch once the page knows it, and again only once it changed. */
+  look?: MetalLook;
 };
 
 /**
@@ -285,4 +289,21 @@ export type MetalBatch = {
  * of two lists in a row before it took a change of either, the page says `{gaveUp: true}` in place of a batch and sends no
  * more of the chat until it is asked anew: its own transcript is the one to show.
  */
+/**
+ * The colours the page's theme resolved to, by what each is for: a name of the app's `MacColor`, `page` (under the
+ * transcript) and `selection` (the theme's own, before the app fits it). Red, green and blue to 255, alpha to 1. A colour
+ * the app draws as opaque is the page's composited over what it is drawn on; a translucent one is as the page has it.
+ */
+export type MetalColors = {
+  dark: boolean;
+  roles: Record<string, readonly [r: number, g: number, b: number, a: number]>;
+};
+
+/**
+ * What the person's chat display asks of the rows. `plain`: the chat draws as the app's own rows do (any other font, size,
+ * look or high contrast is the page's). `column`: the transcript's cap in px at a ui scale of 1, 0 to fill the pane, none
+ * at the default. `mono`: the code face's families in order, unquoted, generics as they are.
+ */
+export type MetalLook = { plain: boolean; column?: number; mono?: string[] };
+
 export type MetalReply = { resync?: boolean };

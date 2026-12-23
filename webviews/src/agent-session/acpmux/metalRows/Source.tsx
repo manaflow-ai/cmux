@@ -25,14 +25,16 @@ import { useAppKeys } from "./appKeys";
 import { onMetalPress, onMetalInk, onMetalPics, onMetalMath } from "./asked";
 import { CapturedRow, type Reads } from "./CapturedRow";
 import { Clips, type Playing } from "./clips";
+import { readPageColors, watchPageColors } from "./colors";
 import type { Capture, MetalEnv, MetalTurnEnv } from "./drawn";
 import { useLooking } from "./find";
 import { Ink } from "./ink";
+import { readLook, watchLook } from "./look";
 import { RowSource } from "./RowSource";
 import { useOverTranscriptReport } from "./overTranscript";
 import { Pictures } from "./pictures";
 import { pressCaptured } from "./press";
-import { METAL_ROWS_OP, type MetalBatch, type MetalReply } from "./schema";
+import { METAL_ROWS_OP, type MetalBatch, type MetalReply, type MetalColors, type MetalLook } from "./schema";
 import { subscribeAnswers, useMetalMarkdown } from "./metalMarkdown";
 import { useWordPress } from "./useWordPress";
 import { useWraps } from "./wraps";
@@ -76,11 +78,26 @@ function laterPort(): (work: () => void) => void {
   };
 }
 
+/// Where the theme's colours and the chat's code face are read (colors.ts, look.ts): an element in the transcript's tree,
+/// so its rules' variables reach it, once it is mounted.
+class Probe {
+  private node: HTMLElement | null = null;
+  place(node: HTMLElement | null): void {
+    this.node = node;
+  }
+  readonly colors = (): MetalColors | undefined => (this.node ? readPageColors(this.node) : undefined);
+  readonly look = (): MetalLook | undefined => (this.node ? readLook(this.node) : undefined);
+}
+
 /// Keeps the app's copy of the transcript's drawn rows (RowSource.ts) and draws the rows that are read
 /// from their components, off the document.
 export default function Source(props: SourceProps) {
   const { rows, expanded, sessionId, registry, onToggleActivity, onLoadFold, onOpenDiff, githubRepository } = props;
   const [wanted, setWanted] = useState<readonly Capture[]>([]);
+  const [probe] = useState(() => new Probe());
+  // Its element's callback ref, apart from it: the compiler takes what `ref` is given for a ref, and the row source reads
+  // the probe while it is made.
+  const [mount] = useState(() => (node: HTMLElement | null) => probe.place(node));
   const [source] = useState(
     () =>
       new RowSource(
@@ -91,6 +108,8 @@ export default function Source(props: SourceProps) {
           clock: () => performance.now(),
           capture: setWanted,
           gaveUp: () => void postNative(METAL_ROWS_OP, { gaveUp: true }),
+          colors: probe.colors,
+          look: probe.look,
         },
         Date.now(),
       ),
@@ -137,6 +156,8 @@ export default function Source(props: SourceProps) {
       source.stop();
     };
   }, [source]);
+  useEffect(() => watchPageColors(document, () => source.recolor()), [source]);
+  useEffect(() => watchLook(window, () => source.relook()), [source]);
   const words = env.markdown?.env;
   const pressWords = useWordPress(pictures, clips);
   const annotations = useSentAnnotationsVersion();
@@ -186,6 +207,7 @@ export default function Source(props: SourceProps) {
   return (
     // A running line read here hears the chunks the transcript's own hears.
     <LiveLinePulseContext.Provider value={pulse}>
+      <span ref={mount} aria-hidden="true" data-metal-colors="" style={{ display: "none" }} />
       {wanted.map((capture) => (
         <CapturedRow
           key={capture.capture}

@@ -15,8 +15,19 @@ import { Replies, type Words } from "./md/replies";
 import type { Reply } from "./md/reply";
 import { isBubble, projectRow } from "./projectRow";
 import { replace, RowList, type Change } from "./rowList";
-import type { MetalBatch, MetalFind, MetalInk, MetalOp, MetalPic, MetalReply, MetalRow } from "./schema";
+import type {
+  MetalBatch,
+  MetalFind,
+  MetalInk,
+  MetalOp,
+  MetalPic,
+  MetalReply,
+  MetalRow,
+  MetalColors,
+  MetalLook,
+} from "./schema";
 import { split } from "./split";
+import { Told } from "./told";
 import { flipWrap, WRAP, type Wraps } from "./wraps";
 
 /** Work done in one go before the page gets its turn back: a slice also sends, and may be the one a collection falls in. */
@@ -71,6 +82,10 @@ export type Ports = {
   capture: (wanted: readonly Capture[]) => void;
   /** The app reads none of these rows: nothing more is sent. */
   gaveUp: () => void;
+  /** The theme's colours now (colors.ts); undefined while they cannot be read or are still moving. */
+  colors?: () => MetalColors | undefined;
+  /** The chat's look now (look.ts); undefined until the page knows it. */
+  look?: () => MetalLook | undefined;
 };
 
 export class RowSource {
@@ -125,6 +140,10 @@ export class RowSource {
   private finds: MetalFind = CLOSED;
   /** The equations its rows have. */
   readonly equations: Equations;
+  /** The theme's colours (colors.ts). */
+  private readonly colors = new Told(() => this.ports.colors?.());
+  /** The chat's look (look.ts). */
+  private readonly looks = new Told(() => this.ports.look?.());
 
   constructor(
     private readonly session: string,
@@ -172,6 +191,18 @@ export class RowSource {
   /** Find looks for something else, or for nothing. */
   look(looking: Looking | undefined): void {
     this.looking = looking;
+    this.flushSoon();
+  }
+
+  /** The theme may have changed: the app is told its colours if they did. */
+  recolor(): void {
+    this.colors.ask();
+    this.flushSoon();
+  }
+
+  /** The chat's display or the theme may have changed: the app is told the chat's look if it did. */
+  relook(): void {
+    this.looks.ask();
     this.flushSoon();
   }
 
@@ -655,12 +686,17 @@ export class RowSource {
       find: this.started || ops.length ? this.found() : undefined,
       ...this.equations.take(ops, this.list.length, this.generation),
     };
-    const more = extra.ink ?? extra.pics ?? extra.find ?? extra.math;
+    // A list's first batch carries them; they alone send a batch only once the app has a list.
+    const colors = this.colors.next(this.batch === 0);
+    const look = this.looks.next(this.batch === 0);
+    const more = extra.ink ?? extra.pics ?? extra.find ?? extra.math ?? (this.started ? (colors ?? look) : undefined);
     if (!ops.length && !more && !(this.open && this.whole) && !(this.sent && this.started)) return;
+    if (colors) this.colors.sent(colors);
+    if (look) this.looks.sent(look);
     this.started = true;
     this.busy = true;
     this.open = !this.whole;
-    void this.deliver(ops, this.list.length, this.open, extra);
+    void this.deliver(ops, this.list.length, this.open, extra, { ...(colors && { colors }), ...(look && { look }) });
   }
 
   /** The list's rows of transcript row `id`, or of the edited-files card that has its id. */
@@ -681,7 +717,7 @@ export class RowSource {
   }
 
   /** `open`: older rows follow (`work`), so the app waits to show these. */
-  private async deliver(ops: MetalOp[], count: number, open: boolean, extra: Extra): Promise<void> {
+  private async deliver(ops: MetalOp[], count: number, open: boolean, extra: Extra, page: PageNews): Promise<void> {
     const parts = split(ops);
     const sent = this.sent || undefined;
     this.sent = false;
@@ -697,6 +733,7 @@ export class RowSource {
           count,
           ops: part,
           ...(sent && at === 0 && { sent }),
+          ...(at === 0 && page),
           ...(at === parts.length - 1 && extra),
         });
       } catch {
@@ -726,12 +763,16 @@ export class RowSource {
     this.batch = 0;
     this.list.restart();
     this.finds = CLOSED;
+    this.colors.forget();
+    this.looks.forget();
     this.open = false;
     this.went = false;
   }
 }
 
 type Extra = Pick<MetalBatch, "ink" | "pics" | "find" | "math" | "fonts">;
+/** What the app is told of the page beside the rows (told.ts), on a batch's first part. */
+type PageNews = Pick<MetalBatch, "colors" | "look">;
 const CLOSED: MetalFind = { q: "" };
 const CLOSED_LOOK: Looking = CLOSED;
 
