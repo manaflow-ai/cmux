@@ -20,6 +20,8 @@ final class SettingsFeedbackComposerUITests: XCTestCase {
     @MainActor func testDarkCombinedLimit() { walkAttachmentLimit(appearance: "dark", combined: true) }
     @MainActor func testLightAttachmentMenu() { walkAttachmentMenu(appearance: "light") }
     @MainActor func testDarkAttachmentMenu() { walkAttachmentMenu(appearance: "dark") }
+    @MainActor func testLightPhotosPickerOpens() { walkPhotosPicker(appearance: "light") }
+    @MainActor func testDarkPhotosPickerOpens() { walkPhotosPicker(appearance: "dark") }
     @MainActor func testLightMessageLimit() { walkMessageLimit(appearance: "light") }
     @MainActor func testDarkMessageLimit() { walkMessageLimit(appearance: "dark") }
 
@@ -174,6 +176,23 @@ final class SettingsFeedbackComposerUITests: XCTestCase {
         XCTAssertTrue(photos.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(files.exists, app.debugDescription)
         shot(app, "feedback-\(appearance)-attachment-menu")
+    }
+
+    @MainActor
+    private func walkPhotosPicker(appearance: String) {
+        let app = launch(appearance, outcome: "sending")
+        defer { app.terminate() }
+        let attach = app.buttons["settings.feedback.attach"].firstMatch
+        XCTAssertTrue(attach.isHittable, app.debugDescription)
+        attach.tap()
+        let photos = app.buttons["settings.feedback.photos"].firstMatch
+        XCTAssertTrue(photos.waitForExistence(timeout: 5), app.debugDescription)
+        photos.tap()
+        let pickerChrome = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == 'Collections' OR label BEGINSWITH 'Select up to'"))
+            .firstMatch
+        XCTAssertTrue(pickerChrome.waitForExistence(timeout: 12),
+                      "Photos picker did not open and the app may have crashed.\n\(app.debugDescription)")
     }
 
     @MainActor
