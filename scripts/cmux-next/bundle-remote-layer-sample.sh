@@ -45,19 +45,54 @@ xcrun_bin="${CMUX_XCRUN:-/usr/bin/xcrun}"
 codesign_bin="${CMUX_CODESIGN:-/usr/bin/codesign}"
 strip_rpaths_tool="${CMUX_STRIP_TOOLCHAIN_RPATHS_TOOL:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/strip-toolchain-rpaths.sh}"
 
+swift_ver="$(
+  env -i PATH="/usr/bin:/bin:/usr/sbin:/sbin" HOME="${HOME:-/tmp}" DEVELOPER_DIR="${DEVELOPER_DIR:-}" TMPDIR="${TMPDIR:-/tmp}" \
+    "$xcrun_bin" swift --version 2>&1 || true
+)"
+# Single-process tree digest: replaces per-file shasum+awk forks (2*N+4 forks on every warm build).
 input_key="$(
-  {
-    printf 'v3\narchs=%s\nconfig=%s\nidentity=%s\nscript=%s\n' "${archs[*]}" "$swift_config" "$identity" "$(sha256_stdin < "${BASH_SOURCE[0]}")"
-    env -i PATH="/usr/bin:/bin:/usr/sbin:/sbin" HOME="${HOME:-/tmp}" DEVELOPER_DIR="${DEVELOPER_DIR:-}" TMPDIR="${TMPDIR:-/tmp}" \
-      "$xcrun_bin" swift --version 2>&1 || true
-    (
-      cd "$package"
-      find . -type f -not -path './.build/*' -not -path './.swiftpm/*' -not -path './Tests/*' -not -name '*.md' | LC_ALL=C sort |
-      while IFS= read -r rel; do
-        printf '%s %s\n' "$rel" "$(sha256_stdin < "$rel")"
-      done
-    )
-  } | sha256_stdin
+  python3 -I - "${archs[*]}" "$swift_config" "$identity" "${BASH_SOURCE[0]}" "$swift_ver" "$package" <<'PY'
+import hashlib
+import os
+import sys
+
+archs_str, swift_config, identity, script_path, swift_ver, pkg = sys.argv[1:7]
+
+
+def sha_file(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+files = []
+skip_top = {".build", ".swiftpm", "Tests"}
+stack = [("", pkg)]
+while stack:
+    rel_dir, abs_dir = stack.pop()
+    with os.scandir(abs_dir) as it:
+        for entry in it:
+            if not rel_dir and entry.name in skip_top and entry.is_dir(follow_symlinks=False):
+                continue
+            rel = f"{rel_dir}/{entry.name}" if rel_dir else entry.name
+            if entry.is_dir(follow_symlinks=False):
+                stack.append((rel, entry.path))
+            elif entry.is_file(follow_symlinks=False) and not entry.name.endswith(".md"):
+                files.append((f"./{rel}", entry.path))
+files.sort()
+
+h = hashlib.sha256()
+h.update(
+    f"v3\narchs={archs_str}\nconfig={swift_config}\nidentity={identity}\nscript={sha_file(script_path)}\n".encode()
+)
+if swift_ver:
+    h.update((swift_ver + "\n").encode())
+for rel_dot, full_path in files:
+    h.update(f"{rel_dot} {sha_file(full_path)}\n".encode("utf-8", "surrogateescape"))
+print(h.hexdigest())
+PY
 )"
 if [[ -x "$dest/cmux-remote-layer-sample" && -f "$stamp" && -f "$key_file" \
       && "$(cat "$key_file" 2>/dev/null || true)" == "$input_key" ]]; then
@@ -89,7 +124,7 @@ done
 rm -rf "$dest"
 mkdir -p "$dest"
 if [[ ${#slices[@]} -eq 1 ]]; then
-  cp "${slices[0]}" "$dest/cmux-remote-layer-sample"
+  cp -c "${slices[0]}" "$dest/cmux-remote-layer-sample" 2>/dev/null || cp "${slices[0]}" "$dest/cmux-remote-layer-sample"
 else
   "${CMUX_LIPO:-/usr/bin/lipo}" -create "${slices[@]}" -output "$dest/cmux-remote-layer-sample" ||
     skip "could not combine sample helper architectures"
