@@ -190,7 +190,7 @@ final class TerminalSurfaceView: UIView {
         observeFontSize()
         #if DEBUG
         ghostty_surface_set_present_callback(surface, { userdata, present in
-            guard let userdata, let present, Thread.isMainThread else { return }
+            guard let userdata, Thread.isMainThread else { return }
             let sequence = present.pointee.seq
             nonisolated(unsafe) let pointer = userdata
             MainActor.assumeIsolated {
