@@ -87,4 +87,19 @@ pass "path-qualified non-std Command::new" "" "$CORE=fn f() { let _ = my_helper:
 pass "cmux_process direct import" "" "$CORE=use cmux_process::Command;
 fn f() { Command::new(\"git\").output(); }"
 
+# An unreadable file or ELOOP symlink loop must not abort scan() or mask a sibling violation.
+rm -rf "$tmp/repo"
+mkdir -p "$tmp/repo/scripts/cmux-next" "$tmp/repo/cmux-tui/crates/cmux-tui-core/src"
+: > "$tmp/repo/scripts/cmux-next/raw-spawn-baseline.tsv"
+ln -s loop_b.rs "$tmp/repo/cmux-tui/crates/cmux-tui-core/src/loop_a.rs"
+ln -s loop_a.rs "$tmp/repo/cmux-tui/crates/cmux-tui-core/src/loop_b.rs"
+printf '%s\n' 'fn unreadable() {}' > "$tmp/repo/cmux-tui/crates/cmux-tui-core/src/aaa_unreadable.rs"
+chmod 000 "$tmp/repo/cmux-tui/crates/cmux-tui-core/src/aaa_unreadable.rs"
+printf '%s\n' 'fn f() { std::process::Command::new("git"); }' > "$tmp/repo/cmux-tui/crates/cmux-tui-core/src/zzz_bad.rs"
+code=0
+python3 -I "$CHECK" "$tmp/repo" >/dev/null 2>"$tmp/err" || code=$?
+chmod 644 "$tmp/repo/cmux-tui/crates/cmux-tui-core/src/aaa_unreadable.rs"
+[[ $code -eq 1 ]] || { echo "FAIL: OSError on one .rs file must not suppress sibling violation (got $code)" >&2; cat "$tmp/err" >&2; exit 1; }
+grep -q "zzz_bad.rs" "$tmp/err" || { echo "FAIL: sibling violation zzz_bad.rs missing from stderr" >&2; cat "$tmp/err" >&2; exit 1; }
+
 echo "check-no-raw-spawn tests: ok"

@@ -140,7 +140,7 @@ def scan(root: str) -> dict[str, list[tuple[int, str]]]:
                 try:
                     with open(path, "rb") as f:
                         raw = f.read()
-                except (FileNotFoundError, IsADirectoryError, NotADirectoryError):
+                except OSError:
                     continue
                 if not any(word in raw for word in TRIGGERS):
                     continue
