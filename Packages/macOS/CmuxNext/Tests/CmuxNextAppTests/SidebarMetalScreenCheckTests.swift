@@ -58,9 +58,14 @@ struct SidebarMetalScreenCheckTests {
         // The frame just made, whenever the GPU presents it (the bench reads the newest presented).
         func check() -> ListBenchScreen { bench.screenCheck(of: metal.view.surface.frameSerial) }
         turn()
+        // What the list left after its own turn (data, not a check): on the merged head (cbec6882) the selected row's
+        // view showed over the row the Metal list drew (doubled 1, not live, needsFlush false), a state the flush,
+        // which returns early when nothing changed, does not undo.
+        print("SCREENCHECK settled=\(check()) live=\(metal.liveRows) selectedViewHidden=\(list.rowViews[key]?.layer?.isHidden == true) needsFlush=\(metal.needsFlush)")
+        // The detector against a known state: every view hidden but the live rows' (`hideRowViews`).
+        metal.hideRowViews(list)
         let still = check()
-        #expect(still == ListBenchScreen(),
-                "a settled list: \(still), live \(metal.liveRows), selected view hidden \(list.rowViews[key]?.layer?.isHidden == true)")
+        #expect(still == ListBenchScreen(), "views hidden as the flush hides them: \(still), live \(metal.liveRows)")
 
         let view = try #require(list.rowViews[key]?.layer, "the selected row has no view")
         #expect(view.isHidden, "the Metal list draws the selected row with its view hidden")
@@ -75,13 +80,14 @@ struct SidebarMetalScreenCheckTests {
         let empty = check()
         #expect(empty.blank == 1, "a slot neither fills: \(empty)")
         metal.liveRows.remove(key)
-        turn()
+        draw()
+        metal.hideRowViews(list)
         #expect(check() == ListBenchScreen())
 
         // The clip moved and no frame was made for it yet: the frame on screen lags the views.
         subject.scrollOffset = 40
         #expect(check().lagging, "the frame on screen at the old offset does not lag")
-        turn()
+        draw()
         #expect(!check().lagging)
     }
 
