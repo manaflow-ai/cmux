@@ -189,10 +189,19 @@ public nonisolated struct AcpmuxChiefHandoff: Sendable {
             // Check every start, independently of the once-per-home build decision below.
             // The host must finish its turn before we can relinquish its daemon.
             let owned = URL(fileURLWithPath: chiefMuxHome).appendingPathComponent("acpmux")
-            guard status.serves(home: owned),
+            guard status.home?.isEmpty == false, status.serves(home: owned),
                   environment.home.standardizedFileURL.path == owned.standardizedFileURL.path,
                   environment.socketPath == AcpmuxEnvironment.socketPath(home: environment.home) else {
                 throw DaemonError.launchFailed("Chief uses a custom acpmux. Restart it from the current login.")
+            }
+            // Bind the reported GUI session to the actual listener and require
+            // the same process, home and agent-host support after the re-read.
+            guard let daemon = await AcpmuxDaemonStop().daemon(environment), daemon.pid == pid,
+                  daemon.token.val.6 == status.guiSession, daemon.token.val.1 == geteuid(),
+                  let latest = await runningDaemonStatus(), latest.home == status.home, latest.pid == pid,
+                  latest.guiSession == status.guiSession, latest.agentHosts,
+                  AcpmuxDaemonStop.kernelProcess(pid: pid) == daemon, !Task.isCancelled else {
+                throw DaemonError.launchFailed("Chief could not verify the earlier daemon. Leave it running and retry.")
             }
             if let host = try deferLogin() { return .watch(host) }
             try await AcpmuxStatusClient.shutdown(socketPath: environment.socketPath, home: environment.home,

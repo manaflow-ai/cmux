@@ -117,8 +117,9 @@ public final class ChiefConversationOwner {
         }
     }
 
-    package func wakeAfterExplicitOpen() {
-        if connection == nil { wake.fire() }
+    package func ensure(_ brain: ChiefBrainKeeper, asked: Bool) {
+        brain.ensure(asked: asked)
+        if asked && connection == nil { wake.fire() }
     }
 
     /// Ensures the owner and keeps a connection to it. Idempotent.

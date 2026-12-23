@@ -37,13 +37,13 @@ struct DaemonVersionDecisionTests {
             let launcher = DaemonLauncher(configuration: .init(binary: URL(fileURLWithPath: "/test/cmux"),
                                                                session: session, binaryIsBundled: true), environment: { [:] })
             var identity = DaemonIdentity(session: session, pid: 4242, generation: DaemonGeneration(rawValue: "login"))
-            #expect(launcher.needsLoginHandoff(identity, probe: { $0 == 4242 }))
-            #expect(!launcher.needsLoginHandoff(identity, probe: { _ in false }))
+            #expect(DaemonLoginHandoff(launcher, probe: { $0 == 4242 }).needed(identity))
+            #expect(!DaemonLoginHandoff(launcher, probe: { _ in false }).needed(identity))
             identity.session = "other"
-            #expect(!launcher.needsLoginHandoff(identity, probe: { _ in true }))
+            #expect(!DaemonLoginHandoff(launcher, probe: { _ in true }).needed(identity))
             identity.session = session
             identity.pid = 0
-            #expect(!launcher.needsLoginHandoff(identity, probe: { _ in true }))
+            #expect(!DaemonLoginHandoff(launcher, probe: { _ in true }).needed(identity))
         }
     }
 

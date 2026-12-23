@@ -49,7 +49,8 @@ public struct OwnerIdleProbe: Sendable {
         do {
             var call: Double = 0
             let clients = try await read("client.list", [:])
-            for client in clients.arrayValue ?? [] where client["self"]?.boolValue != true {
+            guard let list = clients.arrayValue else { return .busy }
+            for client in list where client["self"]?.boolValue != true {
                 if client["transport"]?.stringValue != "unix" { return .busy }
                 guard let kind = client["client_kind"]?.stringValue else {
                     call = max(call, callSeconds - Self.connectedSeconds(client))
@@ -58,7 +59,8 @@ public struct OwnerIdleProbe: Sendable {
                 if Self.busyClientKinds.contains(kind) { return .busy }
             }
             let conversations = try await read("conversation.list", [:])
-            for summary in conversations.arrayValue ?? [] {
+            guard let summaries = conversations.arrayValue else { return .busy }
+            for summary in summaries {
                 guard let id = summary["id"]?.stringValue else { return .busy }
                 let snapshot = try await read("conversation.get", ["conversation": .string(id), "tail": .number(1)])
                 guard let typing = snapshot["typing"]?.arrayValue, typing.isEmpty else { return .busy }

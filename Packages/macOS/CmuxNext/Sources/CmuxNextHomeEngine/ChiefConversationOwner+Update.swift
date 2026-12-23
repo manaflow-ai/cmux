@@ -44,23 +44,23 @@ extension ChiefConversationOwner {
     static func restartIfReplaced(launcher: DaemonLauncher, connection: DaemonConnection,
                                   identity: DaemonIdentity, logger: Logger,
                                   loginProbe: @escaping @Sendable (Int32) -> Bool = DaemonLoginSession.outlived(pid:)) async -> IdleOwnerRestart? {
-        let oldLogin = launcher.needsLoginHandoff(identity, probe: loginProbe)
+        let login = DaemonLoginHandoff(launcher, probe: loginProbe)
+        let oldLogin = login.needed(identity)
         if !oldLogin {
             guard await ownerReplaced(identity: identity, launcher: launcher) else { return nil }
         }
         let pid = identity.pid
-        let restart = IdleOwnerRestart(probe: OwnerIdleProbe(connection)) {
-            // Only the owner this connection found replaced: another owner process after a
-            // reconnect is not (the pid fence would refuse it anyway).
-            guard await connection.identity?.pid == pid else { return false }
-            let started: Bool
+        let restart = IdleOwnerRestart(revalidating: OwnerIdleProbe(connection)) {
+            guard let current = await connection.identity, current.pid == pid,
+                  current.generation == identity.generation, current.session == identity.session else { return .refused }
             if oldLogin {
-                started = await launcher.handOffForLogin(identity: identity, using: connection, probe: loginProbe)
-            } else {
-                started = await launcher.handOffForUpdate(identity: identity, using: connection)
+                let outcome = await login.run(identity, on: connection, requireIdle: true)
+                if outcome == .refused {
+                    logger.error("Chief's earlier login refused the terminal handoff. Finish its work and reopen cmux.")
+                }
+                return outcome
             }
-            logger.info("chief owner \(pid) needs a handoff to this login or build: \(started ? "started" : "refused", privacy: .public)")
-            return started
+            return await launcher.handOffForUpdate(identity: identity, using: connection) ? .started : .refused
         }
         if await restart.attempt() == .waiting {
             logger.info("chief owner \(pid) is busy and will hand off once idle")

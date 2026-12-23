@@ -32,7 +32,7 @@ struct ChiefHostIdleHandoffTests {
         }
         for (hostOld, daemonOld) in [(true, false), (false, true), (false, false)] {
             sent.removeAll()
-            let pid = try ChiefHostStop.deferForLogin(home: home, daemonNeedsHandoff: daemonOld,
+            let pid = try ChiefHostStop.deferForLogin(home: home, daemonNeedsHandoff: daemonOld, held: { _ in true },
                                                       isHost: { _ in true }, oldLogin: { _ in hostOld }, prepare: prepare)
             #expect(pid == (hostOld || daemonOld ? 4242 : nil))
             #expect(sent == (hostOld || daemonOld ? [SIGUSR1] : []))
@@ -44,7 +44,7 @@ struct ChiefHostIdleHandoffTests {
         #expect(ChiefHostStop.startTime(lock: "4242\n\nflock\n", pid: 4242) == nil)
         let home = try home(lockPID: 4242, handoffPID: 4242)
         #expect(throws: (any Error).self) {
-            try ChiefHostStop.deferForLogin(home: home, daemonNeedsHandoff: false, isHost: { _ in true },
+            try ChiefHostStop.deferForLogin(home: home, daemonNeedsHandoff: false, held: { _ in true }, isHost: { _ in true },
                                              oldLogin: { _ in true }, prepare: { _, stamp in
                 #expect(stamp == 1)
                 return nil
@@ -55,7 +55,7 @@ struct ChiefHostIdleHandoffTests {
     @Test func staleAcpmuxCannotSignalAnSSHOrUnknownHost() throws {
         let home = try home(lockPID: 4242, handoffPID: 4242)
         #expect(throws: (any Error).self) {
-            try ChiefHostStop.deferForLogin(home: home, daemonNeedsHandoff: true,
+            try ChiefHostStop.deferForLogin(home: home, daemonNeedsHandoff: true, held: { _ in true },
                                            isHost: { _ in true }, oldLogin: { _ in nil },
                                            prepare: { _, _ in Issue.record("unexpected signal preparation"); return nil })
         }
@@ -67,7 +67,7 @@ struct ChiefHostIdleHandoffTests {
             var probeCount = 0
             var signalled = false
             #expect(throws: (any Error).self) {
-                try ChiefHostStop.deferForLogin(home: home, daemonNeedsHandoff: false, isHost: { _ in true },
+                try ChiefHostStop.deferForLogin(home: home, daemonNeedsHandoff: false, held: { _ in true }, isHost: { _ in true },
                     oldLogin: { _ in
                         probeCount += 1
                         return marker != 4242 || probeCount == 1
@@ -75,6 +75,24 @@ struct ChiefHostIdleHandoffTests {
             }
             #expect(!signalled)
         }
+    }
+
+    @Test func neverSignalAfterTheHostLockChangesOrWhenItsHolderIsUnknown() throws {
+        let home = try home(lockPID: 4242, handoffPID: 4242)
+        #expect(throws: (any Error).self) {
+            try ChiefHostStop.deferForLogin(home: home, daemonNeedsHandoff: true, held: { _ in true }, isHost: { _ in false })
+        }
+        let lock = home.root.appendingPathComponent("state/host.lock")
+        var sent = false
+        #expect(throws: (any Error).self) {
+            try ChiefHostStop.deferForLogin(home: home, daemonNeedsHandoff: true, held: { _ in true },
+                                             isHost: { _ in true }, oldLogin: { _ in true }, prepare: { _, _ in
+                try? "4242\n2\nflock\n".write(to: lock, atomically: true, encoding: .utf8)
+                return { _, _ in sent = true; return true }
+            })
+        }
+        #expect(!sent)
+        #expect(ChiefHostStop.startTime(lock: try String(contentsOf: lock, encoding: .utf8), pid: 4242) == 2)
     }
 
     @Test func aHostThatTakesTheHandoffIsAskedToHandOffWhenIdle() throws {

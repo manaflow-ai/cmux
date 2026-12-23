@@ -41,20 +41,28 @@ public nonisolated enum ChiefHostStop {
     /// The brain can still be stale after its acpmux has been repaired separately.
     /// Leave a live turn and its binding alone. The exit watch launches the next host.
     static func deferForLogin(home: ChiefHome, daemonNeedsHandoff: Bool,
+                              held: (ChiefHome) -> Bool = { $0.hostRuns },
                               isHost: (pid_t) -> Bool = isChiefHost,
                               oldLogin: (pid_t) -> Bool? = DaemonLoginSession.confirmedMismatch(pid:),
                               prepare: (pid_t, UInt64) -> ((pid_t, Int32) -> Bool)? = AcpmuxChiefHandoff.idleSignal(pid:startedMs:)) throws -> pid_t? {
-        guard let pid = runningHostPID(home: home, isChiefHost: isHost) else { return nil }
+        guard let pid = runningHostPID(home: home, isChiefHost: isHost) else {
+            if daemonNeedsHandoff && held(home) {
+                throw DaemonError.launchFailed("Chief has a host whose identity is unavailable. Retry once it is idle.")
+            }
+            return nil
+        }
         let old = oldLogin(pid)
         guard old == true || daemonNeedsHandoff else { return nil }
         // A stale lock and marker can name a PID since assigned to another Chief.
         // optchat-chief writes its start time (Unix ms) on the second lock line.
         let lock = home.root.appendingPathComponent("state/host.lock")
         // concurrency-allow: a small local read on the off-main host start path
-        guard old != nil, let text = try? String(contentsOf: lock, encoding: .utf8),
+        guard old != nil, held(home), let text = try? String(contentsOf: lock, encoding: .utf8),
               let started = startTime(lock: text, pid: pid), let signal = prepare(pid, started), oldLogin(pid) == old,
               askToHandOffWhenIdle(home: home, isChiefHost: isHost, signal: { target, value in
-                  target == pid && signal(target, value)
+                  // concurrency-allow: confirm the small lock record has not changed while checking the marker
+                  guard target == pid, held(home), (try? String(contentsOf: lock, encoding: .utf8)) == text else { return false }
+                  return signal(target, value)
               }) == pid else {
             throw DaemonError.launchFailed("Chief cannot hand off safely. Finish its work before using cmux chief shutdown.")
         }

@@ -321,8 +321,7 @@ final class HomeService {
             publishAppLinks()
             observeActivation()
         }
-        brain.ensure(asked: asked)
-        if asked { chief.wakeAfterExplicitOpen() }
+        chief.ensure(brain, asked: asked)
     }
 
     /// The open session for `conversation`, loaded on first use and again once it left the live set.

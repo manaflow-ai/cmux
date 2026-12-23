@@ -135,8 +135,14 @@ struct DaemonVersionHandoffTests {
             let workspace = try await connection.createWorkspace(name: "login")
             let size = CellSize(cols: 80, rows: 24)
             let kept = try await connection.createTerminal(in: workspace.key, cwd: root.path, size: size)
-            #expect(!(await launcher.handOffForLogin(identity: old, using: connection, probe: { _ in false })))
-            try #require(await launcher.handOffForLogin(identity: old, using: connection, probe: { $0 == old.pid }))
+            let currentLogin = DaemonLoginHandoff(launcher, probe: { _ in false })
+            let earlierLogin = DaemonLoginHandoff(launcher, probe: { $0 == old.pid })
+            #expect(await currentLogin.run(old, on: connection) == .refused)
+            var staleIdentity = old
+            staleIdentity.generation = DaemonGeneration(rawValue: "a-different-boot")
+            #expect(await earlierLogin.run(staleIdentity, on: connection) == .refused)
+            #expect(await connection.identity?.pid == old.pid)
+            try #require(await earlierLogin.run(old, on: connection) == .started)
             let deadline = ContinuousClock.now + .seconds(60)
             var current = await connection.identity
             while current == nil || current?.pid == old.pid {

@@ -22,7 +22,7 @@ public actor IdleOwnerRestart {
 
     public private(set) var outcome: Outcome = .waiting
     private let probe: OwnerIdleProbe
-    private let restart: @Sendable () async -> Bool
+    private let restart: @Sendable () async -> Outcome
     /// A probe runs now. One attempt that came meanwhile waits here and probes next (its event
     /// may have come after the running probe read the owner); later ones are covered by it.
     private var probing = false
@@ -32,6 +32,12 @@ public actor IdleOwnerRestart {
     private let callEnds = DemandTimer(owner: "idle-owner-restart.call")
 
     public init(probe: OwnerIdleProbe, restart: @escaping @Sendable () async -> Bool) {
+        self.probe = probe
+        self.restart = { await restart() ? .started : .refused }
+    }
+
+    /// The connection can become busy again while waiting for quiet.
+    package init(revalidating probe: OwnerIdleProbe, restart: @escaping @Sendable () async -> Outcome) {
         self.probe = probe
         self.restart = restart
     }
@@ -56,8 +62,13 @@ public actor IdleOwnerRestart {
         }
         switch await probe.reading() {
         case .idle:
-            outcome = await restart() ? .started : .refused
-            callEnds.cancel()
+            outcome = await restart()
+            if outcome == .waiting {
+                // A new unclassified client can age out without emitting an event.
+                callEnds.scheduleIfIdle(after: .seconds(probe.callSeconds + 1)) { [weak self] in _ = await self?.attempt() }
+            } else {
+                callEnds.cancel()
+            }
         case .callInFlight(let seconds):
             // Whole seconds on the wire: one more makes sure the client counts as standing by then.
             callEnds.scheduleIfIdle(after: .seconds(seconds + 1)) { [weak self] in _ = await self?.attempt() }

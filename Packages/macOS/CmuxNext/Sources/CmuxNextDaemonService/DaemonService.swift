@@ -282,7 +282,7 @@ public final class DaemonService {
                 let outcome = await withTaskCancellationHandler { await prestart.outcome() } onCancel: { prestart.cancel() }
                 // The handoff check below keeps this daemon: its socket is the attachments' now, off the main actor.
                 if case .success(let (connection, identity)) = outcome,
-                   !launcher.needsLoginHandoff(identity),
+                   !DaemonLoginHandoff(launcher).needed(identity),
                    case .keep = DaemonService.launchVersionCheck(identity: identity, bundled: await bundledBuild.value),
                    let endpoint = await connection.endpoint {
                     early.set(endpoint)
@@ -290,43 +290,11 @@ public final class DaemonService {
                 return outcome
             }
         }
-        weak let weakSelf = self
-        let handOff: @Sendable (DaemonConnection, DaemonIdentity) async -> Bool = { connection, identity in
-            if launcher.needsLoginHandoff(identity) {
-                let accepted = await launcher.handOffForLogin(identity: identity, using: connection)
-                if !accepted {
-                    await weakSelf?.noteLoginHandoffFailure(identity.generation)
-                    logger.error("The terminal server refused the login handoff. Keeping its terminals connected.")
-                }
-                return accepted
-            }
-            let bundled = await bundledBuild.value
-            var decision = DaemonService.launchVersionCheck(identity: identity, bundled: bundled)
-            if case .restart = decision {
-                decision = await launcher.handOffIfStale(identity: identity, using: connection, bundled: bundled,
-                                                         onHandoffEnd: { handedOff in
-                    if !handedOff { await weakSelf?.noteReplacementFailed(identity.generation) }
-                })
-            }
-            // Set before the app attaches, so the attach's handshake never offers a Restart.
-            if case .handOffAfterPremigrate = decision {
-                await weakSelf?.noteReplacing(identity.generation)
-            }
-            guard case .restart(let running, let target) = decision else {
-                if case .keep(let reason) = decision, reason != "same build" {
-                    logger.notice("daemon \(identity.pid) kept: \(reason, privacy: .public)")
-                }
-                return false
-            }
-            DaemonService.launchMark("daemon_version_handoff")
-            logger.info("daemon handoff \(running, privacy: .public) -> \(target, privacy: .public)")
-            return true
-        }
+        let handOff = LocalOwnerHandoff.check(launcher, bundledBuild: bundledBuild, service: self, logger: logger)
         start(first: first, handOff: handOff) {
             DaemonConnection(configuration: configuration, endpointProvider: launcher.endpointProvider)
         }
     }
-
 
     /// Connects with `makeConnection`, retrying the first connect until it
     /// succeeds (`DaemonStartup`), then mirrors the connection into `store`.
@@ -618,7 +586,7 @@ public final class DaemonService {
         replacingDaemon = generation
     }
 
-    private func noteLoginHandoffFailure(_ generation: DaemonGeneration) {
+    func noteLoginHandoffFailure(_ generation: DaemonGeneration) {
         loginHandoffFailure = generation
     }
 

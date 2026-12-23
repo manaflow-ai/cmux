@@ -55,13 +55,3 @@ package nonisolated enum DaemonLoginSession {
         return token
     }
 }
-
-extension DaemonLauncher {
-    /// Scope the probe to this launcher's bundled owner. A custom binary or
-    /// another named session may intentionally run outside this app's login.
-    package func needsLoginHandoff(_ identity: DaemonIdentity,
-                                   probe: (Int32) -> Bool = DaemonLoginSession.outlived(pid:)) -> Bool {
-        configuration.binaryIsBundled && !configuration.attachOnly && identity.session == configuration.session
-            && identity.pid > 1 && probe(identity.pid)
-    }
-}

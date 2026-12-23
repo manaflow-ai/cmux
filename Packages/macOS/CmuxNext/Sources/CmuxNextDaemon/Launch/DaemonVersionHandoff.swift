@@ -303,17 +303,7 @@ extension DaemonLauncher {
 
     /// Sent with no request of `connection` in flight; requests made meanwhile go to the next
     /// daemon (`DaemonConnection.quietHandoff`), so a handoff never cuts a Home send.
-    /// Wait for the identified owner to exit and let the app ensure its successor.
-    /// Do not replay a CLI restart's launch environment or request end_terminals.
-    package func handOffForLogin(identity: DaemonIdentity, using connection: DaemonConnection,
-                                 probe: @Sendable (Int32) -> Bool = DaemonLoginSession.outlived(pid:)) async -> Bool {
-        guard needsLoginHandoff(identity, probe: probe),
-              handoff.begin(bundled: "login:\(identity.pid)", pid: identity.pid) else { return false }
-        return await requestHandoff(identity: identity, using: connection, allowTakeOver: false)
-    }
-
-    private func requestHandoff(identity: DaemonIdentity, using connection: DaemonConnection, reserved: Bool = false,
-                                allowTakeOver: Bool = true) async -> Bool {
+    private func requestHandoff(identity: DaemonIdentity, using connection: DaemonConnection, reserved: Bool = false) async -> Bool {
         // A premigration can finish after a successor has already subscribed. Check
         // before waiting for quiet and again after the wait, before marking an exit.
         if reserved, await connection.ready?.serves(identity) != true { return false }
@@ -323,7 +313,7 @@ extension DaemonLauncher {
                 return false
             }
             if reserved { handoff.exit(pid: identity.pid) }
-            if allowTakeOver, configuration.binaryIsBundled, identity.supports(Self.takeOverCapability) { return await takeOver(identity) }
+            if configuration.binaryIsBundled, identity.supports(Self.takeOverCapability) { return await takeOver(identity) }
             return await shutDown(identity) { try await connection.request($0) }
         }
     }
