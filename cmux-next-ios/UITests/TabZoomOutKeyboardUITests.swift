@@ -189,6 +189,7 @@ final class TabZoomOutKeyboardUITests: XCTestCase {
 
         // 1. A pinch let go short of the grid (past the zoom's 0.96 start, short of its 75 % release).
         raiseKeyboard(app, kind: kind, step: "cancelled-pinch", raise: raise)
+        let holderBefore = focusHolder(app)
         pinch(app, kind: kind, to: 0.92, duration: 0.2)
         pause(0.6)
         // The zoom springs back to the page. On a busy page its grid can still be mounted (Done in
@@ -202,6 +203,17 @@ final class TabZoomOutKeyboardUITests: XCTestCase {
         XCTAssertTrue(stillPage, "\(kind): a short pinch let go opened the grid")
         if pinchKeepsKeyboard {
             XCTAssertTrue(keptKeyboard, "\(kind): a pinch let go before the grid took the keyboard")
+            // The same field holds the keyboard, and a key typed now lands in it.
+            if stillPage && keptKeyboard {
+                XCTAssertEqual(focusHolder(app), holderBefore, "\(kind): a pinch let go moved the keyboard to another field")
+                let before = focusValue(app)
+                app.typeText("q")
+                pause(0.4)
+                XCTAssertEqual(focusHolder(app), holderBefore, "\(kind): the key after a pinch let go went to another field")
+                if let before, let after = focusValue(app) {
+                    XCTAssertNotEqual(after, before, "\(kind): the key typed after a pinch let go did not reach \(holderBefore)")
+                }
+            }
         }
         if !stillPage { closeGrid(app, kind: kind) }
 
@@ -254,6 +266,22 @@ final class TabZoomOutKeyboardUITests: XCTestCase {
         shot(app, "\(kind)-3-\(step)-grid")
         XCTAssertTrue(opened, "\(kind) \(step): the grid did not open\n\(app.debugDescription)")
         XCTAssertTrue(down, "\(kind) \(step): the keyboard stayed up over the grid (\(keyboardFrame(app).map { "\($0)" } ?? "gone")); held by \(focusHolder(app))")
+        // No field of the page under the grid takes the keyboard while the grid shows: the page no
+        // longer has its touches turned off around it, only the stage's own hit test.
+        // From 1.5 s on: the zoom has settled by then, and the field it started from has let go.
+        let focused = samples.filter { sample in
+            let t = Double(sample.split(separator: " ").first ?? "") ?? 0
+            return t >= 1.5 && sample.contains("grid=yes") && !sample.hasSuffix("focus=none")
+        }
+        XCTAssertEqual(focused, [], "\(kind) \(step): a field held the keyboard while the grid showed")
+    }
+
+    /// The value of the element that holds the keyboard, when it reads as text.
+    @MainActor
+    private func focusValue(_ app: XCUIApplication) -> String? {
+        guard let holder = try? app.descendants(matching: .any).matching(NSPredicate(format: "hasKeyboardFocus == true")).firstMatch.snapshot()
+        else { return nil }
+        return holder.value as? String
     }
 
     /// The element that holds the keyboard, as `type identifier` ("none" when none does).
