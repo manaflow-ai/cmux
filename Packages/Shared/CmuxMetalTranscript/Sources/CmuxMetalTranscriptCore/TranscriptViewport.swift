@@ -62,6 +62,7 @@ public final class TranscriptViewport {
 
     public func setOffset(_ newOffset: Double, byReader: Bool) {
         offset = min(max(0, newOffset), maxOffset)
+        restored = nil
         guard byReader else { return }
         jump = nil
         followsBottom = isAtEnd
@@ -263,6 +264,23 @@ public final class TranscriptViewport {
     /// The block at the top of the viewport (the reading anchor).
     public var anchorBlock: Int { document.heights.block(at: offset).index }
 
+    /// The item a rebuild put the reader back on, and how often they had moved then: it stands where it does until they move.
+    private var restored: (id: String, item: Int, moves: Int)?
+
+    /// The block that stays where it is on screen as heights are worked out: the one at the view's top, or lower down the item the
+    /// reader was put back on. What came in over that one can show above it, and grew or shrank with it pushed along (the phone at
+    /// 797ea3fc: 24 px as the turn before the first one came in).
+    public var standingBlock: Int {
+        let top = anchorBlock
+        guard let held = restored, !followsBottom, held.moves == readerMoves else { return top }
+        if held.item >= document.items.count || document.items[held.item].id != held.id {
+            restored = document.items.firstIndex { $0.id == held.id }.map { (held.id, $0, held.moves) }
+        }
+        guard let item = restored?.item else { return top }
+        let first = document.firstBlock(ofItem: item)
+        return first > top && first < document.blockCount && document.top(of: first) < offset + height ? first : top
+    }
+
     /// Where the reader is, by item id rather than offset or block number, so it survives `setItems` with items
     /// added above (history paged in), removed (the working line at a turn's end) or rebuilt.
     public struct ReadingAnchor {
@@ -305,6 +323,7 @@ public final class TranscriptViewport {
     /// Puts the reader back after `document.setItems`: at the bottom if they followed it, else on the first of
     /// their marks still there, at the same distance into it (not following the bottom).
     public func restore(_ anchor: ReadingAnchor) {
+        restored = nil
         guard !anchor.followsBottom else { scrollToBottom(); return }
         followsBottom = false
         let wanted = Set(anchor.marks.map(\.id))
@@ -318,6 +337,7 @@ public final class TranscriptViewport {
             guard !blocks.isEmpty else { continue }
             let block = min(blocks.upperBound - 1, blocks.lowerBound + mark.block)
             offset = min(max(0, document.top(of: block) + mark.within), maxOffset)
+            restored = (mark.id, item, readerMoves)
             return
         }
         offset = min(anchor.offset, maxOffset)
@@ -409,7 +429,7 @@ public final class TranscriptViewport {
         document.expire(pieces.lazy.map(\.index))
         // Layout changes heights, which changes what is visible: settle (estimates are close, so 1-3 passes).
         for _ in 0..<6 {
-            let anchor = anchorBlock
+            let anchor = standingBlock
             var changed = false
             for index in pieces.lazy.map(\.index) where !document.isLaidOut(index) {
                 let laid = settle(index)
@@ -497,7 +517,7 @@ public final class TranscriptViewport {
         guard order != lastPrefetch else { return }
         lastPrefetch = order
         if let onPictures, case let near = document.pictures(in: shown.map(\.index) + order), !near.isEmpty { onPictures(near) }
-        document.prefetch(order, anchor: { [weak self] in self?.anchorBlock ?? 0 }) { [weak self] landed, anchor in
+        document.prefetch(order, anchor: { [weak self] in self?.standingBlock ?? 0 }) { [weak self] landed, anchor in
             guard let self else { return }
             for (index, delta) in landed { self.applyHeightChange(block: index, delta: delta, anchor: anchor) }
             self.lastPrefetch = nil

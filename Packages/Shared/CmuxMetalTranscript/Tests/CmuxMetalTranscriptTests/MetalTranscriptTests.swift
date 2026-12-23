@@ -160,6 +160,34 @@ struct MetalTranscriptTests {
         #expect(viewport.followsBottom && viewport.offset == viewport.maxOffset)
     }
 
+    /// What a rebuild puts in over the item the reader is on can show above it, and stands on estimates until it is laid out: that
+    /// moves it, and not the item. (The phone at 797ea3fc moved the first turn 24 px as the one before it came in.)
+    @MainActor @Test func whatComesInOverTheReadersItemDoesNotMoveIt() throws {
+        let document = TranscriptDocument(metrics: .mac, width: 700), viewport = TranscriptViewport(document: document)
+        func text(_ id: String, _ words: String) -> TranscriptItem { TranscriptItem(id: id, role: .assistant, kind: .text, string: words) }
+        let read = (0..<40).map { text("read-\($0)", "Bed \($0) is watered.") }
+        document.setItems([text("waits", "Reading what came before.")] + read)
+        viewport.setHeight(800)
+        viewport.setOffset(10, byReader: true)
+        _ = viewport.frame()
+        func place() throws -> Double {
+            let item = try #require(document.items.firstIndex { $0.id == "read-0" })
+            return document.top(of: document.firstBlock(ofItem: item)) - viewport.offset
+        }
+        let before = try place(), reading = viewport.readingAnchor.passing { $0 == "waits" }
+        try #require(before > 5, "it is not the row at the view's top")
+        // Lines wider than an estimate takes them for: each is laid out taller than it was.
+        document.setItems((0..<4).map { text("older-\($0)", String(repeating: "WWWWWW MMMMMM ", count: 24)) } + read)
+        let estimated = document.totalHeight
+        viewport.restore(reading)
+        for _ in 0..<3 { _ = viewport.frame() }
+        #expect(document.totalHeight != estimated)
+        #expect(abs(try place() - before) < 0.01, "from \(before) to \(try place())")
+        // Once the reader moves, what is at the view's top holds again.
+        viewport.setOffset(viewport.offset - 60, byReader: true)
+        #expect(viewport.standingBlock == viewport.anchorBlock)
+    }
+
     /// The host holds a long chat around its reader: they scroll down to the last item it has, the rest comes under it, and
     /// they stay where they were. One who asks for the end goes on to it, and the chat's own end is followed.
     /// The phone's keyboard comes up under a reader in the middle of a chat: the line over the composer stays over it, and the
