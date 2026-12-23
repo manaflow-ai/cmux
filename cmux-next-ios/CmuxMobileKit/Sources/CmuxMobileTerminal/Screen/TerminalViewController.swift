@@ -534,6 +534,18 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                 : surface.presentedRowSignatures(rowHeight: Int((cell.height * scale).rounded()), band: band))
         sample.replaying = replayGate.isReplaying
         sample.held = freezeView != nil
+        // The pixels on screen now against the ones the frame was placed by.
+        sample.drawsSinceShown = surface.drawsSinceShown
+        if let placedRows = presentedRows, let now = sample.signatures {
+            var compared = 0, differs = 0, one = Set<UInt64>()
+            for row in now.indices where row < placedRows.count && now[row] != TerminalPresentMatch.unread && placedRows[row] != TerminalPresentMatch.unread {
+                compared += 1
+                one.insert(now[row])
+                if now[row] != placedRows[row] { differs += 1 }
+            }
+            sample.pictureChanged = compared >= 4 && differs * 10 > compared * 3
+            sample.pictureCleared = sample.pictureChanged && one.count == 1
+        }
         sample.contentHeight = scrollView.contentSize.height
         let displacement = surface.frame.minY - CGFloat(presentedTop - originRow) * cell.height
         sample.displaced = abs(displacement) > 0.5

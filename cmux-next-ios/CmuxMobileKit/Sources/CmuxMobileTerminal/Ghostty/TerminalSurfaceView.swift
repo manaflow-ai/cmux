@@ -188,7 +188,38 @@ final class TerminalSurfaceView: UIView {
         onEvent?(.cellSize)
         observePresents()
         observeFontSize()
+        #if DEBUG
+        ghostty_surface_set_present_callback(surface, { userdata, present in
+            guard let userdata, let present, Thread.isMainThread else { return }
+            let sequence = present.pointee.seq
+            nonisolated(unsafe) let pointer = userdata
+            MainActor.assumeIsolated {
+                Unmanaged<InputBox>.fromOpaque(pointer).takeUnretainedValue().view?.shownFrame(sequence: sequence)
+            }
+        }, Unmanaged.passUnretained(box).toOpaque())
+        #endif
     }
+
+    #if DEBUG
+    /// Ghostty draws into three buffers in turn and takes one as free once the GPU is done with
+    /// it, on screen or not. Counted by the order of its draws: the frame on screen was draw
+    /// `shownDraw`, and three draws later its buffer is drawn into again.
+    private var shownDraw: UInt64 = 0
+    private var drawsOnMain: UInt64 = 0
+    /// Draws since the one on screen, now.
+    var drawsSinceShown: Int {
+        shownDraw == 0 ? 0 : max(0, Int(renderedFrames) - Int(shownDraw))
+    }
+
+    private func shownFrame(sequence: UInt64) {
+        if sequence == 0 {
+            drawsOnMain += 1
+            shownDraw = renderedFrames
+        } else {
+            shownDraw = sequence + drawsOnMain
+        }
+    }
+    #endif
 
     // MARK: Occlusion
 
@@ -888,6 +919,9 @@ final class TerminalSurfaceView: UIView {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.presents += 1
+                #if DEBUG
+                TerminalScrollProbe.shared?.bufferReplaced(drawsSince: self.drawsSinceShown)
+                #endif
                 self.presentPending = true
                 self.observeCommits()
             }

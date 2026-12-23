@@ -106,6 +106,11 @@ public final class TerminalScrollProbe {
         public var decelerating = false
         /// A finger is on the page (it holds the page where it caught it, a bounce past the top too).
         public var fingerDown = false
+        /// Draws since the frame on screen (three: its buffer is drawn into again), and whether the
+        /// pixels on screen are other rows than the ones the frame was placed by (cleared: one colour).
+        public var drawsSinceShown = 0
+        public var pictureChanged = false
+        public var pictureCleared = false
         /// How far up the rows are drawn from where UIKit has the page (a bounce past the oldest row).
         public var topLift: CGFloat = 0
         /// How far above the bar's bottom edge the scroll indicator's thumb is drawn (negative: below
@@ -196,6 +201,30 @@ public final class TerminalScrollProbe {
     private var jumpRowMissing = (frames: 0, run: 0)
     /// Frames that took the row away and have it again (a hide and a show in one step), and the hides heard of.
     private var jumpRowBlinks = (frames: 0, hides: 0)
+    /// Frames that left the screen, by how many draws came since theirs (`bufferReplaced`), the same at each
+    /// commit, and the commits whose pixels changed after the frame was placed.
+    private var replacedAges: [String: Int] = [:]
+    private var commitAges: [String: Int] = [:]
+    private var pictures: [String: Int] = [:]
+    private var pictureLog: [String] = []
+    private var phaseNow = "following"
+
+    /// The frame on screen is replaced; `drawsSince` draws came since its own.
+    public func bufferReplaced(drawsSince: Int) {
+        replacedAges["\(phaseNow)\(flooding ? "+flood" : "") \(min(drawsSince, 9))", default: 0] += 1
+    }
+
+    private func trackBuffers(_ sample: Sample) {
+        phaseNow = sample.phase.rawValue
+        let key = "\(phaseNow)\(flooding ? "+flood" : "")"
+        commitAges["\(key) \(min(sample.drawsSinceShown, 9))", default: 0] += 1
+        guard sample.pictureChanged else { return }
+        pictures[key + (sample.pictureCleared ? " cleared" : " other rows"), default: 0] += 1
+        if pictureLog.count < 40 {
+            pictureLog.append(String(format: "%.3f %@ [%@] draws since shown %d%@ %@", CACurrentMediaTime() - startedAt, key, step,
+                                     sample.drawsSinceShown, sample.pictureCleared ? " cleared" : "", sample.note))
+        }
+    }
     private var timeline: [String] = []
     private var startedAt: CFTimeInterval = 0
     private var buckets: [String: Bucket] = [:]
@@ -566,6 +595,7 @@ public final class TerminalScrollProbe {
         let began = CACurrentMediaTime()
         defer { worked("probe-sample", start: began, end: CACurrentMediaTime(), cpuMs: 0, at: 0) }
         let sample = self.sample?()
+        if let sample { trackBuffers(sample) }
         if sample?.phase != .interacting, !settleWaiters.isEmpty {
             let waiters = settleWaiters
             settleWaiters.removeAll()
@@ -1076,6 +1106,7 @@ public final class TerminalScrollProbe {
                               "thumbOverBarMaxPt": topBounce.thumbFrames > 0 ? tenth(topBounce.thumbOverBarPt) : 0] as [String: Any],
                 "firstRow": ["rests": firstRow.rests, "restFrames": firstRow.restFrames],
                 "jumpRowMissingFrames": jumpRowMissing.frames, "jumpRowBlinks": jumpRowBlinks.frames,
+                "buffers": ["replaced": replacedAges, "commit": commitAges, "pictures": pictures, "log": pictureLog] as [String: Any],
                 "hitched": hitchLog, "trace": traceLog, "followBack": followBackLog, "readerMoved": readerMovedLog, "topGap": topGapLog,
                 "followLag": followLagLog]
     }
