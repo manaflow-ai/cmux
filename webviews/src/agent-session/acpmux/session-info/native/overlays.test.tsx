@@ -346,3 +346,33 @@ test("skips transcript row and inert-subtree churn without querySelectorAll or s
   expect(raf.scheduled()).toBe(0);
   expect(raf.pendingCount()).toBe(0);
 });
+
+test("clears the cut-out if the page hides after the last overlay unmounts before the frame runs", async () => {
+  const container = installDom();
+  const raf = withControlledFrames();
+  const popup = document.createElement("div");
+  popup.className = "ui-popup acpmux-context-card";
+  container.appendChild(popup);
+
+  const reports: OverlayRect[][] = [];
+  stop = reportOverlays(document, (rects) => reports.push(rects));
+  raf.step(10);
+  expect(reports.at(-1)).toEqual([CARD]);
+
+  // Remove the popup while visible (queues a clear frame), then hide before that frame runs.
+  popup.remove();
+  await Promise.resolve();
+  expect(raf.pendingCount()).toBe(1);
+
+  document.documentElement.setAttribute("data-cmux-page-hidden", "");
+  await Promise.resolve();
+  expect(raf.pendingCount()).toBe(0);
+  expect(reports.at(-1)).toEqual([]);
+
+  // Showing the page again leaves no stale cut-out and schedules no extra frames.
+  raf.resetCount();
+  document.documentElement.removeAttribute("data-cmux-page-hidden");
+  await Promise.resolve();
+  expect(raf.scheduled()).toBe(0);
+  expect(reports.at(-1)).toEqual([]);
+});

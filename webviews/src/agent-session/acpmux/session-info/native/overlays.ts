@@ -256,9 +256,14 @@ export function reportOverlays(doc: Document, post: (rects: OverlayRect[]) => vo
   const onVisibility = () => {
     if (isPageHidden()) {
       cancelFrame();
+      if (mounted.size === 0 && sent !== "[]") {
+        stable = 0;
+        last = "[]";
+        send([], "[]");
+      }
       return;
     }
-    if (mounted.size > 0) kick();
+    if (mounted.size > 0 || sent !== "[]") kick();
   };
   doc.addEventListener("visibilitychange", onVisibility);
   const visibilityObserver = root ? new view.MutationObserver(onVisibility) : undefined;
