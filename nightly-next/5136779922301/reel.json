@@ -1,0 +1,100 @@
+{
+  "version": 1,
+  "build": "5136779922301",
+  "notes": "notes/5136779922301.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 88095,
+      "title": "perf(webviews): unify highlight worker pool, suspend idle/hidden workers, and trim hidden AST caches",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88095/hv-637a72f3c7e7-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 88093,
+      "title": "ci(steps): migrate 6 pure-tree Linux unit suites to ci/steps.d (Slice 27)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88091,
+      "title": "perf(cmux-next): accelerate check-crash-safety (3.1x), check-no-raw-flock (6.0x), reduce-motion-audit (2.3x), and check-concurrency (1.3x)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88094,
+      "title": "perf(cmux-next): eliminate build/bundle fork+exec overhead across 5 more hot scripts (wave 2)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88099,
+      "title": "perf(macos): replace per-call ISO8601DateFormatter allocations with Date.ISO8601FormatStyle",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88099/hv-d7b3b33f337a-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 88092,
+      "title": "ci(steps): Wave 17 — close ci-artifact-transport false-hit input closure",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88102,
+      "title": "test(cmux-tui): detect kept workspace terminal exit in scroll_event_rate",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88101,
+      "title": "perf(webviews): consolidate 17 per-item ResizeObservers across transcript cards onto shared per-window hub",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88101/hv-1d8a76267927-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 88050,
+      "title": "perf(webviews): bound unbounded per-view and per-session RAM maps with owner-safe LRU",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88050/hv-bed4a5d11db0-video.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 87883,
+      "title": "perf(swift): decouple CmuxNextDaemonService from CmuxNextBridge and CmuxNextTerminal/CmuxNextAgentPane from CmuxNextHibernation",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88017,
+      "title": "fix(cmux-next): fix-forward Greptile review findings from #88001 lifetime cache bounds",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88017/hv-5b768526618c-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 88041,
+      "title": "perf(error-journal): avoid per-line ISO8601DateFormatter and per-call NSRegularExpression allocations",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88041/hv-0af27d8cc50c-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 88030,
+      "title": "perf(swift): decouple CmuxNextImportCards from CmuxNextOnboarding, CmuxNextAgentUpdates from CmuxNextPages, and prune 10 dead target deps",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88030/hv-5363b24f4595-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
