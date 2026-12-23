@@ -35,6 +35,40 @@ struct EquationTests {
 
     private static func x(_ line: LaidLine, _ index: Int) -> CGFloat { line.origin.x + CTLineGetOffsetForStringIndex(line.line, index, nil) }
 
+    // MARK: In the page's own fonts
+
+    /// What the page sent for 19 equations, and its 10 fonts (`MetalTranscript/page-math.json`, recorded in Chromium): each character
+    /// is in the font the page has it in and ends inside its equation, every root, brace and arrow is an outline, and the one that
+    /// cannot be typeset stays its source.
+    @Test func thePagesEquationsAreInItsFonts() throws {
+        struct Recorded: Decodable { var math: [MacPageEquation], fonts: [MacPageFont] }
+        let packages = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let data = try Data(contentsOf: packages.appending(path: "macOS/CmuxNext/Tests/Fixtures/MetalTranscript/page-math.json"))
+        let page = try JSONDecoder().decode(Recorded.self, from: data)
+        let faces = Dictionary(uniqueKeysWithValues: page.fonts.compactMap { font in font.face.map { (font.name, $0) } })
+        #expect(page.math.count == 19 && faces.count == 10)
+        var layouts: [Equation: EquationLayout] = [:], outlines = 0
+        for equation in page.math {
+            #expect(equation.families.allSatisfy { faces[$0] != nil }, "\(equation.tex)")
+            guard let layout = equation.layout(faces) else { continue }
+            layouts[equation.equation] = layout
+            let characters = (equation.ink ?? []).flatMap { $0.g ?? [] }.reduce(0) { $0 + $1.text.unicodeScalars.count }
+            #expect(layout.ink.words.reduce(0) { $0 + $1.glyphs.count } == characters, "\(equation.tex)")
+            for words in layout.ink.words {
+                #expect((CTFontCopyFamilyName(words.font) as String).hasPrefix("KaTeX_"), "\(equation.tex): \(words.font)")
+                let drawn = CTFontCreateCopyWithAttributes(words.font, words.size, nil, nil)
+                for (glyph, x) in words.glyphs {
+                    let right = x + CGFloat(withUnsafePointer(to: glyph) { CTFontGetAdvancesForGlyphs(drawn, .horizontal, $0, nil, 1) })
+                    #expect(x >= 0 && right <= layout.width + 0.001, "\(equation.tex): \(glyph) ends at \(right) of \(layout.width)")
+                }
+            }
+            for outline in layout.ink.outlines { outlines += SVGPath.path(outline.path).boundingBox.isEmpty ? 0 : 1 }
+        }
+        #expect(layouts.count == 18 && layouts[Equation("\\frac{1", block: true)] == nil)
+        #expect(outlines == 15)
+    }
+
     // MARK: Where it stands
 
     /// It is on its line's baseline, makes the line as tall as it needs, and the words after it start where it ends. Until it comes

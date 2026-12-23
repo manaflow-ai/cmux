@@ -46,6 +46,8 @@ enum MacColor: UInt8, CaseIterable {
     /// Its quiet words (68 % of the text), a pick's (88 %) and the ink on its number; the notes' plate; a clip's length and what
     /// that stands on.
     case softInk, strongInk, pageInk, notesFill, scrim, scrimInk
+    /// The buttons in a table's corner, and inline code in a prompt's bubble (`--cv-bubble-ink-wash`).
+    case tableTools, bubbleCodeBackground
 
     var index: ColorIndex { rawValue }
 }
@@ -86,6 +88,7 @@ enum MacAgentPanePalette {
             .messageRing: 0x414141, .messageCopy: 0x626262,
             .inkRaw: 0x32D74B, .inkStrong: 0xFFD60A, .inkHeading: 0x3198FF, .inkSlant: 0xC76EF4, .inkLink: 0x76D6FF,
             .chipLine: 0x505050, .pageInk: 0x1E1E1E, .notesFill: 0x323232, .scrimInk: 0xFFFFFF,
+            .tableTools: 0xAAAAAA, .bubbleCodeBackground: 0x4D4D4D,
         ] : [
             .text: 0x000000, .muted: 0x616161, .activity: 0x6B6B6B, .inlineCodeBackground: 0xEAEBEB, .card: 0xF4F5F5,
             .cardRing: 0xDBDCDC, .codeText: 0x181818, .codeActions: 0x363636, .bubble: 0xDADBDB, .link: 0x0A66D7,
@@ -99,6 +102,7 @@ enum MacAgentPanePalette {
             .messageRing: 0xD7D8D8, .messageCopy: 0xB2B3B3,
             .inkRaw: 0x1E812D, .inkStrong: 0x897100, .inkHeading: 0x0972DB, .inkSlant: 0xA04CCB, .inkLink: 0x3F7991,
             .chipLine: 0xC6C7C7, .pageInk: 0xFEFFFF, .notesFill: 0xE7E8E8, .scrimInk: 0xFFFFFF,
+            .tableTools: 0x616161, .bubbleCodeBackground: 0xC9CACA,
         ]
         for (color, hex) in table { colors[Int(color.rawValue)] = RGBA(hex: hex) }
         // Translucent, as the page has them (MetalTranscript/page-colors.json): a diff's lines and numbers are its add and

@@ -68,6 +68,18 @@ struct PromptPieceTests {
         #"{"t":"","piece":{"p":"pic","id":"\#(id)","w":\#(width),"h":\#(height),"label":"The bed","press":"pic:\#(id)"}}"#
     }
 
+    /// Inline code in a bubble stands on the bubble's own wash, a table's too; in a reply on the page's (conversation.css
+    /// `.cv-user__bubble .cv-code`). It was lighter than the bubble it is in. A table's buttons are the page's muted ones.
+    @Test func codeStandsOnTheBubble() throws {
+        let code = #"{"t":"rake","s":"c"}"#, words = #"{"b":"p","i":["Use the ",\#(code)," first."]}"#
+        let table = #"{"b":"t","head":["Tool"],"rows":[[[\#(code)]]]}"#
+        let asked = try Self.drawn("[\(words),\(table)]")
+        #expect(asked.plates(.bubbleCodeBackground).count == 2 && asked.plates(.inlineCodeBackground).isEmpty)
+        #expect(asked.icons.filter { $0.color == MacColor.tableTools.index }.count == 2)
+        let reply = try ReplyPictureTests.view("[\(words)]", width: 800).surface.document.laidBlock(0).block
+        #expect(reply.rects.contains { $0.color == MacColor.inlineCodeBackground.index } && !reply.rects.contains { $0.color == MacColor.bubbleCodeBackground.index })
+    }
+
     // MARK: Pictures
 
     /// A picture among the words is in the middle of its line, 4 from what is beside it, and makes the line as tall as it needs.

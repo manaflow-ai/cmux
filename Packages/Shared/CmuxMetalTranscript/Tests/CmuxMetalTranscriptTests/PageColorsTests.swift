@@ -29,10 +29,6 @@ struct PageColorsTests {
         #expect(presenter.palette(dark: false).background == MacAgentPanePresenter().palette(dark: false).background)
     }
 
-    /// What the page tells that the app has no colour of its own for yet (it keeps them aside): a table's tools and inline
-    /// code in a bubble, which it draws in `codeActions` and `inlineCodeBackground`.
-    static let pageOnly: Set<String> = ["page", "selection", "tableTools", "bubbleCodeBackground"]
-
     /// The default themes' colours as the page resolves them (`Packages/macOS/CmuxNext/Tests/Fixtures/MetalTranscript/page-colors.json`,
     /// which webviews `test/metal-colors.browser.test.ts` records in WebKit): the tables here draw each within 1/255 of it.
     /// The selection is the theme's own there, which the tables fit, so it is left out.
@@ -46,7 +42,7 @@ struct PageColorsTests {
         var off: [String: String] = [:]
         for (name, color) in page where name != "selection" {
             let role = names[name]
-            #expect(role != nil || Self.pageOnly.contains(name), "\(name) is no colour")
+            #expect(role != nil || name == "page", "\(name) is no colour")
             guard let drawn = name == "page" ? palette.background : role.map({ palette[$0.index] }) else { continue }
             let channels = [drawn.r, drawn.g, drawn.b, drawn.a].map { Double($0) * 255 }
             let wanted = [color[0], color[1], color[2], color[3] * 255]

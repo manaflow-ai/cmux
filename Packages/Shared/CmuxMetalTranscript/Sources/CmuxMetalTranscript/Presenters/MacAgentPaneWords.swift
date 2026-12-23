@@ -67,6 +67,8 @@ struct RichWords {
     private(set) var alone: Set<Int> = []
     /// How far one with a line of its own is from the words around it (conversation.css `.cv-math--display`).
     var margin: CGFloat = 6
+    /// They are in a prompt's bubble.
+    var asked = false
 
     init(_ faces: MacFaces, equations: [Equation: EquationLayout] = [:], box: @escaping (RichPiece) -> InlineRoom.Box = { _ in InlineRoom.Box(.zero, margin: .zero) }) {
         self.faces = faces; known = equations; self.box = box
@@ -74,7 +76,7 @@ struct RichWords {
 
     var codeStyle: InlineCodeStyle {
         let table = faces.line == MacAgentPaneTable.line
-        return InlineCodeStyle(background: MacColor.inlineCodeBackground.index, radius: table ? 4 : 5, padX: table ? 3 : 5,
+        return InlineCodeStyle(background: (asked ? MacColor.bubbleCodeBackground : .inlineCodeBackground).index, radius: table ? 4 : 5, padX: table ? 3 : 5,
                                padY: table ? 0.5 : 0.75, led: true)
     }
 

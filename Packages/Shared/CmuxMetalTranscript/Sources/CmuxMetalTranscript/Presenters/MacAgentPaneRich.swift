@@ -38,7 +38,7 @@ extension MacAgentPanePresenter {
                              lines: [], text: "", links: [], linkRanges: [], imageFrame: nil)
         case .table(let table):
             laid = item.text.withUnsafeBufferPointer { bytes in
-                richTable(table, bytes, from: Int(block.start), key: block.extra, top: y, left: left, width: width, context: context)
+                richTable(table, bytes, from: Int(block.start), key: block.extra, top: y, left: left, width: width, asked: item.role == .user, context: context)
             }
         case .pictures(let pictures): laid = richPictures(pictures, y: y, left: left, width: width, context: context)
         case .strip(let strip): laid = self.strip(strip, top: y, left: left, width: width, context: context)
@@ -71,6 +71,7 @@ extension MacAgentPanePresenter {
         var words = RichWords(faces, equations: context.equations) { self.pieceBox($0, width: width, context: context) }
         // Between the leaves around it their gaps are its room.
         if leaf.isEquation { words.margin = 0 }
+        words.asked = asked
         words.append(leaf.runs[...], bytes, from: start, heavy: faces.heavy)
         let style = words.codeStyle, text = TypesetText(words.builder, inlineCode: style)
         let laid = TextLayoutEngine.layout(text, range: NSRange(location: 0, length: text.length), fonts: context.fonts, left: left, top: y, width: width,
@@ -202,8 +203,9 @@ extension MacAgentPanePresenter {
     }
 
     private func richTable(_ table: RichTable, _ bytes: UnsafeBufferPointer<UInt8>, from start: Int, key: Int32, top: CGFloat, left: CGFloat, width: CGFloat,
-                           context: BlockLayoutContext) -> LaidBlock {
+                           asked: Bool, context: BlockLayoutContext) -> LaidBlock {
         var words = RichWords(faces.table, equations: context.equations), cells: [[NSRange]] = [], at = start
+        words.asked = asked
         for (r, row) in table.rows.enumerated() {
             if r > 0 { words.plain("\n"); at += 1 }
             cells.append(row.enumerated().map { c, runs in
@@ -222,7 +224,7 @@ extension MacAgentPanePresenter {
         let box = laid.box
         for (index, tool) in [("action.copy", "copy", "Copy table"), ("view.expand", "panel", "Open table")].enumerated() {
             let button = CGRect(x: box.maxX - 26 - 24 * CGFloat(index), y: box.minY + 4, width: 24, height: 24)
-            icons.append(PlacedIcon(rect: button.insetBy(dx: 5, dy: 5), name: MacAgentPaneMarks.icon(tool.0), color: MacColor.codeActions.index, revealsOnHover: true))
+            icons.append(PlacedIcon(rect: button.insetBy(dx: 5, dy: 5), name: MacAgentPaneMarks.icon(tool.0), color: MacColor.tableTools.index, revealsOnHover: true))
             controls.append(PlacedControl(rect: button, action: "block:\(table.place):\(tool.1)", label: tool.2, radius: 6,
                                           hover: MacColor.controlHover.index, pressed: MacColor.controlPressed.index))
         }
