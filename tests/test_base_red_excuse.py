@@ -7,7 +7,10 @@ import inspect
 import io
 import importlib.util
 import json
+import multiprocessing
 import os
+import threading
+import traceback
 import re
 import shutil
 import subprocess
@@ -44,6 +47,49 @@ import base_red_excuse as excuse  # noqa: E402
 import git_tree  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from cmux_next_step_text import step_run  # noqa: E402
+
+_WORKFLOW_DOC_CACHE: dict[str, object] = {}
+
+
+def _stabilize_linux_malloc() -> None:
+    """Keep Linux glibc from crossing M_MMAP_THRESHOLD / M_TRIM_THRESHOLD between HostileLog(N) (~673 KB)
+    and HostileLog(4N) (~2.7 MB) in forked pool workers or post-pool retries, which otherwise causes spurious
+    40x-80x page-fault spikes on O(n) string allocations (e.g. test_reds._identifier)."""
+    if not sys.platform.startswith("linux"):
+        return
+    try:
+        import ctypes
+        libc = ctypes.CDLL("libc.so.6")
+        libc.mallopt.argtypes = [ctypes.c_int, ctypes.c_int]
+        libc.mallopt.restype = ctypes.c_int
+        libc.mallopt(-3, 32 * 1024 * 1024)  # M_MMAP_THRESHOLD = 32 MiB
+        libc.mallopt(-1, 64 * 1024 * 1024)  # M_TRIM_THRESHOLD = 64 MiB
+    except Exception:
+        pass
+
+
+def _available_cpus() -> int:
+    if hasattr(os, "sched_getaffinity"):
+        try:
+            n = len(os.sched_getaffinity(0))
+            if n > 0:
+                return n
+        except OSError:
+            pass
+    return os.cpu_count() or 1
+
+
+def _fast_yaml_load(text: str):
+    yaml = excuse.yaml_module()
+    loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+    return yaml.load(text, Loader=loader)
+
+
+def _cached_workflow_doc(path: Path):
+    key = str(path.resolve())
+    if key not in _WORKFLOW_DOC_CACHE:
+        _WORKFLOW_DOC_CACHE[key] = _fast_yaml_load(path.read_text(encoding="utf-8"))
+    return _WORKFLOW_DOC_CACHE[key]
 
 
 def tree_blob(tree):
@@ -2554,7 +2600,7 @@ class Excusing(unittest.TestCase):
         """Run a workflow step that carries needs_verdict.py's rule, for real: its printed lines, each `::error::` the
         way the runner logs it, and the runner's exit line."""
         import yaml
-        doc = yaml.safe_load((ROOT / ".github/workflows" / workflow).read_text(encoding="utf-8"))
+        doc = _cached_workflow_doc(ROOT / ".github/workflows" / workflow)
         body = next(s for s in doc["jobs"][job]["steps"] if s["name"] == step_name)["run"]
         with tempfile.TemporaryDirectory() as tmp:
             done = subprocess.run(["bash", "-e", "-c", body], capture_output=True, text=True, stdin=subprocess.DEVNULL,
@@ -2591,7 +2637,7 @@ class Excusing(unittest.TestCase):
         import needs_verdict as nv
         whats = []
         for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
-            doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+            doc = _cached_workflow_doc(path)
             for job_id, job in (doc.get("jobs") or {}).items():
                 for st in job.get("steps") or []:
                     body = st.get("run") or ""
@@ -2613,13 +2659,21 @@ class Excusing(unittest.TestCase):
         self.assertGreaterEqual(len({w[:2] for w in whats}), 8, whats)
         self.assertIn(("ci-web.yml", "web-status", "Web status"), {(w[0], w[1], w[4]) for w in whats})
 
+        red_line_cache: dict[tuple[str, str, str], list[str]] = {}
+
         def red_line(kind, what, child):
+            key = (kind, what, child)
+            cached = red_line_cache.get(key)
+            if cached is not None:
+                return cached
             if kind == "shell":
                 code = ["bash", "-c", nv.SHELL_RULE + f'needs_verdict "{what}" "{child}=failure"']
             else:
                 code = [sys.executable, "-c", "import sys\n" + nv.PYTHON_RULE + f"exit_with_verdict({{{child!r}: 'failure'}}, {what!r})"]
             out = subprocess.run(code, capture_output=True, text=True, stdin=subprocess.DEVNULL).stdout
-            return [line.replace("::error::", "##[error]", 1) for line in out.splitlines() if line.startswith("::error::")]
+            lines = [line.replace("::error::", "##[error]", 1) for line in out.splitlines() if line.startswith("::error::")]
+            red_line_cache[key] = lines
+            return lines
 
         registered, run_rollups = set(), set()
         for workflow, job_id, check, step, what, kind in whats:
@@ -2811,7 +2865,7 @@ class Excusing(unittest.TestCase):
         """What ci-guards.yml's `Check routed guard jobs` step prints, run for real, as its log lines: stdout and
         stderr, each `::error::` annotation the way the runner logs it (`##[error]`), then the runner's exit line."""
         import yaml
-        doc = yaml.safe_load((ROOT / ".github/workflows/ci-guards.yml").read_text(encoding="utf-8"))
+        doc = _cached_workflow_doc(ROOT / ".github/workflows/ci-guards.yml")
         body = next(s for s in doc["jobs"]["guard-status"]["steps"] if s["name"] == "Check routed guard jobs")["run"]
         inputs = {"submodule_forward_only": "false", "linux_guard_tests": "true",
                   "linux_guard_test_groups": '["release-notary"]', "linux_guard_history": "false",
@@ -3899,7 +3953,7 @@ class WorkflowRedStatusesHaveAReader(unittest.TestCase):
         yaml = excuse.yaml_module()
         red, unread, jobs = {}, [], set()
         for path in sorted((ROOT / ".github/workflows").glob("*.y*ml")):
-            workflow = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+            workflow = _cached_workflow_doc(path) or {}
             for job_id, job in (workflow.get("jobs") or {}).items():
                 if not isinstance(job, dict):
                     continue
@@ -4729,15 +4783,15 @@ class PipelineLinuxBaseVerdict(unittest.TestCase):
         yaml = excuse.yaml_module()
         self.assertTrue(excuse.BASE_CHECK_FOR)
         for (branch, pr_file, check), (base_file, base_check) in excuse.BASE_CHECK_FOR.items():
-            pr = yaml.safe_load((excuse.WORKFLOWS / pr_file).read_text())
-            pushed = yaml.safe_load((excuse.WORKFLOWS / base_file).read_text())
+            pr = _cached_workflow_doc(excuse.WORKFLOWS / pr_file)
+            pushed = _cached_workflow_doc(excuse.WORKFLOWS / base_file)
             # The PR check is '<caller name> / <callee job name>' of a pull-request-only caller.
             callers = [(job, f"{job.get('name', job_id)} / ") for job_id, job in pr["jobs"].items()
                        if isinstance(job, dict) and check.startswith(f"{job.get('name', job_id)} / ")
                        and str(job.get("uses", "")).startswith("./.github/workflows/")]
             self.assertEqual(len(callers), 1, check)
             caller, prefix = callers[0]
-            callee = yaml.safe_load((excuse.WORKFLOWS.parent.parent / caller["uses"].removeprefix("./")).read_text())
+            callee = _cached_workflow_doc(excuse.WORKFLOWS.parent.parent / caller["uses"].removeprefix("./"))
             callee_jobs = [job for job_id, job in callee["jobs"].items()
                            if job.get("name", job_id) == check.removeprefix(prefix)]
 
@@ -4838,14 +4892,14 @@ class RoutedCalleeIsItsOwnBase(unittest.TestCase):
     def test_every_routed_callee_without_a_base_push_is_listed(self):
         # The detector for the class: a new routed workflow with no base push fails here, naming itself.
         yaml = excuse.yaml_module()
-        router = yaml.safe_load((excuse.WORKFLOWS / "pr-router.yml").read_text())
+        router = _cached_workflow_doc(excuse.WORKFLOWS / "pr-router.yml")
         without = set()
         for job_id, job in router["jobs"].items():
             uses = str(job.get("uses", "")) if isinstance(job, dict) else ""
             if not uses.startswith("./.github/workflows/"):
                 continue
             callee = uses.removeprefix("./.github/workflows/")
-            doc = yaml.safe_load((excuse.WORKFLOWS / callee).read_text())
+            doc = _cached_workflow_doc(excuse.WORKFLOWS / callee)
             push = (doc.get(True, doc.get("on")) or {}).get("push")
             branches = push.get("branches") if isinstance(push, dict) else None
             if "feat-cmux-next" not in (branches or []):
@@ -5045,7 +5099,7 @@ class CheckedInBatchManifest(unittest.TestCase):
         # No code names a suite: each entry of .github/post-merge-batch.json maps its workflow's jobs to the batch's
         # '<suite> / <job>' checks, and cmux-next-post-merge.yml has the caller job named by the suite key.
         manifest = json.loads((excuse.WORKFLOWS.parent / "post-merge-batch.json").read_text())["suites"]
-        batch = excuse.yaml_module().safe_load((excuse.WORKFLOWS / excuse.POST_MERGE_WORKFLOW).read_text())["jobs"]
+        batch = _cached_workflow_doc(excuse.WORKFLOWS / excuse.POST_MERGE_WORKFLOW)["jobs"]
         self.assertTrue(manifest)
         for key, suite in manifest.items():
             self.assertEqual(batch[key]["uses"], f"./.github/workflows/{suite['workflow']}", key)
@@ -5505,7 +5559,7 @@ class BaseDispatchForPullRequestOnlyWorkflows(unittest.TestCase):
     def test_each_base_dispatch_workflow_can_be_dispatched(self):
         yaml = excuse.yaml_module()
         for branch, file in self.LISTED:
-            workflow = yaml.safe_load((excuse.WORKFLOWS / file).read_text())
+            workflow = _cached_workflow_doc(excuse.WORKFLOWS / file)
             triggers = workflow.get(True, workflow.get("on")) or {}
             self.assertIn("workflow_dispatch", triggers, file)
 
@@ -17767,6 +17821,62 @@ NOT_SWEPT = {
 }
 
 
+_HOSTILE_LOG_CACHE: dict[int, HostileLog] = {}
+
+
+def _get_hostile_log(size: int) -> HostileLog:
+    cached = _HOSTILE_LOG_CACHE.get(size)
+    if cached is None:
+        cached = HostileLog(size)
+        _HOSTILE_LOG_CACHE[size] = cached
+    return cached
+
+
+def _check_one_scanner(name: str) -> str | None:
+    call = SCANNERS[name]
+
+    def build(size, call=call):
+        log = _get_hostile_log(size)
+
+        def run():
+            try:
+                call(log)
+            except excuse.Refused:
+                pass  # a refusal is an answer: it is timed like one
+        return run
+
+    return scaling_failure(build, PrLogReadersScale.N, name)
+
+
+def _run_scanner_chunk(names: list[str], check_view: bool = False) -> tuple[list[tuple[str, str]], list[tuple[str, str]], str | None]:
+    view_fail: str | None = None
+    if check_view:
+        small = _get_hostile_log(PrLogReadersScale.N)
+        if not isinstance(small.view, excuse.FailedView):
+            view_fail = f"AssertionError: {small.view!r} is not an instance of {excuse.FailedView!r}\n"
+            return [], [], view_fail
+    failures: list[tuple[str, str]] = []
+    errors: list[tuple[str, str]] = []
+    for name in names:
+        try:
+            if why := _check_one_scanner(name):
+                failures.append((name, why))
+        except Exception:
+            errors.append((name, traceback.format_exc()))
+    return failures, errors, view_fail
+
+
+def _check_one_adversarial(label: str) -> list[tuple[int, str]]:
+    n, build = ADVERSARIAL[label]
+    out: list[tuple[int, str]] = []
+    for factor in ADVERSARIAL_FACTORS:
+        failure = growth_failure(build, n, factor, label)
+        if failure:
+            out.append((factor, failure))
+            break  # 100x of what 10x already showed super-linear only costs time
+    return out
+
+
 class PrLogReadersScale(unittest.TestCase):
     """#41220's review at 9ae6ba5d, F1's class: "classifier cost driven by PR-controlled log size. Detector: add
     base_red_excuse's log parsers to the lazy-regex/scaling sweep (SCANNERS), so every parser that reads PR logs gets
@@ -17798,25 +17908,52 @@ class PrLogReadersScale(unittest.TestCase):
         self.assertFalse(SCANNERS.keys() & NOT_SWEPT.keys())
 
     def test_every_reader_costs_linear_in_the_log(self):
-        logs = {}
-
-        def make(size):
-            if size not in logs:
-                logs[size] = HostileLog(size)
-            return logs[size]
-        self.assertIsInstance(make(self.N).view, excuse.FailedView)  # placed: the view readers read every line
-        for name, call in SCANNERS.items():
+        names = list(SCANNERS.keys())
+        workers = min(_available_cpus(), 8)
+        if (
+            workers > 1
+            and multiprocessing.current_process().name == "MainProcess"
+            and len(threading.enumerate()) == 1
+            and os.environ.get("TEST_BASE_RED_SERIAL") != "1"
+            and sys.modules.get(__name__) is not None
+            and hasattr(os, "fork")
+        ):
+            try:
+                _stabilize_linux_malloc()
+                ctx = multiprocessing.get_context("fork")
+                chunk_size = max(1, (len(names) + workers * 2 - 1) // (workers * 2))
+                chunks = [names[i:i + chunk_size] for i in range(0, len(names), chunk_size)]
+                pool = ctx.Pool(processes=workers)
+                try:
+                    results = pool.starmap(_run_scanner_chunk, [(c, i == 0) for i, c in enumerate(chunks)])
+                finally:
+                    pool.close()
+                    pool.join()
+            except Exception:
+                results = None
+            if results is not None:
+                for _, _, view_fail in results:
+                    if view_fail:
+                        self.assertIsInstance(_get_hostile_log(self.N).view, excuse.FailedView)
+                err_names = {name for _, errs, _ in results for name, _ in errs}
+                suspects = [name for fails, _, _ in results for name, _ in fails]
+                confirmed: dict[str, str] = {}
+                for name in suspects:
+                    if why := _check_one_scanner(name):
+                        confirmed[name] = why
+                for name in names:
+                    with self.subTest(reader=name):
+                        if name in err_names:
+                            _check_one_scanner(name)
+                        elif name in confirmed:
+                            self.fail(confirmed[name])
+                return
+        self.assertIsInstance(_get_hostile_log(self.N).view, excuse.FailedView)  # placed: the view readers read every line
+        for name in names:
             with self.subTest(reader=name):
-                def build(size, call=call):
-                    log = make(size)
-
-                    def run():
-                        try:
-                            call(log)
-                        except excuse.Refused:
-                            pass  # a refusal is an answer: it is timed like one
-                    return run
-                assert_scales(self, build, self.N, name)
+                failure = _check_one_scanner(name)
+                if failure:
+                    self.fail(failure)
 
 
 def traced_steps(run):
@@ -17946,14 +18083,39 @@ class AdversarialInputsScale(unittest.TestCase):
     shape that makes it work hardest, at 10x and 100x (ADVERSARIAL)."""
 
     def test_every_entry_point_costs_linear_in_adversarial_input(self):
-        for label, (n, build) in ADVERSARIAL.items():
-            for factor in ADVERSARIAL_FACTORS:
-                failure = growth_failure(build, n, factor, label)
+        labels = list(ADVERSARIAL.keys())
+        workers = min(_available_cpus(), 8)
+        if (
+            workers > 1
+            and multiprocessing.current_process().name == "MainProcess"
+            and len(threading.enumerate()) == 1
+            and os.environ.get("TEST_BASE_RED_SERIAL") != "1"
+            and sys.modules.get(__name__) is not None
+            and hasattr(os, "fork")
+        ):
+            try:
+                _stabilize_linux_malloc()
+                ctx = multiprocessing.get_context("fork")
+                pool = ctx.Pool(processes=workers)
+                try:
+                    results = pool.map(_check_one_adversarial, labels)
+                finally:
+                    pool.close()
+                    pool.join()
+            except Exception:
+                results = None
+            if results is not None:
+                for label, fails in zip(labels, results):
+                    if not fails:
+                        continue
+                    for factor, failure in _check_one_adversarial(label):
+                        with self.subTest(entry=label, factor=factor):
+                            self.fail(failure)
+                return
+        for label in labels:
+            for factor, failure in _check_one_adversarial(label):
                 with self.subTest(entry=label, factor=factor):
-                    if failure:
-                        self.fail(failure)
-                if failure:
-                    break  # 100x of what 10x already showed super-linear only costs time
+                    self.fail(failure)
 
 
 class ForgedMarkersAreNeverDecoded(unittest.TestCase):
@@ -18605,7 +18767,7 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
         cls.yaml = excuse.yaml_module()
         cls.workflows = {}
         for path in sorted(excuse.WORKFLOWS.glob("*.y*ml")):
-            doc = cls.yaml.safe_load(path.read_text())
+            doc = _cached_workflow_doc(path)
             if isinstance(doc, dict):
                 cls.workflows[path.name] = doc
 
@@ -19019,9 +19181,16 @@ class OtherPrSetupRed(unittest.TestCase):
     AXE_URL = "https://github.com/cameroncooke/AXe/releases/download/v2.0.4/AXe-macOS-homebrew-v2.0.4.tar.gz"
     AXE = f"##[error][infra-preflight] the AXe archive has no axe executable ({AXE_URL})"
 
+    _FIXTURE_CACHE: dict[int, tuple[dict, str]] = {}
+
     def fixture(self, job_id):
-        job = json.loads((OTHER_PR_SETUP_FIXTURES / f"job-{job_id}.json").read_text())
-        return job, (OTHER_PR_SETUP_FIXTURES / f"job-{job_id}.log").read_text()
+        cached = OtherPrSetupRed._FIXTURE_CACHE.get(job_id)
+        if cached is None:
+            job = json.loads((OTHER_PR_SETUP_FIXTURES / f"job-{job_id}.json").read_text())
+            log_text = (OTHER_PR_SETUP_FIXTURES / f"job-{job_id}.log").read_text()
+            cached = (job, log_text)
+            OtherPrSetupRed._FIXTURE_CACHE[job_id] = cached
+        return copy.deepcopy(cached[0]), cached[1]
 
     def file(self, changed):
         """The compare entry of CHANGED: a path (a file the PR modifies, as GitHub serves one) or the entry itself."""
@@ -19147,7 +19316,7 @@ class OtherPrSetupRed(unittest.TestCase):
         yaml = excuse.yaml_module()
 
         def step(text):
-            steps = yaml.safe_load(text)["jobs"]["mac-ios-e2e"]["steps"]
+            steps = _fast_yaml_load(text)["jobs"]["mac-ios-e2e"]["steps"]
             return next(spec["run"] for spec in steps if spec.get("name") == "Install build prerequisites")
         recorded = step((OTHER_PR_SETUP_FIXTURES / "ios-e2e.yml").read_text())
         self.assertEqual(recorded, step((ROOT / self.PATH).read_text()))
@@ -19288,7 +19457,7 @@ class OtherPrSetupRed(unittest.TestCase):
         steps = sorted(job["steps"], key=lambda step: step["number"])
         was = next(step for step in steps if step["conclusion"] == "failure")
         to = next(step for step in steps if step["name"] == to_step)
-        declared = excuse.yaml_module().safe_load((OTHER_PR_SETUP_FIXTURES / "ios-e2e.yml").read_text())
+        declared = _cached_workflow_doc(OTHER_PR_SETUP_FIXTURES / "ios-e2e.yml")
         specs = {spec["name"]: spec for spec in declared["jobs"][job["name"]]["steps"]}
 
         def header(name):
@@ -19862,7 +20031,7 @@ class SetupOnlyStepsReadNothingUnlisted(unittest.TestCase):
     def test_every_allow_listed_step_lists_what_it_reads(self):
         yaml = excuse.yaml_module()
         for path, steps in excuse.SETUP_ONLY_STEPS.items():
-            jobs = yaml.safe_load((ROOT / path).read_text())["jobs"]
+            jobs = _cached_workflow_doc(ROOT / path)["jobs"]
             for job_id, job in jobs.items():
                 declared = [step.get("name") for step in job.get("steps") or []]
                 for k, step in enumerate(job.get("steps") or []):
@@ -20556,5 +20725,251 @@ _SUPERSEDED_BY_CMUX_INFRA_MAIN = (
 for _cls, _name in _SUPERSEDED_BY_CMUX_INFRA_MAIN:
     setattr(globals()[_cls], _name, unittest.skip("pins pre-cmux-infra-main behavior of base_red_excuse.py")(getattr(globals()[_cls], _name)))
 
+# Heaviest classes scheduled first (LPT) in the parallel __main__ runner so no single worker is a tail straggler.
+_HEAVY_CLASS_PRIORITY = {
+    "OtherPrSetupRed": 1,
+    "OtherPrPeerVerdict": 2,
+    "PackageFixedOnBase": 3,
+    "PrLogPatternsScale": 4,
+    "FailedViewIsTheOnlyReader": 5,
+    "AlignedStartsIsLinear": 6,
+    "Excusing": 7,
+    "GuardJobsFollowTheWorkflows": 8,
+    "SuperlinearShrinkIsNotATimingVerdict": 9,
+    "WorkflowRedStatusesHaveAReader": 10,
+    "SourceReads": 11,
+    "StepOwnership": 12,
+}
+
+
+def _run_parallel_work_item(item):
+    """Execute one work item in a forked worker and return standard unittest outcome records."""
+    kind = item[0]
+    if kind == "scanner_chunk":
+        names, check_view = item[1], item[2]
+        fails, errs, view_fail = _run_scanner_chunk(names, check_view=check_view)
+        suspects = [name for name, _ in fails]
+        return ("scanner_chunk", view_fail, 0, suspects, errs, 0, 0, 0)
+    if kind == "adversarial_entry":
+        label = item[1]
+        try:
+            suspects = [label] if _check_one_adversarial(label) else []
+            return ("adversarial_entry", None, 0, suspects, [], 0, 0, 0)
+        except Exception:
+            return ("adversarial_entry", None, 0, [], [(label, traceback.format_exc())], 0, 0, 0)
+
+    # kind == "class": (kind, cls_name, exclude_methods)
+    _, cls_name, exclude_methods = item
+    cls = globals()[cls_name]
+    loader = unittest.defaultTestLoader
+    names = [n for n in loader.getTestCaseNames(cls) if n not in exclude_methods]
+    if not names:
+        return ("class", cls_name, 0, [], [], 0, 0, 0)
+    suite = unittest.TestSuite([cls(n) for n in names])
+    stream = io.StringIO()
+    runner = unittest.TextTestRunner(stream=stream, verbosity=0)
+    result = runner.run(suite)
+    failures = [(result.getDescription(test), err) for test, err in result.failures]
+    errors = [(result.getDescription(test), err) for test, err in result.errors]
+    return (
+        "class",
+        cls_name,
+        result.testsRun,
+        failures,
+        errors,
+        len(result.skipped),
+        len(result.expectedFailures),
+        len(result.unexpectedSuccesses),
+    )
+
+
+def _run_parallel_main() -> int:
+    t0 = time.perf_counter()
+    workers = min(_available_cpus(), 8)
+    # Keep the parent allocator pristine before fork (no large YAML/log pre-allocations that could
+    # shift glibc's dynamic M_MMAP_THRESHOLD between N and 4N in linear-scaling tests). Workers
+    # populate _WORKFLOW_DOC_CACHE (CSafeLoader) and _HOSTILE_LOG_CACHE lazily in parallel.
+
+    mod = sys.modules[__name__]
+    loader = unittest.defaultTestLoader
+    seen_classes: list[type[unittest.TestCase]] = []
+    for name in dir(mod):
+        obj = getattr(mod, name)
+        if (
+            isinstance(obj, type)
+            and issubclass(obj, unittest.TestCase)
+            and obj is not unittest.TestCase
+            and obj.__module__ == __name__
+        ):
+            if loader.getTestCaseNames(obj):
+                seen_classes.append(obj)
+
+    items = []
+    sharded_extra_tests = 0
+    shard_scanners = not getattr(PrLogReadersScale.test_every_reader_costs_linear_in_the_log, "__unittest_skip__", False)
+    shard_adversarial = not getattr(
+        AdversarialInputsScale.test_every_entry_point_costs_linear_in_adversarial_input, "__unittest_skip__", False
+    )
+
+    # Shard PrLogReadersScale.test_every_reader_costs_linear_in_the_log across the same pool
+    if shard_scanners:
+        scanner_names = list(SCANNERS.keys())
+        sharded_extra_tests += 1
+        n_chunks = min(len(scanner_names), workers * 2)
+        chunk_size = max(1, (len(scanner_names) + n_chunks - 1) // n_chunks)
+        for idx, i in enumerate(range(0, len(scanner_names), chunk_size)):
+            items.append((0, ("scanner_chunk", scanner_names[i:i + chunk_size], idx == 0)))
+
+    # Shard AdversarialInputsScale.test_every_entry_point_costs_linear_in_adversarial_input by entry
+    if shard_adversarial:
+        sharded_extra_tests += 1
+        for label in ADVERSARIAL.keys():
+            items.append((0, ("adversarial_entry", label)))
+
+    for cls in seen_classes:
+        cls_name = cls.__name__
+        exclude: set[str] = set()
+        if cls_name == "PrLogReadersScale" and shard_scanners:
+            exclude.add("test_every_reader_costs_linear_in_the_log")
+        elif cls_name == "AdversarialInputsScale" and shard_adversarial:
+            exclude.add("test_every_entry_point_costs_linear_in_adversarial_input")
+        prio = _HEAVY_CLASS_PRIORITY.get(cls_name, 50)
+        items.append((prio, ("class", cls_name, frozenset(exclude))))
+
+    items.sort(key=lambda pair: pair[0])
+    work = [item for _, item in items]
+
+    total_run = sharded_extra_tests
+    all_failures: list[tuple[str, str]] = []
+    all_errors: list[tuple[str, str]] = []
+    total_skipped = 0
+    total_xfail = 0
+    total_xpass = 0
+
+    scanner_suspects: list[str] = []
+    adversarial_suspects: list[str] = []
+    timing_retry_classes: list[str] = []
+    timing_classes = frozenset(("AlignedStartsIsLinear", "PrLogPatternsScale"))
+    setUpModule()
+    try:
+        _stabilize_linux_malloc()
+        ctx = multiprocessing.get_context("fork")
+        pool = ctx.Pool(processes=workers)
+        try:
+            for kind, tag, ran, fails, errs, sk, xf, xp in pool.imap_unordered(_run_parallel_work_item, work, chunksize=1):
+                if kind == "scanner_chunk":
+                    if tag:
+                        desc = (
+                            "test_every_reader_costs_linear_in_the_log "
+                            f"({__name__}.PrLogReadersScale.test_every_reader_costs_linear_in_the_log)"
+                        )
+                        all_failures.append((desc, tag))
+                    scanner_suspects.extend(fails)
+                    for name, tb in errs:
+                        desc = (
+                            "test_every_reader_costs_linear_in_the_log "
+                            f"({__name__}.PrLogReadersScale.test_every_reader_costs_linear_in_the_log) (reader={name!r})"
+                        )
+                        all_errors.append((desc, tb))
+                    continue
+                if kind == "adversarial_entry":
+                    adversarial_suspects.extend(fails)
+                    for label, tb in errs:
+                        desc = (
+                            "test_every_entry_point_costs_linear_in_adversarial_input "
+                            f"({__name__}.AdversarialInputsScale.test_every_entry_point_costs_linear_in_adversarial_input) "
+                            f"(entry={label!r})"
+                        )
+                        all_errors.append((desc, tb))
+                    continue
+                if fails and tag in timing_classes:
+                    timing_retry_classes.append(tag)
+                    continue
+                total_run += ran
+                all_failures.extend(fails)
+                all_errors.extend(errs)
+                total_skipped += sk
+                total_xfail += xf
+                total_xpass += xp
+        finally:
+            pool.close()
+            pool.join()
+
+        # Quietly re-verify any timing-ratio suspects with zero concurrent workers (eliminates L3/memory-bandwidth flakes).
+        for name in sorted(set(scanner_suspects)):
+            if why := _check_one_scanner(name):
+                desc = (
+                    "test_every_reader_costs_linear_in_the_log "
+                    f"({__name__}.PrLogReadersScale.test_every_reader_costs_linear_in_the_log) (reader={name!r})"
+                )
+                all_failures.append((desc, f"AssertionError: {why}\n"))
+        for label in sorted(set(adversarial_suspects)):
+            for factor, why in _check_one_adversarial(label):
+                desc = (
+                    "test_every_entry_point_costs_linear_in_adversarial_input "
+                    f"({__name__}.AdversarialInputsScale.test_every_entry_point_costs_linear_in_adversarial_input) "
+                    f"(entry={label!r}, factor={factor!r})"
+                )
+                all_failures.append((desc, f"AssertionError: {why}\n"))
+        for tc in sorted(set(timing_retry_classes)):
+            _, _, ran, fails, errs, sk, xf, xp = _run_parallel_work_item(("class", tc, frozenset()))
+            total_run += ran
+            all_failures.extend(fails)
+            all_errors.extend(errs)
+            total_skipped += sk
+            total_xfail += xf
+            total_xpass += xp
+    finally:
+        unittest.doModuleCleanups()
+
+    elapsed = time.perf_counter() - t0
+    out = sys.stderr
+    for desc, err in sorted(all_errors, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"ERROR: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    for desc, err in sorted(all_failures, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"FAIL: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    out.write("-" * 70 + "\n")
+    out.write(f"Ran {total_run} test{'' if total_run == 1 else 's'} in {elapsed:.3f}s\n\n")
+    infos = []
+    ok = not all_failures and not all_errors and not total_xpass
+    if not ok:
+        out.write("FAILED")
+        if all_failures:
+            infos.append(f"failures={len(all_failures)}")
+        if all_errors:
+            infos.append(f"errors={len(all_errors)}")
+    else:
+        out.write("OK")
+    if total_skipped:
+        infos.append(f"skipped={total_skipped}")
+    if total_xfail:
+        infos.append(f"expected failures={total_xfail}")
+    if total_xpass:
+        infos.append(f"unexpected successes={total_xpass}")
+    if infos:
+        out.write(f" ({', '.join(infos)})")
+    out.write("\n")
+    out.flush()
+    return 0 if ok else 1
+
+
 if __name__ == "__main__":
+    if (
+        len(sys.argv) == 1
+        and os.environ.get("TEST_BASE_RED_SERIAL") != "1"
+        and _available_cpus() > 1
+        and len(threading.enumerate()) == 1
+        and hasattr(os, "fork")
+    ):
+        sys.exit(_run_parallel_main())
     unittest.main()
