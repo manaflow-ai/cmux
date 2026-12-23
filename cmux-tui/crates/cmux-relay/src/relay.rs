@@ -446,10 +446,14 @@ impl Relay {
     }
 
     pub fn spawn_cleanup(&self) -> JoinHandle<()> {
+        self.spawn_cleanup_with_tick(Duration::from_secs(1))
+    }
+
+    fn spawn_cleanup_with_tick(&self, tick: Duration) -> JoinHandle<()> {
         let weak = Arc::downgrade(&self.inner);
         let wake = Arc::clone(&self.inner.cleanup_wake);
         tokio::spawn(async move {
-            let mut interval = tokio::time::interval(Duration::from_secs(1));
+            let mut interval = tokio::time::interval(tick);
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
                 let notified = wake.notified();

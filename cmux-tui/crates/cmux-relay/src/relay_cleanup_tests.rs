@@ -20,20 +20,20 @@ fn test_peer(
     (peer, outbound, shutdown_rx)
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn cleanup_loop_parks_when_idle_backs_off_when_passive_and_wakes_on_work_or_drop() {
     let relay = Relay::new(RelayConfig::default()).unwrap();
-    let cleanup = relay.spawn_cleanup();
+    let cleanup = relay.spawn_cleanup_with_tick(Duration::from_millis(20));
 
-    // Empty relay: 10 seconds pass with zero 1 Hz cleanup ticks.
-    tokio::time::sleep(Duration::from_secs(10)).await;
+    // Empty relay: 6 tick periods pass with zero cleanup ticks.
+    tokio::time::sleep(Duration::from_millis(120)).await;
     assert_eq!(
         relay.inner.cleanup_ticks.load(Ordering::Relaxed),
         0,
-        "empty relay must not tick cleanup every second"
+        "empty relay must not tick cleanup periodically"
     );
 
-    // Registering a daemon control wakes cleanup immediately into its 1 Hz sweep.
+    // Registering a daemon control wakes cleanup immediately into its active sweep cadence.
     let (peer, _outbound, _shutdown) = test_peer(1);
     relay
         .register(
@@ -46,12 +46,17 @@ async fn cleanup_loop_parks_when_idle_backs_off_when_passive_and_wakes_on_work_o
         .unwrap();
     assert_eq!(relay.health().await.daemon_slots, 1);
 
-    tokio::time::sleep(Duration::from_secs(3)).await;
-    let active_ticks = relay.inner.cleanup_ticks.load(Ordering::Relaxed);
-    assert!(active_ticks >= 2, "registration must wake cleanup loop into 1 Hz sweeps");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    while relay.inner.cleanup_ticks.load(Ordering::Relaxed) < 2 {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "registration must wake cleanup loop into active sweeps"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 
     // When active state clears but a passive 1-hour lapsed entry remains, cleanup must not spin
-    // at 1 Hz — it sleeps until the passive deadline instead.
+    // on the active tick — it sleeps until the passive deadline instead.
     {
         let mut state = relay.inner.state.lock().await;
         state.controls.clear();
@@ -59,13 +64,13 @@ async fn cleanup_loop_parks_when_idle_backs_off_when_passive_and_wakes_on_work_o
         state.slot_usage.clear();
         state.lapsed.insert("park-slot".to_owned(), Instant::now());
     }
-    tokio::time::sleep(Duration::from_secs(2)).await;
+    tokio::time::sleep(Duration::from_millis(60)).await;
     let passive_base = relay.inner.cleanup_ticks.load(Ordering::Relaxed);
-    tokio::time::sleep(Duration::from_secs(60)).await;
+    tokio::time::sleep(Duration::from_millis(120)).await;
     assert_eq!(
         relay.inner.cleanup_ticks.load(Ordering::Relaxed),
         passive_base,
-        "passive lapsed entry must not cause 1 Hz cleanup ticks"
+        "passive lapsed entry must not cause periodic active cleanup ticks"
     );
 
     // Once passive tables also clear, the loop parks indefinitely with zero ticks.
@@ -74,9 +79,9 @@ async fn cleanup_loop_parks_when_idle_backs_off_when_passive_and_wakes_on_work_o
         state.lapsed.clear();
     }
     relay.inner.cleanup_wake.notify_one();
-    tokio::time::sleep(Duration::from_secs(2)).await;
+    tokio::time::sleep(Duration::from_millis(60)).await;
     let idle_base = relay.inner.cleanup_ticks.load(Ordering::Relaxed);
-    tokio::time::sleep(Duration::from_secs(60)).await;
+    tokio::time::sleep(Duration::from_millis(120)).await;
     assert_eq!(
         relay.inner.cleanup_ticks.load(Ordering::Relaxed),
         idle_base,
@@ -85,7 +90,7 @@ async fn cleanup_loop_parks_when_idle_backs_off_when_passive_and_wakes_on_work_o
 
     // Dropping the relay wakes the parked cleanup task so it exits immediately.
     drop(relay);
-    tokio::time::timeout(Duration::from_secs(1), cleanup)
+    tokio::time::timeout(Duration::from_secs(2), cleanup)
         .await
         .expect("dropping relay must wake and end parked cleanup task")
         .unwrap();
