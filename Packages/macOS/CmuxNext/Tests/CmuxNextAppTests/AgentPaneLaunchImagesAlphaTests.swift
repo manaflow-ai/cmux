@@ -1,11 +1,11 @@
 import AppKit
 import CmuxNextAgentPane
 import CmuxNextBrowserCore
-import CmuxNextDaemon
 import CmuxNextWakeups
 import Foundation
 import Testing
 @testable import CmuxNextApp
+@testable import CmuxNextDaemon
 
 /// The saved page that is the pane's first frame at launch (`AgentPaneLaunchImages`) keeps a
 /// transparent page's clear pixels: the New Tab page over a background image showed the solid
