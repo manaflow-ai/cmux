@@ -42,12 +42,9 @@ impl ParserSignals {
     /// parser that may answer the `OSC 7501 ; ?` support query.
     pub(crate) fn callbacks(&self, clipboard: &ClipboardReads) -> Callbacks {
         Callbacks {
-            on_pty_write: Some(Box::new({
-                let pending = self.pending_responses.clone();
-                move |bytes| {
-                    pending.lock().recover_poison().extend_from_slice(bytes);
-                }
-            })),
+            on_pty_write: Some(Box::new(crate::terminal_replies::queue(
+                self.pending_responses.clone(),
+            ))),
             on_title_changed: Some(Box::new({
                 let title_changed = self.title_changed.clone();
                 move || title_changed.store(true, Ordering::Release)

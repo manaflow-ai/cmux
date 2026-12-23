@@ -179,6 +179,7 @@ mod terminal_loss_cause;
 #[cfg(any(unix, windows))]
 mod terminal_loss_log;
 mod terminal_metadata;
+mod terminal_replies;
 mod terminal_tail;
 mod tree_reply_flight;
 mod tree_reply_text;

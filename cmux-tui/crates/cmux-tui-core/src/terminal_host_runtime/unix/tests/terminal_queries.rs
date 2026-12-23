@@ -194,6 +194,20 @@ fn host_answers_xtwinops_and_in_band_size_queries() {
 }
 
 #[test]
+fn host_sgr_pixel_probe_falls_back_to_cells_without_changing_explicit_modes() {
+    let mut host = QueryHost::new();
+    // A TUI selects SGR cells, then probes for pixels and the cell size.
+    let cursor = host.output(b"\x1b[?1006h\x1b[?10");
+    assert!(host.applied_within_bound(cursor));
+    assert_eq!(
+        host.reply_to(b"16$p\x1b[16t\x1b[?1006$p"),
+        b"\x1b[?1016;0$y\x1b[6;16;8t\x1b[?1006;1$y"
+    );
+    assert_eq!(host.reply_to(b"\x1b[?1016h\x1b[?1016$p"), b"\x1b[?1016;1$y");
+    assert_eq!(host.reply_to(b"\x1b[?1016l\x1b[?1016$p"), b"\x1b[?1016;0$y");
+}
+
+#[test]
 fn host_answers_xtversion_as_ghostty() {
     let mut host = QueryHost::new();
     for query in [&b"\x1b[>q"[..], b"\x1b[>0q"] {
