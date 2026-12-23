@@ -36,6 +36,7 @@ import { bezierAt } from "../../../ui/cubicBezier";
 import { motionMode } from "../../../ui/motion/motionMode";
 import { motionToken } from "../../../ui/motion/motionTokens";
 import { keepTabOnScreen } from "../../../ui/tabReach";
+import { trailingTimer, type TrailingTimer } from "../../../ui/trailingTimer";
 import { useChatVirtualizer } from "../../../ui/useChatVirtualizer";
 import { cssEscape } from "../../../cssEscape";
 import { holdWebSwap } from "../../../pages/shared/webSwap";
@@ -735,8 +736,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   const cancelReserveSettleRef = useRef<(() => void) | undefined>(undefined);
   const markReserveScrolling = useCallback(() => {
     reservePlanner.setScrolling(true);
-    cancelReserveSettleRef.current?.();
-    cancelReserveSettleRef.current = undefined;
+    if (cancelReserveSettleRef.current !== undefined) return;
     const waitForRest = () => {
       const node = scroller.current;
       if (node && userScrollIntent(node).isHeld()) {
@@ -1965,8 +1965,14 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   const newerAskTokenRef = useRef(0);
   const reportRafRef = useRef(0);
   const pendingScrollSyncRafRef = useRef(0);
-  const restTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const postPaintChannelRef = useRef<MessageChannel | null>(null);
+  const postPaintRunRef = useRef<(() => void) | undefined>(undefined);
+  const restTimerRef = useRef<TrailingTimer | undefined>(undefined);
   const placeDueRef = useRef(false);
+  const restAnchorRef = useRef<{
+    onAnchor: typeof onAnchor;
+    currentAnchor: () => ScrollAnchor | null;
+  }>({ onAnchor, currentAnchor: () => null });
   const foldOpeningRef = useRef(false);
 
   const readTurnEnd = useCallback((before: TurnRows, next: TurnRows) => {
@@ -2081,6 +2087,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     reportRafRef.current = 0;
     cancelAnimationFrame(pendingScrollSyncRafRef.current);
     pendingScrollSyncRafRef.current = 0;
+    postPaintRunRef.current = undefined;
     olderAsk.reset();
     cancelReserveSettleRef.current?.();
     cancelReserveSettleRef.current = undefined;
@@ -2841,12 +2848,14 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         minimapPlaced.current?.(landed > 0 || end === 0 ? landed : end);
         if (onAnchor) {
           placeDueRef.current = true;
-          if (restTimerRef.current !== undefined) clearTimeout(restTimerRef.current);
-          restTimerRef.current = setTimeout(() => {
-            restTimerRef.current = undefined;
-            placeDueRef.current = false;
-            onAnchor(followingRef.current ? null : currentAnchor());
-          }, ANCHOR_REST_MS);
+          if (!restTimerRef.current) {
+            restTimerRef.current = trailingTimer(() => {
+              placeDueRef.current = false;
+              const { onAnchor: save, currentAnchor: read } = restAnchorRef.current;
+              save?.(followingRef.current ? null : read());
+            });
+          }
+          restTimerRef.current.push(ANCHOR_REST_MS);
         }
       }
       if (focused) focusComposer?.();
@@ -2857,7 +2866,6 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       onFollowingChange,
       onFollowingAnchor,
       onAnchor,
-      currentAnchor,
       virtualApi,
       box.height,
       reservePlanner,
@@ -2950,10 +2958,22 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       reportRafRef.current = 0;
       cancelAnimationFrame(pendingScrollSyncRafRef.current);
       pendingScrollSyncRafRef.current = 0;
-      if (restTimerRef.current !== undefined) clearTimeout(restTimerRef.current);
+      postPaintRunRef.current = undefined;
+      if (postPaintChannelRef.current) {
+        postPaintChannelRef.current.port1.onmessage = null;
+        postPaintChannelRef.current.port1.close?.();
+        postPaintChannelRef.current.port2.close?.();
+        postPaintChannelRef.current = null;
+      }
+      placeDueRef.current = false;
+      restTimerRef.current?.stop();
     },
     [stopListGlide],
   );
+
+  useLayoutEffect(() => {
+    restAnchorRef.current = { onAnchor, currentAnchor };
+  });
 
   useEffect(() => {
     if (!pendingScroll) scheduleVisibleReport();
@@ -3161,12 +3181,14 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
 
       if (readerMoved && onAnchor) {
         placeDueRef.current = true;
-        if (restTimerRef.current !== undefined) clearTimeout(restTimerRef.current);
-        restTimerRef.current = setTimeout(() => {
-          restTimerRef.current = undefined;
-          placeDueRef.current = false;
-          onAnchor(followingRef.current ? null : currentAnchor());
-        }, ANCHOR_REST_MS);
+        if (!restTimerRef.current) {
+          restTimerRef.current = trailingTimer(() => {
+            placeDueRef.current = false;
+            const { onAnchor: save, currentAnchor: read } = restAnchorRef.current;
+            save?.(followingRef.current ? null : read());
+          });
+        }
+        restTimerRef.current.push(ANCHOR_REST_MS);
       }
     },
     [
@@ -3186,7 +3208,6 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       checkOlder,
       maybeFetchNewer,
       onAnchor,
-      currentAnchor,
       adapter,
       applySubpixelLift,
       clearLiveTailSettle,
@@ -3230,11 +3251,17 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         scroller.current?.ownerDocument.defaultView as (Window & { MessageChannel?: typeof MessageChannel }) | null
       )?.MessageChannel;
       if (typeof Channel === "function") {
-        const ch = new Channel();
-        ch.port1.onmessage = () => {
-          ch.port1.close();
-          checkAfterPaint();
-        };
+        let ch = postPaintChannelRef.current;
+        if (!ch) {
+          ch = new Channel();
+          ch.port1.onmessage = () => {
+            const run = postPaintRunRef.current;
+            postPaintRunRef.current = undefined;
+            run?.();
+          };
+          postPaintChannelRef.current = ch;
+        }
+        postPaintRunRef.current = checkAfterPaint;
         ch.port2.postMessage(null);
       } else {
         checkAfterPaint();
@@ -3343,8 +3370,12 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     const onNativeWheel = (event: WheelEvent) => {
       if (railOwnsWheel(event)) return;
       inputHandlersRef.current.stopListGlide();
-      const clientH = el.clientHeight;
-      const px = wheelPixels(event, clientH);
+      const trackedH = boxMeasuredRef.current && boxHeightRef.current > 0 ? boxHeightRef.current : 0;
+      let clientH = trackedH;
+      const px =
+        event.deltaMode === 2
+          ? wheelPixels(event, clientH > 0 ? clientH : (clientH = el.clientHeight))
+          : wheelPixels(event, 0);
       // Horizontal drift (`deltaY === 0`) neither advances nor resets upward scroll accumulation.
       if (px === 0) return;
       resizingUntilRef.current = 0;
@@ -3353,7 +3384,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       adapter.noteMove(true);
       pageScrollQuiet()?.scrolled();
       markReserveScrolling();
-      const viewH = clientH > 0 ? clientH : lastClientSizeRef.current.h;
+      const viewH =
+        clientH > 0 ? clientH : lastClientSizeRef.current.h > 0 ? lastClientSizeRef.current.h : el.clientHeight;
       if (px < 0) {
         scrollIntentDirRef.current = "up";
         readerDownAtRef.current = undefined;
