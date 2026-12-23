@@ -17,6 +17,16 @@ import UIKit
         for _ in 0..<turns { RunLoop.current.run(until: Date().addingTimeInterval(0.03)) }
     }
 
+    /// Turns the run loop until the clock's state is `showing`, then settles: a tab switch lands
+    /// when it lands, and a fixed 150 ms read it before it had on a slow runner (cmux#86106).
+    private func settle(showing: Bool) {
+        let deadline = Date().addingTimeInterval(20)
+        while SurfaceMinuteClock.workspaces.isShowing != showing, Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.03))
+        }
+        settle()
+    }
+
     /// How many times the page and its rows were rebuilt.
     private func redrawn(_ counts: [String: Int]) -> Int {
         (counts["ws.list.body"] ?? 0) + (counts["ws.row.body"] ?? 0)
@@ -47,7 +57,7 @@ import UIKit
             MinuteClock.shared.tick(at: minute)
             settle()
         }
-        settle()
+        settle(showing: true)
         #expect(SurfaceMinuteClock.workspaces.isShowing, "the list on screen holds its clock")
 
         // Showing: the list's times follow the tick (the page reads the clock for its filter and
@@ -59,7 +69,7 @@ import UIKit
 
         // Another tab is selected: the list is alive and off screen, and a tick rebuilds nothing of it.
         tabs.selectedIndex = 1
-        settle()
+        settle(showing: false)
         #expect(!SurfaceMinuteClock.workspaces.isShowing, "a list in a tab that is not selected still holds its clock")
         _ = probe.takeCounts()
         tick()
@@ -70,7 +80,7 @@ import UIKit
 
         // Selected again: the times are the clock's at once.
         tabs.selectedIndex = 0
-        settle()
+        settle(showing: true)
         #expect(SurfaceMinuteClock.workspaces.isShowing)
         #expect(SurfaceMinuteClock.workspaces.now == minute, "the list came back with the times it left with")
         let back = probe.takeCounts()
