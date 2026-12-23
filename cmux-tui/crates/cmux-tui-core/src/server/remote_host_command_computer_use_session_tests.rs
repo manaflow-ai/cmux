@@ -58,8 +58,23 @@ fn iphone_mirroring_is_the_verified_apps_only_and_names_a_known_op() {
 
 #[test]
 fn iphone_bluetooth_is_the_verified_apps_only_and_names_a_known_op() {
-    for op in ["start", "connect", "write", "capture", "capture_watch"] {
+    let ops = [
+        "start",
+        "connect",
+        "write",
+        "capture",
+        "capture_watch",
+        "camera_status",
+        "camera_request",
+    ];
+    for op in ops {
         assert!(computer_use_iphone_bluetooth(&caller(true), &json!({ "op": op })).is_ok());
+    }
+    // The Camera ask pops macOS's dialog: the verified app only (the app asks for an agent's
+    // first iPhone Use action and for the person's Allow Camera).
+    for op in ["camera_status", "camera_request"] {
+        let refused = computer_use_iphone_bluetooth(&caller(false), &json!({ "op": op }));
+        assert_eq!(refused.unwrap_err().code, ORIGIN_FORBIDDEN);
     }
     let connect = json!({"op": "connect", "address": "AA:BB:CC:DD:EE:FF"});
     let refused = computer_use_iphone_bluetooth(&caller(false), &connect).unwrap_err();

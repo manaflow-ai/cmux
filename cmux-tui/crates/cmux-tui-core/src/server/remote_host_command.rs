@@ -411,11 +411,17 @@ fn own_iphone_bluetooth(
 /// Use's own policy first.
 fn computer_use_iphone_bluetooth(caller: &Caller, params: &Value) -> Result<(), RemoteRefused> {
     let op = params.get("op").and_then(Value::as_str).unwrap_or_default();
-    if !matches!(op, "start" | "connect" | "write" | "capture" | "capture_watch") {
+    // The capture ops are the worker's own list, so a new one (camera_status and camera_request
+    // were refused here, 2026-12-22: the app never learned Camera was unanswered and never asked)
+    // reaches the worker without a second edit.
+    let capture = cmux_computer_use::iphone_capture::OPS;
+    if !matches!(op, "start" | "connect" | "write") && !capture.contains(&op) {
         return Err(RemoteRefused {
             code: "bad_request",
-            message: "computer_use.iphone_bluetooth op is start, connect, write, capture or capture_watch"
-                .into(),
+            message: format!(
+                "computer_use.iphone_bluetooth op is start, connect, write, {}",
+                capture.join(", ")
+            ),
         });
     }
     if !caller.verified_app {
