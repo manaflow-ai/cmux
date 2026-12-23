@@ -261,7 +261,6 @@ test("a clip sent with no frame has the one the host reads of it, once the reade
   ]);
   await pane.press(row().id, "near");
   const id = `${path}:poster`;
-  while (row().asks) await pane.settle(1);
   expect(tile()).toMatchObject([{ id, w: 213, h: 160, time: "0:12" }]);
   const [answer] = await pane.pictures([id]);
   expect(answer!.pic.data).toBe(jpeg);
