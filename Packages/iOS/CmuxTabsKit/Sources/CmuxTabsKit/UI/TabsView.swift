@@ -175,7 +175,10 @@ struct TabsScreen<Source: TabsDataSource>: View {
     @State private var cardSwipes = CardSwipeState()
     /// What the grid's cards and controls do, set again on every run of this body: the grid keeps
     /// forwarding closures into it, so it need not run again to have this run's (`TabOverview.==`).
-    @State private var overviewActions = OverviewActions()
+    /// Held weakly here (`OverviewActionsRef`): the grid's view owns the box, and the box's closures
+    /// hold this screen, so the screen's own state holding it was a cycle that a run after the
+    /// disappear (a pop on its way, a change while a page covers the screen) made for good.
+    @State private var overviewActions = OverviewActionsRef()
     /// Tab the zoom shows: the active tab, a tapped card, or a created tab.
     @State private var zoomTabId: String?
     /// The grid's scroll offset and content origin, written on every scroll
@@ -701,9 +704,6 @@ struct TabsScreen<Source: TabsDataSource>: View {
             zoomDriver.onHeadingToPage = nil
             zoomDriver.onTurnedBackToOverview = nil
             zoomDriver.onReducedMotionCut = nil
-            // The grid's action box is `@State` too, and its closures hold this screen: let go of
-            // them (the next run of the body fills the box again).
-            overviewActions.clear()
         }
         #if DEBUG
         // Screenshot harness: use the same action and menu as a toolbar tap, once the page has
@@ -874,7 +874,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
 
     /// This run's grid actions, in the box the grid forwards to (`overviewActions`).
     private func bindOverviewActions() -> OverviewActions {
-        let actions = overviewActions
+        let actions = overviewActions.box ?? OverviewActions()
+        overviewActions.box = actions
         actions.select = { closeOverview(selecting: $0) }
         actions.close = { id in await closeFromGrid(id) }
         actions.newTab = newTabFromOverview
@@ -2280,18 +2281,14 @@ final class OverviewActions {
     var scrolling: (Bool) -> Void = { _ in }
     var queueSelect: (String) -> Void = { _ in }
     var pressChanged: (String?) -> Void = { _ in }
+}
 
-    /// Every action back to doing nothing: the screen left, and nothing of it stays held here.
-    func clear() {
-        select = { _ in }
-        close = { _ in false }
-        newTab = { _ in }
-        done = {}
-        closeAll = {}
-        scrolling = { _ in }
-        queueSelect = { _ in }
-        pressChanged = { _ in }
-    }
+/// The screen's weak hold on the grid's action box (`TabsScreen.overviewActions`). The grid's view,
+/// which each run hands the box, owns it; the box's closures hold the screen, so they leave with the
+/// grid and never with a state the screen itself keeps.
+@MainActor
+final class OverviewActionsRef {
+    weak var box: OverviewActions?
 }
 
 /// Draws from the zoom's frame (`TabZoomDriver.state`, `progress`, `shown`, `chrome`, `departing`).
