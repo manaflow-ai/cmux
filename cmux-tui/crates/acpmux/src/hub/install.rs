@@ -332,7 +332,7 @@ impl Hub {
             restore_done: tokio::sync::Notify::new(),
             recovery_pending: AtomicBool::new(false),
             parked: StdMutex::new(None),
-            unparked: StdMutex::new(Vec::new()),
+            unparked: StdMutex::new(std::collections::VecDeque::new()),
             unflushed: StdMutex::new(Vec::new()),
             kept_read: AtomicBool::new(false),
             held_read: AtomicBool::new(false),
