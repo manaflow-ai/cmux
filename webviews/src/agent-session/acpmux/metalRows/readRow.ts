@@ -10,12 +10,15 @@ import { agentTone } from "../subagents/agentTones";
 import { callsInk, commandWords, tokensInk } from "./cmdInk";
 import { filePatch } from "./fileChange";
 import type { TakeMarkdown } from "../conversation/markdownReads";
+import type { DrawnPictures } from "../conversation/pictureReads";
 import type { Words } from "./md/replies";
 import type { Translate } from "../i18n";
 import { REPLY, replyOf } from "./laid";
+import { shotsUnder } from "./md/pictures";
 import { detailRows, type CallDetail, outputFold, type OutputText, renderedOutput, resultId } from "./callDetail";
 import type { InputField } from "../conversation/toolInputFields";
-import type { MetalButton, MetalClock, MetalFace, MetalRow } from "./schema";
+import type { Laid } from "./face";
+import type { MetalButton, MetalClock, MetalRow } from "./schema";
 
 const PRESSABLE = "button, summary, a[href]";
 // The hint to run a command in the background is seen only with the pointer on its line (BackgroundHint.tsx).
@@ -32,7 +35,8 @@ const MARKED =
 const OPENED = ".cv-agentmsg__open, .cv-received__body, .cv-received__text, .cv-received__details, .cv-message__note";
 
 /** Cards that are drawn as the page lays them out, whatever they hold. */
-const WHOLE = ".acpmux-btw-note, .cv-agent-pair, .cv-forum-call__thread, .cv-forum-call__hits";
+const WHOLE =
+  ".acpmux-btw-note, .cv-agent-pair, .cv-forum-call__thread, .cv-forum-call__hits, .cv-video-frames, .cv-web-sources";
 
 /** The lines of an opened server call (McpCallRows.tsx) that are drawn as no other `note` is. */
 const NOTES = {
@@ -134,12 +138,10 @@ type Reading = {
   t: Translate;
   /** What each `Markdown` in it was drawn from; without it a card's Markdown is its words. */
   markdown?: { get(host: Element): Parameters<TakeMarkdown>[1] | undefined };
+  /** The pictures of each call's line, by its wrapper. */
+  pictures?: { get(host: Element): DrawnPictures | undefined };
   /** Lays out what `node` draws, without what it opens to (face.ts); undefined where it cannot be. */
-  face?: (
-    node: Element,
-    without: string,
-    press: (node: Element) => string | undefined,
-  ) => { face: MetalFace; above: number } | undefined;
+  face?: (node: Element, without: string, press: (node: Element) => string | undefined) => Laid | undefined;
 };
 
 class Reader {
@@ -189,11 +191,12 @@ class Reader {
     if (!laid) return false;
     // One that shows nothing takes no row.
     if (!laid.face.at.length) return true;
+    laid.face.h += laid.below;
     this.add({
       k: "face",
       ...(label && { label, ...findIn(node, label) }),
       face: laid.face,
-      ...(this.rows.length > 0 && { above: laid.above }),
+      ...((this.rows.length > 0 || laid.above > 0) && { above: laid.above }),
     });
     return true;
   }
@@ -325,6 +328,10 @@ class Reader {
       ...(toggle && pressed && isOpen(pressed) && { open: true as const }),
       ...(node.querySelector(MARKED) && this.face(node)),
     });
+    const drawn = node.parentElement && this.from.pictures?.get(node.parentElement);
+    if (!drawn) return;
+    const { id, open = false } = this.rows.at(-1)!;
+    this.words.push({ ...shotsUnder(id, drawn.sources, drawn.label, open), place: { scope: null } });
   }
 
   /** An opened command's card, drawn with the line over it; false when no line opened it. */

@@ -104,10 +104,10 @@ nonisolated extension AgentPaneMetalPageItem {
         // The live line stands 8 under any row, a block under a bubble.
         case (.live, .text), (.live, .prompt): -8
         case (.live, .line), (.live, .file), (.live, .detail), (.live, .card): 8
-        // An opened call's cards stand 2 under its line, and 8 apart, which the one over keeps.
-        case (.field, .line), (.result, .line), (.found, .line): 2
+        // An opened call's cards stand 2 under its line, and 8 apart, which the one over keeps, as its pictures do.
+        case (.field, .line(shows: false)), (.result, .line(shows: false)), (.found, .line(shows: false)): 2
         // So do the call's machine name over them, and its Raw under them.
-        case (.note, .line) where row.look != nil, (.note, .detail) where row.look != nil: 2
+        case (.note, .line(shows: false)) where row.look != nil, (.note, .detail) where row.look != nil: 2
         default: 0
         }
     }

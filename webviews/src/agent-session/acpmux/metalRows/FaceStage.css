@@ -23,6 +23,11 @@
   letter-spacing: var(--cv-tracking, var(--instrument-type-chat-tracking, 0px));
   -webkit-font-smoothing: antialiased;
 }
+/* The room of the small picture at its end, which the app draws (toolVisualPreview.css). */
+.metal-stage .cv-tool-with-visual[data-visual]::after {
+  content: "";
+  flex: 0 0 34px;
+}
 /* As it is at rest, and at once as it is under the pointer. */
 .metal-stage *,
 .metal-stage *::before,

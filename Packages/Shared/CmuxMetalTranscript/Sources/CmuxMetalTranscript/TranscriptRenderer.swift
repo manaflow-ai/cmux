@@ -419,20 +419,25 @@ final class TranscriptRenderer {
         return (at, max(1, whole(to) - at))
     }
 
-    /// What lies over `picture`, in a block whose top is at `top`: drawn with the pictures, which are over everything else.
-    private func quads(over picture: PlacedPicture, top: Float, held: UInt32, scale: Float, snaps: Bool) -> [QuadInstance] {
+    /// What lies over `picture` of `block`, whose top is at `top`, with the pointer on its control `hovered`: drawn with the pictures, which are
+    /// over everything else.
+    private func quads(over picture: PlacedPicture, of block: LaidBlock, hovered: Int?, top: Float, held: UInt32, scale: Float, snaps: Bool) -> [QuadInstance] {
         picture.over.flatMap { part -> [QuadInstance] in
             switch part {
             case .rect(let rect):
                 let across = Self.pixels(Float(rect.rect.minX) * scale, Float(rect.rect.maxX) * scale, snaps: snaps)
                 let down = Self.pixels((top + Float(rect.rect.minY)) * scale, (top + Float(rect.rect.maxY)) * scale, snaps: snaps)
-                return [QuadInstance(origin: SIMD2(across.at, down.at), size: SIMD2(across.length, down.length), uv: .zero, color: color(rect.color),
-                                     radius: rect.radius * scale, corners: UInt32(rect.corners), kind: 2 | held)]
+                let own = tint(rect.tint, in: block, hovered: hovered), isLine = rect.strokeWidth > 0
+                return [QuadInstance(origin: SIMD2(across.at, down.at), size: SIMD2(across.length, down.length), uv: .zero,
+                                     color: isLine ? color(rect.color) : own ?? color(rect.color), radius: rect.radius * scale, corners: UInt32(rect.corners),
+                                     kind: 2 | held, stroke: isLine ? max(1, rect.strokeWidth * scale) : 0,
+                                     strokeColor: isLine ? own ?? color(rect.strokeColor) : color(rect.strokeColor))]
             case .icon(let icon):
-                guard let entry = atlas.icon(named: icon.name, size: icon.rect.size) else { return [] }
+                guard let entry = atlas.icon(named: icon.name, size: icon.rect.size, outline: icon.outline) else { return [] }
                 return [QuadInstance(origin: SIMD2(Self.whole(Float(icon.rect.minX) * scale), Self.whole((top + Float(icon.rect.minY)) * scale)),
                                      size: SIMD2(Float(entry.width), Float(entry.height)),
-                                     uv: SIMD4(Float(entry.x), Float(entry.y), Float(entry.width), Float(entry.height)), color: color(icon.color), radius: 0,
+                                     uv: SIMD4(Float(entry.x), Float(entry.y), Float(entry.width), Float(entry.height)),
+                                     color: tint(icon.tint, in: block, hovered: hovered) ?? color(icon.color), radius: 0,
                                      corners: 0, kind: 4 | held)]
             case .glyphs(let glyphs):
                 return glyphs.compactMap { glyph in
@@ -441,7 +446,8 @@ final class TranscriptRenderer {
                     guard let entry = atlas.entry(font: glyph.font, glyph: glyph.glyph, subpixel: step) else { return nil }
                     return QuadInstance(origin: SIMD2(at + Float(entry.left), Self.whole((top + glyph.y) * scale) - Float(entry.top)),
                                         size: SIMD2(Float(entry.width), Float(entry.height)),
-                                        uv: SIMD4(Float(entry.x), Float(entry.y), Float(entry.width), Float(entry.height)), color: color(glyph.color),
+                                        uv: SIMD4(Float(entry.x), Float(entry.y), Float(entry.width), Float(entry.height)),
+                                        color: tint(glyph.tint, in: block, hovered: hovered) ?? color(glyph.color),
                                         radius: 0, corners: 0, kind: held)
                 }
             }
@@ -581,7 +587,7 @@ final class TranscriptRenderer {
                 if let texture = pictures[picture.src] {
                     place(texture, in: picture.frame, fills: picture.fills, radius: picture.radius, outline: picture.outline)
                 }
-                for quad in quads(over: picture, top: top, held: faded, scale: scale, snaps: snaps) { imageQuads.append((quad, emptyTexture)) }
+                for quad in quads(over: picture, of: laid, hovered: hovered, top: top, held: faded, scale: scale, snaps: snaps) { imageQuads.append((quad, emptyTexture)) }
             }
         }
         if let notes = overlay.notes { draw(notes, visible, overlay: overlay, scale: scale, snaps: snaps) }

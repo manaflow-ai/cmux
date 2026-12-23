@@ -101,11 +101,13 @@ export function useRightClick(source: RowSource, pictures: Pictures, stage: Stag
   const picturePart = async (press: string, drawn: MetalRow): Promise<Pointed | undefined> => {
     const [, kind, id = ""] = /^(pic|picture):([\s\S]*)$/.exec(press) ?? [];
     if (!kind) return undefined;
-    const picture = await (kind === "pic" ? pictures.shown(id, t) : readPicture(id, drawn.md)).catch(() => undefined);
+    const from = [drawn.md, drawn.pictures];
+    const picture = await (kind === "pic" ? pictures.shown(id, t) : readPicture(id, from)).catch(() => undefined);
     if (!picture) return undefined;
     // A prompt's opens by its own click only.
-    if (kind === "pic" || !openImage) return pictureAt(kind === "pic" ? { ...picture, path: undefined } : picture);
-    return pictureAt(picture, () => void openPicture(id, drawn.md, openImage));
+    const prompts = kind === "pic" && !drawn.pictures?.some((one) => one.id === id);
+    if (prompts || !openImage) return pictureAt(prompts ? { ...picture, path: undefined } : picture);
+    return pictureAt(picture, () => void (kind === "pic" ? pictures.open(id, t, openImage) : openPicture(id, from, openImage)));
   };
 
   return ({ id, at, press, selected }) => {

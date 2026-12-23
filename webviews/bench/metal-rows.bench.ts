@@ -42,6 +42,7 @@ const base: MetalEnv = {
   fork: undefined,
   lay: () => {},
   unread: undefined,
+  previews: undefined,
   actions: {
     turns: { edits: undefined, turns: new Map(), forks: "any" },
     marks: undefined,

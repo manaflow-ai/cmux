@@ -166,8 +166,7 @@ actor AgentPaneMetalPageFeed {
         wanted = nil
         (finds, comments, repaints) = (true, true, true)
         equations = snapshots.equations.layouts
-        let whole = list.whole
-        send(.reset(whole.items, images: whole.images), rows: list.rows)
+        send(.reset(list.items, images: []), rows: list.rows)
     }
 
     private func send(_ change: AgentPaneMetalFeed.Change, rows: [AgentPaneMetalPageRow]) {

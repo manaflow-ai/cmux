@@ -5,6 +5,7 @@
 import { hostGlassPageZoom } from "../../../ui/glass/hostGlass";
 import { firstLine, repeatsLabel } from "../../../ui/titleTooltips";
 import { HEADER_TOGGLE_ATTRIBUTE } from "../conversation/headerToggle";
+import { knownImageSize, type ImageSize } from "../conversation/imageEntries";
 import { menuPartAt, type MenuPart } from "../conversation/menuParts";
 import { isLineRow, type AcpmuxRow } from "../model";
 import { rowKind } from "../virtualTranscriptModel";
@@ -23,7 +24,12 @@ export type FaceOf = {
   without: string;
   /** The press of a button, or of a line that toggles as a whole. */
   press: (node: Element) => string | undefined;
+  /** What the app asks for a picture by, a data URL. */
+  picture: (src: string) => string;
 };
+
+/** `above` its top and `below` its end: the room it keeps there. */
+export type Laid = { face: MetalFace; above: number; below: number };
 
 /** The page's own of a face's spot: its place among the elements of its row, and what a right-click on it is of. */
 export type Spot = { at: number; part?: MenuPart };
@@ -48,6 +54,9 @@ const MIN_PREVIEW = 24;
 
 /** How near a clip's edge words may end: a browser's own words end up to that past their box. */
 const NEAR = 0.5;
+
+/** The paint of a picture, which has none. */
+const OWN = -1;
 
 type Clip = { right: number; dots: boolean };
 type Made = { paint: number; piece: Omit<MetalPiece, "c" | "on">; words?: "selects" | "still" };
@@ -93,6 +102,7 @@ class Drawing {
   constructor(
     private readonly origin: { x: number; y: number },
     private readonly zoom: number,
+    private readonly name: FaceOf["picture"],
     root: Element,
   ) {
     this.range = root.ownerDocument.createRange();
@@ -127,6 +137,7 @@ class Drawing {
     const shown = { ...box, width: Math.min(box.x + box.width, clip.right) - box.x };
     const corner = Math.min(radius(style, box), box.width / 2, box.height / 2);
     this.put(fill, shown, corner > 0 ? { round: round(corner) } : {});
+    if (node instanceof HTMLImageElement) this.picture(node, style, box, clip);
     const ring = edgeOf(style);
     // One that comes only with the pointer is as wide as such rings are.
     const line = ring?.width ?? 1;
@@ -204,6 +215,17 @@ class Drawing {
     }
   }
 
+  private picture(node: HTMLImageElement, style: CSSStyleDeclaration, box: Box, clip: Clip): void {
+    const src = node.getAttribute("src") ?? "";
+    if (!src.startsWith("data:") || box.x + box.width > clip.right + NEAR) return;
+    const corner = Math.max(radius(style, box), cutBy(node));
+    this.put(OWN, style.objectFit === "contain" ? within(box, knownImageSize(src)) : box, {
+      img: this.name(src),
+      ...(style.objectFit === "cover" && { fill: true as const }),
+      ...(corner > 0 && { round: round(Math.min(corner, box.width / 2, box.height / 2)) }),
+    });
+  }
+
   private svg(node: SVGSVGElement, clip: Clip, hole: Hole | undefined): void {
     const box = this.at(node.getBoundingClientRect());
     const seen = box.x + box.width <= clip.right + NEAR;
@@ -256,6 +278,26 @@ function holeOf(style: CSSStyleDeclaration, box: Box): Hole | undefined {
 function radius(style: CSSStyleDeclaration, { width }: Box): number {
   const value = style.borderTopLeftRadius;
   return (Number.parseFloat(value) || 0) * (value.includes("%") ? width / 100 : 1);
+}
+
+/** The corners of a box as large as `node` that cuts it. */
+function cutBy(node: Element): number {
+  const over = node.parentElement;
+  if (!over) return 0;
+  const style = getComputedStyle(over);
+  if (style.overflowX === "visible") return 0;
+  const [own, box] = [node.getBoundingClientRect(), over.getBoundingClientRect()];
+  return Math.abs(own.width - box.width) < 1 && Math.abs(own.height - box.height) < 1
+    ? radius(style, { x: 0, y: 0, width: over.clientWidth, height: over.clientHeight })
+    : 0;
+}
+
+/** Where a picture of `size` is whole in the middle of `box`. */
+function within(box: Box, size: ImageSize | undefined): Box {
+  if (!size) return box;
+  const scale = Math.min(box.width / size.width, box.height / size.height);
+  const [width, height] = [size.width * scale, size.height * scale];
+  return { x: box.x + (box.width - width) / 2, y: box.y + (box.height - height) / 2, width, height };
 }
 
 /** Up to where what is in the box of `style` shows, when it cuts that off. */
@@ -434,8 +476,9 @@ export class Stage {
     return this.known.get(face) ?? [];
   }
 
-  /** What `of`, which is in `host`, draws where it stands in a row of the transcript, and how far under the row's top. */
-  face(of: Element, host: Element, about: FaceOf): { face: MetalFace; above: number } | undefined {
+  /** What `of`, which is in `host`, draws where it stands in a row of the transcript, how far under the row's top, and the room
+   * it keeps under it. */
+  face(of: Element, host: Element, about: FaceOf): Laid | undefined {
     if (!this.node || this.wide() === 0) {
       this.missed = true;
       return undefined;
@@ -475,7 +518,7 @@ export class Stage {
     }
     const box = root.getBoundingClientRect();
     if (box.height <= 0) return undefined;
-    const drawing = new Drawing({ x: column.left, y: box.top }, zoom, root);
+    const drawing = new Drawing({ x: column.left, y: box.top }, zoom, about.picture, root);
     const spots = this.pointed(root, copy, about);
     const order = new Map([...copy.of.keys()].map((node, at) => [node, at]));
     const like = `${copy.like}|${spots.map(({ copy: node }) => order.get(node)).join()}`;
@@ -486,14 +529,16 @@ export class Stage {
       spots.map(({ copy: node }) => node),
     );
     // A spot that does nothing, and changes nothing, is none.
-    const drawn = drawing.made.filter(({ paint }) => rest![paint] || pointed.some((slots) => slots[paint]));
+    const drawn = drawing.made.filter(
+      ({ paint }) => paint === OWN || rest![paint] || pointed.some((slots) => slots[paint]),
+    );
     const kept = spots.filter(
       ({ said }, at) => Object.keys(said).length > 0 || drawn.some(({ paint }) => pointed[at]![paint] !== rest![paint]),
     );
     const slotsOf = kept.map((spot) => pointed[spots.indexOf(spot)]!);
     let last: MetalRect | undefined;
     const at = drawn.map(({ paint, piece, words }): MetalPiece => {
-      const c = rest![paint]!;
+      const c = rest![paint] ?? 0;
       const on = slotsOf.flatMap((slots, spot) => (slots[paint] === c ? [] : [[spot, slots[paint]!] as const]));
       const gap = words ? between(last, piece.r) : "";
       if (words) last = piece.r;
@@ -521,7 +566,11 @@ export class Stage {
         return { at: all.indexOf(of), ...(part && { part }) };
       }),
     );
-    return { face, above: round((box.top - column.top) / zoom) + gapOver(copy.of.get(root)!, root) };
+    return {
+      face,
+      above: round((box.top - column.top) / zoom) + gapOver(copy.of.get(root)!, root),
+      below: Number.parseFloat(getComputedStyle(root).marginBottom) || 0,
+    };
   }
 
   /** What of the copy the pointer can be on, the last over those before it: the whole of it, a line that toggles, each of its

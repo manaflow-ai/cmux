@@ -6,7 +6,7 @@ import Foundation
 /// the column's left edge and the row's top; a colour is a place in the page's own table (``TranscriptPalette/paints``), so another
 /// theme changes that table alone.
 public struct RowFace: Codable, Equatable, Sendable {
-    /// One thing it draws: words (`t`), an icon of the pack (`icon`), an outline (`d`), or a box.
+    /// One thing it draws: words (`t`), an icon of the pack (`icon`), an outline (`d`), a picture (`img`), or a box.
     public struct Piece: Codable, Equatable, Sendable {
         public var r: [Double]
         /// Its colour at rest, and the one it has instead with the pointer on a spot: pairs of a spot's place and a colour's.
@@ -21,7 +21,9 @@ public struct RowFace: Codable, Equatable, Sendable {
         /// SVG path data; how large a step of it is and where its (0, 0) is in `r`; whether it fills by the even-odd rule; and a disc
         /// that is left out of it, by its middle and its radius.
         public var d: String?, o: [Double]?, even: Bool?, hole: [Double]?
-        /// Drawn as a line this wide, along an outline or inside a box's edges. `round`: a box's corners; or that the line has round ends.
+        /// A picture its page hands over by this name (``RichPicture/sent(_:)``), over what comes before it; `fill`: cut to fill its box.
+        public var img: String?, fill: Bool?
+        /// Drawn as a line this wide, along an outline or inside a box's edges. `round`: a box's or a picture's corners; or that the line has round ends.
         public var line: Double?, round: Double?
 
         public init(_ r: [Double], _ c: Int) { self.r = r; self.c = c }

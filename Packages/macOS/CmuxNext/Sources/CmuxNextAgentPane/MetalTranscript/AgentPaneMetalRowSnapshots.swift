@@ -34,7 +34,6 @@ nonisolated final class AgentPaneMetalRowSnapshots: Sendable {
     struct Ready: Sendable {
         var rows: [Row]
         var items: [TranscriptItem]
-        var images: [(String, String)]
     }
 
     private struct State {
@@ -196,8 +195,7 @@ nonisolated final class AgentPaneMetalRowSnapshots: Sendable {
             for file in AgentPaneMetalLaunchTails.newest(in: directory) {
                 guard let kept = Self.read(file) else { continue }
                 equations.take(kept.math ?? [], fonts: kept.fonts ?? [])
-                let whole = AgentPaneMetalPageList(session: kept.session, rows: kept.rows).whole
-                let ready = Ready(rows: kept.rows, items: whole.items, images: whole.images)
+                let ready = Ready(rows: kept.rows, items: AgentPaneMetalPageList(session: kept.session, rows: kept.rows).items)
                 state.withLock { state in
                     state.ready[kept.session] = ready
                     if state.paints[kept.session] == nil { state.paints[kept.session] = Self.painted(kept) }

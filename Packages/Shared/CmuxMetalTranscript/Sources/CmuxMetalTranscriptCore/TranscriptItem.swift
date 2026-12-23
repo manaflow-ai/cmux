@@ -5,7 +5,7 @@ import Foundation
 /// acpmux records, the phone's `ChatTranscriptRows`) onto these; the fixtures make them directly.
 ///
 /// `text` is kept as UTF-8 bytes: a 100 MB answer is never one Swift `String`, and blocks are byte ranges into it.
-public struct TranscriptItem: Sendable {
+public struct TranscriptItem: Sendable, Equatable {
     public enum Role: UInt8, Sendable { case user, assistant }
 
     public enum Kind: UInt8, Sendable {
@@ -47,6 +47,8 @@ public struct TranscriptItem: Sendable {
     public var facts: [Range<Int>] = []
     /// How far in from the column's left it stands, with all it draws.
     public var indent = 0.0
+    /// Of a call's line: what the call returned or wrote. Under it once it is open, and one of them, small, at its end while it is not.
+    public var pictures: [RichPicture] = []
     /// Its first line, or all of it, as its page laid it out: what is drawn in place of the presenter's own drawing of it.
     public var face: RowFace?
 

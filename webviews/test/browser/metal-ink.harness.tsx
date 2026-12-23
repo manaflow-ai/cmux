@@ -49,8 +49,8 @@ import "../../src/agent-session/acpmux/styles.css";
 import "../../src/agent-session/acpmux/conversation/conversation.css";
 
 export type InkEdit = { path: string; from: string | null; to: string };
-/// A reply, a message of the chat `SENDER`, or a file that a call reads.
-export type InkSaid = string | { message: string } | { read: string };
+/// A reply, a message of the chat `SENDER`, a file that a call reads, or a call: what it is, then how it ended.
+export type InkSaid = string | { message: string } | { read: string } | { call: [Record<string, unknown>, Record<string, unknown>] };
 
 const CHAT = { sessionId: "chat-north-bed", title: "Water the north bed", cwd: "/garden", branch: "north" };
 const SENDER = {
@@ -212,6 +212,7 @@ async function turns(edits: InkEdit[], message: string | undefined, replies: Ink
     else if (at > 0) b.prompt("And then?");
     if (typeof reply !== "string" && "read" in reply)
       call(b, `read-${at}`, { title: "Read", kind: "read", rawInput: { file_path: reply.read } }, says("Oaks."));
+    if (typeof reply !== "string" && "call" in reply) call(b, `call-${at}`, ...reply.call);
     b.say(typeof reply === "string" ? reply : "Heard.", { chunks: 1 }).turnEnd();
   });
   const { sessionId, events } = b.build();

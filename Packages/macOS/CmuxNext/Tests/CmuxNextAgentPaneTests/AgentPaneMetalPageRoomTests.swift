@@ -54,7 +54,7 @@ struct AgentPaneMetalPageRoomTests {
     @Test func failedTurnsStandOneRowApart() throws {
         let turns = (1...5).flatMap { [Self.head("t\($0)"), Self.row("f\($0)", "footer")] }
         let shown = Self.row("f6", "footer", ["alone": true, "buttons": [Self.copy]])
-        let at = try Self.places(try Self.list(turns + [Self.head("t6"), shown, Self.head("t7")]).whole.items)
+        let at = try Self.places(try Self.list(turns + [Self.head("t6"), shown, Self.head("t7")]).items)
         let lines = try (1...6).map { try #require(at["t\($0)"]) }
         #expect(zip(lines, lines.dropFirst()).map { $1 - $0 } == [40, 40, 40, 40, 40])
         // The line's middle is 5 over its baseline; the buttons' 40 under it, and the next turn's line 32 under them.
@@ -73,8 +73,8 @@ struct AgentPaneMetalPageRoomTests {
                      Self.row("b", "live", ["label": "Working"])]
         for above in [prompt, said, line, Self.head("a"), Self.head("a", open: true)] {
             for below in under {
-                let bare = try Self.places(try Self.list([above, below]).whole.items)
-                let past = try Self.places(try Self.list([above, Self.row("f", "footer"), below]).whole.items)
+                let bare = try Self.places(try Self.list([above, below]).items)
+                let past = try Self.places(try Self.list([above, Self.row("f", "footer"), below]).items)
                 #expect(bare["b"] != nil && bare == past, "\(above["k"] ?? "") over \(below["k"] ?? ""): \(bare) but \(past) past a footer")
             }
         }
@@ -83,14 +83,14 @@ struct AgentPaneMetalPageRoomTests {
     /// What stands under an edit is drawn again past an empty footer too: a turn's line that opens over it changes its room.
     @Test func anEditReachesTheRowPastAnEmptyFooter() throws {
         var list = try Self.list([Self.head("a"), Self.row("f", "footer"), Self.head("b"), Self.row("end", "end")])
-        let shut = try #require(try Self.places(list.whole.items)["b"])
+        let shut = try #require(try Self.places(list.items)["b"])
         let edit: Json = ["op": "splice", "at": 0, "remove": 1, "rows": [Self.head("a", open: true)]]
         guard case .ops(let ops, _) = list.take(try Self.batch([edit], n: 1, count: 4)), case .splice(let range, let items)? = ops.first else {
             Issue.record("the edit was not taken")
             return
         }
-        #expect(range == 0..<3 && items.map(\.id) == ["a", "f", "b"] && items.map(\.title) == list.whole.items.prefix(3).map(\.title))
-        #expect(try #require(try Self.places(list.whole.items)["b"]) == shut, "the line under an opened one with no work moved")
+        #expect(range == 0..<3 && items.map(\.id) == ["a", "f", "b"] && items.map(\.title) == list.items.prefix(3).map(\.title))
+        #expect(try #require(try Self.places(list.items)["b"]) == shut, "the line under an opened one with no work moved")
     }
 
     /// The gap over a row is the page's own number (webviews metalRows/gaps.ts), whatever the kinds of the two: from React's box
@@ -103,7 +103,7 @@ struct AgentPaneMetalPageRoomTests {
         for (over, left) in foot {
             for gap in [0.0, 8, 24, 37] {
                 func place(_ kind: String, _ fields: Json) throws -> Double {
-                    let at = try Self.places(try Self.list([over, Self.row("b", kind, fields.merging(["above": gap]) { $1 })]).whole.items)
+                    let at = try Self.places(try Self.list([over, Self.row("b", kind, fields.merging(["above": gap]) { $1 })]).items)
                     return try #require(at["b"]) - (try #require(at["a"])) - left - gap
                 }
                 let places = [try place("line", ["label": "Read shed.md", "icon": "tool.read"]), try place("text", ["text": "The shed too."]),
@@ -119,9 +119,9 @@ struct AgentPaneMetalPageRoomTests {
         let prompt = Self.row("a", "prompt", ["text": "Water the beds."]), live = Self.row("b", "live", ["label": "Working", "above": 24])
         let waits = Self.row("n", "note", ["label": "Waiting to be read", "trailing": true, "quiet": true, "above": 8])
         let sent = Self.row("n", "note", ["label": "Sent from the shed", "trailing": true, "above": 4])
-        let bare = try Self.places(try Self.list([prompt, live]).whole.items), over = try Self.places(try Self.list([prompt, waits, live]).whole.items)
+        let bare = try Self.places(try Self.list([prompt, live]).items), over = try Self.places(try Self.list([prompt, waits, live]).items)
         #expect(over["a"] == bare["a"] && over["b"] == bare["b"] && over["n"] != nil, "\(bare) but \(over)")
-        let under = try Self.places(try Self.list([prompt, sent, live]).whole.items)
+        let under = try Self.places(try Self.list([prompt, sent, live]).items)
         #expect(try #require(under["b"]) - (try #require(bare["b"])) == 20)
     }
 
@@ -131,7 +131,7 @@ struct AgentPaneMetalPageRoomTests {
             let fields: Json = gap.map { ["above": $0] } ?? [:]
             let view = try #require(MetalTranscriptNSView(presenter: MacAgentPanePresenter()))
             view.setFrameSize(NSSize(width: 800, height: 600))
-            view.setItems(try Self.list([Self.row("a", "line", ["label": "Read bed.md", "icon": "tool.read"]), Self.row("end", "end", fields)]).whole.items)
+            view.setItems(try Self.list([Self.row("a", "line", ["label": "Read bed.md", "icon": "tool.read"]), Self.row("end", "end", fields)]).items)
             let document = view.surface.document
             for block in 0..<document.blockCount { _ = document.laidBlock(block) }
             return document.totalHeight
@@ -144,7 +144,7 @@ struct AgentPaneMetalPageRoomTests {
     @Test func whatARetryCameToIsNotInTheSentence() throws {
         let error = Self.row("e", "error", ["label": "The model is busy.", "word": "Failed again after retrying", "text": "529",
                                             "buttons": [["id": "again", "label": "Try again", "primary": true]]])
-        let title = try #require(try Self.list([error]).whole.items.first).title
+        let title = try #require(try Self.list([error]).items.first).title
         #expect(title.contains("The model is busy.") && title.contains("Failed again after retrying") && !title.contains("\n"))
     }
 

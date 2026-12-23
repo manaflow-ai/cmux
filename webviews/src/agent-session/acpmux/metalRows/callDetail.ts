@@ -9,8 +9,8 @@ import type { MetalButton, MetalRow } from "./schema";
 export type CallDetail = {
   /** Each argument in the order it came, under one heading. */
   input?: { head: string; fields: readonly InputField[] };
-  /** The heading over what came back, and that; a hook's refusal may have no text. */
-  output?: { head: string; copy?: MetalButton } & OutputText;
+  /** The heading over what came back, which stands alone without one, and that; a hook's refusal may have no text. */
+  output?: { head?: string; copy?: MetalButton } & OutputText;
 };
 
 /** What a call printed or answered, and how it is drawn. */

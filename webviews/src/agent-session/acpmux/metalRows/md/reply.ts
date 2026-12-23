@@ -16,18 +16,19 @@ import { ReplyScan } from "../../conversation/replyScan";
 import type { ReferenceScope } from "../../conversation/bareReferences";
 import { readBlock, readCall, type CallPart } from "./blocks";
 import { readFound, type FoundPart } from "./found";
+import { readShots, type ShotsPart } from "./pictures";
 import { readBand, readLine, type PromptContent, type PromptPart } from "./prompt";
 import { Reading, type MarkdownEnv } from "./reading";
 import type { MetalBand, MetalBlock } from "./schema";
 import type { At } from "./spans";
 
-/** Markdown, or the `content` of a prompt, of which `text` is what a copy writes, of what a call found, or of its card. */
-export type Source = DrawnMarkdown & { content?: readonly (PromptContent[number] | FoundPart | CallPart)[] };
+/** Markdown, or the `content` of a prompt, of which `text` is what a copy writes, of what a call found, of its card or its pictures. */
+export type Source = DrawnMarkdown & { content?: readonly (PromptContent[number] | FoundPart | CallPart | ShotsPart)[] };
 export type ReplySource = Source & { env: MarkdownEnv };
 
 /** A block to read; one of a Markdown part has the part's options and folders. `key`: its place, when that is not its index. */
 type Placed = { key?: string; block: MdBlock | Part; opts?: InlineOptions; folders?: string };
-type Part = PromptPart | FoundPart | CallPart;
+type Part = PromptPart | FoundPart | CallPart | ShotsPart;
 
 type Read = { out: MetalBlock[]; reading: Reading; opts: InlineOptions; arriving: boolean; folders: string };
 
@@ -226,7 +227,7 @@ export class Reply {
   }
 }
 
-const PARTS: ReadonlySet<string> = new Set(["line", "band", "ready", "peek", "hits", "card"]);
+const PARTS: ReadonlySet<string> = new Set(["line", "band", "ready", "peek", "hits", "card", "shots"]);
 const isPart = (block: Placed["block"]): block is Part => PARTS.has(block.type);
 
 function readPart(part: Part, at: At, { row, path }: { row: string; path: string }): MetalBlock[] {
@@ -235,6 +236,8 @@ function readPart(part: Part, at: At, { row, path }: { row: string; path: string
       return [readCall(part, at, row, path)];
     case "line":
       return [readLine(part, at)];
+    case "shots":
+      return [{ b: "i", items: readShots(part, at) }];
     case "band":
       return readBand(part, at);
     case "ready":

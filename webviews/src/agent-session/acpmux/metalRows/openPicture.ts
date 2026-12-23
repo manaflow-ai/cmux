@@ -9,7 +9,7 @@ import type { MetalPicture } from "./md/schema";
 
 type Open = NonNullable<ContextType<typeof ImageViewerContext>>;
 
-/** The picture with `src` in a Markdown's blocks, wherever it stands: in a line, a row of them, a list, a quote. */
+/** The picture with `src` in what a row draws, wherever it stands: in a line, a row of them, a list, a quote, under a call. */
 function pictureIn(md: unknown, src: string): MetalPicture | undefined {
   if (typeof md !== "object" || md === null) return undefined;
   if ("src" in md && md.src === src) return md as MetalPicture;
@@ -22,7 +22,7 @@ function pictureIn(md: unknown, src: string): MetalPicture | undefined {
 
 export type ReadPicture = { src: string; alt: string; path?: string };
 
-/** The bytes of the picture `src` of a Markdown's blocks, and its words. A clip plays where it is, and has none. */
+/** The bytes of the picture `src` of what a row draws, and its words. A clip plays where it is, and has none. */
 export async function readPicture(src: string, md: unknown): Promise<ReadPicture | undefined> {
   const { alt = "", path, kind } = pictureIn(md, src) ?? {};
   if (kind) return undefined;

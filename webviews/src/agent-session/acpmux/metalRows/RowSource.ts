@@ -29,6 +29,7 @@ import { Equations } from "./equations";
 import { Notes, type Noted, type ShownNote } from "./notes";
 import { spaced, under, type Older, type Spaced } from "./gaps";
 import { withBox } from "./laid";
+import { shotsOf } from "./md/pictures";
 import { Replies, type Words } from "./md/replies";
 import type { Reply } from "./md/reply";
 import { isBubble, projectRow } from "./projectRow";
@@ -58,6 +59,8 @@ const SLICE_MS = 1;
 const BACKLOG = 2;
 /** Captured rows kept mounted, newest first: their clocks, buttons and local state stay live. */
 export const MOUNTED_CAPTURES = 12;
+/** Those the reader pressed last stay so too, wherever they are: what a press changed may be in their components alone. */
+const HELD = 4;
 /** Transcript rows from the end they are looked for in. */
 const MOUNTED_WITHIN = 200;
 
@@ -137,6 +140,7 @@ export class RowSource {
   private readonly unread = new Map<string, Capture>();
   private wanted: readonly Capture[] = [];
   private live: ReadonlySet<string> = new Set();
+  private held: readonly string[] = [];
   private rows: readonly AcpmuxRow[] = [];
   /** The rows the pieces were made of, the last pieces the last rows (older ones may not have theirs yet). */
   private known: readonly AcpmuxRow[] = [];
@@ -383,6 +387,12 @@ export class RowSource {
     return undefined;
   }
 
+  /** Mounts `capture`, whose row the reader pressed. */
+  hold({ capture }: Capture): void {
+    this.held = [capture, ...this.held.filter((key) => key !== capture)].slice(0, HELD);
+    this.want();
+  }
+
   /** The transcript's row that `drawn` is a line of. */
   rowOf({ id, row = id }: MetalRow): AcpmuxRow | undefined {
     return this.byId.get(row)?.row;
@@ -405,6 +415,7 @@ export class RowSource {
   press(id: string, action: string, from?: AppRect): Capture | Copying | void {
     if (action === NEAR) {
       this.replies.near(id);
+      this.replies.near(shotsOf(id));
       return undefined;
     }
     const card = action === WRAP && this.list.find(id);
@@ -640,6 +651,10 @@ export class RowSource {
         if (over.length) row.over = over;
         if (reply.asks) row.asks = true;
       }
+      const shots = replies?.get(shotsOf(drawn.id));
+      const [pictures] = shots?.md ?? [];
+      if (pictures?.b === "i" && pictures.items.length) row.pictures = pictures.items;
+      if (shots?.asks) row.asks = true;
       const old = kept.get(row.id);
       return old && sameRow(old, row) ? old : row;
     });
@@ -829,6 +844,11 @@ export class RowSource {
     const first = Math.max(0, this.pieces.length - MOUNTED_WITHIN);
     for (let at = this.pieces.length - 1; at >= first && newest.length < MOUNTED_CAPTURES; at -= 1)
       for (const part of this.pieces[at]!.drawn.parts) if (isCapture(part)) newest.push(part);
+    for (const key of this.held) {
+      const piece = this.byCapture.get(key);
+      const part = piece?.laid && piece.drawn.parts.find((one) => isCapture(one) && one.capture === key);
+      if (part && isCapture(part) && !newest.includes(part)) newest.push(part);
+    }
     this.live = new Set(newest.map((one) => one.capture));
     this.mount(newest);
     if (this.backlog().length) this.soon();

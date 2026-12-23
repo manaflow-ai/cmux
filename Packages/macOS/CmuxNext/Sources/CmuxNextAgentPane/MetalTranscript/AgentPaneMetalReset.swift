@@ -12,7 +12,7 @@ extension MetalTranscriptNSView {
         let document = surface.document
         let old = document.items
         if !old.isEmpty, items.count >= old.count, zip(old, items).allSatisfy({ $0.id == $1.id }) {
-            for index in old.indices where !Self.same(old[index], items[index]) { replaceItem(at: index, with: items[index]) }
+            for index in old.indices where old[index] != items[index] { replaceItem(at: index, with: items[index]) }
             if items.count > old.count { append(Array(items[old.count...])) }
             return
         }
@@ -39,11 +39,6 @@ extension MetalTranscriptNSView {
             surface.selection = TranscriptSelection(anchor: anchor, focus: focus)
         }
         setNeedsRedraw()
-    }
-
-    private static func same(_ a: TranscriptItem, _ b: TranscriptItem) -> Bool {
-        a.id == b.id && a.kind == b.kind && a.role == b.role && a.status == b.status && a.title == b.title
-            && a.imageSize == b.imageSize && a.text == b.text
     }
 }
 #endif

@@ -100,7 +100,7 @@ struct AgentPaneMetalPageMarkdownTests {
             presenter.footRoom = chat.side.footRoom
             let whole = try #require(MetalTranscriptNSView(presenter: presenter))
             whole.setFrameSize(chat.side.view.frame.size)
-            whole.setItems(list.whole.items)
+            whole.setItems(list.items)
             let drawn = chat.document, fresh = whole.surface.document
             #expect(drawn.blockCount == fresh.blockCount, "post \(step)")
             for index in 0..<min(drawn.blockCount, fresh.blockCount) {

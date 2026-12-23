@@ -11,6 +11,8 @@ public struct RichPicture: Sendable, Equatable {
         case card
         /// It loads on a click on `press`.
         case load
+        /// There is none: only its room is kept.
+        case gone
     }
 
     /// What its host loads it by, and what its texture goes by. Empty: there is nothing to load.

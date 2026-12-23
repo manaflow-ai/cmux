@@ -22,6 +22,9 @@ import { WithFacts } from "../chips/FactsHoverCard";
 /// The sites the closed line names before "+N", the pages from any other site.
 const NAMED = 3;
 
+/// The lists that are open, by what they are of: such a list is still open once its row is drawn anew.
+const opened = new WeakSet<readonly WebSource[]>();
+
 const open = (url: string) => void callChipHost("browser.openIn", { url, browserId: "cmux" }).catch(() => undefined);
 
 /// The page's site icon in a fixed 14px slot: cmux's favicon when it has one, else the globe.
@@ -90,7 +93,7 @@ export const WebSources = memo(function WebSources({
   fetched?: WebSource;
 }) {
   const t = useT();
-  const [shown, setShown] = useState(false);
+  const [shown, setShown] = useState(() => opened.has(sources));
   const listId = useId();
   if (fetched) return <WebPageCard page={fetched} />;
   if (!sources.length) return null;
@@ -102,7 +105,11 @@ export const WebSources = memo(function WebSources({
         className="cv-web-sources__chip"
         aria-expanded={shown}
         aria-controls={shown ? listId : undefined}
-        onClick={() => setShown((value) => !value)}
+        onClick={() => {
+          if (shown) opened.delete(sources);
+          else opened.add(sources);
+          setShown(!shown);
+        }}
       >
         <span className="cv-web-sources__label">{t("tools.webSources")}</span>
         <span className="cv-web-sources__hosts">

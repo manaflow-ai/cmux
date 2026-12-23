@@ -1,6 +1,7 @@
 // A run of calls and thoughts as the lines ToolRows (conversation/TurnRows.tsx) draws, by the same model
 // functions: the groups, the folded runs, which are open, and each line's words. An entry with a card
 // of its own (a sent message, an MCP call, a dispatch) is read from its component instead.
+import { createElement } from "react";
 import { toolFiles } from "../diff";
 import type { AcpmuxActivity, AcpmuxRow } from "../model";
 import { stripsEnvelopeImages, toolImages } from "../toolImages";
@@ -45,12 +46,15 @@ import { isMixedToolRun, mainToolRunCategory, toolRunSummary } from "../conversa
 import { callDisclosureKey, callDisclosureKeys, type DisclosureLinks } from "../conversation/transcriptDisclosureModel";
 import { groupDisclosureKey, runDisclosureKey, runLinks, thoughtIds } from "../conversation/turnRowsModel";
 import { stripAnsi, outputTail } from "../conversation/toolOutputModel";
+import { fetchedPage, webSources, withoutLinks } from "../conversation/webSourceList";
+import { WebSources } from "../conversation/WebSources";
 import { writeCall } from "../conversation/writeLabelModel";
 import { detailRows, resultId, type CallDetail, outputFold, renderedOutput } from "./callDetail";
-import { isCapture, lineDisclosure, TOGGLE, type Drawn, type MetalEnv, type Tool, disclosure } from "./drawn";
+import { isCapture, lineDisclosure, TOGGLE, type Capture, type Drawn, type MetalEnv, type Tool, disclosure } from "./drawn";
 import { commandWords } from "./cmdInk";
 import { counts, fileRow } from "./fileChange";
 import { foundCard, foundRow, type Found } from "./foundCard";
+import { shotsUnder } from "./md/pictures";
 import type { MetalRow } from "./schema";
 
 const GROUP_ICONS: Record<ToolGroupKind, string> = {
@@ -83,9 +87,6 @@ const ALL = "all";
 /** The action of a press on the page a call serves (schema.ts `MetalMarks`). */
 const PAGE = "page";
 
-/** A picture over this many characters stays on the page. */
-const IMAGE_CHARS = 1_500_000;
-
 type Around = readonly string[];
 
 /** What a line opens to, worked out only while it is open: on the line itself, or as rows under it. */
@@ -94,7 +95,9 @@ type Under = { under: CallDetail; copies?: string };
 
 /** A call's line but for its words: `find` is what Find reads of them, `closed` only while the line is. */
 type LineLook = {
-  image?: string;
+  images?: readonly string[];
+  /** It opens to nothing: its picture is only the small one at its end. */
+  shut?: boolean;
   changed?: string[];
   hasDiff?: boolean;
   find?: MetalRow["find"];
@@ -107,6 +110,9 @@ const place = (label: string, words: string): MetalRow["find"] => {
   const at = words ? label.indexOf(words) : -1;
   return at < 0 ? undefined : [at, at + words.length];
 };
+
+/** The sources of a call are one capture for as long as the call is as it is: they are read once. */
+const drawnSources = new WeakMap<Tool, Capture>();
 
 class ToolProjection {
   readonly drawn: Drawn = { parts: [], press: new Map() };
@@ -307,7 +313,6 @@ class ToolProjection {
     const images = toolImages(tool);
     const card = shell ? shellCard(this.env, tool, failure) : read ? undefined : callDetails(this.env, tool, failure);
     const icon = CALL_ICONS[(read ? "read" : toolKind(tool)) ?? ""] ?? "tool.group";
-    const image = images.find((source) => source.startsWith("data:") && source.length <= IMAGE_CHARS);
     this.callLine(
       tool,
       `${label}${this.backgroundWord(tool)}`,
@@ -316,7 +321,8 @@ class ToolProjection {
       around,
       card,
       {
-        image,
+        images,
+        shut: read !== undefined && !shell,
         changed: words?.counts,
         hasDiff: !shell && !read && Boolean(tool.diffs?.length),
         find: drawn ? [0, label.length] : undefined,
@@ -333,13 +339,15 @@ class ToolProjection {
     const fresh = tool.reaction?.fresh && marksNew(experimentArm(backgroundReactionLook));
     if (!page && !fresh && !tool.approved) return undefined;
     return {
-      ...(page && { page: { label: t("sessionInfo.servers.open", { url: page.url }), words: previewAddress(page.url) } }),
+      ...(page && {
+        page: { label: t("sessionInfo.servers.open", { url: page.url }), words: previewAddress(page.url) },
+      }),
       ...(fresh && { fresh: t("backgroundReaction.new") }),
       ...(tool.approved && { approved: t("tools.approved") }),
     };
   }
 
-  /** One call's line, open to its shell card, its files' changes, its output or its picture. */
+  /** One call's line, open to its pictures and to its shell card, its files' changes or its output. */
   private callLine(
     tool: Tool,
     label: string,
@@ -347,7 +355,7 @@ class ToolProjection {
     word: string | undefined,
     around: Around,
     card: Card | undefined,
-    { image, changed, hasDiff = false, find, facts, closed = false }: LineLook = {},
+    { images = [], shut = false, changed, hasDiff = false, find, facts, closed = false }: LineLook = {},
   ): void {
     const foreground = isRunning(tool);
     const running = foreground || tool.background?.state === "running";
@@ -360,7 +368,6 @@ class ToolProjection {
       ...(running && { state: "running" as const }),
       ...(word && { word: tagWord(word) }),
       ...(changed && { counts: changed }),
-      ...(image && { image }),
       ...(running &&
         tool.startedAt !== undefined && {
           clock: {
@@ -375,15 +382,31 @@ class ToolProjection {
     };
     const marks = this.marks(tool);
     if (marks) row.marks = marks;
-    const opens = Boolean(card || image || hasDiff);
+    const opens = !shut && Boolean(card || images.length || hasDiff);
     const open = opens && this.line(row, row.id, false, {}, around);
+    if (images.length && this.env.markdown) this.say(shotsUnder(row.id, images, label, open));
     if (!opens) this.drawn.parts.push(row);
     if (marks?.page) this.serves(row.id, tool.id);
+    this.sources(tool);
     if (!open) return;
     if (closed) delete row.find;
     const files = hasDiff ? toolFiles([tool]) : [];
     if (!files.length && card) this.open(row, card());
     for (const file of files) this.drawn.parts.push(fileRow(this.env, row.id, file));
+  }
+
+  /** What a finished search or fetch read, under its line (WebSources.tsx). */
+  private sources(tool: Tool): void {
+    const sources = webSources(tool);
+    if (!sources.length) return;
+    let drawn = drawnSources.get(tool);
+    if (drawn?.row.id !== this.row.id) {
+      const part = createElement(WebSources, { sources, fetched: fetchedPage(tool) });
+      drawn = { capture: `${this.row.id}|${tool.id}:sources`, row: this.row, whole: false, part };
+      drawnSources.set(tool, drawn);
+    }
+    delete drawn!.run;
+    this.drawn.parts.push(drawn!);
   }
 
   /** A press on the page a call serves opens that, never the line. */
@@ -403,9 +426,7 @@ class ToolProjection {
       const id = resultId(line.id);
       const { parts } = card.found;
       this.drawn.parts.push(foundRow(this.env.t, id, card.found));
-      const words = { id, text: "", streaming: false, plain: true, options: markdown!.reply, content: parts };
-      (this.drawn.words ??= []).push(words);
-      return;
+      return this.say({ id, text: "", streaming: false, plain: true, options: markdown!.reply, content: parts });
     }
     if (!("under" in card)) return this.rendered(Object.assign(line, card));
     const { under, copies } = card;
@@ -429,7 +450,10 @@ class ToolProjection {
       row.fold = { ...fold!, press: ALL, ...(open && { open: true as const }) };
       if (!open) shown = wholeBlocksAfter(tail) || tail;
     }
-    const words = { id, text: shown, streaming: false, plain: true, options: markdown.reply };
+    this.say({ id, text: shown, streaming: false, plain: true, options: markdown.reply });
+  }
+
+  private say(words: NonNullable<Drawn["words"]>[number]): void {
     (this.drawn.words ??= []).push(words);
   }
 
@@ -543,7 +567,9 @@ function callDetails(
   tool: Tool,
   failure: ToolFailure | undefined,
 ): Card | undefined {
-  const output = callOutput(tool, failure);
+  const returned = callOutput(tool, failure);
+  // A search's links are among its sources.
+  const output = returned && withoutLinks(tool, returned);
   const result = output
     ? toolResult(output, cleanText, stripsEnvelopeImages(tool), {
         kind: tool.kind,
@@ -565,7 +591,8 @@ function callDetails(
       wrap: wraps.output(text),
       ...(found?.lang === "markdown" && renderedOutput(t)),
     };
-    if (!fields) return output;
+    // Under its sources, it is no longer the line's own.
+    if (!fields) return webSources(tool).length ? { under: { output } } : output;
     const copy = { id: "copy", label: t("tools.detail.copyOutput"), icon: "action.copy" };
     return {
       under: {

@@ -12,6 +12,7 @@ import {
   loadSentImage,
   readSentImage,
   rememberImageSize,
+  sourceKey,
   stableImageSize,
   type ImageEntry,
   type ImageSize,
@@ -24,8 +25,9 @@ import type { ContextType } from "react";
 import { Asks, STOPPED, type AskPorts } from "./asks";
 import type { MetalPic } from "./schema";
 
-/** A picture a prompt sent; `path`: it went as its file's link, which the host reads. `poster`: it is a clip's frame. */
-export type SentPicture = { image: PromptImage; path?: string; poster?: true };
+/** A picture a prompt sent; `path`: it went as its file's link, which the host reads. `poster`: it is a clip's frame. `alt`: its
+ * words, of one a call returned. */
+export type SentPicture = { image: PromptImage; path?: string; poster?: true; alt?: string };
 
 /** How the last read of one ended: acpmux has none; it can be tried again; its bytes are no picture. */
 type End = "missing" | "failed" | "broken";
@@ -41,6 +43,9 @@ const SMALL = 100_000;
 /** One picture's own, for as long as its bubble stands: the echo of a send names it by its bytes, and keeps this. */
 export const pictureId = ({ image, path }: SentPicture): string =>
   path === undefined ? (image.attachmentId ?? image.id) : `file:${path}`;
+
+/** The name of a picture by its bytes, a data URL. */
+export const heldId = (src: string): string => `held:${sourceKey(src)}`;
 
 export class Pictures {
   /** What each id is read from. */
@@ -90,6 +95,13 @@ export class Pictures {
     return `${this.endOf(picture) ?? ""} ${width} ${height}`;
   }
 
+  /** What the app asks for a picture by whose bytes the page has, as its data URL. */
+  held(src: string): string {
+    const id = heldId(src);
+    this.sent.set(id, { image: { id, mimeType: "", src } });
+    return id;
+  }
+
   sizeOf({ image, path }: SentPicture): ImageSize | undefined {
     if (image.src) return stableImageSize({ src: image.src }, image);
     const id = entryId({ image, path });
@@ -122,7 +134,7 @@ export class Pictures {
     const entry = picture && (await this.read(picture, loadSentImage).catch(() => undefined));
     if (!entry) return undefined;
     const { image, path } = picture;
-    const alt = imageLabel(t, { name: image.name, ...this.sizeOf(picture) });
+    const alt = picture.alt ?? imageLabel(t, { name: image.name, ...this.sizeOf(picture) });
     return { src: entry.src, alt, path, thumbnail: entry.thumbnail };
   }
 

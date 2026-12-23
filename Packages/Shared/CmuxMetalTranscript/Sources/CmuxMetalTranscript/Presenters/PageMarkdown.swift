@@ -150,9 +150,10 @@ public struct PageNote: Codable, Equatable, Sendable {
     public var i: PageWords
 }
 
-/// A picture or a clip. The app loads it by `src`, as the page asks its host to.
+/// A picture or a clip. The app loads it by `src`, as the page asks its host to, or asks the page for it by `id`.
 public struct PagePicture: Codable, Equatable, Sendable {
     public var src: String, alt: String
+    public var id: String?
     public var cap: String?, path: String?, kind: String?
     public var w: Double?, h: Double?
     public var `as`: String?

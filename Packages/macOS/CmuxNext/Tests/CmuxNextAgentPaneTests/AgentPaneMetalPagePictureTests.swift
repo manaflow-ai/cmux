@@ -50,6 +50,45 @@ struct AgentPaneMetalPagePictureTests {
         #expect(try await Set(chat.pictureAsk()) == ["far", "over"])
     }
 
+    /// A picture a call returned comes with its line and is asked for as a prompt's is; a press on it, and a right click, name it as the
+    /// page does. Open, what the call was asked stands 8 under it, as it does under its last row.
+    @Test(.timeLimit(.minutes(1)))
+    func aCallsPictureComesWithItsLine() async throws {
+        let chat = try Replay(nil), leaf: [String: Any] = ["src": "", "id": "held:leaf", "alt": "Looked at a leaf", "w": 880, "h": 520, "press": "pic:held:leaf"]
+        func line(_ more: [String: Any]) -> [String: Any] {
+            more.merging(["id": "call", "v": 1, "k": "line", "label": "Looked at a leaf", "icon": "tool.read", "toggle": "toggle"]) { mine, _ in mine }
+        }
+        try await chat.takes(Reader.whole([line(["pictures": [leaf]]), Reader.end], session: chat.session, list: 1))
+        chat.frame()
+        #expect(try await chat.pictureAsk() == ["held:leaf"])
+        #expect(try await chat.press("Looked", "press:pic:held:leaf") == ["id": "call", "action": "pic:held:leaf"])
+        let viewport = chat.side.view.surface.viewport, chip = try #require(viewport.frame(of: TranscriptControlRef(block: 0, index: 1)))
+        let pointed = try #require(viewport.pointed(at: CGPoint(x: chip.midX, y: chip.midY), selection: nil))
+        #expect(AgentPaneMetalPageRows.AskedMenu(pointed).press == "pic:held:leaf")
+
+        let field: [String: Any] = ["id": "call:in:bed", "v": 1, "k": "field", "head": "Input", "label": "bed", "text": "north", "look": "value"]
+        func heights(_ call: [String: Any], _ n: Int) async throws -> [Double] {
+            let ops: [[String: Any]] = [["op": "splice", "at": 0, "remove": n == 1 ? 1 : 2, "rows": [call, field]]]
+            try await chat.takes(Self.post(chat, n, ["count": 3, "ops": ops]))
+            return chat.rows.map(\.height)
+        }
+        let shown = try await heights(line(["open": true, "pictures": [leaf]]), 1), picture = try #require(chat.document.laidBlock(0).block.pictures.first)
+        #expect(picture.frame.width == 320 && abs(picture.frame.height - 189.09) < 0.01 && !picture.fills)
+        let plain = try await heights(line(["open": true]), 2)
+        try #require(shown.count == 2 && plain.count == 2)
+        #expect(abs(shown[0] - plain[0] - (4 + 189.09 + 8)) < 0.01 && shown[1] == plain[1] - 2, "\(shown) and \(plain)")
+    }
+
+    /// A small drawing's data URL may hold its characters as they are.
+    @Test func aDrawingsAddressNeedNotBeBase64() async throws {
+        let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"20\"><rect width=\"40\" height=\"20\" fill=\"%234CA05A\"/></svg>"
+        #expect(AgentPaneMetalPictures.bytes(in: "data:image/svg+xml;utf8," + svg) == Data(svg.replacingOccurrences(of: "%23", with: "#").utf8))
+        #expect(AgentPaneMetalPictures.bytes(in: "data:text/plain,100%25%20%C3%A9%") == Data("100% \u{E9}%".utf8))
+        #expect(AgentPaneMetalPictures.bytes(in: "data:text/plain;base64,YmVk") == Data("bed".utf8) && AgentPaneMetalPictures.bytes(in: "data:") == nil)
+        let drawn = await AgentPaneMetalPictures.decode("data:image/svg+xml;utf8," + svg)
+        #expect(drawn?.size == CGSize(width: 40, height: 20))
+    }
+
     /// Show more is the page's to answer: the prompt comes again, open.
     @Test(.timeLimit(.minutes(1)))
     func aLongPromptOpensThroughThePage() async throws {

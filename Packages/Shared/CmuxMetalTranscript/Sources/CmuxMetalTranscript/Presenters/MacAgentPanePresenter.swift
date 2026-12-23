@@ -246,7 +246,10 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         let top = first ? room(over: item, title, context) : 0
         let col = column(item, context)
         if item.role == .user { return prompt(block, item: item, top: top, col: col, context: context) }
-        if let face = item.face, block.kind == .toolHeader { return faceRow(face, top: top, context: context) }
+        if let face = item.face, block.kind == .toolHeader {
+            let air = Self.foldAir(item, page: MacAgentPanePageRow(item), holds: true)
+            return pictured(faceRow(face, top: top, context: context), item, top: top, air: air, col: col, context: context)
+        }
         if item.isRoom { return Self.room(CGRect(x: col.left, y: top, width: col.right - col.left, height: item.imageSize.height)) }
         switch block.kind {
         case .toolHeader where MacAgentPaneMarks.isHidden(item): return Self.empty
@@ -290,7 +293,8 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
     public func estimate(_ block: Block, item: TranscriptItem, context: BlockLayoutContext) -> Double {
         if item.kind == .thought && detail == .normal || MacAgentPaneMarks.isHidden(item) { return 0 }
         let first = block.flags.contains(.firstInItem) ? 24.0 : 0
-        if let face = item.face, block.kind == .toolHeader { return first + face.h }
+        let shown = block.kind == .toolHeader && opened(item) ? shotsHeight(item.pictures, width: column(item, context).proseWidth, context: context) : 0
+        if let face = item.face, block.kind == .toolHeader { return first + face.h + shown }
         if item.isRoom { return first + Double(item.imageSize.height) }
         if item.kind == .tool, let page = MacAgentPanePageRow(item), page.kind == .field || page.kind == .result || page.kind == .found {
             if page.kind == .found { return estimateFound(block, item: item, page: page, context: context) }
@@ -302,7 +306,7 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
             return first + estimate(leaf, block, item: item, width: (col.right - col.left) * (item.role == .user ? 0.7 : 1), context: context)
         }
         switch block.kind {
-        case .toolHeader: return first + 32
+        case .toolHeader: return first + 32 + shown
         case .diffLine: return opened(item) ? estimateDiff(block, item: item, context: context) : 0
         case .toolLine, .toolMore:
             guard opened(item) else { return 0 }

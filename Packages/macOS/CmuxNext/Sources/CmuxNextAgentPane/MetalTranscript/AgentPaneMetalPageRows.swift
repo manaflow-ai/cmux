@@ -122,7 +122,7 @@ final class AgentPaneMetalPageRows {
         if let ready = AgentPaneTailCache.shared.metalRows.take(session) {
             Task { await feed.show(ready.rows, of: session) } // task-owner: the feed's copy of what the view draws now
             let kept = AgentPaneTailCache.shared.metalRows
-            draw(.init(session: session, number: 0, change: .reset(ready.items, images: ready.images),
+            draw(.init(session: session, number: 0, change: .reset(ready.items, images: []),
                         rows: AgentPaneMetalPageFeed.made(ready.rows), colors: kept.colors, look: kept.look, paints: kept.paints(for: session), equations: kept.equations.layouts), how: "launch")
             return true
         }

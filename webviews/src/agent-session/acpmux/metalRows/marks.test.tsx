@@ -17,7 +17,14 @@ afterEach(async () => {
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
 
 const row = (id: string, fields: Partial<Tool>): AcpmuxRow => {
-  const tool: Tool = { id, title: "water beds", kind: "execute", status: "completed", command: "water beds", ...fields };
+  const tool: Tool = {
+    id,
+    title: "water beds",
+    kind: "execute",
+    status: "completed",
+    command: "water beds",
+    ...fields,
+  };
   return { id: `row-${id}`, kind: "activity", version: 1, at: 0, items: [{ kind: "tool", text: "water beds", tool }] };
 };
 

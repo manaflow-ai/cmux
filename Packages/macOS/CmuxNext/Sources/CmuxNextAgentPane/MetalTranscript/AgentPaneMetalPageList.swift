@@ -36,8 +36,6 @@ nonisolated struct AgentPaneMetalPageList {
     private var parts: [AgentPaneMetalPageBatch.Op] = []
     /// The colours the page read, for the rows it sends again and the chats it opens next.
     private let inks: AgentPaneMetalPageInks
-    /// The picture each row was last drawn with, by the length of its data: the same one is not decoded twice.
-    private var pictures: [String: Int] = [:]
 
     init(session: String = "", rows: [Row] = [], inks: AgentPaneMetalPageInks = AgentPaneMetalPageInks()) {
         self.session = session; self.rows = rows; self.inks = inks
@@ -90,7 +88,6 @@ nonisolated struct AgentPaneMetalPageList {
             let last = op.at + new.count, below = next.map { $0 + last - end }
             let more = below.map { under($0) != stood ? $0 + 1 - last : 0 } ?? 0
             ops.append(.splice(op.at..<(end + more), (op.at..<(last + more)).map(item)))
-            for index in op.at..<last { if let picture = picture(index) { ops.append(picture) } }
             // So are words in its buttons' line under it, and the one whose buttons stand in the gap over it, when that gap changed.
             if let words, let at = waiting(from: last)?.at, past(at) != words.past { ops.append(.splice(at..<(at + 1), [item(at)])) }
             if let over, self.below(over.at) != over.below { ops.append(.splice(over.at..<(over.at + 1), [item(over.at)])) }
@@ -155,16 +152,8 @@ nonisolated struct AgentPaneMetalPageList {
                                                    unfolded: unfolded.contains(row.id), asCame: asCame.contains(row.id), below: below(index), edge: past(index)).item)
     }
 
-    /// Every row's item, and the pictures in them.
-    var whole: (items: [TranscriptItem], images: [(String, String)]) {
-        (rows.indices.map(item), rows.compactMap { row in row.imageData.map { (row.id, $0) } })
-    }
-
-    private mutating func picture(_ index: Int) -> Op? {
-        guard let data = rows[index].imageData, pictures[rows[index].id] != data.utf8.count else { return nil }
-        pictures[rows[index].id] = data.utf8.count
-        return .image(id: rows[index].id, base64: data)
-    }
+    /// Every row's item.
+    var items: [TranscriptItem] { rows.indices.map(item) }
 
     /// The reader's Wrap lines on message `id`'s code card `card` (``AgentPaneMetalPageItem/wrapped``).
     mutating func wrap(_ id: String, card: Int) -> [Op] {

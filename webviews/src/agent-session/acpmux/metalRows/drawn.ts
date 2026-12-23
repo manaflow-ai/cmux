@@ -9,6 +9,7 @@ import type { WordOptions } from "../conversation/markdownReads";
 import type { RenderPage } from "../conversation/renderCall";
 import type { PromptContent } from "./md/prompt";
 import type { MetalActions } from "./actions";
+import type { ReactNode } from "react";
 import type { AppRect } from "./appRect";
 import type { MarkdownEnv } from "./md/reading";
 import type { Words } from "./md/replies";
@@ -136,6 +137,8 @@ export type Capture = {
   capture: string;
   row: AcpmuxRow;
   whole: boolean;
+  /** What it draws, when that is a part of the row and not the row's component. */
+  part?: ReactNode;
   run?: string[];
   scope?: ReferenceScope | null;
 };

@@ -1,7 +1,8 @@
-import { useState, type ReactNode } from "react";
+import { useContext, useState, type ReactNode } from "react";
 import { AnchoredCard } from "../../../ui/Tooltip";
 import { OpenableImage, ReplyImage } from "../chips/ReplyImage";
 import { useHoverCard } from "../chips/useHoverCard";
+import { PictureReads } from "./pictureReads";
 import "./toolVisualPreview.css";
 import { isStillVisual } from "./toolVisualPreviewModel";
 /// `opened`: the row shows its images under it, so the small one at its edge steps aside. The wrapper
@@ -17,7 +18,18 @@ export function ToolVisualRow({
   opened?: boolean;
   children: ReactNode;
 }) {
+  const take = useContext(PictureReads);
   const source = sources.find(isStillVisual);
+  if (take && sources.length > 0)
+    return (
+      <div
+        ref={(node) => void (node && take(node, { sources, label }))}
+        className="cv-tool-with-visual"
+        data-visual={(source !== undefined && !opened) || undefined}
+      >
+        {children}
+      </div>
+    );
   if (!source) return <>{children}</>;
   return (
     <div className="cv-tool-with-visual">

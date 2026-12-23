@@ -40,16 +40,21 @@ await requireBrowserLane("metal-face.browser.test.ts", async () => {
   const take = (page: Page) =>
     page.evaluate(() => {
       const ink = (window as unknown as { __metalInk: MetalInkPage }).__metalInk;
-      Object.assign(window, { __app: { rows: ink.rows(), paints: ink.paints() } });
+      const pics = ink.rows().flatMap(({ face }) => face?.at.flatMap(({ img }) => img ?? []) ?? []);
+      return ink.pictures(pics).then((sent) => {
+        const data = Object.fromEntries(sent.map((pic) => [pic.id, pic.data]));
+        Object.assign(window, { __app: { rows: ink.rows(), paints: ink.paints(), pics: data } });
+      });
     });
 
-  async function open(browser: Browser): Promise<Page> {
+  async function open(browser: Browser, said: readonly InkSaid[] = SAID): Promise<Page> {
     const page = await browser.newPage({ viewport: { width: 900, height: 1_400 } });
     const { port } = vite!.httpServer!.address() as { port: number };
     await page.goto(`http://127.0.0.1:${port}/test/browser/metal-ink.html`);
     await page.waitForFunction(() => "__metalInk" in window);
-    await page.evaluate((said) => (window as any).__metalInk.show([], ...said), SAID);
-    await page.waitForFunction(() => (window as any).__metalInk.rows().some(({ face }: { face?: unknown }) => face));
+    await page.evaluate((all) => (window as any).__metalInk.show([], ...all), said);
+    if (said === SAID)
+      await page.waitForFunction(() => (window as any).__metalInk.rows().some(({ face }: { face?: unknown }) => face));
     await page.mouse.move(NOWHERE.x, NOWHERE.y);
     return page;
   }
@@ -121,6 +126,66 @@ await requireBrowserLane("metal-face.browser.test.ts", async () => {
       }
       expect(tried).toBeGreaterThan(1);
       await page.close();
+    });
+
+    test(`${name}: what stands under a call's line is drawn as the page draws it, its pictures too, and opens as there`, async () => {
+      const links = ["almanac", "seeds"].map((of) => ({ title: `The ${of}`, url: `https://${of}.example/today` }));
+      const text = (words: string) => ({ type: "content", content: { type: "text", text: words } });
+      const frame = (color: string) => ({
+        type: "content",
+        content: { type: "image", mimeType: "image/png", data: pictures[color]! },
+      });
+      const page = await browser.newPage({ viewport: { width: 900, height: 1_400 } });
+      const pictures = await page.evaluate(() =>
+        Object.fromEntries(
+          ["teal", "gold"].map((color) => {
+            const canvas = Object.assign(document.createElement("canvas"), { width: 60, height: 60 });
+            const context = canvas.getContext("2d")!;
+            context.fillStyle = color;
+            context.fillRect(0, 0, 60, 60);
+            context.fillStyle = "white";
+            context.fillRect(20, 10, 12, 40);
+            return [color, canvas.toDataURL("image/png").split(",")[1]!];
+          }),
+        ),
+      );
+      await page.close();
+      const tool = "mcp__garden__video_frames";
+      const looked = { title: tool, kind: "other", rawInput: { path: "/shed/door.mov" }, _meta: { claude: { tool } } };
+      const facts = "/shed/door.mov: 12.40 s, 1280x720, 30 fps, no audio. 2 frames below, each after its time.\n1. 0:01\n2. 0:09";
+      const pane = await open(browser, [
+        { call: [looked, { content: [text(facts), frame("teal"), frame("gold")] }] },
+        { call: [{ title: '"when to sow"', kind: "fetch" }, { content: [text(`Links: ${JSON.stringify(links)}\n\nIn May.`)] }] },
+      ]);
+      for (const { id } of await inPage(pane, (ink) => ink.rows().filter(({ k, toggle, open: is }) => k === "head" && toggle && !is)))
+        await pane.evaluate((head) => (window as any).__metalInk.press(head), id);
+      const placed = async () => {
+        await take(pane);
+        return pane.evaluate(facesIn);
+      };
+      const check = async (face: Placed, what: string) => {
+        expect(await off(pane, face), what).toBeLessThan(EDGES);
+        for (const spot of face.face.spots?.keys() ?? []) {
+          const place = free(face, spot);
+          if (place) expect(await off(pane, face, spot, place), `${what}, ${JSON.stringify(face.face.spots![spot])}`).toBeLessThan(EDGES);
+        }
+      };
+      const [frames, sources] = await placed();
+      expect(frames!.face.at.filter(({ img, fill }) => img && fill)).toHaveLength(2);
+      expect(frames!.face.at.flatMap(({ t }) => t ?? [])).toContain("door.mov");
+      await check(frames!, "the frames");
+      expect(sources!.face.at.flatMap(({ t }) => t ?? [])).toContain("almanac.example");
+      await check(sources!, "the sources");
+
+      const chip = sources!.face.spots!.find(({ press }) => press)!;
+      await pane.evaluate(({ id, action }) => (window as any).__metalInk.tell({ id, action }), { id: sources!.id, action: chip.press });
+      await pane.waitForFunction(({ id, h }) => (window as any).__metalInk.rows().find((row: any) => row.id === id).face.h > h, { id: sources!.id, h: sources!.face.h });
+      // The page's own list is opened by itself.
+      await pane.click(".acpmux-row .cv-web-sources__chip");
+      const [, opened] = await placed();
+      expect(opened!.face.at.flatMap(({ t }) => t ?? [])).toContain("The seeds");
+      await check(opened!, "the sources, open");
+      await pane.close();
     });
 
     test(`${name}: another theme sends colours alone, and another width the row again`, async () => {

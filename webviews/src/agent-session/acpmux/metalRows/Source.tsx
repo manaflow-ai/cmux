@@ -1,4 +1,5 @@
 import { useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { flushSync } from "react-dom";
 import { useExperimentSwitch } from "../../../experiments/switches";
 import { useSentAnnotationsVersion } from "../annotations/annotationModel";
 import { subscribeChatDisplay } from "../chatDisplay";
@@ -231,16 +232,18 @@ export default function Source(props: SourceProps) {
       markdown: words !== undefined,
       host: (key, host) => (host ? hosts.set(key, host) : hosts.delete(key)),
       stage,
+      pictures,
     }),
-    [source, hosts, words, stage],
+    [source, hosts, words, stage, pictures],
   );
   useEffect(
     () =>
       onMetalPress(({ id, action, from }) => {
         const copied = () => void postNative(METAL_ROWS_OP, { copied: { id, action, word: t("code.copied") } });
-        const did = (words && pressWords(action, source.words(id))) || source.press(id, action, from);
+        const did = (words && pressWords(action, source.words(id), source.drawn(id))) || source.press(id, action, from);
         if (did instanceof Promise) void did.then((took) => took && copied());
         else if (did && did !== true) {
+          if (!hosts.has(did.capture)) flushSync(() => source.hold(did));
           const [host, row] = [hosts.get(did.capture), source.drawn(id)];
           pressCaptured({ capture: did, host, row, action, from, copied, lay });
         }

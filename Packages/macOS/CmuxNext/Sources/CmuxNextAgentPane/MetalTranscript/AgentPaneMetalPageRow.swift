@@ -119,7 +119,8 @@ nonisolated struct AgentPaneMetalPageRow: Codable, Equatable, Sendable {
     /// Of an output that is Markdown, its `md` beside its `text`: the words of the button that shows the one for the other, which
     /// the page is not told.
     var raw: String?
-    var image: String?
+    /// Of a call's line: what the call returned or wrote, all of them once it is open and one, small at its end, while it is not.
+    var pictures: [PagePicture]?
     var buttons: [Button]?
     /// What the pointer's rest on its line brings up: of an `edit` the path of its one file, of a turn's retry why it is one.
     var tip: String?
@@ -182,12 +183,6 @@ nonisolated struct AgentPaneMetalPageRow: Codable, Equatable, Sendable {
         guard k == .prompt, fold != nil || over != nil || from != nil else { return md?.rich }
         let words = text.flatMap { $0.isEmpty ? nil : [PageBlock.typed(PageWords([PageSpan($0)]))] }
         return (md ?? PageReply(words ?? [])).prompt(under: over ?? [], from: from)
-    }
-
-    /// The picture's base64, from its data URL.
-    var imageData: String? {
-        guard let image, let comma = image.firstIndex(of: ",") else { return nil }
-        return String(image[image.index(after: comma)...])
     }
 }
 

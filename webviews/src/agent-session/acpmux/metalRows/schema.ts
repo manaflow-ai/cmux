@@ -208,8 +208,9 @@ export type MetalRow = {
    * a Wrap lines button, action `wrap`, which flips every card of its kind; without, none, and its lines wrap.
    */
   wrap?: boolean;
-  /** A picture the call returned, as a data URL: a chip at the line's end, whole once open. */
-  image?: string;
+  /** Of a call's `line`: the pictures it returned or wrote. Open, all of them, in a row under it that wraps; else one, small at its
+   * end, its words the line's. */
+  pictures?: MetalPicture[];
   /** Of a `prompt`, the row under its bubble, which shows under the pointer. */
   buttons?: MetalButton[];
   /** A `footer` or a `note` that takes no room: it is in the gap under the row over it. */
@@ -277,7 +278,7 @@ export type MetalFace = {
 
 /**
  * One thing it draws, in `r`, the colour of slot `c` of the page's paints (`MetalPaints`). With the pointer on a spot, the slot
- * `on` has for it, if any. By what it has: words `t`, an `icon`, an outline `d`, or none of these: a box.
+ * `on` has for it, if any. By what it has: words `t`, an `icon`, an outline `d`, a picture `img`, or none of these: a box.
  */
 export type MetalPiece = {
   r: MetalRect;
@@ -309,7 +310,10 @@ export type MetalPiece = {
   o?: readonly [sx: number, sy: number, x: number, y: number];
   even?: true;
   hole?: readonly [x: number, y: number, radius: number];
-  /** Of a box: drawn along inside its edges, that wide; its corners' radius. */
+  /** A picture the app asks for by this, as for a prompt's, over the pieces before it: it fills `r`, by its middle with `fill`. */
+  img?: string;
+  fill?: true;
+  /** Of a box: drawn along inside its edges, that wide; its corners' radius, or a picture's. */
   line?: number;
   round?: number;
 };

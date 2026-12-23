@@ -9,7 +9,8 @@ extension MacAgentPanePresenter {
     /// `page`: the same line as the page drew it, its words and counts, and a time that ticks (``MacAgentPanePageRow``).
     func toolRow(_ item: TranscriptItem, page: MacAgentPanePageRow?, top: CGFloat, col: Column, context: BlockLayoutContext) -> LaidBlock {
         let (verb, icon) = page.map { ($0.label, $0.icon) } ?? Self.rowLabel(item)
-        let picture = item.imageSize.width > 0 && item.imageSize.height > 0
+        // One record's own picture, or all that a page's line has.
+        let picture = item.imageSize.width > 0 && item.imageSize.height > 0, shots = item.pictures
         let shell = MacAgentPaneMarks.shell(item)
         let discloses = page?.toggles ?? ((context.itemLength > 0 || picture || shell != nil) && detail == .normal)
         // One line, as `.cv-command__text` (`white-space: nowrap`, `text-overflow: ellipsis`): the label takes the
@@ -23,7 +24,7 @@ extension MacAgentPanePresenter {
         // The opened edit card's header (cc:2419-2538): margin 4 0 8, 32 px, the card fill and ring.
         let isCard = detail == .verbose && item.kind == .diff, rowTop = top + (isCard ? 4 : 0)
         // A closed picture's chip stands after the line, which ends 8 before it.
-        let chip = picture && !opened(item), end = chip ? col.right - 42 : col.right
+        let chip = (picture || !shots.isEmpty) && !opened(item), end = chip ? col.right - 42 : col.right
         let marks = page.map { callEnd($0, right: end, top: rowTop, context: context) } ?? CallEnd()
         let trail = after.reduce(marks.room) { $0 + $1.room + Self.lineWidth($1.words, $1.font) }
         let room = col.proseWidth - 24 - trail - (discloses ? Self.chevronRoom : 0) - (chip ? 42 : 0)
@@ -56,7 +57,14 @@ extension MacAgentPanePresenter {
         var height = prose ? text.bottom + (page?.gap == true ? 20 : 0) : rowTop + 32
         if opened(item) { height += Self.foldAir(item, page: page, holds: holds) }
         var imageFrame: CGRect?
-        var glyphs: [PlacedGlyph] = []
+        var glyphs: [PlacedGlyph] = [], drawn = DrawnPieces()
+        if chip, let first = shots.first {
+            self.chip(first, right: col.right, top: rowTop, into: &drawn)
+        } else if !shots.isEmpty {
+            // 4 under the line, and 8 over what comes next: its own card has 4 of them.
+            height = self.shots(shots, top: height + 4, left: col.proseLeft, width: col.proseWidth, context: context, into: &drawn)
+                + (shell != nil || item.kind == .tool && answers && page?.thought != true ? 4 : 8)
+        }
         if let shell, opened(item) {
             let card = shellCard(item, command: shell.command, page: page, rowBottom: height, hasOutput: context.itemLength > 0,
                                  col: col, context: context)
@@ -70,11 +78,7 @@ extension MacAgentPanePresenter {
             imageFrame = CGRect(x: col.proseLeft, y: height + 4, width: width, height: width * item.imageSize.height / item.imageSize.width)
             height = (imageFrame?.maxY ?? height) + 8
         } else if picture {
-            // `.cv-tool-visual`: the picture covers the whole 34 x 24 chip (`object-fit: cover`), not inset by its ring
-            // (verify 9fd0e4ac chip-zoom); its corners are the loaded picture's own `--cv-media-radius` 8, inside the
-            // chip's 4 (chips.css `.cv-thumb--sized .cv-thumb__img`; verify 7ca739aa chip-image-zoom: Metal drew 4),
-            // its 1 px outline over it (`mediaOutline`; verify on 558bb23: the ring under the picture drew the chip a
-            // pixel larger, rounder and higher, unlined). 4 under the row's top: 6 over the name's ink, as React (cmux23).
+            // As a page's (`chip(_:right:top:into:)`).
             imageFrame = CGRect(x: col.right - 34, y: rowTop + 4, width: 34, height: 24)
         }
         if item.kind == .tool, shell == nil, opened(item), answers, page?.thought != true {
@@ -110,7 +114,7 @@ extension MacAgentPanePresenter {
         // The chip crops to cover at the picture's radius 8; the opened picture keeps its shape at `.cv-thumb`'s 10.
         return finish(text, height: height, rects: rects + marks.rects, icons: icons + marks.icons, imageFrame: imageFrame, controls: controls,
                       imageRadius: chip ? 8 : 10, imageFills: chip, imageOutline: chip ? MacColor.mediaOutline.index : TranscriptPalette.clear,
-                      changesAt: page?.nextTick(after: context.now), tips: marks.tips, anchors: facts.anchors)
+                      changesAt: page?.nextTick(after: context.now), tips: marks.tips, anchors: facts.anchors).with(drawn)
     }
 
     /// The parts `ranges` of a line's label (its first `label` UTF-16 units; cut, its end is not drawn) that a card says more of
@@ -130,7 +134,7 @@ extension MacAgentPanePresenter {
     /// The room between a line and what it opens, under the line (conversation.css `.cv-tools > * + .cv-fold::before`): a run's
     /// steps scroll under it. A step of a run has none of its own.
     /// `holds`: it has a card or a picture of its own (what the page's line opens can be rows after it).
-    private static func foldAir(_ item: TranscriptItem, page: MacAgentPanePageRow?, holds: Bool) -> CGFloat {
+    static func foldAir(_ item: TranscriptItem, page: MacAgentPanePageRow?, holds: Bool) -> CGFloat {
         guard item.kind == .tool else { return 0 }
         return (page.map { $0.toggles && !$0.step } ?? holds) ? 4 : 0
     }

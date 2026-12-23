@@ -26,7 +26,7 @@ struct AgentPaneMetalPageUnreadTests {
     /// It stands in the gap, its middle on the gap's, and moves nothing.
     @Test func theLineIsInTheMiddleOfItsGap() throws {
         let rows = [Room.row("a", "text", ["text": "The beds are wet."]), Self.since(8), Room.row("b", "text", ["text": "The moss is not.", "above": 32])]
-        let items = try Room.list(rows).whole.items, plain = try Room.list([rows[0], rows[2]]).whole.items
+        let items = try Room.list(rows).items, plain = try Room.list([rows[0], rows[2]]).items
         #expect(try Room.places(items)["b"] == Room.places(plain)["b"])
         let view = try #require(MetalTranscriptNSView(presenter: MacAgentPanePresenter()))
         view.setFrameSize(NSSize(width: 800, height: 600))
@@ -41,8 +41,8 @@ struct AgentPaneMetalPageUnreadTests {
     /// Under a message of the person's it is no part of what the message waits for: its buttons stand where they do without it.
     @Test func itMovesNoPromptsButtons() throws {
         let reply = Room.row("b", "text", ["text": "The beds are wet.", "above": 32])
-        let with = try Room.list([Self.prompt, Self.since(8, ["trailing": true]), reply]).whole.items
-        let without = try Room.list([Self.prompt, reply]).whole.items
+        let with = try Room.list([Self.prompt, Self.since(8, ["trailing": true]), reply]).items
+        let without = try Room.list([Self.prompt, reply]).items
         #expect(with[0].offer != nil && with[0].offer == without[0].offer)
         #expect(try Room.places(with)["b"] == Room.places(without)["b"])
     }

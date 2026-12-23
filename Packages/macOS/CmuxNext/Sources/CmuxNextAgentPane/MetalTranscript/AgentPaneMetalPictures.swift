@@ -49,7 +49,7 @@ struct AgentPaneMetalPictures {
     /// The picture in a data URL, no longer than `most` pixels on a side, and its own size.
     @concurrent
     nonisolated static func decode(_ url: String, most: Int = mostPixels) async -> (pixels: TranscriptPixels, size: CGSize)? {
-        guard let comma = url.firstIndex(of: ","), url[..<comma].hasSuffix(";base64"), let data = Data(base64Encoded: String(url[url.index(after: comma)...])) else { return nil }
+        guard let data = bytes(in: url) else { return nil }
         // ImageIO reads no SVG (the host sends one without its scripts and links).
         if url.hasPrefix("data:image/svg+xml") { return drawing(data) }
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
@@ -62,6 +62,25 @@ struct AgentPaneMetalPictures {
         // A photo's own turn (EXIF 5 to 8 lie on their side), as a browser's natural size has it.
         let turned = (facts[kCGImagePropertyOrientation] as? Int).map { $0 >= 5 } ?? false
         return (pixels, turned ? CGSize(width: height, height: width) : CGSize(width: width, height: height))
+    }
+
+    /// What a data URL holds: base64, or its characters as they are, any of them as `%` and two hex digits.
+    nonisolated static func bytes(in url: String) -> Data? {
+        guard let comma = url.firstIndex(of: ",") else { return nil }
+        let content = url[url.index(after: comma)...]
+        guard !url[..<comma].hasSuffix(";base64") else { return Data(base64Encoded: String(content)) }
+        let written = Array(content.utf8)
+        var data = Data(capacity: written.count), at = 0
+        while at < written.count {
+            if written[at] == UInt8(ascii: "%"), at + 2 < written.count, let byte = UInt8(String(decoding: written[at + 1...at + 2], as: UTF8.self), radix: 16) {
+                data.append(byte)
+                at += 3
+            } else {
+                data.append(written[at])
+                at += 1
+            }
+        }
+        return data
     }
 
     /// An SVG drawn at 2x, no larger than any picture here.

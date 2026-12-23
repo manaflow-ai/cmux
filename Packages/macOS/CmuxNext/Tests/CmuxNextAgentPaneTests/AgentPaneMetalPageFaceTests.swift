@@ -106,6 +106,23 @@ struct AgentPaneMetalPageFaceTests {
         #expect(chat.document.isLaidOut(0))
     }
 
+    /// A list of the page's that begins anew says each row again, in places of a colour table that is new too: what stands there with the
+    /// same words is drawn as this one has it. It kept the colours' old places, and an old picture or mark.
+    @Test(.timeLimit(.minutes(1))) func aNewListHasItsOwn() async throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: "metal-face-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let chat = try await open(solo: file)
+        var face = Self.face, pieces = try #require(face["at"] as? [Json])
+        pieces[3]["c"] = 1
+        face["at"] = pieces
+        var row = Self.rows[0]
+        row["face"] = face
+        let ops: [Json] = [["op": "splice", "at": 0, "remove": 0, "rows": [row, Self.rows[1]]]]
+        await chat.takes(try AgentPaneMetalStreamReplay.frame(["s": chat.session, "g": 2, "n": 0, "count": 2, "ops": ops, "paints": Self.paints]))
+        #expect(chat.lines == ["Shed asked for seeds"])
+        #expect(chat.document.items.first?.face?.at.map(\.c) == [0, 1, 1, 1])
+    }
+
     /// The next launch draws the kept rows in the colours they had, before the page has any.
     @Test(.timeLimit(.minutes(1))) func aLaunchHasTheirColours() async throws {
         let state = FileManager.default.temporaryDirectory.appending(path: "metal-face-launch-\(UUID().uuidString)")

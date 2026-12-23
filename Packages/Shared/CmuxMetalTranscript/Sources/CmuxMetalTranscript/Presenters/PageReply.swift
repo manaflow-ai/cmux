@@ -565,16 +565,17 @@ private extension PagePiece {
     }
 }
 
-private extension RichPicture {
-    init(_ picture: PagePicture) {
+extension RichPicture {
+    public init(_ picture: PagePicture) {
         // A clip stays a frame with its name: its player is the page's.
         let state: State = switch picture.as {
         case "wait": .waiting
         case "card": .card
         case "load": .load
+        case "none": .gone
         default: picture.kind == nil ? .shown : .waiting
         }
-        self.init(src: picture.src, alt: picture.alt, state: state)
+        self.init(src: picture.id.map(Self.sent) ?? picture.src, alt: picture.alt, state: state)
         caption = picture.cap.flatMap { $0.isEmpty ? nil : $0 }
         if let w = picture.w, let h = picture.h, w > 0, h > 0 { size = CGSize(width: w, height: h) }
         name = picture.name

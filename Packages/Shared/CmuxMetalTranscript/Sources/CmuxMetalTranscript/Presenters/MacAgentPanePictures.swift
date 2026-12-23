@@ -92,17 +92,73 @@ extension MacAgentPanePresenter {
             drawn.pictures.append(PlacedPicture(src: picture.src, frame: frame, radius: 8, outline: MacColor.mediaOutline.index, sized: sized))
         }
         if sized {
-            drawn.controls.append(PlacedControl(rect: frame, action: "picture:\(picture.src)", label: picture.alt.isEmpty ? "Image" : picture.alt, radius: 10))
+            drawn.controls.append(Self.opener(picture, in: frame, radius: 10))
         } else {
             drawn.rects.append(PlacedRect(rect: frame, color: MacColor.card.index, radius: 10, strokeWidth: 1, strokeColor: MacColor.cardRing.index))
             self.frame(picture, in: frame, context: context, into: &drawn)
         }
     }
 
+    /// Opens `picture` where it draws.
+    private static func opener(_ picture: RichPicture, in frame: CGRect, radius: Float) -> PlacedControl {
+        PlacedControl(rect: frame, action: picture.press ?? "picture:\(picture.src)", label: picture.alt.isEmpty ? "Image" : picture.alt, radius: radius)
+    }
+
+    /// What a call returned or wrote, at the end of its closed line (ToolVisualPreview.tsx `.cv-tool-visual`): the picture covers its
+    /// 34 x 24 chip (`object-fit: cover`), not inset by its ring (verify 9fd0e4ac chip-zoom); its corners are the loaded picture's own
+    /// `--cv-media-radius` 8, inside the chip's 4, its 1 px outline over it (`mediaOutline`). One that does not show has its frame and an icon.
+    func chip(_ picture: RichPicture, right: CGFloat, top: CGFloat, into drawn: inout DrawnPieces) {
+        let frame = CGRect(x: right - 34, y: top + 4, width: 34, height: 24)
+        switch picture.state {
+        case .gone: return
+        case .shown:
+            var placed = PlacedPicture(src: picture.src, frame: frame, radius: 8, outline: MacColor.mediaOutline.index, sized: true)
+            placed.fills = true
+            drawn.pictures.append(placed)
+            drawn.controls.append(Self.opener(picture, in: frame, radius: 4))
+        case .waiting, .card, .load:
+            drawn.rects.append(PlacedRect(rect: frame, color: MacColor.card.index, radius: 4, strokeWidth: 1, strokeColor: MacColor.cardRing.index))
+            drawn.icons.append(PlacedIcon(rect: CGRect(x: frame.midX - 8, y: frame.midY - 8, width: 16, height: 16),
+                                          name: MacAgentPaneMarks.icon("site.permission.images"), color: MacColor.muted.index))
+        }
+    }
+
+    /// The same once the line is open (ToolRow.tsx `ToolImages`), all of them in rows from `top`: each its own size, but no wider than 320
+    /// and no taller than a reply's. Where they end.
+    func shots(_ pictures: [RichPicture], top: CGFloat, left: CGFloat, width: CGFloat, context: BlockLayoutContext, into drawn: inout DrawnPieces) -> CGFloat {
+        var at = CGPoint(x: left, y: top), end = top
+        for picture in pictures where picture.state != .gone {
+            let (size, sized) = Self.size(picture, share: min(width, 320), alone: false, context: context)
+            if at.x > left, at.x + size.width > left + width + 0.01 { at = CGPoint(x: left, y: end + Thumb.gap) }
+            thumb(picture, in: CGRect(origin: at, size: size), sized: sized, context: context, into: &drawn)
+            at.x += size.width + Thumb.gap
+            end = max(end, at.y + size.height)
+        }
+        return end
+    }
+
+    /// About how tall they are, with the room over and under them.
+    func shotsHeight(_ pictures: [RichPicture], width: CGFloat, context: BlockLayoutContext) -> Double {
+        var drawn = DrawnPieces()
+        return pictures.isEmpty ? 0 : 12 + Double(shots(pictures, top: 0, left: 0, width: width, context: context, into: &drawn))
+    }
+
+    /// `line`, which its page laid out from `top`, with its call's pictures. `air`: what the line has under it before anything it opens.
+    func pictured(_ line: LaidBlock, _ item: TranscriptItem, top: CGFloat, air: CGFloat, col: Column, context: BlockLayoutContext) -> LaidBlock {
+        guard !item.pictures.isEmpty else { return line }
+        var drawn = DrawnPieces(), height = line.height
+        if opened(item) {
+            height = shots(item.pictures, top: height + air + 4, left: col.proseLeft, width: col.proseWidth, context: context, into: &drawn) + 8
+        } else if let first = item.pictures.first {
+            chip(first, right: col.right, top: top, into: &drawn)
+        }
+        return line.with(drawn).with(height: height)
+    }
+
     /// What a frame says in its middle: an icon, then a waiting picture's name under it, or beside it what the picture is and the
     /// button that opens or loads it.
     private func frame(_ picture: RichPicture, in frame: CGRect, context: BlockLayoutContext, into drawn: inout DrawnPieces) {
-        let name = [picture.name, picture.alt].compactMap(\.self).first { !$0.isEmpty } ?? (picture.src.hasPrefix("data:") ? "" : (picture.src as NSString).lastPathComponent)
+        let name = [picture.name, picture.alt].compactMap(\.self).first { !$0.isEmpty } ?? (picture.src.hasPrefix("data:") || RichPicture.sentID(picture.src) != nil ? "" : (picture.src as NSString).lastPathComponent)
         func words(_ text: String, _ font: CTFont, _ ink: MacColor, _ x: CGFloat, _ top: CGFloat, _ width: CGFloat) {
             drawn.glyphs += ellipsized(text, font: font, color: ink.index, left: x, top: top, width: width, line: Thumb.caption, context: context).glyphs
         }

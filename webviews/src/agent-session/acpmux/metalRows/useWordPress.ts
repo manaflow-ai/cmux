@@ -27,12 +27,13 @@ import type { Reply } from "./md/reply";
 import type { MetalBlock } from "./md/schema";
 import { openPicture } from "./openPicture";
 import type { Pictures } from "./pictures";
+import type { MetalRow } from "./schema";
 
 type Fence = Extract<MetalBlock, { b: "c" }>;
 
-type WordPress = (action: string, reply: Reply | undefined) => boolean | Copying;
+type WordPress = (action: string, reply: Reply | undefined, drawn: MetalRow | undefined) => boolean | Copying;
 
-/// Runs `action`, of the words `reply`; false when it is no action of a Markdown.
+/// Runs `action`, of the words `reply` or the pictures of the row `drawn`; false when it is no action of either.
 export function useWordPress(pictures: Pictures, clips: Clips, charts: Charts): WordPress {
   const subsessions = useContext(SubsessionContext);
   const mentions = useStartedMentions();
@@ -42,7 +43,7 @@ export function useWordPress(pictures: Pictures, clips: Clips, charts: Charts): 
   const { showCall } = useContext(TurnActionsContext);
   const t = useT();
   const openChat = subsessions?.openSender ?? subsessions?.open;
-  return (action, reply) => {
+  return (action, reply, drawn) => {
     // A card's corner Copy: its message as it was written. A prompt's own is in its row of buttons (actions.ts).
     if (action === "copy" && reply?.words && !reply.words.content) return copyTextResult(reply.words.text);
     const [, kind = "", rest = ""] = /^(\w+):([\s\S]*)$/.exec(action) ?? [];
@@ -80,7 +81,7 @@ export function useWordPress(pictures: Pictures, clips: Clips, charts: Charts): 
         showCall?.(rest);
         return true;
       case "picture":
-        if (openImage) void openPicture(rest, reply?.md, openImage);
+        if (openImage) void openPicture(rest, [reply?.md, drawn?.pictures], openImage);
         return true;
       case "pic":
         if (openImage) void pictures.open(rest, t, openImage);

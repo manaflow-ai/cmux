@@ -219,11 +219,6 @@ final class MetalChatTranscript {
         images.load(turns: turns, itemIDs: imageIDs, into: view, source: store.source)
     }
 
-    private static func same(_ a: TranscriptItem, _ b: TranscriptItem) -> Bool {
-        a.id == b.id && a.kind == b.kind && a.role == b.role && a.status == b.status && a.title == b.title
-            && a.imageSize == b.imageSize && a.text == b.text
-    }
-
     /// `longer` starts with `shorter`, checked on the head and the last 256 bytes only: a streamed answer only
     /// grows, and a full compare of a long answer every frame is what the Metal path is meant to avoid.
     private static func extends(_ longer: [UInt8], _ shorter: [UInt8]) -> Bool {
@@ -248,7 +243,7 @@ final class MetalChatTranscript {
             view.setItems(items, keepingReader: true, passing: { [targets] in targets[$0]?.movesUp == true })
             return
         }
-        for index in old.indices where !Self.same(old[index], items[index]) {
+        for index in old.indices where old[index] != items[index] {
             let before = old[index], after = items[index]
             let isNewest = index == old.count - 1
             if isNewest, before.kind == after.kind, (after.kind == .text || after.kind == .thought),

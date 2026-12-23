@@ -34,19 +34,19 @@ struct AgentPaneMetalPageOfferTests {
             ([Self.note("n", 8, quiet: true), Self.text(32)], .under(2)), ([Room.row("f", "footer"), Self.text(32)], .under(2)),
         ]
         for (rows, place) in under {
-            let offer = try #require(try Room.list([Self.prompt] + rows).whole.items.first?.offer)
+            let offer = try #require(try Room.list([Self.prompt] + rows).items.first?.offer)
             #expect(offer.place == place, "over \(rows.map { $0["k"] ?? "" })")
             #expect(offer.at == 1_760_000_000_000 && offer.buttons.map(\.id) == ["copy", "fork", "mark"])
             #expect(offer.buttons.map(\.isOff) == [false, true, false] && offer.buttons.map(\.isOn) == [false, false, true])
             #expect(offer.buttons.map(\.tip) == ["", "Available when this turn ends", ""] && offer.buttons.map(\.help) == ["", "", "The list keeps it"])
         }
-        #expect(try Room.list([Room.row("a", "prompt", ["text": "Water the beds."])]).whole.items.first?.offer == nil)
+        #expect(try Room.list([Room.row("a", "prompt", ["text": "Water the beds."])]).items.first?.offer == nil)
     }
 
     /// What a line has to say beyond its words, as the page's title does; an edit's is its file's path, on its card.
     @Test func aLinesTitleComesWithIt() throws {
         let rows = [Room.row("r", "live", ["label": "Trying again", "tip": "The service is busy"]), Room.row("e", "edit", ["label": "Edited north.md", "tip": "beds/north.md"])]
-        #expect(try Room.list(rows).whole.items.map(\.tip) == ["The service is busy", ""])
+        #expect(try Room.list(rows).items.map(\.tip) == ["The service is busy", ""])
     }
 
     /// A prompt is drawn again when what stands under it changes the gap, and only then.
@@ -60,7 +60,7 @@ struct AgentPaneMetalPageOfferTests {
                 guard case .splice(let range, let items) = op, range == 0..<1, let item = items.first else { return nil }
                 return item.offer?.place
             }
-            #expect(again.isEmpty || list.whole.items.first?.offer?.place == again.last ?? nil)
+            #expect(again.isEmpty || list.items.first?.offer?.place == again.last ?? nil)
             return again
         }
         #expect(try ops(1, remove: 0, [Self.note("n", 4)], count: 4) == [.under(22)])
@@ -79,7 +79,7 @@ struct AgentPaneMetalPageOfferTests {
             Issue.record("the edit was not taken")
             return
         }
-        #expect(range == 2..<3 && items.map(\.title) == [list.whole.items[2].title])
+        #expect(range == 2..<3 && items.map(\.title) == [list.items[2].title])
         #expect(list.past(2) == 20 && list.past(1) == nil)
     }
 
@@ -88,14 +88,14 @@ struct AgentPaneMetalPageOfferTests {
         let said = Room.row("a", "text", ["text": "Watered."]), quiet = Room.row("f", "footer", ["quiet": true, "at": 1_760_000_000_000.0, "buttons": [Room.copy]])
         let next = [Room.row("b", "prompt", ["text": "And the shed?", "above": 32]), Room.row("b", "line", ["label": "Read shed.md", "icon": "tool.read", "above": 24])]
         for (row, drop) in zip(next, [0.5, -2]) {
-            let list = try Room.list([said, quiet, row]), footer = try #require(list.whole.items.dropFirst().first)
+            let list = try Room.list([said, quiet, row]), footer = try #require(list.items.dropFirst().first)
             #expect(footer.offer?.place == .under(drop) && footer.offer?.buttons.map(\.id) == ["copy"])
-            let past = try Room.places(list.whole.items), bare = try Room.places(try Room.list([said, row]).whole.items)
+            let past = try Room.places(list.items), bare = try Room.places(try Room.list([said, row]).items)
             #expect(past["a"] == bare["a"] && past["b"] == bare["b"] && bare["b"] != nil, "\(bare) but \(past) past it")
             #expect(list.action("copy", on: "f") == "copy" && list.action("fork", on: "f") == nil)
         }
         // One that shows has them in its own line.
-        let shown = try Room.list([said, Room.row("f", "footer", ["alone": true, "buttons": [Room.copy]])]).whole.items.last
+        let shown = try Room.list([said, Room.row("f", "footer", ["alone": true, "buttons": [Room.copy]])]).items.last
         #expect(shown?.offer?.place == .line)
     }
 
@@ -105,7 +105,7 @@ struct AgentPaneMetalPageOfferTests {
         func drawn(_ note: Json) throws -> (words: (left: CGFloat, right: CGFloat), note: LaidBlock, prompt: LaidBlock) {
             let view = try #require(MetalTranscriptNSView(presenter: MacAgentPanePresenter()))
             view.setFrameSize(NSSize(width: 800, height: 600))
-            view.setItems(try Room.list([Self.prompt, note, Self.text(32)]).whole.items)
+            view.setItems(try Room.list([Self.prompt, note, Self.text(32)]).items)
             let document = view.surface.document, block = document.laidBlock(document.firstBlock(ofItem: 1)).block
             let line = try #require(block.lines.first), wide = CGFloat(CTLineGetTypographicBounds(line.line, nil, nil, nil))
             return ((line.origin.x, line.origin.x + wide), block, document.laidBlock(0).block)

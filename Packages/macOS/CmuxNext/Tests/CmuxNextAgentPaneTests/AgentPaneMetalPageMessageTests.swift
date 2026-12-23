@@ -29,7 +29,7 @@ struct AgentPaneMetalPageMessageTests {
     private func drop(_ between: [Json]) throws -> Double {
         let view = try #require(MetalTranscriptNSView(presenter: MacAgentPanePresenter()))
         view.setFrameSize(NSSize(width: 800, height: 600))
-        view.setItems(try Room.list([Self.line, Self.words] + between + [Self.after]).whole.items)
+        view.setItems(try Room.list([Self.line, Self.words] + between + [Self.after]).items)
         let document = view.surface.document
         for block in 0..<document.blockCount { _ = document.laidBlock(block) }
         let next = document.firstBlock(ofItem: between.count + 2)

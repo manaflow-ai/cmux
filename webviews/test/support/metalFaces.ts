@@ -13,6 +13,8 @@ type App = {
   last: number;
   batches: number;
   hovering: unknown;
+  /** The pictures it was sent, by what it asks for them by. */
+  pics: Record<string, string | undefined>;
 };
 declare global {
   interface Window {
@@ -22,7 +24,7 @@ declare global {
 
 /** Before a page's own scripts: keeps what the page tells the app. */
 export function standIn(): void {
-  const app: App = { rows: [], held: [], paints: [], g: -1, open: false, last: 0, batches: 0, hovering: false };
+  const app: App = { rows: [], held: [], paints: [], g: -1, open: false, last: 0, batches: 0, hovering: false, pics: {} };
   window.__app = app;
   const apply = (ops: any[]) => {
     for (const op of ops) {
@@ -54,6 +56,7 @@ export function standIn(): void {
           app.batches += 1;
           app.last = performance.now();
           if (batch.g !== app.g) Object.assign(app, { rows: [], held: [], paints: [], g: batch.g });
+          for (const { id, data } of batch.pics ?? []) app.pics[id] = data;
           if (batch.paints) app.paints = [...app.paints.slice(0, batch.paints.from), ...batch.paints.list];
           app.held.push(...batch.ops);
           app.open = batch.part === true;
@@ -71,7 +74,12 @@ export async function ask(page: Page): Promise<boolean> {
     document.documentElement.dataset.metalRows = "page md";
     window.dispatchEvent(new CustomEvent("cmux-metal-rows"));
   });
-  return settled(page);
+  const sent = await settled(page);
+  await page.evaluate(() => {
+    const pics = window.__app.rows.flatMap(({ face }) => face?.at.flatMap(({ img }) => img ?? []) ?? []);
+    if (pics.length) window.dispatchEvent(new CustomEvent("cmux-metal-rows", { detail: { pics } }));
+  });
+  return (await settled(page)) && sent;
 }
 
 export const settled = (page: Page): Promise<boolean> =>
@@ -127,12 +135,20 @@ export function drawFaces({ faces, on }: { faces: Placed[]; on?: number }): void
     const at = article.getBoundingClientRect();
     layer.style.cssText = `position:absolute;visibility:visible;left:0;top:${box[1] - at.y}px;width:${face.w}px;height:${face.h}px`;
     for (const piece of face.at) {
+      const [x, y, w, h] = piece.r;
+      const stand = `position:absolute;left:${x}px;top:${y}px;width:${w}px;height:${h}px;box-sizing:border-box;`;
+      if (piece.img !== undefined) {
+        const picture = document.createElement("img");
+        picture.src = window.__app.pics[piece.img] ?? "";
+        picture.decoding = "sync";
+        picture.style.cssText = `${stand}max-width:none;object-fit:${piece.fill ? "cover" : "fill"};border-radius:${piece.round ?? 0}px`;
+        layer.append(picture);
+        continue;
+      }
       const slot = on === undefined ? undefined : piece.on?.find(([spot]) => spot === on)?.[1];
       const [r, g, b, a] = paints[slot ?? piece.c] ?? [0, 0, 0, 0];
       if (a === 0) continue;
       const color = `rgba(${r},${g},${b},${a})`;
-      const [x, y, w, h] = piece.r;
-      const stand = `position:absolute;left:${x}px;top:${y}px;width:${w}px;height:${h}px;box-sizing:border-box;`;
       if (piece.d !== undefined) {
         const svg = document.createElementNS(svgOf, "svg");
         const path = document.createElementNS(svgOf, "path");

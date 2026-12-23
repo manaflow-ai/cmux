@@ -18,7 +18,9 @@ import Foundation
 nonisolated struct AgentPaneMetalPageItem {
     /// What a row's room depends on: the row over it.
     enum Above: Equatable {
-        case none, prompt, text(fenced: Bool), head(open: Bool), line, trailing, file, error
+        case none, prompt, text(fenced: Bool), head(open: Bool), trailing, file, error
+        /// `shows`: it is open, with its call's pictures under it.
+        case line(shows: Bool)
         /// A part of what a call opened: `raw`, of the call as it came.
         case detail(raw: Bool)
         /// It stands in the gap between its neighbours, whose upper one is this far over its end.
@@ -46,7 +48,7 @@ nonisolated struct AgentPaneMetalPageItem {
             // Its card has 7 under it; the line alone, 6, or 2 over the rows it opened.
             case .note where row.look == "details": self = .details(row.open != true ? 6 : row.text?.isEmpty == false ? 7 : 2)
             case .note where row.look != nil: self = .detail(raw: false)
-            case .line, .live, .received, .body, .note, .face: self = .line
+            case .line, .live, .received, .body, .note, .face: self = .line(shows: row.open == true && row.pictures?.isEmpty == false)
             case .diff: self = row.joins == true ? .card(file: true) : .file
             case .edit: self = .card(file: false)
             case .field, .result, .found: self = .detail(raw: row.part == "raw")
@@ -143,9 +145,8 @@ nonisolated struct AgentPaneMetalPageItem {
         return item
     }
 
-    private func tool(_ title: String, status: TranscriptItem.Status = .completed, text: String = "", image: CGSize = .zero) -> TranscriptItem {
-        TranscriptItem(id: row.id, role: .assistant, kind: .tool, title: roomed(title) + openMark, status: status,
-                       string: text, imageSize: image)
+    private func tool(_ title: String, status: TranscriptItem.Status = .completed, text: String = "") -> TranscriptItem {
+        TranscriptItem(id: row.id, role: .assistant, kind: .tool, title: roomed(title) + openMark, status: status, string: text)
     }
 
     private var openMark: String { row.open == true ? MacAgentPaneMarks.open : "" }
@@ -185,7 +186,8 @@ nonisolated struct AgentPaneMetalPageItem {
         let output = row.open == true ? self.output : (text: "", md: nil, fold: nil)
         answer(&page, output.md != nil)
         let status: TranscriptItem.Status = row.state == "running" ? .running : row.word == nil || row.k == .head || row.isSince ? .completed : .failed
-        var item = tool(page.title, status: status, text: output.text, image: row.imageData.map(AgentPaneMetalRecords.imageSize) ?? .zero)
+        var item = tool(page.title, status: status, text: output.text)
+        item.pictures = (row.pictures ?? []).map { RichPicture($0) }
         if let md = output.md { (item.text, item.leaves) = (md.text, md.leaves) }
         item.fold = output.fold
         if let command = row.cmd, let ink = row.cmdInk {

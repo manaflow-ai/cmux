@@ -65,8 +65,10 @@ export type MetalChip =
 
 /** A picture or a clip as it stands now. The app loads its bytes itself, by `src`. */
 export type MetalPicture = {
-  /** As written; a data URL only when the reply holds one. */
+  /** As written; a data URL only when the reply holds one. "" with an `id`. */
   src: string;
+  /** One the app asks for by this, as for a prompt's: a call returned its bytes. */
+  id?: string;
   alt: string;
   /** Drawn under it. */
   cap?: string;
@@ -76,9 +78,9 @@ export type MetalPicture = {
   h?: number;
   /**
    * Absent: load it and draw it. `wait`: where it is is not known yet. `card`: it is not shown, `name` and `after`
-   * are, and `word` opens it (`press`) when it can be. `load`: a click on `word` loads it.
+   * are, and `word` opens it (`press`) when it can be. `load`: a click on `word` loads it. `none`: only its room is kept.
    */
-  as?: "wait" | "card" | "load";
+  as?: "wait" | "card" | "load" | "none";
   name?: string;
   after?: string;
   word?: string;

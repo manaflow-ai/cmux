@@ -11,6 +11,7 @@ import type { AcpmuxActivity } from "../model";
 import { OpenableImage, ReplyImage } from "../chips/ReplyImage";
 import { ReplyMedia } from "../chips/ReplyMedia";
 import { mediaKind } from "../chips/replyMediaModel";
+import { PictureReads } from "./pictureReads";
 import { pathName } from "../chips/paths";
 import { stripsEnvelopeImages, toolImages } from "../toolImages";
 import { toolKind } from "../toolNames";
@@ -355,6 +356,7 @@ export const ToolRow = memo(function ToolRow({
 /// and a click opens the viewer. Images draw in the fixed-shape thumbnail (at most 320px wide), so
 /// one that loads never moves the transcript; a file that is not there draws nothing.
 export function ToolImages({ sources }: { sources: string[] }) {
+  if (useContext(PictureReads)) return null;
   return (
     <div className="cv-tool-images">
       {sources.map((source) =>
