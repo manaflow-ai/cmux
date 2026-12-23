@@ -106,11 +106,11 @@ export type Capture = {
   scope?: ReferenceScope | null;
 };
 
-/** The rows in order, each one's presses by row id, and the Markdown one of them shows. */
+/** The rows in order, each one's presses by row id, and the Markdown they show. */
 export type Drawn = {
   parts: (MetalRow | Capture)[];
   press: Map<string, Press>;
-  words?: Omit<Words, "place">;
+  words?: Omit<Words, "place">[];
 };
 
 export const nothing = (): Drawn => ({ parts: [], press: new Map() });

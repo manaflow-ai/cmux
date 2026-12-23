@@ -9,11 +9,15 @@ import { agentTone } from "../subagents/agentTones";
 import { filePatch } from "./fileChange";
 import type { TakeMarkdown } from "../conversation/markdownReads";
 import type { Words } from "./md/replies";
+import { detailRows, type CallDetail } from "./callDetail";
+import type { InputField } from "../conversation/toolInputFields";
 import type { MetalButton, MetalClock, MetalRow } from "./schema";
 
 const PRESSABLE = "button, summary, a[href]";
 // The hint to run a command in the background is seen only with the pointer on its line (BackgroundHint.tsx).
 const SKIPPED = "[aria-hidden='true'], [inert], [hidden], svg, .cv-tool-error, .cv-tool-error__inline, .cv-command__bg";
+
+const LOOKS = ["value", "tree", "markdown"] as const;
 
 const PREVIEW = ".cv-agentmsg__preview:not(:empty), .cv-received__preview, .cv-msgline__preview";
 
@@ -102,6 +106,7 @@ class Reader {
     if (node.matches(".cv-tool")) return this.line(node);
     if (node.matches(".cv-user")) return this.status(node);
     if (node.matches(".cv-mcp-call")) return this.call(node);
+    if (node.matches(".cv-tool-detail")) return this.detail(node);
     if (node.matches(".cv-shell") && this.shell(node)) return;
     if (node.matches(".cv-tool-group:not(.is-flat)")) return this.group(node);
     if (node.matches(".cv-md") && this.markdown(node, "text")) return;
@@ -206,7 +211,46 @@ class Reader {
     return true;
   }
 
-  /** An opened MCP call: its name, then each part under its heading. */
+  /** An opened call's Input and Output (ToolDetail.tsx), with what a caller has over and under them (an MCP call's name, Raw). */
+  private detail(node: Element): void {
+    const line = this.rows.filter(({ k }) => k === "line").at(-1)?.id ?? this.from.id;
+    const parts = [...node.children].filter((child) => child.matches(".cv-tool-detail__part"));
+    const head = (part: Element) => words(part.querySelector(".cv-tool-detail__head"), `${SKIPPED}, button`);
+    const values = new Map<string, Element>();
+    const detail: CallDetail = {};
+    for (const part of parts) {
+      const fields = [...part.querySelectorAll(".cv-tool-detail__field")].map((field): InputField => {
+        const key = field.querySelector(".cv-tool-detail__key")?.textContent ?? "";
+        const value = field.querySelector(".cv-tool-detail__value")!;
+        const look = LOOKS.find((one) => value.matches(`.is-${one}`)) ?? "prose";
+        const markdown = value.querySelector(".cv-md");
+        if (markdown) values.set(key, markdown);
+        return { key, text: value.textContent ?? "", look };
+      });
+      if (fields.length) detail.input = { head: head(part), fields };
+      else {
+        const card = part.querySelector(".cv-tool-output-card");
+        const text = card ? menuPartAt(card)?.output : undefined;
+        const [copy] = this.buttons(part.querySelector(".cv-tool-detail__head")!);
+        const look = card?.querySelector(".cv-tool-output__markdown") ? { look: "markdown" as const } : wrapped(part);
+        detail.output = { head: head(part), text, ...look, copy };
+      }
+    }
+    let placed = false;
+    for (const child of node.children) {
+      if (!parts.includes(child)) this.visit(child);
+      else if (!placed) {
+        placed = true;
+        for (const row of detailRows(line, detail)) this.add(row);
+      }
+    }
+    for (const [key, host] of values) {
+      const drawn = this.from.markdown?.get(host);
+      if (drawn) this.words.push({ ...drawn, id: `${line}:in:${key}` });
+    }
+  }
+
+  /** An opened MCP call as it came: its name, then each part under its heading. */
   private call(node: Element): void {
     const parts = [...node.querySelectorAll(".cv-mcp-call__part")].map((part) => {
       const body = part.querySelector(".cv-mcp-call__body, .cv-cmux-exec__calls");

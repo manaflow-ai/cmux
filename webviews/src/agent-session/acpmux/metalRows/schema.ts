@@ -23,8 +23,10 @@ export type MetalButton = { id: string; label: string; icon?: string; primary?: 
  * - `prompt`: the person's bubble; `date` is the timestamp line over it.
  * - `text`: Markdown (a reply). Its `md` is what is drawn; `text` is its source, for an app that asks no `md`.
  * - `line`: one quiet line (a call, a group, a run, a thought); opened, `text` is under it, or its
- *   shell card when it has a `cmd`.
+ *   shell card when it has a `cmd`; a call with arguments opens to `field` and `result` rows.
  * - `diff`: one file's change under an opened line; `text` is its patch, each edit from its `diff --git` line.
+ * - `field`: one argument of an opened call, by its name; the first has the card's heading, and the rest are in its card
+ *   (`joins`, `more`). `result`: what came back, in a card of its own under them; no `text` when nothing did.
  * - `head`: a turn's "Worked for" or ticking "Working for" line.
  * - `live`: the running turn's status line.
  * - `edit`: an edited-files card; open, each of its files is a `diff` row under it (`joins`).
@@ -39,6 +41,8 @@ export type MetalRowKind =
   | "text"
   | "line"
   | "diff"
+  | "field"
+  | "result"
   | "head"
   | "live"
   | "edit"
@@ -93,6 +97,13 @@ export type MetalRow = {
   folder?: string;
   took?: string;
   exit?: string;
+  /** Over a `field` or a `result`: the heading of its card, "Input" or "Output". */
+  head?: string;
+  /**
+   * How a `field`'s value is drawn: `prose` wraps, `value` is one word or number, `tree` is indented JSON, `markdown` is
+   * Markdown, its `md` with it. A `result` with `markdown` is Markdown's source; without it, it is an output's text.
+   */
+  look?: "prose" | "value" | "tree" | "markdown";
   /**
    * Whether an opened card (a `diff`, a shell card, a call's output) wraps its long lines now. With it the card has
    * a Wrap lines button, action `wrap`, which flips every card of its kind; without, none, and its lines wrap.
@@ -104,7 +115,7 @@ export type MetalRow = {
   date?: string;
   /** A `note` under a prompt's bubble, at its right edge: how it was sent, or its Send now. */
   trailing?: true;
-  /** A `diff` in the card of the row above it, and one another file follows in the same card. */
+  /** A `diff` or a `field` in the card of the row above it, and one that another follows in the same card. */
   joins?: true;
   more?: true;
   /** A `diff`'s edits with no line numbers, by their order in `text`: fragments with no known place in the file. */

@@ -365,6 +365,58 @@ test("a thought's line says it is a title, that a blank line parts it from its t
   ]);
 });
 
+test("an opened call has a card of its arguments and one of what came back, whoever draws its line", async () => {
+  const b = new SimBuilder("asks", "a call with arguments, one with no answer and an MCP server's").prompt("Will it rain?");
+  const says = (text: string) => ({ content: [{ type: "content", content: { type: "text", text } }] });
+  const rawInput = { bed: "north", days: 3, tools: ["rake", "hose"], range: { from: "Monday", to: "Friday" } };
+  call(b, "ask-1", { title: "forecast", kind: "other", rawInput }, says("Dry until Friday.\nThen rain."));
+  call(b, "ask-2", { title: "remind", kind: "other", rawInput: { note: "Cover the **beds**" } }, {});
+  const _meta = { claude: { tool: "mcp__weather__forecast" } };
+  call(b, "ask-3", { title: "mcp__weather__forecast", kind: "other", rawInput, _meta }, says("Dry until Friday."));
+  const scenario = b.say("Rain on Friday.").turnEnd().build();
+  const copied: string[] = [];
+  for (const markdown of [false, true]) {
+    const pane = await chat(scenario, { markdown });
+    const clipboard = { writeText: async (text: string) => void copied.push(text) };
+    Object.defineProperty(pane.dom.window.navigator, "clipboard", { value: clipboard });
+    await pane.at(lastStep(scenario));
+    await openAll(pane);
+    const cards = pane.app.rows.filter((row) => row.k === "field" || row.k === "result");
+    const under = (id: string) =>
+      cards.flatMap(({ id: own, head, label, text, md, look, joins, more }) =>
+        own.startsWith(`${id}:`) ? [{ k: own.slice(id.length), head, label, text, md, look, joins, more }] : [],
+      );
+    const asked = [
+      { k: ":in:bed", head: "Input", label: "bed", text: "north", look: "prose", joins: undefined, more: true },
+      { k: ":in:days", head: undefined, label: "days", text: "3", look: "value", joins: true, more: true },
+      { k: ":in:tools", head: undefined, label: "tools", text: "rake, hose", look: "prose", joins: true, more: true },
+      {
+        k: ":in:range",
+        head: undefined,
+        label: "range",
+        text: '{\n  "from": "Monday",\n  "to": "Friday"\n}',
+        look: "tree",
+        joins: true,
+        more: undefined,
+      },
+    ];
+    const lines = pane.app.rows.filter((row) => cards.some((card) => card.id.startsWith(`${row.id}:in:`)));
+    const [first, second, third] = lines.map(({ id }) => id);
+    expect(under(first!)).toMatchObject([...asked, { k: ":out", head: "Output", text: "Dry until Friday.\nThen rain." }]);
+    expect(under(third!)).toMatchObject([...asked, { k: ":out", head: "Output", text: "Dry until Friday." }]);
+    const note = "Cover the **beds**";
+    expect(under(second!)).toMatchObject([
+      markdown
+        ? { k: ":in:note", text: undefined, md: [{ b: "p", i: ["Cover the ", { t: "beds", f: 1 }] }] }
+        : { k: ":in:note", text: note, md: undefined, look: "markdown" },
+    ]);
+    for (const { id, buttons } of cards.filter((row) => row.k === "result")) await pane.press(id, buttons![0]!.id);
+    await pane.close();
+    open = undefined;
+  }
+  expect(copied).toEqual([1, 2].flatMap(() => ["Dry until Friday.\nThen rain.", "Dry until Friday."]));
+});
+
 test("an opened edit is a card a file, which says where it has no line numbers and where nothing changed", async () => {
   const b = new SimBuilder("edits", "one call that changes three files").prompt("Move the beds.");
   const edits = [
