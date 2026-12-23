@@ -179,6 +179,38 @@ extension CEFSparePageSuites {
             #expect(SpareSpy.webAuthnModes.map(\.mode) == [1])
         }
 
+        /// SECURITY: an agent's Command-click or middle click opens a tab the fork does not refuse by itself (it copies the
+        /// mode to popups only), so the app must send the refusal, whether or not that page is the pane's shown one.
+        @Test func aTabAnAgentsPageOpensIsRefusedInTheEngineToo() throws {
+            let (runtime, root) = try Fixture.runtime()
+            defer { Fixture.tearDown(runtime, root) }
+            let (_, tab, _) = try Fixture.liveHost(runtime)
+            tab.markAgentDriven()
+            var created = CEFCreatedBy(opener: 10, disposition: .newBackgroundTab, userGesture: true, features: nil)
+            created.url = "https://github.com/sessions/sudo"
+            SpareSpy.windows[11] = 1
+            runtime.handle(.afterCreated(browser: 11, request: 0, window: 1, created: created))
+            let opened = try #require(runtime.tabsByBrowser[11])
+            #expect(opened.webAuthnRefused)
+            #expect(SpareSpy.webAuthnModes.map(\.browser) == [10, 11])
+            #expect(SpareSpy.webAuthnModes.map(\.mode) == [1, 1])
+            opened.allowWebAuthnForPerson()
+            #expect(SpareSpy.webAuthnModes.last.map { [$0.browser, $0.mode] } == [11, 0], "the person's input takes it back")
+        }
+
+        /// A tab the person's page opens the same way keeps Chromium's passkeys.
+        @Test func aTabThePersonsPageOpensMakesNoCalls() throws {
+            let (runtime, root) = try Fixture.runtime()
+            defer { Fixture.tearDown(runtime, root) }
+            _ = try Fixture.liveHost(runtime)
+            var created = CEFCreatedBy(opener: 10, disposition: .newBackgroundTab, userGesture: true, features: nil)
+            created.url = "https://github.com/login"
+            SpareSpy.windows[11] = 1
+            runtime.handle(.afterCreated(browser: 11, request: 0, window: 1, created: created))
+            #expect(try #require(runtime.tabsByBrowser[11]).webAuthnRefused == false)
+            #expect(SpareSpy.webAuthnModes.isEmpty)
+        }
+
         /// SECURITY: a click another process posts into the page (a computer-use agent, a script: not the HID system's,
         /// the app's ``CEFLinkClickTracker/isPerson`` check) is no hand-over: the agent tab stays refused.
         @Test func aPostedClickDoesNotTakeTheTab() throws {
