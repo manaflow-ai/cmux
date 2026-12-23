@@ -22,6 +22,9 @@ import QuartzCore
 ///   `dragCap` s, and drops.
 /// - `pin`: 10 rows in view are pinned, one every 150 ms, then unpinned the same way.
 /// - `insert-remove`: 20 workspaces are added, one every 100 ms, then removed the same way.
+/// - `trackpad` (not in `allPhases`): four trackpad flings toward the list's end, sent as the window server sends a
+///   trackpad's scroll events, finger then momentum, from main-queue deadlines outside the display link's callback, with
+///   the pointer where it rests (`ListBenchTrackpad`).
 ///
 /// Each phase records its frames from its first step to a 0.6 s tail after its last (the animations' landing).
 @MainActor
@@ -118,6 +121,7 @@ public final class ListBenchDriver {
         case "pin": await pin(&record)
         case "insert-remove": await insertRemove(fixture, &record)
         case "spinner": await spinner(&record)
+        case "trackpad": await trackpad(&record)
         default: return
         }
         await mark("end", fixture.name, appearance, phase)
@@ -178,6 +182,23 @@ public final class ListBenchDriver {
         }
         record.take(frames.endRecording())
         record.counters["travelledPt"] = travelled
+    }
+
+    private func trackpad(_ record: inout ListBenchRecord) async {
+        guard let window = subject.hostView.window else { return }
+        let player = ListBenchTrackpadPlayer(ListBenchTrackpad.script(), window: window)
+        let start = subject.scrollOffset
+        var doneAt: Double?
+        frames.beginRecording()
+        player.start()
+        await frames.drive { elapsed, _ in
+            if player.done, doneAt == nil { doneAt = elapsed }
+            return elapsed < 15 && (doneAt.map { elapsed - $0 < 0.6 } ?? true)
+        }
+        record.take(frames.endRecording())
+        record.counters["eventsSent"] = Double(player.sent)
+        record.counters["eventsUnrouted"] = Double(player.unrouted)
+        record.counters["travelledPt"] = Double(subject.scrollOffset - start)
     }
 
     private func stream(_ fixture: ListFixture, _ record: inout ListBenchRecord) async {
