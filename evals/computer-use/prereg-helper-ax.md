@@ -230,3 +230,15 @@ after such a click counts as done with one stray click, not as clean. Rounds are
 open. If it presses New Workspace on both builds, it is the tool's matching. If only on 5ab04db5, that is worse than the base.
 
 Fault of mine to note beside these results: on 2026-12-23 I ran one read-only command on the lab Mac (date, processes, free disk) when I had no lease.
+
+Added 2026-12-23, still before any result: step 1 also runs on the base 46308ec582e8 (its copy), since the author reads its code as not passing a
+focus request on for a plain text field. If the base fails the same way, the fault is not new in #87856, but it is still reported.
+
+**Step 1, both builds, added 2026-12-23 before any result.** The same pairs, order, Mac and number of trials on 46308ec582e8 and 5ab04db5b962, AppKit to
+AppKit first. Each trial records two things apart, read by the client through cmux: whether the field offers focus (AXFocused is settable,
+AXUIElementIsAttributeSettable, read before the request; whether it lists AXFocused is recorded too), and whether the focus moved (AXFocused true for
+field 2 and not for field 1 half a second after). So a trial is "moved", "offered but didn't move", "not offered", or "moved though not offered".
+The request is made whatever the field offers. Worse than the base: a cell where the base moved the focus and 5ab04db5 did not, in more trials than
+chance would give (Fisher's exact test, two-sided, below 0.05; at 10 a side that is 10 against 5 or fewer). "Not offered" on the base and "offered but
+didn't move" on 5ab04db5 are different results and are reported as such: the second tells a tool it can do something that then doesn't happen.
+If lease time runs short, this step on both builds comes before everything else.

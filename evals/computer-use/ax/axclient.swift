@@ -136,6 +136,12 @@ final class Client {
             guard let e else { return ["error": "no element"] }
             let t = now(), (r, v) = get(e, q["name"] as? String ?? "")
             return ["err": r.rawValue, "value": plain(v), "ms": now() - t]
+        case "offers":  // whether the element lists an attribute, and whether it says a client may set it
+            guard let e else { return ["error": "no element"] }
+            let name = q["name"] as? String ?? "AXFocused"
+            var names: CFArray?, can: DarwinBoolean = false
+            let listed = AXUIElementCopyAttributeNames(e, &names), r = AXUIElementIsAttributeSettable(e, name as CFString, &can)
+            return ["listed": (names as? [String] ?? []).contains(name), "names_err": listed.rawValue, "settable": can.boolValue, "err": r.rawValue]
         case "action":
             guard let e else { return ["error": "no element"] }
             let t = now(), r = AXUIElementPerformAction(e, (q["name"] as? String ?? "AXPress") as CFString)
