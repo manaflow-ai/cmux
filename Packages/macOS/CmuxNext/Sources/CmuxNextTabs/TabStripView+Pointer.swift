@@ -1,5 +1,5 @@
 public import AppKit
-public import CmuxNextDesign
+import CmuxNextDesign
 import QuartzCore
 // Hit testing, hover, clicks, context menu, and wheel scrolling.
 extension TabStripView {
@@ -89,11 +89,11 @@ extension TabStripView {
             if let closeID { cells[closeID]?.isCloseHovered = true }
         }
         setAudioHovered(id.flatMap { isInAudioButton($0, point, shown: true) ? $0 : nil })
-        let overPlus = !dragging && isInNewTabButton(point)
         let overChooser = !dragging && isInNewTabMenuButton(point)
+        let overPlus = !dragging && !overChooser && isInNewTabButton(point)
         if overChooser { newTabMenuButton.stripHovered = true }
-        newTabButton.isHovered = overPlus
-        if !overChooser { newTabMenuButton.stripHovered = false }
+        if overPlus { newTabButton.isHovered = true }
+        if !overPlus { newTabButton.isHovered = false }; if !overChooser { newTabMenuButton.stripHovered = false }
 
         // The coordinator hit-tests the pointer itself (`TabHoverCardController.target`).
         if moved, let window { hoverCards.pointerMoved(to: window.convertPoint(toScreen: convert(point, to: nil))) }

@@ -7,7 +7,14 @@ import { JSDOM } from "jsdom";
 import { teardownDom } from "./domTeardown";
 import { applyOps } from "../../src/agent-session/acpmux/metalRows/diffRows";
 import type { ChatFind } from "../../src/agent-session/acpmux/conversation/chatFind";
-import type { MetalBatch, MetalFind, MetalPic, MetalRow } from "../../src/agent-session/acpmux/metalRows/schema";
+import type { Reveal } from "../../src/agent-session/acpmux/metalRows/go";
+import type {
+  MetalBatch,
+  MetalFind,
+  MetalPic,
+  MetalRow,
+  MetalGo,
+} from "../../src/agent-session/acpmux/metalRows/schema";
 import type { AcpmuxRow, AcpmuxSnapshot } from "../../src/agent-session/acpmux/model";
 import type { OverlayRect } from "../../src/agent-session/acpmux/session-info/native/overlays";
 import type { SimScenario } from "../../src/agent-session/acpmux/sim/script";
@@ -16,6 +23,7 @@ const scope = globalThis as Record<string, unknown>;
 const DOM_GLOBALS = [
   "Node",
   "HTMLElement",
+  "HTMLAnchorElement",
   "Element",
   "SVGElement",
   "Event",
@@ -36,6 +44,8 @@ export type HarnessOptions = {
   busy?: boolean;
   /** The app draws a reply's parsed Markdown. */
   markdown?: boolean;
+  /** The transcript's rows, in place of the chat's. */
+  rows?: () => readonly AcpmuxRow[];
   /** What the pane provides around its transcript. */
   around?: (transcript: ReactNode) => ReactNode;
   /** The host's answer to any other call. */
@@ -89,6 +99,7 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
   const { TranscriptDisclosureProvider } =
     await import("../../src/agent-session/acpmux/conversation/transcriptDisclosure");
   const { SubagentClockContext } = await import("../../src/agent-session/acpmux/subagents/subagentGroupModel");
+  const { PromptMarksSession } = await import("../../src/agent-session/acpmux/threadMinimap/promptMarks");
   const { MetalRowSource } = await import("../../src/agent-session/acpmux/metalRows/MetalRowSource");
   await import("../../src/agent-session/acpmux/metalRows/Source");
   const { translate } = await import("../../src/agent-session/acpmux/i18n");
@@ -108,6 +119,8 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
     reads: undefined as ((batch: MetalBatch) => "lost" | "unread" | undefined) | undefined,
     /** Times the page said it sends no more. */
     gaveUp: 0,
+    /** Whether the chat goes on after its list. */
+    goesOn: false,
     /** What the page last said it draws over the transcript. */
     over: undefined as OverlayRect[] | undefined,
     /** Presses of the page's Jump to latest. */
@@ -116,6 +129,10 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
     pics: [] as { pic: MetalPic; rows: MetalRow[] }[],
     /** What the page's Find looks for, as its list says since it began. */
     find: undefined as MetalFind | undefined,
+    /** The presses whose words the clipboard took, and what the button says then. */
+    copied: [] as { id: string; action: string; word: string }[],
+    /** What the page brought into view, each with the list it had then. */
+    went: [] as { go: MetalGo; rows: MetalRow[] }[],
   };
   const findRef: { current: ChatFind | undefined } = { current: undefined };
   const overHeard: (() => void)[] = [];
@@ -127,16 +144,18 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
     if (method !== "pane.metalRows") return Promise.resolve(host?.(method, params));
     if (params.jump) app.jumps += 1;
     if (params.gaveUp) app.gaveUp += 1;
+    if (params.copied) app.copied.push(params.copied as (typeof app.copied)[number]);
     if (params.batch === undefined) return Promise.resolve({});
     const batch = JSON.parse(params.batch as string) as MetalBatch;
     app.batches.push(batch);
     const unread = app.reads?.(batch);
     if (unread) return Promise.resolve({ resync: unread === "lost" });
     if (batch.g !== app.generation)
-      Object.assign(app, { generation: batch.g, next: 0, rows: [], held: [], find: undefined });
+      Object.assign(app, { generation: batch.g, next: 0, rows: [], held: [], find: undefined, goesOn: false });
     if (batch.n !== app.next) return Promise.resolve({ resync: true });
     app.next += 1;
     app.find = batch.find ?? app.find;
+    app.goesOn = batch.goesOn ?? app.goesOn;
     app.held.push(...batch.ops);
     if (batch.part) return Promise.resolve({});
     app.rows = applyOps(app.rows, app.held);
@@ -144,6 +163,7 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
     if (app.rows.length !== batch.count)
       throw new Error(`the app has ${app.rows.length} rows, the page ${batch.count}`);
     for (const pic of batch.pics ?? []) app.pics.push({ pic, rows: app.rows });
+    if (batch.go) app.went.push({ go: batch.go, rows: app.rows });
     return Promise.resolve({});
   });
 
@@ -151,6 +171,8 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
   const client = AcpmuxDirectClient.replay(scenario.sessionId, [...scenario.events], (next) => (snapshot = next));
   let folds = new Set<string>();
   let sends = 0;
+  let goesOn = false;
+  let reveal: Reveal | undefined;
   let last: ReturnType<typeof turnViewFrom> | undefined;
   let shape = "";
   let found: string[][] = [];
@@ -162,6 +184,7 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
   const container = dom.window.document.querySelector("main")!;
 
   const viewed = (): readonly AcpmuxRow[] => {
+    if (options.rows) return options.rows();
     if (!snapshot) return [];
     last = turnViewFrom(
       snapshot.rows,
@@ -190,6 +213,8 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
           <MetalRowSource
             rows={rows}
             sends={sends}
+            goesOn={goesOn}
+            reveal={reveal}
             expanded={folds}
             sessionId={scenario.sessionId}
             registry={defaultRegistry}
@@ -250,12 +275,20 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
     },
     /** The chat's rows as the transcript has them now. */
     rows: () => last?.rows ?? [],
-    async press(id: string, action = "toggle"): Promise<MetalRow[]> {
+    /** `from`: where the app has the button. */
+    async press(id: string, action = "toggle", from?: readonly number[]): Promise<MetalRow[]> {
       await act(async () => {
-        dom.window.dispatchEvent(new dom.window.CustomEvent("cmux-metal-rows", { detail: { id, action } }));
+        dom.window.dispatchEvent(new dom.window.CustomEvent("cmux-metal-rows", { detail: { id, action, from } }));
       });
       await settle();
       return app.rows;
+    },
+    /** The app says anything else, as `detail`. */
+    async say(detail: Record<string, unknown>) {
+      await act(async () => {
+        dom.window.dispatchEvent(new dom.window.CustomEvent("cmux-metal-rows", { detail }));
+      });
+      await settle();
     },
     /** The app says whether its transcript is at the chat's end, and which row its reader is on. */
     async following(following: boolean, reader?: string) {
@@ -289,11 +322,25 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
         });
       return app.over;
     },
+    /** The page holds the chat's rows up to those it has, or all of them. */
+    async endsEarly(early: boolean) {
+      goesOn = early;
+      await act(async () => draw());
+      await settle();
+    },
     /** The reader sends a prompt from the composer; its row is not in the chat yet. */
     async send() {
       sends += 1;
       await act(async () => draw());
       await settle();
+    },
+    /** The pane brings row `rowId` into view, opening `fold` over it, or no longer does. */
+    async reveal(rowId: string | undefined, does: { toolId?: string; land?: true; fold?: string } = {}) {
+      const { toolId = "", land, fold } = does;
+      reveal = rowId === undefined ? undefined : { rowId, key: (reveal?.key ?? 0) + 1, toolId, ...(land && { land }) };
+      await act(async () => (fold ? toggle(fold) : draw()));
+      await settle();
+      return app.went;
     },
     /** The components last drawn (`drawn`), as `drawnShape` says the app's rows. */
     shape: () => shape,
@@ -309,23 +356,25 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
       await act(async () =>
         shown.render(
           <SubagentClockContext.Provider value={snapshot?.clockOffsetMs ?? 0}>
-            <TranscriptDisclosureProvider sessionId={scenario.sessionId}>
-              {rows.map((row) => {
-                const Row = defaultRegistry[rowKind(row)];
-                return (
-                  <article key={row.id} data-id={row.id}>
-                    {Row && (
-                      <Row
-                        row={row}
-                        sessionId={scenario.sessionId}
-                        expanded={row.foldOpen ?? folds.has(row.id)}
-                        onToggleActivity={toggle}
-                      />
-                    )}
-                  </article>
-                );
-              })}
-            </TranscriptDisclosureProvider>
+            <PromptMarksSession.Provider value={scenario.sessionId}>
+              <TranscriptDisclosureProvider sessionId={scenario.sessionId}>
+                {rows.map((row) => {
+                  const Row = defaultRegistry[rowKind(row)];
+                  return (
+                    <article key={row.id} data-id={row.id}>
+                      {Row && (
+                        <Row
+                          row={row}
+                          sessionId={scenario.sessionId}
+                          expanded={row.foldOpen ?? folds.has(row.id)}
+                          onToggleActivity={toggle}
+                        />
+                      )}
+                    </article>
+                  );
+                })}
+              </TranscriptDisclosureProvider>
+            </PromptMarksSession.Provider>
           </SubagentClockContext.Provider>,
         ),
       );
@@ -338,7 +387,10 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
         const text = shownWords(node.querySelector(".cv-reply, .cv-user__text"));
         const open = node.querySelector(".cv-user__more")?.getAttribute("aria-expanded") === "true";
         if (isBubble(row))
-          return [{ id: "", v: 0, k: "prompt", ...(date && { date }), text, ...(open && { open }) }, ...read];
+          return [
+            { id: "", v: 0, k: "prompt", ...(date && { date }), text, ...(open && { open }) },
+            ...read.filter(({ k }) => k !== "prompt"),
+          ];
         if (row.kind === "assistant") return text ? [{ id: "", v: 0, k: "text", text }] : [];
         return read;
       });
@@ -459,7 +511,9 @@ export const drawnWords = (rows: readonly MetalRow[]): string[] =>
       const under = row.k === "line" && row.text ? `\n${row.text}` : "";
       const text = under ? undefined : row.text;
       const words = [row.date, row.label ?? clock, row.word, ...(row.counts ?? []), text].filter(Boolean).join(" ");
-      const buttons = row.buttons?.map((button) => button.label).join(", ");
+      // A prompt's, its note's and a quiet footer's show under the pointer.
+      const rests = row.k !== "prompt" && row.k !== "note" && !row.quiet;
+      const buttons = rests ? row.buttons?.map((button) => button.label).join(", ") : undefined;
       const shell =
         row.cmd !== undefined && `\n${[row.folder, row.took, `$ ${row.cmd}`, row.exit].filter(Boolean).join(" | ")}`;
       const said = [words, buttons && `[${buttons}]`].filter(Boolean).join(" ") + under + (shell || "");

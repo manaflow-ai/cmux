@@ -235,6 +235,19 @@
          "v": 0,
          "k": "prompt",
          "text": "Count the seeds in the shed.",
+         "buttons": [
+          {
+           "id": "copy",
+           "icon": "action.copy",
+           "label": "Copy"
+          },
+          {
+           "id": "bookmark",
+           "icon": "tabgroup.save",
+           "label": "Bookmark this turn"
+          }
+         ],
+         "at": 1795237201000,
          "seq": 1
         },
         {
@@ -242,19 +255,22 @@
          "v": 0,
          "k": "head",
          "label": "Worked for 1s",
-         "toggle": "toggle"
+         "toggle": "toggle",
+         "above": 32
         },
         {
          "id": "assistant-7",
          "v": 0,
          "k": "text",
          "text": "Counting them in the background.",
-         "seq": 7
+         "seq": 7,
+         "above": 0
         },
         {
          "id": "summary-turn-1",
          "v": 0,
          "k": "footer",
+         "at": 1795237202980,
          "buttons": [
           {
            "id": "copy",
@@ -263,12 +279,14 @@
           }
          ],
          "seq": 10,
+         "above": 8,
          "shown": true
         },
         {
          "id": "end",
-         "v": 0,
-         "k": "end"
+         "v": 1,
+         "k": "end",
+         "above": 24
         }
        ]
       }
@@ -448,7 +466,8 @@
          "v": 1,
          "k": "head",
          "label": "Worked for 4s",
-         "toggle": "toggle"
+         "toggle": "toggle",
+         "above": 32
         }
        ]
       },
@@ -461,6 +480,7 @@
          "id": "summary-turn-1",
          "v": 1,
          "k": "footer",
+         "at": 1795237202980,
          "buttons": [
           {
            "id": "copy",
@@ -473,19 +493,22 @@
            "label": "Show timeline"
           }
          ],
-         "seq": 10
+         "seq": 10,
+         "above": 8
         },
         {
          "id": "assistant-16",
          "v": 0,
          "k": "text",
          "text": "There are forty seeds.",
-         "seq": 16
+         "seq": 16,
+         "above": 32
         },
         {
          "id": "backgroundEnd-bgturn-1",
          "v": 0,
          "k": "footer",
+         "at": 1795237206510,
          "buttons": [
           {
            "id": "copy",
@@ -494,6 +517,7 @@
           }
          ],
          "seq": 11,
+         "above": 8,
          "shown": true
         }
        ]

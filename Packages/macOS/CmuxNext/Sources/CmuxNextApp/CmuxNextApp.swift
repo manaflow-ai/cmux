@@ -56,10 +56,11 @@ public struct CmuxNextApp {
         environment.secondCopy = claim == .launchBeside; environment.marksRun = !environment.secondCopy // a second copy's run is its first copy's
         // An unclicked update relaunch comes back behind; a clicked or frontmost one comes back to front (`UpdateRelaunchFront`).
         (environment.relaunchBehind, environment.relaunchToFront) = UpdateRelaunchFront.consumeAtLaunch(noActivate: environment.noActivate); if environment.relaunchToFront || environment.relaunchBehind != nil { environment.launchDisplay = AppEnvironment.launchDisplay(ProcessInfo.processInfo.environment, build: environment.launch.build, isUpdateRelaunch: true) }; DebugTimings.markLaunch("main.environment")
-        let hasPriorInstall = FirstLaunchOnboarding().hasPriorInstall(hasVersionRecord: WhatsNewSeenStore(defaults: .standard).hasRecord)
         // concurrency-allow: one lstat, and once one rename of the folder older builds kept in classic's cmux, before anything reads it
         StateFolderMove().run(build: environment.launch.build)
         environment.sidebarSnapshotFile = SidebarSnapshotFile.standard(launch: environment.launch)
+        let hasPriorInstall = FirstLaunchOnboarding().hasPriorInstall(
+            hasVersionRecord: WhatsNewSeenStore(defaults: .standard).hasRecord, savedSidebar: environment.sidebarSnapshotFile?.url)
         environment.layoutTemplatesFile = environment.sidebarSnapshotFile?.url.deletingLastPathComponent().appending(path: "layout-templates.json")
         // `~/Library/Caches`, a DEV build's own caches folder (BuildStatePaths): Home's blob cache is not keyed by owner.
         environment.homeCachesDirectory = BuildStatePaths.current.homeCachesRoot
@@ -81,7 +82,8 @@ public struct CmuxNextApp {
         // Instantiate the CEF-ready subclass before anything touches NSApp.
         let app = CmuxApplication.shared; DebugTimings.markLaunch("main.nsapp_made")
         environment.openFirstLaunchOnboarding(screenReader: NSWorkspace.shared.isVoiceOverEnabled, hasExistingInstall: hasPriorInstall,
-                                              classicSessions: BuildStatePaths.current.classicSessionsDirectory())
+                                              classicSessions: BuildStatePaths.current.classicSessionsDirectory(),
+                                              classicConfig: BuildStatePaths.current.classicDockConfigFile().deletingLastPathComponent())
         (app as? CmuxApplication)?.refusesActivation = ProcessInfo.processInfo.environment["CMUX_NEXT_NO_ACTIVATE"] == "1"
             || environment.relaunchBehind != nil
         let shell = LaunchShell.forAppLaunch(bundleID: environment.launch.bundleID, session: environment.daemonSession, immersiveOnboarding: environment.immersiveOnboarding, noActivate: environment.noActivate, testWindow: environment.testWindow != nil, relaunchBehind: environment.relaunchBehind != nil, relaunchToFront: environment.relaunchToFront, classicWelcome: environment.showsClassicWelcome) { DebugTimings.markLaunch($0) }; DebugTimings.markLaunch("main.launch_shell_made")

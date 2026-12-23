@@ -557,17 +557,30 @@ export function clearImageEntries(): void {
 /// The pixel size a data URL's image header declares (PNG, GIF, WebP, JPEG with its EXIF orientation,
 /// base64; SVG's root size, base64 or percent-encoded), or undefined for any other source or a header
 /// it cannot read.
+const BASE64_META_RE = /;base64$/i;
+const SVG_ROOT_TAG_RE = /<svg\b[^>]*>/i;
+const SVG_WIDTH_ATTR_RE = /\swidth\s*=\s*["']([^"']*)["']/i;
+const SVG_HEIGHT_ATTR_RE = /\sheight\s*=\s*["']([^"']*)["']/i;
+const SVG_VIEWBOX_ATTR_RE = /\sviewBox\s*=\s*["']([^"']*)["']/i;
+const SVG_PIXELS_RE = /^\d+(?:\.\d+)?(?:px)?$/;
+const TRAILING_PCT_RE = /%[0-9a-f]?$/i;
+
 export function dataUrlImageSize(src: string): ImageSize | undefined {
+  if (!src.startsWith("data:image/")) return undefined;
   const comma = src.indexOf(",");
-  if (src.startsWith("data:image/svg+xml") && comma > 0) return svgSize(src.slice(0, comma), src.slice(comma + 1));
-  if (!src.startsWith("data:image/") || comma < 0 || !/;base64$/i.test(src.slice(0, comma))) return undefined;
-  const body = src.slice(comma + 1);
+  if (comma < 0) return undefined;
+  const meta = src.slice(0, comma);
+  const bodyStart = comma + 1;
+  if (src.startsWith("data:image/svg+xml")) return svgSize(meta, src, bodyStart);
+  if (!BASE64_META_RE.test(meta)) return undefined;
+  const bodyLen = src.length - bodyStart;
   const bytes = (length: number) => {
-    const chars = Math.min(body.length, Math.ceil(length / 3) * 4);
+    const chars = Math.min(bodyLen, Math.ceil(length / 3) * 4);
+    const usable = chars - (chars % 4);
     try {
-      const text = atob(body.slice(0, chars - (chars % 4)));
+      const text = atob(src.slice(bodyStart, bodyStart + usable));
       const out = new Uint8Array(text.length);
-      for (let index = 0; index < text.length; index++) out[index] = text.charCodeAt(index);
+      for (let index = 0; index < text.length; index += 1) out[index] = text.charCodeAt(index);
       return out;
     } catch {
       return undefined;
@@ -628,26 +641,26 @@ export function dataUrlImageSize(src: string): ImageSize | undefined {
 
 /// An SVG's drawn size: its root's `width` and `height` in pixels, else its `viewBox`'s, from the
 /// first 4 KB of its text.
-function svgSize(meta: string, body: string): ImageSize | undefined {
+function svgSize(meta: string, src: string, bodyStart: number): ImageSize | undefined {
   let text: string;
   try {
-    text = /;base64$/i.test(meta)
-      ? atob(body.slice(0, 5464))
-      : decodeURIComponent(body.slice(0, 4096).replace(/%[0-9a-f]?$/i, ""));
+    text = BASE64_META_RE.test(meta)
+      ? atob(src.slice(bodyStart, bodyStart + 5464))
+      : decodeURIComponent(src.slice(bodyStart, bodyStart + 4096).replace(TRAILING_PCT_RE, ""));
   } catch {
     return undefined;
   }
-  const root = /<svg\b[^>]*>/i.exec(text)?.[0];
+  const root = SVG_ROOT_TAG_RE.exec(text)?.[0];
   if (!root) return undefined;
-  const attribute = (name: string) => new RegExp(`\\s${name}\\s*=\\s*["']([^"']*)["']`, "i").exec(root)?.[1]?.trim();
-  const pixels = (value: string | undefined) =>
-    value && /^\d+(\.\d+)?(px)?$/.test(value) ? Number.parseFloat(value) : undefined;
-  const width = pixels(attribute("width"));
-  const height = pixels(attribute("height"));
+  const pixels = (pattern: RegExp) => {
+    const value = pattern.exec(root)?.[1]?.trim();
+    return value && SVG_PIXELS_RE.test(value) ? Number.parseFloat(value) : undefined;
+  };
+  const width = pixels(SVG_WIDTH_ATTR_RE);
+  const height = pixels(SVG_HEIGHT_ATTR_RE);
   if (width && height) return { width, height };
-  const box = attribute("viewBox")
-    ?.split(/[\s,]+/)
-    .map(Number);
+  const viewBox = SVG_VIEWBOX_ATTR_RE.exec(root)?.[1]?.trim();
+  const box = viewBox?.split(/[\s,]+/).map(Number);
   if (box?.length === 4 && box[2]! > 0 && box[3]! > 0) return { width: box[2]!, height: box[3]! };
   return undefined;
 }
@@ -655,7 +668,16 @@ function svgSize(meta: string, body: string): ImageSize | undefined {
 /// Whether an APP1 segment's EXIF orientation turns the image a quarter (5-8), which the engine
 /// applies, so it draws with its width and height swapped.
 function exifRotates(b: Uint8Array, start: number, end: number): boolean {
-  if (end > b.length || String.fromCharCode(...b.subarray(start, start + 4)) !== "Exif") return false;
+  if (
+    end > b.length ||
+    start + 4 > end ||
+    b[start] !== 0x45 ||
+    b[start + 1] !== 0x78 ||
+    b[start + 2] !== 0x69 ||
+    b[start + 3] !== 0x66
+  ) {
+    return false;
+  }
   const tiff = start + 6;
   const little = b[tiff] === 0x49;
   const u16 = (at: number) => (little ? b[at]! | (b[at + 1]! << 8) : (b[at]! << 8) | b[at + 1]!);

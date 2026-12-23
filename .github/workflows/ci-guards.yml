@@ -1902,6 +1902,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ios_archive_inputs.py
 
+      - name: Validate the iPhone app embeds only the extensions its archives sign
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ios_embedded_extensions.py
+
       - name: Validate cmux's (com.cmux.app) TestFlight lane version, build number and hand-off
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ios_cmux_testflight.py
@@ -2143,6 +2147,10 @@ jobs:
       - name: Validate registered no phone only refusals
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_no_phone_only_refusals.py
+
+      - name: Every Mac prompt a phone can trigger is answered from the phone or listed as a gap
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_phone_answers_mac_prompts.py
 
       - name: Validate registered nightly warm checkout bounded
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -2733,6 +2741,7 @@ jobs:
           status=0
           python3 tests/test_ci_post_merge_call_concurrency.py || status=1
           python3 tests/test_ci_pr_router_handoff_queue.py || status=1
+          python3 tests/test_ci_pr_router_same_sha_qkey.py || status=1
           python3 tests/test_ios_internal_archive_mirror_fetch.py || status=1
           python3 tests/test_iphone_clips_priority.py || status=1
           python3 tests/test_whats_new_gallery_triggers.py || status=1

@@ -24,6 +24,8 @@ const REFERENCE =
 /// where "PR #12", "issue #12", "fixes #12" and "step 3 #12" do not. An unknown one makes its `#N`
 /// text, not the folder's link.
 const REPOSITORY_SHAPED = /[-_.0-9]/;
+const HAS_ASCII_LETTER = /[A-Za-z]/;
+const REPOSITORY_FORMAT = /^[A-Za-z0-9][\w.-]*\/[A-Za-z0-9][\w.-]*$/;
 
 /// The GitHub repositories of this machine's folders (`project.list`'s and each chat folder's
 /// `origin`): the person's own checkouts, never a list shipped in the app. Agent replies read their
@@ -33,7 +35,7 @@ const machineRepositories = new Set<string>();
 /// Adds this machine's repositories (`owner/repo`) to the store's known ones.
 export function rememberRepositories(repositories: Iterable<string | undefined>): void {
   for (const repository of repositories) {
-    if (!repository || !/^[A-Za-z0-9][\w.-]*\/[A-Za-z0-9][\w.-]*$/.test(repository)) continue;
+    if (!repository || !REPOSITORY_FORMAT.test(repository)) continue;
     if (machineRepositories.has(repository)) continue;
     machineRepositories.add(repository);
     rememberRepository(repository);
@@ -59,6 +61,7 @@ export function githubReferences(
   kind: "issues" | "pull" = "issues",
   aliases = false,
 ): GithubReference[] {
+  if (!text.includes("#")) return [];
   if (aliases) return knownReferences(text, repository, kind);
   const out: GithubReference[] = [];
   for (const match of text.matchAll(REFERENCE)) {
@@ -68,7 +71,7 @@ export function githubReferences(
     const spaced = groups.spaced;
     if (spaced !== undefined) {
       const number = groups.spacedNumber!.slice(1);
-      const shaped = /[A-Za-z]/.test(spaced) && REPOSITORY_SHAPED.test(spaced);
+      const shaped = HAS_ASCII_LETTER.test(spaced) && REPOSITORY_SHAPED.test(spaced);
       // `owner/repo #N`; "and/or #12" and "PR/issue #12" are prose.
       if (spaced.includes("/") && (shaped || machineRepositories.has(spaced))) {
         out.push({ start, end, text: match[0], href: `https://github.com/${spaced}/${kind}/${number}` });
@@ -178,6 +181,9 @@ export const NIGHTLY_REPOSITORY = "manaflow-ai/cmux";
 // a decimal (`run 123456789-1`, `build 12345678901.5`).
 const RUN =
   /(?<![\w./#&:@-])(?<word>nightly(?:-next)?(?:\s+build)?|build|(?:re)?run(?:\s+id)?)(?<gap>:?\s+#?)(?<number>[1-9][0-9]{8,13})(?![\w-]|[.,]\d)/gi;
+const RUN_WORD_HINT = /build|nightly|run/i;
+const RUN_DIGITS_HINT = /[1-9][0-9]{8}/;
+const HAS_RUN_WORD = /run/i;
 
 /** Nightly builds and Actions runs in `text`, linked to their run's page (`/attempts/N` past the
  * first). A build is cmux's nightly's (NIGHTLY_REPOSITORY); a run needs `repository`, or the one
@@ -187,11 +193,11 @@ export function runReferences(
   text: string,
   repository?: string | ((at: number) => string | undefined),
 ): RunReference[] {
-  if (!/build|nightly|run/i.test(text)) return [];
+  if (text.length < 13 || !RUN_DIGITS_HINT.test(text) || !RUN_WORD_HINT.test(text)) return [];
   const out: RunReference[] = [];
   for (const match of text.matchAll(RUN)) {
     const number = match.groups!.number!;
-    const build = !/run/i.test(match.groups!.word!);
+    const build = !HAS_RUN_WORD.test(match.groups!.word!);
     let run = number;
     let attempt = 1;
     if (build) {

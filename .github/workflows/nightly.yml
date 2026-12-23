@@ -1640,6 +1640,7 @@ jobs:
             cmux-next-ios/rust -> target/cmux-mobile-host-app
           shared-key: nightly-next-rust-helpers-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', 'Native/OptChat/optchat-chief/Cargo.lock', 'cmux-next-ios/rust/Cargo.lock', '.cargo/config.toml') }}
           cache-all-crates: true
+          save-if: ${{ github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/main' }}
       - &x18
         name: Fetch the resolved cmux-tui tree companions
         if: &fetch-tree-companions (inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true') && steps.nightly-product.outputs.hit != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.tree_pending != 'true' && !env.LEFT_SLOT
@@ -1797,7 +1798,6 @@ jobs:
         continue-on-error: true
         env:
           TOOLCHAIN_R2_ALL: "1"
-          # Cache transport is optional; the pinned installer and PATH check remain below.
           CI_CACHE_R2_RESTORE_FETCH_TIMEOUT_SECONDS: "90"
         run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "${{ steps.web-node-pin.outputs.node_version }}" || true
       - &x27
@@ -2865,7 +2865,7 @@ jobs:
         if: ((env.PREPARE_FALLBACK != 'true' || steps.reuse.outputs.exists != 'true') && hashFiles('scripts/ci/nightly-steps/prepare-thin-bundle.sh') == '') && !env.LEFT_SLOT
         run: &copy-new-nightly-step-scripts |
           for try in 1 2 3; do git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=120 fetch --no-recurse-submodules -q --no-tags --depth=1 origin "$GITHUB_SHA" && break; [ "$try" != 3 ] || exit 1; sleep $((try * 10)); done
-          git diff --name-only --diff-filter=A HEAD FETCH_HEAD -- scripts/ci/nightly-steps | while read -r f; do git checkout FETCH_HEAD -- "$f"; done
+          git diff --name-only --diff-filter=A HEAD FETCH_HEAD -- scripts/ci/nightly-steps scripts/ci/verify-release-auth-origins.py | while read -r f; do git checkout FETCH_HEAD -- "$f"; done
       - &download-signing-inputs-paralle
         name: Download signing inputs (parallel)
         if: *prepare-here-if
@@ -3668,7 +3668,6 @@ jobs:
         env:
           ARTIFACT: *signed-app-artifact
           FETCH_DEST: signed-app-handoff
-          # RC keeps three minutes for digest verification and extraction.
           FETCH_BUDGET: &rc-ranged-download-budget ${{ needs.decide.outputs.track == 'rc' && '900' || '' }}
         with: &ranged-download-script
           script: |
@@ -3696,6 +3695,12 @@ jobs:
         name: Add the workflow commit's new step scripts to an older build tree
         if: hashFiles('scripts/ci/nightly-steps/prepare-thin-bundle.sh') == ''
         run: *copy-new-nightly-step-scripts
+      - name: Add the workflow auth verifier to an older build tree
+        if: hashFiles('scripts/ci/verify-release-auth-origins.py') == '' && !env.LEFT_SLOT
+        run: *copy-new-nightly-step-scripts
+      - name: Verify release auth origins
+        if: (env.TRACK == 'nightly-next' || env.TRACK == 'rc') && !env.LEFT_SLOT
+        run: python3 -I scripts/ci/verify-release-auth-origins.py "$CHANNEL_APP_PATH"
       - &x75
         name: Verify bundled CLI commands run from the bundle alone
         if: (env.TRACK == 'nightly-next' || env.TRACK == 'rc') && hashFiles('scripts/cmux-next/check-bundled-cli-commands.sh') != '' && !env.LEFT_SLOT
@@ -4565,7 +4570,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           DMG_ARTIFACT: own=macos-matrix-dmg-${{ github.run_attempt }},recovered=macos-matrix-dmg-recovered-${{ github.run_attempt }}
           PRODUCERS: &same-producers-46 ${{ needs.decide.outputs.one_job == 'true' && 'nightly-next-one' || 'Verify final nightly DMG,verify-recovered-nightly-next' }}
-          # Advisory legs still need to report a verdict after the producer exits.
           NIGHTLY_MATRIX_WAITER_JOB: ${{ vars.MACOS_MATRIX_BLOCKS && needs.decide.outputs.one_job == 'true' && 'nightly-next-one' || '' }}
           NIGHTLY_MATRIX_DMG_WAIT_MINUTES: 10
           NIGHTLY_MATRIX_SECONDS: 1200
@@ -6568,7 +6572,6 @@ jobs:
         if: *same-if-62
         continue-on-error: true
         run: |
-          # The next step regenerates notices when the handoff is missing.
           [[ -f "$RUNNER_TEMP/nightly-helper-builds/notices.pid" ]] || exit 0
           python3 scripts/ci/background_build.py join --state "$RUNNER_TEMP/nightly-helper-builds" notices
       - *x38

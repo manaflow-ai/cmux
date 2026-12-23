@@ -1,5 +1,5 @@
 public import AppKit
-public import CmuxNextDesign
+import CmuxNextDesign
 import CmuxNextCompat
 
 // Every build: Release shows it only for a Cloud machine's desktop over its Native link; the

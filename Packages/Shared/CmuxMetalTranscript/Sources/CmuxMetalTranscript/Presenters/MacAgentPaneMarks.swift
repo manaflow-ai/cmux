@@ -47,6 +47,8 @@ public enum MacAgentPaneMarks {
     static func isOpen(_ item: TranscriptItem) -> Bool { item.title.hasSuffix(open) }
     static func isHidden(_ item: TranscriptItem) -> Bool { item.title == hidden }
     static func isCard(_ item: TranscriptItem) -> Bool { split(item.title).title.hasPrefix(card) }
+    /// The line under an opened message that opens what it was made from.
+    static func isDetails(_ item: TranscriptItem) -> Bool { split(item.title).title.hasPrefix(card + "received-details") }
     /// An edited-files card's head, and one file of an opened edit.
     static func isEdit(_ item: TranscriptItem) -> Bool {
         item.kind == .diff && (item.title.hasPrefix("Edited ") || split(item.title).title.hasPrefix(edit))

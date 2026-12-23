@@ -251,6 +251,14 @@ public final class MetalTranscriptUIView: UIView, UIScrollViewDelegate, UIGestur
     }
     public func scrollToBottom() { surface.viewport.scrollToBottom(); syncScrollView(); setNeedsRedraw() }
 
+    /// Takes the reader to the first or the last item. Of a long way only the last screen is ridden; `still`: at once.
+    public func jump(toTop: Bool, still: Bool) {
+        let viewport = surface.viewport
+        if toTop { viewport.glide(by: -viewport.maxOffset, still: still) } else { viewport.rideToEnd(still: still) }
+        syncScrollView()
+        setNeedsRedraw()
+    }
+
     // MARK: UIScrollViewDelegate
 
     public func scrollViewDidScroll(_ scrollView: UIScrollView) {
@@ -264,7 +272,11 @@ public final class MetalTranscriptUIView: UIView, UIScrollViewDelegate, UIGestur
 
     public func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { controlPress.cancelPress() }
 
-    public func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool { true }
+    /// UIKit's own way there would stop where the first frame moves the reader (a height worked out, a page put in above them).
+    public func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
+        jump(toTop: true, still: UIAccessibility.isReduceMotionEnabled)
+        return false
+    }
 
     // MARK: Gestures, selection, copy
 

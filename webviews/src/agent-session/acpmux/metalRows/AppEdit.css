@@ -1,0 +1,23 @@
+/* The part of the page's editor that is inside the transcript, over the empty box the app leaves in a prompt's bubble's
+   place (AppEdit.tsx). Until the app has said where the box is it does not show, but it is in the page: the keyboard is in
+   it from the press on. */
+.metal-edit {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: var(--layer-raised);
+  overflow: clip;
+  opacity: 0;
+  pointer-events: none;
+}
+.metal-edit[data-shown] {
+  opacity: 1;
+  pointer-events: auto;
+}
+.metal-edit .cv-user__edit {
+  width: 100%;
+}
+/* What is hidden cannot have the keyboard. */
+.metal-edit textarea {
+  visibility: visible;
+}

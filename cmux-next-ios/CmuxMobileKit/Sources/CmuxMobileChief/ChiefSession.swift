@@ -883,7 +883,7 @@ public final class ChiefSession {
     /// The waits between engine reads while one keeps failing: 2, 4, 8,
     /// 16, then every 30 s.
     nonisolated static func retryDelay(attempt: Int) -> Duration {
-        attempt >= 4 ? .seconds(30) : .seconds(2 << max(0, attempt))
+        ChiefRetryPolicy.engine.delay(attempt: attempt)
     }
 
     /// Keeps Chief's engine report fresh while someone looks at it (the
@@ -1018,6 +1018,13 @@ public final class ChiefSession {
         guard !isTyping, let message = lastMessage else { return false }
         return message.senderID == identity.chiefID && unreadCount > 0
     }
+
+    /// The Chief tab's badge (``ChiefSources/tabBadge``): the messages from Chief this phone has not
+    /// read, as the store counts them from the conversation's read cursor (the Mac's, or this
+    /// phone's own with Send Read Receipts off), so a message read on the Mac or before a relaunch
+    /// is not counted again. None while the conversation's alerts are hidden, as the Mac's Chief
+    /// item shows no dot for a muted conversation. Read while the conversation is on screen, it is 0.
+    public var tabBadge: Int { isMuted ? 0 : unreadCount }
 
     /// The conversation the store shows, once connected.
     public var conversationID: String? { store.info?.id }

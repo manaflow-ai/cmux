@@ -421,6 +421,12 @@ build_one_target() {
       --no-default-features
 }
 
+if [[ -f "${ROOT}/scripts/cmux-next/lib/rust-cache-env.sh" ]]; then
+  # shellcheck source=cmux-next/lib/rust-cache-env.sh
+  source "${ROOT}/scripts/cmux-next/lib/rust-cache-env.sh"
+  cmux_next_rust_cache_env
+fi
+
 if [[ "${#targets[@]}" -eq 1 ]]; then
   build_one_target "${targets[0]}"
 else

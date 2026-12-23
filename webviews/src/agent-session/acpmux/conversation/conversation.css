@@ -7455,21 +7455,21 @@ a.cv-sha:focus-visible {
      line is mounted (VirtualTranscript `liveLineMounted`), doubled to keep the specificity of the `:has()` it
      replaces. Never a `:has()` on the scroller: every
      node inserted under it checks again. */
-  .acpmux-scroll[data-live-line][data-live-line] .acpmux-row.acpmux-row--enter:not(.acpmux-user, .acpmux-assistant, [data-row-id="thinking-live"]) {
+  .acpmux-scroll[data-live-line][data-live-line] .acpmux-row.acpmux-row--enter:not(.acpmux-user, .acpmux-assistant, [data-row-id="thinking-live"], [data-send-thinking]) {
     animation-delay: var(--agent-motion-arrive, 80ms);
     animation-duration: var(--cv-exit-lead);
   }
-  [data-live-swap="wait"] .acpmux-scroll[data-live-line][data-live-line] .acpmux-row.acpmux-row--enter:not(.acpmux-user, .acpmux-assistant, [data-row-id="thinking-live"]) {
+  [data-live-swap="wait"] .acpmux-scroll[data-live-line][data-live-line] .acpmux-row.acpmux-row--enter:not(.acpmux-user, .acpmux-assistant, [data-row-id="thinking-live"], [data-send-thinking]) {
     animation-duration: var(--agent-motion-arrive, 80ms);
   }
-  :is([data-live-swap="exit"], [data-live-swap="quick"], [data-live-swap="slide"]) .acpmux-scroll[data-live-line][data-live-line] .acpmux-row.acpmux-row--enter:not(.acpmux-user, .acpmux-assistant, [data-row-id="thinking-live"]) {
+  :is([data-live-swap="exit"], [data-live-swap="quick"], [data-live-swap="slide"]) .acpmux-scroll[data-live-line][data-live-line] .acpmux-row.acpmux-row--enter:not(.acpmux-user, .acpmux-assistant, [data-row-id="thinking-live"], [data-send-thinking]) {
     animation-delay: var(--cv-exit-lead);
     animation-duration: var(--agent-motion-arrive, 80ms);
   }
-  [data-live-swap="quick"] .acpmux-scroll[data-live-line][data-live-line] .acpmux-row.acpmux-row--enter:not(.acpmux-user, .acpmux-assistant, [data-row-id="thinking-live"]) {
+  [data-live-swap="quick"] .acpmux-scroll[data-live-line][data-live-line] .acpmux-row.acpmux-row--enter:not(.acpmux-user, .acpmux-assistant, [data-row-id="thinking-live"], [data-send-thinking]) {
     animation-duration: var(--cv-exit-lead);
   }
-  :is([data-live-swap="before"], [data-live-swap="cross"]) .acpmux-scroll[data-live-line][data-live-line] .acpmux-row.acpmux-row--enter:not(.acpmux-user, .acpmux-assistant, [data-row-id="thinking-live"]) {
+  :is([data-live-swap="before"], [data-live-swap="cross"]) .acpmux-scroll[data-live-line][data-live-line] .acpmux-row.acpmux-row--enter:not(.acpmux-user, .acpmux-assistant, [data-row-id="thinking-live"], [data-send-thinking]) {
     animation-delay: 0s;
     animation-duration: var(--agent-motion-arrive, 80ms);
   }
@@ -7523,7 +7523,8 @@ a.cv-sha:focus-visible {
   .acpmux-user.acpmux-row--message-enter:not(.acpmux-row--line) .cv-user .cv-enter,
   .acpmux-user.acpmux-row--message-enter:not(.acpmux-row--line) + .acpmux-thinking.acpmux-row--enter,
   .acpmux-user.acpmux-row--message-enter:not(.acpmux-row--line) + .acpmux-working + .acpmux-thinking.acpmux-row--enter,
-  .acpmux-thinking.acpmux-row--enter[data-send-thinking] {
+  .acpmux-thinking.acpmux-row--enter[data-send-thinking],
+  .acpmux-worked.acpmux-row--enter[data-send-thinking] {
     animation: none;
   }
 }
@@ -7580,7 +7581,8 @@ a.cv-sha:focus-visible {
      and later, so it wins: since #55713 a sent prompt's "Working for" (`.acpmux-worked`) stands between
      it and its thinking row from the send, so the sibling selectors no longer reach it and this mark
      alone carries the send clock. */
-  .acpmux-row.acpmux-thinking.acpmux-row--enter[data-send-thinking]:not(.acpmux-user) {
+  .acpmux-row.acpmux-thinking.acpmux-row--enter[data-send-thinking]:not(.acpmux-user),
+  .acpmux-row.acpmux-worked.acpmux-row--enter[data-send-thinking]:not(.acpmux-user) {
     animation-duration: var(--agent-motion-send-fade, var(--agent-motion-send, 180ms));
     animation-timing-function: var(--agent-ease-send, cubic-bezier(0.16, 1, 0.3, 1));
   }
@@ -8721,15 +8723,15 @@ a.cv-sha:focus-visible {
    transcript natively over this page above the bottom stack, and sets `data-metal-transcript="solo"`. The transcript
    stays mounted and laid out (its scroll, its kept place, the history it asks for) but draws nothing and takes no
    pointer, so no row shows or answers a click beside the composer's card, where the host's view does not reach. Find's bar
-   is in the scroller too, and the host leaves it its place. */
+   and the prompt rail are in the scroller too, and the host leaves them their places. */
 :root[data-metal-transcript="solo"] .acpmux-scroll {
   visibility: hidden;
   pointer-events: none;
 }
-:root[data-metal-transcript="solo"] .acpmux-scroll > :not(.acpmux-find) {
+:root[data-metal-transcript="solo"] .acpmux-scroll > :not(.acpmux-find, .acpmux-minimap) {
   opacity: 0;
 }
-:root[data-metal-transcript="solo"] .acpmux-scroll > .acpmux-find {
+:root[data-metal-transcript="solo"] .acpmux-scroll > :is(.acpmux-find, .acpmux-minimap) {
   visibility: visible;
   pointer-events: auto;
 }

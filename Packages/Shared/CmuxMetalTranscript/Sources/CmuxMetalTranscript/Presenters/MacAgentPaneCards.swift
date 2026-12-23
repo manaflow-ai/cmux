@@ -86,7 +86,8 @@ extension MacAgentPanePresenter {
         case "error": return errorCard(item, fields: fields, top: top, col: col, context: context)
         case "received": return receivedLine(item, fields: fields, top: top, col: col, context: context)
         case "received-group": return receivedGroup(item, fields: fields, top: top, col: col, context: context)
-        case "received-details": return receivedDetails(item, top: top, col: col, context: context)
+        case "received-details": return receivedDetails(item, fields: fields, top: top, col: col, context: context)
+        case "aside": return asideRow(fields, top: top, col: col, context: context)
         // The page's own rows bring their buttons beside the title.
         case "footer" where item.offer != nil, "footer-rest" where item.offer != nil:
             guard let offer = item.offer else { return Self.empty }
@@ -146,8 +147,8 @@ extension MacAgentPanePresenter {
             glyphs += line(spec[1], font: caption, color: primary ? .actionInk : .text, left: x + 9, top: y + 5,
                            width: width, height: 18).glyphs
             controls.append(PlacedControl(rect: frame, action: spec[0], label: spec[1], radius: radius,
-                                          hover: primary ? MacColor.actionFillHover.index : MacColor.controlHover.index,
-                                          pressed: primary ? MacColor.actionFillHover.index : MacColor.controlPressed.index))
+                                          hover: (primary ? MacColor.actionFillHover : .actionHover).index,
+                                          pressed: (primary ? MacColor.actionFillHover : .actionHover).index))
             x += width + 8
         }
         // What became of a retry, after the buttons (`.cv-turn-error__note`), on a line of its own when they leave it no room.

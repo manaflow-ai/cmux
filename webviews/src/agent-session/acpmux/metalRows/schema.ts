@@ -5,7 +5,9 @@
 
 import type { MetalBand, MetalBlock } from "./md/schema";
 
-/** The page's one call of the native host for these rows (`postNative`). */
+/** The page's one call of the native host for these rows (`postNative`): a `batch` of them, or one of what the page tells the
+ * app besides: `jump`, `gaveUp` (`MetalReply`), or `copied: {id, action, word}`, once the clipboard took what that press
+ * copies, for the button to say `word` a moment. */
 export const METAL_ROWS_OP = "pane.metalRows";
 
 /** Words around a time that ticks: the app counts it from `base` (epoch ms, this Mac's clock). */
@@ -17,7 +19,24 @@ export type MetalClock = {
   from?: number;
 };
 
-export type MetalButton = { id: string; label: string; icon?: string; primary?: true; disabled?: true };
+/** "3 new messages", and "New" for a place too narrow for that. */
+export type MetalNews = { label: string; word: string };
+
+export type MetalButton = {
+  id: string;
+  label: string;
+  icon?: string;
+  primary?: true;
+  disabled?: true;
+  /** The words of its tooltip where they are not its `label`: of a `disabled` one why it cannot be pressed. */
+  tip?: string;
+  /** What only a screen reader says of it, after its `label`. */
+  help?: string;
+  /** It is set now: a bookmark, a pin, the message being read aloud. */
+  on?: true;
+  /** It opens a menu: its press says where the app has it. */
+  menu?: true;
+};
 
 /**
  * - `prompt`: the person's bubble; `date` is the timestamp line over it, `over` what it sent, between them. No `text` and no
@@ -37,7 +56,7 @@ export type MetalButton = { id: string; label: string; icon?: string; primary?: 
  * - `edit`: an edited-files card; open, each of its files is a `diff` row under it (`joins`).
  * - `error`: a failed turn's card; `text` is its raw error.
  * - `received`: another agent's message line; `body` is its opened words, Markdown as a `text`'s are.
- * - `footer`: a turn's buttons.
+ * - `footer`: a turn's buttons. `quiet`: it has no line, and they come over the gap under the row above it.
  * - `note`: any other row's words.
  * - `end`: the room under the last row.
  */
@@ -67,6 +86,10 @@ export type MetalRow = {
   k: MetalRowKind;
   /** The transcript row it is a line of, when that is not its `id`: what the reader's place is kept by. */
   row?: string;
+  /** The gap over the first row a transcript row makes, in px at Interface Size 1, not its own height or padding; the chat's
+   * first has none, nor one that stands in the gap of the row under it. Of the `end`: the room it is. Of what stands under a
+   * prompt's bubble: from the bottom of the one over it to its own 16 px line, or to the `error`'s card. */
+  above?: number;
   /** The record that row was made by, for the page of history a reopened chat reads first. */
   seq?: number;
   /**
@@ -91,8 +114,13 @@ export type MetalRow = {
   state?: "running" | "failed";
   /** After the label in the failure red: "Failed", "(2 failed)". */
   word?: string;
+  /** Its tooltip: of an `edit` of one file the file's whole path, of a `live` line that tries again what failed, of a `received`
+   * who wrote it. */
+  tip?: string;
   /** Lines added and removed: ["+12", "-3"]. */
   counts?: string[];
+  /** Of a closed `edit`: the words that stand in the place of its counts under the pointer. */
+  view?: string;
   clock?: MetalClock;
   /** The action that opens or closes it; none draws no chevron. */
   toggle?: string;
@@ -119,6 +147,9 @@ export type MetalRow = {
   heading?: true;
   gap?: true;
   cmd?: string;
+  /** The colours of `cmd`: stretches of it from its start, line ends counted, each one's length in UTF-16 units and its style as
+   * in `MetalInk`; past them it is plain. */
+  cmdInk?: number[];
   /** Around `cmd` in its shell card: the folder it ran in, how long it took, and a failed one's "Exit code 1". */
   folder?: string;
   took?: string;
@@ -128,10 +159,21 @@ export type MetalRow = {
   /**
    * How a `field`'s value is drawn: `prose` wraps, `value` is one word or number, `tree` is indented JSON, `markdown` is
    * Markdown, its `md` with it. A `result` with `markdown` is Markdown's source; without it, it is an output's text.
+   * Of a `result` of an opened server call that is no output card: `json` is what was asked as it came, in the quiet ink, and
+   * `code` a script or its value in the text's, each in a box of its own that wraps; `lines` the calls a script made, with none.
    * Of a `note` at an opened server call's cards: `name` is the call's own over them, `raw` the line under them that opens
-   * the call as it came, a `text`.
+   * the call as it came, a `result` for each of its parts. Of one under a prompt: `send` is its Send now, whatever it says, at the bubble's edge.
+   * `new` is the line over what came since the reader looked, a rule in the accent with `label` at its end, or `word` where that
+   * has no room.
    */
-  look?: "prose" | "value" | "tree" | "markdown" | "name" | "raw";
+  look?: "prose" | "value" | "tree" | "markdown" | "json" | "code" | "lines" | "name" | "raw" | "send" | "new";
+  /**
+   * Of a `result`: it is a part of an opened server call as it came, or of a script, whose heading is small and close over it.
+   * `raw`: of the call that Raw opened, which Find leaves out.
+   */
+  part?: "call" | "raw";
+  /** The colours of a `result` that is `code` or `lines`, as a `MetalInk`'s `runs`, with 16 for the ink of what failed; none: it is plain. */
+  textInk?: number[];
   /** Of an output with `markdown`: the words of the line under its card that shows its `text` in place of its `md`, `wrap` then
    * being its Wrap lines. Which of the two shows is the app's to keep. */
   raw?: string;
@@ -142,9 +184,16 @@ export type MetalRow = {
   wrap?: boolean;
   /** A picture the call returned, as a data URL: a chip at the line's end, whole once open. */
   image?: string;
+  /** Of a `prompt`, the row under its bubble, which shows under the pointer. */
   buttons?: MetalButton[];
+  /** A `footer` or a `note` that takes no room: it is in the gap under the row over it. */
+  quiet?: true;
   date?: string;
-  /** A `note` under a prompt's bubble, at its right edge: how it was sent, or its Send now. */
+  /** Of a `head`: what came since the reader looked begins with it. Its rule is in the accent, and this is at its end. */
+  news?: MetalNews;
+  /** A `prompt` is open for typing: in its bubble's place is an empty box `h` tall, which the page's own editor stands over. */
+  editing?: { h: number };
+  /** A `note` or an `error` under a prompt's bubble, at its right edge: how it was sent, its Send now, or why it was not. */
   trailing?: true;
   /** A `diff` or a `field` in the card of the row above it, and one that another follows in the same card. */
   joins?: true;
@@ -157,6 +206,7 @@ export type MetalRow = {
   alone?: true;
   shown?: true;
   tone?: number;
+  /** When a `received` came, a `prompt` was sent or a turn ended, in epoch ms: its age is said by its buttons. */
   at?: number;
   /** Of a `line` or a `note`: the part of its `label` that Find reads, from and to. The rest, and any other line, says what is
    * under it in short, which Find leaves out (`data-find-skip`). */
@@ -198,6 +248,18 @@ export type MetalPic = {
   /** A data URL of it, at most twice the size a prompt's is drawn at; without it, it cannot be read. */
   data?: string;
 };
+
+/**
+ * What the page brings into view, once the rows of its batch are in the list: a row of the list, or every one of the transcript
+ * row `row`. In view whole it stays where it is, else it goes a third of the way down and the view leaves the chat's end. `land`:
+ * the chat was opened with news, for a reader who is at its end only. `under`: its top goes that many px below the view's
+ * wherever it was, over a glide with a `ride` when it is near, and with `flash` its bubble lights up for a moment (a jump of the
+ * prompt rail or of its keys). `by`: nothing is brought into view, the reader scrolls so far, eased with `glide`.
+ */
+export type MetalGo =
+  | { row: string; land?: true }
+  | { row: string; under: number; ride?: "step" | "jump"; flash?: true }
+  | { by: number; glide?: true };
 
 /** What Find in Chat looks for. The app marks it in every row it draws, and goes to the current match at each new `step`. */
 export type MetalFind = {
@@ -271,11 +333,16 @@ export type MetalBatch = {
   ops: MetalOp[];
   /** The reader sent a prompt since the last batch: the app goes to the chat's end, even from far up. */
   sent?: true;
+  /** Whether the chat goes on after the list's last row (a page far up holds only the turns around its reader), when that
+      changed; a new list starts with false. The end of such a list is not the chat's: a reader who gets there stays there. */
+  goesOn?: boolean;
   /** Colours, pictures and equations the app asked for, or equations that are in `ops`; a batch may have nothing else. */
   ink?: MetalInk[];
   pics?: MetalPic[];
   /** Find in Chat from this batch on, when it changed; a new list starts with it closed. */
   find?: MetalFind;
+  /** Said once; a batch may have nothing else. */
+  go?: MetalGo;
   math?: MetalMath[];
   fonts?: MetalFont[];
   /** The theme's colours (colors.ts): with a list's first batch, and again only once they changed. */

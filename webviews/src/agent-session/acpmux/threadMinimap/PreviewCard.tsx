@@ -15,7 +15,8 @@ import React, { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useT } from "../i18n";
 import { Icon } from "../icons/Icon";
-import { forwardWheel } from "../wheelPassThrough";
+import { moveApp } from "../metalRows/moveApp";
+import { forwardWheel, wheelPixels } from "../wheelPassThrough";
 import { BookmarkIcon } from "./BookmarkIcon";
 import { CARD_LOOK, threadMinimapCard } from "./card.experiment";
 import { cardOffset, EDGE_MARGIN, type MinimapTurnMetadata, type ReplyBlock } from "./model";
@@ -98,7 +99,7 @@ function forwardScrollKey(scroller: HTMLElement, event: React.KeyboardEvent): vo
   if (by === undefined) return;
   event.preventDefault();
   scroller.dispatchEvent(new KeyboardEvent("keydown", { key: event.key, bubbles: false }));
-  writeScrollBy(scroller, by, "keys");
+  if (!moveApp({ by })) writeScrollBy(scroller, by, "keys");
 }
 
 /// What the card covers when it draws in the scroller's parent: the transcript scroller alone, never
@@ -117,6 +118,27 @@ function replyScrolls(target: EventTarget | null, deltaY: number): boolean {
   if (!reply || !reply.closest(".acpmux-minimap__card[data-open]")) return false;
   if (deltaY < 0) return reply.scrollTop > 0;
   return reply.scrollTop + reply.clientHeight < reply.scrollHeight - 1;
+}
+
+/// Whether the pointer is currently hovering `card` via CSS `:hover`.
+function isCardHovered(card: HTMLElement): boolean {
+  try {
+    return card.matches(":hover");
+  } catch {
+    return false;
+  }
+}
+
+/// Scrolls the card's `.acpmux-minimap__reply` when a vertical wheel lands elsewhere inside the
+/// hovered preview card (title, metadata, padding). Wheels directly inside `.acpmux-minimap__reply`
+/// scroll natively with `overscroll-behavior: contain`.
+function scrollCardReply(card: HTMLElement, target: EventTarget | null, event: WheelEvent): void {
+  if (event.ctrlKey || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+  if (target instanceof Element && target.closest(".acpmux-minimap__reply")) return;
+  const reply = card.querySelector<HTMLElement>(".acpmux-minimap__reply");
+  if (!reply || reply.scrollHeight <= reply.clientHeight) return;
+  // scroll-writer-ok: the preview card's own reply box, not the transcript.
+  reply.scrollTop += wheelPixels(event, reply.clientHeight);
 }
 
 type PlacedContent = {
@@ -320,6 +342,8 @@ export const PreviewCard = React.forwardRef<
   /// down from where it is (`openTop`). It closes again when the pointer leaves, and a card for another
   /// row starts closed.
   const [open, setOpen] = useState(false);
+  /// Whether the pointer is currently inside the preview card (`onPointerEnter`..`onPointerLeave`).
+  const pointerInCard = useRef(false);
   const openRow = useRef(row);
   if (openRow.current !== row) {
     openRow.current = row;
@@ -534,18 +558,33 @@ export const PreviewCard = React.forwardRef<
       // the right edge (left: auto; right: 0) and `place` counts `x` in from there.
       style={cardStyle}
       onPointerEnter={() => {
+        pointerInCard.current = true;
         openCard();
         onPointerEnter?.();
       }}
+      onPointerMove={() => {
+        if (!pointerInCard.current) {
+          pointerInCard.current = true;
+          openCard();
+        }
+      }}
       onPointerLeave={(event) => {
+        pointerInCard.current = false;
         setOpen(false);
         onPointerLeave(event);
       }}
       onWheel={
         layer
           ? (event) => {
-              // An open card's reply scrolls itself while it has more that way; past its end the
-              // wheel scrolls the transcript, as over the rest of the card.
+              // Once the pointer is inside the hover preview card (or it is open), keep wheels
+              // contained in the card rather than forwarding them to the transcript — forwarding
+              // fires `hideOnReaderWheel` and closes the preview as soon as `.acpmux-minimap__reply`
+              // hits its scroll end, fits without overflow, or the pointer sits on the header/padding.
+              if (pointerInCard.current || open || isCardHovered(event.currentTarget)) {
+                openCard();
+                scrollCardReply(event.currentTarget, event.target, event.nativeEvent);
+                return;
+              }
               if (replyScrolls(event.target, event.deltaY)) return;
               forwardWheel(scroller!, event.nativeEvent);
             }

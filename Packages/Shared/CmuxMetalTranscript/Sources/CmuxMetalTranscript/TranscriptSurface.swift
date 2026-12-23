@@ -14,6 +14,8 @@ public final class TranscriptSurface {
     public let notes: NoteBoard
     /// What comes up as the pointer rests on something.
     public let tips: TipBoard
+    /// The prompt the reader jumped to last, while its bubble is lit (TranscriptSurface+Landing.swift).
+    var landing: Landing?
     /// The selection is not on its way to another: the button was let go, or a key made it.
     public internal(set) var selectionRests = false { didSet { if selectionRests != oldValue { needsDraw = true } } }
     /// The current match's way into view (TranscriptSurface+Find.swift).
@@ -36,13 +38,16 @@ public final class TranscriptSurface {
         hoveredItem = point.flatMap { viewport.item(at: $0) }
         hoveredLink = point.flatMap { viewport.linkRef(at: $0) }
         hoveredCard = point.flatMap { viewport.card(at: $0) }
-        var places = (hoveredItem.map { document.presenter.revealed(by: $0, in: document.items) } ?? []).map { document.place(ofItem: $0) }
+        let on = point.flatMap { viewport.control(at: $0) }, button = on.flatMap { document.control($0) }
+        let alone = button?.control.isAlone == true ? hoveredItem : nil
+        var places = (hoveredItem.map { document.presenter.revealed(by: $0, in: document.items) } ?? []).filter { $0 != alone }
+            .map { document.place(ofItem: $0) }
         if let hoveredCard { places.append(document.place(ofCard: hoveredCard)) }
         if let message = point.flatMap({ viewport.messageCard(at: $0) }) { places.append(document.place(ofCard: message)) }
-        let on = point.flatMap { viewport.control(at: $0) }, button = on.flatMap { document.control($0) }
         if let on, let button, button.control.swaps {
             if swapped != button.itemID { places.append(document.place(ofSwapIn: on.block)) }
-        } else {
+        } else if on.map({ document.laidBlock($0.block).block.controls.contains(where: \.swaps) }) != true {
+            // A button over that one (a card's Undo) is on it still.
             swapped = nil
         }
         reveal.point(on: places, elsewhere: hoveredItem != nil, now: now)
@@ -252,12 +257,13 @@ public final class TranscriptSurface {
         overlay.notes = notes
         overlay.tips = tips
         overlay.rests = selectionRests ? selection : nil
+        overlay.lit = lit(now)
         if indicatorVisible { overlay.scrollIndicator = indicatorRect(width: layer.bounds.width / viewport.zoom) }
         renderer.draw(layer: layer, viewport: viewport, overlay: overlay, active: inMotion || indicatorVisible)
         lastVisible = viewport.lastFrameVisible
         onFrame?()
         // Fade window: keep drawing until it closes.
-        if indicatorVisible || viewport.sideways.isMoving || viewport.isJumping || reveal.isMoving(now) || notes.isMoving { needsDraw = true }
+        if indicatorVisible || viewport.sideways.isMoving || viewport.isJumping || reveal.isMoving(now) || notes.isMoving || landing != nil { needsDraw = true }
         return true
     }
 
@@ -374,7 +380,7 @@ public final class TranscriptSurface {
     public func endSelection() {
         guard drag != nil else { return }
         drag = nil
-        viewport.followsBottom = autoscrolledDuringDrag ? viewport.isAtBottom : followedBeforeDrag
+        viewport.followsBottom = autoscrolledDuringDrag ? viewport.isAtEnd : followedBeforeDrag
         if viewport.followsBottom { viewport.contentChanged() }
         needsDraw = true
     }

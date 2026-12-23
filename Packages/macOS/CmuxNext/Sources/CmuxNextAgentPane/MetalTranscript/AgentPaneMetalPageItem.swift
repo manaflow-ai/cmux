@@ -14,17 +14,21 @@ import Foundation
 /// | `field`, `result` | `.tool` titled ``MacAgentPanePageRow``: one argument of an opened call, what it returned |
 /// | `found` | `.tool` titled ``MacAgentPanePageRow``, a leaf for each file and line; a read's lines a `.diff` that changes none |
 /// | `diff`, `edit` | `.diff`: one file's patch in a card, an edited-files card's head |
-/// | `error`, `received`, `footer`, `end` | `.tool` titled as a card |
+/// | `error`, `received`, `footer`, `end` | `.tool` titled as a card, as is the `note` under an opened message (`details`) |
 nonisolated struct AgentPaneMetalPageItem {
     /// What a row's room depends on: the row over it.
     enum Above: Equatable {
-        case none, prompt, text(fenced: Bool), head(open: Bool), line, trailing, file, detail, error
+        case none, prompt, text(fenced: Bool), head(open: Bool), line, trailing, file, error
+        /// A part of what a call opened: `raw`, of the call as it came.
+        case detail(raw: Bool)
         /// It stands in the gap between its neighbours, whose upper one is this far over its end.
         case within(Double)
         /// `stays`: a failed turn's, whose buttons show at rest.
         case footer(stays: Bool)
         /// An edited-files card: its head, or one of its files.
         case card(file: Bool)
+        /// The line under an opened message (Details, Raw), whose drawing runs this far past React's box.
+        case details(Double)
 
         init(_ row: AgentPaneMetalPageRow?) {
             guard let row else { self = .none; return }
@@ -39,11 +43,13 @@ nonisolated struct AgentPaneMetalPageItem {
             // A line under a bubble is 16 tall, a date 20, any other words 32.
             case .note where row.quiet == true: self = .within((row.above ?? 0) + (row.trailing == true || row.isSince ? 16 : row.date == nil ? 32 : 20))
             case .note where row.trailing == true: self = .trailing
-            case .note where row.look != nil: self = .detail
+            // Its card has 7 under it; the line alone, 6, or 2 over the rows it opened.
+            case .note where row.look == "details": self = .details(row.open != true ? 6 : row.text?.isEmpty == false ? 7 : 2)
+            case .note where row.look != nil: self = .detail(raw: false)
             case .line, .live, .received, .body, .note: self = .line
             case .diff: self = row.joins == true ? .card(file: true) : .file
             case .edit: self = .card(file: false)
-            case .field, .result, .found: self = .detail
+            case .field, .result, .found: self = .detail(raw: row.part == "raw")
             case .footer: self = .footer(stays: row.alone == true)
             case .error: self = .error
             case .end: self = .none
@@ -69,6 +75,7 @@ nonisolated struct AgentPaneMetalPageItem {
     var item: TranscriptItem {
         var item = made
         if row.k != .edit { item.tip = row.tip ?? "" } // an edit's is on its card (``edits``)
+        item.indent = row.indent ?? 0
         return item
     }
 
@@ -78,6 +85,10 @@ nonisolated struct AgentPaneMetalPageItem {
             return text(role: .user, title: row.date.map { MacAgentPaneMarks.date + $0 } ?? "")
         case .text: return text(role: .assistant, title: MacAgentPaneMarks.wrapTitle("", cards: Array(wrapped)))
         case .body: return text(role: .assistant, title: MacAgentPaneMarks.wrapTitle(MacAgentPaneMarks.message, cards: Array(wrapped)))
+        case .note where row.look == "details":
+            return tool(card(["received-details", row.label ?? ""]), text: row.open == true ? row.text ?? "" : "")
+        case .note where row.look == "aside": return tool(card(["aside", row.label ?? "", row.state == "failed" ? "1" : ""]))
+        case .note where row.editing != nil: return text(role: .assistant, title: "")
         case .line, .head, .live, .note: return words
         case .field, .result: return detail
         case .found: return found
@@ -86,7 +97,8 @@ nonisolated struct AgentPaneMetalPageItem {
         case .error:
             return tool(card(["error", row.label ?? "", actions, row.text ?? "", row.above == nil && Self.isWork(above) ? "row" : "", row.toggle == nil ? "plain" : "", row.word ?? ""]))
         case .received:
-            return tool(card(["received", row.label ?? "", row.word ?? "", String(row.tone ?? 0), row.at.map { String($0) } ?? ""]))
+            let reply = row.buttons?.first { $0.icon == nil }
+            return tool(card(["received", row.label ?? "", row.word ?? "", String(row.tone ?? 0), row.at.map { String($0) } ?? "", row.sender ?? "", reply?.label ?? "", reply?.id ?? ""]))
         case .footer where row.takesNoLine && !row.offersBelow:
             return TranscriptItem(id: row.id, role: .assistant, kind: .tool, title: MacAgentPaneMarks.hidden, text: [])
         case .footer:
@@ -128,7 +140,7 @@ nonisolated struct AgentPaneMetalPageItem {
     }
 
     /// Words with none of the title's own marks in them.
-    private static func plain(_ words: String) -> String {
+    static func plain(_ words: String) -> String {
         guard words.unicodeScalars.contains(where: { (0x14...0x1F).contains($0.value) }) else { return words }
         return String(String.UnicodeScalarView(words.unicodeScalars.map { (0x14...0x1F).contains($0.value) ? " " : $0 }))
     }
@@ -205,6 +217,7 @@ nonisolated struct AgentPaneMetalPageItem {
         (page.head, page.label) = (row.head ?? "", row.label ?? "")
         page.word = row.buttons?.first?.label ?? ""
         (page.joins, page.more, page.prose) = (row.joins == true, row.more == true, row.look == "prose")
+        if row.part != nil { page.part = part }
         let value = row.k == .field ? row.md.map { PageReply($0.blocks, field: true).rich } : nil
         let output = value == nil ? self.output : (text: "", md: value, fold: nil)
         answer(&page, output.md != nil)
@@ -212,7 +225,25 @@ nonisolated struct AgentPaneMetalPageItem {
         var item = TranscriptItem(id: row.id, role: .assistant, kind: .tool, title: title, status: .completed, string: output.text)
         if let md = output.md { (item.text, item.leaves) = (md.text, md.leaves) }
         item.fold = output.fold
+        item.ink = row.textInk.flatMap { CodeInk($0, lines: Self.lines(of: item.text), of: item.text) }
+        // Find reads a call once, as its parts have it.
+        if row.part == "raw" { item.searched = 0..<0 }
         return item
+    }
+
+    /// How a part of a call is drawn under its heading.
+    private var part: MacAgentPanePageRow.Part {
+        switch row.look {
+        case "json": .asked
+        case "code": .code
+        case "lines": .lines
+        default: .output
+        }
+    }
+
+    /// Where the lines of `text` are.
+    static func lines(of text: [UInt8]) -> [Range<Int>] {
+        text.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false).map(\.indices)
     }
 
     // MARK: What was found
@@ -294,106 +325,6 @@ nonisolated struct AgentPaneMetalPageItem {
 
     private static func unmarked(_ label: String) -> String {
         label.replacingOccurrences(of: "=", with: " ").replacingOccurrences(of: "\t", with: " ")
-    }
-
-    // MARK: Room
-
-    private static func isWork(_ above: Above) -> Bool { above == .line || above == .file || above == .detail || above == .head(open: true) }
-
-    /// What a footer stands under, for its room (`MacAgentPaneCards` `footer`).
-    private var footerRoom: String {
-        guard row.above == nil, row.quiet != true else { return "" }
-        return switch above {
-        case .text(let fenced): fenced ? "" : "pad"
-        case .head(open: false), .prompt: "fold"
-        case .card: "card"
-        case .error, .footer, .none: ""
-        case .head, .line, .trailing, .within, .file, .detail: "pad"
-        }
-    }
-
-    /// `title` with the row's room: the page's own gap over it, as this row's block and the one over it stand in React's boxes. From
-    /// an older build, which sent none, what the presenter's gap falls short of it.
-    private func roomed(_ title: String) -> String {
-        let runs = (row.run ?? []).map(Self.plain)
-        if row.k == .footer, row.quiet == true { return MacAgentPaneMarks.roomed(title, 0, whole: true, runs: runs) }
-        guard let gap = row.above else { return MacAgentPaneMarks.roomed(title, between + (past ? passed : 0), runs: runs) }
-        return MacAgentPaneMarks.roomed(title, gap + under + inside, whole: true, runs: runs)
-    }
-
-    /// What of React's box the block over this one leaves under it.
-    private var under: Double {
-        switch above {
-        // A turn's closed line draws 24 of its 40. The card of one that failed is 3 lower there (measured).
-        case .head(open: false): row.k == .error ? 19 : 16
-        case .within(let over): -over
-        // The error card's block ends 11 under the card.
-        case .error: -11
-        default: 0
-        }
-    }
-
-    /// Where this row's block begins in React's box.
-    private var inside: Double {
-        switch row.k {
-        case .head: 4
-        // Its buttons' middle, 5 under the block's top, is in the middle of a 32 px row.
-        case .footer: 11
-        // The card is 19 under its block's top.
-        case .error: -19
-        // The presenter's room under the chat has the 24 a turn's footer keeps in it.
-        case .end: -24
-        default: 0
-        }
-    }
-
-    /// Points more over the row than the presenter's own gap (``MacAgentPanePresenter/gapAbove``), which goes by the kinds of the
-    /// two items and takes an empty footer between them for a line: `between`, and `passed` past such a footer.
-
-    /// What the presenter's gap under a line falls short of the one under what is over the empty footer.
-    private var passed: Double {
-        switch (above, row.k) {
-        case (.prompt, .head): 36
-        case (.prompt, .line), (.prompt, .live), (.prompt, .note), (.prompt, .diff): 32
-        case (.prompt, .text), (.prompt, .edit), (.text, .line), (.text, .head), (.text, .live), (.text, .note), (.text, .diff): 16
-        case (.text, .text): 8
-        default: 0
-        }
-    }
-
-    /// The pairs React spaces by what they are (transcriptGrid.ts `transcriptGap`), which their kinds do not say. A turn's line is
-    /// in a 40 px row (its rule at the end of it), of which its drawing takes 20 from the 4th on while it is closed, and all but
-    /// those 4 while it is open.
-    private var between: Double {
-        switch (row.k, above) {
-        // A turn that began by itself, right under the one before: its turn's room.
-        case (.text, .footer): 16
-        // One that failed under one whose buttons stay.
-        case (.head, .footer(stays: true)): 4
-        case (.head, .footer), (.head, .line), (.head, .file), (.head, .detail), (.head, .card), (.head, .error), (.head, .head(open: false)): 20
-        case (.head, .head(open: true)): 4
-        case (.head, .text): 12
-        case (.prompt, .head(open: false)): 16
-        // The status under a bubble (waiting to be read, how it was sent) belongs to it: 9 under it, the live line 13 under.
-        case (.note, .prompt) where row.trailing == true: -15
-        case (.live, .trailing): -3
-        case (_, .trailing): 13
-        // Under a turn's closed line the first row of its work clears the line's rule.
-        case (.line, .head(open: false)), (.live, .head(open: false)), (.note, .head(open: false)): 16
-        // Another agent's message there begins the next turn.
-        case (.received, .head(open: false)): 32
-        case (.line, .footer), (.received, .footer), (.live, .footer): 16
-        case (.received, .prompt): 32
-        case (.received, .text), (.received, .card), (.line, .card), (.note, .card): 16
-        // The live line stands 8 under any row, a block under a bubble.
-        case (.live, .text), (.live, .prompt): -8
-        case (.live, .line), (.live, .file), (.live, .detail), (.live, .card): 8
-        // An opened call's cards stand 2 under its line, and 8 apart, which the one over keeps.
-        case (.field, .line), (.result, .line), (.found, .line): 2
-        // So do the call's machine name over them, and its Raw under them.
-        case (.note, .line) where row.look != nil, (.note, .detail) where row.look != nil: 2
-        default: 0
-        }
     }
 }
 #endif

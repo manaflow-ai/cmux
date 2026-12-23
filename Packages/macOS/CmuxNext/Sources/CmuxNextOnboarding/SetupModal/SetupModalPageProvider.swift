@@ -24,6 +24,7 @@ final class SetupModalPageProvider: PageProvider {
         let canSwitchToClassic: Bool
         let switchingToClassic: Bool
         let classicMessage: String?
+        let classicRestoreProgress: ClassicRestoreDisplay?
         let safariHelperAvailable: Bool
         let step: String
         let completedSteps: [String]
@@ -74,6 +75,7 @@ final class SetupModalPageProvider: PageProvider {
             canSwitchToClassic: state.upgradingClassic && state.onSwitchToClassic != nil,
             switchingToClassic: state.switchingToClassic,
             classicMessage: state.classicMessage,
+            classicRestoreProgress: state.classicRestoreProgress,
             safariHelperAvailable: model.services.safariImportHelperURL != nil,
             step: state.step.rawValue,
             completedSteps: SetupModalStep.allCases.filter(state.isStepCompleted).map(\.rawValue),

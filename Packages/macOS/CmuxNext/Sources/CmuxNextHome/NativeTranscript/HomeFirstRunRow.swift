@@ -38,6 +38,7 @@ final class HomeFirstRunRow: NSView {
     private var fill = NSColor.clear
     private var hoverFill = NSColor.clear
     private var isHovered = false { didSet { if isHovered != oldValue { paint() } } }
+    private var tracking: NSTrackingArea?
 
     init(title: String, icon: IconName) {
         label = ChromeLabel(labelWithString: title)
@@ -116,8 +117,7 @@ final class HomeFirstRunRow: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        for area in trackingAreas where area.owner === self { removeTrackingArea(area) }
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+        keepVisibleRectTrackingArea(&tracking, options: [.mouseEnteredAndExited, .activeAlways])
     }
 
     override func mouseEntered(with event: NSEvent) { isHovered = true }

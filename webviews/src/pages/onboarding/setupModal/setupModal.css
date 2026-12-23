@@ -62,7 +62,9 @@
   --sm-pad-rail-list: 0 10px 12px;
   --sm-pad-rail-footer: 0 14px;
   --sm-pad-body: 24px 28px 16px;
-  --sm-pad-footer: 0 24px;
+  /* Keep the CTA's horizontal inset equal to the vertical space left by the
+     36px control inside the 62px footer. */
+  --sm-pad-footer: 0 calc((var(--sm-footer-h) - var(--sm-cta-h)) / 2);
   --sm-pad-cta: 0 18px;
   --sm-pad-peek: 6px 6px 6px 18px;
   --sm-peek-h: 44px;
@@ -1169,7 +1171,6 @@
 /* Leave space for longer translations of Preview at the largest text size. */
 @media (max-width: 650px) {
   .sm-main {
-    --sm-pad-footer: 0 var(--sm-gap-12);
     --sm-pad-cta: 0 var(--sm-gap-10);
   }
 
@@ -1247,6 +1248,55 @@
 .sm-welcome-body {
   padding: 30px 28px;
   overflow-y: auto;
+}
+
+.sm-classic-restore {
+  display: flex;
+  flex-direction: column;
+  /* Keep Continue in place when the 15px note and its 8px gap disappear. */
+  box-sizing: content-box;
+  min-height: 52px;
+  justify-content: center;
+  gap: 8px;
+  flex: none;
+  padding: 14px 28px;
+  border-top: 1px solid var(--imm-stroke-09);
+  background: transparent;
+}
+
+.sm-classic-restore-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  color: var(--imm-ink-90);
+  font-size: var(--text-detail);
+  line-height: 17px;
+}
+
+.sm-classic-restore-heading strong {
+  font-weight: 600;
+}
+
+.sm-classic-restore-heading span {
+  color: var(--imm-ink-58);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.sm-classic-restore-track {
+  width: 100%;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--imm-fill-13);
+}
+
+.sm-classic-restore-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--imm-white);
+  transition: width 180ms ease-out;
 }
 
 .sm-welcome header {
@@ -1330,7 +1380,14 @@
   }
 }
 
-.sm-welcome [role="status"] {
+.sm-welcome .sm-classic-restore-note {
+  margin: 0;
+  color: var(--imm-ink-46);
+  font-size: var(--text-caption);
+  line-height: 15px;
+}
+
+.sm-welcome > p[role="status"] {
   padding: 0 28px 16px;
 }
 
@@ -1391,6 +1448,10 @@
   }
 }
 
+.sm-welcome .sm-primary-cta {
+  margin-left: auto;
+}
+
 .sm-welcome .sm-welcome-skip {
   min-height: 32px;
   margin-left: auto;
@@ -1405,6 +1466,10 @@
 @media (max-width: 760px) {
   .sm-welcome-body {
     padding: 20px;
+  }
+
+  .sm-classic-restore {
+    padding: 12px 20px;
   }
 
   .sm-welcome footer {

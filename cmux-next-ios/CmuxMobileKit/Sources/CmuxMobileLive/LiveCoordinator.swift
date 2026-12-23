@@ -542,8 +542,11 @@ public final class LiveCoordinator {
         let startWith: @MainActor (Bool, AgentChatStart) async throws -> AppTabStartResult = { [weak self, weak owner] homeConfirmed, picks in
             guard let owner, self?.sessions[owner.macID] === owner else { return .offline }
             let shown: AgentHarnessChoice? = made.source?.picker?.choices?.harness
+            // The composer's folder chip before the first message chose this folder: it wins over
+            // the tab's own (the Mac's folder chip on a new chat does the same).
             return try await owner.creation.startAppTab(tabID: tabID, macID: owner.macID, cwd: summary.cwd,
-                                                        homeConfirmed: homeConfirmed, picks: picks, choice: shown)
+                                                        homeConfirmed: homeConfirmed, picks: picks, choice: shown,
+                                                        chosenFolder: made.source?.chosenFolder)
         }
         // The composer's picker before the first message: the Mac's own choices for the tab's agent.
         var choices: NewChatPicker.Read?
@@ -553,7 +556,7 @@ public final class LiveCoordinator {
                 return self.newChatChoices(macID: macID, folder: summary.cwd, harness: tabHarness)
             }
         }
-        let hooks = StartOnSendAgentSource.Hooks(
+        var hooks = StartOnSendAgentSource.Hooks(
             startWith: startWith,
             sessionSource: { [weak self, weak owner] session in
                 guard let self, let owner else { return nil }
@@ -579,6 +582,9 @@ public final class LiveCoordinator {
                 guard let owner else { return false }
                 return await owner.creation.appTabFolderMarkedUntrusted(cwd, tabID: tabID, macID: owner.macID)
             })
+        // `agent-session-start` takes any folder as its `cwd` (the daemon checks home and trust and
+        // asks through the chat), so the folder chip shows on every tab the phone starts.
+        hooks.choosesFolder = true
         // Read at Send from the Mac's daemon (`identify`), never the host's `version` list, which
         // names no daemon feature: that read made every current Mac say "Update cmux" (2026-12-04).
         let source = StartOnSendAgentSource(summary: summary, macName: macName, supported: { [weak owner] in

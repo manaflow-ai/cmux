@@ -27,6 +27,8 @@ struct AppEnvironment: Sendable {
     var offersWorkStyle = false
     /// The upgrade drives automatic restore even when no window can open.
     var classicUpgrade = false
+    /// A patch update can finish an interrupted import, but never start one.
+    var resumeClassicImportOnly = false
     /// Only the first visible launch after Classic shows the welcome.
     var showsClassicWelcome = false
     /// A new profile can already have settings copied from another build.
@@ -153,14 +155,16 @@ struct AppEnvironment: Sendable {
     /// Resolve the standard path once before any windows are created.
     mutating func openFirstLaunchOnboarding(
         screenReader: Bool, hasExistingInstall: Bool = false, defaults: UserDefaults = .standard,
-        isDebugBuild: Bool = Self.isDebugCompile, classicSessions: URL? = nil
+        isDebugBuild: Bool = Self.isDebugCompile, classicSessions: URL? = nil, classicConfig: URL? = nil
     ) {
         let onboarding = FirstLaunchOnboarding(defaults: defaults)
         let currentVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-        classicUpgrade = onboarding.classicUpgrade(steps: launchSteps, classicSessions: classicSessions, currentVersion: currentVersion)
+        resumeClassicImportOnly = onboarding.returningV2(hasExistingInstall: hasExistingInstall) && !onboarding.classicRestorePending
+        classicUpgrade = onboarding.classicUpgrade(steps: launchSteps, classicSessions: classicSessions,
+                                                     currentVersion: currentVersion, hasExistingInstall: hasExistingInstall, classicConfig: classicConfig)
         if isDebugBuild && showsClassicWelcome { classicUpgrade = true }
         // Confirm this against the saved windows after the asynchronous sidebar read.
-        needsInitialWorkspace = !hasExistingInstall && !immersiveOnboarding && !secondCopy
+        needsInitialWorkspace = !hasExistingInstall && !secondCopy
         let action = FirstLaunchOnboarding.resolveAtLaunch(build: launch.build, steps: launchSteps, hasExistingInstall: hasExistingInstall, noActivate: noActivate, testWindow: testWindow != nil || captureShellHome != nil || authCaptureFixture || showcase, relaunchBehind: relaunchBehind != nil, secondCopy: secondCopy, screenReader: screenReader, defaults: defaults, isDebugBuild: isDebugBuild)
         if !immersiveOnboarding, action == .classicWelcome { showsClassicWelcome = true }
         if !immersiveOnboarding, action == .setupModal || showsClassicWelcome { setupModalOnboarding = true }

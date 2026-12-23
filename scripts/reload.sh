@@ -1715,6 +1715,12 @@ if [[ "$BUILD_CONFIGURATION" == "Release" || "$NATIVE_ARCH" -eq 1 ]]; then
   export CMUX_NEXT_MOBILE_HOST_ARCHS="${CMUX_NEXT_MOBILE_HOST_ARCHS:-$RELOAD_HELPER_ARCHS}"
   export CMUX_NEXT_SCREEN_HELPER_ARCHS="${CMUX_NEXT_SCREEN_HELPER_ARCHS:-$RELOAD_HELPER_ARCHS}"
 fi
+_cmux_helper_caches="${SCRIPT_DIR:-$PWD/scripts}/lib/helper-caches.sh"
+if [[ -f "$_cmux_helper_caches" ]]; then
+  # shellcheck source=scripts/lib/helper-caches.sh
+  source "$_cmux_helper_caches"
+  cmux_export_shared_helper_caches
+fi
 
 prepare_reload_helper() {
   local script="$1" out_bin="$2" out_req="$3" out_log="$4" cached=""
@@ -2223,12 +2229,38 @@ else
   SWIFT_INCREMENTAL_DIAGNOSTICS_EFFECTIVE=0
 fi
 [[ "${CMUX_BUILD_TIMING_SUMMARY:-0}" == 1 ]] && XCODEBUILD_ARGS+=(-showBuildTimingSummary)
+# Release and bench reloads use Xcode's unified CompilationCache settings
+# (prefix mapping, disk-aware CAS limit, Xcode 27.2 batch-mode guard, and the
+# host fleet-cas plugin when live) so Release reloads feed into and reuse the
+# same CAS keys as Nightly, RC, DEV Release, PR Release Compile, and swap-binary.
+# Debug reloads keep implicit modules by default (faster incremental local edits)
+# and opt in via CMUX_RELOAD_COMPILATION_CACHE=1 (which also keeps explicit modules on).
+reload_uses_compilation_cache() {
+  local cfg="$1"
+  [[ "${CMUX_CI_DISABLE_COMPILATION_CACHE:-0}" != 1 ]] || return 1
+  [[ "${CMUX_LIVE_CODE_BUILD:-0}" != 1 && "${CMUX_LINK_ORDER_PROBE:-0}" != 1 && "${SWIFT_FRONTEND_WORKAROUND_EFFECTIVE:-0}" != 1 ]] || return 1
+  case "${CMUX_RELOAD_COMPILATION_CACHE:-auto}" in
+    0|no|off) return 1 ;;
+    1|yes|on) return 0 ;;
+    *) [[ "$cfg" == Release ]] ;;
+  esac
+}
+if reload_uses_compilation_cache "$BUILD_CONFIGURATION" && [[ -f "$SCRIPT_DIR/cmux-next/lib/compilation-cache.sh" ]]; then
+  # shellcheck source=scripts/cmux-next/lib/compilation-cache.sh
+  source "$SCRIPT_DIR/cmux-next/lib/compilation-cache.sh"
+  while IFS= read -r _cas_arg; do
+    [[ -n "$_cas_arg" ]] && XCODEBUILD_ARGS+=("$_cas_arg")
+  done < <(cmux_next_cas_settings "${DERIVED_DATA:-}" "$PWD")
+  while IFS= read -r _cas_arg; do
+    [[ -n "$_cas_arg" ]] && XCODEBUILD_ARGS+=("$_cas_arg")
+  done < <(cmux_next_fleet_cas_plugin_settings)
+fi
 # Explicit module builds make every Debug edit re-plan and re-scan the module graph; on the
 # same Mac and DerivedData, turning them off cut a one-file edit's rebuild p50 from 278 s
 # to 212 s (scripts/measure/dev-loop/debug_link.sh, arm noexplicitall). Release keeps them.
-# CMUX_RELOAD_EXPLICIT_MODULES=1 keeps them on for one Debug build.
+# CMUX_RELOAD_EXPLICIT_MODULES=1 or CMUX_RELOAD_COMPILATION_CACHE=1 keeps them on for Debug.
 reload_disables_explicit_modules() {
-  [[ "$1" == Debug && "${CMUX_RELOAD_EXPLICIT_MODULES:-0}" != 1 ]]
+  [[ "$1" == Debug && "${CMUX_RELOAD_EXPLICIT_MODULES:-0}" != 1 && "${CMUX_RELOAD_COMPILATION_CACHE:-0}" != 1 ]]
 }
 if reload_disables_explicit_modules "$BUILD_CONFIGURATION"; then
   XCODEBUILD_ARGS+=(SWIFT_ENABLE_EXPLICIT_MODULES=NO CLANG_ENABLE_EXPLICIT_MODULES=NO)
@@ -2382,7 +2414,8 @@ import sys
 lock_dir = sys.argv[1]
 concurrency = int(sys.argv[2])
 wait_seconds = int(sys.argv[3])
-command = sys.argv[4:]
+lib_dir = sys.argv[4]
+command = sys.argv[5:]
 
 try:
     os.makedirs(lock_dir, mode=0o700, exist_ok=True)
@@ -2535,11 +2568,15 @@ if fd is None:
             except OSError:
                 pass
 
+sys.path.insert(0, lib_dir)
+import xcodebuild_env
+clean_env = xcodebuild_env.scrub_xcodebuild_env(os.environ)
+
 try:
-    os.execvp(command[0], command)
+    os.execvpe(command[0], command, clean_env)
 except OSError as exc:
     raise SystemExit(f"error: exec: {exc}")
-' "$XCODEBUILD_LOCK_DIR" "$XCODEBUILD_LOCK_CONCURRENCY" "$XCODEBUILD_LOCK_WAIT_SECONDS" "${XCODEBUILD_COMMAND[@]}" "${XCODEBUILD_ARGS[@]}"
+' "$XCODEBUILD_LOCK_DIR" "$XCODEBUILD_LOCK_CONCURRENCY" "$XCODEBUILD_LOCK_WAIT_SECONDS" "$SCRIPT_DIR/lib" "${XCODEBUILD_COMMAND[@]}" "${XCODEBUILD_ARGS[@]}"
 sleep 0.2
 if LC_ALL=C grep -q 'BUILD INTERRUPTED' "$RELOAD_LOG"; then
   echo "error: xcodebuild reported ** BUILD INTERRUPTED **; refusing to reuse DerivedData app artifacts" >&2

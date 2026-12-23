@@ -23,6 +23,8 @@ package final class WorkStyleNotice {
         )
     }
 
+    package func offer() { offered = true }
+
     package func dismiss() { offered = false }
 
     package func respond(to action: String, show: () -> Void) {

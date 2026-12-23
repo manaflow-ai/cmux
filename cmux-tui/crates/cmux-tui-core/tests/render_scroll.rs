@@ -5,13 +5,13 @@
 //! "scroll-changed"), and a render attach made while the viewport is scrolled
 //! back must learn that position before any later event.
 
-use std::io::{BufRead, BufReader, Write};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
-mod support;
+use crate::support;
 use cmux_tui_core::platform::transport;
 use cmux_tui_core::{Mux, SurfaceOptions};
 use serde_json::{Value, json};
+use std::io::{BufRead, BufReader, Write};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 use support::{DaemonMuxOps, wait_for};
 
 const LINES: u32 = 300;

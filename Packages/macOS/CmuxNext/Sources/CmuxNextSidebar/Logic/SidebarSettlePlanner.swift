@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Settled chats (`sidebar.settleFinished`, off by default; leo-workspace design/sidebar.md "Agent workspace identity
 /// and organization"). An agent chat whose last turn finished and that the person has read leaves its list's working

@@ -149,6 +149,65 @@ struct MetalTranscriptTests {
         #expect(viewport.followsBottom && viewport.offset == viewport.maxOffset)
     }
 
+    /// The host holds a long chat around its reader: they scroll down to the last item it has, the rest comes under it, and
+    /// they stay where they were. One who asks for the end goes on to it, and the chat's own end is followed.
+    /// The phone's keyboard comes up under a reader in the middle of a chat: the line over the composer stays over it, and the
+    /// top of the view is covered. Metal kept the top line, so the keyboard hid the lines being read.
+    @MainActor @Test func theKeyboardCoversTheTopOfAPhonesChatNotItsFoot() {
+        let document = TranscriptDocument(metrics: .phone, width: 390)
+        document.setItems((0..<60).map { TranscriptItem(id: "item-\($0)", role: .assistant, kind: .text, string: "Paragraph \($0) of a long chat.") })
+        let viewport = TranscriptViewport(document: document)
+        viewport.pinsFoot = true
+        viewport.setHeight(700)
+        viewport.scrollToBottom()
+        viewport.scroll(by: -600)
+        let foot = viewport.offset + 700
+        viewport.setHeight(400)
+        #expect(abs(viewport.offset + 400 - foot) < 0.5 && !viewport.followsBottom)
+        viewport.setHeight(700)
+        #expect(abs(viewport.offset + 700 - foot) < 0.5)
+
+        // At the end the end stays; at the top there is nothing to bring down.
+        viewport.scrollToBottom()
+        viewport.setHeight(400)
+        #expect(viewport.isAtBottom && viewport.followsBottom)
+        viewport.setOffset(0, byReader: true)
+        viewport.setHeight(700)
+        #expect(viewport.offset == 0)
+    }
+
+    @MainActor @Test func theLastItemOfAListTheChatGoesOnAfterIsNotItsEnd() {
+        let document = TranscriptDocument(metrics: .mac, width: 700)
+        let items = (0..<60).map { TranscriptItem(id: "item-\($0)", role: .assistant, kind: .text, string: "Paragraph \($0) of a long chat.") }
+        document.setItems(Array(items.prefix(20)))
+        let viewport = TranscriptViewport(document: document)
+        viewport.setHeight(200)
+        viewport.goesOn = true
+        func more(_ count: Int) {
+            let reading = viewport.readingAnchor
+            document.setItems(Array(items.prefix(count)))
+            viewport.restore(reading)
+            _ = viewport.frame()
+        }
+        viewport.setOffset(viewport.maxOffset, byReader: true)
+        _ = viewport.frame()
+        #expect(viewport.isAtBottom && !viewport.followsBottom)
+        let place = viewport.offset
+        more(40)
+        #expect(abs(viewport.offset - place) < 0.5 && !viewport.isAtBottom, "\(viewport.offset) was \(place)")
+
+        viewport.rideToEnd(still: true)
+        more(60)
+        #expect(viewport.followsBottom && viewport.isAtBottom)
+
+        // Nothing came after all: they are at the chat's end.
+        viewport.scroll(by: -50)
+        viewport.scroll(by: 50)
+        #expect(!viewport.followsBottom)
+        viewport.goesOn = false
+        #expect(viewport.followsBottom)
+    }
+
     /// Selection as a web page does it: a double-click drag extends by whole words, forward across messages and
     /// backward from the pressed word; a triple click on a code line takes that line; copy writes the rendered
     /// text (no markdown markers, a blank line between messages); an edit above keeps the selection on its text.

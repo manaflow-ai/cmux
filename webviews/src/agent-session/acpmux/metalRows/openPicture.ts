@@ -20,14 +20,21 @@ function pictureIn(md: unknown, src: string): MetalPicture | undefined {
   return undefined;
 }
 
-export async function openPicture(src: string, md: unknown, open: Open): Promise<void> {
+export type ReadPicture = { src: string; alt: string; path?: string };
+
+/** The bytes of the picture `src` of a Markdown's blocks, and its words. A clip plays where it is, and has none. */
+export async function readPicture(src: string, md: unknown): Promise<ReadPicture | undefined> {
   const { alt = "", path, kind } = pictureIn(md, src) ?? {};
-  // A clip plays where it is.
-  if (kind) return;
+  if (kind) return undefined;
   const known = src.startsWith("data:") ? src : loadedImageSrc(src);
-  if (known) return open(known, alt, path);
+  if (known) return { src: known, alt, path };
   const answer = (await callChipHost("image.load", { src })) as { src?: unknown } | undefined;
-  if (typeof answer?.src !== "string" || !answer.src.startsWith("data:image/")) return;
+  if (typeof answer?.src !== "string" || !answer.src.startsWith("data:image/")) return undefined;
   loaded.set(src, answer.src);
-  open(answer.src, alt, path);
+  return { src: answer.src, alt, path };
+}
+
+export async function openPicture(src: string, md: unknown, open: Open): Promise<void> {
+  const picture = await readPicture(src, md);
+  if (picture) open(picture.src, picture.alt, picture.path);
 }

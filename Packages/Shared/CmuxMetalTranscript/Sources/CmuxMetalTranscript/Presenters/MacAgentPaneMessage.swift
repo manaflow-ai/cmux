@@ -77,46 +77,41 @@ extension MacAgentPanePresenter {
         return finish(text, height: top + 32, icons: [mark, chevron], controls: controls)
     }
 
-    /// Fields: `received-details`. "Details" and its chevron on the card's left edge; opened, the message as the agent
-    /// got it (cmux's envelope) follows as the item's output lines.
-    func receivedDetails(_ item: TranscriptItem, top: CGFloat, col: Column, context: BlockLayoutContext) -> LaidBlock {
+    /// Fields: `received-details`, its word ("Details" without one; a sent message's is "Raw"). The word and its chevron on the
+    /// card's left edge; opened, the message as the agent got it (cmux's envelope) follows as the item's output lines.
+    func receivedDetails(_ item: TranscriptItem, fields: [String], top: CGFloat, col: Column, context: BlockLayoutContext) -> LaidBlock {
         let left = col.left + 16, rowTop = top + 10
+        let word = fields.count > 1 && !fields[1].isEmpty ? fields[1] : "Details"
         var builder = DisplayBuilder()
-        builder.append("Details", font: caption, color: MacColor.muted.index)
+        builder.append(word, font: caption, color: MacColor.muted.index)
         let text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: left, top: rowTop + 7, width: 200,
                                            lineHeight: .page(18), wrap: false)
         let open = MacAgentPaneMarks.isOpen(item)
         let chevron = Self.chevron(after: left + text.maxLineWidth, gap: 2, mid: rowTop + 16, open: open)
         // Pointed at, the word and its chevron take the text's ink (`.cv-received__more:hover`; verify 558bb23 7c).
         let control = PlacedControl(rect: CGRect(x: left - 2, y: rowTop + 6, width: text.maxLineWidth + 18, height: 20),
-                                    action: "toggle", label: "Details", radius: 4, hoverInk: MacColor.text.index)
+                                    action: "toggle", label: word, radius: 4, hoverInk: MacColor.text.index)
         // Open, the prompt's card starts 12 under the line's middle (its 20 px row, then 2: `.cv-received__details`).
         return LaidBlock(height: rowTop + (open ? 28 : 32), glyphs: text.glyphs, rects: [], icons: [chevron], lines: [],
                          text: "", links: [], linkRanges: [], imageFrame: nil, controls: [control])
     }
 
     /// One line of an opened message's Details: the prompt as the agent got it, in its own output card (`.cv-tool-output`:
-    /// 12/18 Menlo muted, padded 8 and 12, the card's ring and radius) under the Details line, the card's edge. React
-    /// stops the card at 240 and scrolls it; this draws every line. Under the card the error card keeps React's 26.
+    /// 12/18 Menlo muted, padded 8 and 12, the card's ring and radius) under the Details line, the card's edge. Past 240 it
+    /// scrolls (``plainBox(_:)``). Under the card the error card keeps React's 26.
     func detailsLine(_ block: Block, item: TranscriptItem, col: Column, context: BlockLayoutContext) -> LaidBlock {
-        // The item's first block is the Details line (its header): the card starts at the prompt's first line (the
-        // scanner marks it; a layout snapshot rebases every line's `start` to 0).
-        let first = block.kind == .toolLine && block.flags.contains(.firstInGroup), last = block.flags.contains(.lastInItem)
+        plainLine(block, item: item, in: Self.detailsCard(col), context: context)
+    }
+
+    /// That card, which starts at the message's words, and the 7 under it.
+    static func detailsCard(_ col: Column) -> PlainCard { PlainCard(left: col.left + 16, right: col.right, pad: 12, line: 18, ink: .muted, foot: 7) }
+
+    /// Fields: `aside`, small words of their own under a message ("Replied"), and "1" when they say what failed
+    /// (`.cv-message__note`, 12 on 16).
+    func asideRow(_ fields: [String], top: CGFloat, col: Column, context: BlockLayoutContext) -> LaidBlock {
         var builder = DisplayBuilder()
-        if block.kind == .toolMore {
-            builder.append("\(block.extra) more lines", font: code, color: MacColor.muted.index)
-        } else {
-            item.text.withUnsafeBufferPointer { bytes in
-                let range = Int(block.start)..<min(Int(block.end), bytes.count)
-                builder.append(bytes: bytes, range, font: code, color: MacColor.muted.index)
-                if range.isEmpty { builder.append(" ", font: code, color: MacColor.muted.index) }
-            }
-        }
-        let left = col.left + 16
-        let text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: left + 12, top: first ? 8 : 0,
-                                           width: col.right - left - 24, lineHeight: .page(18), wrap: true)
-        let bottom = (text.bottom + (last ? 8 : 0)).rounded(.up)
-        let slice = card(CGRect(x: left, y: 0, width: col.right - left, height: bottom), top: first, bottom: last)
-        return finish(text, height: bottom + (last ? 7 : 0), rects: slice)
+        builder.append(fields.count > 1 ? fields[1] : "", font: caption, color: (fields.last == "1" ? MacColor.failure : .muted).index)
+        let text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: col.left, top: top, width: col.right - col.left, lineHeight: .page(16), wrap: true)
+        return finish(text, height: text.bottom)
     }
 }

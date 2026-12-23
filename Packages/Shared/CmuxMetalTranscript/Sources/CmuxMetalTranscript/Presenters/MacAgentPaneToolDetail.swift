@@ -8,7 +8,8 @@ import Foundation
 /// further, the Input card, one field per argument with a 1 px line between two, each padded 8 and 12: its key 11/14 mono
 /// muted, its value 4 under that, 12/18, a value or a tree in the code face on 17. A value taller than 168 scrolls in a box of
 /// that height, its foot fading out over 28 px. Then, 8 under the card, the Output heading with its Copy, always shown, and
-/// the output's card (``outputTop(_:rowBottom:col:)``).
+/// the output's card (``outputTop(_:rowBottom:col:)``). The parts of a call as it came, and of a script, are set closer
+/// (``partTop(_:_:top:col:context:)``).
 extension MacAgentPanePresenter {
     /// How far under a heading's top its card starts, and the most of a field's value that shows.
     static let detailHead: CGFloat = 28, fieldBox: CGFloat = 168
@@ -34,10 +35,11 @@ extension MacAgentPanePresenter {
     }
 
     /// Raw under a call's cards (SentMessageLine.tsx `RawToggle`): its icon, 12/16 words and a chevron, 8 apart, muted until the
-    /// pointer is on them; the cards' 8 under it.
+    /// pointer is on them; the cards' 8 under it, which stand under what it opened once it has.
     func rawRow(_ item: TranscriptItem, _ page: MacAgentPanePageRow, top: CGFloat, col: Column, context: BlockLayoutContext) -> LaidBlock {
-        let button = quietButton(page.label, icon: page.icon, gap: 8, open: MacAgentPaneMarks.isOpen(item), action: "toggle", at: CGPoint(x: col.left, y: top), context: context)
-        return Self.empty.with(height: top + 24).with(button)
+        let open = MacAgentPaneMarks.isOpen(item)
+        let button = quietButton(page.label, icon: page.icon, gap: 8, open: open, action: "toggle", at: CGPoint(x: col.left, y: top), context: context)
+        return Self.empty.with(height: top + (open ? 16 : 24)).with(button)
     }
 
     /// A button of 12/16 words and a 12 px chevron, `gap` apart, muted until the pointer is on them; its 16 px icon, when it has
@@ -116,7 +118,7 @@ extension MacAgentPanePresenter {
     func fieldOverflows(_ item: TranscriptItem, _ page: MacAgentPanePageRow, lines: Int, context: BlockLayoutContext) -> Bool {
         // Ten lines are, and more than any nine hold.
         if item.leaves == nil, lines > 9 || item.text.count > 9_000 { return true }
-        let col = Self.fieldColumn(column(context.width), boxed: false), most = Self.fieldBox + 0.5
+        let col = Self.fieldColumn(column(item, context), boxed: false), most = Self.fieldBox + 0.5
         if let leaves = item.leaves { return richHeight(item, leaves, col: col, most: most, context: context) > most }
         var height: CGFloat = 0, from = 0
         for line in item.text.split(separator: 10, omittingEmptySubsequences: false).prefix(lines) {
@@ -130,9 +132,10 @@ extension MacAgentPanePresenter {
 
     /// The height of a field's or a result's part before it is laid out.
     func estimateDetail(_ block: Block, item: TranscriptItem, page: MacAgentPanePageRow, context: BlockLayoutContext) -> Double {
-        let last = block.flags.contains(.lastInItem), col = column(context.width)
+        let last = block.flags.contains(.lastInItem), col = column(item, context)
+        if let part = page.part, part != .output { return estimatePart(block, part, last: last, col: col) }
         if block.kind == .toolHeader {
-            let head = page.head.isEmpty ? 0 : Double(Self.detailHead)
+            let head = page.part != nil ? Double(Self.partHead) + 2 : page.head.isEmpty ? 0 : Double(Self.detailHead)
             if page.kind == .result { return head + (last ? 6 : 8) }
             return head + (page.joins ? 27 : 26) + (last ? page.more ? 8 : 16 : 0)
         }
@@ -149,6 +152,7 @@ extension MacAgentPanePresenter {
 
     /// A result down to its first line: its heading, Copy at its end, and the top of the output's card.
     func resultTop(_ item: TranscriptItem, _ page: MacAgentPanePageRow, top: CGFloat, col: Column, context: BlockLayoutContext) -> LaidBlock {
+        if page.part != nil { return partTop(item, page, top: top, col: col, context: context) }
         let heading = detailHeading(page.head, top: top, col: col, context: context)
         var icons: [PlacedIcon] = [], controls: [PlacedControl] = []
         if !page.word.isEmpty {
@@ -164,5 +168,40 @@ extension MacAgentPanePresenter {
             controls.append(button.control)
         }
         return finish(heading, height: output.height, rects: output.rects, icons: icons, controls: controls)
+    }
+
+    // MARK: A call as it came
+
+    /// From a part's heading's top to what is under it: its 14 px line and 2, or an output card's own 4.
+    static let partHead: CGFloat = 16
+
+    /// The card a part is in (`.cv-mcp-call__body`), none around the calls a script made. It keeps 8 under it, as they do.
+    static func partCard(_ part: MacAgentPanePageRow.Part, _ col: Column) -> PlainCard? {
+        guard part == .asked || part == .code else { return nil }
+        return PlainCard(left: col.left, right: col.right, pad: 8, line: 17, ink: part == .code ? .text : .muted, tab: part == .code ? 2 : 8, foot: 8, fades: true)
+    }
+
+    /// A part down to what is under its heading, 11/14 muted and 2 in (`.cv-mcp-call__head`).
+    private func partTop(_ item: TranscriptItem, _ page: MacAgentPanePageRow, top: CGFloat, col: Column, context: BlockLayoutContext) -> LaidBlock {
+        let heading = detailHeading(page.head, top: top - 5, col: col, context: context)
+        // A call a hook let nothing through of has the heading alone, and the 8 between two parts.
+        guard context.itemLength > 0 || item.leaves != nil else { return finish(heading, height: top + Self.partHead + 8) }
+        guard page.part == .output else { return finish(heading, height: top + Self.partHead) }
+        let output = outputTop(item, rowBottom: top + Self.partHead - 2, col: col)
+        return finish(heading, height: output.height, rects: output.rects, icons: output.button.map { [$0.icon] } ?? [], controls: output.button.map { [$0.control] } ?? [])
+    }
+
+    /// One line of a part that is no output.
+    func partLine(_ block: Block, item: TranscriptItem, part: MacAgentPanePageRow.Part, col: Column, context: BlockLayoutContext) -> LaidBlock {
+        if let card = Self.partCard(part, col) { return plainLine(block, item: item, in: card, context: context) }
+        let words = plainText(block, item: item, top: 0, in: PlainCard(left: col.left, right: col.right + 2, pad: 2, line: 17, ink: .muted, foot: 0), boxed: false, context: context)
+        return finish(words, height: words.bottom + (block.flags.contains(.lastInItem) ? 8 : 0))
+    }
+
+    private func estimatePart(_ block: Block, _ part: MacAgentPanePageRow.Part, last: Bool, col: Column) -> Double {
+        if block.kind == .toolHeader { return Double(Self.partHead) + (last ? 8 : 0) }
+        let card = Self.partCard(part, col), room = Double(col.right - col.left) - (card == nil ? 2 : 16)
+        let rows = TextLayoutEngine.estimatedLines(bytes: Int(block.end - block.start), newlines: 0, columns: Int(max(20, room / 7.23)))
+        return Double(rows) * 17 + (card != nil && block.flags.contains(.firstInGroup) ? 8 : 0) + (last ? card == nil ? 8 : 16 : 0)
     }
 }

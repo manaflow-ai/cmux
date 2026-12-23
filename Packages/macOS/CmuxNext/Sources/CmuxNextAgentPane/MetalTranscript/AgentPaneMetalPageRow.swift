@@ -97,6 +97,10 @@ nonisolated struct AgentPaneMetalPageRow: Codable, Equatable, Sendable {
     /// `markdown`).
     var head: String?
     var look: String?
+    /// Of a `result` that is a part of a call as it came or of a script: `call` or, of the one its Raw opened, `raw`; and its colours,
+    /// as an ``AgentPaneMetalPageBatch/Ink``'s `runs`.
+    var part: String?
+    var textInk: [Int]?
     /// Of an output that is Markdown, its `md` beside its `text`: the words of the button that shows the one for the other, which
     /// the page is not told.
     var raw: String?
@@ -122,11 +126,15 @@ nonisolated struct AgentPaneMetalPageRow: Codable, Equatable, Sendable {
     var bare: [Int]?
     var none: String?
     var inset: Bool?
+    /// How far in from the column's left it stands, with all it draws: a sent message's call under its Raw.
+    var indent: Double?
     /// Whether an opened card's lines (a `diff`'s, a call's output) wrap now, by the reader's one choice for its kind. With it
     /// the card has a Wrap lines button, the action `wrap`; without, none, and its lines wrap.
     var wrap: Bool?
     var tone: Int?
     var at: Double?
+    /// Of a `received`: its sender's name opens their chat, the action `sender`, and this is what that button is called.
+    var sender: String?
     /// Of a call's line: the part of its `label` that Find reads, from and to (UTF-16). The rest, and any other line, is a
     /// summary of what the call holds, which Find leaves out.
     var find: [Int]?
@@ -204,6 +212,8 @@ nonisolated struct AgentPaneMetalPageBatch: Decodable, Sendable {
     var ops: [Op]
     /// The reader sent a prompt from the page's composer: the view goes to the chat's end, even from far up.
     var sent: Bool?
+    /// Whether the chat goes on after the list's last row, when that changed; none before it was told: it does not.
+    var goesOn: Bool?
     var ink: [Ink]?
     var pics: [Picture]?
     /// Equations asked for, or beside the rows they are in, and the fonts they draw with (``AgentPaneMetalPageEquations``).

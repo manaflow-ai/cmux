@@ -6,7 +6,7 @@
 //! turn sends that frozen view again byte for byte (spec 5a.1: a fold alone
 //! does not change it; a re-render folds the summaries in).
 
-mod common;
+use crate::common;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};

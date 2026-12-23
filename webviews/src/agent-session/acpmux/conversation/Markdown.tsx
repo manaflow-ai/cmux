@@ -505,6 +505,8 @@ export type MarkdownProps = InlineOptions & {
   artifactRevision?: number;
   /** Epoch timestamp of the message, used to date bare UTC clock times. */
   messageAt?: number;
+  /** Whether a bare `#N` outside a transcript may fall back to `githubRepository` (default true). */
+  allowBareFallback?: boolean;
 };
 
 const EMPTY_KEYED_BLOCKS: readonly KeyedBlock[] = [];
@@ -520,6 +522,7 @@ export function Markdown({
   fresh,
   now = 0,
   githubRepository,
+  allowBareFallback,
   plainCode = false,
   artifactIdentity,
   artifactRevision,
@@ -600,6 +603,7 @@ export function Markdown({
       markdownOptions({
         linkIcon,
         githubRepository,
+        allowBareFallback,
         noteIds,
         notePrefix,
         overBudget,
@@ -613,6 +617,7 @@ export function Markdown({
         claims,
       }),
     [
+      allowBareFallback,
       commits,
       githubRepository,
       helpers,
@@ -782,6 +787,7 @@ export function Markdown({
               options: {
                 linkIcon,
                 githubRepository,
+                allowBareFallback,
                 commits,
                 thumbnails,
                 skills,

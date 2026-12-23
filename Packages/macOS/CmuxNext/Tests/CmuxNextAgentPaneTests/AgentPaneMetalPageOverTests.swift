@@ -90,7 +90,7 @@ struct AgentPaneMetalPageOverTests {
         #expect(asked("press:link:3", link: "https://example.com") == ["link:3", nil])
         #expect(asked(nil, link: "https://example.com") == ["link:https://example.com", nil])
         #expect(asked("block:4:open") == [nil, "4"] && asked("copy-code", place: "20") == [nil, "20"])
-        #expect(asked("picture:a:b") == ["picture:a:b", nil] && asked("toggle") == [nil, nil])
+        #expect(asked("picture:a:b") == ["picture:a:b", nil] && asked("toggle") == [nil, nil] && asked("sender") == ["sender", nil])
     }
 
     /// A button with a menu says where it is, as does Fork with Option down; no other does.

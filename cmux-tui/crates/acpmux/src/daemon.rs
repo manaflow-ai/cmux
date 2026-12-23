@@ -458,7 +458,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     // previous owner's end is settled (a death counted) once.
     supervision::start(&home());
     #[cfg(unix)]
-    crate::config::chief_builtins::handoff::restore(&home(), &socket_path());
+    crate::config::chief_builtins::handoff::restore(&home(), &socket_path(), &mut config).await;
     // Its progress for a waiter to read: a holder that stops beating and accepting is replaced.
     #[cfg(unix)]
     hung_holder::arm(&home());
@@ -831,6 +831,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
         let _phase = gauges.phase("hub construct");
         Hub::new_loading_with_wireguard(config, store, mailbox, wireguard.clone())
     };
+    crate::mcp_gateway::attach_sessions(&hub);
     #[cfg(unix)]
     hung_holder::step("hub");
     #[cfg(unix)]
@@ -1097,7 +1098,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     }
     #[cfg(unix)]
     let unix =
-        tokio::spawn(socket_rebind::serve(hub.clone(), unix_listener, rebound_rx, v2.clone()));
+        tokio::spawn(socket_rebind::prepare(hub.clone(), unix_listener, rebound_rx, v2.clone())?);
     #[cfg(unix)]
     if let Some(backlog) = backlog {
         listener_handover::drain(backlog, |stream| {
@@ -1849,15 +1850,8 @@ pub(crate) async fn wait_for_exit_of(old: Option<LockOwner>) -> Exited {
 #[path = "daemon/state_file_tests.rs"]
 mod state_file_tests;
 
-/// Use the same home classification for initial launch and CLI restart.
-pub(crate) fn uses_shared_home() -> bool {
-    is_shared_home(&home())
-}
-
-/// Whether `home` is the shared daemon's home (`~/.acpmux`).
-pub(crate) fn is_shared_home(home: &std::path::Path) -> bool {
-    dirs::home_dir().map(|h| h.join(".acpmux")).as_deref() == Some(home)
-}
+mod shared_home;
+pub(crate) use shared_home::{is_shared_home, uses_shared_home};
 
 mod account_home;
 #[cfg(debug_assertions)]

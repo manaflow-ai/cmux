@@ -5,6 +5,13 @@ import Foundation
 /// words are the page's own, already localized and shortened, and only its time ticks here. The host makes the title
 /// (``title``); a header block reads it back (``init(_:)``).
 public struct MacAgentPanePageRow: Equatable, Sendable {
+    /// How a part of an opened server call as it came, or of a script, is drawn (McpCallRows.tsx).
+    public enum Part: Character, CaseIterable, Sendable {
+        /// Its answer, as any call's output is; what it was asked, and what a script logged; a script, and the value it gave back;
+        /// the calls a script made, a line each.
+        case output = "o", asked = "q", code = "k", lines = "u"
+    }
+
     public enum Kind: String, Sendable {
         /// A call, a group of calls, a run or a thought.
         case line
@@ -40,6 +47,8 @@ public struct MacAgentPanePageRow: Equatable, Sendable {
     public var label = "", icon = ""
     /// Over a `field` or a `result`: the heading of its card. A `result`'s ``word`` names its Copy.
     public var head = ""
+    /// Of a `result` that is a part of a call: what is under its heading, which is small there and close over it.
+    public var part: Part?
     /// After the label in the failure red ("Failed").
     public var word = ""
     /// Lines added and removed ("+12", "-3").
@@ -90,7 +99,7 @@ public struct MacAgentPanePageRow: Equatable, Sendable {
 
     /// The item's title, without the open mark.
     public var title: String {
-        let flags = String(Self.flags.filter { self[keyPath: $0.1] }.map(\.0)) + (wraps.map { $0 ? "w" : "b" } ?? "")
+        let flags = String(Self.flags.filter { self[keyPath: $0.1] }.map(\.0)) + (wraps.map { $0 ? "w" : "b" } ?? "") + (part.map { String($0.rawValue) } ?? "")
         let time = clock.map { "\($0.base) \($0.from)" } ?? ""
         let parts = [kind.rawValue, flags, icon, label, word, counts.joined(separator: " "), time, clock?.before ?? "",
                      clock?.after ?? "", command == nil ? "" : "c", command ?? "", folder, took, exit, head, source, past.map { String($0) } ?? "",
@@ -108,6 +117,7 @@ public struct MacAgentPanePageRow: Equatable, Sendable {
         self.kind = kind
         for (flag, path) in Self.flags where parts[1].contains(flag) { self[keyPath: path] = true }
         wraps = parts[1].contains("w") ? true : parts[1].contains("b") ? false : nil
+        part = Part.allCases.first { parts[1].contains($0.rawValue) }
         (icon, label, word) = (parts[2], parts[3], parts[4])
         counts = parts[5].split(separator: " ").map(String.init)
         let time = parts[6].split(separator: " ").compactMap { Double($0) }

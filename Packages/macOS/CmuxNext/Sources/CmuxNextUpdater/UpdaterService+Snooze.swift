@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// UPDATE-CARD-CLOSE: the update cards' "Hide" button (the staged "Update Ready" card and the
 /// found-update notice; one click hides this version until a newer one, Lawrence 2026-10-14) and

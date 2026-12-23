@@ -1,0 +1,32 @@
+# ci-guards.yml (workflow-guard-tests) Actions artifact pruning policy unit suite:
+# runs tests/test_actions_artifact_prune.py directly in the step-table linux job and land gates.
+[step.actions-artifact-prune-unit]
+job = "linux"
+# reads_diff = false: pure-tree Python unittest suite over scripts/ci/actions_artifact_prune.py and artifact workflows; never reads git diff or HEAD^1.
+reads_diff = false
+tier = "pr"
+land_gate = false
+pr_scope = false
+alone = false
+timeout = 120
+title = "GitHub Actions artifact pruning unit tests"
+about = "run tests/test_actions_artifact_prune.py from ci-guards.yml"
+needs = []
+inputs = [
+  "ci/steps.d/actions-artifact-prune-unit.toml",
+  "scripts/ci/actions_artifact_prune.py",
+  "scripts/cmux-next/cmux-tui-build-profiles.json",
+  ".github/workflows/cmux-tui-build-package.yml",
+  ".github/workflows/cmux-tui-artifacts.yml",
+  ".github/workflows/cmux-machine-channel.yml",
+  ".github/workflows/storage-maintenance.yml",
+  "tests/workflow_jobs.py",
+  "tests/test_actions_artifact_prune.py",
+]
+ignore = [
+  "**/*.md",
+]
+run = '''
+set -euo pipefail
+python3 tests/test_actions_artifact_prune.py
+'''

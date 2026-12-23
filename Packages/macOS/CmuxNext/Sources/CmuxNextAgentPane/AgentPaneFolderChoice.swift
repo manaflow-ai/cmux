@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// What "Choose Folder…" ended with (AGENT-CWD-FOR-FOLDERLESS-WORKSPACE): the canonical folder the
 /// user chose and the daemon saved; nothing (the user cancelled the sheet); or a refusal with its

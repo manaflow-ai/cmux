@@ -1,6 +1,7 @@
 import { useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { useExperimentSwitch } from "../../../experiments/switches";
 import { useSentAnnotationsVersion } from "../annotations/annotationModel";
+import { subscribeChatDisplay } from "../chatDisplay";
 import { CapacityWaitContext, waitsFor } from "../capacityWait";
 import { PresentationContext } from "../conversation/presentationContextModel";
 import { subscribeDisclosure } from "../conversation/disclosureStore";
@@ -19,24 +20,33 @@ import type { AcpmuxRow } from "../model";
 import { postNative } from "../native";
 import type { NativeRegistry, OpenDiff } from "../rows/rowProps";
 import { SubagentClockContext } from "../subagents/subagentGroupModel";
+import { PromptMarksSession } from "../threadMinimap/promptMarks";
 import { drawnNow, drawnPulse, subscribeDrawnNow } from "../transcript/drawnNow";
 import { SessionCwdContext } from "../turnChanges/sessionRows";
 import { useAppKeys } from "./appKeys";
-import { onMetalPress, onMetalInk, onMetalPics, onMetalMath } from "./asked";
+import { AppEdit } from "./AppEdit";
+import { onMetalPress, onMetalInk, onMetalPics, onMetalMath, onMetalMenu } from "./asked";
 import { CapturedRow, type Reads } from "./CapturedRow";
 import { Clips, type Playing } from "./clips";
 import { readPageColors, watchPageColors } from "./colors";
 import type { Capture, MetalEnv, MetalTurnEnv } from "./drawn";
 import { useLooking } from "./find";
+import type { Reveal } from "./go";
 import { Ink } from "./ink";
 import { readLook, watchLook } from "./look";
+import { useRightClick } from "./rightClick";
 import { RowSource } from "./RowSource";
 import { useOverTranscriptReport } from "./overTranscript";
+import { useAppMoves } from "./useAppMoves";
+import { useAppReader, type PlaceTranscript } from "./useAppReader";
 import { Pictures } from "./pictures";
 import { pressCaptured } from "./press";
 import { METAL_ROWS_OP, type MetalBatch, type MetalReply, type MetalColors, type MetalLook } from "./schema";
 import { subscribeAnswers, useMetalMarkdown } from "./metalMarkdown";
 import { useWordPress } from "./useWordPress";
+import { useEditing, type EditBox } from "./useEditing";
+import { useMetalActions } from "./useMetalActions";
+import { useUnread } from "./useUnread";
 import { useWraps } from "./wraps";
 
 export type SourceProps = {
@@ -51,10 +61,16 @@ export type SourceProps = {
   githubRepository?: string;
   /// The prompts this pane sent to the chat (VirtualTranscript's `sends`).
   sends?: number;
+  /// The chat goes on after `rows` (VirtualTranscript's `canLoadNewer`).
+  goesOn?: boolean;
+  /// The row the pane brings into view (VirtualTranscript's `reveal`).
+  reveal?: Reveal;
   /// What a bare `#N` is of in a chat whose folder has no GitHub remote, until it names one.
   fallbackRepository?: string;
   /// The chat's client, which knows the record each row was made by.
   client?: { readonly current: { rowSeq(id: string): number | undefined } | undefined };
+  /// Puts the page's own transcript at a row, or at its latest message (VirtualTranscript `placeNow`).
+  place?: PlaceTranscript;
 };
 
 /// Half a character (a cut emoji in a tool's output) is `\\ud83d` in JSON, which the app's reader refuses.
@@ -126,7 +142,8 @@ export default function Source(props: SourceProps) {
   const [clips] = useState(() => new Clips(() => source.answered(), setPlaying));
   const { promptImage } = useContext(TurnActionsContext);
   useLayoutEffect(() => pictures.readBy(promptImage), [pictures, promptImage]);
-  const env = useMetalEnv(props, pictures, clips);
+  const { edit, box, editing } = useEditing(rows);
+  const env = useMetalEnv(props, pictures, clips, edit, box);
   // The rows as the transcript shows them: it draws a chunk of the running turn that the pane does not.
   const update = useEffectEvent(() =>
     source.update(drawnNow(rows), {
@@ -136,17 +153,23 @@ export default function Source(props: SourceProps) {
       toggleTurn: (id) => onToggleActivity(id),
     }),
   );
+  // Before the rows it is of: they go in one batch.
+  const { goesOn = false } = props;
+  useLayoutEffect(() => source.endsEarly(goesOn), [source, goesOn]);
   useLayoutEffect(() => update(), [source, rows, env, expanded, onToggleActivity]);
   useLayoutEffect(() => subscribeDrawnNow(() => update()), []);
   const pulse = useSyncExternalStore(subscribeDrawnNow, drawnPulse);
-  const { sends = 0 } = props;
+  const { sends = 0, reveal } = props;
   const [opened] = useState({ sends });
   useLayoutEffect(() => {
     if (sends > opened.sends) source.promptSent();
   }, [source, sends, opened]);
+  useLayoutEffect(() => source.go(reveal), [source, reveal]);
   const looking = useLooking(rows);
   useLayoutEffect(() => source.look(looking), [source, looking]);
   useOverTranscriptReport();
+  useAppReader(props.place);
+  useAppMoves(source);
   useAppKeys();
   useEffect(() => {
     source.resume();
@@ -158,6 +181,8 @@ export default function Source(props: SourceProps) {
   }, [source]);
   useEffect(() => watchPageColors(document, () => source.recolor()), [source]);
   useEffect(() => watchLook(window, () => source.relook()), [source]);
+  useEffect(() => subscribeChatDisplay(() => source.spread()), [source]);
+  const { t } = env;
   const words = env.markdown?.env;
   const pressWords = useWordPress(pictures, clips);
   const annotations = useSentAnnotationsVersion();
@@ -176,13 +201,16 @@ export default function Source(props: SourceProps) {
   );
   useEffect(
     () =>
-      onMetalPress(({ id, action }) => {
-        if (words && pressWords(action, source.words(id))) return;
-        const capture = source.press(id, action);
-        if (capture) pressCaptured(capture, action, hosts.get(capture.capture));
+      onMetalPress(({ id, action, from }) => {
+        const copied = () => void postNative(METAL_ROWS_OP, { copied: { id, action, word: t("code.copied") } });
+        const did = (words && pressWords(action, source.words(id))) || source.press(id, action, from);
+        if (did instanceof Promise) void did.then((took) => took && copied());
+        else if (did && did !== true) pressCaptured(did, action, hosts.get(did.capture), copied, from);
       }),
-    [source, hosts, words, pressWords],
+    [source, hosts, words, pressWords, t],
   );
+  const rightClick = useRightClick(source, pictures);
+  useEffect(() => onMetalMenu(rightClick), [rightClick]);
   useEffect(() => {
     const ink = new Ink({
       find: (id) => source.drawn(id),
@@ -208,20 +236,24 @@ export default function Source(props: SourceProps) {
     // A running line read here hears the chunks the transcript's own hears.
     <LiveLinePulseContext.Provider value={pulse}>
       <span ref={mount} aria-hidden="true" data-metal-colors="" style={{ display: "none" }} />
-      {wanted.map((capture) => (
-        <CapturedRow
-          key={capture.capture}
-          capture={capture}
-          registry={registry}
-          reads={reads}
-          sessionId={sessionId}
-          onToggleActivity={onToggleActivity}
-          onLoadFold={onLoadFold}
-          expanded={expanded.has(capture.row.id)}
-          onOpenDiff={onOpenDiff}
-          githubRepository={githubRepository}
-        />
-      ))}
+      {/* As VirtualTranscript provides it: a row's pin and its senders are the chat's. */}
+      <PromptMarksSession.Provider value={sessionId ?? ""}>
+        {wanted.map((capture) => (
+          <CapturedRow
+            key={capture.capture}
+            capture={capture}
+            registry={registry}
+            reads={reads}
+            sessionId={sessionId}
+            onToggleActivity={onToggleActivity}
+            onLoadFold={onLoadFold}
+            expanded={expanded.has(capture.row.id)}
+            onOpenDiff={onOpenDiff}
+            githubRepository={githubRepository}
+          />
+        ))}
+      </PromptMarksSession.Provider>
+      {editing && <AppEdit key={editing.row.id} {...editing} />}
       {playing && (
         <VideoViewer
           src={playing.src}
@@ -247,6 +279,8 @@ function useMetalEnv(
   props: SourceProps,
   pictures: Pictures,
   clips: Clips,
+  edit: MetalEnv["edit"],
+  box: EditBox | undefined,
 ): Omit<MetalEnv, "folds" | "turnOpen" | "toggleTurn"> {
   const { sessionId, client } = props;
   const words = useMetalMarkdown(props, pictures, clips);
@@ -265,7 +299,9 @@ function useMetalEnv(
   const counts = useContext(WorkingCountsContext);
   const capacityWait = useContext(CapacityWaitContext);
   const wraps = useWraps();
+  const unread = useUnread();
   const forks = !fork ? undefined : forkAny ? ("any" as const) : (forkSeq ?? -1);
+  const actions = useMetalActions(sessionId, forks, box);
   const interrupted = waiting !== undefined || reconnecting !== undefined;
   const sendsAgain = canSendPromptAgain === true;
   const workingLabels = counts
@@ -297,8 +333,11 @@ function useMetalEnv(
       readOnly,
       countsWork,
       turn,
+      actions,
+      unread,
       wraps,
       fork,
+      edit,
       recordOf: recordsOf(client),
       now: Date.now,
     }),
@@ -314,8 +353,11 @@ function useMetalEnv(
       readOnly,
       countsWork,
       turn,
+      actions,
+      unread,
       wraps,
       fork,
+      edit,
       client,
     ],
   );

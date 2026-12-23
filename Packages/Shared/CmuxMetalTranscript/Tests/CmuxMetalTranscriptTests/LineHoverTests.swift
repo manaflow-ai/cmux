@@ -10,21 +10,24 @@ import Testing
 @MainActor @Suite("Lines and buttons under the pointer")
 struct LineHoverTests {
     private struct Drawn {
-        var plates = 0
+        var plates = 0, fills: [SIMD4<Float>] = []
         var words: [SIMD4<Float>] = [], icons: [SIMD4<Float>] = []
         func count(_ ink: SIMD4<Float>) -> Int { words.filter { $0 == ink }.count }
     }
 
-    /// The frame with the pointer at `point` (nil: nowhere), and what it is on.
-    private func drawn(_ host: PaneHost, at point: CGPoint?, pressed: Bool = false) -> Drawn {
+    /// The frame with the pointer at `point` (nil: nowhere), and what it is on. `revealed`: with what the first line shows under it.
+    private func drawn(_ host: PaneHost, at point: CGPoint?, pressed: Bool = false, revealed: Bool = false) -> Drawn {
         let surface = host.view.surface
-        let overlay = TranscriptRenderer.Overlay(control: point.flatMap { surface.viewport.control(at: $0) }, controlPressed: pressed)
+        var overlay = TranscriptRenderer.Overlay(control: point.flatMap { surface.viewport.control(at: $0) }, controlPressed: pressed)
+        if revealed { overlay.rows = [(blocks: 0..<1, ink: 1)] }
         surface.renderer.build(surface.viewport.frame().blocks, document: host.document, overlay: overlay, scale: 1, width: 800)
         var drawn = Drawn()
         for quad in surface.renderer.instances {
             switch quad.kind & 0xFF {
             case 0: drawn.words.append(quad.color)
-            case 2: drawn.plates += 1
+            case 2:
+                drawn.plates += 1
+                drawn.fills.append(quad.color)
             case 4: drawn.icons.append(quad.color)
             default: break
             }
@@ -150,9 +153,90 @@ struct LineHoverTests {
         surface.swapped = "card"
         surface.hover(at: tile, now: 14)
         #expect(shown(15) == [1, 0])
+        // Undo is on the head: by way of it the pointer has not left.
+        surface.hover(at: button, now: 15.2)
+        surface.hover(at: tile, now: 15.4)
+        #expect(shown(15.9) == [1, 0])
         surface.hover(at: nil, now: 16)
         surface.hover(at: tile, now: 17)
         #expect(shown(18) == [0, 1])
+    }
+
+    /// A sender's name that opens their chat is a button on the line: under the pointer it lights alone, in the text's ink on a stronger
+    /// chip, and the line's age stays away; beside it a press opens the message. A name with no chat is the line's.
+    @Test func aSendersNameLightsAlone() throws {
+        func line(_ sender: String) -> TranscriptItem {
+            let fields = ["received", "shed", "The beds are ready.", "1", "1700000000000", sender]
+            return TranscriptItem(id: "m", role: .assistant, kind: .tool, title: MacAgentPaneMarks.card + fields.joined(separator: MacAgentPaneMarks.field), text: [])
+        }
+        let host = try PaneHost(items: [line("Open shed's chat")]), surface = host.view.surface
+        let block = try #require(surface.viewport.frame().blocks.first)
+        let name = try #require(block.block.controls.first { $0.action == "sender" })
+        #expect(name.label == "Open shed's chat" && name.radius == 8 && name.rect.height == 16)
+        let on = CGPoint(x: name.rect.midX, y: CGFloat(block.y) + name.rect.midY), beside = CGPoint(x: name.rect.maxX + 30, y: on.y)
+        #expect(hit(host, on) == "m sender" && hit(host, beside) == "m toggle")
+        let text = surface.renderer.color(MacColor.text.index), ink = surface.renderer.color(MacColor.agentTagInk.index)
+        let wash = SIMD4(text.x, text.y, text.z, 0.16)
+        let rest = drawn(host, at: beside), lit = drawn(host, at: on)
+        #expect(rest.count(ink) == 4 && rest.count(text) == 0 && !rest.fills.contains(wash))
+        #expect(lit.count(text) == 4 && lit.count(ink) == 0 && lit.fills.contains(wash) && lit.icons == rest.icons)
+        #expect(!lit.fills.contains(surface.renderer.color(MacColor.agentTag.index)))
+        /// How much of the line's age shows a while after the pointer came to `point`.
+        func age(_ point: CGPoint, _ now: Double) -> Float {
+            surface.hover(at: point, now: now)
+            return surface.reveal.inks(now + 1, cards: false, host.document.blocks(of:)).first?.ink ?? 0
+        }
+        #expect(age(beside, 10) == 1)
+        #expect(age(on, 20) == 0)
+        #expect(age(beside, 30) == 1)
+
+        let plain = try PaneHost(items: [line("")]), only = try #require(plain.view.surface.viewport.frame().blocks.first)
+        #expect(only.block.controls.map(\.action) == ["toggle"] && only.block.rects.map(\.radius) == [4])
+    }
+
+    /// Reply stands before the line's age and shows with it; it alone lights under the pointer, and the message's words make room for it.
+    @Test func replyShowsAtTheLinesEndWithItsAge() throws {
+        func host(_ reply: [String]) throws -> PaneHost {
+            let fields = ["received", "shed", String(repeating: "The beds are ready for the seeds. ", count: 20), "1", "1700000000000", ""] + reply
+            return try PaneHost(items: [TranscriptItem(id: "m", role: .assistant, kind: .tool,
+                                                       title: MacAgentPaneMarks.card + fields.joined(separator: MacAgentPaneMarks.field), text: [])])
+        }
+        let with = try host(["Reply", "answer"]), surface = with.view.surface
+        let block = try #require(surface.viewport.frame().blocks.first)
+        let reply = try #require(block.block.controls.first { $0.action == "answer" })
+        let line = try #require(block.block.controls.first { $0.action == "toggle" })
+        #expect(reply.label == "Reply" && reply.rect.midY == line.rect.midY)
+        let shownLater = block.block.glyphs.filter(\.revealsOnHover)
+        let words = shownLater.filter { CGFloat($0.x) < reply.rect.maxX }.map { CGFloat($0.x) }, age = shownLater.filter { CGFloat($0.x) >= reply.rect.maxX }
+        let first = try #require(words.first)
+        #expect(words.count == 5 && abs(first - reply.rect.minX) < 1.5)
+        let gap = CGFloat(try #require(age.first).x) - reply.rect.maxX
+        #expect(gap >= 2 && gap < 4, "\(gap)")
+        // As much room as Reply and what is around it take.
+        let plain = try #require(try host([]).view.surface.viewport.frame().blocks.first)
+        func end(_ line: LaidBlock) throws -> CGFloat { try #require(line.controls.first { $0.action == "toggle" }).rect.maxX }
+        let given = try end(plain.block) - end(block.block), needed = reply.rect.width + 10
+        #expect(given > needed - 12 && given < needed + 12, "\(given) for \(needed)")
+
+        let on = CGPoint(x: reply.rect.midX, y: CGFloat(block.y) + reply.rect.midY), beside = CGPoint(x: 200, y: on.y)
+        #expect(hit(with, on) == "m answer" && hit(with, beside) == "m toggle")
+        let text = surface.renderer.color(MacColor.text.index)
+        let lit = drawn(with, at: on, revealed: true), rest = drawn(with, at: beside, revealed: true)
+        #expect(lit.count(text) - rest.count(text) == 5 && lit.fills == rest.fills && lit.words.count == rest.words.count)
+        #expect(drawn(with, at: nil).words.count == rest.words.count - shownLater.count)
+    }
+
+    /// An error card's plain button takes the accent at 10 % (`.cv-turn-auth-action:hover`), not the grey of an icon's button.
+    @Test func aFailuresButtonIsWashedInTheAccent() throws {
+        let fields = ["error", "The model is busy.", "again=Try again=1\tmodel=Switch model=0", "529"]
+        let title = MacAgentPaneMarks.card + fields.joined(separator: MacAgentPaneMarks.field)
+        let host = try PaneHost(items: [TranscriptItem(id: "e", role: .assistant, kind: .tool, title: title, text: [])])
+        let block = try #require(host.view.surface.viewport.frame().blocks.first)
+        let button = try #require(block.block.controls.first { $0.action == "model" })
+        let point = CGPoint(x: button.rect.midX, y: CGFloat(block.y) + button.rect.midY)
+        #expect(hit(host, point) == "e model")
+        let text = host.view.surface.renderer.color(MacColor.text.index), wash = SIMD4(text.x, text.y, text.z, 0.1)
+        #expect(!drawn(host, at: nil).fills.contains(wash) && drawn(host, at: point).fills.filter { $0 == wash }.count == 1)
     }
 
     /// An icon's button has the app's button corner, a circle's at most, and its icon takes the text's ink under the pointer.

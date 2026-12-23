@@ -308,6 +308,19 @@
          "v": 0,
          "k": "prompt",
          "text": "Tidy the garden shed list.",
+         "buttons": [
+          {
+           "id": "copy",
+           "icon": "action.copy",
+           "label": "Copy"
+          },
+          {
+           "id": "bookmark",
+           "icon": "tabgroup.save",
+           "label": "Bookmark this turn"
+          }
+         ],
+         "at": 1795237201000,
          "seq": 1
         },
         {
@@ -320,14 +333,16 @@
           "after": "",
           "base": 1795237201300
          },
-         "toggle": "toggle"
+         "toggle": "toggle",
+         "above": 32
         },
         {
          "id": "assistant-4",
          "v": 0,
          "k": "text",
          "text": "I'll look at the list first.",
-         "seq": 4
+         "seq": 4,
+         "above": 0
         },
         {
          "id": "thinking-live",
@@ -338,12 +353,14 @@
           "after": "",
           "base": 1795237205000
          },
-         "v": 0
+         "v": 0,
+         "above": 8
         },
         {
          "id": "end",
-         "v": 0,
-         "k": "end"
+         "v": 1,
+         "k": "end",
+         "above": 24
         }
        ]
       }
@@ -381,7 +398,8 @@
           "base": 1795237201300
          },
          "toggle": "toggle",
-         "open": true
+         "open": true,
+         "above": 32
         }
        ]
       },
@@ -398,7 +416,8 @@
          "label": "cat shed.txt",
          "toggle": "toggle",
          "row": "activity-7",
-         "seq": 7
+         "seq": 7,
+         "above": 16
         },
         {
          "id": "group:commands:call-2",
@@ -472,7 +491,8 @@
           "after": "",
           "base": 1795237201300
          },
-         "toggle": "toggle"
+         "toggle": "toggle",
+         "above": 32
         }
        ]
       },
@@ -633,19 +653,22 @@
          "v": 3,
          "k": "head",
          "label": "Worked for 5s",
-         "toggle": "toggle"
+         "toggle": "toggle",
+         "above": 32
         },
         {
          "id": "assistant-15",
          "v": 0,
          "k": "text",
          "text": "Twelve things, sorted.",
-         "seq": 15
+         "seq": 15,
+         "above": 0
         },
         {
          "id": "summary-turn-1",
          "v": 0,
          "k": "footer",
+         "at": 1795237206240,
          "buttons": [
           {
            "id": "copy",
@@ -659,6 +682,7 @@
           }
          ],
          "seq": 18,
+         "above": 8,
          "shown": true
         }
        ]

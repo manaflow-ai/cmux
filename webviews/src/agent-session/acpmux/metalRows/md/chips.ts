@@ -20,6 +20,7 @@ import { bareReferenceHref } from "../../conversation/bareReferenceHref";
 import { ClaimMark } from "../../conversation/ClaimMark";
 import { cmuxLinkTarget, type CmuxLinkTarget } from "../../conversation/cmuxLinks";
 import { HelperLinkChip } from "../../conversation/HelperLinkChip";
+import { helperChipWords } from "../../conversation/helperLinks";
 import { ArxivMark, GitHubMark, Globe } from "../../conversation/icons";
 import { InlineImage } from "../../conversation/InlineImage";
 import { MathInline } from "../../conversation/Math";
@@ -128,9 +129,9 @@ const urlChip = ({ href, icon, reference, children }: Parameters<typeof UrlChip>
   ];
 };
 reads(UrlChip, urlChip);
-reads(BareReferenceChip, ({ number, href, text }, at) => {
+reads(BareReferenceChip, ({ number, repository, href, text }, at) => {
   const { scope } = at.reading.place;
-  const link = at.reading.answer(() => bareReferenceHref(scope, number, href));
+  const link = at.reading.answer(() => bareReferenceHref(scope, number, { repository, href }));
   return link ? urlChip({ href: link, icon: null, reference: true, children: text }, at) : spansOf(text, at);
 });
 
@@ -170,10 +171,13 @@ reads(CmuxLinkChip, ({ href, fallback, look, label }, at) => {
 reads(StartedSessionChip, ({ mention, text }, at) => [
   chipOf(text, at, { chip: "session", press: `session:${mention.sessionId}` }),
 ]);
-reads(HelperLinkChip, ({ helper, children }, at) => {
-  const detail = helper.detail && helper.detail !== helper.label ? helper.detail : undefined;
+reads(HelperLinkChip, ({ helper, written, children }, at) => {
+  const { title, tip, under } = helperChipWords(
+    helper,
+    written ?? (typeof children === "string" ? children : undefined),
+  );
   return [
-    chipOf(children, at, {
+    chipOf(title ?? children, at, {
       chip: "helper",
       icon:
         helper.harness && hasAgentMark(helper.harness)
@@ -182,7 +186,7 @@ reads(HelperLinkChip, ({ helper, children }, at) => {
             ? SUBAGENT_FALLBACK
             : "agent.chat",
       press: `helper:${helper.id}`,
-      title: detail ? `${helper.label}\n${detail}` : helper.label,
+      ...(tip && { title: under ? `${tip}\n${under}` : tip }),
     }),
   ];
 });

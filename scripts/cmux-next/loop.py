@@ -214,6 +214,12 @@ PREBUILD_OWNER = "prebuild"
 # lease before the slot goes back to the tip.
 PREBUILD_HOLD_S = int(os.environ.get("LOOP_PREBUILD_HOLD_S", "3600"))
 
+# Keep probing a changing tip, but when every speculative compiler run fails, leave the slot and host available
+# for demanded work. A new commit alone is no evidence the host recovered. This never gates a requested build.
+KEEP_WARM_FAILURE_THRESHOLD = 3
+KEEP_WARM_FAILURE_COOLDOWN_S = 1800
+KEEP_WARM_FAILURE_MAX_COOLDOWN_S = 3600
+
 
 def yields(owner) -> bool:
     """A build no one waits on (keep-warm, prebuild): a lease or a person's push stops it and takes the slot."""
@@ -326,6 +332,7 @@ def reservation_hold(holder: str | None = None) -> str | None:
 
 
 FAILURE_CHARS = 2000
+SWIFT_DIAGNOSTIC = re.compile(r"\.swift:[0-9]+:[0-9]+: error:")
 
 
 def failure_text(text: str, limit: int = FAILURE_CHARS) -> str:
@@ -337,12 +344,32 @@ def failure_text(text: str, limit: int = FAILURE_CHARS) -> str:
         return text
     lines = text.splitlines()
     head = [lines[0][:limit // 4]]
-    first = next((i for i, line in enumerate(lines) if i and re.match(r"\s*error(\[E\d+\])?:", line)), None)
+    first = next((i for i, line in enumerate(lines) if i and
+                  (re.search(r"(^|\s)error(\[E\d+\])?:", line) or SWIFT_DIAGNOSTIC.search(line))), None)
     if first is not None:
-        head += ["..."] + [line[:200] for line in lines[first:first + 12]]
+        diagnostic = lines[first]
+        if swift := SWIFT_DIAGNOSTIC.search(diagnostic):
+            # Long checkout paths must leave room for the location and error, not just the directory.
+            diagnostic = diagnostic[max(0, swift.start() - 40):]
+        head += ["...", diagnostic[:200]] + [line[:200] for line in lines[first + 1:first + 12]]
     head_s = "\n".join(head)[:limit // 2]
     room = limit - len(head_s) - 5
     return f"{head_s}\n...\n{text[-room:]}"
+
+
+def process_exit(code: int) -> str:
+    # Popen reports a direct signal as a negative return code. Keep the signal explicit
+    # even when the killed compiler left no diagnostic.
+    return f"exited {code}" + (f" (signal {-code})" if code < 0 else "")
+
+
+def app_build_error(prefix: str, res: subprocess.CompletedProcess, output: str | None = None) -> RuntimeError:
+    detail = process_exit(res.returncode) if res.returncode else "no built app reported"
+    # Bound once, including the stable category prefix: taking the last N lines first
+    # discards early compiler errors before the slot history can retain them.
+    if output is None:
+        output = f"{res.stderr or ''}\n{res.stdout or ''}"
+    return RuntimeError(failure_text(f"{prefix}: {detail}\n{output}"))
 
 
 def run(argv, check=True, capture=True, env=None, cwd=None, timeout=None) -> subprocess.CompletedProcess:
@@ -2439,7 +2466,7 @@ def cargo_build(p, state, force: bool = False) -> float | None:
                          "--profile", cargo_profile(), "-p", "cmux-tui", "-p", "acpmux", "--bins"], state)
     res = run(argv, check=False, cwd=p["checkout"] / "cmux-tui", env=env, timeout=3600)
     if res.returncode != 0:
-        raise RuntimeError(f"cargo build exited {res.returncode}: {failure_text(res.stderr or '', 3000)}")
+        raise RuntimeError(failure_text(f"cargo build {process_exit(res.returncode)}: {res.stderr or ''}"))
     touch_live_units(cargo_out(p), res.stdout or "")
     state.setdefault("cargo", {})[cargo_profile()] = sha
     return round(time.monotonic() - t, 2)
@@ -2666,8 +2693,7 @@ def live_build_run(p, state) -> str:
                                       p["cache"] / "build.out", cwd=p["checkout"], env=env, timeout=5400)
     app = (res.stdout or "").strip().splitlines()[-1] if res.stdout and res.stdout.strip() else ""
     if res.returncode != 0 or not app or not Path(app).is_dir():
-        tail = "\n".join(((res.stderr or "") + (res.stdout or "")).splitlines()[-30:])
-        raise RuntimeError(f"live code build failed:\n{tail}")
+        raise app_build_error("live code build failed", res)
     state["cas"] = cas_counts(p["build"] / "xcodebuild.log")
     return app
 
@@ -2688,7 +2714,9 @@ def debug_build(p, state) -> str:
     if not app and keep.is_dir() and res.returncode == 0:
         app = str(keep)
     if not app or not Path(app).is_dir():
-        raise RuntimeError("Debug build failed:\n" + "\n".join(l for l in lines if "error" in l.lower())[-3000:])
+        # Keep the Debug wrapper's error-only view so ordinary build output cannot
+        # displace a prefixed diagnostic from the bounded history.
+        raise app_build_error("Debug build failed", res, "\n".join(l for l in lines if "error" in l.lower()))
     log = next((l[len("==> log: "):].strip() for l in lines if l.startswith("==> log: ")), "") or next(
         (m.group(1).strip() for l in lines if (m := RELOAD_LOG.match(l))), "")
     if log:
@@ -3870,12 +3898,14 @@ def _remote_apply(args) -> int:
         out["total_s"] = out["seconds"] = round(time.monotonic() - T, 2)
         annotate_dev_build_receipt(out)
         out["mode"] = out.get("mode") or MODES.get(out.get("rung") or "", "incremental")
+        previous = state.get("last") or {}
         state["last"] = {k: out.get(k) for k in ("sha", "rung", "mode", "ok", "phases", "total_s", "error")}
         # Why the push took its rung (history had only the rung, so a day of rebuilds could not say why).
         state["last"].update({k: out[k] for k in ("files", "project_files", "fallback", "switched", "onto_base",
                                                   "pr_head") if out.get(k)})
         state["last"]["ts"] = time.time()
         state["last"]["owner"] = getattr(args, "owner", None) or args.branch
+        record_keep_warm_failure(state["last"], previous)
         if marks := state.pop("_marks", None):
             state["last"]["marks"] = marks
         state["health"] = out.get("health")
@@ -4703,6 +4733,7 @@ def remote_keep_warm(args) -> int:
                 if (fresh.get("last") or {}).get("ok") is False:
                     fresh["last"]["ok"] = None
                     fresh["last"]["stopped"] = "disk"
+                    fresh["last"].pop("keep_warm_failure_count", None)
                     save_state(p, fresh)
                 row["disk_stopped_gb"] = round(watch.tripped, 1)
             report.append(row)
@@ -4752,6 +4783,47 @@ def resolve_target(p, exact_tip: bool) -> dict:
     return out
 
 
+def keep_warm_failure_count(last: dict) -> int:
+    """Only completed speculative app/Cargo build failures count. Disk stops, setup, health, and other errors do not."""
+    if last.get("owner") != KEEP_WARM_OWNER or last.get("ok") is not False:
+        return 0
+    error = last.get("error")
+    if not isinstance(error, str) or not error.startswith((
+            "cargo build exited ", "cargo build of the daemons still running after ",
+            "Debug build failed:", "live code build failed:")):
+        return 0
+    count = last.get("keep_warm_failure_count")
+    # Older loop versions recorded the failure but no streak.
+    return max(1, min(KEEP_WARM_FAILURE_THRESHOLD + 1, count)) if type(count) is int else 1
+
+
+def keep_warm_failure_age(last: dict, now: float) -> float:
+    ts = last.get("ts")
+    if isinstance(ts, (int, float)) and not isinstance(ts, bool) and math.isfinite(ts) and ts <= now:
+        return now - ts
+    # Missing, corrupt, or future timestamps must never hold the slot back.
+    return math.inf
+
+
+def record_keep_warm_failure(last: dict, previous: dict) -> None:
+    """Carry the recent streak only across consecutive speculative build failures."""
+    if not keep_warm_failure_count(last):
+        return
+    count = 1
+    if keep_warm_failure_age(previous, last["ts"]) <= 2 * KEEP_WARM_FAILURE_MAX_COOLDOWN_S:
+        count += keep_warm_failure_count(previous)
+    last["keep_warm_failure_count"] = min(KEEP_WARM_FAILURE_THRESHOLD + 1, count)
+
+
+def keep_warm_retry_after(last: dict, now: float) -> int:
+    count = keep_warm_failure_count(last)
+    if count < KEEP_WARM_FAILURE_THRESHOLD:
+        return 0
+    bound = min(KEEP_WARM_FAILURE_MAX_COOLDOWN_S,
+                KEEP_WARM_FAILURE_COOLDOWN_S * (count - KEEP_WARM_FAILURE_THRESHOLD + 1))
+    return math.ceil(max(0, bound - keep_warm_failure_age(last, now)))
+
+
 def refresh_slot(p, state, exact_tip: bool, owner: str) -> dict:
     """Move an unleased slot to latest-ish feat-cmux-next: an incremental build and a relaunch at the slot's normal
     priority (niced and capped at its cores while the Mac is busy; never `taskpolicy -b`, under which a loaded
@@ -4766,6 +4838,11 @@ def refresh_slot(p, state, exact_tip: bool, owner: str) -> dict:
     if owner == KEEP_WARM_OWNER and (state.get("last") or {}).get("sha") == sha and \
             (state.get("last") or {}).get("ok") is False:
         return {"slot": slot, "skipped": "target failed here", **target}
+    if owner == KEEP_WARM_OWNER:
+        last = state.get("last") or {}
+        if retry_after := keep_warm_retry_after(last, time.time()):
+            return {"slot": slot, "skipped": "background build failure cooldown",
+                    "keep_warm_failure_count": keep_warm_failure_count(last), "retry_after_s": retry_after, **target}
     os.environ.pop("LOOP_BACKGROUND", None)
     if state.get("build") != "live":
         # The slot's first Swift edit switched it to the live code build with a full rebuild, on the agent's clock

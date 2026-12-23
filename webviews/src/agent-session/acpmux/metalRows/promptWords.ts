@@ -196,8 +196,8 @@ export function drawWords(
     if (!action.startsWith(PART)) return;
     const { open, press: turn } = chip(action.slice(PART.length));
     // What opens is never behind the prompt's fold.
-    if (!open && !fold().open) fold().press(action);
-    turn(action);
+    if (!open && !fold().open) void fold().press(action);
+    void turn(action);
   };
   if (folds === "never") return { content: content(false), press };
   bubble.fold = { more: env.t("message.more"), less: env.t("message.less"), ...(folds === "always" && { head: true }) };

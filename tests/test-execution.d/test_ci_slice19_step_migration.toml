@@ -1,0 +1,4 @@
+[[test]]
+path = "tests/test_ci_slice19_step_migration.py"
+lane = "manual"
+reason = "Guards YAML-Exodus Slice 19 step migration (sdk-bindings-codegen, ios-app-store-rules, cmux-tui-router-replay); run python3 tests/test_ci_slice19_step_migration.py after editing those steps or cmux-tui-spec.yml."

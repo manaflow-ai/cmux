@@ -1,6 +1,6 @@
 import CmuxNextActions
-public import CmuxNextDesign
-public import CoreGraphics
+import CmuxNextDesign
+import CoreGraphics
 
 /// Every cmux.json setting the Settings window edits, in display order. A
 /// new setting is one descriptor here (plus its parser): the window, write
@@ -22,7 +22,7 @@ public nonisolated enum SettingsSchema {
             + LabsSettingsSchema.descriptors + ExperimentsSettingsSchema.descriptors + FeedSettingsSchema.descriptors + AgentPaneSettingsSchema.descriptors
             + AgentPaneEditedFilesSettingsSchema.descriptors + AgentPaneComposerSettingsSchema.descriptors + AgentPaneZoomSettingsSchema.descriptors
             + AgentDefaultsSettingsSchema.descriptors + AgentDefaultsSettingsSchema.toolsDescriptors + HangReportsSettingsSchema.descriptors + DeveloperToolsSettingsSchema.descriptors
-            + DeveloperToolsSettingsSchema.pointAtElement + DeveloperToolsSettingsSchema.internalDeveloperMode
+            + DeveloperToolsSettingsSchema.pointAtElement + DeveloperToolsSettingsSchema.internalDeveloperMode + DeveloperToolsSettingsSchema.helpers
             + MachineSettingsSchema.macScreen + MachineSettingsSchema.macScreenViewing + MachineSettingsSchema.macScreenDebug + MachineSettingsSchema.remote + MachineSettingsSchema.remoteDesktop
             + MachineSettingsSchema.deviceHub + GeneralSettingsSchema.menus + MachineSettingsSchema.imessage + TailnetJoinSettingsSchema.descriptors
         return next.map { sharedWithBrowser.contains($0.id) ? $0.consumed(by: [.cmuxNext, .cmuxBrowser]) : $0 }

@@ -1,16 +1,18 @@
 // A row with a card or context of its own, read from what its component drew (CapturedRow.tsx): its
 // words, its counts, its buttons. A button is `b<n>`, the nth one in the row, so a press finds the
 // same one in the row React has on screen.
+import { firstLine } from "../../../ui/titleTooltips";
 import { commandFolder } from "../conversation/commandFolder";
 import { menuPartAt } from "../conversation/menuParts";
 import { turnFiles } from "../diff";
 import type { AcpmuxRow } from "../model";
 import { agentTone } from "../subagents/agentTones";
+import { callsInk, commandWords, tokensInk } from "./cmdInk";
 import { filePatch } from "./fileChange";
 import type { TakeMarkdown } from "../conversation/markdownReads";
 import type { Words } from "./md/replies";
 import type { Translate } from "../i18n";
-import { detailRows, type CallDetail, outputFold, renderedOutput, resultId } from "./callDetail";
+import { detailRows, type CallDetail, outputFold, type OutputText, renderedOutput, resultId } from "./callDetail";
 import type { InputField } from "../conversation/toolInputFields";
 import type { MetalButton, MetalClock, MetalRow } from "./schema";
 
@@ -22,9 +24,16 @@ const LOOKS = ["value", "tree", "markdown"] as const;
 
 /** The lines of an opened server call (McpCallRows.tsx) that are drawn as no other `note` is. */
 const NOTES = {
-  name: ".cv-tool-detail .cv-mcp-call__name",
+  name: ".cv-mcp-call__name",
   raw: ".cv-cmux-exec__raw .cv-subsession__toggle",
 } as const;
+
+/** From what is over a status line under a bubble to its words (conversation.css `.cv-user__status`). */
+const STATUS_GAP = 4;
+
+/** The nth such line that says how the prompt came. */
+export const noteUnder = (row: string, at: number) =>
+  ({ id: `${row}:note:${at}`, above: STATUS_GAP, trailing: true }) as const;
 
 const PREVIEW = ".cv-agentmsg__preview:not(:empty), .cv-received__preview, .cv-msgline__preview";
 
@@ -39,12 +48,15 @@ function words(node: Element | null | undefined, without = SKIPPED): string {
     if (!(at instanceof Element) || at.matches(without)) return;
     // A live line's time and counts stand off its words by a gap, not by a character.
     if (at.matches(".cv-worked__count")) out += " · ";
-    else if (at.matches(".cv-worked__own, .cv-worked__time, .cv-command__elapsed")) out += " ";
+    else if (at.matches(".cv-worked__own, .cv-worked__time, .cv-command__elapsed, .acpmux-sender__host")) out += " ";
     at.childNodes.forEach(visit);
   };
   node.childNodes.forEach(visit);
   return out.replace(/\s+/g, " ").trim();
 }
+
+/** What `node`'s tooltip says, a line as the page shows it (ui/titleTooltips.ts). */
+const tipOf = (node: Element | null | undefined) => firstLine(node?.getAttribute("title") ?? "");
 
 /** The part of `label` that Find reads in `node`, whose words it is (`data-find-skip`). */
 function findIn(node: Element, label: string, without = SKIPPED): Pick<MetalRow, "find"> {
@@ -161,16 +173,37 @@ class Reader {
     return at === undefined ? undefined : `b${at}`;
   }
 
+  /** Button `id` as it was read last. */
+  private was(id: string): MetalButton | undefined {
+    for (const { buttons } of this.from.last.values())
+      for (const button of buttons ?? []) if (button.id === id) return button;
+    return undefined;
+  }
+
   private buttons(within: Element, without?: string): MetalButton[] {
     return pressables(within).flatMap((node) => {
       if (without && node.closest(without)) return [];
-      const label = words(node) || node.getAttribute("aria-label") || node.title;
+      const id = this.action(node)!;
+      // A Copy whose words the clipboard took says so for a moment, which the app says by itself.
+      const was = node.hasAttribute("data-copied") ? this.was(id) : undefined;
+      if (was) return [was];
+      const title = tipOf(node);
+      const named = words(node) || node.getAttribute("aria-label") || title;
       const glyph = icon(node);
-      if (!label) return [];
-      const button: MetalButton = { id: this.action(node)!, label };
+      if (!named) return [];
+      const tip = title === named ? "" : title;
+      const said = node.getAttribute("aria-describedby");
+      const help = said && within.querySelector(`[id="${said}"]`)?.textContent;
+      // One that cannot be pressed has why in its name too.
+      const label = tip && named.endsWith(`: ${tip}`) ? named.slice(0, -tip.length - 2) : named;
+      const button: MetalButton = { id, label };
       if (glyph) button.icon = glyph;
       if (node.matches(".cv-turn-error__primary")) button.primary = true;
-      if (node.matches(":disabled")) button.disabled = true;
+      if (node.matches(":disabled, [aria-disabled='true']")) button.disabled = true;
+      if (tip) button.tip = tip;
+      if (help) button.help = help;
+      if (node.matches("[aria-pressed='true']")) button.on = true;
+      if (node.matches("[aria-haspopup]")) button.menu = true;
       return [button];
     });
   }
@@ -221,7 +254,7 @@ class Reader {
     const said = (part: string) => words(node.querySelector(`.cv-shell__${part}`));
     const [folder, took, exit] = [said("folder"), said("time"), said("exit")];
     Object.assign(line, {
-      cmd: commandFolder(command).rest,
+      ...commandWords(commandFolder(command).rest),
       ...(output && { text: output, fold: outputFold(this.from.t) }),
       ...(folder && { folder }),
       ...(took && { took }),
@@ -237,7 +270,7 @@ class Reader {
     const line = this.rows.filter(({ k }) => k === "line").at(-1)?.id ?? this.from.id;
     const parts = [...node.children].filter((child) => child.matches(".cv-tool-detail__part"));
     const head = (part: Element) => words(part.querySelector(".cv-tool-detail__head"), `${SKIPPED}, button`);
-    const { t, markdown } = this.from;
+    const { markdown } = this.from;
     const values = new Map<string, Element>();
     const detail: CallDetail = {};
     for (const part of parts) {
@@ -251,24 +284,8 @@ class Reader {
       });
       if (fields.length) detail.input = { head: head(part), fields };
       else {
-        const card = part.querySelector(".cv-tool-output-card");
-        const text = card ? menuPartAt(card)?.output : undefined;
         const [copy] = this.buttons(part.querySelector(".cv-tool-detail__head")!);
-        const rendered = card?.querySelector(".cv-tool-output__markdown .cv-md");
-        const all = rendered && card!.querySelector(".cv-output-more");
-        if (rendered) values.set(resultId(line), rendered);
-        detail.output = {
-          head: head(part),
-          ...(text && {
-            text,
-            fold: {
-              ...outputFold(t),
-              ...(all && { press: this.action(all), ...(isOpen(all) && { open: true as const }) }),
-            },
-          }),
-          ...(rendered ? renderedOutput(t) : wrapped(part)),
-          copy,
-        };
+        detail.output = { head: head(part), ...this.output(part, resultId(line)), copy };
       }
     }
     let placed = false;
@@ -285,14 +302,52 @@ class Reader {
     }
   }
 
-  /** An opened MCP call as it came: its name, then each part under its heading. */
+  /** What came back in the output card of `part`, for row `id`. */
+  private output(part: Element, id: string): OutputText {
+    const { t, markdown } = this.from;
+    const card = part.querySelector(".cv-tool-output-card");
+    const text = card ? menuPartAt(card)?.output : undefined;
+    const rendered = card?.querySelector(".cv-tool-output__markdown .cv-md");
+    const all = rendered && card!.querySelector(".cv-output-more");
+    const drawn = rendered && markdown?.get(rendered);
+    if (drawn) this.words.push({ ...drawn, id });
+    return {
+      ...(text && {
+        text,
+        fold: {
+          ...outputFold(t),
+          ...(all && { press: this.action(all), ...(isOpen(all) && { open: true as const }) }),
+        },
+      }),
+      ...(rendered ? renderedOutput(t) : wrapped(part)),
+    };
+  }
+
+  /** An opened server call as it came, or a script with what it did (McpCallRows.tsx): each part under its heading. */
   private call(node: Element): void {
-    const parts = [...node.querySelectorAll(".cv-mcp-call__part")].map((part) => {
-      const body = part.querySelector(".cv-mcp-call__body, .cv-cmux-exec__calls");
-      return `**${words(part.querySelector(".cv-mcp-call__head"))}**\n\n\`\`\`\n${body?.textContent ?? ""}\n\`\`\``;
-    });
-    const name = words(node.querySelector(".cv-mcp-call__name"));
-    this.add({ k: "text", text: [name && `\`${name}\``, ...parts].filter(Boolean).join("\n\n") });
+    const line = this.rows.filter(({ k }) => k === "line").at(-1)?.id ?? this.from.id;
+    const part = node.closest(".cv-cmux-exec__raw") ? "raw" : "call";
+    const parts = `${line}:${part}:`;
+    for (const child of node.children) {
+      if (!child.matches(".cv-mcp-call__part")) {
+        this.visit(child);
+        continue;
+      }
+      const id = parts + this.rows.filter((row) => row.id.startsWith(parts)).length;
+      const head = words(child.querySelector(".cv-mcp-call__head"));
+      const calls = child.querySelector(".cv-cmux-exec__calls");
+      const body = child.querySelector(".cv-mcp-call__body");
+      const own = { id, k: "result", head, part } as const;
+      if (calls) {
+        const made = [...calls.children].map(
+          (one) => [words(one), words(one.querySelector(".cv-tool__failed"))] as const,
+        );
+        this.add({ ...own, look: "lines", text: made.map(([said]) => said).join("\n"), ...callsInk(made) });
+      } else if (body) {
+        const look = body.matches(".cv-cmux-exec__code") ? "code" : "json";
+        this.add({ ...own, look, text: body.textContent ?? "", ...(look === "code" && tokensInk(body)) });
+      } else this.add({ ...own, ...this.output(child, id) });
+    }
   }
 
   private worked(node: Element): void {
@@ -305,9 +360,11 @@ class Reader {
       ? node
       : node.querySelector(".cv-worked__toggle[aria-expanded]");
     const toggle = this.action(pressed);
+    const tip = node.hasAttribute("data-retrying") && tipOf(node);
     this.add({
       id,
       k: header ? "head" : "live",
+      ...(tip && { tip }),
       ...(live && { state: "running" as const }),
       ...(live ? clockOf(label, id ? this.from.last.get(id)?.clock : undefined, this.from.now) : { label }),
       ...(node.hasAttribute("data-alone") && { alone: true as const }),
@@ -338,11 +395,15 @@ class Reader {
     const open = pressed !== null && isOpen(pressed);
     const outside = words(node.querySelector(".acpmux-edited-outside"));
     const status = words(node.querySelector(".acpmux-edited-undone"));
+    const tip = tipOf(node.querySelector(".acpmux-edited-name"));
+    const view = words(node.querySelector(".acpmux-edited-hover-label"));
     const sections = open ? [...node.querySelectorAll(".acpmux-edited-section")] : [];
     this.add({
       k: "edit",
       label: words(node.querySelector(".acpmux-edited-name, .acpmux-worklog-headline > span")),
       counts: counts(node.querySelector(".acpmux-edited-head") ?? node),
+      ...(tip && { tip }),
+      ...(view && { view }),
       ...((outside || status) && { word: [outside, status].filter(Boolean).join(" · ") }),
       ...(pressed && { toggle: this.action(pressed) }),
       ...(open && { open }),
@@ -404,10 +465,12 @@ class Reader {
     const toggle = this.action(pressed);
     const open = pressed !== null && isOpen(pressed);
     const name = words(node.querySelector(".cv-received__from, .cv-agentmsg__name, .cv-received__sender"));
+    const about = tipOf(node.querySelector(".cv-received__mark[title], .cv-received__from[title]"));
     const { message } = this.from.row.incoming?.kind === "message" ? this.from.row.incoming : { message: undefined };
     this.add({
       k: "received",
       label: name,
+      ...(about && { tip: about }),
       ...(open ? {} : { word: node.querySelector(PREVIEW)?.textContent?.trim() ?? "" }),
       icon: icon(node.querySelector(".cv-received__mark, .cv-agentmsg__icon")),
       tone: agentTone(message?.sessionId ?? message?.name ?? name),
@@ -421,26 +484,56 @@ class Reader {
   }
 
   private footer(node: Element): void {
-    // One with nothing to show at rest takes no line: its buttons come over the gap under the pointer (conversation.css).
-    if (node.matches(".cv-turn-actions--empty")) return this.add({ k: "footer" });
+    const buttons = this.buttons(node);
     this.add({
       k: "footer",
-      buttons: this.buttons(node),
+      // One with nothing to show at rest takes no line: its buttons come over the gap under the pointer (conversation.css).
+      ...(node.matches(".cv-turn-actions--empty") && { quiet: true as const }),
+      ...(buttons.length > 0 && { buttons }),
+      ...(node.querySelector(".cv-turn-time") && { at: this.from.row.at }),
       ...(node.matches(".cv-turn-actions--failed") && { alone: true as const }),
       ...(node.querySelector(".cv-turn-stopped") && { word: words(node.querySelector(".cv-turn-stopped")) }),
     });
   }
 
-  /** What stands under a prompt's bubble: waiting to be read, or not sent and why. */
+  /** What stands under a prompt's bubble: why it was not sent, where it is from, and that it waits to be read. Its own row
+   * comes too, with what that changes of it. */
   private status(node: Element): void {
-    for (const failure of node.querySelectorAll(".cv-user__status--failed"))
-      this.add({
-        k: "error",
-        label: words(failure.querySelector(".cv-user__failure-text")) || words(failure, `${SKIPPED}, button`),
-        buttons: this.buttons(failure),
-      });
-    const waiting = node.querySelector(".cv-user__send-now, .cv-user__pending-words");
-    if (waiting) this.add({ k: "note", label: words(waiting), toggle: this.action(waiting), trailing: true });
+    let notes = 0;
+    for (const line of node.querySelectorAll(".cv-user__status"))
+      if (line.matches(".cv-user__status--failed"))
+        this.add({
+          id: `${this.from.row.id}:error`,
+          k: "error",
+          above: STATUS_GAP,
+          trailing: true,
+          label: words(line.querySelector(".cv-user__failure-text")) || words(line, `${SKIPPED}, button`),
+          buttons: this.buttons(line),
+        });
+      else {
+        const press = this.action(line.querySelector("button"));
+        const parts = [...line.children].filter((part) => !part.matches("[hidden]"));
+        const label = parts.map((part) => words(part)).join(" ") || words(line);
+        this.add({ k: "note", ...noteUnder(this.from.row.id, notes++), label, ...(press && { toggle: press }) });
+      }
+    const now = node.querySelector(".cv-user__send-now");
+    const waiting = now ?? node.querySelector(".cv-user__pending-words");
+    const row = node.querySelector(".cv-user__queued-hover");
+    // They stand where its time does; one that is queued has other buttons.
+    if (waiting || row) this.add({ k: "prompt", id: this.from.row.id, ...(row && { buttons: this.buttons(row) }) });
+    if (!waiting) return;
+    // Its row of buttons is 28 tall, 2 into the gap under the message; the one under pictures alone has room of its own.
+    const quiet = !node.matches("[data-steer-pending]") || node.querySelector(".cv-user__bubble") !== null;
+    const press = waiting.matches(":disabled") ? undefined : this.action(waiting);
+    this.add({
+      id: `${this.from.row.id}:waits`,
+      k: "note",
+      label: words(waiting),
+      ...(now && { look: "send" as const }),
+      ...(press && { toggle: press }),
+      trailing: true,
+      ...(quiet ? { quiet, above: 8 } : { above: 6 }),
+    });
   }
 }
 

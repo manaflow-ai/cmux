@@ -12,7 +12,8 @@
       "b": "p",
       "i": "The shed is dry."
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -28,7 +29,8 @@
       "n": 1,
       "i": "Garden"
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -44,7 +46,8 @@
       "n": 2,
       "i": "Beds"
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -60,7 +63,8 @@
       "n": 3,
       "i": "North bed"
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -76,7 +80,8 @@
       "n": 4,
       "i": "Small print"
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -98,7 +103,8 @@
       "b": "p",
       "i": "Below it."
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -122,7 +128,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -157,7 +164,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -180,7 +188,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -204,7 +213,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -241,7 +251,8 @@
        ]
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -261,7 +272,8 @@
        ]
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -279,7 +291,8 @@
       "label": "Swift",
       "wrap": false
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -296,7 +309,8 @@
       "code": "water the beds",
       "wrap": false
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -313,7 +327,8 @@
       "code": "garden\n├── beds\n└── paths",
       "as": "tree"
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -331,7 +346,8 @@
       "label": "mermaid",
       "as": "chart"
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -350,7 +366,8 @@
       "panel": true,
       "as": "preview"
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -369,7 +386,8 @@
       "panel": true,
       "as": "render"
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -387,7 +405,8 @@
       "label": "cmux-tour",
       "as": "tour"
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -402,7 +421,8 @@
       "b": "m",
       "tex": "a^2 + b^2 = c^2"
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -423,7 +443,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -451,7 +472,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -475,7 +497,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -498,7 +521,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -518,7 +542,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -543,7 +568,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -574,7 +600,8 @@
       ],
       "compare": true
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -610,7 +637,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -650,7 +678,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   }
  ],
@@ -674,7 +703,8 @@
        " is dry."
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -696,7 +726,8 @@
        " is dry."
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -718,7 +749,8 @@
        " is dry."
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -740,7 +772,8 @@
        " is dry."
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -762,7 +795,8 @@
        " first."
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -777,7 +811,8 @@
       "b": "p",
       "i": "The shed\nis dry."
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -799,7 +834,8 @@
        " today."
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -822,7 +858,8 @@
        "."
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -857,7 +894,8 @@
        "."
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -881,7 +919,8 @@
        "."
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -904,7 +943,8 @@
        " now."
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -928,7 +968,8 @@
        "."
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -952,7 +993,8 @@
        " now."
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -976,7 +1018,8 @@
        "."
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -1002,7 +1045,8 @@
        "."
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -1028,7 +1072,8 @@
        " now."
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -1054,7 +1099,8 @@
        " now."
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -1080,7 +1126,8 @@
        " now."
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -1106,7 +1153,8 @@
        " now."
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -1132,7 +1180,8 @@
        " now."
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -1147,7 +1196,8 @@
       "b": "p",
       "i": "Open /garden/gone.txt now."
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -1182,7 +1232,8 @@
        "."
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -1205,7 +1256,8 @@
        "."
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -1231,7 +1283,8 @@
        " now."
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -1256,7 +1309,8 @@
        " now."
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -1281,7 +1335,8 @@
        " now."
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -1303,7 +1358,8 @@
        " is running."
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -1327,7 +1383,8 @@
        " about it."
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -1352,7 +1409,8 @@
        " about it."
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -1377,7 +1435,8 @@
        "."
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -1401,7 +1460,8 @@
        " back."
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -1427,7 +1487,8 @@
        " first."
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -1451,7 +1512,8 @@
        "."
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -1474,7 +1536,8 @@
        "."
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -1497,7 +1560,8 @@
        "."
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -1519,7 +1583,8 @@
        " wide."
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -1542,7 +1607,8 @@
        " wide."
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   }
  ],
@@ -1569,7 +1635,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -1593,7 +1660,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -1627,7 +1695,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -1661,7 +1730,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -1687,7 +1757,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -1712,7 +1783,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -1747,7 +1819,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -1782,7 +1855,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -1816,7 +1890,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -1849,7 +1924,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -1892,7 +1968,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -1935,7 +2012,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -1980,7 +2058,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -2024,7 +2103,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -2078,7 +2158,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -2132,7 +2213,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -2165,7 +2247,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -2197,7 +2280,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -2239,7 +2323,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -2281,7 +2366,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -2315,7 +2401,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -2348,7 +2435,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -2391,7 +2479,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -2434,7 +2523,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -2481,7 +2571,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -2527,7 +2618,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -2583,7 +2675,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -2639,7 +2732,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -2667,7 +2761,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -2694,7 +2789,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -2731,7 +2827,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -2768,7 +2865,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -2795,7 +2893,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -2821,7 +2920,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -2857,7 +2957,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -2893,7 +2994,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -2918,7 +3020,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -2942,7 +3045,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -2976,7 +3080,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -3010,7 +3115,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -3041,7 +3147,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -3071,7 +3178,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -3111,7 +3219,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -3151,7 +3260,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -3197,7 +3307,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -3242,7 +3353,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -3297,7 +3409,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   },
   {
@@ -3352,7 +3465,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    }
   }
  ],
@@ -3364,6 +3478,19 @@
     "id": "prompt",
     "v": 0,
     "k": "prompt",
+    "buttons": [
+     {
+      "id": "copy",
+      "icon": "action.copy",
+      "label": "Copy"
+     },
+     {
+      "id": "bookmark",
+      "icon": "tabgroup.save",
+      "label": "Bookmark this turn"
+     }
+    ],
+    "at": 1795237201000,
     "md": [
      {
       "b": "p",
@@ -3461,6 +3588,19 @@
     "id": "a link in its words",
     "v": 0,
     "k": "prompt",
+    "buttons": [
+     {
+      "id": "copy",
+      "icon": "action.copy",
+      "label": "Copy"
+     },
+     {
+      "id": "bookmark",
+      "icon": "tabgroup.save",
+      "label": "Bookmark this turn"
+     }
+    ],
+    "at": 1795237201000,
     "md": [
      {
       "b": "w",
@@ -3484,6 +3624,19 @@
     "id": "a picture in its words",
     "v": 0,
     "k": "prompt",
+    "buttons": [
+     {
+      "id": "copy",
+      "icon": "action.copy",
+      "label": "Copy"
+     },
+     {
+      "id": "bookmark",
+      "icon": "tabgroup.save",
+      "label": "Bookmark this turn"
+     }
+    ],
+    "at": 1795237203230,
     "md": [
      {
       "b": "w",
@@ -3503,7 +3656,8 @@
        " and the shed."
       ]
      }
-    ]
+    ],
+    "above": 32
    }
   },
   {
@@ -3513,6 +3667,19 @@
     "id": "a picture by its Markdown",
     "v": 0,
     "k": "prompt",
+    "buttons": [
+     {
+      "id": "copy",
+      "icon": "action.copy",
+      "label": "Copy"
+     },
+     {
+      "id": "bookmark",
+      "icon": "tabgroup.save",
+      "label": "Bookmark this turn"
+     }
+    ],
+    "at": 1795237205460,
     "md": [
      {
       "b": "p",
@@ -3542,7 +3709,8 @@
        "before June."
       ]
      }
-    ]
+    ],
+    "above": 32
    }
   },
   {
@@ -3552,6 +3720,19 @@
     "id": "pictures beside its words",
     "v": 0,
     "k": "prompt",
+    "buttons": [
+     {
+      "id": "copy",
+      "icon": "action.copy",
+      "label": "Copy"
+     },
+     {
+      "id": "bookmark",
+      "icon": "tabgroup.save",
+      "label": "Bookmark this turn"
+     }
+    ],
+    "at": 1795237207690,
     "md": [
      {
       "b": "w",
@@ -3579,7 +3760,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 32
    }
   },
   {
@@ -3589,6 +3771,19 @@
     "id": "pictures and no words",
     "v": 0,
     "k": "prompt",
+    "buttons": [
+     {
+      "id": "copy",
+      "icon": "action.copy",
+      "label": "Copy"
+     },
+     {
+      "id": "bookmark",
+      "icon": "tabgroup.save",
+      "label": "Bookmark this turn"
+     }
+    ],
+    "at": 1795237209920,
     "over": [
      {
       "look": "placed",
@@ -3611,7 +3806,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 32
    }
   },
   {
@@ -3621,6 +3817,19 @@
     "id": "a picture of no known size",
     "v": 0,
     "k": "prompt",
+    "buttons": [
+     {
+      "id": "copy",
+      "icon": "action.copy",
+      "label": "Copy"
+     },
+     {
+      "id": "bookmark",
+      "icon": "tabgroup.save",
+      "label": "Bookmark this turn"
+     }
+    ],
+    "at": 1795237212150,
     "md": [
      {
       "b": "w",
@@ -3640,7 +3849,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 32
    }
   },
   {
@@ -3650,6 +3860,19 @@
     "id": "files in its words",
     "v": 0,
     "k": "prompt",
+    "buttons": [
+     {
+      "id": "copy",
+      "icon": "action.copy",
+      "label": "Copy"
+     },
+     {
+      "id": "bookmark",
+      "icon": "tabgroup.save",
+      "label": "Bookmark this turn"
+     }
+    ],
+    "at": 1795237214380,
     "md": [
      {
       "b": "w",
@@ -3704,7 +3927,8 @@
        "."
       ]
      }
-    ]
+    ],
+    "above": 32
    }
   },
   {
@@ -3714,6 +3938,19 @@
     "id": "files beside its words",
     "v": 0,
     "k": "prompt",
+    "buttons": [
+     {
+      "id": "copy",
+      "icon": "action.copy",
+      "label": "Copy"
+     },
+     {
+      "id": "bookmark",
+      "icon": "tabgroup.save",
+      "label": "Bookmark this turn"
+     }
+    ],
+    "at": 1795237216610,
     "md": [
      {
       "b": "w",
@@ -3740,7 +3977,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 32
    }
   },
   {
@@ -3750,6 +3988,19 @@
     "id": "a file and no words",
     "v": 0,
     "k": "prompt",
+    "buttons": [
+     {
+      "id": "copy",
+      "icon": "action.copy",
+      "label": "Copy"
+     },
+     {
+      "id": "bookmark",
+      "icon": "tabgroup.save",
+      "label": "Bookmark this turn"
+     }
+    ],
+    "at": 1795237218840,
     "over": [
      {
       "look": "placed",
@@ -3763,7 +4014,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 32
    }
   },
   {
@@ -3773,6 +4025,19 @@
     "id": "a text file with no file behind it",
     "v": 0,
     "k": "prompt",
+    "buttons": [
+     {
+      "id": "copy",
+      "icon": "action.copy",
+      "label": "Copy"
+     },
+     {
+      "id": "bookmark",
+      "icon": "tabgroup.save",
+      "label": "Bookmark this turn"
+     }
+    ],
+    "at": 1795237221070,
     "md": [
      {
       "b": "w",
@@ -3792,7 +4057,8 @@
        " today."
       ]
      }
-    ]
+    ],
+    "above": 32
    }
   },
   {
@@ -3802,6 +4068,19 @@
     "id": "an image by its file's link",
     "v": 0,
     "k": "prompt",
+    "buttons": [
+     {
+      "id": "copy",
+      "icon": "action.copy",
+      "label": "Copy"
+     },
+     {
+      "id": "bookmark",
+      "icon": "tabgroup.save",
+      "label": "Bookmark this turn"
+     }
+    ],
+    "at": 1795237223300,
     "md": [
      {
       "b": "w",
@@ -3821,7 +4100,8 @@
        "."
       ]
      }
-    ]
+    ],
+    "above": 32
    }
   },
   {
@@ -3831,6 +4111,19 @@
     "id": "a clip in its words",
     "v": 0,
     "k": "prompt",
+    "buttons": [
+     {
+      "id": "copy",
+      "icon": "action.copy",
+      "label": "Copy"
+     },
+     {
+      "id": "bookmark",
+      "icon": "tabgroup.save",
+      "label": "Bookmark this turn"
+     }
+    ],
+    "at": 1795237225530,
     "md": [
      {
       "b": "w",
@@ -3852,7 +4145,8 @@
        " now."
       ]
      }
-    ]
+    ],
+    "above": 32
    }
   },
   {
@@ -3862,6 +4156,19 @@
     "id": "a clip with no frame",
     "v": 0,
     "k": "prompt",
+    "buttons": [
+     {
+      "id": "copy",
+      "icon": "action.copy",
+      "label": "Copy"
+     },
+     {
+      "id": "bookmark",
+      "icon": "tabgroup.save",
+      "label": "Bookmark this turn"
+     }
+    ],
+    "at": 1795237227760,
     "md": [
      {
       "b": "w",
@@ -3881,7 +4188,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 32
    }
   },
   {
@@ -3891,6 +4199,19 @@
     "id": "a pick on a page",
     "v": 0,
     "k": "prompt",
+    "buttons": [
+     {
+      "id": "copy",
+      "icon": "action.copy",
+      "label": "Copy"
+     },
+     {
+      "id": "bookmark",
+      "icon": "tabgroup.save",
+      "label": "Bookmark this turn"
+     }
+    ],
+    "at": 1795237229990,
     "md": [
      {
       "b": "w",
@@ -3914,7 +4235,8 @@
       "b": "w",
       "i": "Move it."
      }
-    ]
+    ],
+    "above": 32
    }
   },
   {
@@ -3924,6 +4246,19 @@
     "id": "a pick in the browser",
     "v": 0,
     "k": "prompt",
+    "buttons": [
+     {
+      "id": "copy",
+      "icon": "action.copy",
+      "label": "Copy"
+     },
+     {
+      "id": "bookmark",
+      "icon": "tabgroup.save",
+      "label": "Bookmark this turn"
+     }
+    ],
+    "at": 1795237232220,
     "md": [
      {
       "b": "strip",
@@ -3938,7 +4273,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 32
    }
   },
   {
@@ -3948,6 +4284,19 @@
     "id": "another agent's paste",
     "v": 0,
     "k": "prompt",
+    "buttons": [
+     {
+      "id": "copy",
+      "icon": "action.copy",
+      "label": "Copy"
+     },
+     {
+      "id": "bookmark",
+      "icon": "tabgroup.save",
+      "label": "Bookmark this turn"
+     }
+    ],
+    "at": 1795237234450,
     "md": [
      {
       "b": "w",
@@ -3962,7 +4311,8 @@
       "b": "w",
       "i": "Is it right?"
      }
-    ]
+    ],
+    "above": 32
    }
   },
   {
@@ -3972,6 +4322,19 @@
     "id": "annotations with it",
     "v": 0,
     "k": "prompt",
+    "buttons": [
+     {
+      "id": "copy",
+      "icon": "action.copy",
+      "label": "Copy"
+     },
+     {
+      "id": "bookmark",
+      "icon": "tabgroup.save",
+      "label": "Bookmark this turn"
+     }
+    ],
+    "at": 1795237236680,
     "text": "Water both.",
     "over": [
      {
@@ -3983,7 +4346,8 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 32
    }
   }
  ],
@@ -4238,6 +4602,19 @@
         "id": "user-1",
         "v": 0,
         "k": "prompt",
+        "buttons": [
+         {
+          "id": "copy",
+          "icon": "action.copy",
+          "label": "Copy"
+         },
+         {
+          "id": "bookmark",
+          "icon": "tabgroup.save",
+          "label": "Bookmark this turn"
+         }
+        ],
+        "at": 1795237201000,
         "seq": 1,
         "text": "What is the plan?"
        },
@@ -4250,7 +4627,8 @@
          "before": "Working for ",
          "after": "",
          "base": 1795237201300
-        }
+        },
+        "above": 32
        },
        {
         "id": "assistant-4",
@@ -4278,7 +4656,8 @@
            " it."
           ]
          }
-        ]
+        ],
+        "above": 0
        },
        {
         "id": "thinking-live",
@@ -4289,12 +4668,14 @@
          "after": "",
          "base": 1795237202000
         },
-        "v": 0
+        "v": 0,
+        "above": 8
        },
        {
         "id": "end",
-        "v": 0,
-        "k": "end"
+        "v": 1,
+        "k": "end",
+        "above": 24
        }
       ]
      }
@@ -4342,7 +4723,8 @@
         "k": "live",
         "state": "running",
         "label": "Thinking",
-        "v": 1
+        "v": 1,
+        "above": 8
        }
       ]
      }
@@ -4364,7 +4746,8 @@
         "k": "live",
         "state": "running",
         "label": "Writing",
-        "v": 2
+        "v": 2,
+        "above": 8
        }
       ]
      }
@@ -4590,7 +4973,8 @@
         "id": "worked-user-1",
         "v": 1,
         "k": "head",
-        "label": "Worked for 1s"
+        "label": "Worked for 1s",
+        "above": 32
        }
       ]
      },
@@ -4603,6 +4987,7 @@
         "id": "summary-turn-1",
         "v": 0,
         "k": "footer",
+        "at": 1795237202520,
         "buttons": [
          {
           "id": "copy",
@@ -4611,6 +4996,7 @@
          }
         ],
         "seq": 11,
+        "above": 8,
         "shown": true
        }
       ]
@@ -4623,6 +5009,19 @@
     "id": "user-1",
     "v": 0,
     "k": "prompt",
+    "buttons": [
+     {
+      "id": "copy",
+      "icon": "action.copy",
+      "label": "Copy"
+     },
+     {
+      "id": "bookmark",
+      "icon": "tabgroup.save",
+      "label": "Bookmark this turn"
+     }
+    ],
+    "at": 1795237201000,
     "seq": 1,
     "text": "What is the plan?"
    },
@@ -4630,7 +5029,8 @@
     "id": "worked-user-1",
     "v": 1,
     "k": "head",
-    "label": "Worked for 1s"
+    "label": "Worked for 1s",
+    "above": 32
    },
    {
     "id": "assistant-4",
@@ -4729,12 +5129,14 @@
        }
       ]
      }
-    ]
+    ],
+    "above": 0
    },
    {
     "id": "summary-turn-1",
     "v": 0,
     "k": "footer",
+    "at": 1795237202520,
     "buttons": [
      {
       "id": "copy",
@@ -4743,12 +5145,14 @@
      }
     ],
     "seq": 11,
+    "above": 8,
     "shown": true
    },
    {
     "id": "end",
-    "v": 0,
-    "k": "end"
+    "v": 1,
+    "k": "end",
+    "above": 24
    }
   ]
  }

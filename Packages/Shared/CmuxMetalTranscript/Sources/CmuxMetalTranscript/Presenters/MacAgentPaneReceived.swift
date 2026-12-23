@@ -12,6 +12,8 @@ import Foundation
 ///
 /// Fields: `received`, the sender's name, the first line, the sender's tone (0 to 4, agentTones.ts), and when it came
 /// (ms since 1970; optional): pointed at, the line shows the message's age at its end (``messageAge(at:now:locale:)``).
+/// Then, of a sender whose name opens its chat, what that button is called (AgentTag.css `button.cv-agent-tag.is-open`). Then
+/// the words of the button at the line's end, before the age and shown with it (`.cv-received__reply`), and its action.
 extension MacAgentPanePresenter {
     func receivedLine(_ item: TranscriptItem, fields: [String], top: CGFloat, col: Column, context: BlockLayoutContext) -> LaidBlock {
         let name = fields.count > 1 ? fields[1] : "", first = fields.count > 2 ? fields[2] : ""
@@ -34,7 +36,17 @@ extension MacAgentPanePresenter {
             age = TextLayoutEngine.layout(words, fonts: context.fonts, left: col.right - 16 - laid.maxLineWidth, top: mid - 9,
                                           width: 100_000, lineHeight: .page(18), wrap: false)
         }
-        let trail = age.map { $0.maxLineWidth + 8 } ?? 0
+        var trail = age.map { $0.maxLineWidth + 8 } ?? 0
+        // The caption's 12 on 16, 8 after what is before it; the age's box has 2 before its words.
+        var reply: TextLayout?, replyAt = CGRect.zero
+        if fields.count > 7, !fields[6].isEmpty {
+            var words = DisplayBuilder()
+            words.append(fields[6], font: caption, color: MacColor.muted.index)
+            let width = Self.lineWidth(fields[6], caption)
+            replyAt = CGRect(x: col.right - 16 - (age.map { $0.maxLineWidth + 2 } ?? 0) - width, y: mid - 8, width: width, height: 16)
+            reply = TextLayoutEngine.layout(words, fonts: context.fonts, left: replyAt.minX, top: replyAt.minY, width: 100_000, lineHeight: .page(16), wrap: false)
+            trail += width + 10
+        }
         var builder = DisplayBuilder()
         builder.append(name, font: row, color: MacColor.agentTagInk.index)
         let nameWidth = TextLayoutEngine.layout(builder, fonts: context.fonts, left: 0, top: 0, width: 100_000,
@@ -62,15 +74,34 @@ extension MacAgentPanePresenter {
                        name: MacPackIcon("task.ai", row: true).atlasName, color: MacColor.tone0.index + UInt8(tone)),
             chevron,
         ]
-        text.glyphs += (age?.glyphs ?? []).map { glyph in
+        text.glyphs += ((reply?.glyphs ?? []) + (age?.glyphs ?? [])).map { glyph in
             var glyph = glyph
             glyph.revealsOnHover = true
             return glyph
         }
-        let controls = [PlacedControl(rect: CGRect(x: col.left - 4, y: top + 2, width: chevron.rect.maxX + 4 - (col.left - 4), height: 28),
+        var controls = [PlacedControl(rect: CGRect(x: col.left - 4, y: top + 2, width: chevron.rect.maxX + 4 - (col.left - 4), height: 28),
                                       action: "toggle", label: shown ? "\(name) \(first)" : name, radius: 6)]
-        return finish(text, height: top + 32, rects: [PlacedRect(rect: chip, color: MacColor.agentTag.index, radius: 4)],
-                      icons: icons, controls: controls, changesAt: changesAt)
+        var plates = [PlacedRect(rect: chip, color: MacColor.agentTag.index, radius: 4)]
+        if fields.count > 5, !fields[5].isEmpty {
+            plates = opensChat(chip, control: controls.count)
+            var opens = PlacedControl(rect: chip, action: "sender", label: fields[5], radius: plates[0].radius, hoverInk: MacColor.text.index)
+            opens.isAlone = true
+            controls.append(opens)
+        }
+        if reply != nil { controls.append(PlacedControl(rect: replyAt, action: fields[7], label: fields[6], hoverInk: MacColor.text.index)) }
+        return finish(text, height: top + 32, rects: plates, icons: icons, controls: controls, changesAt: changesAt)
+    }
+
+    /// A name that opens a chat: the name's chip with a button's corners, or under the pointer a stronger one with a ring inside its edge.
+    private func opensChat(_ chip: CGRect, control: Int) -> [PlacedRect] {
+        let round = corner(on: chip.height)
+        var rest = PlacedRect(rect: chip, color: MacColor.agentTag.index, radius: round)
+        var lit = PlacedRect(rect: chip, color: MacColor.senderHover.index, radius: round)
+        var ring = PlacedRect(rect: chip, color: TranscriptPalette.clear, radius: round, strokeWidth: 1, strokeColor: MacColor.senderRing.index)
+        rest.pointed = (.control(control), false)
+        lit.pointed = (.control(control), true)
+        ring.pointed = (.control(control), true)
+        return [rest, lit, ring]
     }
 
     /// The first wall-clock minute at which ``messageAge(at:now:locale:)`` reads otherwise (relativeTime.ts

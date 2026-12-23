@@ -109,13 +109,21 @@ export class Pictures {
 
   /** Opens the page's viewer on the whole picture, as the bubble's own click does (UserBubble.tsx `SentImage`). */
   async open(id: string, t: Translate, open: Open): Promise<void> {
+    const shown = await this.shown(id, t);
+    if (!shown) return;
+    const { src, alt, path, thumbnail } = shown;
+    const whole = path !== undefined && thumbnail ? await readLinkedImage(path) : undefined;
+    open(whole ?? src, alt, path);
+  }
+
+  /** The picture the bubble draws for `id`, by its bytes and its name. */
+  async shown(id: string, t: Translate) {
     const picture = this.sent.get(id);
     const entry = picture && (await this.read(picture, loadSentImage).catch(() => undefined));
-    if (!entry) return;
+    if (!entry) return undefined;
     const { image, path } = picture;
-    const label = imageLabel(t, { name: image.name, ...this.sizeOf(picture) });
-    const whole = path !== undefined && entry.thumbnail ? await readLinkedImage(path) : undefined;
-    open(whole ?? entry.src, label, path);
+    const alt = imageLabel(t, { name: image.name, ...this.sizeOf(picture) });
+    return { src: entry.src, alt, path, thumbnail: entry.thumbnail };
   }
 
   private async answer(id: string, signal?: AbortSignal): Promise<void> {

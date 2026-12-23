@@ -15,6 +15,8 @@ extension RemoteLayerPaneSession {
         case .blocked(let block): "blocked: " + block.code
         }
         let previewing = preview != nil
+        // Whether the build in Preview is sealed (null: none is): one that is not is asked about at each start once used.
+        let previewSealed: Any = previewing ? !view.status.shownPreviewNotSealed as Any : NSNull() as Any
         let state: [String: Any] = ["phase": phaseText, "name": name, "title": tabTitle, "pid": Int(pid), "context_id": Int(contextID),
                 "shown_context_id": Int(view.contextID), "starts": starts, "exits": exits, "last_error": lastError ?? "",
                 "sent_seq": Int(sentSeq), "acked_seq": Int(ackedSeq), "route": source?.route ?? "", "picture_pinned_top": view.pinsPictureTop,
@@ -24,16 +26,27 @@ extension RemoteLayerPaneSession {
                 "dark": view.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua,
                 "frames_seen": view.frameNudge.framesSeen, "frame_steps": view.frameNudge.steps,
                 "frame_waits": view.frameNudge.waits, "frame_waits_in_live_resize": view.frameNudge.waitsInLiveResize,
+                "frames_unseen": view.frameNudge.unseen,
                 "sizes_sent": view.sizePacer.sent, "sizes_skipped": view.sizePacer.skipped, "live_pacing": view.sizePacer.pacesLiveResize,
-                "preview": previewing]
+                "preview": previewing, "preview_sealed": previewSealed, "badge": badge]
         return state.merging(resizing.report) { mine, _ in mine }.merging(access.report) { mine, _ in mine }
+            .merging(["context_held": firstPicture.held != 0, "first_picture_timeouts": firstPicture.timedOut]) { mine, _ in mine }
     }
 
-    /// Shows `build` in Preview, or ends Preview (nil).
-    func setPreview(_ build: RemoteLayerHelperSigner?) {
+    /// A launch that finished after its pane moved on: its socket closes, its process is killed and reaped.
+    nonisolated static func discard(_ handle: RemoteLayerHelperHandle, launcher: any RemoteLayerHelperLaunching) {
+        Darwin.close(handle.fd)
+        guard handle.pid > 0 else { return }
+        Darwin.kill(handle.pid, SIGKILL)
+        launcher.watchExit(of: handle.pid) { _ in }
+    }
+
+    /// Shows `build` in Preview, or ends Preview (nil). `notSealed`: the build's code is not sealed, which the strip
+    /// says beside Use This Build.
+    func setPreview(_ build: RemoteLayerHelperSigner?, notSealed: Bool = false) {
         preview = build
         if build != nil { previewShownAt = ProcessInfo.processInfo.systemUptime }
-        view.showPreview(build != nil)
+        view.showPreview(build != nil, notSealed: build != nil && notSealed)
     }
 
     /// The person's Use This Build: from now on the build gets their input, and what they let the helper use of cmux.
@@ -57,6 +70,10 @@ extension RemoteLayerPaneSession {
     /// ``refreshAccess()``, done when it returns. `request`, `answer`: the helper's `accessRequest` this answers
     /// (`granted`, `declined`, `timed_out` or `refused`); the helper is then told even when nothing changed.
     func readAccess(answering request: Int? = nil, _ answer: String? = nil) async {
+        if let runtime {
+            await runtime.refreshAccess(answering: request, answer)
+            return
+        }
         let pid = pid
         if pid > 0 {
             let (standing, facts) = await launcher.standing(of: pid)

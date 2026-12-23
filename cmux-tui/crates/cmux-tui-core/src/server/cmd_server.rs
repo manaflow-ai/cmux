@@ -338,6 +338,11 @@ pub(super) fn set_client_info(
     }
     mux.refresh_terminal_client_identity(client);
     mux.emit(MuxEvent::ClientChanged { client, name, kind });
+    // A frontend that renders browser tabs is here: the browser tabs no engine will start (made
+    // while it was away, or by a path that is not routed to it) are its now (`unhosted_browsers`).
+    if mux.control_clients().supports_capability(client, super::FRONTEND_BROWSER_TABS_CAPABILITY) {
+        mux.host_unhosted_browsers_in_frontend();
+    }
     Ok(reply)
 }
 
@@ -474,3 +479,7 @@ pub(super) fn machine_listening_tcp_json() -> anyhow::Result<Value> {
         anyhow::bail!("machine listening TCP inventory failed: {detail}");
     }
 }
+
+#[cfg(test)]
+#[path = "unhosted_browser_tabs_tests.rs"]
+mod unhosted_browser_tabs_tests;

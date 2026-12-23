@@ -34,17 +34,21 @@ public struct TranscriptItem: Sendable {
     public var leaves: [RichLeaf]?
     /// Of a prompt that may be too long to show whole.
     public var fold: RichFold?
-    /// A `.diff` item's colours, once its host read them.
+    /// A `.diff` item's colours, once its host read them, or those of a tool call's lines.
     public var ink: CodeInk?
-    /// The part of a tool call's drawn title that Find reads, UTF-16; nil: it is a summary, which Find leaves out.
+    /// The part of a tool call's drawn title that Find reads, UTF-16; nil: it is a summary, which Find leaves out. An empty one: it
+    /// leaves out the item's lines too.
     public var searched: Range<Int>?
     /// Its buttons and its time, which come with the pointer.
     public var offer: RowOffer?
     /// What the pointer's rest on its line brings up, which the line does not say.
     public var tip = ""
+    /// How far in from the column's left it stands, with all it draws.
+    public var indent = 0.0
 
-    /// A prompt that is only room, `imageSize.height` tall, for a view its host lays over it: the editor of its words.
-    public var isRoom: Bool { role == .user && kind == .text && imageSize.height > 0 }
+    /// It is only room, `imageSize.height` tall, for a view its host lays over it: the editor of a prompt's words, in its bubble's
+    /// place, or of a reply to an agent's message, across the column.
+    public var isRoom: Bool { kind == .text && imageSize.height > 0 }
 
     public init(
         id: String,

@@ -2,6 +2,7 @@
 import enum CmuxMobileModel.UserFacingError
 import AVFoundation
 import CmuxMobileDesign
+import CmuxMobileSupport
 import CmuxSpinner
 import NaturalLanguage
 import Observation
@@ -448,27 +449,70 @@ struct ChatTurnBar: View {
 
 /// The same rows as `ChatPolishMenus`, for the SwiftUI prompt bubble and answer row.
 /// `prompt`: the prompt's text (a prompt's menu), nil for the answer's.
+///
+/// Its rows draw from `facts`, read through the menu's `MenuSnapshotHost` (``reading()``), never
+/// from the store in this body: the chat's turns change with every streamed token, and a menu
+/// whose content read them was built again while open (cmux-next-ios/CLAUDE.md, "Menus that hold
+/// still"). Its actions read the turn when tapped.
 struct ChatPolishMenuButtons: View {
     let store: AgentChatStore
     let turnID: String
     let prompt: String?
+    /// What the rows show; nil until the menu's snapshot gives it (``with(_:)``).
+    var facts: Facts?
+
+    /// What the rows show: nil where a row is not offered.
+    struct Facts: Equatable {
+        var bookmarked: Bool?
+        var pinned: Bool?
+        /// Read Aloud (false) or Stop Reading (true); nil when there is nothing to read.
+        var reading: Bool?
+    }
+
+    /// The facts as the store has them now (in a snapshot's reader).
+    func reading() -> Facts? {
+        guard let turn = store.turns.first(where: { $0.id == turnID }) else { return nil }
+        var facts = Facts()
+        if prompt != nil {
+            if store.canBookmark(turn) { facts.bookmarked = store.isBookmarked(turn) }
+        } else if store.canPin(turn) {
+            facts.pinned = store.isPinned(turn)
+        }
+        if !(prompt ?? turn.answerMarkdown).isEmpty {
+            facts.reading = ChatReadAloud.shared.isReading(ChatReadAloud.id(chat: store.summary.id, turn: turnID, prompt: prompt != nil))
+        }
+        return facts
+    }
+
+    func with(_ facts: Facts?) -> Self {
+        var copy = self
+        copy.facts = facts
+        return copy
+    }
 
     var body: some View {
-        if let turn = store.turns.first(where: { $0.id == turnID }) {
-            if prompt != nil {
-                if store.canBookmark(turn) {
-                    Button(store.isBookmarked(turn) ? "Remove Bookmark" : "Bookmark",
-                           systemImage: store.isBookmarked(turn) ? "bookmark.slash" : "bookmark") { store.toggleBookmark(turn) }
+        #if DEBUG
+        let _ = MenuBuildProbe.built("chat.polish")
+        #endif
+        if let facts {
+            let store = store
+            let turnID = turnID
+            let prompt = prompt
+            let turn = { store.turns.first { $0.id == turnID } }
+            if let bookmarked = facts.bookmarked {
+                Button(bookmarked ? "Remove Bookmark" : "Bookmark", systemImage: bookmarked ? "bookmark.slash" : "bookmark") {
+                    if let turn = turn() { store.toggleBookmark(turn) }
                 }
-            } else if store.canPin(turn) {
-                Button(store.isPinned(turn) ? "Unpin" : "Pin", systemImage: store.isPinned(turn) ? "pin.slash" : "pin") { store.togglePin(turn) }
+            } else if let pinned = facts.pinned {
+                Button(pinned ? "Unpin" : "Pin", systemImage: pinned ? "pin.slash" : "pin") {
+                    if let turn = turn() { store.togglePin(turn) }
+                }
             }
-            let text = prompt ?? turn.answerMarkdown
-            if !text.isEmpty {
-                let id = ChatReadAloud.id(chat: store.summary.id, turn: turnID, prompt: prompt != nil)
-                let reading = ChatReadAloud.shared.isReading(id)
+            if let reading = facts.reading {
                 Button(reading ? "Stop Reading" : "Read Aloud", systemImage: reading ? "stop.circle" : "speaker.wave.2") {
-                    ChatReadAloud.shared.toggle(id, markdown: text)
+                    guard let turn = turn() else { return }
+                    ChatReadAloud.shared.toggle(ChatReadAloud.id(chat: store.summary.id, turn: turnID, prompt: prompt != nil),
+                                                markdown: prompt ?? turn.answerMarkdown)
                 }
             }
         }

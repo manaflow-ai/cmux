@@ -433,13 +433,39 @@ def render(out: Path, pr: int, head: str, repo: str = REPO, uploaded: list[str] 
     build = str(nightly.get("build") or app.get("version") or "?")
     names = set(uploaded or [])
     url = {rel: raw_url(repo, pr, media_name(head, rel)) for rel in look_media(out) if media_name(head, rel) in names}
-    lines = [marker,
-             f"**First look: app** · hot-verified with no build · layers: {layers.replace(',', ', ')}",
-             "",
-             f"- Tested version: PR head `{head}`",
-             f"- App build: NEXT nightly {build} (CMUXCommit `{commit[:12]}`), a copy on a fleet Mac with the "
-             "change applied live",
-             ""]
+    hw = receipt.get("host_world") if isinstance(receipt.get("host_world"), dict) else {}
+    is_warm_web = receipt.get("backend") == "warm-web-daemon" or hw.get("backend") == "warm-web-daemon"
+    is_swift_math = receipt.get("backend") == "swift-math-proof"
+    if is_swift_math:
+        mp = receipt.get("math_proof") if isinstance(receipt.get("math_proof"), dict) else {}
+        probes_txt = ", ".join(str(p) for p in (receipt.get("probes") or []) if p) or "swift-math"
+        checked = int(mp.get("checked") or 0)
+        failed = int(mp.get("failed") or 0)
+        passed = max(0, checked - failed)
+        status_word = "PASS" if mp.get("passed") is True and not receipt.get("errors") else "FAIL"
+        lines = [marker,
+                 f"**First look: app (swift-math-proof)** · Tier 0/1 offscreen render + math proof · layers: {layers.replace(',', ', ')}",
+                 "",
+                 f"- Tested version: PR head `{head}`",
+                 f"- Probes: `{probes_txt}` ({passed}/{checked} invariants passed, verdict: **{status_word}**; no macOS display pool required)",
+                 ""]
+    elif is_warm_web:
+        suites_txt = ", ".join(str(s) for s in (hw.get("suites") or []) if s) or str(hw.get("suite") or "web")
+        lines = [marker,
+                 f"**First look: web (warm-web-daemon)** · direct before/after webview proof · layers: {layers.replace(',', ', ')}",
+                 "",
+                 f"- Tested version: PR head `{head}`",
+                 f"- Baseline: base commit `{commit[:12]}` vs PR head `{head[:12]}` "
+                 f"(warm headless Chromium + Vite HMR; suites: `{suites_txt}`; no macOS display Mac required)",
+                 ""]
+    else:
+        lines = [marker,
+                 f"**First look: app** · hot-verified with no build · layers: {layers.replace(',', ', ')}",
+                 "",
+                 f"- Tested version: PR head `{head}`",
+                 f"- App build: NEXT nightly {build} (CMUXCommit `{commit[:12]}`), a copy on a fleet Mac with the "
+                 "change applied live",
+                 ""]
     grid = [f"{side}/{theme}.png" for side in ("before", "after") for theme in THEMES]
     if any(rel in url for rel in grid):
         lines += ["| | light | dark |", "|---|---|---|"]
@@ -465,6 +491,22 @@ def render(out: Path, pr: int, head: str, repo: str = REPO, uploaded: list[str] 
     if isinstance(steps, dict) and isinstance(steps.get("steps"), list):
         done = [s for s in steps["steps"] if isinstance(s, dict)]
         lines.append(f"Click-through steps: {sum(1 for s in done if s.get('ok'))} of {len(done)} ok")
+    if is_warm_web:
+        inv = hw.get("invariants") if isinstance(hw.get("invariants"), dict) else {}
+        fb = hw.get("frame_budgets") if isinstance(hw.get("frame_budgets"), dict) else {}
+        fps = fb.get("target_fps") or hw.get("fps") or 60
+        p95 = fb.get("worst_p95_frame_ms")
+        cls_val = fb.get("max_cls_score")
+        fsl = fb.get("total_forced_sync_layouts")
+        parts = [f"shots {inv.get('passed_shots', 0)}/{inv.get('shot_count', 0)} ok",
+                 f"violations {inv.get('violations_count', 0)}"]
+        if p95 is not None:
+            parts.append(f"p95 frame {p95} ms @ {fps} Hz")
+        if cls_val is not None:
+            parts.append(f"max CLS {cls_val}")
+        if fsl is not None:
+            parts.append(f"forced sync layouts {fsl}")
+        lines.append("Warm-web telemetry & invariants: " + " · ".join(parts))
     errors = [" ".join(str(e).split())[:200] for e in (receipt.get("errors") or []) if e][:3]
     if errors or step.get("error"):
         lines.append("Look errors: " + "; ".join(errors or [" ".join(str(step['error']).split())[:200]]))
@@ -483,7 +525,8 @@ def render(out: Path, pr: int, head: str, repo: str = REPO, uploaded: list[str] 
     tail = f"`cmux-ci hot-verify {pr} --look` repeats it"
     if run_url:
         tail = f"[run]({run_url}) · " + tail
-    lines.append(f"<sub>{tail} · nothing was built for this look</sub>")
+    mode_note = "nothing was built for this look · warm-web-daemon" if is_warm_web else "nothing was built for this look"
+    lines.append(f"<sub>{tail} · {mode_note}</sub>")
     return "\n".join(lines) + "\n"
 
 

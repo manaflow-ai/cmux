@@ -23,7 +23,10 @@ on:
   push:
     branches:
       - nightly-next
+  # A feat-cmux-next pull request runs scripts/cmux-next/degenerate-lab/test_lab.py in ci/steps.d/degenerate-lab-unit.toml;
+  # nightly-next pushes and workflow_dispatch still run the full lab matrix.
   pull_request:
+    branches-ignore: [feat-cmux-next]
     paths:
       - scripts/cmux-next/degenerate-lab/**
       - .github/workflows/cmux-next-degenerate-lab.yml

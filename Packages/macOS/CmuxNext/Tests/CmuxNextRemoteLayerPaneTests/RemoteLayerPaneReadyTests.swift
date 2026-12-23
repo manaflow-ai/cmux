@@ -85,6 +85,7 @@ struct RemoteLayerPaneReadyTests {
         #expect(session.phase == .starting)
 
         helper.send(.ready(.init(pid: 42, name: "Slow Starter")))
+        helper.send(.resized(.init(width: 480, height: 320)))
         helper.send(.context(.init(id: 77)))
         try await Stand.until { session.phase == .running }
         let seq = try #require(helper.messages.compactMap(\.inputSequence).max())

@@ -20,13 +20,14 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
 
     // MARK: Scrolling
 
-    /// Wheel and trackpad, momentum included (the system sends the momentum phase as more events). A line-based
-    /// wheel moves 16 pt a line. Content moves under a still pointer, so the hovered control follows it.
+    /// Wheel and trackpad, momentum included (the system sends the momentum phase as more events). Content moves under a still
+    /// pointer, so the hovered control follows it.
     override public func scrollWheel(with event: NSEvent) {
-        let line: CGFloat = (event.hasPreciseScrollingDeltas ? 1 : 16) / zoom
+        // A mouse's wheel counts lines, each 40 px of a page in Chromium and WebKit.
+        let line: CGFloat = (event.hasPreciseScrollingDeltas ? 1 : 40) / zoom
         let notch = event.phase.isEmpty && event.momentumPhase.isEmpty
         wheel(by: CGVector(dx: event.scrollingDeltaX * line, dy: event.scrollingDeltaY * line), at: point(event),
-              begins: notch || !event.phase.isDisjoint(with: [.began, .mayBegin]), notch: notch)
+              begins: notch || !event.phase.isDisjoint(with: [.began, .mayBegin]), notch: notch, eases: !event.hasPreciseScrollingDeltas)
     }
 
     /// What a wheel gesture scrolls.
@@ -39,8 +40,8 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
     /// or down over a long output, diff or run of calls with more that way scrolls it, anything else the transcript. Over an
     /// edited-files card's files a gesture moves the transcript until the card is in view, then the files, then the
     /// transcript again (``TranscriptViewport/splitWheel(_:over:)``). `begins`: a new gesture, or a wheel's `notch` (Shift
-    /// turns those sideways).
-    func wheel(by delta: CGVector, at point: CGPoint, begins: Bool, notch: Bool = false) {
+    /// turns those sideways). `eases`: a mouse's wheel, whose notches move the transcript over a glide.
+    func wheel(by delta: CGVector, at point: CGPoint, begins: Bool, notch: Bool = false, eases: Bool = false) {
         if begins { wheelTarget = nil }
         if wheelTarget == nil, delta != .zero {
             let box = abs(delta.dx) > abs(delta.dy) ? surface.viewport.sidewaysBox(at: point) : nil
@@ -54,14 +55,14 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
             if let split = surface.viewport.splitWheel(-Double(delta.dy), over: key) {
                 // A notch moves one thing.
                 let whole = notch && (split.bring != 0 || split.box == 0)
-                surface.scroll(by: whole ? -Double(delta.dy) : split.bring)
+                if whole { scroll(by: -Double(delta.dy), notch: eases) } else { surface.scroll(by: split.bring) }
                 if !whole { surface.scrollBox(key, by: split.box) }
                 if !notch { surface.scroll(by: split.after) }
             } else {
                 surface.scrollBox(key, by: -Double(delta.dy))
             }
         } else {
-            surface.scroll(by: -Double(delta.dy))
+            scroll(by: -Double(delta.dy), notch: eases)
         }
         pointer = point
         if pressedControl == nil, surface.notes.hovered == nil {

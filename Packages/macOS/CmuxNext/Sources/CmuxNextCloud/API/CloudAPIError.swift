@@ -76,4 +76,27 @@ extension CloudDaemon {
         default: return .decoding("cloud.\(call): unreadable failure")
         }
     }
+
+    /// Strips `selection` unconditionally in Release builds (`#if !DEBUG`).
+    static func debugCloudBackend(_ selection: CloudBackendSelection?) -> CloudBackendSelection? {
+        #if DEBUG
+        return selection
+        #else
+        return nil
+        #endif
+    }
+
+    /// Extracts server-reported `cloud_backend_diagnostics` into `Sendable` values before actor hop.
+    static func parseCloudBackendDiagnostics(from object: [String: Any]) -> (resolved: String, reason: String?, statusCode: Int)? {
+        guard let d = object["cloud_backend_diagnostics"] as? [String: Any],
+              let resolved = d["resolved_backend"] as? String else { return nil }
+        return (resolved, d["cohort_reason"] as? String, (d["status_code"] as? Int) ?? 200)
+    }
+
+    /// Records a parsed diagnostic tuple into `cloudBackendDiagnostics`.
+    func recordCloudBackendDiagnostics(_ parsed: (resolved: String, reason: String?, statusCode: Int)?, call: String) async {
+        guard let parsed else { return }
+        await cloudBackendDiagnostics.record(resolvedBackend: parsed.resolved, cohortReason: parsed.reason,
+                                             requestedBackend: cloudBackend, route: "cloud.\(call)", statusCode: parsed.statusCode)
+    }
 }

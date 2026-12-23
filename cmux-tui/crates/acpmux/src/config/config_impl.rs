@@ -13,7 +13,8 @@ impl Config {
     /// Set a host-wide session resource setting from the CLI. `default`,
     /// `none`, and `clear` remove an override and restore the computed default.
     /// `acpmux config --set KEY=VALUE`: a permission-mode key
-    /// (`set_permission_mode`), `remote_daemon` (a loopback `host:port`, or `none`),
+    /// (`set_permission_mode`), `defaultMachine` (a peer name, `local`, `auto`, `auto-build`,
+    /// or `none`), `remote_daemon` (a loopback `host:port`, or `none`),
     /// `remote_pipe.ssh` (`true`/`false`),
     /// `lane_gh_broker` (the broker's socket path, or `none`), `lane_gh_carrier` (owners, comma
     /// separated, or `none`), `transport.wireguard` (`true`/`false`), `hub_by_name` (`true`/`false`), else a
@@ -37,6 +38,30 @@ impl Config {
     /// [`Self::set`]'s change alone, unchecked.
     fn apply_setting(&mut self, key: &str, value: &str) -> Result<()> {
         if self.set_permission_mode(key, value)? {
+            return Ok(());
+        }
+        if matches!(
+            key.trim().replace('-', "_").to_ascii_lowercase().as_str(),
+            "default_machine" | "defaultmachine"
+        ) {
+            let value = value.trim();
+            let lower = value.to_ascii_lowercase();
+            self.default_machine = match lower.as_str() {
+                "" | "default" | "none" | "clear" => None,
+                "local" | "auto" | "auto-build" => Some(lower),
+                _ => {
+                    if value.len() > 128
+                        || value
+                            .chars()
+                            .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '/' | '\\'))
+                    {
+                        anyhow::bail!(
+                            "defaultMachine must be a machine name, `local`, `auto`, `auto-build`, or `none`"
+                        );
+                    }
+                    Some(value.to_owned())
+                }
+            };
             return Ok(());
         }
         if matches!(

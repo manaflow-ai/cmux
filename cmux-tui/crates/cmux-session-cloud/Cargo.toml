@@ -10,22 +10,51 @@ description = "Cloud-hosted agent session histories: a cold chat's archive, encr
 [lints]
 workspace = true
 
+[features]
+default = ["http"]
+# Local encrypted offload/fetch, filesystem store (`FsStore`), session-pack bundles, and transcript ledger
+# without `reqwest`, `cmux-egress`, `rustls`, or `tokio`.
+local = [
+    "dep:chacha20poly1305",
+    "dep:cmux-session-pack",
+    "dep:getrandom",
+    "dep:hex",
+    "dep:sha2",
+    "dep:zstd",
+]
+# Remote HTTPS sync blob store (`store::HttpStore`) over `cmux-egress` + `reqwest` + `tokio`.
+http = [
+    "local",
+    "dep:cmux-egress",
+    "dep:reqwest",
+    "dep:rustls",
+    "dep:tokio",
+]
+
 [dependencies]
-cmux-egress = { path = "../cmux-egress", default-features = false, features = ["http"] }
+cmux-egress = { path = "../cmux-egress", default-features = false, features = ["http"], optional = true }
 anyhow.workspace = true
-cmux-session-pack = { path = "../cmux-session-pack" }
-chacha20poly1305 = "0.10"
-getrandom.workspace = true
-hex.workspace = true
-reqwest.workspace = true
-rustls.workspace = true
+cmux-session-pack = { path = "../cmux-session-pack", optional = true }
+chacha20poly1305 = { version = "0.10", optional = true }
+getrandom = { workspace = true, optional = true }
+hex = { workspace = true, optional = true }
+reqwest = { workspace = true, optional = true }
+rustls = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
-sha2.workspace = true
-tokio.workspace = true
-zstd.workspace = true
+sha2 = { workspace = true, optional = true }
+tokio = { version = "1", default-features = false, features = ["net", "rt-multi-thread", "time"], optional = true }
+zstd = { workspace = true, optional = true }
 
 [dev-dependencies]
 # Seeded-secret tests: gated clients send to a local capture server.
 cmux-egress = { path = "../cmux-egress", default-features = false, features = ["capture"] }
 tempfile = "3"
+
+[[test]]
+name = "roundtrip"
+required-features = ["local"]
+
+[[test]]
+name = "seeded_secret"
+required-features = ["http"]

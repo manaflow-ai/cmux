@@ -88,6 +88,8 @@ def _run(
             input=stdin_text,
             capture_output=True,
             text=True,
+            # A test fixture in another encoding (a Latin-1 page) is not a crash.
+            errors="replace",
             timeout=timeout,
             env=merged_env,
             check=False,
@@ -387,7 +389,7 @@ def _check_yaml_duplicate_keys(text: str) -> list[tuple[int, str]]:
 
     duplicates: list[tuple[int, str]] = []
 
-    class UniqueKeyLoader(yaml.SafeLoader):
+    class UniqueKeyLoader(getattr(yaml, "CSafeLoader", yaml.SafeLoader)):
         pass
 
     def construct_mapping(loader: yaml.SafeLoader, node: Any, deep: bool = False) -> dict[Any, Any]:

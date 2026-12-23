@@ -1,0 +1,29 @@
+# Pure-Python Cloud ops reader/parser fixture tests (from .github/workflows/cloud-ops-served-by-platform.yml).
+# The live comparison against private manaflow-ai/cmux-platform stays in cloud-ops-served-by-platform.yml.
+[step.cloud-ops-readers-unit]
+job = "linux"
+# reads_diff = false: pure-tree unittest suite over Cloud ops readers and catalog fixtures; never reads git diff or HEAD^1.
+reads_diff = false
+tier = "push"
+land_gate = true
+pr_scope = false
+alone = false
+timeout = 120
+title = "Cloud ops reader fixture unit tests"
+about = "run tests/test_cloud_ops_served_by_platform.py (cloud-ops-served-by-platform.yml compare)"
+needs = []
+inputs = [
+  "ci/steps.d/cloud-ops-readers-unit.toml",
+  "scripts/ci/cloud_ops_served_by_platform.py",
+  "tests/test_cloud_ops_served_by_platform.py",
+  "backend/catalog/cloud-operations.json",
+  "first-party-apps/cloud/cmux-app.v2.json",
+  ".github/workflows/cloud-ops-served-by-platform.yml",
+]
+ignore = [
+  "**/*.md",
+]
+run = '''
+set -euo pipefail
+python3 -I tests/test_cloud_ops_served_by_platform.py
+'''

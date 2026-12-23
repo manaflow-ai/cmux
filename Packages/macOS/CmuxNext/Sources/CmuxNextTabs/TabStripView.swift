@@ -581,7 +581,7 @@ public final class TabStripView: NSView {
         if opensNewTabMenuOnPress { metrics.newTabButtonWidth += Metrics.space4 }
         trailingButtons = TabTunables.effectiveTrailingButtons
         newTabButton.hoverStyle = trailingButtons.hoverStyle
-        newTabButton.splitSegment = showsTypeChooser && trailingButtons == .split && !NewTabChooserInPlus.isInline(self)
+        newTabButton.splitSegment = showsTypeChooser && trailingButtons == .split
         newTabMenuButton.style = trailingButtons
         syncNewTabControlsVisibility()
         updateChooserReveal()
@@ -633,18 +633,11 @@ public final class TabStripView: NSView {
     /// work (RESIZE MAIN BUDGET, PaneMotionPointerAreasTests).
     public override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let trackingArea { removeTrackingArea(trackingArea) }
-        trackingArea = nil
-        if !isServedByPanePointerArea {
-            let area = NSTrackingArea(
-                rect: .zero,
-                options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
-                owner: self,
-                userInfo: nil
-            )
-            addTrackingArea(area)
-            trackingArea = area
-        }
+        keepVisibleRectTrackingArea(
+            &trackingArea,
+            options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways],
+            enabled: !isServedByPanePointerArea
+        )
         closingWatch.updateTracking()
     }
 

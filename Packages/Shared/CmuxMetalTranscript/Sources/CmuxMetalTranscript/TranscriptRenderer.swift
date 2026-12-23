@@ -162,6 +162,8 @@ final class TranscriptRenderer {
         var notes: NoteBoard?
         var tips: TipBoard?
         var rests: TranscriptSelection?
+        /// The blocks whose bubble is lit, and how much of the text's colour lies over it.
+        var lit: (blocks: Range<Int>, ink: Float)?
         /// Points to move every block down by (the phone's rubber band).
         var shift: Float = 0
     }
@@ -484,12 +486,17 @@ final class TranscriptRenderer {
                     uv: .zero, color: color(rect.color), radius: rect.radius * scale, corners: cutShort && rect.corners == 12 ? 0 : UInt32(rect.corners),
                     kind: 2 | (rect.fades ? faded : cut), stroke: rect.strokeWidth > 0 ? max(1, rect.strokeWidth * scale) : 0, strokeColor: color(rect.strokeColor),
                     clip: rect.fades ? mask : slide.clip))
+                if let lit = overlay.lit, rect.color == MacColor.bubble.index, lit.blocks.contains(block.index), var wash = instances.last {
+                    wash.color = color(MacColor.text.index)
+                    wash.color.w = lit.ink
+                    instances.append(wash)
+                }
             }
             // Its ring there, around the corners.
             for foot in block.feet {
                 let card = foot.card, radius = Float(card.radius) * scale, bottom = Self.whole((Float(foot.bottom) + shift) * scale)
                 let across = Self.pixels(Float(card.left) * scale, Float(card.right) * scale, snaps: true)
-                let rows = PageHeights.Band(top: foot.bottom - card.radius * 0.8, bottom: foot.bottom)
+                let rows = PageHeights.Band(top: foot.bottom - card.radius * 0.8, bottom: foot.bottom, fadeBottom: foot.fade, fadesAll: foot.fade > 0)
                 instances.append(QuadInstance(
                     origin: SIMD2(across.at, bottom - 3 * radius), size: SIMD2(across.length, 3 * radius), uv: .zero, color: .zero, radius: radius,
                     corners: 12, kind: held(2, in: ([rows] + foot.bands)[...], fades: false, shift: shift, scale: scale), stroke: scale,

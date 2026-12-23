@@ -16,7 +16,7 @@ import Foundation
 /// group's; `n`: it has no Wrap lines; `r`: it is no edit but the lines a read found, its `+N` which they are; `o`: its name opens it), its line numbers (``numbers(_:)``), its path, the words on the card's Undo, and those for an edit that changes
 /// no line.
 extension MacAgentPanePresenter {
-    private static func editField(_ item: TranscriptItem, _ index: Int) -> String? {
+    static func editField(_ item: TranscriptItem, _ index: Int) -> String? {
         let parts = MacAgentPaneMarks.title(item).split(separator: Character(MacAgentPaneMarks.field), omittingEmptySubsequences: false)
         return parts.count > index ? String(parts[index]) : nil
     }
@@ -171,11 +171,11 @@ extension MacAgentPanePresenter {
         let flags = Self.editFlags(item), file = MacAgentPaneMarks.isFile(item), card = file || detail == .normal && MacAgentPaneMarks.isEdit(item)
         guard let line = block.patch, !flags.contains("f") else { return 0 }
         let lane = Double(Self.diffLane(flags)), last = block.flags.contains(.lastInItem)
-        let below = Double(Self.diffFrame(item, col: column(context.width)).below)
+        let below = Double(Self.diffFrame(item, col: column(item, context)).below)
         let foot = !last ? 0 : card ? lane + (flags.contains("j") ? 0 : below) : 16
         switch line.kind {
         case .code:
-            let columns = Int((column(context.width).proseWidth - 24) / 7.23)
+            let columns = Int((column(item, context).proseWidth - 24) / 7.23)
             let rows = flags.contains("w") ? TextLayoutEngine.estimatedLines(bytes: Int(block.end - block.start), newlines: 0, columns: max(20, columns)) : 1
             return Double(rows) * (flags.contains("r") ? Double(Peek.line) : 18) + foot
         case .hunk: return (flags.contains("r") ? Double(Peek.over) : line.number > 0 ? 24 : 0) + foot

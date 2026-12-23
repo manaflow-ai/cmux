@@ -33,6 +33,8 @@ public struct PlacedControl: Sendable {
     public var swaps = false
     /// It is words of its line (a chip in a sentence), which a selection takes as any others.
     public var isWords = false
+    /// Under the pointer it lights alone: what its row shows there (``TranscriptPresenter/revealed(by:in:)``) stays away.
+    public var isAlone = false
     /// What comes up as the pointer rests on it. Empty: it says so itself.
     public var tip = ""
     /// What VoiceOver says of it when asked for more.
@@ -67,7 +69,7 @@ extension PlacedControl {
 
     /// Where its fill goes.
     public var filled: [CGRect] { plate.map { [$0] } ?? rects }
-    func contains(_ point: CGPoint) -> Bool { rect.contains(point) || others.contains { $0.contains(point) } }
+    public func contains(_ point: CGPoint) -> Bool { rect.contains(point) || others.contains { $0.contains(point) } }
 }
 
 /// A link in the document: which block, and which of its links.

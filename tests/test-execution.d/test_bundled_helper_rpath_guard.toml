@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_bundled_helper_rpath_guard.py"
+lane = "linux-guard"

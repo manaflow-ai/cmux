@@ -765,7 +765,7 @@ function showChatDisplay(values: Values): void {
   const pickedNow = JSON.stringify(PICKED_KEYS.map((key) => raw[key] ?? null));
   const first = !received;
   received = true;
-  const same = JSON.stringify(next) === JSON.stringify(current);
+  const same = sameChatDisplay(next, current);
   const sameLook = nextHighContrastArm === highContrastArm && nextTranscriptColorArm === transcriptColorArm;
   // A font pack's faces (chatFontFaces.ts): a new map replaces the declared faces; once loaded the estimate measures them (measure stacks change), and a new look makes the transcript re-measure every row, like a bundled face load below.
   // An unchanged map (same key; a host push brings a new object each time) applies nothing.
@@ -1085,3 +1085,52 @@ export const useFeatureTipsOn = (): boolean =>
   useSyncExternalStore(subscribe, featureTipsSnapshot, featureTipsSnapshot);
 /// The live look; layouts measured at old metrics are remeasured.
 export const useChatDisplay = (): ChatDisplay => useSyncExternalStore(subscribe, snapshot, snapshot);
+
+function sameTranscriptLook(a: ResolvedTranscriptLook, b: ResolvedTranscriptLook): boolean {
+  if (a === b) return true;
+  if (a.look !== b.look) return false;
+  const ta = a.tokens;
+  const tb = b.tokens;
+  if (ta === tb) return true;
+  let aCount = 0;
+  for (const key in ta) {
+    if (!Object.hasOwn(ta, key)) continue;
+    const va = ta[key];
+    if (va === undefined) continue;
+    aCount += 1;
+    if (tb[key] !== va) return false;
+  }
+  let bCount = 0;
+  for (const key in tb) {
+    if (Object.hasOwn(tb, key) && tb[key] !== undefined) bCount += 1;
+  }
+  return aCount === bCount;
+}
+
+function sameChatDisplay(a: ChatDisplay, b: ChatDisplay): boolean {
+  if (a === b) return true;
+  return (
+    a.harnessPlacement === b.harnessPlacement &&
+    a.managedHarnessPlacement === b.managedHarnessPlacement &&
+    a.width === b.width &&
+    a.fullWidth === b.fullWidth &&
+    a.font === b.font &&
+    a.uiFont === b.uiFont &&
+    a.uiFamily === b.uiFamily &&
+    a.proseFamily === b.proseFamily &&
+    a.fontSize === b.fontSize &&
+    a.lineHeight === b.lineHeight &&
+    a.codeFamily === b.codeFamily &&
+    a.codeScale === b.codeScale &&
+    a.codeLigatures === b.codeLigatures &&
+    a.sessionInfo === b.sessionInfo &&
+    a.railSide === b.railSide &&
+    a.minimal === b.minimal &&
+    a.environmentPlacement === b.environmentPlacement &&
+    a.replyFont === b.replyFont &&
+    a.replyFontSize === b.replyFontSize &&
+    a.promptFont === b.promptFont &&
+    a.promptFontSize === b.promptFontSize &&
+    sameTranscriptLook(a.transcriptLook, b.transcriptLook)
+  );
+}

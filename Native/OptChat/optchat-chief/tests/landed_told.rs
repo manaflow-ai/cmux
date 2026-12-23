@@ -10,7 +10,7 @@
 //! that subagent are refused once, naming it; a second call goes through, so a Chief that
 //! has a reason is never stuck.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};

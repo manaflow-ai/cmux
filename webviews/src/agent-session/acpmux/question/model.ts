@@ -423,19 +423,46 @@ export function questionFromPermission(record: PermissionRecord): AgentQuestion 
 /// text (single select), or by one or more options plus optional Other text (multi-select).
 export function answerProblems(question: AgentQuestion, answer: Answer): Problem[] {
   if (!isPending(question)) return [{ kind: "notPending" }];
-  const problems: Problem[] = Object.keys(answer.selections)
-    .filter((key) => !question.items.some((item) => item.id === key))
-    .sort()
-    .map((item) => ({ kind: "unknownItem", item }));
-  for (const item of question.items) {
+  const itemIds = new Set<string>();
+  for (let i = 0; i < question.items.length; i += 1) itemIds.add(question.items[i]!.id);
+  const unknownItems: string[] = [];
+  for (const key in answer.selections) {
+    if (Object.hasOwn(answer.selections, key) && !itemIds.has(key)) unknownItems.push(key);
+  }
+  if (unknownItems.length > 1) unknownItems.sort();
+  const problems: Problem[] = [];
+  for (let i = 0; i < unknownItems.length; i += 1) {
+    problems.push({ kind: "unknownItem", item: unknownItems[i]! });
+  }
+  for (let i = 0; i < question.items.length; i += 1) {
+    const item = question.items[i]!;
     const chosen = answer.selections[item.id] ?? selection();
     if (selectionIsEmpty(chosen)) {
       problems.push({ kind: "unanswered", item: item.id });
       continue;
     }
-    for (const option of chosen.optionIDs)
-      if (!item.options.some((candidate) => candidate.id === option))
-        problems.push({ kind: "unknownOption", item: item.id, option });
+    if (chosen.optionIDs.length > 0) {
+      if (chosen.optionIDs.length > 2 && item.options.length > 4) {
+        const optionIds = new Set<string>();
+        for (let j = 0; j < item.options.length; j += 1) optionIds.add(item.options[j]!.id);
+        for (let j = 0; j < chosen.optionIDs.length; j += 1) {
+          const option = chosen.optionIDs[j]!;
+          if (!optionIds.has(option)) problems.push({ kind: "unknownOption", item: item.id, option });
+        }
+      } else {
+        for (let j = 0; j < chosen.optionIDs.length; j += 1) {
+          const option = chosen.optionIDs[j]!;
+          let found = false;
+          for (let k = 0; k < item.options.length; k += 1) {
+            if (item.options[k]!.id === option) {
+              found = true;
+              break;
+            }
+          }
+          if (!found) problems.push({ kind: "unknownOption", item: item.id, option });
+        }
+      }
+    }
     if (chosen.other && !item.allowsOther) problems.push({ kind: "otherNotAllowed", item: item.id });
     if (!item.multiSelect && chosen.optionIDs.length + (chosen.other ? 1 : 0) > 1)
       problems.push({ kind: "tooManyChoices", item: item.id });
@@ -446,8 +473,23 @@ export function answerProblems(question: AgentQuestion, answer: Answer): Problem
 /// The chosen option labels in the item's order, then the Other text.
 function labels(item: Item, chosen: Selection | undefined): string[] {
   if (!chosen) return [];
-  const picked = item.options.filter((option) => chosen.optionIDs.includes(option.id)).map((option) => option.label);
-  return chosen.other ? [...picked, chosen.other] : picked;
+  const picked: string[] = [];
+  const ids = chosen.optionIDs;
+  if (ids.length === 1) {
+    const target = ids[0]!;
+    for (let i = 0; i < item.options.length; i += 1) {
+      const option = item.options[i]!;
+      if (option.id === target) picked.push(option.label);
+    }
+  } else if (ids.length > 1) {
+    const idSet = new Set(ids);
+    for (let i = 0; i < item.options.length; i += 1) {
+      const option = item.options[i]!;
+      if (idSet.has(option.id)) picked.push(option.label);
+    }
+  }
+  if (chosen.other) picked.push(chosen.other);
+  return picked;
 }
 
 /// The reply that submits `answer`, in the asking harness's shape. Throws a
@@ -492,21 +534,52 @@ export function reply(question: AgentQuestion, answer: Answer): QuestionReply {
 /// `question_answers.maximum_annotation_bytes`, Swift `maximumAnnotationBytes`).
 const MAX_ANNOTATION_BYTES = 65536;
 
-const utf8Bytes = (text: string): number => new TextEncoder().encode(text).length;
+function utf8Fits(text: string, limit: number): boolean {
+  if (text.length > limit) return false;
+  if (text.length * 3 <= limit) return true;
+  let bytes = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code <= 0x7f) bytes += 1;
+    else if (code <= 0x7ff) bytes += 2;
+    else if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4;
+        i += 1;
+      } else bytes += 3;
+    } else bytes += 3;
+    if (bytes > limit) return false;
+  }
+  return true;
+}
 
 /// The preview of each single-select item's chosen option, keyed by question text, or undefined
 /// when no chosen option has one (or each is over the relay's bound). Claude Code shows previews
 /// only for single-select questions.
 function chosenPreviews(question: AgentQuestion, answer: Answer): QuestionReply["annotations"] {
-  const previews: NonNullable<QuestionReply["annotations"]> = {};
-  for (const item of question.items) {
+  let previews: NonNullable<QuestionReply["annotations"]> | undefined;
+  for (let i = 0; i < question.items.length; i += 1) {
+    const item = question.items[i]!;
     const chosen = answer.selections[item.id];
     if (item.multiSelect || !chosen || chosen.other) continue;
-    const preview = item.options.find((option) => option.id === chosen.optionIDs[0])?.preview?.text;
+    const target = chosen.optionIDs[0];
+    if (target === undefined) continue;
+    let preview: string | undefined;
+    for (let j = 0; j < item.options.length; j += 1) {
+      const option = item.options[j]!;
+      if (option.id === target) {
+        preview = option.preview?.text;
+        break;
+      }
+    }
     // Left out past the relay's bound, which would refuse the whole answer for it.
-    if (preview !== undefined && utf8Bytes(preview) <= MAX_ANNOTATION_BYTES) previews[item.prompt] = { preview };
+    if (preview !== undefined && utf8Fits(preview, MAX_ANNOTATION_BYTES)) {
+      previews ??= {};
+      previews[item.prompt] = { preview };
+    }
   }
-  return Object.keys(previews).length > 0 ? previews : undefined;
+  return previews;
 }
 
 /// The reply that declines the question: the harness's reject option, else a cancel. Never an allow.

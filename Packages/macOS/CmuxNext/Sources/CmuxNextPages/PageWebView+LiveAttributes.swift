@@ -1,5 +1,5 @@
-public import AppKit
-public import CmuxNextDesign
+import AppKit
+import CmuxNextDesign
 
 // The window's chrome state reaches the page as `data-*` attributes of `<html>`, kept current:
 // `data-app-sidebar` is `hidden` while the window's sidebar is hidden, else `shown` (the Settings

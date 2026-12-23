@@ -30,6 +30,7 @@ type Exports = {
   gr_scan(ptr: number, len: number): number;
   gr_repo_name(id: number): number;
   gr_resolve(chat: number, number: number, upto: number): number;
+  gr_in_range(ptr: number, len: number, number: number): number;
   gr_export(): number;
   gr_import(ptr: number, len: number): void;
 };
@@ -44,18 +45,29 @@ const SAVE_AFTER_MS = 2_000;
 const KNOWN_REPOSITORY = "manaflow-ai/cmux";
 /** gr_observe's chat for app-wide only (Rust `u32::MAX`). */
 const NO_CHAT = 0xffff_ffff;
-/** The most reply texts whose references are kept (a long chat's replies, each scanned once). */
-const MAX_SCANNED = 20_000;
+/** Scan cache bounds: cap by entry count, total UTF-16 key characters (~4 MiB max), and per-entry
+ *  key size so streaming deltas and large pastes cannot pin hundreds of megabytes in a long-lived
+ *  renderer. */
+export const MAX_SCANNED_ENTRIES = 4_096;
+export const MAX_SCANNED_CHARS = 2_000_000;
+export const MAX_SCANNED_ENTRY_CHARS = 65_536;
+/** Most chats kept simultaneously in the per-chat store (and recycled WASM slots), in LRU order.
+ *  Re-opening an evicted chat re-reads its rows via `bareReferences.ts` `setReferenceChat`. */
+export const MAX_CHATS = 64;
 
 let wasm: Exports | undefined;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
-/** Each chat's handle (gr_chat_id), so a call passes a number, not a string. */
+/** Each tracked chat's WASM handle in LRU order (oldest first), capped at `MAX_CHATS`. */
 let chats = new Map<string, number>();
+/** Number of synthetic WASM chat slots allocated so far (never exceeds `MAX_CHATS`). */
+let nextChatSlot = 0;
 /** Each repository's name by its id, read once. */
 let names: string[] = [];
-/** Each reply text's references, while the store knows the same repositories (`scannedWith`). */
+/** Each reply text's references in LRU order (oldest first), while the store knows the same
+ *  repositories (`scannedWith`). */
 let scanned = new Map<string, ScannedReference[]>();
+let scannedChars = 0;
 let scannedWith = -1;
 
 function instance(): Exports {
@@ -111,13 +123,33 @@ function put(into: Uint16Array, at: number, text: string): void {
 const answer = (len: number) =>
   len ? decoder.decode(new Uint8Array(wasm!.memory.buffer, wasm!.gr_out_ptr(), len)) : "";
 
+function touchChat(chat: string): number | undefined {
+  const id = chats.get(chat);
+  if (id === undefined) return undefined;
+  chats.delete(chat);
+  chats.set(chat, id);
+  return id;
+}
+
 function chatId(chat: string): number {
-  instance();
-  let id = chats.get(chat);
-  if (id === undefined) {
-    id = withUtf8(chat, (ptr, len) => wasm!.gr_chat_id(ptr, len));
-    chats.set(chat, id);
+  const exports = instance();
+  const existing = touchChat(chat);
+  if (existing !== undefined) return existing;
+  let id: number;
+  if (chats.size >= MAX_CHATS) {
+    const [oldestChat, recycledId] = chats.entries().next().value!;
+    chats.delete(oldestChat);
+    // Wipe the evicted chat's evidence and folder before rebinding the slot to `chat`.
+    exports.gr_forget(recycledId);
+    withUtf8("", (ptr, len) => exports.gr_chat(recycledId, ptr, len));
+    id = recycledId;
+  } else {
+    // Synthetic slot key keeps WASM's `chat_ids` map capped at MAX_CHATS short keys and prevents
+    // recycled slots from ever colliding with a previously evicted chat name.
+    const slotName = `s${nextChatSlot++}`;
+    id = withUtf8(slotName, (ptr, len) => exports.gr_chat_id(ptr, len));
   }
+  chats.set(chat, id);
   return id;
 }
 
@@ -138,6 +170,7 @@ function scheduleSave() {
 
 /** A chat's folder remote (`owner/repo`), or none. */
 export function setChatFolder(chat: string, folder: string | undefined): void {
+  if (folder === undefined && !chats.has(chat)) return;
   const id = chatId(chat);
   withUtf8(folder ?? "", (ptr, len) => wasm!.gr_chat(id, ptr, len));
 }
@@ -159,11 +192,11 @@ export const mayName = (text: string) => /#|github\.com|-R|--repo/.test(text);
 /** Reads the texts a chat showed, each at its row (`chat` undefined: app-wide only), in one call;
  *  returns the chat's version after ([`chatVersion`]). */
 export function observeTexts(chat: string | undefined, texts: readonly (readonly [number, string])[]): number {
-  const id = chat === undefined ? NO_CHAT : chatId(chat);
   let units = 0;
   for (const [, text] of texts) if (mayName(text)) units += 4 + text.length;
-  if (!units) return chat === undefined ? 0 : wasm!.gr_chat_version(id);
-  instance();
+  if (!units) return chat === undefined ? 0 : chatVersion(chat);
+  const exports = instance();
+  const id = chat === undefined ? NO_CHAT : chatId(chat);
   const version = withUnits(
     units,
     (into) => {
@@ -179,7 +212,7 @@ export function observeTexts(chat: string | undefined, texts: readonly (readonly
         at += 4 + text.length;
       }
     },
-    (ptr, len) => wasm!.gr_observe(id, ptr, len),
+    (ptr, len) => exports.gr_observe(id, ptr, len),
   );
   scheduleSave();
   return version;
@@ -192,12 +225,16 @@ export function observeText(chat: string | undefined, text: string, at = LAST): 
 
 /** How many times what `chat` named changed: the same number, the same links. */
 export function chatVersion(chat: string): number {
-  return wasm!.gr_chat_version(chatId(chat));
+  const id = touchChat(chat);
+  if (id === undefined || !wasm) return 0;
+  return wasm.gr_chat_version(id);
 }
 
 /** Forgets what `chat` named, before its rows are read again from the first. */
 export function forgetChat(chat: string): void {
-  wasm!.gr_forget(chatId(chat));
+  const id = chats.get(chat);
+  if (id === undefined || !wasm) return;
+  wasm.gr_forget(id);
 }
 
 /** The `#N` references in a reply's `text`, in order; a text read before is answered from memory
@@ -206,30 +243,45 @@ export function scanReferences(text: string): ScannedReference[] {
   if (!text.includes("#")) return [];
   const exports = instance();
   const known = exports.gr_repo_count();
-  if (known !== scannedWith || scanned.size > MAX_SCANNED) {
+  if (known !== scannedWith) {
     scanned = new Map();
+    scannedChars = 0;
     scannedWith = known;
   }
   const kept = scanned.get(text);
-  if (kept) return kept;
+  if (kept) {
+    scanned.delete(text);
+    scanned.set(text, kept);
+    return kept;
+  }
   const count = withUnits(
     text.length,
     (into) => put(into, 0, text),
     (ptr, len) => exports.gr_scan(ptr, len),
   );
   const out: ScannedReference[] = [];
-  const fields = new Uint32Array(exports.memory.buffer, exports.gr_out32_ptr(), count * 6);
-  for (let at = 0; at < fields.length; at += 6) {
-    const repo = fields[at + 5]!;
-    out.push({
-      start: fields[at]!,
-      end: fields[at + 1]!,
-      number: fields[at + 2]! + fields[at + 3]! * 0x1_0000_0000,
-      bare: fields[at + 4] === 1,
-      ...(repo ? { repository: repoName(repo - 1) } : {}),
-    });
+  if (count > 0) {
+    const fields = new Uint32Array(exports.memory.buffer, exports.gr_out32_ptr(), count * 6);
+    for (let at = 0; at < fields.length; at += 6) {
+      const repo = fields[at + 5]!;
+      out.push({
+        start: fields[at]!,
+        end: fields[at + 1]!,
+        number: fields[at + 2]! + fields[at + 3]! * 0x1_0000_0000,
+        bare: fields[at + 4] === 1,
+        ...(repo ? { repository: repoName(repo - 1) } : {}),
+      });
+    }
   }
-  scanned.set(text, out);
+  if (text.length <= MAX_SCANNED_ENTRY_CHARS) {
+    scanned.set(text, out);
+    scannedChars += text.length;
+    while (scanned.size > MAX_SCANNED_ENTRIES || (scannedChars > MAX_SCANNED_CHARS && scanned.size > 1)) {
+      const oldest = scanned.keys().next().value!;
+      scanned.delete(oldest);
+      scannedChars -= oldest.length;
+    }
+  }
   return out;
 }
 
@@ -237,17 +289,27 @@ export function scanReferences(text: string): ScannedReference[] {
  *  named up to there), or undefined (it stays text). */
 export function resolveBare(chat: string | undefined, number: number, upto = LAST): string | undefined {
   if (chat === undefined) return undefined;
-  const id = chatId(chat);
-  const repo = wasm!.gr_resolve(id, number, Math.min(upto, LAST));
+  const id = touchChat(chat);
+  if (id === undefined || !wasm) return undefined;
+  const repo = wasm.gr_resolve(id, number, Math.min(upto, LAST));
   return repo ? repoName(repo - 1) : undefined;
+}
+
+/** Whether a bare `#n` is plausible for `repository` given the largest PR/issue number observed
+ *  for `repository` across chats (Rust `Store::in_repo_range_name`). */
+export function inRepoRange(repository: string, number: number): boolean {
+  instance();
+  return withUtf8(repository, (ptr, len) => wasm!.gr_in_range(ptr, len, number) !== 0);
 }
 
 /** Forgets everything (tests). */
 export function resetGithubRefs(): void {
   wasm = undefined;
   chats = new Map();
+  nextChatSlot = 0;
   names = [];
   scanned = new Map();
+  scannedChars = 0;
   scannedWith = -1;
   if (saveTimer !== undefined) clearTimeout(saveTimer);
   saveTimer = undefined;
@@ -256,4 +318,15 @@ export function resetGithubRefs(): void {
 /** Forgets the scanned texts, so the next scan reads each again (benches). */
 export function forgetScans(): void {
   scanned = new Map();
+  scannedChars = 0;
+}
+
+/** Current occupancy of the scan cache (entries and total UTF-16 key characters), for tests. */
+export function scannedCacheStats(): { entries: number; chars: number } {
+  return { entries: scanned.size, chars: scannedChars };
+}
+
+/** Current occupancy of the per-chat store (tracked chats and allocated WASM slots), for tests. */
+export function chatCacheStats(): { chats: number; wasmSlots: number } {
+  return { chats: chats.size, wasmSlots: nextChatSlot };
 }

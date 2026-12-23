@@ -79,6 +79,8 @@ dom.window.HTMLElement.prototype.getBoundingClientRect = function (this: HTMLEle
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
+const { useAppReader } = await import("../src/agent-session/acpmux/metalRows/useAppReader");
+const { METAL_ROWS_EVENT } = await import("../src/agent-session/acpmux/metalRows/asked");
 
 afterAll(async () => {
   await teardownDom(saved, { window: dom.window, scope });
@@ -163,5 +165,118 @@ test("a reader back at the top after a page lands gets the next page", async () 
     expect(asked).toBe(beforeDisconnect + 1);
   } finally {
     await act(async () => root.unmount());
+  }
+});
+
+// Metal only: the app draws the transcript over the page's, which stayed at the chat's end whatever row the app's reader was on,
+// so a long chat began at the oldest row its first pages had.
+test("a reader who scrolls up in the app's transcript gets older pages, and at its end the page follows again", async () => {
+  const page = dom.window.document;
+  page.documentElement.dataset.metalTranscript = "solo";
+  const rows = turnView(Array.from({ length: 120 }, (_, index) => turn(index + 1_000)).flat(), new Set(), {
+    working: false,
+    now: at,
+  });
+  const place: { current: ((rowId: string | null, within?: number) => boolean) | null } = { current: null };
+  const following: boolean[] = [];
+  let asked = 0;
+  function Pane() {
+    useAppReader(place);
+    return (
+      <VirtualTranscript
+        rows={rows}
+        onToggleActivity={() => {}}
+        expanded={new Set()}
+        canLoadOlder
+        onLoadOlder={() => {
+          asked += 1;
+          return new Promise<void>(() => {});
+        }}
+        onFollowingChange={(now) => void following.push(now)}
+        placeNow={place}
+        sessionId="s-app"
+      />
+    );
+  }
+  const says = (detail: Record<string, unknown>) =>
+    act(async () => {
+      dom.window.dispatchEvent(new dom.window.CustomEvent(METAL_ROWS_EVENT, { detail }));
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    });
+  const root = createRoot(page.getElementById("root")!);
+  try {
+    await act(async () => root.render(<Pane />));
+    await says({ following: true });
+    expect(asked).toBe(0);
+    // Leaving the end is no place yet; a row in the middle is far from the first one the page has.
+    await says({ following: false });
+    await says({ top: rows[rows.length >> 1]!.id });
+    expect([asked, following.at(-1)]).toEqual([0, false]);
+    // Two rows in one frame: the page goes to the last.
+    await act(async () => {
+      for (const top of [rows[8]!.id, rows[0]!.id])
+        dom.window.dispatchEvent(new dom.window.CustomEvent(METAL_ROWS_EVENT, { detail: { top } }));
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    });
+    expect([asked, following.at(-1)]).toEqual([1, false]);
+    await says({ following: true });
+    expect([asked, following.at(-1)]).toEqual([1, true]);
+    // Side by side the page's transcript is its own reader's.
+    await act(async () => void (page.documentElement.dataset.metalTranscript = "split"));
+    await says({ top: rows[0]!.id });
+    expect(following.at(-1)).toBe(true);
+  } finally {
+    await act(async () => root.unmount());
+    delete page.documentElement.dataset.metalTranscript;
+  }
+});
+
+// A window cut out of a long chat ends before the chat does. The page reads what follows as its reader comes down to its end.
+test("a reader who scrolls down in the app's transcript gets the pages after a window of the chat", async () => {
+  const page = dom.window.document;
+  page.documentElement.dataset.metalTranscript = "solo";
+  const rows = turnView(Array.from({ length: 120 }, (_, index) => turn(index + 2_000)).flat(), new Set(), {
+    working: false,
+    now: at,
+  });
+  const place: { current: ((rowId: string | null, within?: number) => boolean) | null } = { current: null };
+  let asked = 0;
+  function Pane() {
+    useAppReader(place);
+    return (
+      <VirtualTranscript
+        rows={rows}
+        onToggleActivity={() => {}}
+        expanded={new Set()}
+        canLoadNewer
+        onLoadNewer={() => {
+          asked += 1;
+          return new Promise<void>(() => {});
+        }}
+        placeNow={place}
+        sessionId="s-app-window"
+      />
+    );
+  }
+  const root = createRoot(page.getElementById("root")!);
+  const top = (id: string) =>
+    act(async () => {
+      dom.window.dispatchEvent(new dom.window.CustomEvent(METAL_ROWS_EVENT, { detail: { top: id } }));
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    });
+  try {
+    await act(async () => root.render(<Pane />));
+    await top(rows[40]!.id);
+    await top(rows[80]!.id);
+    expect(asked).toBe(0);
+    await top(rows[rows.length - 12]!.id);
+    expect(asked).toBe(1);
+    // One read at a time, and none for a reader on their way up.
+    await top(rows[rows.length - 10]!.id);
+    await top(rows[60]!.id);
+    expect(asked).toBe(1);
+  } finally {
+    await act(async () => root.unmount());
+    delete page.documentElement.dataset.metalTranscript;
   }
 });

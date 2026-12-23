@@ -46,6 +46,7 @@ import { stripAnsi, outputTail } from "../conversation/toolOutputModel";
 import { writeCall } from "../conversation/writeLabelModel";
 import { detailRows, resultId, type CallDetail, outputFold, renderedOutput } from "./callDetail";
 import { isCapture, lineDisclosure, TOGGLE, type Drawn, type MetalEnv, type Tool, disclosure } from "./drawn";
+import { commandWords } from "./cmdInk";
 import { counts, fileRow } from "./fileChange";
 import { foundCard, foundRow, type Found } from "./foundCard";
 import type { MetalRow } from "./schema";
@@ -372,7 +373,7 @@ class ToolProjection {
     const { under, copies } = card;
     const rows = detailRows(line.id, under);
     this.drawn.parts.push(...rows);
-    if (copies !== undefined) this.drawn.press.set(resultId(line.id), () => void copyTextResult(copies));
+    if (copies !== undefined) this.drawn.press.set(resultId(line.id), () => copyTextResult(copies));
     for (const row of rows) this.rendered(row);
   }
 
@@ -435,7 +436,7 @@ class ToolProjection {
         row.open = true;
         row.text = head.rest;
       }
-      this.drawn.press.set(id, () => thoughtChoices.set(key, !(thoughtChoices.get(key) ?? opens)));
+      this.drawn.press.set(id, () => void thoughtChoices.set(key, !(thoughtChoices.get(key) ?? opens)));
     }
     this.drawn.parts.push(row);
   }
@@ -467,7 +468,7 @@ function shellCard({ t, wraps }: MetalEnv, tool: Tool, failure: ToolFailure | un
     const took = live ? undefined : toolDuration(t, tool);
     const code = failure?.exitCode ?? tool.exitCode ?? tool.background?.exitCode;
     return {
-      ...(tool.command !== undefined && { cmd: rest }),
+      ...(tool.command !== undefined && commandWords(rest)),
       ...(text && { text, fold: outputFold(t) }),
       ...(folder && { folder }),
       ...(took && { took }),

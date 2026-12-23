@@ -41,7 +41,7 @@ final class AgentPaneMetalPageRows {
     private var following: Bool?
     private lazy var ink = AgentPaneMetalPageAsk("agent-pane.metal.page-ink", AgentPaneMetalPageInkless.places) { [weak self] in self?.drew() }
     private lazy var equations = AgentPaneMetalPageAsk("agent-pane.metal.page-equations", AgentPaneMetalPageEquations.wanted) { [weak self] in self?.drew() }
-    private let readerRow = AgentPaneMetalReaderRow(), editor = AgentPaneMetalPageEditor(), unread = AgentPaneMetalPageUnread(), notes = AgentPaneMetalPageNotes()
+    private let readerRow = AgentPaneMetalReaderRow(), topRow = AgentPaneMetalTopRow(), editor = AgentPaneMetalPageEditor(), unread = AgentPaneMetalPageUnread(), notes = AgentPaneMetalPageNotes()
     /// How many of the page's changes the view drew, and what the last ones cost the main thread, ms (the debug state's).
     private(set) var changes = 0
     private(set) var costs: [Double] = []
@@ -178,7 +178,7 @@ final class AgentPaneMetalPageRows {
             let document = side.view.surface.document
             let top = place.map { _ in document.items[Int(document.blocks[viewport.anchorBlock].item)].id }
             made = update.rows
-            if drawn != update.number { (told, following, asksPictures) = ([], nil, !wanted.isEmpty); ink.restart(); equations.restart(); readerRow.forget(); unread.forget() }
+            if drawn != update.number { (told, following, asksPictures) = ([], nil, !wanted.isEmpty); ink.restart(); equations.restart(); readerRow.forget(); topRow.forget(); unread.forget() }
             asking = []
             // The records path's rows give way to the page's: the same chat under other ids.
             let reader = drawn == nil && moves ? AgentPaneMetalPlace.Reader(viewport) : nil
@@ -200,6 +200,7 @@ final class AgentPaneMetalPageRows {
             made.merge(update.rows) { $1 }
             side.apply(.ops(ops, kept: kept ?? taken(by: ops) ?? editor.taken(by: ops)), newest: side.newestSeq, made: update.made)
         }
+        side.view.surface.viewport.goesOn = update.goesOn
         unread.took(update.since)
         // Their own prompt: React goes to the latest message with a send, even scrolled up (VirtualTranscript `sendMoves`).
         if update.sent { side.followEnd() }
@@ -282,13 +283,15 @@ final class AgentPaneMetalPageRows {
     private func tell(_ pane: AgentPaneView, _ viewport: TranscriptViewport) {
         guard let drawn, drawn != 0 else { return }
         let near = viewport.maxOffset - viewport.offset <= AgentPaneMetalSolo.jumpDistance
-        let now = viewport.isEndBound || viewport.isAtBottom || near && following != false
+        let now = viewport.isEndBound || viewport.isAtEnd || near && following != false && !viewport.goesOn
         if now != following {
             following = now
             pane.evaluateScript("window.dispatchEvent(new CustomEvent('\(Self.event)', { detail: { following: \(now) } }));")
         }
         // At the end Find starts from the end, whatever row that is.
         if !now { readerRow.drew(viewport) { [weak self, weak pane] in pane?.evaluateScript(Self.at(self?.made[$0]?.row ?? $0)) } }
+        guard !now, side?.isSolo == true else { return topRow.forget() }
+        topRow.drew(viewport, row: { [weak self] in self?.made[$0]?.row }) { [weak pane] in pane?.evaluateScript(Self.at($0)) }
     }
 
     private func note(_ cost: Duration) {

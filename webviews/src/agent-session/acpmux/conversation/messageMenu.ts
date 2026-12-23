@@ -252,18 +252,32 @@ function childMenuTarget(snapshot: AcpmuxSnapshot, row: AcpmuxRow): MessageMenuT
 
 /// The http(s) links and images in a message's Markdown (bare URLs too), each once, in reading order.
 /// Other schemes and relative paths are not offered.
+const MAY_HAVE_WEB_LINK = /https?\\?:\\?\/\\?\/|www\.|&/i;
+const HTTP_HREF = /^https?:\/\//i;
+const HTML_TAG_RE = /<[^>]*>/g;
+const HTML_BR_RE = /^<br\s*\/?>$/i;
+const INLINE_PLAIN_SPECIAL = /[`*_[\]<>~\\&!"'@\r\n]|https?:\/\/|www\./i;
+const BLOCK_PLAIN_SPECIAL = /[`*_[\]<>~\\&!"'@#+=|\-\r\n]|^\s*\d+[.)](?:\s|$)|https?:\/\/|www\./i;
+
 export function webLinks(markdown: string): string[] {
+  if (!MAY_HAVE_WEB_LINK.test(markdown)) return [];
   const links: string[] = [];
+  const seen = new Set<string>();
   void walkTokens(lexer(markdown), (token) => {
     if (token.type !== "link" && token.type !== "image") return;
     const href = String(token.href);
-    if (/^https?:\/\//i.test(href) && !links.includes(href)) links.push(href);
+    if (HTTP_HREF.test(href) && !seen.has(href)) {
+      seen.add(href);
+      links.push(href);
+    }
   });
   return links;
 }
 
 /// Markdown as read: words, code and link text without syntax, one block per paragraph, list items per line.
 export function plainText(markdown: string): string {
+  if (!markdown) return "";
+  if (!BLOCK_PLAIN_SPECIAL.test(markdown)) return markdown.trim();
   return blocks(lexer(markdown)).join("\n\n").trim();
 }
 
@@ -292,8 +306,10 @@ function blocks(tokens: Token[]): string[] {
             .map((cells: { tokens: Token[] }[]) => cells.map((cell) => inline(cell.tokens)).join("\t"))
             .join("\n"),
         ];
-      case "html":
-        return token.text.replace(/<[^>]*>/g, "").trim() ? [token.text.replace(/<[^>]*>/g, "").trim()] : [];
+      case "html": {
+        const stripped = token.text.replace(HTML_TAG_RE, "").trim();
+        return stripped ? [stripped] : [];
+      }
       default:
         return "tokens" in token && token.tokens ? [inline(token.tokens)] : "text" in token ? [String(token.text)] : [];
     }
@@ -302,6 +318,7 @@ function blocks(tokens: Token[]): string[] {
 
 /// One line of inline Markdown (a table cell) as read; `---` or `# x` stay text.
 export function inlinePlainText(markdown: string): string {
+  if (!markdown || !INLINE_PLAIN_SPECIAL.test(markdown)) return markdown;
   return inline(Lexer.lexInline(markdown));
 }
 
@@ -314,7 +331,7 @@ function inline(tokens: Token[]): string {
         case "image":
           return token.text;
         case "html":
-          return /^<br\s*\/?>$/i.test(token.raw.trim()) ? "\n" : "";
+          return HTML_BR_RE.test(token.raw.trim()) ? "\n" : "";
         case "codespan":
         case "escape":
           return token.text;
@@ -435,6 +452,35 @@ export function openReportedImage(): boolean {
   return Boolean(image);
 }
 
+/// What a right-click is on: a row, the text selected there, the part, a picture and what a click on it opens.
+export type Pointed = {
+  rowId?: string | null;
+  selection?: string;
+  part?: MenuPart;
+  opens?: HTMLElement;
+  picture?: HTMLImageElement;
+};
+
+function reportOf({ rowId, selection, part: pointed, opens, picture }: Pointed): MessageMenuReport | null {
+  const message = (rowId && source?.(rowId)) || undefined;
+  reportedImage = opens;
+  reportedPicture = picture && (picture.currentSrc || picture.getAttribute("src")) ? picture : undefined;
+  // A selection stands for the part under it, except a link: WebKit selects on right-click, and a link keeps Open Link
+  // and Copy Link (Leo, 2026-11-09: "feel like this should have a copy link button").
+  const part = !selection ? pointed : pointed?.link ? { link: pointed.link } : undefined;
+  if (!message && !selection && !reportedImage && !reportedPicture && !part) return null;
+  return {
+    ...message,
+    ...(selection ? { selection } : {}),
+    ...(reportedImage ? { openImage: true as const } : {}),
+    ...(reportedPicture ? { image: true as const } : {}),
+    ...(part ? { part } : {}),
+  };
+}
+
+/// Reports a right-click in the app's own transcript as one here is, for the menu it opens next (metalRows/rightClick.ts).
+export const reportPointed = (pointed: Pointed): void => menuHandler()?.postMessage(reportOf(pointed));
+
 /// Reports the message under the pointer on every `contextmenu` in `doc` (capture, so a row that
 /// stops the event still reports). Returns the remover.
 export function installMessageMenuReporter(
@@ -447,26 +493,10 @@ export function installMessageMenuReporter(
     // A read-only transcript (a guest's) has no owner menu: report nothing from inside it.
     if (target?.closest?.("[data-read-only-transcript]")) return;
     const rowId = target?.closest?.("[data-row-id]")?.getAttribute("data-row-id");
-    const message = (rowId && source?.(rowId)) || undefined;
-    reportedImage = target?.closest?.<HTMLElement>("[data-open-image]") ?? undefined;
-    const picture = reportedImage?.querySelector("img") ?? target?.closest?.("img") ?? undefined;
-    reportedPicture = picture && (picture.currentSrc || picture.getAttribute("src")) ? picture : undefined;
-    const selection = selectionAt(doc, target);
-    // A selection stands for the part under it, except a link: WebKit selects on right-click, and a link keeps Open Link
-    // and Copy Link (Leo, 2026-11-09: "feel like this should have a copy link button").
-    const pointed = menuPartAt(target);
-    const part = !selection ? pointed : pointed?.link ? { link: pointed.link } : undefined;
-    const body: MessageMenuReport | null =
-      message || selection || reportedImage || reportedPicture || part
-        ? {
-            ...message,
-            ...(selection ? { selection } : {}),
-            ...(reportedImage ? { openImage: true as const } : {}),
-            ...(reportedPicture ? { image: true as const } : {}),
-            ...(part ? { part } : {}),
-          }
-        : null;
-    handler()?.postMessage(body);
+    const opens = target?.closest?.<HTMLElement>("[data-open-image]") ?? undefined;
+    const picture = opens?.querySelector("img") ?? target?.closest?.("img") ?? undefined;
+    const part = menuPartAt(target);
+    handler()?.postMessage(reportOf({ rowId, selection: selectionAt(doc, target), part, opens, picture }));
   };
   const closed = (event: Event) => {
     if ((event as CustomEvent<unknown>).detail === openPopup?.id) clearMessagePopup();

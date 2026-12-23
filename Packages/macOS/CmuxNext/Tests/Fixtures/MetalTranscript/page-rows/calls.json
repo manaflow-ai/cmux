@@ -1,0 +1,1124 @@
+{
+ "session": "sim-0000-0000-0000-000000000001",
+ "steps": [
+  {
+   "label": "ended",
+   "records": [
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 1,
+     "at": 1795237201000,
+     "dir": "mux",
+     "kind": "user_message",
+     "msg": {
+      "text": "Plan the beds.",
+      "promptId": "prompt-1",
+      "turnId": "turn-1",
+      "client": "pane",
+      "_meta": {
+       "origin": {
+        "actor": "person"
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 2,
+     "at": 1795237201300,
+     "dir": "mux",
+     "kind": "status",
+     "msg": {
+      "status": "running"
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 3,
+     "at": 1795237201300,
+     "dir": "mux",
+     "kind": "turn_started",
+     "msg": {
+      "turnId": "turn-1",
+      "promptId": "prompt-1"
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 4,
+     "at": 1795237201500,
+     "dir": "in",
+     "kind": "tool_call",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "mcp-1",
+        "status": "in_progress",
+        "title": "mcp__garden__plan_beds",
+        "kind": "other",
+        "rawInput": {
+         "bed": "north",
+         "days": 3
+        },
+        "_meta": {
+         "claude": {
+          "tool": "mcp__garden__plan_beds"
+         }
+        }
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 5,
+     "at": 1795237202400,
+     "dir": "in",
+     "kind": "tool_call_update",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "mcp-1",
+        "status": "completed",
+        "content": [
+         {
+          "type": "content",
+          "content": {
+           "type": "text",
+           "text": "Dry until Friday"
+          }
+         }
+        ]
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 6,
+     "at": 1795237202600,
+     "dir": "in",
+     "kind": "tool_call",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "mcp-2",
+        "status": "in_progress",
+        "title": "mcp__garden__list_beds",
+        "kind": "other",
+        "_meta": {
+         "claude": {
+          "tool": "mcp__garden__list_beds"
+         }
+        }
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 7,
+     "at": 1795237203500,
+     "dir": "in",
+     "kind": "tool_call_update",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "mcp-2",
+        "status": "completed",
+        "content": [
+         {
+          "type": "content",
+          "content": {
+           "type": "text",
+           "text": "# Beds\n\n- **north**: dry\n- south: wet\n\nTwo in all."
+          }
+         }
+        ]
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 8,
+     "at": 1795237203700,
+     "dir": "in",
+     "kind": "tool_call",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "mcp-3",
+        "status": "in_progress",
+        "title": "mcp__cmux__cmux_exec",
+        "kind": "other",
+        "rawInput": {
+         "script": "const beds = await garden.list();\nreturn { beds: beds.length };"
+        },
+        "_meta": {
+         "claude": {
+          "tool": "mcp__cmux__cmux_exec"
+         }
+        }
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 9,
+     "at": 1795237204600,
+     "dir": "in",
+     "kind": "tool_call_update",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "mcp-3",
+        "status": "completed",
+        "content": [
+         {
+          "type": "content",
+          "content": {
+           "type": "text",
+           "text": "{\"calls\":2,\"call_log\":[{\"name\":\"garden_list\",\"ok\":true}],\"logs\":[\"counting\"],\"result\":{\"beds\":2}}"
+          }
+         }
+        ]
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 10,
+     "at": 1795237205000,
+     "dir": "in",
+     "kind": "agent_message_chunk",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": {
+         "type": "text",
+         "text": "Two "
+        }
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 11,
+     "at": 1795237205080,
+     "dir": "in",
+     "kind": "agent_message_chunk",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": {
+         "type": "text",
+         "text": "beds, "
+        }
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 12,
+     "at": 1795237205160,
+     "dir": "in",
+     "kind": "agent_message_chunk",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": {
+         "type": "text",
+         "text": "one "
+        }
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 13,
+     "at": 1795237205240,
+     "dir": "in",
+     "kind": "agent_message_chunk",
+     "msg": {
+      "jsonrpc": "2.0",
+      "method": "session/update",
+      "params": {
+       "sessionId": "agent-1",
+       "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": {
+         "type": "text",
+         "text": "dry."
+        }
+       }
+      }
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 14,
+     "at": 1795237205740,
+     "dir": "mux",
+     "kind": "turn_end",
+     "msg": {
+      "turnId": "turn-1",
+      "stopReason": "end_turn"
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 15,
+     "at": 1795237205760,
+     "dir": "mux",
+     "kind": "turn_result",
+     "msg": {
+      "status": "completed",
+      "turnId": "turn-1",
+      "promptId": "prompt-1",
+      "stopReason": "end_turn",
+      "outputTokens": 1200
+     }
+    },
+    {
+     "sessionId": "sim-0000-0000-0000-000000000001",
+     "seq": 16,
+     "at": 1795237205770,
+     "dir": "mux",
+     "kind": "status",
+     "msg": {
+      "status": "ready"
+     }
+    }
+   ],
+   "posts": [
+    {
+     "s": "sim-0000-0000-0000-000000000001",
+     "g": 1,
+     "n": 0,
+     "count": 5,
+     "ops": [
+      {
+       "op": "splice",
+       "at": 0,
+       "remove": 0,
+       "rows": [
+        {
+         "id": "user-1",
+         "v": 0,
+         "k": "prompt",
+         "buttons": [
+          {
+           "id": "copy",
+           "icon": "action.copy",
+           "label": "Copy"
+          },
+          {
+           "id": "bookmark",
+           "icon": "tabgroup.save",
+           "label": "Bookmark this turn"
+          }
+         ],
+         "at": 1795237201000,
+         "seq": 1,
+         "text": "Plan the beds."
+        },
+        {
+         "id": "worked-user-1",
+         "v": 0,
+         "k": "head",
+         "label": "Worked for 4s",
+         "toggle": "toggle",
+         "above": 32
+        },
+        {
+         "id": "assistant-10",
+         "v": 0,
+         "k": "text",
+         "seq": 10,
+         "md": [
+          {
+           "b": "p",
+           "i": "Two beds, one dry."
+          }
+         ],
+         "above": 0
+        },
+        {
+         "id": "summary-turn-1",
+         "v": 0,
+         "k": "footer",
+         "at": 1795237205760,
+         "buttons": [
+          {
+           "id": "copy",
+           "icon": "action.copy",
+           "label": "Copy"
+          },
+          {
+           "id": "timeline",
+           "icon": "time.waiting",
+           "label": "Show timeline"
+          }
+         ],
+         "seq": 14,
+         "above": 8,
+         "shown": true
+        },
+        {
+         "id": "end",
+         "v": 1,
+         "k": "end",
+         "above": 24
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "label": "opened 1",
+   "press": {
+    "id": "worked-user-1",
+    "action": "toggle"
+   },
+   "records": [],
+   "posts": [
+    {
+     "s": "sim-0000-0000-0000-000000000001",
+     "g": 1,
+     "n": 1,
+     "count": 6,
+     "ops": [
+      {
+       "op": "splice",
+       "at": 1,
+       "remove": 2,
+       "rows": [
+        {
+         "id": "worked-user-1",
+         "v": 1,
+         "k": "head",
+         "label": "Worked for 4s",
+         "toggle": "toggle",
+         "open": true,
+         "above": 32
+        },
+        {
+         "id": "run:mcp-1",
+         "v": 0,
+         "k": "line",
+         "icon": "tool.group",
+         "label": "Used 3 tools",
+         "toggle": "toggle",
+         "row": "activity-4",
+         "seq": 4,
+         "above": 0
+        },
+        {
+         "id": "assistant-10",
+         "v": 1,
+         "k": "text",
+         "seq": 10,
+         "md": [
+          {
+           "b": "p",
+           "i": "Two beds, one dry."
+          }
+         ],
+         "above": 16
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "label": "opened 2",
+   "press": {
+    "id": "run:mcp-1",
+    "action": "toggle"
+   },
+   "records": [],
+   "posts": [
+    {
+     "s": "sim-0000-0000-0000-000000000001",
+     "g": 1,
+     "n": 2,
+     "count": 6,
+     "ops": [
+      {
+       "op": "splice",
+       "at": 2,
+       "remove": 1,
+       "rows": [
+        {
+         "id": "run:mcp-1",
+         "v": 1,
+         "k": "line",
+         "icon": "tool.group",
+         "label": "Used 3 tools",
+         "toggle": "toggle",
+         "open": true,
+         "row": "activity-4",
+         "seq": 4,
+         "above": 0
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "s": "sim-0000-0000-0000-000000000001",
+     "g": 1,
+     "n": 3,
+     "count": 9,
+     "ops": [
+      {
+       "op": "splice",
+       "at": 3,
+       "remove": 0,
+       "rows": [
+        {
+         "k": "line",
+         "icon": "tool.group",
+         "label": "Used garden: plan beds",
+         "toggle": "b0",
+         "id": "activity-4|mcp-1",
+         "v": 0,
+         "run": [
+          "run:mcp-1"
+         ],
+         "row": "activity-4",
+         "seq": 4
+        }
+       ]
+      },
+      {
+       "op": "splice",
+       "at": 4,
+       "remove": 0,
+       "rows": [
+        {
+         "k": "line",
+         "icon": "tool.group",
+         "label": "Listed beds",
+         "toggle": "b0",
+         "id": "activity-4|mcp-2",
+         "v": 0,
+         "run": [
+          "run:mcp-1"
+         ],
+         "row": "activity-4",
+         "seq": 4
+        }
+       ]
+      },
+      {
+       "op": "splice",
+       "at": 5,
+       "remove": 0,
+       "rows": [
+        {
+         "k": "line",
+         "icon": "tool.group",
+         "label": "Ran cmux script (2 calls): garden list",
+         "toggle": "b0",
+         "id": "activity-4|mcp-3",
+         "v": 0,
+         "run": [
+          "run:mcp-1"
+         ],
+         "row": "activity-4",
+         "seq": 4
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "label": "opened 3",
+   "press": {
+    "id": "activity-4|mcp-1",
+    "action": "b0"
+   },
+   "records": [],
+   "posts": [
+    {
+     "s": "sim-0000-0000-0000-000000000001",
+     "g": 1,
+     "n": 4,
+     "count": 14,
+     "ops": [
+      {
+       "op": "splice",
+       "at": 3,
+       "remove": 1,
+       "rows": [
+        {
+         "k": "line",
+         "icon": "tool.group",
+         "label": "Used garden: plan beds",
+         "toggle": "b0",
+         "open": true,
+         "id": "activity-4|mcp-1",
+         "v": 1,
+         "run": [
+          "run:mcp-1"
+         ],
+         "row": "activity-4",
+         "seq": 4
+        },
+        {
+         "k": "note",
+         "label": "mcp__garden__plan_beds",
+         "look": "name",
+         "id": "activity-4|mcp-1:1",
+         "v": 0,
+         "run": [
+          "run:mcp-1"
+         ],
+         "row": "activity-4",
+         "seq": 4
+        },
+        {
+         "id": "activity-4|mcp-1:in:bed",
+         "v": 0,
+         "k": "field",
+         "head": "Input",
+         "label": "bed",
+         "text": "north",
+         "look": "prose",
+         "more": true,
+         "run": [
+          "run:mcp-1"
+         ],
+         "row": "activity-4",
+         "seq": 4
+        },
+        {
+         "id": "activity-4|mcp-1:in:days",
+         "v": 0,
+         "k": "field",
+         "joins": true,
+         "label": "days",
+         "text": "3",
+         "look": "value",
+         "run": [
+          "run:mcp-1"
+         ],
+         "row": "activity-4",
+         "seq": 4
+        },
+        {
+         "id": "activity-4|mcp-1:out",
+         "v": 0,
+         "k": "result",
+         "head": "Output",
+         "text": "Dry until Friday",
+         "fold": {
+          "more": "Show all output",
+          "less": "Show less",
+          "tail": [
+           400,
+           40000
+          ]
+         },
+         "wrap": true,
+         "buttons": [
+          {
+           "id": "b1",
+           "label": "Copy output",
+           "icon": "action.copy"
+          }
+         ],
+         "run": [
+          "run:mcp-1"
+         ],
+         "row": "activity-4",
+         "seq": 4
+        },
+        {
+         "k": "note",
+         "label": "Raw",
+         "look": "raw",
+         "icon": "code",
+         "toggle": "b3",
+         "id": "activity-4|mcp-1:5",
+         "v": 0,
+         "run": [
+          "run:mcp-1"
+         ],
+         "row": "activity-4",
+         "seq": 4
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "label": "opened 4",
+   "press": {
+    "id": "activity-4|mcp-1:5",
+    "action": "b3"
+   },
+   "records": [],
+   "posts": [
+    {
+     "s": "sim-0000-0000-0000-000000000001",
+     "g": 1,
+     "n": 5,
+     "count": 17,
+     "ops": [
+      {
+       "op": "splice",
+       "at": 8,
+       "remove": 1,
+       "rows": [
+        {
+         "k": "note",
+         "label": "Raw",
+         "look": "raw",
+         "icon": "code",
+         "toggle": "b3",
+         "open": true,
+         "id": "activity-4|mcp-1:5",
+         "v": 1,
+         "run": [
+          "run:mcp-1"
+         ],
+         "row": "activity-4",
+         "seq": 4
+        },
+        {
+         "k": "note",
+         "label": "mcp__garden__plan_beds",
+         "look": "name",
+         "id": "activity-4|mcp-1:6",
+         "v": 0,
+         "run": [
+          "run:mcp-1"
+         ],
+         "row": "activity-4",
+         "seq": 4
+        },
+        {
+         "id": "activity-4|mcp-1:raw:0",
+         "k": "result",
+         "head": "Request",
+         "part": "raw",
+         "look": "json",
+         "text": "{\n  \"bed\": \"north\",\n  \"days\": 3\n}",
+         "v": 0,
+         "run": [
+          "run:mcp-1"
+         ],
+         "row": "activity-4",
+         "seq": 4
+        },
+        {
+         "id": "activity-4|mcp-1:raw:1",
+         "k": "result",
+         "head": "Response",
+         "part": "raw",
+         "text": "Dry until Friday",
+         "fold": {
+          "more": "Show all output",
+          "less": "Show less",
+          "tail": [
+           400,
+           40000
+          ]
+         },
+         "wrap": true,
+         "v": 0,
+         "run": [
+          "run:mcp-1"
+         ],
+         "row": "activity-4",
+         "seq": 4
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "label": "opened 5",
+   "press": {
+    "id": "activity-4|mcp-2",
+    "action": "b0"
+   },
+   "records": [],
+   "posts": [
+    {
+     "s": "sim-0000-0000-0000-000000000001",
+     "g": 1,
+     "n": 6,
+     "count": 19,
+     "ops": [
+      {
+       "op": "splice",
+       "at": 12,
+       "remove": 1,
+       "rows": [
+        {
+         "k": "line",
+         "icon": "tool.group",
+         "label": "Listed beds",
+         "toggle": "b0",
+         "open": true,
+         "id": "activity-4|mcp-2",
+         "v": 1,
+         "run": [
+          "run:mcp-1"
+         ],
+         "row": "activity-4",
+         "seq": 4
+        },
+        {
+         "k": "note",
+         "label": "mcp__garden__list_beds",
+         "look": "name",
+         "id": "activity-4|mcp-2:1",
+         "v": 0,
+         "run": [
+          "run:mcp-1"
+         ],
+         "row": "activity-4",
+         "seq": 4
+        },
+        {
+         "id": "activity-4|mcp-2:call:0",
+         "k": "result",
+         "head": "Response",
+         "part": "call",
+         "text": "# Beds\n\n- **north**: dry\n- south: wet\n\nTwo in all.",
+         "fold": {
+          "more": "Show all output",
+          "less": "Show less",
+          "tail": [
+           400,
+           40000
+          ]
+         },
+         "look": "markdown",
+         "raw": "Raw",
+         "v": 0,
+         "run": [
+          "run:mcp-1"
+         ],
+         "row": "activity-4",
+         "seq": 4,
+         "wrap": true,
+         "md": [
+          {
+           "b": "h",
+           "n": 1,
+           "i": "Beds"
+          },
+          {
+           "b": "l",
+           "items": [
+            {
+             "i": [
+              {
+               "t": "north",
+               "f": 1
+              },
+              ": dry"
+             ]
+            },
+            {
+             "i": "south: wet"
+            }
+           ]
+          },
+          {
+           "b": "p",
+           "i": "Two in all."
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "label": "opened 6",
+   "press": {
+    "id": "activity-4|mcp-3",
+    "action": "b0"
+   },
+   "records": [],
+   "posts": [
+    {
+     "s": "sim-0000-0000-0000-000000000001",
+     "g": 1,
+     "n": 7,
+     "count": 24,
+     "ops": [
+      {
+       "op": "splice",
+       "at": 15,
+       "remove": 1,
+       "rows": [
+        {
+         "k": "line",
+         "icon": "tool.group",
+         "label": "Ran cmux script (2 calls): garden list",
+         "toggle": "b0",
+         "open": true,
+         "id": "activity-4|mcp-3",
+         "v": 1,
+         "run": [
+          "run:mcp-1"
+         ],
+         "row": "activity-4",
+         "seq": 4
+        },
+        {
+         "id": "activity-4|mcp-3:call:0",
+         "k": "result",
+         "head": "Script",
+         "part": "call",
+         "look": "code",
+         "text": "const beds = await garden.list();\nreturn { beds: beds.length };",
+         "textInk": [
+          5,
+          5,
+          6,
+          8,
+          0,
+          5,
+          6,
+          8,
+          0,
+          4,
+          5,
+          3,
+          6,
+          6,
+          3,
+          0,
+          4,
+          4
+         ],
+         "v": 0,
+         "run": [
+          "run:mcp-1"
+         ],
+         "row": "activity-4",
+         "seq": 4
+        },
+        {
+         "id": "activity-4|mcp-3:call:1",
+         "k": "result",
+         "head": "Calls",
+         "part": "call",
+         "look": "lines",
+         "text": "garden_list",
+         "v": 0,
+         "run": [
+          "run:mcp-1"
+         ],
+         "row": "activity-4",
+         "seq": 4
+        },
+        {
+         "id": "activity-4|mcp-3:call:2",
+         "k": "result",
+         "head": "Result",
+         "part": "call",
+         "look": "code",
+         "text": "beds: 2",
+         "textInk": [
+          3,
+          4,
+          4,
+          2,
+          0,
+          1,
+          4
+         ],
+         "v": 0,
+         "run": [
+          "run:mcp-1"
+         ],
+         "row": "activity-4",
+         "seq": 4
+        },
+        {
+         "id": "activity-4|mcp-3:call:3",
+         "k": "result",
+         "head": "Logs",
+         "part": "call",
+         "look": "json",
+         "text": "counting",
+         "v": 0,
+         "run": [
+          "run:mcp-1"
+         ],
+         "row": "activity-4",
+         "seq": 4
+        },
+        {
+         "k": "note",
+         "label": "Raw",
+         "look": "raw",
+         "icon": "code",
+         "toggle": "b1",
+         "id": "activity-4|mcp-3:5",
+         "v": 0,
+         "run": [
+          "run:mcp-1"
+         ],
+         "row": "activity-4",
+         "seq": 4
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "label": "opened 7",
+   "press": {
+    "id": "activity-4|mcp-3:5",
+    "action": "b1"
+   },
+   "records": [],
+   "posts": [
+    {
+     "s": "sim-0000-0000-0000-000000000001",
+     "g": 1,
+     "n": 8,
+     "count": 27,
+     "ops": [
+      {
+       "op": "splice",
+       "at": 20,
+       "remove": 1,
+       "rows": [
+        {
+         "k": "note",
+         "label": "Raw",
+         "look": "raw",
+         "icon": "code",
+         "toggle": "b1",
+         "open": true,
+         "id": "activity-4|mcp-3:5",
+         "v": 1,
+         "run": [
+          "run:mcp-1"
+         ],
+         "row": "activity-4",
+         "seq": 4
+        },
+        {
+         "k": "note",
+         "label": "mcp__cmux__cmux_exec",
+         "look": "name",
+         "id": "activity-4|mcp-3:6",
+         "v": 0,
+         "run": [
+          "run:mcp-1"
+         ],
+         "row": "activity-4",
+         "seq": 4
+        },
+        {
+         "id": "activity-4|mcp-3:raw:0",
+         "k": "result",
+         "head": "Request",
+         "part": "raw",
+         "look": "json",
+         "text": "{\n  \"script\": \"const beds = await garden.list();\\nreturn { beds: beds.length };\"\n}",
+         "v": 0,
+         "run": [
+          "run:mcp-1"
+         ],
+         "row": "activity-4",
+         "seq": 4
+        },
+        {
+         "id": "activity-4|mcp-3:raw:1",
+         "k": "result",
+         "head": "Response",
+         "part": "raw",
+         "text": "{\n  \"calls\": 2,\n  \"call_log\": [\n    {\n      \"name\": \"garden_list\",\n      \"ok\": true\n    }\n  ],\n  \"logs\": [\n    \"counting\"\n  ],\n  \"result\": {\n    \"beds\": 2\n  }\n}",
+         "fold": {
+          "more": "Show all output",
+          "less": "Show less",
+          "tail": [
+           400,
+           40000
+          ]
+         },
+         "wrap": true,
+         "v": 0,
+         "run": [
+          "run:mcp-1"
+         ],
+         "row": "activity-4",
+         "seq": 4
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

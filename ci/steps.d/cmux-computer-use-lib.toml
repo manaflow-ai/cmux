@@ -10,17 +10,29 @@ timeout = 900
 title = "Computer use: library tests"
 about = "run the cmux-computer-use library tests and require a nonempty passing test result"
 needs = ["rust"]
+# reads_diff = false: pure cargo test on cmux-computer-use + cmux-process and lockfile tree, never the diff.
+reads_diff = false
+ignore = ["**/*.md"]
 inputs = [
   "ci/steps.d/cmux-computer-use-lib.toml",
   "cmux-tui/crates/cmux-computer-use/**",
+  "cmux-tui/crates/cmux-process/**",
   "cmux-tui/Cargo.toml",
   "cmux-tui/Cargo.lock",
   "cmux-tui/rust-toolchain.toml",
   "cmux-tui/.cargo/**",
   ".cargo/**",
+  "scripts/ci/cargo-mem-env.sh",
+  "scripts/ci/cargo-mem-jobs.sh",
+  "scripts/ci/cargo-giant-lock.sh",
+  "scripts/ci/cmux-tui-test-target.sh",
 ]
 run = '''
 set -euo pipefail
+root="$PWD"
+export CARGO_INCREMENTAL=0 CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120
+[ -f "$root/scripts/ci/cargo-mem-env.sh" ] && source "$root/scripts/ci/cargo-mem-env.sh"
+[ -f "$root/scripts/ci/cmux-tui-test-target.sh" ] && { bash "$root/scripts/ci/cmux-tui-test-target.sh" restore || true; }
 cd cmux-tui
 export CARGO_TERM_COLOR=never
 log="$(mktemp)"

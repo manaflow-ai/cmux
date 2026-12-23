@@ -147,6 +147,12 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         return Column(left: inset + lead - outset, right: width - inset)
     }
 
+    /// The column `item` draws in.
+    func column(_ item: TranscriptItem, _ context: BlockLayoutContext) -> Column {
+        let col = column(context.width)
+        return item.indent > 0 ? Column(left: col.left + item.indent, right: col.right) : col
+    }
+
     // MARK: Spacing (transcriptGrid.ts:319-395)
 
     private enum RowClass { case prompt, prose, line, card }
@@ -216,10 +222,11 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         // Normal detail draws no thought rows (chatDetail.ts:45-108).
         if item.kind == .thought, detail == .normal { return Self.empty }
         // An opened message's words keep their own room under their line (MacAgentPaneMessage).
-        if MacAgentPaneMarks.isMessage(item) { return messageBody(block, item: item, col: column(context.width), context: context) }
+        if MacAgentPaneMarks.isMessage(item) { return messageBody(block, item: item, col: column(item, context), context: context) }
         let top = first ? room(over: item, title, context) : 0
-        let col = column(context.width)
+        let col = column(item, context)
         if item.role == .user { return prompt(block, item: item, top: top, col: col, context: context) }
+        if item.isRoom { return Self.room(CGRect(x: col.left, y: top, width: col.right - col.left, height: item.imageSize.height)) }
         switch block.kind {
         case .toolHeader where MacAgentPaneMarks.isHidden(item): return Self.empty
         case .toolHeader where MacAgentPaneMarks.isCard(item):
@@ -241,6 +248,7 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
             let page = MacAgentPanePageRow(item)
             if page?.kind == .found { return foundLine(block, item: item, col: col, context: context) }
             if let page, page.kind == .field { return fieldLine(block, item: item, page: page, col: col, context: context) }
+            if let part = page?.part, part != .output { return partLine(block, item: item, part: part, col: col, context: context) }
             return opened(item) ? outputLine(block, item: item, col: col, context: context) : Self.empty
         case .diffLine where MacAgentPaneMarks.isFile(item) || detail == .normal && MacAgentPaneMarks.isEdit(item):
             return opened(item) ? editCardLine(block, item: item, col: col, context: context) : Self.empty
@@ -267,7 +275,7 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         }
         if let leaf = item.leaf(of: block) {
             if item.kind == .tool { return opened(item) ? estimateOutput(leaf, block, item: item, context: context) : 0 }
-            let col = column(context.width)
+            let col = column(item, context)
             return first + estimate(leaf, block, item: item, width: (col.right - col.left) * (item.role == .user ? 0.7 : 1), context: context)
         }
         switch block.kind {
@@ -276,7 +284,7 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         case .toolLine, .toolMore:
             guard opened(item) else { return 0 }
             let (shell, wraps) = MacAgentPaneMarks.output(item)
-            let frame = Self.outputFrame(shell: shell, wraps: wraps, boxed: false, col: column(context.width))
+            let frame = Self.outputFrame(shell: shell, wraps: wraps, boxed: false, col: column(item, context))
             let rows = wraps == false ? 1 : TextLayoutEngine.estimatedLines(bytes: Int(block.end - block.start), newlines: 0,
                                                                             columns: Int(max(20, frame.room / 7.23)))
             let foot = shell ? item.fold == nil ? 20 : 40 : 8 + outputFoot(item)
@@ -284,7 +292,7 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         case .codeLine: return estimateCode(block)
         case .image: return first + min(360, max(40, Double(item.imageSize.height)))
         default:
-            let columns = Int(max(40, column(context.width).proseWidth / 7.4))
+            let columns = Int(max(40, column(item, context).proseWidth / 7.4))
             let lines = TextLayoutEngine.estimatedLines(bytes: Int(block.end - block.start), newlines: 0, columns: columns)
             return first + Double(lines) * 22.75 + 12
         }

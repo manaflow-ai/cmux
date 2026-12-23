@@ -211,8 +211,34 @@ const GENERAL_PALETTE_PREFIXES = [
   "remote.",
 ];
 
-function startsWithAny(value: string, prefixes: readonly string[]): boolean {
-  return prefixes.some((prefix) => value.startsWith(prefix));
+function indexPrefixes(prefixes: readonly string[]): ReadonlyMap<number, readonly string[]> {
+  const byFirst = new Map<number, string[]>();
+  for (let i = 0; i < prefixes.length; i += 1) {
+    const prefix = prefixes[i]!;
+    const code = prefix.charCodeAt(0);
+    let bucket = byFirst.get(code);
+    if (!bucket) {
+      bucket = [];
+      byFirst.set(code, bucket);
+    }
+    bucket.push(prefix);
+  }
+  return byFirst;
+}
+
+const AGENT_CHIEF_PREFIX_INDEX = indexPrefixes(AGENT_CHIEF_PREFIXES);
+const BROWSER_TERMINAL_PREFIX_INDEX = indexPrefixes(BROWSER_TERMINAL_PREFIXES);
+const TABS_PANES_PREFIX_INDEX = indexPrefixes(TABS_PANES_PREFIXES);
+const GENERAL_PALETTE_PREFIX_INDEX = indexPrefixes(GENERAL_PALETTE_PREFIXES);
+
+function startsWithAny(value: string, byFirst: ReadonlyMap<number, readonly string[]>): boolean {
+  if (!value) return false;
+  const bucket = byFirst.get(value.charCodeAt(0));
+  if (!bucket) return false;
+  for (let i = 0; i < bucket.length; i += 1) {
+    if (value.startsWith(bucket[i]!)) return true;
+  }
+  return false;
 }
 
 /** Strips trailing menu ellipsis (`…` or `...`) while keeping internal ranges like `Select Tab 1…9`. */
@@ -230,16 +256,16 @@ export function shortcutCategory(binding: Pick<Binding, "command" | "source" | "
   if (binding.heldElsewhere || SYSTEM_WIDE_COMMANDS.has(command) || lower.includes("fromanyapp")) {
     return "System-Wide";
   }
-  if (AGENT_CHIEF_COMMANDS.has(command) || startsWithAny(lower, AGENT_CHIEF_PREFIXES)) {
+  if (AGENT_CHIEF_COMMANDS.has(command) || startsWithAny(lower, AGENT_CHIEF_PREFIX_INDEX)) {
     return "Agent Chat & Chief";
   }
-  if (BROWSER_TERMINAL_COMMANDS.has(command) || startsWithAny(lower, BROWSER_TERMINAL_PREFIXES)) {
+  if (BROWSER_TERMINAL_COMMANDS.has(command) || startsWithAny(lower, BROWSER_TERMINAL_PREFIX_INDEX)) {
     return "Browser & Terminal";
   }
-  if (startsWithAny(lower, TABS_PANES_PREFIXES)) {
+  if (startsWithAny(lower, TABS_PANES_PREFIX_INDEX)) {
     return "Tabs & Panes";
   }
-  if (startsWithAny(lower, GENERAL_PALETTE_PREFIXES)) {
+  if (startsWithAny(lower, GENERAL_PALETTE_PREFIX_INDEX)) {
     return "General & Palette";
   }
   if (binding.source === "ghostty" || binding.source === "ghostty-fallback") {
@@ -313,8 +339,17 @@ export function isModifiedBinding(binding: Pick<Binding, "source" | "removed">):
 
 /** The rows shown when no filter is active: hides replaced defaults whose action already has a row. */
 export function visibleBindings(bindings: readonly Binding[]): Binding[] {
-  const keyed = new Set(bindings.filter((binding) => !binding.removed).map((binding) => binding.command));
-  return bindings.filter((binding) => !(binding.removed && keyed.has(binding.command)));
+  const keyed = new Set<string>();
+  for (let i = 0; i < bindings.length; i += 1) {
+    const binding = bindings[i]!;
+    if (!binding.removed) keyed.add(binding.command);
+  }
+  const out: Binding[] = [];
+  for (let i = 0; i < bindings.length; i += 1) {
+    const binding = bindings[i]!;
+    if (!(binding.removed && keyed.has(binding.command))) out.push(binding);
+  }
+  return out;
 }
 
 export interface BindingCounts {
@@ -450,8 +485,14 @@ export interface RowList {
 }
 
 export function rowList(rows: readonly Binding[]): RowList {
-  const ids = rows.map(identity);
-  return { rows, ids, index: new Map(ids.map((id, at) => [id, at])) };
+  const ids: string[] = [];
+  const index = new Map<string, number>();
+  for (let i = 0; i < rows.length; i += 1) {
+    const id = identity(rows[i]!);
+    ids.push(id);
+    index.set(id, i);
+  }
+  return { rows, ids, index };
 }
 
 /** The index of `id`'s row, or -1 when it is not shown. */
@@ -487,34 +528,90 @@ export function keepUnchanged(previous: readonly Binding[], next: readonly Bindi
     names.set(id, nth + 1);
     return `${id}\u0000${nth}`;
   };
-  const held = new Map(previous.map((binding) => [name(binding), binding]));
+  const held = new Map<string, Binding>();
+  let most = -1;
+  for (let i = 0; i < previous.length; i += 1) {
+    const binding = previous[i]!;
+    held.set(name(binding), binding);
+    if (binding.id > most) most = binding.id;
+  }
   names.clear();
-  const olds = next.map((binding) => held.get(name(binding)));
+  const olds: (Binding | undefined)[] = [];
   // Wire id to page id.
-  let fresh = previous.reduce((most, binding) => Math.max(most, binding.id), -1) + 1;
-  const ids = new Map(next.map((binding, at) => [binding.id, olds[at]?.id ?? fresh++]));
-  return next.map((binding, at) => {
+  let fresh = most + 1;
+  const ids = new Map<number, number>();
+  for (let i = 0; i < next.length; i += 1) {
+    const binding = next[i]!;
+    const old = held.get(name(binding));
+    olds.push(old);
+    ids.set(binding.id, old ? old.id : fresh++);
+  }
+  const out: Binding[] = [];
+  for (let i = 0; i < next.length; i += 1) {
+    const binding = next[i]!;
+    const rawConflicts = binding.conflicts;
+    const conflicts: number[] = [];
+    for (let j = 0; j < rawConflicts.length; j += 1) {
+      const mapped = ids.get(rawConflicts[j]!);
+      if (mapped !== undefined) conflicts.push(mapped);
+    }
     const paged: Binding = {
       ...binding,
       id: ids.get(binding.id)!,
-      conflicts: binding.conflicts.flatMap((id) => (ids.has(id) ? [ids.get(id)!] : [])),
+      conflicts,
     };
-    const old = olds[at];
-    return old && sameBinding(old, paged) ? old : paged;
-  });
+    const old = olds[i];
+    out.push(old && sameBinding(old, paged) ? old : paged);
+  }
+  return out;
+}
+
+function sameJsonValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  if (Array.isArray(a)) {
+    if (!Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i += 1) if (!sameJsonValue(a[i], b[i])) return false;
+    return true;
+  }
+  if (Array.isArray(b)) return false;
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  let count = 0;
+  for (const key in left) {
+    if (!Object.prototype.hasOwnProperty.call(left, key) || left[key] === undefined) continue;
+    count += 1;
+    if (!Object.prototype.hasOwnProperty.call(right, key) || !sameJsonValue(left[key], right[key])) return false;
+  }
+  for (const key in right) {
+    if (Object.prototype.hasOwnProperty.call(right, key) && right[key] !== undefined) count -= 1;
+  }
+  return count === 0;
 }
 
 function sameBinding(a: Binding, b: Binding): boolean {
-  const keys = Object.keys(a) as (keyof Binding)[];
-  if (keys.length !== Object.keys(b).length) return false;
-  return keys.every((key) => {
-    const x = a[key];
-    const y = b[key];
-    if (x === y) return true;
-    if (Array.isArray(x) && Array.isArray(y)) return x.length === y.length && x.every((item, at) => item === y[at]);
+  const left = a as unknown as Record<string, unknown>;
+  const right = b as unknown as Record<string, unknown>;
+  let count = 0;
+  for (const key in left) {
+    if (!Object.prototype.hasOwnProperty.call(left, key)) continue;
+    count += 1;
+    if (!Object.prototype.hasOwnProperty.call(right, key)) return false;
+    const x = left[key];
+    const y = right[key];
+    if (x === y) continue;
+    if (Array.isArray(x) && Array.isArray(y)) {
+      if (x.length !== y.length) return false;
+      for (let i = 0; i < x.length; i += 1) if (x[i] !== y[i]) return false;
+      continue;
+    }
     // `args` (a plain JSON object from the wire).
-    return typeof x === "object" && typeof y === "object" && JSON.stringify(x) === JSON.stringify(y);
-  });
+    if (typeof x !== "object" || typeof y !== "object" || !sameJsonValue(x, y)) return false;
+  }
+  for (const key in right) {
+    if (Object.prototype.hasOwnProperty.call(right, key)) count -= 1;
+  }
+  return count === 0;
 }
 
 /** Keeps a selection whose row is still shown; else nothing is selected. */

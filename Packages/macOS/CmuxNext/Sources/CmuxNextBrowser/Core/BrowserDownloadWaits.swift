@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 import CmuxNextWakeups
 
 /// Agent waits on the App's downloads list (`browser.page.download.wait`, `cmux browser <tab|page> download`):

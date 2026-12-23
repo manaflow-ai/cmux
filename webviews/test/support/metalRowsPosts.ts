@@ -180,6 +180,28 @@ const opened = (): [SimScenario, Go[]] => {
   return [scenario, [{ label: "ended", to: last(scenario) }, ...presses]];
 };
 
+/** Calls of two servers, opened to their Raw: one with arguments, one with none that answers in Markdown, and a script. */
+const calls = (): [SimScenario, Go[]] => {
+  const b = new SimBuilder("calls", "calls of two servers, opened").prompt("Plan the beds.");
+  const ask = (id: string, tool: string, rawInput: Record<string, unknown> | undefined, answer: string) =>
+    call(
+      b,
+      id,
+      { title: tool, kind: "other", ...(rawInput && { rawInput }), _meta: { claude: { tool } } },
+      says(answer),
+    );
+  ask("mcp-1", "mcp__garden__plan_beds", { bed: "north", days: 3 }, "Dry until Friday");
+  ask("mcp-2", "mcp__garden__list_beds", undefined, "# Beds\n\n- **north**: dry\n- south: wet\n\nTwo in all.");
+  const script = "const beds = await garden.list();\nreturn { beds: beds.length };";
+  const answer = { calls: 2, call_log: [{ name: "garden_list", ok: true }], logs: ["counting"], result: { beds: 2 } };
+  ask("mcp-3", "mcp__cmux__cmux_exec", { script }, JSON.stringify(answer));
+  const scenario = b.say("Two beds, one dry.").turnEnd().build();
+  const closed = (rows: readonly MetalRow[]) =>
+    rows.find((row) => (row.k === "head" || row.k === "line" || row.k === "note") && row.toggle && !row.open);
+  const presses = Array.from({ length: 12 }, (_, at): Go => ({ label: `opened ${at + 1}`, press: closed }));
+  return [scenario, [{ label: "ended", to: last(scenario) }, ...presses]];
+};
+
 /** A turn that changed three files, its card opened. */
 export const threeFiles = (): SimScenario => {
   const b = new SimBuilder("files", "a turn that changed three files").prompt("Move the beds.");
@@ -202,12 +224,19 @@ const files = (): [SimScenario, Go[]] => {
   ];
 };
 
-export const POSTS = { running, "mid-text": midText, stopped, alone, workshop: opened, files };
+export const POSTS = { running, "mid-text": midText, stopped, alone, workshop: opened, files, calls };
+/** Those an app that draws Markdown asks for. */
+const DRAWN: readonly (keyof typeof POSTS)[] = ["calls"];
 
-/** Records fixture `name`: the page's own posts, its list numbered from 1. */
+/** `posts` of a list as a fixture has them: numbered from 1, and without the theme's colours and the chat's look, which a page
+ * with no stylesheet does not know (test/metal-colors.browser.test.ts records those). */
+export const numbered = (posts: readonly MetalBatch[], first: number): MetalBatch[] =>
+  posts.map(({ colors: _colors, look: _look, ...post }) => ({ ...post, g: post.g - first + 1 }));
+
+/** Records fixture `name`: the page's own posts. */
 export async function recordPosts(name: keyof typeof POSTS): Promise<PostsFixture> {
   const [scenario, goes] = POSTS[name]();
-  const pane = await metalRowsHarness(scenario);
+  const pane = await metalRowsHarness(scenario, { markdown: DRAWN.includes(name) });
   try {
     const steps: Step[] = [];
     let seen = 0;
@@ -225,7 +254,7 @@ export async function recordPosts(name: keyof typeof POSTS): Promise<PostsFixtur
       steps.push({ label: go.label, ...press, records, posts: pane.app.batches.slice(from) });
     }
     const first = pane.app.batches[0]!.g;
-    for (const step of steps) step.posts = step.posts.map((post) => ({ ...post, g: post.g - first + 1 }));
+    for (const step of steps) step.posts = numbered(step.posts, first);
     return { session: scenario.sessionId, steps };
   } finally {
     await pane.close();

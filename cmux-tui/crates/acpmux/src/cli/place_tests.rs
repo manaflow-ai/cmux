@@ -112,3 +112,70 @@ fn a_running_name_is_found_on_each_machine_that_runs_it() {
     assert!(running_on(&list, "b").is_empty(), "a peer's name is not a session name");
     assert!(running_on(&list, "fresh").is_empty());
 }
+
+#[test]
+fn default_machine_applies_when_explicit_host_is_absent_and_yields_to_flags() {
+    assert_eq!(effective_host(None, None), None);
+    assert_eq!(effective_host(None, Some("   ")), None);
+    assert_eq!(effective_host(None, Some("home-vm")), Some("home-vm"));
+    assert_eq!(effective_host(Some("local"), Some("home-vm")), Some("local"));
+    assert_eq!(effective_host(Some("other"), Some("home-vm")), Some("other"));
+    assert_eq!(effective_host(Some("auto"), Some("home-vm")), Some("auto"));
+
+    // Configured peer machine targets that peer even on an interactive machine or with --cwd.
+    for interactive in [true, false] {
+        for folder in [true, false] {
+            for agent in [true, false] {
+                let h = effective_host(None, Some("home-vm"));
+                assert_eq!(
+                    new_target(h, interactive, folder, agent),
+                    Target::Host("home-vm".into())
+                );
+                // Explicit `--machine local` / `--stay` overrides defaultMachine.
+                let stay = effective_host(Some("local"), Some("home-vm"));
+                assert_eq!(new_target(stay, interactive, folder, agent), Target::Here);
+                // defaultMachine="local" keeps launches local even on an interactive host.
+                let local_default = effective_host(None, Some("local"));
+                assert_eq!(new_target(local_default, interactive, folder, agent), Target::Here);
+                // defaultMachine="auto" / "auto-build" places automatically.
+                let auto_default = effective_host(None, Some("auto"));
+                assert_eq!(
+                    new_target(auto_default, interactive, folder, agent),
+                    Target::Place("agent")
+                );
+                let build_default = effective_host(None, Some("auto-build"));
+                assert_eq!(
+                    new_target(build_default, interactive, folder, agent),
+                    Target::Place("build")
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn default_peer_tag_matches_case_insensitively_and_is_auto_checks_keyword() {
+    assert_eq!(default_peer_tag(Some("Home-VM"), "home-vm"), "  [default]");
+    assert_eq!(default_peer_tag(Some("home-vm"), "HOME-VM"), "  [default]");
+    assert_eq!(default_peer_tag(Some("home-vm"), "other"), "");
+    assert_eq!(default_peer_tag(None, "home-vm"), "");
+    assert!(is_auto(Some("auto")));
+    assert!(is_auto(Some("AUTO")));
+    assert!(!is_auto(Some("auto-build")));
+    assert!(!is_auto(None));
+}
+
+#[test]
+fn new_target_treats_local_case_insensitively_and_section_reads_default_machine() {
+    for local in ["local", "LOCAL", "Local"] {
+        assert_eq!(new_target(Some(local), true, false, false), Target::Here);
+        assert_eq!(new_target(Some(local), false, true, true), Target::Here);
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = dir.path().join("config.json");
+    std::fs::write(&cfg, r#"{"defaultMachine": "LOCAL"}"#).unwrap();
+    let read =
+        crate::config::Config::section_at::<Option<String>>(&cfg, "defaultMachine").flatten();
+    assert_eq!(effective_host(None, read.as_deref()), Some("LOCAL"));
+    assert_eq!(new_target(effective_host(None, read.as_deref()), true, false, false), Target::Here);
+}

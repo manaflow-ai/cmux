@@ -222,15 +222,19 @@ test("a failed turn's card comes with its words, and its Details opens from the 
   expect(opened.find((row) => row.id === card.id)!.open).toBe(true);
 });
 
-test("a failed turn that gave no answer has no buttons under it once a later turn went well", async () => {
+test("a failed turn that gave no answer has no line of buttons under it once a later turn went well", async () => {
   const b = new SimBuilder("past", "a turn that failed, then one that did not").prompt("Water the ferns.");
   b.tool("fill can").fail("The tap answered 503: dry well").prompt("Try the pond instead.").say("The ferns are wet.");
   const scenario = b.turnEnd().build();
   const pane = await chat(scenario);
   const rows = await pane.at(lastStep(scenario));
   expect(rows.some((row) => row.k === "error")).toBe(false);
+  // Its own come under the pointer only.
   const feet = rows.filter((row) => row.k === "footer");
-  expect(feet.map((row) => row.buttons?.length ?? 0)).toEqual([0, expect.any(Number)]);
+  expect(feet.map(({ quiet, above }) => ({ quiet, above }))).toEqual([
+    { quiet: true, above: undefined },
+    { quiet: undefined, above: expect.any(Number) },
+  ]);
   expect(feet[1]!.buttons!.length).toBeGreaterThan(0);
 });
 
@@ -516,9 +520,14 @@ test("the lines at an opened server call's cards say which they are, and Raw ope
     expect(raw).toMatchObject({ look: "raw", icon: "code", label: translate("subsession.raw") });
     expect(raw!.open).toBeUndefined();
     await pane.press(raw!.id, raw!.toggle);
-    expect(kinds()).toEqual(["note", "field", "result", "note", "text"]);
+    expect(kinds()).toEqual(["note", "field", "result", "note", "note", "result", "result"]);
     expect(cards()[3]).toMatchObject({ id: raw!.id, look: "raw", open: true });
-    expect(cards()[4]!.text).toStartWith(`\`${tool}\`\n\n**${translate("tools.mcp.request")}**\n\n\`\`\`\n`);
+    const request = { head: translate("tools.mcp.request"), look: "json", text: '{\n  "bed": "north"\n}' };
+    expect(cards().slice(4)).toMatchObject([
+      { look: "name", label: tool },
+      request,
+      { head: translate("tools.mcp.response"), text: "Dry until Friday.", fold: { more: translate("shell.showAll") } },
+    ]);
     await pane.press(raw!.id, raw!.toggle);
     expect(kinds()).toEqual(["note", "field", "result", "note"]);
     expect(cards()[3]!.open).toBeUndefined();
@@ -674,6 +683,29 @@ test("a prompt the reader sends takes the app to the chat's end at once, and onl
   expect(pane.app.batches.slice(before).map(({ sent, ops }) => ({ sent, ops }))).toEqual([{ sent: true, ops: [] }]);
   await pane.press(pane.app.rows[1]!.id);
   expect(pane.app.batches.slice(before + 1).some((batch) => batch.sent)).toBe(false);
+});
+
+test("the app knows whether its list ends where the chat does", async () => {
+  const scenario = busyTurn().build();
+  const pane = await chat(scenario);
+  await pane.at(lastStep(scenario) - 1);
+  expect(pane.app.goesOn).toBe(false);
+  await pane.endsEarly(true);
+  expect(pane.app.goesOn).toBe(true);
+  // Said once, and with every new list.
+  const before = pane.app.batches.length;
+  await pane.at(lastStep(scenario));
+  expect(pane.app.batches.slice(before).some((batch) => batch.goesOn !== undefined)).toBe(false);
+  let lost = false;
+  pane.app.reads = () => {
+    if (lost) return undefined;
+    lost = true;
+    return "lost";
+  };
+  await pane.press(pane.app.rows[1]!.id);
+  expect([lost, pane.app.goesOn]).toEqual([true, true]);
+  await pane.endsEarly(false);
+  expect(pane.app.goesOn).toBe(false);
 });
 
 test("Jump to latest shows by where the app's reader is while the app draws the transcript, and a press goes to it", async () => {

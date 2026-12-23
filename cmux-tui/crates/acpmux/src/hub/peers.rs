@@ -77,7 +77,7 @@ pub(crate) const PEER_LAGGED: &str = "peer_lagged";
 /// (`purged`); None for a summary with no `sessionId`.
 fn remote_row_event(peer: &str, summary: impl Into<PeerRow>, kind: &str) -> Option<HubEvent> {
     let summary: PeerRow = summary.into();
-    let id = summary.session_id().map(str::to_owned)?;
+    let id = summary.session_id().map(SharedSessionId::from)?;
     Some(HubEvent {
         session_id: id,
         record: Arc::new(EventRecord {
@@ -283,12 +283,11 @@ impl Hub {
         peer_token: Option<String>,
         wait: bool,
     ) -> Result<Value, RpcError> {
-        self.add_peer_lending(name, url, token, peer_token, None, wait).await
+        self.add_peer_lending(name, url, token, peer_token, None, None, wait).await
     }
 
-    /// `add_peer`, saying whether this Mac lends the peer its GitHub login (`github_broker.rs`);
-    /// None keeps what a re-add of the same machine had. A re-add of the same machine that says
-    /// it (Add Machine on a peer added before) keeps the saved tokens it does not name.
+    /// `add_peer` with optional GitHub lending and local-socket VM boundary override.
+    #[allow(clippy::too_many_arguments)]
     pub async fn add_peer_lending(
         &self,
         name: &str,
@@ -296,6 +295,7 @@ impl Hub {
         token: Option<String>,
         peer_token: Option<String>,
         github_broker: Option<bool>,
+        vm_boundary: Option<bool>,
         wait: bool,
     ) -> Result<Value, RpcError> {
         crate::session_name::validate(name).map_err(RpcError::invalid_params)?;
@@ -314,10 +314,10 @@ impl Hub {
         let mut cfg = self.config.write().await;
         self.peer_config_gen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let pc = {
-            // A re-add of the same machine keeps the VM boundary its config gave it
-            // (`vm_boundary.rs`); `peer_add` itself never turns it on.
-            let vm_boundary =
-                cfg.peers.get(name).is_some_and(|old| old.url == url && old.vm_boundary);
+            // Explicit `vmBoundary` (unix socket only) sets it; omitted, same-URL re-add keeps it.
+            let vm_boundary = vm_boundary.unwrap_or_else(|| {
+                cfg.peers.get(name).is_some_and(|old| old.url == url && old.vm_boundary)
+            });
             let same = cfg.peers.get(name).filter(|old| old.url == url);
             let (token, peer_token) = match same {
                 Some(old) if github_broker.is_some() => (
@@ -447,8 +447,7 @@ impl Hub {
         }
     }
 
-    /// `_acpmux/peer_add {name, url, token?, peerToken?, githubBroker?, wait?}`: the unix socket
-    /// only (`remote_guard.rs`).
+    /// `_acpmux/peer_add {name, url, token?, peerToken?, githubBroker?, vmBoundary?, wait?}` (unix socket only).
     pub async fn add_peer_from(&self, params: &Value) -> Result<Value, RpcError> {
         let text = |k: &str| params.get(k).and_then(Value::as_str);
         let required =
@@ -458,7 +457,8 @@ impl Hub {
         let peer_token = text("peerToken").map(str::to_owned);
         let wait = params.get("wait").and_then(Value::as_bool).unwrap_or(false);
         let github_broker = params.get("githubBroker").and_then(Value::as_bool);
-        self.add_peer_lending(name, url, token, peer_token, github_broker, wait).await
+        let vm = params.get("vmBoundary").and_then(Value::as_bool);
+        self.add_peer_lending(name, url, token, peer_token, github_broker, vm, wait).await
     }
 
     /// Reconnect a configured peer now (its daemon was restarted), without
@@ -1185,7 +1185,7 @@ impl Hub {
                         };
                         self.save_peer_cache(&peer, generation, false);
                         let _ = self.events.send_remote(HubEvent {
-                            session_id: mux_id.clone(),
+                            session_id: mux_id.as_str().into(),
                             record: Arc::new(EventRecord {
                                 seq,
                                 at: now_ms(),
@@ -1250,7 +1250,7 @@ impl Hub {
                 {
                     let Some(id) = params.get("sessionId").and_then(Value::as_str) else { return };
                     let _ = self.events.send_remote(HubEvent {
-                        session_id: id.to_owned(),
+                        session_id: id.into(),
                         record: Arc::new(EventRecord {
                             seq: 0,
                             at: now_ms(),
@@ -1282,7 +1282,7 @@ impl Hub {
                         .collect();
                     for id in ids {
                         let _ = self.events.send_remote(HubEvent {
-                            session_id: id,
+                            session_id: id.into(),
                             record: Arc::new(EventRecord {
                                 seq: 0,
                                 at: now_ms(),
@@ -1307,7 +1307,7 @@ impl Hub {
                     let Some(id) = params.get("sessionId").and_then(Value::as_str) else { return };
                     let Some(last) = params.get("lastSeq").and_then(Value::as_u64) else { return };
                     let _ = self.events.send_remote(HubEvent {
-                        session_id: id.to_owned(),
+                        session_id: id.into(),
                         record: Arc::new(EventRecord {
                             seq: 0,
                             at: now_ms(),
@@ -1505,7 +1505,7 @@ impl Hub {
                         &record,
                     );
                     let _ = self.events.send_remote(HubEvent {
-                        session_id: id,
+                        session_id: id.into(),
                         record: Arc::new(record),
                         remote: Some(RemoteRef { peer: peer.clone(), summary }),
                         update_line: Default::default(),

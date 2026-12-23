@@ -131,6 +131,7 @@ function useDockHeight(shell: HTMLElement | null | undefined, on: boolean): numb
 }
 
 const UNMEASURED: PaneRoom = { width: 0, side: 0, height: 0 };
+const samePaneRoom = (a: PaneRoom, b: PaneRoom) => a.width === b.width && a.side === b.side && a.height === b.height;
 /// The chat's room, followed as the pane resizes and the side panel changes (`beside`); width 0 until
 /// measured. A resize draws in the frame with the new width (observer runs after layout, before paint;
 /// `flushSync`): plain state drew later, the panel floating over the narrowed transcript ("WHY DOES IT FLICKER").
@@ -138,15 +139,15 @@ function usePaneRoom(shell: HTMLElement | null | undefined, live: boolean, besid
   const [room, setRoom] = useState<PaneRoom>(UNMEASURED);
   useLayoutEffect(() => {
     if (!shell || !live) return;
-    const measure = () => {
-      const next = paneRoom(shell);
-      setRoom((current) =>
-        current.width === next.width && current.side === next.side && current.height === next.height ? current : next,
-      );
-    };
-    measure();
+    let last = paneRoom(shell);
+    setRoom((current) => (samePaneRoom(current, last) ? current : last));
     if (typeof ResizeObserver !== "function") return;
-    const observer = new ResizeObserver(() => flushSync(measure));
+    const observer = new ResizeObserver(() => {
+      const next = paneRoom(shell);
+      if (samePaneRoom(next, last)) return;
+      last = next;
+      flushSync(() => setRoom((current) => (samePaneRoom(current, next) ? current : next)));
+    });
     observer.observe(shell);
     const side = shell.querySelector<HTMLElement>(SIDE_PANEL);
     if (side) observer.observe(side);
