@@ -113,6 +113,8 @@ public final class TerminalScrollProbe {
         public var pictureCleared = false
         /// A rebuild's still is gone and the page shows other rows than it did.
         public var otherRows = false
+        /// The frame on screen was drawn before the viewport it is placed at was asked for.
+        public var olderFrame = false
         /// How far up the rows are drawn from where UIKit has the page (a bounce past the oldest row).
         public var topLift: CGFloat = 0
         /// How far above the bar's bottom edge the scroll indicator's thumb is drawn (negative: below
@@ -219,6 +221,13 @@ public final class TerminalScrollProbe {
     private func trackBuffers(_ sample: Sample) {
         phaseNow = sample.phase.rawValue
         let key = "\(phaseNow)\(flooding ? "+flood" : "")"
+        if sample.olderFrame {
+            olderFrames += 1
+            if olderFramesLog.count < 24 {
+                olderFramesLog.append(String(format: "%.3f %@ [%@] off=%.1f top=%d %@", CACurrentMediaTime() - startedAt, key, step,
+                                             sample.offsetY, sample.presentedTop, sample.note))
+            }
+        }
         if sample.otherRows {
             otherRows += 1
             if otherRowsLog.count < 24 {
@@ -293,6 +302,9 @@ public final class TerminalScrollProbe {
     /// Frames of other rows than the still's after a rebuild.
     private var otherRows = 0
     private var otherRowsLog: [String] = []
+    /// Frames placed at a viewport asked for after they were drawn.
+    private var olderFrames = 0
+    private var olderFramesLog: [String] = []
     private var replaysHeld = 0
 
     /// Whether this replay's count is one from inside it (`midReplayReports`). Not the first
@@ -1128,6 +1140,7 @@ public final class TerminalScrollProbe {
                 "firstRow": ["rests": firstRow.rests, "restFrames": firstRow.restFrames],
                 "jumpRowMissingFrames": jumpRowMissing.frames, "jumpRowBlinks": jumpRowBlinks.frames,
                 "otherRowsAfterRebuild": otherRows, "otherRows": otherRowsLog,
+                "olderFramesShown": olderFrames, "olderFrames": olderFramesLog,
                 "buffers": ["replaced": replacedAges, "commit": commitAges, "pictures": pictures, "log": pictureLog] as [String: Any],
                 "hitched": hitchLog, "trace": traceLog, "followBack": followBackLog, "readerMoved": readerMovedLog, "topGap": topGapLog,
                 "followLag": followLagLog]

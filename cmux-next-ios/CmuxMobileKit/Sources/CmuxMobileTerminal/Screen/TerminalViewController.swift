@@ -538,6 +538,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         if let held = probeHeldRows, freezeView == nil, let now = sample.signatures {
             if CACurrentMediaTime() > held.until { probeHeldRows = nil } else { sample.otherRows = held.rows.shown(by: now, top: presentedTop) == false }
         }
+        // By the order of the draws, whatever its rows look like: a frame from before the viewport it is placed at.
+        sample.olderFrame = !model.isTUI && freezeView == nil && surface.frameOrder.shows(viewportAt: presentedTop) == .no
         // The pixels on screen now against the ones the frame was placed by.
         sample.drawsSinceShown = surface.drawsSinceShown
         if let placedRows = presentedRows, let now = sample.signatures {
@@ -2566,6 +2568,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         scroll.shiftRows(by: -rows)
         presentedTop -= rows
         heldRows?.shift(by: -rows)
+        surface.frameOrder.shiftRows(by: -rows)
         #if DEBUG
         probeHeldRows?.rows.top -= rows
         #endif
@@ -2878,6 +2881,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         placedSinceHold = false
         // (Found by their text: counted from the end they can be other rows.)
         if found == "by text" { heldRowsMoved(by: rowShift) } else { heldRows = nil }
+        rowsPlaced()
         rebuildTouched = false
         measured("place-measure") { updateDocument() }
         placingRebuild = false
@@ -3171,6 +3175,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                        anchor.row, screen?.count ?? -1, total)
         #endif
         if let held = heldRows { heldRowsMoved(by: anchor.row - held.readerRow) }
+        rowsPlaced()
         scroll.restoreReading(anchor)
         restoredMark = (placed, anchor)
     }
@@ -3560,7 +3565,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // drawn over). A place still waited for is not the one on screen.
         heldRows = nil
         if !model.isTUI, pendingRestore == nil, let reader = readingAnchor(), let shown = presentedRows {
-            let settled = scrollbar.total - surface.grid.rows - presentedTop
+            let settled = scrollbar.total - (feedHostRows ?? surface.grid.rows) - presentedTop
             heldRows = HeldRows(rows: TerminalHeldRows(rows: Array(shown.prefix(max(0, settled))), top: presentedTop),
                                 readerRow: reader.row, columns: surface.grid.columns)
         }
@@ -3671,6 +3676,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         freezeBatches = 0
         holdAwaitsReset = false
         heldRows = nil
+        olderFrames = .none
     }
 
     /// The app left (false) or is coming back to (true) the foreground.
@@ -4216,6 +4222,13 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         #if DEBUG
         if TerminalScrollProbe.shared != nil, placeDebug.count < 200 { placeDebug += " \(presentedTop)>\(placesFromReport ? scrollbar.offset : top)\(presentDebug.isEmpty ? "" : "(\(presentDebug))")" }
         #endif
+        // One of other rows than the still's stays where it was, and the still over it.
+        let older = !placesFromReport && frameIsOlder(thanPlaceAt: top, rows: presentedRows)
+        if older {
+            top = presentedTop
+            presentedRows = nil
+            steadyViewport = nil
+        }
         place(atRow: placesFromReport ? scrollbar.offset : top)
         // Jump to bottom from far up waits for this frame: the page moves to it in the same
         // transaction (moved on the next display tick, the reader's rows were blank for a frame).
@@ -4225,8 +4238,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // only once the frame just placed covers the rows the page shows
         // (qa11 wt-read2-a: a frame of the end released it over the
         // reader's rows, one black frame).
-        // A frame of other rows than the still's was drawn before the viewport moved to them.
-        if freezeView != nil, !frameIsOlderThanPlace() {
+        if freezeView != nil, !older {
             placedSinceHold = true
             if heldFrameMayGo() { unfreeze() }
         }
@@ -4242,8 +4254,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         let columns: Int
         /// When the rows got their numbers in the rebuilt mirror (nil: not yet).
         var placedAt: CFTimeInterval?
-        /// A frame of other rows came since.
-        var turnedDown = false
 
         mutating func shift(by count: Int) {
             rows.top += count
@@ -4261,44 +4271,64 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             return
         }
         heldRows?.shift(by: shift)
-        let now = CACurrentMediaTime()
-        heldRows?.placedAt = now
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.heldRowsWait) { [weak self] in
-            guard let self, self.heldRows?.placedAt == now else { return }
-            self.heldRowsUnproven()
-        }
+        heldRows?.placedAt = CACurrentMediaTime()
         #if DEBUG
         probeHeldRows = heldRows.map { ($0.rows, CACurrentMediaTime() + 1) }
+        #endif
+    }
+
+    /// A rebuild's rows have their numbers: what was asked for before names other rows, and the
+    /// viewport of the page is asked for next.
+    private func rowsPlaced() {
+        surface.frameOrder.forgetAsks()
+        olderFrames = .none
+        #if DEBUG
         benchReportsFirst()
         #endif
     }
 
-    /// How long a still waits for a frame that shows its rows once they are placed, seconds. (Rows
-    /// that changed with the rebuild, a theme or a selection gone, are never shown again.)
-    private static let heldRowsWait: CFTimeInterval = 0.15
+    /// Frames from before the still's rows were asked for: none so far, one since `since`, or waited for long enough.
+    private enum OlderFrames: Equatable { case none, since(CFTimeInterval), waited }
+    private var olderFrames = OlderFrames.none
+    /// How long a still waits for the next frame after one of those, seconds.
+    private static let olderFrameWait: CFTimeInterval = 0.15
 
-    /// The frame just placed shows other rows than the still over it. Ghostty reports a viewport as
-    /// it begins to draw it, so a frame drawn before the move to the reader's rows, still in the GPU
-    /// then, is presented behind the report of that move and taken for theirs: a reader 12,500
-    /// rows up saw the newest rows for a frame, and their Jump to bottom went with it.
-    private func frameIsOlderThanPlace() -> Bool {
-        guard let held = heldRows, held.placedAt != nil, let rows = presentedRows,
-              held.rows.shown(by: rows, top: presentedTop) == false else { return false }
+    /// The frame on screen is about to be placed at `top` under a still, and does not show those rows.
+    /// Ghostty reports a viewport as it draws it, so a frame drawn before the move to the reader's
+    /// rows, still in the GPU then, is presented behind the report of that move and was taken for
+    /// theirs: a reader 12,500 rows up saw the newest rows for a frame, and their Jump to bottom
+    /// went with it. Told by the order of the draws, not by the report (`TerminalFrameOrder`); the
+    /// first frame drawn after the request can be of either, and is told by the still's rows.
+    private func frameIsOlder(thanPlaceAt top: Int, rows: [UInt64]?) -> Bool {
+        guard freezeView != nil, olderFrames != .waited else { return false }
+        let sameRows = heldRows?.placedAt == nil ? nil : rows.flatMap { heldRows?.rows.shown(by: $0, top: top) }
+        let older = switch surface.frameOrder.shows(viewportAt: top) {
+        case .yes: false
+        case .no: true
+        case .unsure: sameRows != true
+        case nil: sameRows == false
+        }
+        guard older else {
+            olderFrames = .none
+            return false
+        }
         probeCount("held-frame-older")
-        heldRows?.turnedDown = true
-        // Not the rows it was placed at: the next frame is placed by the report, not by these.
-        presentedRows = nil
-        steadyViewport = nil
-        placedSinceHold = false
+        if olderFrames == .none {
+            let now = CACurrentMediaTime()
+            olderFrames = .since(now)
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.olderFrameWait) { [weak self] in
+                guard let self, self.olderFrames == .since(now) else { return }
+                self.olderFramesWaited()
+            }
+        }
         surface.setNeedsTerminalDraw()
         return true
     }
 
-    /// No frame showed the still's rows in time: the still goes by the report, as one of no known rows does.
-    private func heldRowsUnproven() {
-        let turnedDown = heldRows?.turnedDown == true
-        heldRows = nil
-        guard turnedDown, freezeView != nil, !model.isTUI, cell.height > 0 else { return }
+    /// No frame of the still's rows in time (Ghostty had nothing new to draw): the still goes by the report.
+    private func olderFramesWaited() {
+        olderFrames = .waited
+        guard freezeView != nil, !model.isTUI, cell.height > 0 else { return }
         probeCount("held-frame-unproven")
         placeFrameAgain(visible: visibleRowRange)
         placedSinceHold = true
@@ -4317,11 +4347,11 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     private func benchReportsFirst() {
         guard TerminalScrollProbe.shared?.reportsFirst == true else { return }
         benchReportsWait = true
+        probeCount("bench-report-first")
         surface.scrollsAreLate { [weak self] row in
             guard let self else { return }
             self.scrollbar.offset = row
             self.viewportTracker.report()
-            self.probeCount("bench-report-first")
         } then: { [weak self] in self?.benchReportsWait = false }
     }
     #endif
