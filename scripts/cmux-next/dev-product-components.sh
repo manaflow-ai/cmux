@@ -128,6 +128,11 @@ cmd_start() {
   ensure_rust_toolchain "$toolchain" --profile minimal >/dev/null
   ensure_rust_targets --toolchain "$toolchain" aarch64-apple-darwin >/dev/null
   (cd cmux-next-ios/rust && ensure_rust_targets aarch64-apple-darwin >/dev/null)
+  if [[ -f "$root/scripts/lib/helper-caches.sh" ]]; then
+    # shellcheck source=scripts/lib/helper-caches.sh
+    source "$root/scripts/lib/helper-caches.sh"
+    cmux_export_shared_helper_caches
+  fi
   local builds="$state/builds"
   mkdir -p "$builds"
   python3 scripts/ci/background_build.py start --state "$builds" optchat-chief -- \

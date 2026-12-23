@@ -507,8 +507,19 @@ inputs = [
   "scripts/ci/gh_expressions.py",
   "scripts/ci/one_linux_label.py",
   "scripts/ci/repair-nightly-appcast-content-types.py",
+  # Helper scripts invoked by scripts/ci/cmux-machine-channel-point.sh (Wave 16 false-hit closure).
+  "scripts/cmux-next/web-ota-pointer.py",
+  "scripts/ci/cmux_tui_tree_key.py",
+  "scripts/ci/timeout.sh",
+  "scripts/ci/protocol_skew_check.py",
 ]
 run = '''
+# Isolate tests from runner-host ~/.cache/glaeda/gh/budget.json and shared RUNNER_TEMP/gh-budget-wait state.
+r2_tmp="$(mktemp -d)"
+trap 'rm -rf "$r2_tmp"' EXIT
+export GLAEDA_GH_DIR="$r2_tmp/glaeda-gh"
+export RUNNER_TEMP="$r2_tmp/runner-temp"
+mkdir -p "$GLAEDA_GH_DIR" "$RUNNER_TEMP"
 bash tests/test_ci_r2_upload_python.sh
 python3 tests/test_github_release_publication.py
 # finalize-release.py runs only at real publish time; at least prove it loads.
@@ -1305,7 +1316,11 @@ timeout = 300
 title = "mux bun test"
 about = "the mux brain host's bun test suite (mux/), on its frozen lockfile"
 needs = ["bun"]
-inputs = ["mux/**"]
+inputs = [
+  "mux/**",
+  "cmux-tui/crates/cmux-agent-pane-policy/tests/cases/environment.json",
+  "scripts/ci/ensure-bun.sh",
+]
 run = '''
 cd mux
 flock "$CI_TOOLS/bun-install.lock" bun install --frozen-lockfile
@@ -4042,6 +4057,7 @@ inputs = [
   "cmux-tui/crates/acpmux/src/store/cold_segments/*",
   "cmux-tui/crates/acpmux/src/store/journal_store/*",
   "cmux-tui/crates/acpmux/src/stress/*",
+  "cmux-tui/crates/acpmux/src/subsession_worktree/*",
   "cmux-tui/crates/acpmux/src/subscription_store/*",
   "cmux-tui/crates/acpmux/src/subscriptions/*",
   "cmux-tui/crates/acpmux/src/subscriptions/openrouter/*",
@@ -4058,6 +4074,7 @@ inputs = [
   "cmux-tui/crates/acpmux/tests/*",
   "cmux-tui/crates/acpmux/tests/agent_host/*",
   "cmux-tui/crates/acpmux/tests/auto_journey/*",
+  "cmux-tui/crates/acpmux/tests/person_allow/*",
   "cmux-tui/crates/acpmux/tests/auto_machine/*",
   "cmux-tui/crates/acpmux/tests/auto_session/*",
   "cmux-tui/crates/acpmux/tests/deny_tests/*",
@@ -4239,6 +4256,7 @@ inputs = [
   "cmux-tui/crates/cmux-tui-core/src/terminal_host_runtime/sys/windows/*",
   "cmux-tui/crates/cmux-tui-core/src/terminal_host_runtime/unix/*",
   "cmux-tui/crates/cmux-tui-core/src/terminal_host_runtime/unix/tests/*",
+  "cmux-tui/crates/cmux-tui-core/src/terminal_metadata/*",
   "cmux-tui/crates/cmux-tui-core/src/tool_packs/*",
   "cmux-tui/crates/cmux-tui-core/src/tree_wire/*",
   "cmux-tui/crates/cmux-tui-core/src/workspace_registry/*",
@@ -5099,8 +5117,8 @@ inputs = [
 ignore = ["**/*.md"]
 run = '''
 root="$PWD"
-out="${RUNNER_TEMP:-$CI_TOOLS}/matrix"
-mkdir -p "$out"
+out="$(mktemp -d "${RUNNER_TEMP:-$CI_TOOLS}/matrix.XXXXXX")"
+trap 'rm -rf "$out"' EXIT
 export CARGO_TERM_COLOR=never CARGO_INCREMENTAL=0 CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120
 [ -f "$root/scripts/ci/cargo-mem-env.sh" ] && source "$root/scripts/ci/cargo-mem-env.sh"
 cd cmux-next-ios/rust

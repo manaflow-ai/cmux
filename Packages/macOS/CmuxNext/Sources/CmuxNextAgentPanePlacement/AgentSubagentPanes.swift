@@ -43,14 +43,53 @@ public final class AgentSubagentPanes {
 
     public init() {}
 
+    /// Maximum cached per-session trackers before oldest idle trackers evict.
+    public static let maxSessions = 512
+    private static var touchClock: UInt64 = 0
     private static var sessions: [String: AgentSubagentPanes] = [:]
+    private var lastTouch: UInt64 = 0
+    private var lastIsOpen: ((String) -> Bool)?
+
+    private func touch() {
+        Self.touchClock &+= 1
+        lastTouch = Self.touchClock
+    }
 
     /// The tracker identified by `id` (the app scopes this to the acpmux session and source chat).
     public static func session(_ id: String) -> AgentSubagentPanes {
-        if let panes = sessions[id] { return panes }
+        if let panes = sessions[id] {
+            panes.touch()
+            return panes
+        }
+        evictIdleSessionsIfNeeded()
         let panes = AgentSubagentPanes()
+        panes.touch()
         sessions[id] = panes
         return panes
+    }
+
+    private static func evictIdleSessionsIfNeeded() {
+        guard sessions.count >= maxSessions else { return }
+        var spent: [(key: String, touch: UInt64)] = []
+        var idle: [(key: String, touch: UInt64)] = []
+        for (key, panes) in sessions {
+            guard panes.opening == nil, panes.queue.isEmpty else { continue }
+            if let isOpen = panes.lastIsOpen { panes.prune(isOpen) }
+            if panes.tabs.isEmpty {
+                spent.append((key, panes.lastTouch))
+            } else {
+                idle.append((key, panes.lastTouch))
+            }
+        }
+        let target = maxSessions - 1
+        for entry in spent.sorted(by: { $0.touch < $1.touch }) {
+            guard sessions.count > target else { return }
+            sessions[entry.key] = nil
+        }
+        for entry in idle.sorted(by: { $0.touch < $1.touch }) {
+            guard sessions.count > target else { return }
+            sessions[entry.key] = nil
+        }
     }
 
     /// The open tab of subagent `agent`; `isOpen` says whether a tab key still exists.
@@ -155,6 +194,8 @@ public final class AgentSubagentPanes {
     /// focus throughout. `asked` (default: `focus`): the person asked for it; an open nobody asked for skips a
     /// subagent this chat already showed, and hands its turn to the next waiting request. False when nothing opened.
     public func open(_ agent: String, focus: Bool, asked: Bool? = nil, chat: String, hooks: Hooks) -> Bool {
+        lastIsOpen = hooks.isOpen
+        touch()
         if let open = tab(for: agent, isOpen: hooks.isOpen) {
             // Every open shows the subagent in its tab, not only that tab: its page may show the chat by now (Escape,
             // a page built again), and a focus alone left the click looking like it did nothing (Leo, 2026-12-08: "me

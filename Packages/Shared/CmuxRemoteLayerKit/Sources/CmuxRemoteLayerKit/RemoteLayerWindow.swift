@@ -42,7 +42,7 @@ public final class RemoteLayerApplication: NSApplication {
     @discardableResult
     static func adopt(_ app: NSApplication) -> Bool {
         if app is RemoteLayerApplication { return true }
-        guard object_getClass(app) == NSApplication.self else { return false }
+        guard object_getClass(app) == NSApplication.self else { return adoptObserved(app) }
         object_setClass(app, RemoteLayerApplication.self)
         return true
     }

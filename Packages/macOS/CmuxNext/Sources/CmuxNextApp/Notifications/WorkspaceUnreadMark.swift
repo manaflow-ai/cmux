@@ -11,7 +11,8 @@ enum WorkspaceUnreadMark {
     typealias Sent = (marked: Bool, at: ContinuousClock.Instant)
 
     /// The value last sent per workspace id.
-    private static var sent: [String: Sent] = [:]
+    private(set) static var sent: [String: Sent] = [:]
+    static let maxSentEntries = 256
 
     /// How long a throttled send counts as in flight. Typing asks for a clear
     /// on every keystroke until the echo lands; this sends one.
@@ -43,6 +44,18 @@ enum WorkspaceUnreadMark {
             guard let key = workspace.key, needsSend(marked, workspace.markedUnread, last: sent[workspace.id], throttled: throttled, now: now) else { continue }
             sent[workspace.id] = (marked, now)
             daemon.send("set-workspace-metadata") { _ = try await $0.setWorkspaceMetadata(key, markedUnread: marked) }
+        }
+        pruneSent(now: now)
+    }
+
+    static func pruneSent(now: ContinuousClock.Instant) {
+        guard sent.count > maxSentEntries else { return }
+        sent = sent.filter { now - $0.value.at < echoWindow }
+        if sent.count > maxSentEntries {
+            let overflow = sent.count - maxSentEntries
+            for key in sent.sorted(by: { $0.value.at < $1.value.at }).prefix(overflow).map(\.key) {
+                sent[key] = nil
+            }
         }
     }
 
