@@ -3453,6 +3453,197 @@
    }
   }
  ],
+ "prompts": [
+  {
+   "name": "a link in its words",
+   "text": "Read https://example.com/almanac first.",
+   "row": {
+    "id": "a link in its words",
+    "v": 0,
+    "k": "prompt",
+    "md": [
+     {
+      "b": "w",
+      "i": [
+       "Read ",
+       {
+        "t": "https://example.com/almanac",
+        "chip": "web",
+        "href": "https://example.com/almanac"
+       },
+       " first."
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a picture in its words",
+   "text": "Paint the gate and the shed.",
+   "row": {
+    "id": "a picture in its words",
+    "v": 0,
+    "k": "prompt",
+    "md": [
+     {
+      "b": "w",
+      "i": [
+       "Paint the gate ",
+       {
+        "t": "",
+        "piece": {
+         "p": "pic",
+         "id": "gate",
+         "w": 213,
+         "h": 160,
+         "label": "gate.png",
+         "press": "pic:gate"
+        }
+       },
+       " and the shed."
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a picture by its Markdown",
+   "text": "Plant **these** beds:",
+   "row": {
+    "id": "a picture by its Markdown",
+    "v": 0,
+    "k": "prompt",
+    "md": [
+     {
+      "b": "p",
+      "i": [
+       "Plant ",
+       {
+        "t": "these",
+        "f": 1
+       },
+       " beds:"
+      ]
+     },
+     {
+      "b": "w",
+      "i": [
+       {
+        "t": "",
+        "piece": {
+         "p": "pic",
+         "id": "beds",
+         "w": 480,
+         "h": 120,
+         "label": "beds.png",
+         "press": "pic:beds"
+        }
+       },
+       "before June."
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "pictures beside its words",
+   "text": "Which is better?",
+   "row": {
+    "id": "pictures beside its words",
+    "v": 0,
+    "k": "prompt",
+    "md": [
+     {
+      "b": "w",
+      "i": "Which is better?"
+     },
+     {
+      "b": "strip",
+      "look": "images",
+      "pieces": [
+       {
+        "p": "pic",
+        "id": "gate",
+        "w": 213,
+        "h": 160,
+        "label": "gate.png",
+        "press": "pic:gate"
+       },
+       {
+        "p": "pic",
+        "id": "beds",
+        "w": 480,
+        "h": 120,
+        "label": "beds.png",
+        "press": "pic:beds"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "pictures and no words",
+   "text": "",
+   "row": {
+    "id": "pictures and no words",
+    "v": 0,
+    "k": "prompt",
+    "over": [
+     {
+      "look": "placed",
+      "pieces": [
+       {
+        "p": "pic",
+        "id": "gate",
+        "w": 213,
+        "h": 160,
+        "label": "gate.png",
+        "press": "pic:gate"
+       },
+       {
+        "p": "pic",
+        "id": "beds",
+        "w": 480,
+        "h": 120,
+        "label": "beds.png",
+        "press": "pic:beds"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a picture of no known size",
+   "text": "What is this?",
+   "row": {
+    "id": "a picture of no known size",
+    "v": 0,
+    "k": "prompt",
+    "md": [
+     {
+      "b": "w",
+      "i": "What is this?"
+     },
+     {
+      "b": "strip",
+      "look": "images",
+      "pieces": [
+       {
+        "p": "pic",
+        "id": "shed",
+        "w": 160,
+        "h": 160,
+        "label": "shed.png",
+        "press": "pic:shed"
+       }
+      ]
+     }
+    ]
+   }
+  }
+ ],
  "stream": {
   "posts": [
    {
@@ -3470,8 +3661,8 @@
         "id": "user-1",
         "v": 0,
         "k": "prompt",
-        "text": "What is the plan?",
-        "seq": 1
+        "seq": 1,
+        "text": "What is the plan?"
        },
        {
         "id": "worked-user-1",
@@ -3855,8 +4046,8 @@
     "id": "user-1",
     "v": 0,
     "k": "prompt",
-    "text": "What is the plan?",
-    "seq": 1
+    "seq": 1,
+    "text": "What is the plan?"
    },
    {
     "id": "worked-user-1",

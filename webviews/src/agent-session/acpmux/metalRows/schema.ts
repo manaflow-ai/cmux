@@ -3,7 +3,7 @@
 // transcript's. The app keeps the same ordered list, so an op is a place in it. Its Swift reader is
 // CmuxNextAgentPane `MetalTranscript/AgentPaneMetalPageRow.swift`.
 
-import type { MetalBlock } from "./md/schema";
+import type { MetalBand, MetalBlock } from "./md/schema";
 
 /** The page's one call of the native host for these rows (`postNative`). */
 export const METAL_ROWS_OP = "pane.metalRows";
@@ -20,7 +20,8 @@ export type MetalClock = {
 export type MetalButton = { id: string; label: string; icon?: string; primary?: true; disabled?: true };
 
 /**
- * - `prompt`: the person's bubble; `date` is the timestamp line over it. With `fold`, one taller than 20 lines shows them,
+ * - `prompt`: the person's bubble; `date` is the timestamp line over it, `over` what it sent, between them. No `text` and no
+ *   `md`: there is no bubble. With `fold`, one taller than 20 lines shows them,
  *   the last one fading out, until it is open (`toggle`).
  * - `text`: Markdown (a reply). Its `md` is what is drawn; `text` is its source, for an app that asks no `md`.
  * - `line`: one quiet line (a call, a group, a run, a thought); opened, `text` is under it, or its
@@ -74,8 +75,10 @@ export type MetalRow = {
   /** In an opened edits group: 16 px in, a hairline at its left (conversation.css `.cv-tool-group`). */
   inset?: true;
   text?: string;
-  /** Its Markdown as drawn, in place of `text`: a `text`, a `body`, or a `prompt` written in Markdown. */
+  /** Its Markdown as drawn, in place of `text`: a `text`, a `body`, or a `prompt` with more than plain words. */
   md?: MetalBlock[];
+  /** Over a `prompt`'s bubble, at its right edge, top to bottom. */
+  over?: MetalBand[];
   /** Something in `md` is drawn without an answer the page has not asked for: `near` (press.ts) asks. */
   asks?: true;
   label?: string;
@@ -162,6 +165,16 @@ export type MetalInk = {
   runs: number[];
 };
 
+/** A picture's bytes, for an ask (`{pics: [ID]}`) or once the reader tried again. It changes no row. */
+export type MetalPic = {
+  id: string;
+  /** Its natural size in pixels, 0 when it is not known. */
+  w: number;
+  h: number;
+  /** A data URL of it, at most twice the size a prompt's is drawn at; without it, it cannot be read. */
+  data?: string;
+};
+
 export type MetalBatch = {
   /** The chat. */
   s: string;
@@ -176,8 +189,9 @@ export type MetalBatch = {
   ops: MetalOp[];
   /** The reader sent a prompt since the last batch: the app goes to the chat's end, even from far up. */
   sent?: true;
-  /** Colours the app asked for; a batch may have nothing else. */
+  /** Colours and pictures the app asked for; a batch may have nothing else. */
   ink?: MetalInk[];
+  pics?: MetalPic[];
 };
 
 export type MetalReply = { resync?: boolean };

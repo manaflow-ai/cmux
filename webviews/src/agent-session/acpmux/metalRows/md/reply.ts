@@ -14,10 +14,16 @@ import {
 } from "../../conversation/markdownModel";
 import { ReplyScan } from "../../conversation/replyScan";
 import { readBlock } from "./blocks";
+import { readBand, readLine, type PromptBand, type PromptContent, type PromptLine } from "./prompt";
 import { Reading, type MarkdownEnv } from "./reading";
-import type { MetalBlock } from "./schema";
+import type { MetalBand, MetalBlock } from "./schema";
 
-export type ReplySource = DrawnMarkdown & { env: MarkdownEnv };
+/** Markdown, or a prompt's `content`, of which `text` is what a copy writes. */
+export type Source = DrawnMarkdown & { content?: PromptContent };
+export type ReplySource = Source & { env: MarkdownEnv };
+
+/** A block to read; a part of a prompt has its own options and folders. */
+type Placed = { block: MdBlock | PromptLine | PromptBand; opts?: InlineOptions; folders?: string };
 
 type Read = { out: MetalBlock[]; reading: Reading; opts: InlineOptions; arriving: boolean; folders: string };
 
@@ -26,6 +32,7 @@ const sameOptions = (a: WordOptions, b: WordOptions) =>
 
 const same = (a: ReplySource, b: ReplySource) =>
   a.text === b.text &&
+  a.content === b.content &&
   a.streaming === b.streaming &&
   a.messageAt === b.messageAt &&
   a.plain === b.plain &&
@@ -37,16 +44,18 @@ const same = (a: ReplySource, b: ReplySource) =>
 export class Reply {
   /** Its blocks as they stand; undefined until all were read once. */
   md: MetalBlock[] | undefined;
+  /** What a prompt has over its bubble. */
+  over: MetalBand[] = [];
   /** The app says the reader is near it: what it does without is asked for at once. */
   near = false;
   private source: ReplySource | undefined;
   private parser: IncrementalMarkdown | undefined;
   private scan: ReplyScan | undefined;
-  private blocks: readonly KeyedBlock[] = [];
+  private blocks: readonly Placed[] = [];
   private opts: { key: string; value: InlineOptions } | undefined;
   private folders = "";
-  private kept = new Map<MdBlock, Read>();
-  private next: Map<MdBlock, Read> | undefined;
+  private kept = new Map<Placed["block"], Read>();
+  private next: Map<Placed["block"], Read> | undefined;
 
   /** `row`: the transcript row it is in. */
   constructor(readonly row: string) {}
@@ -55,14 +64,12 @@ export class Reply {
   read(source: ReplySource, over: () => boolean): boolean {
     if (this.md && this.source && same(this.source, source) && this.stands) return true;
     if (!this.next || !this.source || !same(this.source, source)) this.begin(source);
-    const { blocks, folders } = this;
-    const opts = this.opts!.value;
+    const { blocks } = this;
     const next = this.next!;
     const last = blocks.length - 1;
-    const at = folders ? folders.split("\n") : [];
     let done = 0;
     for (let index = next.size; index < blocks.length; index += 1) {
-      const { block } = blocks[index]!;
+      const { block, opts = this.opts!.value, folders = this.folders } = blocks[index]!;
       const arriving = source.streaming && index === last;
       const held = this.kept.get(block);
       if (held && held.opts === opts && held.arriving === arriving && held.folders === folders && held.reading.stands) {
@@ -74,12 +81,14 @@ export class Reply {
       done += 1;
       const reading = new Reading(source.env, source.place);
       const open = arriving && block.type === "code" && block.open === true;
-      const out = readBlock(block, {
-        opts,
-        at: { reading, folders: at, f: 0 },
-        stage: open ? "open" : source.plain ? "plain" : "final",
-        arriving,
-      });
+      const at = { reading, folders: folders ? folders.split("\n") : [], f: 0 };
+      const stage = open ? "open" : source.plain ? "plain" : "final";
+      const out =
+        block.type === "line"
+          ? [readLine(block, at)]
+          : block.type === "band"
+            ? readBand(block, at)
+            : readBlock(block, { opts, at, stage, arriving });
       next.set(block, { out, reading, opts, arriving, folders });
       if (this.near) ask(reading);
     }
@@ -135,25 +144,28 @@ export class Reply {
     const parsed =
       this.blocks.length > 0 &&
       old?.text === text &&
+      old.content === source.content &&
+      (!source.content || sameOptions(old.options, options)) &&
       old.streaming === streaming &&
       old.messageAt === messageAt &&
       old.options.commonmark === options.commonmark;
     const noteIds = parsed ? this.opts!.key : this.parse(source);
     if (this.opts?.key !== noteIds || !old || !sameOptions(old.options, options))
-      this.opts = {
-        key: noteIds,
-        value: markdownOptions({
-          ...options,
-          noteIds,
-          notePrefix: "",
-          overBudget: dataUrlsOverBudget(text.length > MAX_REPLY_DATA_URLS ? text : ""),
-        }),
-      };
+      this.opts = { key: noteIds, value: optionsOf(text, noteIds, options) };
     this.next = new Map();
   }
 
   /** Parses its text into blocks; the ids of its footnotes, in order. */
-  private parse({ text, streaming, messageAt, options }: ReplySource): string {
+  private parse({ text, content, streaming, messageAt, options }: ReplySource): string {
+    if (content) {
+      this.blocks = content.flatMap((part): Placed[] => {
+        if (part.type !== "markdown") return [{ block: part }];
+        const opts = optionsOf(part.text, footnoteOrder(part.text).join(" "), { ...options, skills: part.skills });
+        const folders = replyFolders(part.text).join("\n");
+        return parseMarkdown(part.text, { messageAt, commonmark: true }).map((block) => ({ block, opts, folders }));
+      });
+      return "";
+    }
     if (options.commonmark) this.blocks = keyed(parseMarkdown(text, { messageAt, commonmark: true }));
     else if (streaming || this.parser) {
       this.parser ??= new IncrementalMarkdown();
@@ -181,21 +193,40 @@ export class Reply {
   /** The blocks in their drawn order: the footnotes are one, at the end. */
   private joined(): MetalBlock[] {
     const out: MetalBlock[] = [];
-    const notes: MdBlock[] = [];
-    for (const { block } of this.blocks)
-      if (block.type === "footnote") notes.push(block);
-      else for (const one of this.kept.get(block)!.out) out.push(one);
-    if (!notes.length) return out;
-    const opts = this.opts!.value;
-    notes.sort((a, b) => noteRank(a, opts) - noteRank(b, opts));
-    const items = notes.flatMap((note) => this.kept.get(note)!.out.flatMap((one) => (one.b === "f" ? one.items : [])));
-    out.push({ b: "f", items });
+    let notes: MdBlock[] = [];
+    this.over = [];
+    this.blocks.forEach(({ block, opts = this.opts!.value }, at) => {
+      const read = this.kept.get(block)!.out;
+      if (block.type === "band" && block.over) this.over.push(...bandsOf(read));
+      else if (block.type === "footnote") notes.push(block);
+      else out.push(...read);
+      const next = this.blocks[at + 1];
+      // They are under the reply, or a prompt's Markdown part, they are written in.
+      if (!notes.length || (next && next.opts === this.blocks[at]!.opts)) return;
+      notes.sort((a, b) => noteRank(a, opts) - noteRank(b, opts));
+      const items = notes.flatMap((note) =>
+        this.kept.get(note)!.out.flatMap((one) => (one.b === "f" ? one.items : [])),
+      );
+      out.push({ b: "f", items });
+      notes = [];
+    });
     return out;
   }
 }
 
 const keyed = (blocks: readonly MdBlock[]): KeyedBlock[] =>
   blocks.map((block, index) => ({ key: String(index), block }));
+
+const optionsOf = (text: string, noteIds: string, options: WordOptions): InlineOptions =>
+  markdownOptions({
+    ...options,
+    noteIds,
+    notePrefix: "",
+    overBudget: dataUrlsOverBudget(text.length > MAX_REPLY_DATA_URLS ? text : ""),
+  });
+
+const bandsOf = (read: readonly MetalBlock[]): MetalBand[] =>
+  read.flatMap((one) => (one.b === "strip" ? [{ look: one.look, pieces: one.pieces }] : []));
 
 function ask(reading: Reading): void {
   for (const one of reading.asks.splice(0)) one();

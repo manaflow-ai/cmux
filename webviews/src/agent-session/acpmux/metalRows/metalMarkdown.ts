@@ -16,12 +16,14 @@ import { fileKindIcon } from "../chips/fileKindIcon.experiment";
 import { useExperimentArm } from "../../../experiments/useExperimentArm";
 import { useT } from "../i18n";
 import type { AcpmuxRow } from "../model";
+import { useComposerSettings } from "../composerSettings";
 import { NO_MENTIONS, useStartedMentions, type StartedMentions } from "../started/startedSessionCardModel";
 import { SessionHoverContext } from "../started/sessionHoverCardModel";
 import { SubsessionContext } from "../subagents/subsessions";
 import { drawnReferences } from "../transcript/drawnReferences";
 import { metalMarkdownAsked, subscribeMetalRows } from "./asked";
 import type { MetalEnv, MetalMarkdown } from "./drawn";
+import type { Pictures } from "./pictures";
 import { promptWords } from "./promptWords";
 
 type Props = {
@@ -50,7 +52,10 @@ const helpersKey = (helpers: HelperLinkIndex) =>
   ]);
 
 /// The Markdown half of the rows' environment; `markdown` is undefined while the app asks for none.
-export function useMetalMarkdown(props: Props): Pick<MetalEnv, "markdown" | "scopeAt" | "references" | "repositoryAt"> {
+export function useMetalMarkdown(
+  props: Props,
+  pictures: Pictures,
+): Pick<MetalEnv, "markdown" | "scopeAt" | "references" | "repositoryAt"> {
   const { rows, sessionId, githubRepository, fallbackRepository } = props;
   const asked = useSyncExternalStore(subscribeMetalRows, metalMarkdownAsked, () => false);
   const t = useT();
@@ -63,6 +68,7 @@ export function useMetalMarkdown(props: Props): Pick<MetalEnv, "markdown" | "sco
   const iconArm = useExperimentArm(fileKindIcon);
   const fileIcon = useContext(FileKindIconArmContext) ?? iconArm;
   const skills = useContext(SkillWordsContext);
+  const view = useComposerSettings().attachmentView;
   const mentions = useStartedMentions();
   const links = useHelperLinks();
   const [kept] = useState(() => ({ started: new Kept<StartedMentions>(), helpers: new Kept<HelperLinkIndex>() }));
@@ -82,11 +88,11 @@ export function useMetalMarkdown(props: Props): Pick<MetalEnv, "markdown" | "sco
       helpers: helpers === NO_HELPER_LINKS ? undefined : helpers,
     };
     return {
-      env: { t, readOnly, subsessions, sessions, opensPanel, fileIcon },
+      env: { t, readOnly, subsessions, sessions, opensPanel, fileIcon, pictures },
       reply,
-      prompt: (row) => promptWords(row, t, skills, reply),
+      prompt: (row) => promptWords(row, { t, skills, links: reply, view }),
     };
-  }, [asked, t, readOnly, subsessions, sessions, opensPanel, fileIcon, started, helpers, skills]);
+  }, [asked, t, readOnly, subsessions, sessions, opensPanel, fileIcon, pictures, started, helpers, skills, view]);
   const repositories = useRowRepositories(rows, githubRepository, fallbackRepository);
   return useMemo(
     () => ({

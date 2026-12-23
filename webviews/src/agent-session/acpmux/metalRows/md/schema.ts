@@ -34,6 +34,8 @@ export type MetalSpan =
       at?: number;
       /** A picture in the middle of a line. */
       pic?: MetalPicture;
+      /** What a prompt has at this place in its words; `t` is "". */
+      piece?: MetalPiece;
     };
 
 /** A string when all of it is plain. */
@@ -82,6 +84,34 @@ export type MetalPicture = {
   press?: string;
 };
 
+/**
+ * Something sent with a prompt. `w`, `h`: the box it is drawn in, in points; a narrower line shows it smaller, whole.
+ * - `pic`: a picture, whose bytes the app asks for by `id`. `label` is its tooltip, `press` opens the page's viewer on it.
+ *   `failed`: it cannot be drawn, `label` says so in its box, and `word` tries again (`press`) when that can help.
+ */
+export type MetalPiece = {
+  p: "pic";
+  id: string;
+  w: number;
+  h: number;
+  label: string;
+  press?: string;
+  as?: "failed";
+  word?: string;
+  badge?: MetalBadge;
+};
+
+/**
+ * Pieces with no place in the words: a wrapping row, its bottoms in line. `look`: whose gaps and margins it has.
+ * - `images`: conversation.css `.cv-user__images`.
+ * - `files`: `.cv-user__files`.
+ * - `placed`: `.cv-user__inline-strip`, whose pieces keep the room around them that they have in a line.
+ */
+export type MetalBand = { look: "images" | "files" | "placed"; pieces: MetalPiece[] };
+
+/** The app a piece came from: its icon, asked for as a picture's bytes are, at the piece's top right corner. */
+export type MetalBadge = { id: string; title: string };
+
 export type MetalListItem = { i: MetalInline; task?: boolean; c?: MetalBlock[] };
 
 export type MetalBlock =
@@ -107,4 +137,8 @@ export type MetalBlock =
   | { b: "m"; tex: string }
   | { b: "i"; items: MetalPicture[]; compare?: true }
   /** The footnotes, in their drawn order; no `n` for one nothing refers to. */
-  | { b: "f"; items: { n?: number; i: MetalInline }[] };
+  | { b: "f"; items: { n?: number; i: MetalInline }[] }
+  /** Words of a prompt as they were typed, not Markdown: every space and line break is drawn. */
+  | { b: "w"; i: MetalInline }
+  /** At the end of a prompt's bubble, from its left edge, out of the prompt's fold. */
+  | ({ b: "strip" } & MetalBand);

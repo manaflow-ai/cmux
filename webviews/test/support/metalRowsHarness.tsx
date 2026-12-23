@@ -6,7 +6,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { teardownDom } from "./domTeardown";
 import { applyOps } from "../../src/agent-session/acpmux/metalRows/diffRows";
-import type { MetalBatch, MetalRow } from "../../src/agent-session/acpmux/metalRows/schema";
+import type { MetalBatch, MetalPic, MetalRow } from "../../src/agent-session/acpmux/metalRows/schema";
 import type { AcpmuxRow, AcpmuxSnapshot } from "../../src/agent-session/acpmux/model";
 import type { OverlayRect } from "../../src/agent-session/acpmux/session-info/native/overlays";
 import type { SimScenario } from "../../src/agent-session/acpmux/sim/script";
@@ -103,6 +103,8 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
     over: undefined as OverlayRect[] | undefined,
     /** Presses of the page's Jump to latest. */
     jumps: 0,
+    /** The pictures it was sent, each with the list it had then. */
+    pics: [] as { pic: MetalPic; rows: MetalRow[] }[],
   };
   const overHeard: (() => void)[] = [];
   setNativeHost((method, params) => {
@@ -126,6 +128,7 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
     app.held = [];
     if (app.rows.length !== batch.count)
       throw new Error(`the app has ${app.rows.length} rows, the page ${batch.count}`);
+    for (const pic of batch.pics ?? []) app.pics.push({ pic, rows: app.rows });
     return Promise.resolve({});
   });
 
@@ -233,6 +236,16 @@ export async function metalRowsHarness(scenario: SimScenario, options: HarnessOp
       await act(async () => {
         dom.window.dispatchEvent(new dom.window.CustomEvent("cmux-metal-rows", { detail: { following } }));
       });
+    },
+    /** The app asks for the pictures `ids`, and has an answer for each. */
+    async pictures(ids: readonly string[]) {
+      const had = app.pics.length;
+      await act(async () => {
+        dom.window.dispatchEvent(new dom.window.CustomEvent("cmux-metal-rows", { detail: { pics: ids } }));
+      });
+      const answers = () => app.pics.slice(had).filter(({ pic }) => ids.includes(pic.id));
+      while (answers().length < ids.length) await settle(1);
+      return answers();
     },
     settle,
     /** What the page draws over the transcript, once its report has `count` of them (it measures each frame). */

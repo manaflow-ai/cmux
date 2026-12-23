@@ -2,7 +2,7 @@
 // bench build): `data-metal-rows="page"` on the document, which the app sets before the page loads or
 // while it runs, then sends `cmux-metal-rows`; `"page md"` when it draws a reply's parsed Markdown
 // (md/schema.ts), else a reply is its source. The same event with a detail is a press in the app, `{id, action}`,
-// where its reader is, `{following}`, or the blocks of code it wants the colours of, `{ink}`.
+// where its reader is, `{following}`, the blocks of code it wants the colours of, `{ink}`, or the pictures it wants, `{pics}`.
 export const METAL_ROWS_EVENT = "cmux-metal-rows";
 
 export type MetalPress = { id: string; action: string };
@@ -50,4 +50,10 @@ export const onMetalInk = (run: (wanted: InkAsk[]) => void): (() => void) =>
     if (!Array.isArray(ink)) return;
     const asks = ink as Partial<InkAsk>[];
     run(asks.flatMap(({ id, at }) => (typeof id === "string" && typeof at === "string" ? [{ id, at }] : [])));
+  });
+
+/// The pictures the app wants now, by the ids its rows have them by, the nearest first.
+export const onMetalPics = (run: (wanted: string[]) => void): (() => void) =>
+  onAsk(({ pics }) => {
+    if (Array.isArray(pics)) run(pics.filter((id): id is string => typeof id === "string"));
   });

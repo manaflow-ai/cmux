@@ -1,11 +1,10 @@
 // Every Markdown the drawn rows show, by the row it is in: read once, and again when its text, what it is drawn
 // with or an answer it was read by is another.
-import type { DrawnMarkdown } from "../../conversation/markdownReads";
 import type { MarkdownEnv } from "./reading";
-import { Reply } from "./reply";
+import { Reply, type Source } from "./reply";
 
-/** The Markdown of the drawn row `id`. */
-export type Words = DrawnMarkdown & { id: string };
+/** The words of the drawn row `id`: Markdown, or a prompt's content. */
+export type Words = Source & { id: string };
 
 export class Replies {
   private readonly all = new Map<string, Reply>();
