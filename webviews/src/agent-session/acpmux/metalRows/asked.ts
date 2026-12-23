@@ -2,7 +2,7 @@
 // bench build): `data-metal-rows="page"` on the document, which the app sets before the page loads or
 // while it runs, then sends `cmux-metal-rows`; `"page md"` when it draws a reply's parsed Markdown
 // (md/schema.ts), else a reply is its source. The same event with a detail is a press in the app, `{id, action}`,
-// where its reader is, `{following}` and `{reader}`, the blocks of code it wants the colours of, `{ink}`, the pictures it wants,
+// where its reader is, `{following}`, `{reader}` and `{top}`, the blocks of code it wants the colours of, `{ink}`, the pictures it wants,
 // `{pics}`, or the equations, `{math}`.
 export const METAL_ROWS_EVENT = "cmux-metal-rows";
 
@@ -55,6 +55,13 @@ const onAsk = (hear: (detail: Record<string, unknown>) => void) => {
 export const onMetalPress = (run: (press: MetalPress) => void): (() => void) =>
   onAsk(({ id, action }) => {
     if (typeof id === "string" && typeof action === "string") run({ id, action });
+  });
+
+/// Where the app's view is as its reader moves it: the transcript's row at its top, `null` once it is at the chat's end.
+export const onMetalView = (run: (rowId: string | null) => void): (() => void) =>
+  onAsk(({ top, following }) => {
+    if (following === true) run(null);
+    else if (typeof top === "string") run(top);
   });
 
 /// The blocks the app wants the colours of now, the nearest to its reader first.

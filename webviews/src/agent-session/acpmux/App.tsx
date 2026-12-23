@@ -12152,6 +12152,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                 onOpenDiff={quick ? undefined : openDiff}
                                                                 onToggleActivity={toggleActivity}
                                                                 client={directClient}
+                                                                place={quick || childRows ? undefined : placeTranscript}
                                                               />
                                                               <AnnotationLayer sessionId={shownSessionId} />
                                                             </KeepThoughtsContext.Provider>

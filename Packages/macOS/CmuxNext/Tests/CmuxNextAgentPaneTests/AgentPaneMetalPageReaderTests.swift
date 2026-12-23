@@ -101,6 +101,38 @@ struct AgentPaneMetalPageReaderTests {
         return (again, older, state)
     }
 
+    /// Metal only, the page is told the row at the top of the view as the reader scrolls up, for its older history: what it then sends
+    /// lands over that row, which stays where it is.
+    @Test(.timeLimit(.minutes(1))) func olderHistoryLandsOverARowThePageHeardOf() async throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: "metal-top-row-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let chat = try Replay(nil, solo: AgentPaneMetalSoloTests.store(file: file))
+        let older = Self.turn(1, reply: Kept.guide) + Self.turn(6, reply: Kept.guide), last = Self.turn(11, reply: Kept.guide) + [Self.end]
+        await chat.takes(try Self.whole(last, session: chat.session, list: 1))
+        chat.frame()
+        let surface = chat.side.view.surface
+        surface.setOffset(0, byReader: true)
+        chat.frame()
+        #expect(try await chat.said("top") as? String == "user-11")
+        let before = try Kept.top(chat.side)
+        let splice: [String: Any] = ["op": "splice", "at": 0, "remove": 0, "rows": older]
+        await chat.takes(try AgentPaneMetalStreamReplay.frame(["s": chat.session, "g": 1, "n": 1, "count": older.count + last.count, "ops": [splice]]))
+        chat.frame()
+        let after = try Kept.top(chat.side)
+        #expect(after.text == before.text && abs(after.y - before.y) < 0.5, "\(after) was \(before)")
+        // A line of a run is the transcript row it is of.
+        let line = try #require(chat.document.items.firstIndex { $0.id == "row:bed-6-2" })
+        surface.setOffset(chat.document.top(of: chat.document.firstBlock(ofItem: line)) + 10, byReader: true)
+        chat.frame()
+        #expect(try await chat.said("top") as? String == "activity-8")
+        // From the chat's end, where the page went too, the same row is news again.
+        surface.viewport.followEnd()
+        chat.frame()
+        surface.setOffset(chat.document.top(of: chat.document.firstBlock(ofItem: line)) + 10, byReader: true)
+        chat.frame()
+        #expect(try await chat.said("top") as? String == "activity-8")
+    }
+
     /// The page's posts after its first one in list 2: `rows` put over what it has, `sent` with a prompt the reader sent.
     private static func more(_ rows: [[String: Any]], count: Int, session: String, sent: Bool = false) throws -> String {
         let ops: [[String: Any]] = rows.isEmpty ? [] : [["op": "splice", "at": 0, "remove": 0, "rows": rows]]

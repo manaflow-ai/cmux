@@ -32,6 +32,7 @@ import { Ink } from "./ink";
 import { readLook, watchLook } from "./look";
 import { RowSource } from "./RowSource";
 import { useOverTranscriptReport } from "./overTranscript";
+import { useAppReader, type PlaceTranscript } from "./useAppReader";
 import { Pictures } from "./pictures";
 import { pressCaptured } from "./press";
 import { METAL_ROWS_OP, type MetalBatch, type MetalReply, type MetalColors, type MetalLook } from "./schema";
@@ -55,6 +56,8 @@ export type SourceProps = {
   fallbackRepository?: string;
   /// The chat's client, which knows the record each row was made by.
   client?: { readonly current: { rowSeq(id: string): number | undefined } | undefined };
+  /// Puts the page's own transcript at a row, or at its latest message (VirtualTranscript `placeNow`).
+  place?: PlaceTranscript;
 };
 
 /// Half a character (a cut emoji in a tool's output) is `\\ud83d` in JSON, which the app's reader refuses.
@@ -147,6 +150,7 @@ export default function Source(props: SourceProps) {
   const looking = useLooking(rows);
   useLayoutEffect(() => source.look(looking), [source, looking]);
   useOverTranscriptReport();
+  useAppReader(props.place);
   useAppKeys();
   useEffect(() => {
     source.resume();
