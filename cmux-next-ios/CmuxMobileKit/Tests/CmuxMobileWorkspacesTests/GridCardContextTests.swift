@@ -113,17 +113,25 @@ import UIKit
 
     private enum Ink { case red, green, blue, white, other }
 
-    /// The preview of a card 177 x 249, drawn, and the color at `points`.
-    private func lifted(_ source: PictureSource, at points: [CGPoint]) throws -> [Ink] {
-        let card = CGRect(x: 0, y: 0, width: 177, height: 249)
+    static let card = CGRect(x: 0, y: 0, width: 177, height: 249)
+
+    /// The preview of a card 177 x 249.
+    private func preview(_ source: PictureSource) -> AnyView {
         let context = GridCardContext(
             source: source, swipes: CardSwipeState(),
             layout: OverviewLayout(size: Self.page, safeTop: 62, safeBottom: 34, count: 1),
             theme: TabsKitTheme(), selecting: false, gridInteractive: true, swipeInteractive: true, hiddenTabId: nil,
             selection: .constant(TabSelection()), dragging: .constant(nil), selectingMode: .constant(false),
             onSelect: { _ in }, onClose: { _ in false }, onQueueSelect: { _ in })
-        let image = try #require(TabsKitStill.image(context.cardMenuPreview(source.tabs[0], card: card, scale: 1),
-                                                    layout: card.size, scale: 1))
+        return context.cardMenuPreview(source.tabs[0], card: Self.card, scale: 1)
+    }
+
+    /// The preview, drawn, and the color at `points`.
+    private func lifted(_ source: PictureSource, at points: [CGPoint]) throws -> [Ink] {
+        try inks(#require(TabsKitStill.image(preview(source), layout: Self.card.size, scale: 1)), at: points)
+    }
+
+    private func inks(_ image: UIImage, at points: [CGPoint]) throws -> [Ink] {
         let cg = try #require(image.cgImage)
         return try points.map { point in
             var pixel = [UInt8](repeating: 0, count: 4)
@@ -155,6 +163,31 @@ import UIKit
         source.offset = 100
         let inks = try lifted(source, at: [CGPoint(x: 88, y: 8), CGPoint(x: 88, y: 25)])
         #expect(inks == [.green, .white])
+    }
+
+    /// UIKit puts the lifted card at its window's top, under the status bar, before it moves it onto
+    /// the card. The safe area there pushed the card down inside its own shape, by half of the inset,
+    /// so it lifted 31 pt below the card it came from.
+    @Test func theLiftedCardIsNotPushedDownByTheStatusBar() async throws {
+        let source = PictureSource()
+        source.offset = 100
+        let view = CardInteraction.liftedView(preview(source), size: Self.card.size)
+        let controller = UIViewController()
+        controller.additionalSafeAreaInsets.top = 62
+        let window = UIWindow(frame: CGRect(origin: .zero, size: Self.page))
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        controller.view.addSubview(view)
+        for _ in 0 ..< 10 {
+            window.layoutIfNeeded()
+            try await Task.sleep(for: .milliseconds(16)) // test: lets SwiftUI lay the hosted card out
+        }
+        #expect(view.safeAreaInsets.top >= 62, "the view is not under the status bar")
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(bounds: view.bounds, format: format).image { view.layer.render(in: $0.cgContext) }
+        #expect(try inks(image, at: [CGPoint(x: 88, y: 8), CGPoint(x: 88, y: 25)]) == [.green, .white])
     }
 }
 #endif
