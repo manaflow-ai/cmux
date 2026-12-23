@@ -938,13 +938,15 @@ fn terminal_mouse(surface: &Surface, fields: &Map<String, Value>) -> Result<(), 
     let row = required_u64_action(fields, "row")? as u16;
     let column = required_u64_action(fields, "column")? as u16;
     let mods = terminal_modifiers(fields)?;
-    let (cols, rows) = surface.size();
+    // One consistent read of the grid and cell metrics: resizes and
+    // cell-metric changes commit all four fields under the same geometry
+    // lock, so the position and screen size below never mix generations.
+    let ((cols, rows), (cell_width, cell_height)) = surface.geometry_snapshot();
     // The encoder takes surface pixels: the center of the target cell on the
     // real cell metrics, and the screen size in pixels. SGR 1006 divides the
     // position back down to a cell by the cell size, while SGR-pixels 1016
     // reports the pixel position as-is, so cell numbers must never be passed
     // off as pixels.
-    let (cell_width, cell_height) = surface.cell_pixel_size();
     let cell_size = (u32::from(cell_width.max(1)), u32::from(cell_height.max(1)));
     let position = (
         (f32::from(column) + 0.5) * cell_size.0 as f32,
