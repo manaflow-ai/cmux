@@ -215,7 +215,8 @@ struct RemoteLayerAccessibilityHostTests {
         try await pane.until { !pane.elements.isEmpty }
         #expect(pane.focusAsked == 0)
         try set("AXFocused", setter, to: true, on: cell)
-        try await pane.until { pane.focusAsked == 1 }
+        try await pane.until { pane.focusAsked > 0 }
+        #expect(pane.focusAsked == 1)
         // The pane has the keyboard: there is nothing to ask for.
         pane.host?.send(.surface(id: "a", message: .focus(.init(focused: true))))
         try await pane.until { pane.surface?.window.hostFocused == true }
@@ -231,6 +232,39 @@ struct RemoteLayerAccessibilityHostTests {
         weak var above: NSView?
         @objc func accessibilityRole() -> String { "AXButton" }
         @objc func accessibilityParent() -> Any? { above }
+    }
+
+    /// AppKit's cell of a text field: told to take the focus, it has the field take it, in the same request.
+    @MainActor final class PassingOn: NSObject {
+        weak var field: NSTextField?
+        var pass: ((NSTextField) -> Void)?
+        @objc func accessibilityRole() -> String { "AXTextField" }
+        @objc func accessibilityParent() -> Any? { field }
+        @objc func setAccessibilityFocused(_ focused: Bool) { if let field { pass?(field) } }
+    }
+
+    /// AppKit carries out one focus request as two, the cell's and the field's. Each asked cmux for its keyboard and
+    /// waited 0.3 s for it, so a client whose first ask went unanswered waited twice (2026-12-22).
+    @Test func aRequestAppKitPassesOnAsksOnce() async throws {
+        let field = NSTextField(string: ""), element = PassingOn(), setter = #selector(NSAccessibilityProtocol.setAccessibilityFocused(_:))
+        element.field = field
+        let pane = try Pane(field)
+        defer { pane.close() }
+        try await pane.until { pane.surface != nil }
+        try pane.offer()
+        try await pane.until { !pane.elements.isEmpty }
+        var passed = 0
+        element.pass = { [self] inner in
+            passed += 1
+            #expect(throws: Never.self) { try set("AXFocused", setter, to: true, on: inner) }
+        }
+        try set("AXFocused", setter, to: true, on: element)  // cmux does not answer here: the whole wait
+        pane.host?.send(.surface(id: "a", message: .ping(.init(seq: 7))))
+        try await pane.until { pane.messages.contains(.surface(id: "a", message: .ack(.init(seq: 7)))) }
+        #expect(passed == 1 && pane.focusAsked == 1)
+        // The next request is one of its own.
+        try set("AXFocused", setter, to: true, on: element)
+        try await pane.until { pane.focusAsked == 2 }
     }
 
     @Test func aFocusedSwiftUIElementAsksForCmuxsKeyboardToo() async throws {
