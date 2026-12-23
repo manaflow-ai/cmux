@@ -126,6 +126,8 @@ function getSharedPromptObserver(key: object, Observer: typeof ResizeObserver): 
       if (commit) commits.push(commit);
     }
     // Phase 2: at most one synchronous React commit if any prompt disagreed with its initial guess.
+    // The fold it decides commits inside the delivery (flushSync) only when it disagrees with the
+    // rendered guess, so the frame being drawn paints it with zero layout shift (Leo, 2026-11-15).
     // A synchronous mock delivery during `observe()` is already inside `useLayoutEffect`, where
     // React flushes state updates before paint without `flushSync` (calling `flushSync` there warns).
     if (commits.length > 0) {
