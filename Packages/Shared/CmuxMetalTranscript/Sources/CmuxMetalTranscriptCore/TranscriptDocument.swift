@@ -470,6 +470,12 @@ public final class TranscriptDocument {
         return context
     }
 
+    /// ``TranscriptPresenter/foot(of:under:context:)`` of item `index`.
+    func foot(ofItem index: Int, under action: String) -> Double? {
+        let blocks = itemRange(ofItem: index)
+        return blocks.isEmpty ? nil : presenter.foot(of: items[index], under: action, context: context(for: self.blocks[blocks.lowerBound]))
+    }
+
     /// The context block `index` is laid out in at `now`.
     private func context(of index: Int, now: Double) -> BlockLayoutContext {
         var context = context(for: blocks[index])

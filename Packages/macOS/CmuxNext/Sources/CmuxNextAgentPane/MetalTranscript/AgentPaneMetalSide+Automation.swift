@@ -26,8 +26,8 @@ extension AgentPaneMetalSide {
     static func press(at point: CGPoint, session: String?) -> String? {
         guard let view = shownPane(session).flatMap({ side(of: $0, create: false)?.view }),
               let ref = view.surface.viewport.control(at: point),
-              let (item, control) = view.surface.document.control(ref) else { return nil }
-        view.onControl?(item, control.action)
+              let (_, control) = view.surface.document.control(ref) else { return nil }
+        view.press(ref)
         return control.action
     }
 

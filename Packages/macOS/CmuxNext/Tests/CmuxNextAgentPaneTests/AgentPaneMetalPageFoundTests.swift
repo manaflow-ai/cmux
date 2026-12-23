@@ -38,17 +38,51 @@ struct AgentPaneMetalPageFoundTests {
         }
         let folded = try height()
         // The counts, three files with their lines and the fourth's name; Show all and the card's own room.
-        #expect(folded == Double(2 + 14 + 3 * 106 + 26 + 2 + 24 + 8))
+        let file = 106.0, over = 2.0 + 14, under = 2.0 + 24 + 8
+        #expect(folded == over + 3 * file + 26 + under)
         #expect(try await chat.press("20 matches", "block:3:open:1") == ["id": "search:out", "action": "block:3:open:1"])
         chat.side.view.onControl?("search:out", "unfold")
         while try height() == folded { await chat.drawn() }
-        #expect(try height() == Double(2 + 14 + 5 * 106 + 2 + 24 + 8))
+        let whole = try height()
+        #expect(whole == over + 5 * file + under)
         // Closed, then opened again.
         let close: [String: Any] = ["op": "splice", "at": 0, "remove": 2, "rows": [Self.call("search", "Searched for oak", open: false)]]
         await chat.takes(try AgentPaneMetalStreamReplay.frame(["s": chat.session, "g": 1, "n": 1, "count": 3, "ops": [close]]))
         let open: [String: Any] = ["op": "splice", "at": 0, "remove": 1, "rows": [Self.call("search", "Searched for oak"), Self.search]]
         await chat.takes(try AgentPaneMetalStreamReplay.frame(["s": chat.session, "g": 1, "n": 2, "count": 4, "ops": [open]]))
         #expect(try height() == folded)
+    }
+
+    /// Show all under a search in a turn that began above the view keeps its place, and so does the Show less it becomes. Up to
+    /// 9f28fcac the search's top did, and the button went.
+    @Test(.timeLimit(.minutes(1)))
+    func showAllKeepsItsPlaceInALongTurn() async throws {
+        let chat = try AgentPaneMetalPageReplay(nil), viewport = chat.side.view.surface.viewport
+        let turn = ["one", "two", "three"].flatMap { id -> [[String: Any]] in
+            var found = Self.search
+            found["id"] = "\(id):out"
+            return [Self.call(id, "Searched for \(id)"), found].map { row in row.merging(["row": "turn"]) { $1 } }
+        }
+        await chat.takes(try Reader.whole(turn + [Reader.end], session: chat.session, list: 1))
+        func button(_ label: String) throws -> (ref: TranscriptControlRef, y: Double) {
+            _ = viewport.frame()
+            let found = stride(from: 0.0, to: viewport.height, by: 0.25).lazy.compactMap { y in
+                viewport.control(at: CGPoint(x: 60, y: y)).map { (ref: $0, y: y) }
+            }
+            return try #require(found.first { chat.document.control($0.ref)?.control.label == label }, "no \(label) in view")
+        }
+        let item = try #require(chat.document.items.firstIndex { $0.id == "two:out" })
+        viewport.setTop(item: item, within: -100)
+        let all = try button("Show all 5 files")
+        #expect(chat.document.control(all.ref)?.itemID == "two:out" && all.y > 400)
+        chat.side.view.press(all.ref)
+        while chat.document.items[item].fold?.open != true { await chat.drawn() }
+        let less = try button("Show less")
+        #expect(abs(less.y - all.y) < 0.5)
+        chat.side.view.press(less.ref)
+        while chat.document.items[item].fold?.open == true { await chat.drawn() }
+        let again = try button("Show all 5 files")
+        #expect(abs(again.y - all.y) < 0.5)
     }
 
     /// Of an output past the page's limits its end shows, as in the page (toolOutputModel.ts `outputTail`), until Show all.

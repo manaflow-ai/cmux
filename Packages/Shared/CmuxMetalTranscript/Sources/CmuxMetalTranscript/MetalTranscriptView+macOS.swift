@@ -213,10 +213,17 @@ public final class MetalTranscriptNSView: NSView {
         setNeedsRedraw()
     }
 
-    /// Runs `edit`, the reader's press on item `id`'s disclosure, keeping that row where it is on screen
-    /// (``TranscriptViewport/keeping(itemID:_:)``).
-    public func keepingItem(_ id: String?, _ edit: () -> Void) {
-        surface.viewport.keeping(itemID: id, edit)
+    /// Runs the control `ref` as a click on it does.
+    public func press(_ ref: TranscriptControlRef) {
+        guard let (itemID, control) = surface.document.control(ref) else { return }
+        surface.viewport.pressed = (itemID, control.action)
+        onControl?(itemID, control.action)
+    }
+
+    /// Runs `edit`, the reader's press on item `id`'s disclosure, keeping that row or the control where it is on screen
+    /// (``TranscriptViewport/keeping(itemID:inRowOf:_:)``). `row`: the first item of the transcript row it is in.
+    public func keepingItem(_ id: String?, inRowOf row: String? = nil, _ edit: () -> Void) {
+        surface.viewport.keeping(itemID: id, inRowOf: row, edit)
         rehover()
     }
 
@@ -284,10 +291,7 @@ public final class MetalTranscriptNSView: NSView {
                     guard let frame = visible.shown(place) else { continue }
                     element.setAccessibilityFrameInParentSpace(
                         NSRect(x: frame.minX, y: bounds.height - frame.maxY, width: frame.width, height: frame.height))
-                    element.press = { [weak self] in
-                        guard let self, let (itemID, control) = self.surface.document.control(ref) else { return }
-                        self.onControl?(itemID, control.action)
-                    }
+                    element.press = { [weak self] in self?.press(ref) }
                     accessibilityCache.append(element)
                 }
                 // Each visible link is a link VoiceOver can follow, as the web pane's anchors are.

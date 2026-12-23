@@ -137,9 +137,7 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
             surface.controlPressed = false
             let released = surface.viewport.control(at: point)
             surface.hoveredControl = released
-            if released == pressed, let (itemID, control) = surface.document.control(pressed) {
-                onControl?(itemID, control.action)
-            }
+            if released == pressed { press(pressed) }
             setNeedsRedraw()
             return
         }

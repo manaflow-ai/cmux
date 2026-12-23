@@ -66,22 +66,25 @@ struct FoundRowTests {
 
     /// Of a long one the first rows show, the last going clear, over Show all; opened, all of it over Show less.
     @Test func aLongSearchShowsItsFirstRows() throws {
-        let files = (1...5).map { file in
-            #"{"b":"hits","icon":"file","t":"bed-\#(file).md","path":"/bed-\#(file).md","lines":[\#((1...4).map { #"{"n":\#($0),"t":"oak \#($0)"}"# }.joined(separator: ","))]}"#
+        let lines: String = (1...4).map { (n: Int) -> String in #"{"n":\#(n),"t":"oak \#(n)"}"# }.joined(separator: ",")
+        let files: [String] = (1...5).map { (file: Int) -> String in
+            #"{"b":"hits","icon":"file","t":"bed-\#(file).md","path":"/bed-\#(file).md","lines":[\#(lines)]}"#
         }
         let md = "[" + files.joined(separator: ",") + "]"
         func fold(_ open: Bool) -> RichFold { RichFold(more: "Show all 5 files", less: "Show less", open: open, cut: true, rows: 16) }
         let view = try Self.view(try Self.item(md, fold: fold(false)))
         // Sixteen rows are three files with their lines, and the fourth's name.
-        let shown = CGFloat(14 + 3 * (2 + 24 + 80) + 26)
+        let file: CGFloat = 106, shown: CGFloat = 14 + 3 * file + 26, foot: CGFloat = 2 + 24 + 8
         let box = try #require(view.surface.viewport.frame().blocks.flatMap(\.bands).first)
         #expect(box.bottom - box.top == Double(shown) && box.fadeBottom == 32 && box.fadesAll)
-        #expect(try Self.height(view) == 2 + shown + 2 + 24 + 8)
+        let folded = try Self.height(view)
+        #expect(folded == 2 + shown + foot)
         let last = try #require(Self.rows(view).last).block
         #expect(last.controls.map(\.action) == ["unfold"] && last.controls.first?.label == "Show all 5 files")
         let opened = try Self.view(try Self.item(md, fold: fold(true)))
         #expect(opened.surface.viewport.frame().blocks.allSatisfy(\.bands.isEmpty))
-        #expect(try Self.height(opened) == CGFloat(2 + 14 + 5 * 106 + 2 + 24 + 8))
+        let whole = try Self.height(opened)
+        #expect(whole == 2 + 14 + 5 * file + foot)
         #expect(Self.rows(opened).last?.block.controls.map(\.label) == ["Show less"])
     }
 

@@ -79,6 +79,20 @@ extension MacAgentPanePresenter {
 
     // MARK: Fold
 
+    /// Show all, Show less and Raw stand under what they turn. A prompt's Show more holds the bubble's top wherever that is, so
+    /// the words grow below it; its Show less counts from the bubble, under the row's room.
+    func foot(of item: TranscriptItem, under action: String, context: BlockLayoutContext) -> Double? {
+        switch action {
+        case "unfold", "source": return 0
+        case "toggle" where item.role == .user && item.fold?.open == true:
+            var plain = item
+            let title = MacAgentPaneMarks.split(item.title)
+            plain.title = title.title
+            return Double(gapAbove(plain, context)) + title.room
+        default: return nil
+        }
+    }
+
     /// Whether a prompt's words are taller than a folded one shows.
     func promptOverflows(_ item: TranscriptItem, context: BlockLayoutContext) -> Bool {
         // Twenty lines of the narrowest letters are shorter than this.

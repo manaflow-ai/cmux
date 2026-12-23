@@ -132,6 +132,11 @@ public final class TranscriptViewport {
         if next.done { followsBottom = isAtBottom }
     }
 
+    /// The control the reader pressed last, which ``keeping(itemID:inRowOf:_:)`` may hold in its place.
+    public var pressed: (item: String, action: String)?
+    /// What the last press on a control at its item's foot held, and how far under the item's top the view was after it.
+    var held: (item: String, foot: Bool, within: Double)?
+
     /// How many times the reader moved the view (a scroll, a drag, a disclosure they pressed): a host that placed the
     /// reader itself keeps that place through size changes until this moves.
     public private(set) var readerMoves = 0
@@ -173,29 +178,6 @@ public final class TranscriptViewport {
         } else if block < anchor {
             offset = min(max(0, offset + delta), maxOffset)
         }
-    }
-
-    /// Runs `edit`, the reader's own (a disclosure they pressed on item `id`), keeping that item's row where it was on
-    /// screen, as a web page keeps the row a reader clicks: what opens under it grows down, and the view follows the
-    /// bottom after only if it is still there (verify 558bb23: a fold opened at the bottom moved its row up 64-130).
-    /// Closed at the end, what went pulls the rows above down and the view stays at the bottom (React's bottom stack).
-    public func keeping(itemID id: String?, _ edit: () -> Void) {
-        let row = { (id: String) in self.document.items.firstIndex { $0.id == id }.map { self.document.firstBlock(ofItem: $0) } }
-        guard let id, let before = row(id) else { edit(); return }
-        let screen = document.top(of: before) - offset
-        edit()
-        guard let after = row(id) else { return }
-        // A file in a stack keeps its place there: its name may be held at the stack's top.
-        if let box = document.heights.innermostBox(of: after), box.rule.pins != nil {
-            document.holdInBox(after, at: screen - (box.top - offset))
-        }
-        let top = document.top(of: after) - screen
-        // Whether the view is still at the bottom is read off laid-out heights, not estimates: from the row to just
-        // past the view's foot, what the next frame draws anyway. A replaced row's estimate can be far under its
-        // height (the chat's last footer, which holds the pane's bottom room), so opening the last turn's fold at the
-        // end read as still at the bottom, and the next frame's layout pinned the row 41 up (verify 627660d).
-        layOut(from: after, to: top + height + bottomSlack)
-        setOffset(top, byReader: true)
     }
 
     /// Lays out what shows from block `block` down to page offset `bottom`, `most` blocks at most.

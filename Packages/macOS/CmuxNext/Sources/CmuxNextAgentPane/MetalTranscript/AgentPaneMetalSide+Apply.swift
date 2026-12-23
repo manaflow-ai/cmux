@@ -26,7 +26,7 @@ extension AgentPaneMetalSide {
             for (id, data) in images where !imagesSet.contains(id) { setImage(data, id) }
             if place != nil { restorePlace() } else if !cover.isHidden { decide(at: nil, how: "end") }
         case .ops(let ops, let kept):
-            view.keepingItem(kept) { for op in ops {
+            view.keepingItem(kept, inRowOf: kept.flatMap(firstOfRow)) { for op in ops {
                 switch op {
                 case .append(let item): view.append([item])
                 case .appendText(let bytes): view.appendText(bytes)
@@ -41,6 +41,14 @@ extension AgentPaneMetalSide {
             } }
             if place != nil { restorePlace() }
         }
+    }
+
+    /// The first item of the transcript row item `id` is in, as the page has it.
+    private func firstOfRow(_ id: String) -> String? {
+        let made = rows.drawnRows, items = view.surface.document.items
+        guard let row = made[id]?.row, var first = items.firstIndex(where: { $0.id == id }) else { return nil }
+        while first > 0, made[items[first - 1].id]?.row == row { first -= 1 }
+        return items[first].id
     }
 
     private func setImage(_ base64: String, _ id: String) {

@@ -48,6 +48,9 @@ public protocol TranscriptPresenter: AnyObject {
     /// Whether an item's `lines` output lines are taller than their box, laid out without the room its scrollbar takes: they
     /// are then laid out beside it (``BlockLayoutContext/boxed``).
     func overflowsBox(_ item: TranscriptItem, lines: Int, context: BlockLayoutContext) -> Bool
+    /// How far under the row's top what `item` shows begins, when its control `action` is at the item's foot and opens or closes
+    /// what is over it (nil: any other control). The control keeps its place once that is out of view.
+    func foot(of item: TranscriptItem, under action: String, context: BlockLayoutContext) -> Double?
     /// The runs of items an item is in, the outermost first: those next to each other with one name share a box.
     func runs(_ item: TranscriptItem) -> [String]
     /// The box of the run whose first item stands under `opening`.
@@ -66,6 +69,7 @@ public extension TranscriptPresenter {
     func keepsLane(_ item: TranscriptItem) -> Bool { false }
     func overflowsBox(_ item: TranscriptItem, lines: Int, context: BlockLayoutContext) -> Bool { false }
     func lineBox(_ item: TranscriptItem, context: BlockLayoutContext) -> ScrollBoxRule? { nil }
+    func foot(of item: TranscriptItem, under action: String, context: BlockLayoutContext) -> Double? { nil }
     func runs(_ item: TranscriptItem) -> [String] { [] }
     func runBox(after opening: TranscriptItem?, context: BlockLayoutContext) -> ScrollBoxRule { ScrollBoxRule(height: .infinity) }
 }
