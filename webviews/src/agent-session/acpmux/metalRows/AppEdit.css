@@ -17,3 +17,7 @@
 .metal-edit .cv-user__edit {
   width: 100%;
 }
+/* What is hidden cannot have the keyboard. */
+.metal-edit textarea {
+  visibility: visible;
+}
