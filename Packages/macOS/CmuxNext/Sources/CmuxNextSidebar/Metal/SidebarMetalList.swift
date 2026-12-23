@@ -373,6 +373,10 @@ final class SidebarMetalList {
             let target = list.frame(for: row)
             let view = list.dequeue(key, rebinding: true)
             view.targetSize = target.size
+            // At its size before it is configured: a hover starts the title's marquee in `configure`, and the title
+            // measures its clip from the view's width (`MarqueeLabel.startMarquee`). Today's views have their frame
+            // when the pointer reaches them; a view made for the hover had none, so a clipped title never scrolled.
+            if view.frame.size != target.size { view.frame = target }
             // A hover a scroll moved takes its view as the list's views take it in the scroll's tick: lit at once, no
             // fade and no marquee (`drawRow`). The hovered row's own view draws it (`drawsHoverWithItsView`).
             let followed = list.hoverFollowsScroll

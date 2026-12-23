@@ -251,7 +251,7 @@ public final class ListSurface {
     /// Draws the current frame (or `frame`) offscreen at the surface's scale, as a CGImage (sRGB, premultiplied). Off
     /// the main thread it draws on the render queue, after the frames handed to it, and waits.
     public func renderImage(_ frame: ListFrame? = nil) -> CGImage? {
-        let frame = frame ?? engine.probeFrame(at: engine.now)
+        let frame = frame ?? engine.frame(at: engine.now)
         let width = Int((frame.viewportSize.width * scale).rounded()), height = Int((frame.viewportSize.height * scale).rounded())
         var job = ListRenderJob(frame: frame, scale: scale, settings: settings)
         let texture: MTLTexture?

@@ -6,8 +6,11 @@ struct PrimitiveMotion {
     var dy = ListAnimatedValue(0)
     var rotation = ListAnimatedValue(0)
     var opacity = ListAnimatedValue(1)
+    var scale = ListAnimatedValue(1)
 
-    var isAnimating: Bool { dx.isAnimating || dy.isAnimating || rotation.isAnimating || opacity.isAnimating }
+    var isAnimating: Bool {
+        dx.isAnimating || dy.isAnimating || rotation.isAnimating || opacity.isAnimating || scale.isAnimating
+    }
 
     /// Every part runs Core Animation's closed form (`ListMotion.closedForm`).
     var closedFormSettle: Double? {
@@ -17,6 +20,7 @@ struct PrimitiveMotion {
             dy.closedFormSettle = newValue
             rotation.closedFormSettle = newValue
             opacity.closedFormSettle = newValue
+            scale.closedFormSettle = newValue
         }
     }
 
@@ -25,6 +29,7 @@ struct PrimitiveMotion {
         dy.step(to: now)
         rotation.step(to: now)
         opacity.step(to: now)
+        scale.step(to: now)
         return isAnimating
     }
 }
@@ -33,6 +38,7 @@ struct FadingPrimitive {
     var display: ListRowDisplay
     var item: Int
     var opacity = ListAnimatedValue(1)
+    var scale = ListAnimatedValue(1)
 }
 
 struct RowMotion {
@@ -52,6 +58,7 @@ struct RowMotion {
         }
         fading = fading.compactMap { fading in
             var fading = fading
+            fading.scale.step(to: now)
             return fading.opacity.step(to: now) ? fading : nil
         }
         return moving || !fading.isEmpty

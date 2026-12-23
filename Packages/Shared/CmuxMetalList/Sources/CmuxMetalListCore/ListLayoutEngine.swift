@@ -36,6 +36,12 @@ public struct ListPrimitiveOverride: Sendable {
     public var rotation: CGFloat = 0
     /// Multiplies the primitive's opacity.
     public var opacity: CGFloat = 1
+    /// Scales the primitive about its centre (symbols; `ListMotion.appearScales`).
+    public var scale: CGFloat = 1
+
+    public init(dx: CGFloat = 0, dy: CGFloat = 0, rotation: CGFloat = 0, opacity: CGFloat = 1, scale: CGFloat = 1) {
+        (self.dx, self.dy, self.rotation, self.opacity, self.scale) = (dx, dy, rotation, opacity, scale)
+    }
 }
 
 /// A primitive of an earlier layout fading out.
@@ -43,6 +49,8 @@ public struct ListFadingPrimitive {
     public var display: ListRowDisplay
     public var item: Int
     public var opacity: CGFloat
+    /// Scales it about its centre as it goes (`ListMotion.appearScales`).
+    public var scale: CGFloat = 1
 }
 
 /// A highlight placed in the viewport.
@@ -126,6 +134,17 @@ public final class ListLayoutEngine {
     public var scroller = ListScroller()
     /// Points laid out (not drawn) beyond each edge, as a fraction of the viewport.
     public var overscan: Double = 0.5
+    /// A drag leaves every row in its slot, the lifted row's own slot empty, and proposes the slot under the finger
+    /// on that still layout; the host shows where the row lands (a line). A UICollectionView's drag with an
+    /// unspecified intent, as the phone's UIKit Workspaces list does. Off: the rows part around a gap that follows the
+    /// row (the Mac sidebar).
+    public var dragKeepsSlots = false
+    /// A mark the host places in the list's content (the drop line between still rows): drawn over the rows'
+    /// highlights and under every row, so a lifted row passes over it. Content coordinates: a slot frame's y plus
+    /// `offset`.
+    public var contentMark: ListHighlight? {
+        didSet { if contentMark != oldValue { setNeedsDisplay() } }
+    }
     /// How far ahead (screens) the background lays rows out.
     public var prefetchScreens: Double = 2
     /// Lays rows out on a background queue before they are needed (when the presenter allows it).
@@ -421,7 +440,7 @@ public final class ListLayoutEngine {
         if let state = drag {
             let gap = state.gap.map { min($0, max(0, items.count - 1)) }
             drag?.gap = gap
-            geometry.drag = (state.index, state.height, gap)
+            geometry.drag = dragKeepsSlots ? nil : (state.index, state.height, gap)
         } else {
             geometry.drag = nil
         }
@@ -458,6 +477,11 @@ public final class ListLayoutEngine {
             bands.removeAll()
             dropRemovedFromCache(newIndex)
             if let settling { stateChanged(settling.id) }
+            // A drop on a still layout: the rows take their places at once and the dropped row flies from the finger
+            // into its slot (a collection view's drop preview), unless motion is reduced.
+            if let settling, dragKeepsSlots, !motion.reducedOrNone, let index = newIndex[settling.id] {
+                startSettle(id: settling.id, index: index, fromViewportY: settling.viewportY, scale: settling.scale)
+            }
             if drag != nil { updateDropTarget() }
             setNeedsDisplay()
             return
@@ -685,8 +709,7 @@ public final class ListLayoutEngine {
     // MARK: Per-primitive motion
 
     private func animatePrimitives(id: String, from old: ListRowDisplay, to new: ListRowDisplay) {
-        let curve = motion.primitive
-        guard old.key.width == new.key.width, old.key.scale == new.key.scale, curve != .none else { return }
+        guard old.key.width == new.key.width, old.key.scale == new.key.scale else { return }
         var oldTagged: [ListTag: Int] = [:]
         for (index, item) in old.items.enumerated() where item.tag != .none && oldTagged[item.tag] == nil {
             oldTagged[item.tag] = index
@@ -698,10 +721,19 @@ public final class ListLayoutEngine {
         guard !oldTagged.isEmpty || !newTagged.isEmpty else { return }
         var state = rowMotion[id] ?? RowMotion()
         for (tag, newItem) in newTagged {
+            let curve = motion.primitiveCurves[tag] ?? motion.primitive
+            guard curve != .none else { continue }
             var primitive = state.primitives[tag] ?? PrimitiveMotion()
             if motion.closedForm { primitive.closedFormSettle = motion.springSettle }
             let target = new.items[newItem]
-            if let oldItem = oldTagged[tag] {
+            if let oldItem = oldTagged[tag], motion.crossfades.contains(tag),
+               !Self.sameContent(old, old.items[oldItem], new, target) {
+                // New content: the old fades out where it was as the new fades in.
+                var fading = FadingPrimitive(display: old, item: oldItem)
+                fading.opacity.animate(to: 0, curve: curve, now: now)
+                state.fading.append(fading)
+                primitive.opacity.animate(from: 0, curve: curve, now: now)
+            } else if let oldItem = oldTagged[tag] {
                 let source = old.items[oldItem]
                 let dx = Double(source.frame.minX - target.frame.minX) + primitive.dx.value
                 let dy = Double(source.frame.minY - target.frame.minY) + primitive.dy.value
@@ -713,16 +745,29 @@ public final class ListLayoutEngine {
                 if abs(fade - 1) > 0.001, target.opacity > 0 { primitive.opacity.animate(from: min(1, fade), curve: curve, now: now) }
             } else {
                 primitive.opacity.animate(from: 0, curve: curve, now: now)
+                if let scale = motion.appearScales[tag] { primitive.scale.animate(from: Double(scale), curve: curve, now: now) }
             }
             if primitive.isAnimating { state.primitives[tag] = primitive }
         }
         for (tag, oldItem) in oldTagged where newTagged[tag] == nil {
+            let curve = motion.primitiveCurves[tag] ?? motion.primitive
+            guard curve != .none else { continue }
             var fading = FadingPrimitive(display: old, item: oldItem)
             if motion.closedForm { fading.opacity.closedFormSettle = motion.springSettle }
             fading.opacity.animate(to: 0, curve: curve, now: now)
+            if let scale = motion.appearScales[tag] { fading.scale.animate(to: Double(scale), curve: curve, now: now) }
             state.fading.append(fading)
         }
         rowMotion[id] = state
+    }
+
+    /// Whether two primitives show the same thing (a status line's words), wherever they sit.
+    static func sameContent(_ a: ListRowDisplay, _ x: ListDrawItem, _ b: ListRowDisplay, _ y: ListDrawItem) -> Bool {
+        guard x.kind == y.kind, x.symbol == y.symbol, x.imageKey == y.imageKey else { return false }
+        guard x.kind == .glyphs else { return true }
+        let first = a.glyphs[x.glyphRange.clamped(to: 0..<a.glyphs.count)]
+        let second = b.glyphs[y.glyphRange.clamped(to: 0..<b.glyphs.count)]
+        return first.elementsEqual(second) { $0.glyph == $1.glyph && $0.font == $1.font }
     }
 
     // MARK: Frames
@@ -888,10 +933,12 @@ public final class ListLayoutEngine {
                 for (tag, primitive) in state.primitives {
                     visible.overrides[tag] = ListPrimitiveOverride(
                         dx: CGFloat(primitive.dx.value), dy: CGFloat(primitive.dy.value),
-                        rotation: CGFloat(primitive.rotation.value), opacity: CGFloat(primitive.opacity.value))
+                        rotation: CGFloat(primitive.rotation.value), opacity: CGFloat(primitive.opacity.value),
+                        scale: CGFloat(primitive.scale.value))
                 }
                 visible.fadingOut = state.fading.map {
-                    ListFadingPrimitive(display: $0.display, item: $0.item, opacity: CGFloat($0.opacity.value))
+                    ListFadingPrimitive(display: $0.display, item: $0.item, opacity: CGFloat($0.opacity.value),
+                                        scale: CGFloat($0.scale.value))
                 }
             }
             if display.hasSpinner { frame.hasSpinner = true }
@@ -973,6 +1020,10 @@ public final class ListLayoutEngine {
                 highlight.frame = highlight.frame.offsetBy(dx: row.origin.x, dy: row.origin.y)
                 placed.append(ListPlacedHighlight(kind: .dropTarget, rowID: row.id, highlight: highlight, opacity: 1))
             }
+        }
+        if var mark = contentMark {
+            mark.frame = mark.frame.offsetBy(dx: 0, dy: -CGFloat(scroller.offset))
+            placed.append(ListPlacedHighlight(kind: .dropTarget, rowID: "", highlight: mark, opacity: 1))
         }
         return placed
     }
@@ -1101,6 +1152,12 @@ public final class ListLayoutEngine {
 
     public func index(of id: String) -> Int? { indexByID[id] }
 
+    /// A row's slot in viewport coordinates, drawn or not: where VoiceOver finds a row off screen.
+    public func slotFrame(_ index: Int) -> CGRect? {
+        guard items.indices.contains(index) else { return nil }
+        return CGRect(x: 0, y: geometry.top(index) - offset, width: Double(width), height: geometry.heights.height(index))
+    }
+
     /// The rows from `above` points over the viewport's top to `below` points under its bottom, by index (a drag's
     /// gap not counted): what a host makes ready ahead of the screen.
     public func indices(above: Double, below: Double) -> Range<Int> {
@@ -1185,7 +1242,7 @@ public final class ListLayoutEngine {
         state.gap = index
         drag = state
         rowMotion[id] = nil
-        geometry.drag = (index, state.height, index)
+        geometry.drag = dragKeepsSlots ? nil : (index, state.height, index)
         stateChanged(id)
         flip(from: captured)
         return true
@@ -1224,10 +1281,18 @@ public final class ListLayoutEngine {
         guard let state = drag, items.count > 1 else { return nil }
         let y = viewportY + scroller.offset - contentInsetTop
         let dragTop = geometry.heights.top(state.index)
-        // Rows after the dragged one sit `height` higher without it.
-        var original = y >= dragTop ? y + state.height : y
+        // Rows after the dragged one sit `height` higher without it (unless every row keeps its slot).
+        var original = !dragKeepsSlots && y >= dragTop ? y + state.height : y
         original = min(max(0, original), max(0, geometry.heights.total - 0.001))
         var index = geometry.heights.block(at: original).index
+        if dragKeepsSlots, index == state.index {
+            // Over its own empty slot: the gap at its own place, named by the row above in the slot's upper half and
+            // the row below in its lower half.
+            let fraction = (original - dragTop) / max(1, state.height)
+            if fraction < 0.5, index > 0 { return (ListDropProposal(rowID: items[index - 1].row.id, region: .after), index - 1) }
+            if index + 1 < items.count { return (ListDropProposal(rowID: items[index + 1].row.id, region: .before), index) }
+            return index > 0 ? (ListDropProposal(rowID: items[index - 1].row.id, region: .after), index - 1) : nil
+        }
         if index == state.index { index = min(items.count - 1, index + 1) }
         if index == state.index { return nil }
         let top = geometry.heights.top(index)
@@ -1244,7 +1309,8 @@ public final class ListLayoutEngine {
 
     private func updateDropTarget() {
         guard let state = drag else { return }
-        let center = Double(state.pointer.y - state.grab.y) + state.height / 2
+        // The finger on a still layout (as a collection view's drop session reads it), else the lifted row's centre.
+        let center = dragKeepsSlots ? Double(state.pointer.y) : Double(state.pointer.y - state.grab.y) + state.height / 2
         var target: ListDropTarget?
         if let (proposal, _) = proposal(forDraggedCenterY: center) {
             let dragged = items[state.index]
@@ -1266,7 +1332,7 @@ public final class ListLayoutEngine {
         drag?.target = target
         // A refused place keeps the gap at the last accepted slot (dropping there cancels).
         if let target { drag?.gap = target.insertionIndex }
-        geometry.drag = (state.index, state.height, drag?.gap)
+        geometry.drag = dragKeepsSlots ? nil : (state.index, state.height, drag?.gap)
         if let oldInto { stateChanged(oldInto) }
         if let into = target?.intoRowID { stateChanged(into) }
         flip(from: captured)
