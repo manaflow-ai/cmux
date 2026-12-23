@@ -144,6 +144,7 @@ final class AgentPaneMetalPageReplay {
                 guard !detail.hasPrefix("{ following:") else { following.append(detail.contains("true")); continue }
                 guard !detail.hasPrefix("{ ink:"), !detail.hasPrefix("{ pics:") else { continue }
                 let press = try #require(try JSONSerialization.jsonObject(with: Data(detail.utf8)) as? [String: String])
+                guard press["reader"] == nil else { continue }
                 guard press["action"] == "near" else { return press }
                 near.append(press["id"] ?? "")
             }
@@ -168,6 +169,19 @@ final class AgentPaneMetalPageReplay {
             return try #require(try JSONSerialization.jsonObject(with: Data(script[start.upperBound..<end.lowerBound].utf8)) as? [String])
         }
         return []
+    }
+
+    /// Draws the frame the display's next refresh would, as far as a view in no window can.
+    func frame() { side.view.surface.drawIfNeeded(layer: CAMetalLayer(), showsIndicator: false) }
+
+    /// The row the page is next told the reader is on.
+    func readerRow() async throws -> String {
+        for await script in scripts {
+            guard let start = script.range(of: #"{ detail: {"reader""#), let end = script.range(of: " }));", options: .backwards) else { continue }
+            let detail = script[start.lowerBound..<end.lowerBound].dropFirst("{ detail: ".count)
+            return try #require(try JSONSerialization.jsonObject(with: Data(detail.utf8)) as? [String: String])["reader"] ?? ""
+        }
+        return ""
     }
 
     /// The rows the page was told the reader is near, and whether they are at the chat's end, up to the last press.

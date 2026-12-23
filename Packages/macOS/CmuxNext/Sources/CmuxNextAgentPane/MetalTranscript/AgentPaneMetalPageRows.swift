@@ -38,6 +38,7 @@ final class AgentPaneMetalPageRows {
     /// What the page was last told of whether the reader is at the chat's end, since its newest list.
     private var following: Bool?
     private lazy var ink = AgentPaneMetalPageInkAsk { [weak self] in self?.drew() }
+    private let readerRow = AgentPaneMetalReaderRow()
     /// How many of the page's changes the view drew, and what the last ones cost the main thread, ms (the debug state's).
     private(set) var changes = 0
     private(set) var costs: [Double] = []
@@ -105,6 +106,7 @@ final class AgentPaneMetalPageRows {
         waiting = nil
         waited = nil
         patienceEnds.cancel()
+        side?.view.setFind(nil)
         guard asked == true, let feed else { return false }
         if let ready = AgentPaneTailCache.shared.metalRows.take(session) {
             Task { await feed.show(ready.rows, of: session) } // task-owner: the feed's copy of what the view draws now
@@ -164,7 +166,7 @@ final class AgentPaneMetalPageRows {
             let document = side.view.surface.document
             let top = place.map { _ in document.items[Int(document.blocks[viewport.anchorBlock].item)].id }
             made = update.rows
-            if drawn != update.number { (told, following, asksPictures) = ([], nil, !wanted.isEmpty); ink.restart() }
+            if drawn != update.number { (told, following, asksPictures) = ([], nil, !wanted.isEmpty); ink.restart(); readerRow.forget() }
             asking = []
             // The records path's rows give way to the page's: the same chat under other ids.
             let reader = drawn == nil && moves ? AgentPaneMetalPlace.Reader(viewport) : nil
@@ -188,6 +190,7 @@ final class AgentPaneMetalPageRows {
         }
         // Their own prompt: React goes to the latest message with a send, even scrolled up (VirtualTranscript `sendMoves`).
         if update.sent { side.followEnd() }
+        if let find = update.find { side.view.setFind(find.look) }
         // Rows kept from the last opening are not in the page's list: it is asked about its own.
         if update.number != 0 { asking.formUnion(update.asks.subtracting(told)) }
     }
@@ -257,6 +260,7 @@ final class AgentPaneMetalPageRows {
     /// ``AgentPaneMetalSolo/jumpDistance`` below the view, until the reader is there or on the way.
     private func tell(_ pane: AgentPaneView, _ viewport: TranscriptViewport) {
         guard let drawn, drawn != 0 else { return }
+        readerRow.drew(viewport) { [weak pane] in pane?.evaluateScript(Self.at($0)) }
         let near = viewport.maxOffset - viewport.offset <= AgentPaneMetalSolo.jumpDistance
         let now = viewport.isEndBound || viewport.isAtBottom || near && following != false
         guard now != following else { return }
@@ -352,6 +356,12 @@ final class AgentPaneMetalPageRows {
     static func asks(for ids: [String]) -> String {
         let list = (try? JSONEncoder().encode(ids)).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
         return "window.dispatchEvent(new CustomEvent('\(event)', { detail: { pics: \(list) } }));"
+    }
+
+    /// The reader is on row `id`.
+    static func at(_ id: String) -> String {
+        let detail = (try? JSONEncoder().encode(["reader": id])).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+        return "window.dispatchEvent(new CustomEvent('\(event)', { detail: \(detail) }));"
     }
 
     /// A press in the page on row `id`'s `action` (metalRows/asked.ts `onMetalPress`).

@@ -231,6 +231,10 @@ public final class MetalTranscriptNSView: NSView {
         }
         setNeedsRedraw()
     }
+
+    /// Marks what Find looks for and shows its current match (``TranscriptSurface/setFind(_:)``).
+    public func setFind(_ find: TranscriptFind?) { surface.setFind(find); setNeedsRedraw() }
+
     public func scrollToBottom() { surface.viewport.scrollToBottom(); setNeedsRedraw() }
 
     /// Jump to latest: a glide to the chat's end, or at once under Reduce Motion.

@@ -36,6 +36,8 @@ public struct TranscriptItem: Sendable {
     public var fold: RichFold?
     /// A `.diff` item's colours, once its host read them.
     public var ink: CodeInk?
+    /// The part of a tool call's drawn title that Find reads, UTF-16; nil: it is a summary, which Find leaves out.
+    public var searched: Range<Int>?
 
     public init(
         id: String,

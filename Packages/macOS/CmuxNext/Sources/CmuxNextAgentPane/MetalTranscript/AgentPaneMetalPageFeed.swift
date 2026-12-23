@@ -24,6 +24,8 @@ actor AgentPaneMetalPageFeed {
         var rows: [String: AgentPaneMetalPlace.Row] = [:]
         /// The reader sent a prompt (``AgentPaneMetalPageBatch/sent``).
         var sent = false
+        /// The page's Find, with a change of it and with every whole list.
+        var find: AgentPaneMetalPageBatch.Find?
         /// When it was made, off the main thread.
         var made = Date()
     }
@@ -39,6 +41,8 @@ actor AgentPaneMetalPageFeed {
     private var wanted: AgentPaneScrollAnchor?
     /// The reader sent a prompt that the view was not told of yet.
     private var sent = false
+    /// The page's Find in ``list``, and whether the view was not told of it yet.
+    private var find = AgentPaneMetalPageBatch.Find.closed, finds = false
 
     /// `pictures`: takes the ones the page was asked for, whatever list the view draws.
     init(snapshots: AgentPaneMetalRowSnapshots, apply: @escaping @Sendable (Update) -> Void,
@@ -58,7 +62,8 @@ actor AgentPaneMetalPageFeed {
             return true
         }
         if let sent = batch.pics, !sent.isEmpty { pictures(sent) }
-        if batch.g != list.number || batch.s != list.session { given = false }
+        if batch.g != list.number || batch.s != list.session { (given, find) = (false, .closed) }
+        if let new = batch.find { (find, finds) = (new, true) }
         if batch.s != list.session { wanted = nil; sent = false }
         if batch.sent == true { sent = true; wanted = nil }
         switch list.take(batch) {
@@ -66,7 +71,7 @@ actor AgentPaneMetalPageFeed {
         case .waits: return false
         case .ops(let ops, let rows):
             if given {
-                if !ops.isEmpty || sent { send(.ops(ops), rows: rows) }
+                if !ops.isEmpty || sent || finds { send(.ops(ops), rows: rows) }
             } else if list.draws, reaches {
                 // A page that just loaded has no rows yet: what the view shows of the chat stays until it has.
                 giveWhole()
@@ -96,7 +101,7 @@ actor AgentPaneMetalPageFeed {
         let wrapped = list.wrapped
         list = AgentPaneMetalPageList(session: session, rows: rows, inks: snapshots.inks)
         list.wrapped = wrapped
-        given = true
+        (given, find) = (true, .closed)
     }
 
     /// The view goes on drawing what it has: the page's list `number` starts under the row the reader is on, `place` (a page
@@ -122,6 +127,7 @@ actor AgentPaneMetalPageFeed {
     private func giveWhole() {
         given = true
         wanted = nil
+        finds = true
         let whole = list.whole
         send(.reset(whole.items, images: whole.images), rows: list.rows)
     }
@@ -132,8 +138,8 @@ actor AgentPaneMetalPageFeed {
             for case .leaves(_, let change) in ops { icons.formUnion(MacAgentPaneMarks.packIcons(in: change.text)) }
         }
         apply(Update(session: list.session, number: list.number, change: change, icons: icons,
-                     asks: Set(rows.lazy.filter { $0.asks == true }.map(\.id)), rows: Self.made(rows), sent: sent))
-        sent = false
+                     asks: Set(rows.lazy.filter { $0.asks == true }.map(\.id)), rows: Self.made(rows), sent: sent, find: finds ? find : nil))
+        (sent, finds) = (false, false)
     }
 
     static func made(_ rows: [AgentPaneMetalPageRow]) -> [String: AgentPaneMetalPlace.Row] {

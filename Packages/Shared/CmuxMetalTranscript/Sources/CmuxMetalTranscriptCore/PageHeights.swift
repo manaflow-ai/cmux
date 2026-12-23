@@ -528,6 +528,23 @@ public struct PageHeights: Sendable {
         }
     }
 
+    /// Scrolls each box around `block`, the innermost first, that does not show `part` of it (from the block's own top) whole, so
+    /// the part stands a third of the way down the box. Returns whether any moved.
+    @discardableResult
+    mutating func show(_ part: ClosedRange<Double>, of block: Int) -> Bool {
+        guard block < folded else { return false }
+        var moved = false
+        for level in levels.indices {
+            guard let at = levels[level].box(holding: block), case let placed = levels[level].boxes[at], placed.scrolls,
+                  !placed.box.rule.still else { continue }
+            let rule = placed.box.rule, within = top(block, under: level) - under(level).top(placed.box.blocks.lowerBound) - rule.head
+            guard within + part.lowerBound < placed.offset || within + part.upperBound > placed.offset + rule.height else { continue }
+            let offset = min(max(0, within + part.lowerBound - rule.height / 3), placed.reach)
+            if offset != placed.offset { levels[level].boxes[at].offset = offset; moved = true }
+        }
+        return moved
+    }
+
     /// How far box `key` is scrolled; nil when it shows whole.
     func offset(of key: String) -> Double? { place(of: key).map { levels[$0.level].boxes[$0.at].offset } }
 

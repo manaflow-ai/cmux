@@ -41,7 +41,7 @@ final class TranscriptRenderer {
     private var buffers: [MTLBuffer] = []
     private var bufferIndex = 0
     private let inFlight = DispatchSemaphore(value: 3)
-    private(set) var instances: [QuadInstance] = []
+    var instances: [QuadInstance] = []
     private(set) var imageQuads: [(QuadInstance, MTLTexture)] = []
     /// The frame's boxes: a quad's kind carries its place here from bit 8 on. The first is no box.
     private(set) var bands = [QuadBand()]
@@ -70,6 +70,8 @@ final class TranscriptRenderer {
     }
 
     var palette = TranscriptPalette.light
+    /// Find's colours fit to what its matches stand on (TranscriptRenderer+Find.swift).
+    var fits: [FindFit: (fill: SIMD4<Float>, ink: SIMD4<Float>)] = [:]
     let stats = FrameStats()
 
     init?(fonts: TranscriptFonts, scale: CGFloat) {
@@ -149,6 +151,8 @@ final class TranscriptRenderer {
         /// The code card under the pointer (its lines' blocks): its corner buttons draw.
         var hoveredCard: Range<Int>?
         var scrollIndicator: CGRect?
+        /// Find's matches, while it is open.
+        var finder: TranscriptFinder?
         /// Points to move every block down by (the phone's rubber band).
         var shift: Float = 0
     }
@@ -281,14 +285,14 @@ final class TranscriptRenderer {
 
     /// How far left a block's sideways content draws, in pixels, and its box: the left and right edges and each one's
     /// fade (below 0: an even one). On whole pixels, as a browser scrolls, so text keeps its shapes at every offset.
-    private struct Slide {
+    struct Slide {
         var by: Float = 0
         var clip: SIMD4<Float> = .zero
     }
 
     /// `veiled`: its card's corner buttons show, and its text fades out over the 8 points before them
     /// (`--cv-code-corner-veil-fade`).
-    private func scrolled(_ block: TranscriptViewport.VisibleBlock, scale: Float, veiled: Bool) -> Slide {
+    func scrolled(_ block: TranscriptViewport.VisibleBlock, scale: Float, veiled: Bool) -> Slide {
         guard let box = block.block.sideways, let look = block.sideways else { return Slide() }
         var right = Float(box.rect.maxX) * scale, fade = Float(look.right) * (look.evenly ? -scale : scale)
         if veiled, box.veil > 0 { right -= Float(box.veil) * scale; fade = -8 * scale }
@@ -298,7 +302,7 @@ final class TranscriptRenderer {
 
     /// A quad kind of `block`, held in the boxes the block scrolls in: `fades`, it fades at their edges with the text; else
     /// it is only cut there, but for a box whose fades mask everything in it.
-    private func held(_ kind: UInt32, in block: TranscriptViewport.VisibleBlock, fades: Bool, shift: Float, scale: Float) -> UInt32 {
+    func held(_ kind: UInt32, in block: TranscriptViewport.VisibleBlock, fades: Bool, shift: Float, scale: Float) -> UInt32 {
         held(kind, in: block.bands[...], fades: fades, shift: shift, scale: scale)
     }
 
@@ -353,7 +357,7 @@ final class TranscriptRenderer {
 
     /// The pixels a rectangle runs over from `from` to `to`: where edges snap, from the nearest whole one to the nearest, and
     /// never none (Chromium's `ToPixelSnappedRect`).
-    private static func pixels(_ from: Float, _ to: Float, snaps: Bool) -> (at: Float, length: Float) {
+    static func pixels(_ from: Float, _ to: Float, snaps: Bool) -> (at: Float, length: Float) {
         guard snaps, to > from else { return (from, to - from) }
         let at = whole(from)
         return (at, max(1, whole(to) - at))
@@ -491,6 +495,8 @@ final class TranscriptRenderer {
                 for quad in quads(over: picture, top: top, held: faded, scale: scale, snaps: snaps) { imageQuads.append((quad, emptyTexture)) }
             }
         }
+        // Find's matches, under a selection.
+        let current = overlay.finder.flatMap { mark(visible, $0, overlay: overlay, scale: scale, snaps: snaps) }
         // Selection.
         if let selection = overlay.selection, !selection.isEmpty {
             // Fit to what its two ends sit on, as the pane's adaptive `::selection` (a prompt bubble darkens it).
@@ -527,6 +533,7 @@ final class TranscriptRenderer {
             let hovered = overlay.control?.block == block.index ? overlay.control?.index : nil
             let scrolls = scrolled(block, scale: scale, veiled: overlay.hoveredCard?.contains(block.index) == true)
             let glyphs = block.block.glyphs, faded = held(0, in: block, fades: true, shift: shift, scale: scale)
+            let match = current.flatMap { $0.block == block.index ? $0 : nil }
             for (run, slide) in runs(of: block.block, scrolls, scale: scale) {
                 let box = slide.clip
                 for index in run {
@@ -541,11 +548,12 @@ final class TranscriptRenderer {
                     let subpixel = min(GlyphAtlas.subpixelSteps - 1, Int(((penX - whole) * steps).rounded(.down)))
                     guard let entry = atlas.entry(font: glyph.font, glyph: glyph.glyph, subpixel: subpixel) else { continue }
                     let baseline = Self.whole((top + glyph.y) * scale)
+                    let tint = match?.holds(glyph) == true ? match?.ink : nil
                     instances.append(QuadInstance(
                         origin: SIMD2(whole + Float(entry.left), baseline - Float(entry.top)),
                         size: SIMD2(Float(entry.width), Float(entry.height)),
                         uv: SIMD4(Float(entry.x), Float(entry.y), Float(entry.width), Float(entry.height)),
-                        color: entry.color ? SIMD4(1, 1, 1, 1) : roleColors[Int(ink ?? glyph.color)],
+                        color: entry.color ? SIMD4(1, 1, 1, 1) : tint ?? roleColors[Int(ink ?? glyph.color)],
                         radius: 0, corners: 0, kind: (entry.color ? 1 : 0) | faded, clip: box))
                 }
             }

@@ -338,6 +338,10 @@ public final class TranscriptDocument {
     @discardableResult
     public func revealInBoxes(_ index: Int) -> Bool { heights.reveal(index) }
 
+    /// Scrolls the boxes block `index` is in so that `part` of it shows (``PageHeights/show(_:of:)``).
+    @discardableResult
+    func showInBoxes(_ part: ClosedRange<Double>, of index: Int) -> Bool { heights.show(part, of: index) }
+
     public func isLaidOut(_ index: Int) -> Bool { cache[index] != nil }
 
     /// The laid-out block, laying it out now when the background has not (counted in `stats.syncLayouts`).

@@ -124,6 +124,7 @@ nonisolated struct AgentPaneMetalPageItem {
         let status: TranscriptItem.Status = row.state == "running" ? .running : row.word == nil || row.k == .head ? .completed : .failed
         var item = tool(page.title, status: status, text: output.text, image: row.imageData.map(AgentPaneMetalRecords.imageSize) ?? .zero)
         item.fold = output.fold
+        if let find = row.find, find.count == 2, find[0] >= 0, find[0] < find[1] { item.searched = find[0]..<find[1] }
         return item
     }
 

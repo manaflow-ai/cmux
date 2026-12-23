@@ -154,6 +154,12 @@ public final class TranscriptViewport {
         scrollToBottom()
     }
 
+    /// The view stays where it is: a jump under way is let go, and the end is not followed.
+    func stay() {
+        jump = nil
+        followsBottom = false
+    }
+
     public func scrollToTop() {
         followsBottom = false
         offset = 0

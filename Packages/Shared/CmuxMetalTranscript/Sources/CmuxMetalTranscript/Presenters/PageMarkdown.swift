@@ -32,7 +32,12 @@ public indirect enum PageBlock: Equatable, Sendable {
 
 /// A file of what a search found (`hits`): `t` is its name with the folders the files do not share. `opens`: a click opens it.
 public struct PageHits: Codable, Equatable, Sendable {
-    public struct Line: Codable, Equatable, Sendable { public var n: Int?, t: String }
+    // One declaration each: Swift 6.2 makes no initializer for an optional and a plain property declared together.
+    public struct Line: Codable, Equatable, Sendable {
+        public var n: Int?
+        public var t: String
+    }
+
     public var icon: String, t: String, path: String
     public var opens: Bool?
     /// How many matches it has, when the search only counted.

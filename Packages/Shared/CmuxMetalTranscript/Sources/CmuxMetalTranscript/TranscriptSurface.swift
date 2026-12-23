@@ -9,6 +9,9 @@ public final class TranscriptSurface {
     public let document: TranscriptDocument
     public let viewport: TranscriptViewport
     let renderer: TranscriptRenderer
+    let finder: TranscriptFinder
+    /// The current match's way into view (TranscriptSurface+Find.swift).
+    var seeking: FindSeek?
     public var selection: TranscriptSelection? { didSet { needsDraw = true } }
     /// The control under the pointer, and whether the press is on it (TranscriptControls.swift).
     public var hoveredControl: TranscriptControlRef? { didSet { if hoveredControl != oldValue { needsDraw = true } } }
@@ -46,6 +49,7 @@ public final class TranscriptSurface {
         document = TranscriptDocument(metrics: metrics, fonts: fonts, presenter: presenter)
         renderer.palette = presenter.palette(dark: false)
         viewport = TranscriptViewport(document: document)
+        finder = TranscriptFinder(document: document)
         viewport.onBackgroundLayout = { [weak self] in self?.setNeedsDraw() }
         viewport.onPictures = { [weak self] in self?.askPictures($0) }
     }
@@ -87,6 +91,7 @@ public final class TranscriptSurface {
 
     public func append(_ items: [TranscriptItem]) {
         document.append(items)
+        finder.forget()
         viewport.contentChanged()
         needsDraw = true
     }
@@ -131,6 +136,7 @@ public final class TranscriptSurface {
     /// host's per-frame state are rebuilt from the next frame, not from stale indices.
     func visibleChanged() {
         lastVisible = []
+        finder.forget()
         onFrame?()
     }
 
@@ -163,6 +169,7 @@ public final class TranscriptSurface {
     public func resize(width: CGFloat, height: CGFloat) {
         viewport.setWidth(width)
         viewport.setHeight(Double(height))
+        finder.forget() // a row's label is cut to its width
         needsDraw = true
     }
 
@@ -199,12 +206,14 @@ public final class TranscriptSurface {
         let indicatorVisible = showsIndicator && now - lastScroll < 1.2
         guard needsDraw || indicatorVisible || inMotion else { return false }
         needsDraw = false
+        showMatch()
         var overlay = TranscriptRenderer.Overlay(selection: selection, control: hoveredControl,
                                                  controlPressed: controlPressed, scrollIndicator: nil,
                                                  shift: Float(-overscroll))
         overlay.link = hoveredLink
         overlay.hoveredItem = hoveredItem
         overlay.hoveredCard = hoveredCard
+        overlay.finder = finder.find == nil ? nil : finder
         if indicatorVisible { overlay.scrollIndicator = indicatorRect(width: layer.bounds.width) }
         renderer.draw(layer: layer, viewport: viewport, overlay: overlay, active: inMotion || indicatorVisible)
         lastVisible = viewport.lastFrameVisible

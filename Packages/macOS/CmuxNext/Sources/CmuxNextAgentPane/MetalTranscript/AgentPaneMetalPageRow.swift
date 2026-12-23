@@ -94,6 +94,9 @@ nonisolated struct AgentPaneMetalPageRow: Codable, Equatable, Sendable {
     var wrap: Bool?
     var tone: Int?
     var at: Double?
+    /// Of a call's line: the part of its `label` that Find reads, from and to (UTF-16). The rest, and any other line, is a
+    /// summary of what the call holds, which Find leaves out.
+    var find: [Int]?
 
     /// The transcript row it draws; nil for the room under the last one.
     var made: AgentPaneMetalPlace.Row? { k == .end ? nil : .init(row: row ?? id, seq: seq) }
@@ -160,6 +163,8 @@ nonisolated struct AgentPaneMetalPageBatch: Decodable, Sendable {
     var sent: Bool?
     var ink: [Ink]?
     var pics: [Picture]?
+    /// Find in Chat as it is from this post on; none: as it was.
+    var find: Find?
 
     /// Whether these are rows of the chat `session`'s pane.
     static func shows(_ list: String, session: String?) -> Bool {
