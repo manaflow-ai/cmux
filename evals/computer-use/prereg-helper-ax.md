@@ -164,3 +164,16 @@ allows. Peekaboo has no pictures here. My own run is practice and is not scored,
 
 Later the same evening the user decided that a helper in a hidden tab is not a case to support. The hidden check on direct had
 finished its nine cells (36 trials) by then; they are reported and decide nothing. The hidden state is left out of the second pass.
+
+**Written 12-22 at 22:36, before any scored run of check B and before the quick check of the fix.**
+- Check A's first round showed cua-driver and agent-desktop reading nothing from the helper's own window on 5ab04db5, where the base
+  worked (then 4 of 4 rounds against 0 of 4). The author's fix is 409827f84ff0. Check A in full, check B and the second grid pass move
+  to the pull request's new head; what ran on 5ab04db5 is reported under that commit.
+- The first round of check A had faults of the script: agent-desktop's window list was misread, Save was looked up by an identifier the
+  base does not have, and places in the helper's window were counted from the wrong window. Those trials are kept and marked invalid.
+- Command-Q and Command-W: macOS accepted the plain request to activate the helper but did not act on it, so cua-driver's
+  `bring_to_front` is the fallback. The way used is in each row. One more round with a picture was added after an invalid base trial.
+- Check B: two practice runs on the base (add a reminder, one per tool) showed the setup works; they are kept and not scored, and
+  count toward the 60. The agent does not get Peekaboo's `agent` and `analyze` (they call other models), nor cua-driver's installers,
+  update check, settings change and recorder (the test records the screen itself). Everything else is as the tools ship. Peekaboo
+  runs without `--allow-foreground`, its default. Model: Sonnet, at most 50 turns and 420 s.
