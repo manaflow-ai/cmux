@@ -96,28 +96,15 @@ struct LaunchShellTests {
         #expect(LaunchShellPaths.build(info: [:]) == "unknown")
     }
 
-    /// Even when stage 0 does not open a window (`showsWindow: false`), `LaunchShell.prepare` still
-    /// loads `layout-cache/v1.json` and exposes `launchFrame`, and `willPresent` applies that exact
-    /// frame before the real window is ordered on screen.
-    @Test func preparedLayoutCachePinsWindowFrameBeforeOrderingOnScreen() throws {
-        guard let screen = NSScreen.screens.first else { return }
-        let support = FileManager.default.temporaryDirectory.appending(path: "launch-shell-frame-\(UUID().uuidString)", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: support) }
-        let visible = screen.visibleFrame
-        let saved = CGRect(
-            x: (visible.minX + 44).rounded(),
-            y: (visible.minY + 38).rounded(),
-            width: min(940, visible.width - 88).rounded(),
-            height: min(610, visible.height - 76).rounded()
-        )
+    /// Writes a layout cache with one themed window at `frame` on `screen`, as the app's last run leaves it.
+    private static func saveLayoutCache(in support: URL, window frame: CGRect, on screen: NSScreen) throws {
         let displayID = LayoutCacheDisplay.id(of: screen)
         let cache = LayoutCacheDocument(
             buildKey: "old-build+1",
             displays: [LayoutCacheDisplay(id: displayID, frame: LayoutCacheRect(screen.frame), backingScale: screen.backingScaleFactor)],
             windows: [LayoutCacheWindow(
                 id: "w-1",
-                frame: LayoutCacheRect(saved),
+                frame: LayoutCacheRect(frame),
                 displayId: displayID,
                 backingScale: screen.backingScaleFactor,
                 fullscreen: false,
@@ -135,6 +122,24 @@ struct LaunchShellTests {
         let cacheURL = URL(fileURLWithPath: cachePath)
         try FileManager.default.createDirectory(at: cacheURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data(try #require(LayoutCacheFFI.json(cache)).utf8).write(to: cacheURL)
+    }
+
+    /// Even when stage 0 does not open a window (`showsWindow: false`), `LaunchShell.prepare` still
+    /// loads `layout-cache/v1.json` and exposes `launchFrame`, and `willPresent` applies that exact
+    /// frame before the real window is ordered on screen.
+    @Test func preparedLayoutCachePinsWindowFrameBeforeOrderingOnScreen() throws {
+        guard let screen = NSScreen.screens.first else { return }
+        let support = FileManager.default.temporaryDirectory.appending(path: "launch-shell-frame-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: support) }
+        let visible = screen.visibleFrame
+        let saved = CGRect(
+            x: (visible.minX + 44).rounded(),
+            y: (visible.minY + 38).rounded(),
+            width: min(940, visible.width - 88).rounded(),
+            height: min(610, visible.height - 76).rounded()
+        )
+        try Self.saveLayoutCache(in: support, window: saved, on: screen)
 
         let marks = LaunchShellMarks()
         // New build key ("new-build+2" != "old-build+1"), simulating a nightly update with no stage 0 window.
@@ -194,11 +199,15 @@ struct LaunchShellTests {
 
     /// When stage 0 is already dismissed or swapped before a content wait expires, its timers are
     /// cancelled and no stale swap runs afterwards.
-    @Test func dismissCancelsPendingTimersCleanly() async {
+    /// Stage 0 opens only with a saved look (``noSavedLookMakesNoWindow()``), so the last run's layout cache is there.
+    @Test func dismissCancelsPendingTimersCleanly() async throws {
         _ = NSApplication.shared
+        guard let screen = NSScreen.screens.first else { return }
         let marks = LaunchShellMarks()
         let support = FileManager.default.temporaryDirectory.appending(path: "launch-shell-dismiss-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: support) }
+        try Self.saveLayoutCache(in: support, window: screen.visibleFrame.insetBy(dx: 40, dy: 40).integral, on: screen)
         let shell = LaunchShell.prepare(support: support, build: "build+1", showsWindow: true, mark: { marks.append($0) })
         shell.content.bare = { frame, _ in NSView(frame: frame) }
         shell.content.bareReady = { _ in }
