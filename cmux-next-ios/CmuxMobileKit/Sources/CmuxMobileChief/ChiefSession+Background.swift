@@ -6,7 +6,8 @@ import Foundation
 /// phone has only from their notifications.
 extension ChiefSession {
     /// The newest message this phone has of the Chief that shows (0: none).
-    public var newestKnownSeq: Int { newestSeq }
+    /// The store's own, not ``newestSeq``, which follows it a moment later.
+    public var newestKnownSeq: Int { store.newestLoaded.last { $0.seq != nil && !$0.isScheduled }?.seq ?? 0 }
 
     /// Reads Chief's new messages over the backend attached now and waits until they are on this
     /// phone: in the open store, and on disk (a launch after iOS ended the app reads them there).

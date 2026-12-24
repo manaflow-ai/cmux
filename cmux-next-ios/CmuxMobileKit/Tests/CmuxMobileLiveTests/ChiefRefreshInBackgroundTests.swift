@@ -47,10 +47,6 @@ import Testing
                       let id = object["id"] as? String, let cmd = object["cmd"] as? String else { return [] }
                 return lock.withLock {
                     asked.append(cmd)
-                    if cmd == "conversation-list" { // a new connection's first request
-                        subscribed = false
-                        events = []
-                    }
                     if cmd == "subscribe" { subscribed = true }
                     let summary: [String: Any] = [
                         "id": "conv_chief", "owner": "local", "title": "Chief", "rev": messages.count, "last_seq": messages.count,
@@ -66,8 +62,10 @@ import Testing
                     default: [:]
                     }
                     let answer = [line(["id": id, "ok": true, "data": reply])]
-                    // On the conversation's channel: Home's list has one of its own and shows no messages.
-                    guard cmd.hasPrefix("conversation-") else { return answer }
+                    // Behind a page, which only the conversation's channel asks for: Home's list has
+                    // a channel of its own and shows no messages. A new connection's page has them
+                    // already (`rev`).
+                    guard cmd == "conversation-snapshot" || cmd == "conversation-history" else { return answer }
                     defer { events = [] }
                     return answer + events
                 }
@@ -154,7 +152,8 @@ import Testing
         defer { ChiefSession.shared.notifiedMessages = [:] }
         chief.say("While away")
         #expect(await live.refreshChief(within: .seconds(20)) == .current(news: true))
-        #expect(await live.waitUntil(within: .seconds(10), { texts.last == "While away" }))
+        let shows = await live.waitUntil(within: .seconds(10), { texts.last == "While away" })
+        #expect(shows, "shows \(texts), asked \(chief.commands), known \(ChiefSession.shared.newestKnownSeq)")
         #expect(ChiefSession.shared.notifiedMessages.keys.sorted() == ["other"])
     }
 
