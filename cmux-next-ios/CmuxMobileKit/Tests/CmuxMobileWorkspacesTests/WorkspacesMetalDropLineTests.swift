@@ -53,6 +53,18 @@ import UIKit
 
     private func id(_ index: Int) -> String { WorkspacesListModel.rowID("w\(index)") }
 
+    /// The UIKit list autoscrolled with the finger 6 pt above the composer's top (5965d27a's parity run); the
+    /// Metal list's 44 pt bands at the viewport's edges, under the composer, never did.
+    @Test func itsAutoscrollBandsSitInsideTheInsetsAsTheCollectionViews() throws {
+        let host = try host()
+        defer { host.window.isHidden = true }
+        let engine = host.list.engine
+        #expect(engine.autoscrollBand == .collectionView)
+        let bottom = CGFloat(engine.viewportHeight - engine.contentInsetBottom)
+        #expect(ListDragMath.autoscrollVelocity(pointerY: bottom - 6, visibleTop: CGFloat(engine.contentInsetTop),
+                                                visibleBottom: bottom, band: .collectionView) > 0)
+    }
+
     @Test func rowsHoldStillAndALineShowsThePlace() throws {
         let host = try host()
         defer { host.window.isHidden = true }

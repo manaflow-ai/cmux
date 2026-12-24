@@ -93,6 +93,19 @@ public enum ListDragMath {
         return 0
     }
 
+    /// Autoscroll speed for a pointer at `pointerY` in the visible part of the viewport (`visibleTop` to
+    /// `visibleBottom`, inside the content insets), with `band`'s edge bands and ramp.
+    public static func autoscrollVelocity(pointerY: CGFloat, visibleTop top: CGFloat, visibleBottom bottom: CGFloat,
+                                          band: ListAutoscrollBand) -> CGFloat {
+        let height = bottom - top
+        guard height > 0, band.edge > 0 else { return 0 }
+        let edge = min(band.edge, height / 3)
+        let ramp = { (depth: CGFloat) -> CGFloat in band.linear ? depth : depth * depth }
+        if pointerY < top + edge { return -band.maxSpeed * ramp(min(1.5, (top + edge - pointerY) / edge)) }
+        if pointerY > bottom - edge { return band.maxSpeed * ramp(min(1.5, (pointerY - (bottom - edge)) / edge)) }
+        return 0
+    }
+
     /// The gap's slot for an accepted proposal over the row at `index` of the shown rows without the dragged one
     /// (`previous` is the row above it there), and the section that slot belongs to.
     public static func target(for proposal: ListDropProposal, overIndex index: Int, over: ListItem,
@@ -106,4 +119,23 @@ public enum ListDragMath {
             return ListDropTarget(proposal: proposal, insertionIndex: index + 1, sectionID: over.sectionID)
         }
     }
+}
+
+/// A drag autoscroll's edge bands, measured inside the list's content insets: `edge` points deep, the speed ramping
+/// (linearly or quadratically) to `maxSpeed` at the visible edge and 1.5 times that past it.
+public struct ListAutoscrollBand: Equatable, Sendable {
+    public var edge: CGFloat
+    public var maxSpeed: CGFloat
+    public var linear: Bool
+
+    public init(edge: CGFloat, maxSpeed: CGFloat, linear: Bool) {
+        self.edge = edge
+        self.maxSpeed = maxSpeed
+        self.linear = linear
+    }
+
+    /// A UICollectionView's drag autoscroll, fitted from the phone's UIKit Workspaces list's frames (5965d27a, a
+    /// 400 pt/s drag toward the composer): it starts with the finger about 80 pt above the visible bottom and
+    /// reaches about 1000 pt/s 55 pt deeper, a linear ramp (60, 180, 480, 1020 pt/s at 0, 7, 26, 55 pt deep).
+    public static let collectionView = ListAutoscrollBand(edge: 80, maxSpeed: 1400, linear: true)
 }

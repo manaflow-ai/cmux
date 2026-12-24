@@ -104,7 +104,14 @@ import UIKit
         window.layoutIfNeeded()
         #expect(!list.drawsWithLayout)
         #expect(list.surface.frameSerial > before, "the first layout draws the rows")
-        #expect(list.engine.lastFrame.rows.contains { $0.id == WorkspacesListModel.rowID("w0") })
+        let frame = list.engine.lastFrame
+        #expect(frame.rows.contains { $0.id == WorkspacesListModel.rowID("w0") },
+                """
+                rows \(frame.rows.prefix(4).map { "\($0.id)@\($0.origin.y)" }) blank \(frame.blankRows) \
+                offset \(frame.offset) engine \(list.engine.offset) insetTop \(list.engine.contentInsetTop) \
+                scroll \(list.scrollView.contentOffset.y) adjusted \(list.scrollView.adjustedContentInset.top) \
+                viewport \(frame.viewportSize) items \(list.engine.items.count)
+                """)
     }
 
     /// UIKit can move the scroll view's insets before it tells the list (the drawer's collapse, then the settle): the

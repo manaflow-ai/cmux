@@ -139,6 +139,10 @@ public final class ListLayoutEngine {
     /// unspecified intent, as the phone's UIKit Workspaces list does. Off: the rows part around a gap that follows the
     /// row (the Mac sidebar).
     public var dragKeepsSlots = false
+    /// Set: a drag autoscrolls with these bands, measured inside the content insets (a UICollectionView scrolls
+    /// when the finger nears the visible area's edge, the composer's top on the phone). Nil: 44 pt bands at the
+    /// viewport's edges (the Mac sidebar).
+    public var autoscrollBand: ListAutoscrollBand?
     /// With `dragKeepsSlots`, the lifted row's own slot shows the row at this opacity, as a UICollectionView keeps its
     /// drag source's cell, dimmed (the phone's UIKit Workspaces list: 0.5); nil, the slot stays empty.
     public var dragSourceOpacity: Double?
@@ -1268,8 +1272,15 @@ public final class ListLayoutEngine {
     @discardableResult
     public func autoscroll(frameSeconds: Double) -> Bool {
         guard let state = drag else { return false }
-        let velocity = Double(ListDragMath.autoscrollVelocity(pointerY: state.pointer.y,
-                                                               viewportHeight: CGFloat(viewportHeight)))
+        let velocity: Double
+        if let band = autoscrollBand {
+            velocity = Double(ListDragMath.autoscrollVelocity(
+                pointerY: state.pointer.y, visibleTop: CGFloat(contentInsetTop),
+                visibleBottom: CGFloat(viewportHeight - contentInsetBottom), band: band))
+        } else {
+            velocity = Double(ListDragMath.autoscrollVelocity(pointerY: state.pointer.y,
+                                                              viewportHeight: CGFloat(viewportHeight)))
+        }
         guard velocity != 0 else { return false }
         let before = scroller.offset
         let target = min(max(before + velocity * frameSeconds, scroller.minOffset), scroller.maxOffset)

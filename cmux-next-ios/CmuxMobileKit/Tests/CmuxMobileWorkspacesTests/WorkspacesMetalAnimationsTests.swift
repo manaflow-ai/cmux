@@ -137,9 +137,11 @@ import UIKit
         window.rootViewController = screen
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
-        let actions = WorkspacesCollectionActions(
+        var actions = WorkspacesCollectionActions(
             row: { model in WorkspaceListRow(model: model, host: owner).equatable() },
             content: { _, _ in AnyView(EmptyView()) }, menu: { _, _ in nil }, swipe: { _, _ in nil }, refresh: nil)
+        // Rows lift only where the host lets them (8c24394a's run: no canDrag, no lift, the test failed there).
+        actions.canDrag = { _, item in if case .row = item { true } else { false } }
         let list = try #require(controller.list)
         let working = WorkspacesListModel.rowID("w0"), lifted = WorkspacesListModel.rowID("w2")
         controller.update(model: model(working: true, version: 1), actions: actions, animated: false, membershipKey: 0)

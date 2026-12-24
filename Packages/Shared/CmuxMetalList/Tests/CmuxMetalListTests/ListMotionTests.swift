@@ -182,6 +182,37 @@ import Testing
         #expect(ListDragMath.autoscrollVelocity(pointerY: 590, viewportHeight: 600) > 0)
     }
 
+    @Test func aCollectionViewsBandsSitInsideTheInsetsAndRampLinearly() {
+        let band = ListAutoscrollBand.collectionView
+        let at = { (y: CGFloat) in ListDragMath.autoscrollVelocity(pointerY: y, visibleTop: 100, visibleBottom: 741,
+                                                                    band: band) }
+        // The UIKit list started scrolling with the finger about 80 pt above the composer's top (741).
+        #expect(at(655) == 0)
+        #expect(at(665) > 0)
+        // Linear: twice as deep, twice as fast; the visible edge is maxSpeed.
+        #expect(abs(at(741 - 40) - 2 * at(741 - 60)) < 0.001)
+        #expect(at(741) == band.maxSpeed)
+        // The top band sits under the top inset, scrolling up.
+        #expect(at(150) < 0)
+        #expect(at(190) == 0)
+    }
+
+    @MainActor @Test func aDragNearTheBottomInsetScrollsOnlyWithInsetBands() {
+        func scrolls(_ band: ListAutoscrollBand?) -> Bool {
+            let engine = engine(GroupRules())
+            engine.setViewport(width: 200, height: 300, scale: 2)
+            engine.contentInsetBottom = 100
+            engine.autoscrollBand = band
+            _ = engine.frame(at: 2)
+            #expect(engine.beginDrag(rowID: "a0", at: CGPoint(x: 50, y: 60)))
+            // 10 pt above the visible bottom (200), 100 pt above the viewport's.
+            _ = engine.moveDrag(to: CGPoint(x: 50, y: 190))
+            return engine.autoscroll(frameSeconds: 1.0 / 60)
+        }
+        #expect(!scrolls(nil))
+        #expect(scrolls(.collectionView))
+    }
+
     @MainActor @Test func aRowDraggedAcrossAGroupBoundaryLandsByTheHostsRules() {
         let rules = GroupRules()
         let engine = engine(rules)
