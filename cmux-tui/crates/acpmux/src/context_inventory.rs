@@ -206,8 +206,8 @@ pub fn redact_for_remote(inventory: &mut ContextInventory) {
 /// Build an inventory from the latest harness report and cmux-owned state.
 pub fn inventory(meta: &SessionMeta, cfg: &Config) -> ContextInventory {
     let mut parts = Vec::new();
-    let breakdown = meta.context_breakdown.as_deref();
-    if let Some(breakdown) = breakdown {
+    let breakdown = meta.context_breakdown.as_ref().map(crate::store::CompactJson::to_value);
+    if let Some(breakdown) = breakdown.as_ref() {
         push_breakdown(&mut parts, breakdown);
     }
     let project_key = crate::config::ContextOverrides::project_key(&meta.cwd);
@@ -249,6 +249,7 @@ pub fn inventory(meta: &SessionMeta, cfg: &Config) -> ContextInventory {
         });
     }
     let provider_total_tokens = breakdown
+        .as_ref()
         .and_then(|v| v.get("totalTokens").and_then(Value::as_u64))
         .or_else(|| meta.usage.as_ref().and_then(|v| v.get("used")).and_then(Value::as_u64));
     // Category rows and their memory/tool/skill detail rows overlap. Never sum them.
@@ -259,6 +260,7 @@ pub fn inventory(meta: &SessionMeta, cfg: &Config) -> ContextInventory {
         .sum();
     let total_tokens = provider_total_tokens.unwrap_or(cmux_tokens);
     let max_tokens = breakdown
+        .as_ref()
         .and_then(|v| v.get("maxTokens").and_then(Value::as_u64))
         .or_else(|| meta.usage.as_ref().and_then(|v| v.get("size")).and_then(Value::as_u64));
     ContextInventory {

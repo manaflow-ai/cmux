@@ -1,11 +1,12 @@
 import AppKit
 @testable import CmuxNextMacScreen
+import CmuxNextTestSupport
 import Testing
 
 /// Field hangs hq#40967 (1a578a5de1, ac5de86357, 871c773b84): `MacScreenHomeView.layoutPage` ran a whole second
 /// constraint solve of the page (`column.fittingSize`) on every layout pass, 3.2-3.6 s a time in the field. A
 /// layout of an unchanged page now measures nothing; a new width or new rows measure once.
-@MainActor @Suite struct MacScreenHomeLayoutCostTests {
+@MainActor @Suite(.closesItsWindows) struct MacScreenHomeLayoutCostTests {
     static func devices(_ count: Int) -> [MacScreenHomeSnapshot.Device] {
         (0..<count).map { i in
             .init(id: "dev-\(i)", name: "Mac \(i) with a name long enough to wrap in a narrow page", isPhone: false,

@@ -80,7 +80,7 @@ public final class CmuxToastView: NSView {
     /// Whether the pointer is on the toast now (as of the last refresh).
     public var isHovered: Bool { pointerHover?.isHovering ?? false }
 
-    let reduceTransparency: ReduceTransparency
+    let reduceTransparency: ReduceTransparency; private var shadowPathCache = ShadowPathCache()
     /// The shared hover surface this toast draws (``HoverSurfaceLook``), or nil: a style that picks its own
     /// glass, solid or flat fill, or the setting's glass.
     let hoverLook: HoverSurfaceLook?
@@ -502,7 +502,7 @@ public final class CmuxToastView: NSView {
         // CoreGraphics refuses a corner wider than half the rect.
         let radius = min(cornerRadius, min(bounds.width, bounds.height) / 2)
         if surface?.cornerRadius != radius { surface?.cornerRadius = radius } // concentric-allow: `cornerRadius`, from `geometry`
-        layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
+        if let layer { shadowPathCache.update(layer: layer, active: true, rect: bounds, cornerRadius: radius) }
     }
 
     /// The accent bar's width (``CmuxToastLook/accentBar``).

@@ -11,7 +11,15 @@ description = "What a cmux host lets the agent pane page send to acpmux: the met
 [lints]
 workspace = true
 
+[features]
+default = []
+# Compress embedded `policy.json` with zstd via `cmux-embed` (-48.4 KiB per binary).
+# Enabled by workspaces that already link `cmux-embed` (`cmux-tui`, `cmux-app-ffi`);
+# kept off by default so `optchat-chief` and `cmux-rd-host` do not pull `zstd-sys`.
+packed = ["dep:cmux-embed"]
+
 [dependencies]
+cmux-embed = { path = "../cmux-embed", optional = true }
 # The longest socket path every platform binds (environment.rs).
 # A literal path, as every app FFI crate names an in-tree crate: check-app-ffi-pin.sh follows only `path =`.
 cmux-unix-socket = { path = "../cmux-unix-socket" }

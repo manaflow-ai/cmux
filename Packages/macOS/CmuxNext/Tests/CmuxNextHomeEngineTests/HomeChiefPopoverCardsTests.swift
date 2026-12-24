@@ -1,13 +1,14 @@
 import AppKit
 @testable import CmuxNextHomeEngine
 import CmuxNextDesign
+import CmuxNextTestSupport
 import Foundation
 import Testing
 
 /// The Chief settings popover drawn as Messages' info panel: the engine rows in one card, the quick
 /// controls in a card that hides with no row, the hairlines at the rows' label column, and the
 /// More settings… card that reads as one of the rows above it.
-@MainActor @Suite struct HomeChiefPopoverCardsTests {
+@MainActor @Suite(.closesItsWindows) struct HomeChiefPopoverCardsTests {
     private static func card() -> HomeChiefSettingsView {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("chief-cards-\(UUID().uuidString)")
         return HomeChiefSettingsView(muxHome: home, source: HomeChiefLocalEngine(files: HomeChiefFiles(muxHome: home), connection: { nil }))

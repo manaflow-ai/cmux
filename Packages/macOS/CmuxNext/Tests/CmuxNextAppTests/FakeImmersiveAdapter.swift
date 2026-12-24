@@ -1,14 +1,16 @@
 import AppKit
 import CmuxNextBrowser
 import CmuxNextDaemon
-import CmuxNextDaemonService
 @testable import CmuxNextOnboarding
 import CmuxNextSettings
 import Foundation
 
 @MainActor
 final class FakeImmersiveAdapter: ImmersiveOnboardingAppAdapter {
-    let daemon = DaemonService()
+    let daemonStore = DaemonStore()
+    var daemonConnection: DaemonConnection? { nil }
+    func sendDaemonNotification(_ label: String, _ work: @escaping @Sendable (isolated DaemonConnection) async throws -> Void) {}
+    func runOnOnboardingWorkspaceLane(_ work: @escaping @MainActor () async -> Void) async { await work() }
     var settings: SettingsController? { nil }
     var workspaces: [ImmersiveWorkspaceSummary] = []
     var currentWorkspaceID: String?

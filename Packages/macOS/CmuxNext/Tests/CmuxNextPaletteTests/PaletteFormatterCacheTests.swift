@@ -88,4 +88,30 @@ struct PaletteFormatterCacheTests {
             #expect(item.accessory == fresh.localizedString(for: savedAt, relativeTo: Self.now))
         }
     }
+
+    @Test func tabSearchPlanDefaultFormatterIsThreadSafeAndMatchesExplicitFormatter() async {
+        let entries = [-30.0, -3_600.0, -86_400.0].enumerated().map { index, delta in
+            TabSearchEntry(id: "c-\(index)", kind: .terminal, title: "Closed \(index)",
+                           order: index, state: .closed(closedAt: Self.now.addingTimeInterval(delta)))
+        }
+        let expected = TabSearchPlan.rows(entries, style: .recent, now: Self.now,
+                                          relativeFormatter: TabSearchPlan.makeRelativeFormatter()).map(\.accessory)
+        let batches = await Self.concurrentDefaultRows(entries: entries, now: Self.now)
+        for accessories in batches {
+            #expect(accessories == expected)
+        }
+    }
+
+    private nonisolated static func concurrentDefaultRows(entries: [TabSearchEntry], now: Date) async -> [[String?]] {
+        await withTaskGroup(of: [String?].self) { group in
+            for _ in 0..<8 {
+                group.addTask {
+                    TabSearchPlan.rows(entries, style: .recent, now: now).map(\.accessory)
+                }
+            }
+            var out: [[String?]] = []
+            for await batch in group { out.append(batch) }
+            return out
+        }
+    }
 }
