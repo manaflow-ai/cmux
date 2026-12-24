@@ -382,6 +382,7 @@ body {
    so it leaves no trace while it unmounts (popover-close-trace.test.ts). */
 :is(.ui-tooltip, .ui-title-tooltip)[data-ending-style] {
   opacity: 0;
+  pointer-events: none;
 }
 
 /* A hover card (ui/Tooltip.tsx AnchoredCard, .ui-tooltip.ui-card) with no glass (a link card) keeps
@@ -421,7 +422,7 @@ body {
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-.ui-tooltip.ui-card[data-tooltip-card] {
+.ui-tooltip.ui-card[data-tooltip-card]:not([data-ending-style]) {
   pointer-events: auto;
 }
 
