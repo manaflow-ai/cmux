@@ -77,15 +77,18 @@ function sameNormalizedJson(a: unknown, b: unknown, inArray: boolean): boolean {
   }
   const left = a as Record<string, unknown>;
   const right = b as Record<string, unknown>;
-  let leftDefined = 0;
+  let omittedLeftToJson: Set<string> | null = null;
   for (const key in left) {
     if (!hasOwn.call(left, key)) continue;
     const rawL = left[key];
     const tl = typeof rawL;
     if (rawL === undefined || tl === "function" || tl === "symbol") continue;
     const lv = rawL !== null && (tl === "object" || tl === "bigint") ? normalizeObjectOrBigInt(rawL, key) : rawL;
-    if (lv !== rawL && isOmittedJsonProp(lv)) continue;
-    leftDefined += 1;
+    if (lv !== rawL && isOmittedJsonProp(lv)) {
+      omittedLeftToJson ??= new Set();
+      omittedLeftToJson.add(key);
+      continue;
+    }
     if (!hasOwn.call(right, key)) return false;
     const rawR = right[key];
     if (rawL === rawR && tl !== "bigint") continue;
@@ -94,9 +97,15 @@ function sameNormalizedJson(a: unknown, b: unknown, inArray: boolean): boolean {
     const rv = rawR !== null && (tr === "object" || tr === "bigint") ? normalizeObjectOrBigInt(rawR, key) : rawR;
     if ((rv !== rawR && isOmittedJsonProp(rv)) || !sameNormalizedJson(lv, rv, false)) return false;
   }
-  let rightDefined = 0;
   for (const key in right) {
     if (!hasOwn.call(right, key)) continue;
+    if (hasOwn.call(left, key)) {
+      const rawL = left[key];
+      const tl = typeof rawL;
+      if (rawL !== undefined && tl !== "function" && tl !== "symbol" && !omittedLeftToJson?.has(key)) {
+        continue;
+      }
+    }
     const rawR = right[key];
     const tr = typeof rawR;
     if (rawR === undefined || tr === "function" || tr === "symbol") continue;
@@ -104,9 +113,9 @@ function sameNormalizedJson(a: unknown, b: unknown, inArray: boolean): boolean {
       const toJson = (rawR as { toJSON?: unknown }).toJSON;
       if (typeof toJson === "function" && isOmittedJsonProp(toJson.call(rawR, key))) continue;
     }
-    rightDefined += 1;
+    return false;
   }
-  return leftDefined === rightDefined;
+  return true;
 }
 
 export function sameJson(a: unknown, b: unknown): boolean {

@@ -80,6 +80,29 @@ describe("sameJson zero-allocation structural equality", () => {
     expect(sameJson([custom], [{ tag: "0", ok: true }])).toBe(true);
     expect(seenKeys).toEqual(["inner", "0"]);
 
+    // Right-hand nested toJSON hooks must be called at most once per property.
+    let rightCalls = 0;
+    const rightHook = {
+      toJSON() {
+        rightCalls += 1;
+        return rightCalls === 1 ? 1 : undefined;
+      },
+    };
+    expect(sameJson({ x: 1 }, { x: rightHook })).toBe(true);
+    expect(rightCalls).toBe(1);
+
+    // Extra right-hand key whose toJSON returns undefined is omitted (matches left).
+    let extraCalls = 0;
+    const extraOmitted = {
+      toJSON() {
+        extraCalls += 1;
+        return undefined;
+      },
+    };
+    expect(sameJson({ x: 1 }, { x: 1, extra: extraOmitted })).toBe(true);
+    expect(extraCalls).toBe(1);
+    expect(sameJson({ x: extraOmitted }, { x: 1 })).toBe(false);
+
     expect(sameJson(new Number(42), 42)).toBe(true);
     expect(sameJson(new String("hi"), "hi")).toBe(true);
     expect(sameJson(new Boolean(false), false)).toBe(true);
