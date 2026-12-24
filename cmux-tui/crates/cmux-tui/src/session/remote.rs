@@ -445,6 +445,8 @@ pub struct RemoteSurface {
     pub term: Mutex<Terminal>,
     mouse_encoders: Mutex<MouseEncoders>,
     cursor_provenance: Mutex<CursorStyleProvenance>,
+    // Access only while holding `term`. A sidecar is a complete snapshot.
+    deferred_colors: Mutex<Option<Box<RemoteTerminalColors>>>,
     pub dirty: AtomicBool,
     geometry_lifecycle: Mutex<()>,
     cell_pixels: Mutex<(u16, u16)>,
@@ -478,6 +480,30 @@ impl RemoteSurface {
     /// through the raw output stream since the last daemon replay.
     pub(super) fn cursor_style_authored(&self) -> bool {
         self.cursor_provenance.lock().unwrap().authored()
+    }
+
+    fn update_colors(&self, term: &mut Terminal, colors: Option<&RemoteTerminalColors>) {
+        // DECSCUSR and palette updates inject ESC into the parser. Never let
+        // them terminate an OSC or split another in-progress PTY sequence.
+        let mut deferred = self.deferred_colors.lock().unwrap();
+        if colors.is_none() && deferred.is_none() {
+            return;
+        }
+        if !term.vt_stream_is_ground() {
+            if let Some(colors) = colors {
+                if let Some(slot) = deferred.as_deref_mut() {
+                    *slot = *colors;
+                } else {
+                    *deferred = Some(Box::new(*colors));
+                }
+            }
+            return;
+        }
+        let previous = deferred.take();
+        drop(deferred);
+        if let Some(latest) = colors.or(previous.as_deref()) {
+            apply_terminal_colors(term, latest);
+        }
     }
 
     fn scan_cursor_provenance(&self, bytes: &[u8]) {
@@ -735,6 +761,7 @@ impl RemoteSurface {
         }
         fresh.vt_write(pending_sequence);
         *term = fresh;
+        self.deferred_colors.lock().unwrap().take();
         if daemon_replay {
             // Daemon-built replays carry resolved state, not application
             // intent; cursor-style provenance restarts from "not authored".
@@ -2330,6 +2357,8 @@ impl RemoteSession {
         true
     }
 
+    /// Taking the text commits it to the host. The clipboard mutex orders
+    /// this handoff against stream invalidation, not the subsequent stdout I/O.
     pub(crate) fn take_clipboard_write(&self, id: SurfaceId) -> Option<String> {
         let mut state = self.clipboard.lock().unwrap();
         if state.surface != Some(id) {
@@ -2454,9 +2483,7 @@ impl RemoteSession {
                         term.vt_write(&bytes);
                         None
                     };
-                    if let Some(colors) = colors.as_ref() {
-                        apply_terminal_colors(&mut term, colors);
-                    }
+                    surface.update_colors(&mut term, colors.as_ref());
                     surface.sync_mouse_encoders(&term);
                     surface.content_generation.fetch_add(1, Ordering::AcqRel);
                     drop(term);
@@ -2538,7 +2565,7 @@ impl RemoteSession {
                 let Some(colors) = parse_terminal_colors(&value) else { return };
                 if let Some(surface) = self.surfaces.lock().unwrap().get(&id).cloned() {
                     let mut term = surface.term.lock().unwrap();
-                    apply_terminal_colors(&mut term, &colors);
+                    surface.update_colors(&mut term, Some(&colors));
                     surface.sync_mouse_encoders(&term);
                     surface.content_generation.fetch_add(1, Ordering::AcqRel);
                     drop(term);
@@ -3541,6 +3568,7 @@ impl RemoteSession {
                 term: Mutex::new(term),
                 mouse_encoders: Mutex::new(MouseEncoders::new()?),
                 cursor_provenance: Mutex::new(CursorStyleProvenance::default()),
+                deferred_colors: Mutex::default(),
                 dirty: AtomicBool::new(false),
                 geometry_lifecycle: Mutex::new(()),
                 cell_pixels: Mutex::new(cell_pixels),
@@ -4487,6 +4515,7 @@ pub(super) fn test_unleased_view_surface(
         term: Mutex::new(Terminal::new(80, 24, 100, Callbacks::default()).unwrap()),
         mouse_encoders: Mutex::new(MouseEncoders::new().unwrap()),
         cursor_provenance: Mutex::new(CursorStyleProvenance::default()),
+        deferred_colors: Mutex::default(),
         dirty: AtomicBool::new(false),
         geometry_lifecycle: Mutex::new(()),
         cell_pixels: Mutex::new((8, 16)),
@@ -4529,6 +4558,7 @@ pub(super) fn test_session_with_browser_pointer_range(
         term: Mutex::new(Terminal::new(10, 5, 100, Callbacks::default()).unwrap()),
         mouse_encoders: Mutex::new(MouseEncoders::new().unwrap()),
         cursor_provenance: Mutex::new(CursorStyleProvenance::default()),
+        deferred_colors: Mutex::default(),
         dirty: AtomicBool::new(false),
         geometry_lifecycle: Mutex::new(()),
         cell_pixels: Mutex::new((8, 16)),
@@ -5000,6 +5030,39 @@ mod tests {
             assert_eq!(term.effective_cursor_visual().unwrap(), (CursorShape::Bar, false));
             assert_eq!(term.color_overrides().palette[196], Some(Rgb { r: 1, g: 2, b: 3 }));
         }
+    }
+
+    #[test]
+    fn clipboard_write_uses_the_latest_sidecar_and_drops_it_on_replay() {
+        let (session, surface) = test_unleased_view_surface(7);
+        session.set_clipboard_surface(Some(7));
+        let output = |bytes: &[u8]| {
+            session.handle_line(json!({
+                "event": "output", "surface": 7,
+                "data": base64::engine::general_purpose::STANDARD.encode(bytes),
+            }))
+        };
+        let palette = |color: &str| {
+            session.handle_line(json!({
+                "event": "colors-changed", "surface": 7, "palette": {"196": color},
+            }))
+        };
+        output(b"\x1b[5 q\x1b]52;c;YWJj");
+        palette("#111111");
+        palette("#020304");
+        output(b"ZGVm\x07");
+        assert_eq!(session.take_clipboard_write(7).as_deref(), Some("abcdef"));
+        assert_eq!(
+            surface.term.lock().unwrap().color_overrides().palette[196],
+            Some(Rgb { r: 2, g: 3, b: 4 })
+        );
+
+        output(b"\x1b]52;c;YW");
+        palette("#abcdef");
+        session.handle_line(json!({"event": "vt-state", "surface": 7, "data": ""}));
+        output(b"new screen");
+        assert_eq!(surface.term.lock().unwrap().color_overrides().palette[196], None);
+        assert_eq!(session.take_clipboard_write(7), None);
     }
 
     #[test]
@@ -5894,6 +5957,7 @@ mod tests {
             term: Mutex::new(term),
             mouse_encoders: Mutex::new(MouseEncoders::new().unwrap()),
             cursor_provenance: Mutex::new(CursorStyleProvenance::default()),
+            deferred_colors: Mutex::default(),
             dirty: AtomicBool::new(false),
             geometry_lifecycle: Mutex::new(()),
             cell_pixels: Mutex::new(cell_pixels),
@@ -8752,6 +8816,7 @@ mod tests {
             term: Mutex::new(Terminal::new(10, 5, 100, Callbacks::default()).unwrap()),
             mouse_encoders: Mutex::new(MouseEncoders::new().unwrap()),
             cursor_provenance: Mutex::new(CursorStyleProvenance::default()),
+            deferred_colors: Mutex::default(),
             dirty: AtomicBool::new(false),
             geometry_lifecycle: Mutex::new(()),
             cell_pixels: Mutex::new((8, 16)),
@@ -8842,6 +8907,7 @@ mod tests {
             term: Mutex::new(Terminal::new(10, 5, 100, Callbacks::default()).unwrap()),
             mouse_encoders: Mutex::new(MouseEncoders::new().unwrap()),
             cursor_provenance: Mutex::new(CursorStyleProvenance::default()),
+            deferred_colors: Mutex::default(),
             dirty: AtomicBool::new(false),
             geometry_lifecycle: Mutex::new(()),
             cell_pixels: Mutex::new((8, 16)),
@@ -8905,6 +8971,7 @@ mod tests {
             term: Mutex::new(Terminal::new(10, 5, 100, Callbacks::default()).unwrap()),
             mouse_encoders: Mutex::new(MouseEncoders::new().unwrap()),
             cursor_provenance: Mutex::new(CursorStyleProvenance::default()),
+            deferred_colors: Mutex::default(),
             dirty: AtomicBool::new(false),
             geometry_lifecycle: Mutex::new(()),
             cell_pixels: Mutex::new((8, 16)),
@@ -8968,6 +9035,7 @@ mod tests {
             term: Mutex::new(Terminal::new(10, 5, 100, Callbacks::default()).unwrap()),
             mouse_encoders: Mutex::new(MouseEncoders::new().unwrap()),
             cursor_provenance: Mutex::new(CursorStyleProvenance::default()),
+            deferred_colors: Mutex::default(),
             dirty: AtomicBool::new(false),
             geometry_lifecycle: Mutex::new(()),
             cell_pixels: Mutex::new((8, 16)),
@@ -9038,6 +9106,7 @@ mod tests {
             term: Mutex::new(Terminal::new(12, 4, 100, Callbacks::default()).unwrap()),
             mouse_encoders: Mutex::new(MouseEncoders::new().unwrap()),
             cursor_provenance: Mutex::new(CursorStyleProvenance::default()),
+            deferred_colors: Mutex::default(),
             dirty: AtomicBool::new(false),
             geometry_lifecycle: Mutex::new(()),
             cell_pixels: Mutex::new((8, 16)),
@@ -9087,6 +9156,7 @@ mod tests {
             term: Mutex::new(Terminal::new(12, 4, 100, Callbacks::default()).unwrap()),
             mouse_encoders: Mutex::new(MouseEncoders::new().unwrap()),
             cursor_provenance: Mutex::new(CursorStyleProvenance::default()),
+            deferred_colors: Mutex::default(),
             dirty: AtomicBool::new(false),
             geometry_lifecycle: Mutex::new(()),
             cell_pixels: Mutex::new((8, 16)),
@@ -9131,6 +9201,7 @@ mod tests {
             term: Mutex::new(Terminal::new(12, 4, 100, Callbacks::default()).unwrap()),
             mouse_encoders: Mutex::new(MouseEncoders::new().unwrap()),
             cursor_provenance: Mutex::new(CursorStyleProvenance::default()),
+            deferred_colors: Mutex::default(),
             dirty: AtomicBool::new(false),
             geometry_lifecycle: Mutex::new(()),
             cell_pixels: Mutex::new((8, 16)),
@@ -9446,6 +9517,7 @@ mod tests {
             term: Mutex::new(Terminal::new(20, 6, 100, Callbacks::default()).unwrap()),
             mouse_encoders: Mutex::new(MouseEncoders::new().unwrap()),
             cursor_provenance: Mutex::new(CursorStyleProvenance::default()),
+            deferred_colors: Mutex::default(),
             dirty: AtomicBool::new(false),
             geometry_lifecycle: Mutex::new(()),
             cell_pixels: Mutex::new((8, 16)),
@@ -9670,6 +9742,7 @@ mod tests {
             term: Mutex::new(Terminal::new(12, 4, 100, Callbacks::default()).unwrap()),
             mouse_encoders: Mutex::new(MouseEncoders::new().unwrap()),
             cursor_provenance: Mutex::new(CursorStyleProvenance::default()),
+            deferred_colors: Mutex::default(),
             dirty: AtomicBool::new(false),
             geometry_lifecycle: Mutex::new(()),
             cell_pixels: Mutex::new((8, 16)),
@@ -9793,6 +9866,7 @@ mod tests {
             term: Mutex::new(Terminal::new(12, 4, 100, Callbacks::default()).unwrap()),
             mouse_encoders: Mutex::new(MouseEncoders::new().unwrap()),
             cursor_provenance: Mutex::new(CursorStyleProvenance::default()),
+            deferred_colors: Mutex::default(),
             dirty: AtomicBool::new(false),
             geometry_lifecycle: Mutex::new(()),
             cell_pixels: Mutex::new((8, 16)),
@@ -9829,6 +9903,7 @@ mod tests {
             term: Mutex::new(Terminal::new(12, 4, 100, Callbacks::default()).unwrap()),
             mouse_encoders: Mutex::new(MouseEncoders::new().unwrap()),
             cursor_provenance: Mutex::new(CursorStyleProvenance::default()),
+            deferred_colors: Mutex::default(),
             dirty: AtomicBool::new(false),
             geometry_lifecycle: Mutex::new(()),
             cell_pixels: Mutex::new((8, 16)),
@@ -10045,6 +10120,7 @@ mod tests {
             term: Mutex::new(Terminal::new(80, 24, 100, Callbacks::default()).unwrap()),
             mouse_encoders: Mutex::new(MouseEncoders::new().unwrap()),
             cursor_provenance: Mutex::new(CursorStyleProvenance::default()),
+            deferred_colors: Mutex::default(),
             dirty: AtomicBool::new(false),
             geometry_lifecycle: Mutex::new(()),
             cell_pixels: Mutex::new((8, 16)),
@@ -10295,6 +10371,7 @@ mod tests {
             term: Mutex::new(Terminal::new(12, 3, 100, Callbacks::default()).unwrap()),
             mouse_encoders: Mutex::new(MouseEncoders::new().unwrap()),
             cursor_provenance: Mutex::new(CursorStyleProvenance::default()),
+            deferred_colors: Mutex::default(),
             dirty: AtomicBool::new(false),
             geometry_lifecycle: Mutex::new(()),
             cell_pixels: Mutex::new((8, 16)),

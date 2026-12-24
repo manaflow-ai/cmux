@@ -15846,15 +15846,19 @@ impl App {
                 Ok(RenderAction::Draw)
             }
             AppEvent::Mux(MuxEvent::SurfaceOutput(id)) => {
-                // Consume before checking focus so a background copy is never replayed on focus.
                 if self.config.pane.allow_clipboard_write
                     && let Session::Remote(remote) = &self.session.inner
-                    && let Some(text) = remote.take_clipboard_write(id)
-                    && self.host_focused
-                    && self.session_available()
-                    && self.active_surface() == Some(id)
                 {
-                    self.copy_text_to_clipboard(&text);
+                    if self.host_focused
+                        && self.session_available()
+                        && self.active_surface() == Some(id)
+                    {
+                        if let Some(text) = remote.take_clipboard_write(id) {
+                            self.copy_text_to_clipboard(&text);
+                        }
+                    } else {
+                        self.sync_clipboard_surface();
+                    }
                 }
                 self.graphics_dirty_surfaces.insert(id);
                 if self.sidebar_plugin_surface == Some(id) {

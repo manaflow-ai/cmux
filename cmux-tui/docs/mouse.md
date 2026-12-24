@@ -61,6 +61,8 @@ By default, programs inside a pane cannot replace the host clipboard. Set `{"pan
 
 A copy can span multiple live output frames while the same pane stays focused. If you switch panes or machines, disable clipboard writes, disconnect, or reload the pane from a snapshot (including on resize), cmux discards unfinished and queued copies. Copy the text again after returning. The terminal display still resumes normally.
 
+Once the focused client accepts a copy for delivery, a disconnect can no longer cancel it. The client attempts to send it once and does not retry it on reconnect.
+
 cmux relies on the outer terminal to report window focus. If it does not report focus changes or reports them late, a pane may still be treated as focused after you switch windows.
 
 Clicks, releases, and motion inside a PTY pane are forwarded when the inner app enables terminal mouse tracking. cmux uses Ghostty's encoder so X10, UTF-8, SGR, URxvt, and SGR pixel modes follow the app's terminal state. Hold Shift to bypass mouse reporting and use cmux text selection.
