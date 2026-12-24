@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51548463500",
+  "recorded_at": "2026-12-24T08:57:01Z",
+  "reason": "cmux-tui cb90b0b9be31 changes the image's cmux-tui (pinned 74e322632f07)",
+  "dry_run": false,
+  "cmux_tui": "cb90b0b9be31f2b147b3764105f360b23a91cbf3",
+  "fixes": [
+    {
+      "sha": "50b0c3affd30f3700e4711f19762478669860238",
+      "mergedAt": "2026-12-24T03:14:20-05:00",
+      "subject": "build(rust): trim proc-macro, unused, and default features across 12 cmux-tui crates (wave 42) (#88306)"
+    },
+    {
+      "sha": "07543afb68acb03973388a79f734d85fcc430a8a",
+      "mergedAt": "2026-12-24T07:59:54Z",
+      "subject": "fix(agent-pane,policy,webviews): allow routeId on acp.session.fork and persist account-switch forks (#87995)"
+    },
+    {
+      "sha": "5f69fd645b25cf45adfdd7932694853b3a563dfc",
+      "mergedAt": "2026-12-24T02:58:36-05:00",
+      "subject": "build(rust): trim default dependency features across 15 cmux-tui crates (Wave 38) (#87604)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-24T08:57:01Z",
+    "snapshot_id": "sh-3449dbff57aa43f4b4a26f0c85e4d366",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51548463500): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "770bd5179654550741968fc00249458790b077cc",
+    "image": "cloud-native-auto-cb90b0b9-51548463500-1",
+    "revision": "ci-51548463500-1",
+    "at": "2026-12-24T08:57:01Z"
+  },
+  "rolled_back": false
+}
