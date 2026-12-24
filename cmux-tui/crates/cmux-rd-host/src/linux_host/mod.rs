@@ -1297,7 +1297,7 @@ fn on_ticket(push: &Value, admit: impl Fn(&str) -> Option<bool>) -> OnTicket {
             return match push["sessionId"].as_str().filter(|id| !id.is_empty()) {
                 Some(id) => OnTicket::End(id.to_owned(), "failed", format!("ticket refused: {e}")),
                 None => OnTicket::Drop(e.to_string()),
-            }
+            };
         }
     };
     if let Some(view_only) = admit(&ticket.scope) {

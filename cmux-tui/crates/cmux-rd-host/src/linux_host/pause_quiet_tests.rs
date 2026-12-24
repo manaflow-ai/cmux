@@ -93,3 +93,29 @@ fn host_watch_wakes_on_pausing_and_identity_and_sleeps_full_ping_when_idle() -> 
     std::fs::remove_dir_all(&base)?;
     Ok(())
 }
+
+#[test]
+fn host_loop_checks_identity_immediately_after_registering_watches() -> std::io::Result<()> {
+    let base = std::env::temp_dir().join(format!("cmux-rd-host-loop-init-{}", std::process::id()));
+    let run_dir = base.join("run");
+    let cfg_dir = base.join("cfg");
+    let join_dir = base.join("join");
+    std::fs::create_dir_all(&run_dir)?;
+    std::fs::create_dir_all(&cfg_dir)?;
+    std::fs::create_dir_all(&join_dir)?;
+    let mark = run_dir.join("cmux-pausing");
+
+    // Simulate a credential change that already happened before `HostLoop::new` registered watches.
+    std::fs::write(join_dir.join("machine-credential.json"), br#"{"revoked":true}"#)?;
+    let mut schedule = HostLoop::new(&mark, &cfg_dir, Some(&join_dir), S(30), S(1), S(2));
+    assert!(
+        schedule.identity_due(),
+        "HostLoop must check identity immediately after registering watches"
+    );
+    assert!(
+        schedule.pause_due(),
+        "HostLoop must check pausing mark immediately after registering watches"
+    );
+    std::fs::remove_dir_all(&base)?;
+    Ok(())
+}

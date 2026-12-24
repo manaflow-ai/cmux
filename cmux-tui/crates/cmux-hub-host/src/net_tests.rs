@@ -164,8 +164,11 @@ fn recv_or_wake_wakes_immediately_on_wake_fd_and_keeps_socket_open() -> Res<()> 
             "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {}\r\n\r\n",
             accept_key(&key)
         )?;
+        // Send only the first half of a frame before the wake triggers, proving a partial read
+        // returns to poll and still wakes immediately on `wake_fd` instead of blocking 30 s.
+        out.write_all(&[0x81, 2, b'o'])?;
         sent.recv()?;
-        out.write_all(&[0x81, 2, b'o', b'k'])?;
+        out.write_all(&[b'k'])?;
         let _ = io::copy(&mut reader, &mut io::sink());
         Ok(())
     });

@@ -335,7 +335,7 @@ impl HostLoop {
         let now = Instant::now();
         Self {
             watch: HostWatch::new(pausing, dir, join_dir),
-            events: WatchEvents { pause: true, dir: false, join: false },
+            events: WatchEvents { pause: true, dir: true, join: true },
             last_ping: now,
             last_consent: now,
             last_identity: now,

@@ -196,6 +196,14 @@ impl Conn {
             }
         }
     }
+
+    #[cfg(unix)]
+    fn wants_write(&self) -> bool {
+        match &self.io {
+            Stream::Plain(_) => false,
+            Stream::Tls(s) => s.conn.wants_write(),
+        }
+    }
 }
 
 impl Drop for Conn {
@@ -466,7 +474,8 @@ impl WebSocket {
 
     /// Like [`recv`], but also wakes immediately (returning `Ok(None)`) when `wake_fd` becomes
     /// readable (e.g. a Linux `inotify` descriptor) so callers can sleep until their next ping
-    /// instead of polling on a short timer.
+    /// instead of polling on a short timer. Drives socket reads non-blocking so a partial TLS
+    /// record never stalls `wake_fd` notifications behind a long read timeout.
     #[cfg(unix)]
     #[allow(clippy::indexing_slicing, reason = "n is what read returned for chunk")]
     pub fn recv_or_wake(
@@ -475,6 +484,16 @@ impl WebSocket {
         wake_fd: std::os::fd::RawFd,
     ) -> Res<Option<Message>> {
         use std::os::fd::AsRawFd as _;
+        struct NonBlockingGuard {
+            tcp: TcpStream,
+        }
+        impl Drop for NonBlockingGuard {
+            fn drop(&mut self) {
+                let _ = self.tcp.set_nonblocking(false);
+            }
+        }
+        let guard = NonBlockingGuard { tcp: self.conn.tcp.try_clone()? };
+        guard.tcp.set_nonblocking(true)?;
         let deadline = Instant::now() + timeout;
         loop {
             if let Some(message) = self.take_message()? {
@@ -487,12 +506,10 @@ impl WebSocket {
                 }
                 let timeout_ms =
                     left.as_nanos().div_ceil(1_000_000).clamp(1, i32::MAX as u128) as i32;
+                let sock_events =
+                    libc::POLLIN | if self.conn.wants_write() { libc::POLLOUT } else { 0 };
                 let mut pfds = [
-                    libc::pollfd {
-                        fd: self.conn.tcp.as_raw_fd(),
-                        events: libc::POLLIN,
-                        revents: 0,
-                    },
+                    libc::pollfd { fd: self.conn.tcp.as_raw_fd(), events: sock_events, revents: 0 },
                     libc::pollfd { fd: wake_fd, events: libc::POLLIN, revents: 0 },
                 ];
                 // SAFETY: `pfds` is a valid 2-element pollfd array for the duration of the syscall.
@@ -512,19 +529,14 @@ impl WebSocket {
                     return Ok(None);
                 }
             }
-            let left = deadline.saturating_duration_since(Instant::now());
-            self.conn.set_read_timeout(Some(left.max(Duration::from_millis(1))))?;
             let mut chunk = [0u8; 16 * 1024];
             match self.conn.io.read(&mut chunk) {
                 Ok(0) => return Ok(Some(Message::Closed(1006, "connection closed".into()))),
                 Ok(n) => self.buf.extend_from_slice(&chunk[..n]),
+                // Partial TLS record or spurious wakeup: return to poll so wake_fd stays live.
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => continue,
                 Err(e)
-                    if matches!(
-                        e.kind(),
-                        io::ErrorKind::WouldBlock
-                            | io::ErrorKind::TimedOut
-                            | io::ErrorKind::Interrupted
-                    ) =>
+                    if matches!(e.kind(), io::ErrorKind::TimedOut | io::ErrorKind::Interrupted) =>
                 {
                     return Ok(None);
                 }
