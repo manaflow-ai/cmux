@@ -1,5 +1,6 @@
 import CmuxNextAgentPane
 import CmuxNextPages
+import CmuxNextSettings
 import Foundation
 
 /// Calls a sign-in or token-capture RPC over the proved-person unix line (`AcpmuxPersonLine`),
