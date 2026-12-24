@@ -82,11 +82,15 @@ struct WindowCleanupCoverageTests {
         extension Elsewhere: Sendable { @Test func b() {} }
         extension Checked.Nested { @Test func c() {} }
         @Suite(.closesItsWindows) struct Checked { struct Nested {} }
+        @Suite(.serialized, .closesItsWindows,
+               .enabled(if: hasScreen,
+                        "needs a display"))
+        struct Split { @Test func d() {} }
         extension NSWindow { func helper() {} }
         """
         #expect(Self.uncheckedSuites(in: opens).map(\.name) == ["extension Unchecked", "extension Elsewhere"])
         #expect(Self.uncheckedSuites(in: opens, traited: ["Elsewhere"]).map(\.name) == ["extension Unchecked"])
-        #expect(Self.traitedTypes(in: opens) == ["Checked"])
+        #expect(Self.traitedTypes(in: opens) == ["Checked", "Split"])
     }
 
     // MARK: Scanner
@@ -174,7 +178,8 @@ struct WindowCleanupCoverageTests {
         var start = line
         while start > 0 {
             let previous = lines[start - 1].trimmingCharacters(in: .whitespaces)
-            guard previous.hasPrefix("@") || previous.hasPrefix(")") || previous.hasPrefix(".") else { break }
+            // An attribute over several lines may have one that starts with a string.
+            guard ["@", ")", ".", "\""].contains(where: { previous.hasPrefix($0) }) else { break }
             start -= 1
         }
         return lines[start...line].joined(separator: "\n")

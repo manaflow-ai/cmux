@@ -75,11 +75,17 @@ function sameNormalizedJson(a: unknown, b: unknown, inArray: boolean): boolean {
     }
     return true;
   }
-  const left = a as Record<string, unknown>;
-  const right = b as Record<string, unknown>;
+  return sameJsonObjectProps(a as Record<string, unknown>, b as Record<string, unknown>, undefined);
+}
+
+function sameJsonObjectProps(
+  left: Record<string, unknown>,
+  right: Record<string, unknown>,
+  omitKey: string | undefined,
+): boolean {
   let omittedLeftToJson: Set<string> | null = null;
   for (const key in left) {
-    if (!hasOwn.call(left, key)) continue;
+    if (key === omitKey || !hasOwn.call(left, key)) continue;
     const rawL = left[key];
     const tl = typeof rawL;
     if (rawL === undefined || tl === "function" || tl === "symbol") continue;
@@ -98,7 +104,7 @@ function sameNormalizedJson(a: unknown, b: unknown, inArray: boolean): boolean {
     if ((rv !== rawR && isOmittedJsonProp(rv)) || !sameNormalizedJson(lv, rv, false)) return false;
   }
   for (const key in right) {
-    if (!hasOwn.call(right, key)) continue;
+    if (key === omitKey || !hasOwn.call(right, key)) continue;
     if (hasOwn.call(left, key)) {
       const rawL = left[key];
       const tl = typeof rawL;
@@ -110,12 +116,22 @@ function sameNormalizedJson(a: unknown, b: unknown, inArray: boolean): boolean {
     const tr = typeof rawR;
     if (rawR === undefined || tr === "function" || tr === "symbol") continue;
     if (rawR !== null && (tr === "object" || tr === "bigint")) {
-      const toJson = (rawR as { toJSON?: unknown }).toJSON;
-      if (typeof toJson === "function" && isOmittedJsonProp(toJson.call(rawR, key))) continue;
+      const normalized = normalizeObjectOrBigInt(rawR, key);
+      if (typeof normalized === "bigint") throw new TypeError("Do not know how to serialize a BigInt");
+      if (isOmittedJsonProp(normalized)) continue;
     }
     return false;
   }
   return true;
+}
+
+/** Zero-allocation JSON property equality comparing two plain objects while ignoring one top-level key. */
+export function sameJsonObjectsWithoutKey(
+  left: Record<string, unknown>,
+  right: Record<string, unknown>,
+  omitKey: string,
+): boolean {
+  return sameJsonObjectProps(left, right, omitKey);
 }
 
 export function sameJson(a: unknown, b: unknown): boolean {

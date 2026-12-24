@@ -2,12 +2,13 @@ import AppKit
 @testable import CmuxNextApp
 @testable import CmuxNextHomeEngine
 import CmuxNextHostedChief
+import CmuxNextTestSupport
 import Foundation
 import Testing
 
 /// The Chief's profile page and the chat's popup (cmux issue 31488). The settings popover stays as it
 /// was; the computer lives on this page, behind cmux Cloud, and pops up in the chat while it is used.
-@MainActor @Suite(.serialized) struct HomeChiefProfileViewTests {
+@MainActor @Suite(.serialized, .closesItsWindows) struct HomeChiefProfileViewTests {
     @Test func theGateAsksForThePlanFirst() {
         #expect(HomeChiefProfileView.gate(paid: false, cloudChief: true, hasComputer: true) == .paywall)
         #expect(HomeChiefProfileView.gate(paid: false, cloudChief: false, hasComputer: false) == .paywall)

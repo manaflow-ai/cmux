@@ -6,6 +6,7 @@ import CmuxNextDesign
 @testable import CmuxNextRemoteBrowser
 @testable import CmuxNextTabs
 @testable import CmuxNextTerminal
+import CmuxNextTestSupport
 import CmuxTheme
 import Testing
 
@@ -13,7 +14,7 @@ import Testing
 /// in the theme of the scope they sit in (cx-wqn5 stress pass): under a saturated purple theme
 /// their text is the theme's ink and their fills the theme's surfaces, not macOS's gray labels or
 /// a fixed dark pill.
-@MainActor @Suite(.serialized) struct ThemedOverlayColorsTests {
+@MainActor @Suite(.serialized, .closesItsWindows) struct ThemedOverlayColorsTests {
     /// A room with a saturated purple theme, unlike macOS's own grays.
     static func purpleRoom() throws -> ThemeScope {
         let scope = ThemeScope(level: .room)

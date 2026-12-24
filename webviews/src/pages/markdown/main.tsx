@@ -302,7 +302,7 @@ export function mountMarkdownPage(root: HTMLElement, client: PageClient | null =
   const host = editorHost(store, client, strings, resolver, (href) => void router.follow(href), diagramLightbox);
   // The outline rail: a heading there scrolls through the router's `#heading` path, as an anchor link.
   const outline = new Outline({
-    element: (pos) => editor?.headingElement(pos) ?? null,
+    element: (pos, index) => editor?.headingElementAt(index) ?? editor?.headingElement(pos) ?? null,
     scroller,
     go: (slug) => void router.follow(`#${slug}`),
   });
@@ -341,6 +341,7 @@ export function mountMarkdownPage(root: HTMLElement, client: PageClient | null =
       onUserEdit: () => store.edited(),
       onRunnable: (runnable) => store.setRunnable(runnable),
       onOutline: (headings) => outline.setHeadings(headings),
+      onOutlinePositions: () => outline.positionsChanged(),
     });
     editor = next;
     void next.create().then(() => {

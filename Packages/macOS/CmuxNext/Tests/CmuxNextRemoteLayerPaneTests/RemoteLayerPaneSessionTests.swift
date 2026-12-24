@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextCompat
 @testable import CmuxNextRemoteLayerPane
+import CmuxNextTestSupport
 import CmuxNextWakeupsTestSupport
 import CmuxRemoteLayerWire
 import Darwin
@@ -9,7 +10,7 @@ import Testing
 /// An any-content pane's session against a stand-in helper: a socket pair the test speaks the protocol on, and exits
 /// the test reports. No helper process runs, so each state (starting, running, not responding, crashed, quit, paused)
 /// is reached on purpose, and cmux's side is what is tested.
-@MainActor @Suite(.serialized)
+@MainActor @Suite(.serialized, .closesItsWindows)
 struct RemoteLayerPaneSessionTests {
     /// The helper's end of the pane: what cmux sent, and a way to answer.
     nonisolated final class StandInHelper: Sendable {
