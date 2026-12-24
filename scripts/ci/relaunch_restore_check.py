@@ -152,8 +152,32 @@ class Instance:
         return topo if isinstance(topo, dict) else None
 
 
+_DEFAULT_RUN_BOUNDED = run_bounded
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
+
+
+def _process_home_proc(pid: str) -> str | None:
+    if (not sys.platform.startswith("linux")
+            or run_bounded is not _DEFAULT_RUN_BOUNDED
+            or subprocess.run is not _DEFAULT_SUBPROCESS_RUN
+            or not str(pid).isdigit()):
+        return None
+    try:
+        with open(f"/proc/{pid}/environ", "rb") as fh:
+            raw = fh.read()
+    except OSError:
+        return None
+    for item in raw.split(b"\x00"):
+        if item.startswith(b"HOME=") and len(item) > 5:
+            return item[5:].decode("utf-8", errors="replace")
+    return ""
+
+
 def process_home(pid: str) -> str | None:
     """HOME from a running process's environment (`ps eww`, same user), None when it cannot be read."""
+    fast = _process_home_proc(pid)
+    if fast is not None:
+        return fast or None
     try:
         line = run_bounded(["ps", "eww", "-o", "command=", "-p", pid], capture_output=True, text=True, timeout=10).stdout
     except (OSError, subprocess.SubprocessError):
@@ -371,14 +395,81 @@ DIAG_LOG_LINES = 40
 DIAG_APP_WORDS = ("daemon", "end sessions", "quit", "owner", "ensure", "terminal", "kept layout")
 
 
+def _app_processes_proc(app_str: str) -> list[str] | None:
+    if (not sys.platform.startswith("linux")
+            or run_bounded is not _DEFAULT_RUN_BOUNDED
+            or subprocess.run is not _DEFAULT_SUBPROCESS_RUN):
+        return None
+    needle = app_str.encode("utf-8", errors="surrogateescape")
+    rows: list[str] = []
+    try:
+        with os.scandir("/proc") as entries:
+            for entry in entries:
+                if not entry.name.isdigit():
+                    continue
+                try:
+                    with open(f"{entry.path}/cmdline", "rb") as fh:
+                        raw = fh.read()
+                except OSError:
+                    continue
+                if needle not in raw:
+                    continue
+                cmd = raw.rstrip(b"\x00").replace(b"\x00", b" ").decode("utf-8", errors="replace").strip()
+                ppid = pgid = "?"
+                try:
+                    with open(f"{entry.path}/stat", "rb") as fh:
+                        stat_raw = fh.read()
+                    rparen = stat_raw.rfind(b")")
+                    if rparen >= 0:
+                        fields = stat_raw[rparen + 2:].split(None, 3)
+                        if len(fields) >= 3:
+                            ppid = fields[1].decode("ascii", errors="replace")
+                            pgid = fields[2].decode("ascii", errors="replace")
+                except OSError:
+                    pass
+                rows.append(f"{entry.name} {ppid} {pgid} - {cmd}"[:300])
+    except OSError:
+        return None
+    return rows
+
+
 def app_processes(app: Path) -> list[str]:
     """This run's own processes (their command line names the app bundle): pid, ppid, pgid, age and command."""
+    app_str = str(app)
+    fast = _app_processes_proc(app_str)
+    if fast is not None:
+        return fast
     try:
         done = run_bounded(["ps", "-axww", "-o", "pid=,ppid=,pgid=,etime=,command="], capture_output=True,
                               text=True, timeout=10)
     except (OSError, subprocess.SubprocessError) as error:
         return [f"ps: {error}"]
-    return [line.strip()[:300] for line in done.stdout.splitlines() if str(app) in line]
+    return [line.strip()[:300] for line in done.stdout.splitlines() if app_str in line]
+
+
+def _recent_logs(root: Path, limit: int = 8) -> list[Path]:
+    found: list[tuple[float, Path]] = []
+    stack = [os.fspath(root)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        elif entry.name.endswith(".log"):
+                            try:
+                                mtime = entry.stat().st_mtime
+                            except OSError:
+                                mtime = 0.0
+                            found.append((mtime, Path(entry.path)))
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    found.sort(key=lambda item: item[0])
+    return [path for _, path in found[-limit:]]
 
 
 def tail(path: Path, lines: int, words: tuple[str, ...] = ()) -> list[str]:
@@ -398,7 +489,7 @@ def daemon_diagnosis(home: str, out: Path, ps_before: list[str], ps_after: list[
     bounded client log sits at its state root there). A failed CI job uploads no artifact, so this goes to stdout."""
     logs = {}
     library = Path(home) / "Library"
-    found = sorted(library.rglob("*.log"), key=lambda p: p.stat().st_mtime if p.exists() else 0)[-8:] if library.exists() else []
+    found = _recent_logs(library, 8) if library.exists() else []
     for path in found:
         logs[str(path.relative_to(home))] = tail(path, DIAG_LOG_LINES)
     for name in ("app.log", "app-relaunched.log"):

@@ -26,6 +26,9 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
 from ci_process_tree import run_bounded  # noqa: E402
 
+_DEFAULT_RUN_BOUNDED = run_bounded
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
+
 # The device folder: `.../Devices/UDID/data/...` in the default set, `SET/UDID/data/...` in a step's own set.
 UDID = re.compile(r"/([0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12})/data/", re.I)
 
@@ -90,14 +93,60 @@ def shutdown(udid: str, set_dir: str) -> None:
             run_bounded(argv, capture_output=True, timeout=120, check=False)
 
 
+def _read_proc_rows() -> list[tuple[int, int, str]] | None:
+    if (not sys.platform.startswith("linux")
+            or run_bounded is not _DEFAULT_RUN_BOUNDED
+            or subprocess.run is not _DEFAULT_SUBPROCESS_RUN):
+        return None
+    rows: list[tuple[int, int, str]] = []
+    try:
+        with os.scandir("/proc") as entries:
+            for entry in entries:
+                if not entry.name.isdigit():
+                    continue
+                pid = int(entry.name)
+                try:
+                    with open(f"{entry.path}/stat", "rb") as fh:
+                        stat_raw = fh.read()
+                except OSError:
+                    continue
+                rparen = stat_raw.rfind(b")")
+                if rparen < 0:
+                    continue
+                fields = stat_raw[rparen + 2:].split(None, 2)
+                if len(fields) < 2 or not fields[1].isdigit():
+                    continue
+                ppid = int(fields[1])
+                cmd = ""
+                try:
+                    with open(f"{entry.path}/cmdline", "rb") as fh:
+                        raw = fh.read()
+                    if raw:
+                        cmd = raw.rstrip(b"\x00").replace(b"\x00", b" ").decode("utf-8", errors="replace").strip()
+                except OSError:
+                    continue
+                if not cmd:
+                    lparen = stat_raw.find(b"(")
+                    if lparen >= 0 and rparen > lparen:
+                        cmd = "[" + stat_raw[lparen + 1 : rparen].decode("utf-8", errors="replace") + "]"
+                if cmd:
+                    rows.append((pid, ppid, cmd))
+    except OSError:
+        return None
+    return rows
+
+
 def watch(a) -> int:
     while True:
-        try:
-            ps = run_bounded(["ps", "-axo", "pid=,ppid=,command="], capture_output=True, text=True, timeout=60)
-        except (OSError, subprocess.SubprocessError):
-            ps = None
-        if ps is not None and ps.returncode == 0:
-            rows = parse_ps(ps.stdout)
+        rows = _read_proc_rows()
+        if rows is None:
+            try:
+                ps = run_bounded(["ps", "-axo", "pid=,ppid=,command="], capture_output=True, text=True, timeout=60)
+            except (OSError, subprocess.SubprocessError):
+                ps = None
+            if ps is not None and ps.returncode == 0:
+                rows = parse_ps(ps.stdout)
+        if rows is not None:
             found = over(rows, step_sims(rows, a.set_dir, read_udids(a.udids)), a.cap)
             if found:
                 with open(a.report, "w", encoding="utf-8") as f:

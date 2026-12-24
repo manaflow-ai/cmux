@@ -13,9 +13,11 @@ from pathlib import Path
 import plistlib
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
+import uuid
 
 # Its siblings are found from its own directory, so the file imports under `python3 -I` and tools/py-isolated too.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -73,9 +75,103 @@ def graph(mode, *, hits=(), tested=(), fallback=False, deltas=()):
     return nodes
 
 
+_DEFAULT_CHECK_OUTPUT = subprocess.check_output
+_UUID_RE = re.compile(r"^UUID: ([0-9a-fA-F-]{36}) [(](arm64|x86_64)[)]", re.MULTILINE)
+_MAX_MACHO_LOAD_CMDS = 16 * 1024 * 1024
+
+
+def _macho_slice_uuid(fh, offset: int) -> tuple[str, str] | None:
+    """Read (UUID, arch) from one thin Mach-O slice at `offset`, or None to fall back to dwarfdump."""
+    fh.seek(offset)
+    hdr = fh.read(32)
+    if len(hdr) < 28:
+        return None
+    magic = hdr[:4]
+    if magic == b"\xcf\xfa\xed\xfe":
+        endian, hdr_size = "<", 32
+    elif magic == b"\xfe\xed\xfa\xcf":
+        endian, hdr_size = ">", 32
+    elif magic == b"\xce\xfa\xed\xfe":
+        endian, hdr_size = "<", 28
+    elif magic == b"\xfe\xed\xfa\xce":
+        endian, hdr_size = ">", 28
+    else:
+        return None
+    if len(hdr) < hdr_size:
+        return None
+    cputype, cpusubtype, _filetype, ncmds, sizeofcmds = struct.unpack_from(endian + "IIIII", hdr, 4)
+    arch = merge._cpu_arch_name(cputype, cpusubtype)
+    if arch is None:
+        return None
+    if sizeofcmds > _MAX_MACHO_LOAD_CMDS:
+        return None
+    fh.seek(offset + hdr_size)
+    buf = fh.read(sizeofcmds)
+    if len(buf) < sizeofcmds:
+        return None
+    pos = 0
+    for _ in range(ncmds):
+        if pos + 8 > sizeofcmds:
+            return None
+        cmd, cmdsize = struct.unpack_from(endian + "II", buf, pos)
+        if cmdsize < 8 or pos + cmdsize > sizeofcmds:
+            return None
+        if cmd == 0x1B and cmdsize >= 24:  # LC_UUID
+            if arch in ("arm64", "x86_64"):
+                return (str(uuid.UUID(bytes=buf[pos + 8 : pos + 24])).upper(), arch)
+            return ("", arch)
+        pos += cmdsize
+    return None
+
+
+def _macho_uuids_fast(path) -> list[tuple[str, str]] | None:
+    """Extract (UUID, arch) rows directly from Mach-O LC_UUID load commands (0 forks), or None to fall back."""
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(8)
+            if len(head) < 8:
+                return None
+            magic_be = struct.unpack(">I", head[:4])[0]
+            if magic_be in (0xCAFEBABE, 0xCAFEBABF):
+                count = struct.unpack(">I", head[4:8])[0]
+                if count == 0 or count > 32:
+                    return None
+                stride = 32 if magic_be == 0xCAFEBABF else 20
+                fat_buf = fh.read(count * stride)
+                if len(fat_buf) < count * stride:
+                    return None
+                offsets = []
+                for i in range(count):
+                    if magic_be == 0xCAFEBABF:
+                        _ct, _cst, off, _sz, _al, _res = struct.unpack_from(">IIQQII", fat_buf, i * stride)
+                    else:
+                        _ct, _cst, off, _sz, _al = struct.unpack_from(">IIIII", fat_buf, i * stride)
+                    offsets.append(off)
+                rows = []
+                for off in offsets:
+                    hit = _macho_slice_uuid(fh, off)
+                    if hit is None:
+                        return None
+                    if hit[0]:
+                        rows.append(hit)
+                return rows if rows else None
+            hit = _macho_slice_uuid(fh, 0)
+            if hit is None:
+                return None
+            return [hit] if hit[0] else None
+    except OSError:
+        return None
+
+
 def uuids(path, dwarfdump):
+    if (os.path.basename(str(dwarfdump)) in ("dwarfdump", "llvm-dwarfdump")
+            and subprocess.check_output is _DEFAULT_CHECK_OUTPUT):
+        rows = _macho_uuids_fast(path)
+        if rows is not None:
+            replay.require(len(rows) == len(dict(rows)), "missing or duplicate UUID")
+            return set(rows)
     text = subprocess.check_output([dwarfdump, "--uuid", path], text=True)
-    rows = re.findall(r"^UUID: ([0-9a-fA-F-]{36}) [(](arm64|x86_64)[)]", text, re.MULTILINE)
+    rows = _UUID_RE.findall(text)
     replay.require(rows and len(rows) == len(dict(rows)), "missing or duplicate UUID")
     return set(rows)
 
@@ -90,26 +186,44 @@ def input_key(*, source_root, sdk, deployment, dependencies):
 
 
 def check_product(root, files, target, arch, lipo):
-    app = root / products.APP
-    entries = list(root.rglob("*"))
-    # Refuse unmodelled links, including links to other products, in this bounded replay.
-    replay.require(not any(p.is_symlink() for p in entries), "link outside fixture contract")
-    actual = {p.relative_to(app).as_posix(): p for p in app.rglob("*") if p.is_file()}
+    app_name = products.APP
+    actual: dict[str, tuple[Path, int, tuple[str, ...]]] = {}
+    symbols: set[Path] = set()
+    stack: list[tuple[str, tuple[str, ...]]] = [(os.fspath(root), ())]
+    while stack:
+        cur_dir, parts = stack.pop()
+        with os.scandir(cur_dir) as it:
+            for entry in it:
+                # Refuse unmodelled links, including links to other products, in this bounded replay.
+                if entry.is_symlink():
+                    replay.require(False, "link outside fixture contract")
+                entry_parts = (*parts, entry.name)
+                if entry.is_dir(follow_symlinks=False):
+                    stack.append((entry.path, entry_parts))
+                elif entry.is_file(follow_symlinks=False):
+                    if entry_parts[0] == app_name and len(entry_parts) > 1:
+                        app_parts = entry_parts[1:]
+                        actual["/".join(app_parts)] = (
+                            Path(entry.path),
+                            entry.stat(follow_symlinks=False).st_size,
+                            app_parts,
+                        )
+                    if "DWARF" in entry_parts:
+                        symbols.add(Path(*entry_parts))
     replay.require(actual.keys() == files.keys(), "incomplete app inventory")
-    for name, path in actual.items():
+    for name, (path, size, app_parts) in actual.items():
         item = files[name]
-        replay.require(item["bytes"] == path.stat().st_size and digest(path) == item["sha256"], name)
-        replay.require("_CodeSignature" not in path.relative_to(app).parts and path.name != "embedded.provisionprofile",
+        replay.require(item["bytes"] == size and digest(path) == item["sha256"], name)
+        replay.require("_CodeSignature" not in app_parts and path.name != "embedded.provisionprofile",
                        "already packaged")
         macho = merge.is_macho_magic(path)
         replay.require(macho == (item["kind"] == "macho"), f"{name} kind")
         if macho:
             replay.require(sorted(merge.lipo_archs(lipo, path)) == item["archs"], f"{name} archs")
     replay.require(files[MAIN].get("archs") == [arch], "expected thin main")
-    info = plistlib.loads(actual["Contents/Info.plist"].read_bytes())
+    info = plistlib.loads(actual["Contents/Info.plist"][0].read_bytes())
     for field in VERSION:
         replay.require(isinstance(info.get(field), str) and info[field] and info[field] == target.get(field), field)
-    symbols = {p.relative_to(root) for p in entries if p.is_file() and "DWARF" in p.parts}
     replay.require(Path(DWARF) in symbols and all(merge.lipo_archs(lipo, root / p) == [arch] for p in symbols),
                    "missing or wrong dSYM")
     return symbols

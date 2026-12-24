@@ -367,29 +367,66 @@ def sync_ghostty_helpers(
     return {"synced": synced, "rejected": rejected}
 
 
+def _sha256_regular_file(path: str | Path, max_bytes: int, buf: bytearray | None = None) -> str:
+    """Hash a regular file without following symlinks and within a strict size cap."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise ValueError("not_regular_file")
+        if st.st_size <= 0 or st.st_size > max_bytes:
+            raise ValueError("invalid_size")
+        digest = hashlib.sha256()
+        if buf is None:
+            buf = bytearray(262144)
+        view = memoryview(buf)
+        total = 0
+        with os.fdopen(fd, "rb", closefd=False) as handle:
+            while True:
+                n = handle.readinto(buf)
+                if not n:
+                    break
+                total += n
+                if total > max_bytes:
+                    raise ValueError("size_changed")
+                digest.update(view[:n])
+        if total != st.st_size:
+            raise ValueError("size_changed")
+        return digest.hexdigest()
+    finally:
+        os.close(fd)
+
+
 def _hash_tree(lib_dir: Path) -> tuple[str, str]:
     """Return (cli_sha256, tree_sha256) for a create-dmg lib/ directory."""
+    buf = bytearray(262144)
     cli_path = lib_dir / "node_modules" / "create-dmg" / "cli.js"
-    cli_bytes = read_regular_file(cli_path, 4 * 1024 * 1024)
-    cli_sha = sha256_bytes(cli_bytes)
+    cli_sha = _sha256_regular_file(cli_path, 4 * 1024 * 1024, buf)
     hasher = hashlib.sha256()
-    files: list[Path] = []
-    for root, dirs, filenames in os.walk(lib_dir, followlinks=False):
+    files: list[tuple[str, str]] = []
+    stack: list[tuple[str, str]] = [(os.fspath(lib_dir), "")]
+    while stack:
+        cur_dir, rel_prefix = stack.pop()
+        dirs: list[tuple[str, str]] = []
+        fnames: list[tuple[str, str]] = []
+        with os.scandir(cur_dir) as it:
+            for entry in it:
+                if entry.is_symlink():
+                    raise ValueError("symlink_rejected")
+                if entry.is_dir(follow_symlinks=False):
+                    dirs.append((entry.name, entry.path))
+                else:
+                    fnames.append((entry.name, entry.path))
         dirs.sort()
-        filenames.sort()
-        root_p = Path(root)
-        for d in dirs:
-            if (root_p / d).is_symlink():
-                raise ValueError("symlink_rejected")
-        for name in filenames:
-            p = root_p / name
-            if p.is_symlink():
-                raise ValueError("symlink_rejected")
-            files.append(p)
-    for p in files:
-        rel = p.relative_to(lib_dir).as_posix()
-        data = read_regular_file(p, MAX_HELPER_BYTES)
-        hasher.update(f"{rel}\0{sha256_bytes(data)}\n".encode("utf-8"))
+        fnames.sort()
+        for name, path in fnames:
+            files.append((f"{rel_prefix}{name}", path))
+        for name, path in reversed(dirs):
+            stack.append((path, f"{rel_prefix}{name}/"))
+    for rel, path in files:
+        file_sha = _sha256_regular_file(path, MAX_HELPER_BYTES, buf)
+        hasher.update(f"{rel}\0{file_sha}\n".encode("utf-8"))
     return cli_sha, hasher.hexdigest()
 
 

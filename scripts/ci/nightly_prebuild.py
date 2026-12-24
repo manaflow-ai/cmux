@@ -715,14 +715,21 @@ def sign_only(fetch: Fetch, repo: str, run_id: str) -> bool:
     return name == BUILD_JOB
 
 
-def sha256_file(path: Path) -> str:
+def sha256_file(path: Path | str) -> str:
     import hashlib
 
-    digest = hashlib.sha256()
     with open(path, "rb") as handle:
-        for block in iter(lambda: handle.read(1 << 20), b""):
-            digest.update(block)
-    return digest.hexdigest()
+        if hasattr(hashlib, "file_digest"):
+            return hashlib.file_digest(handle, "sha256").hexdigest()
+        digest = hashlib.sha256()
+        buf = bytearray(262144)
+        view = memoryview(buf)
+        while True:
+            n = handle.readinto(buf)
+            if not n:
+                break
+            digest.update(view[:n])
+        return digest.hexdigest()
 
 
 def source_sha() -> str:
@@ -977,29 +984,36 @@ def licenses_digest(root: Path) -> str:
         total_bytes = 0
         for tree_name in names:
             tree = root / tree_name
+            if tree.is_symlink():
+                return ""
             tree_files = 0
-            for dirpath, dirnames, filenames in os.walk(tree, topdown=True, followlinks=False):
-                current = Path(dirpath)
-                if current.is_symlink():
-                    return ""
-                dirnames.sort()
-                filenames.sort()
-                for dname in dirnames:
-                    if (current / dname).is_symlink():
-                        return ""
-                for fname in filenames:
-                    fpath = current / fname
-                    if fpath.is_symlink() or not fpath.is_file():
-                        return ""
-                    size = fpath.stat().st_size
+            stack: list[tuple[str, str]] = [(os.fspath(tree), f"{tree_name}/")]
+            while stack:
+                cur_dir, rel_prefix = stack.pop()
+                dirs: list[tuple[str, str]] = []
+                fnames: list[tuple[str, str, int]] = []
+                with os.scandir(cur_dir) as it:
+                    for entry in it:
+                        if entry.is_symlink():
+                            return ""
+                        if entry.is_dir(follow_symlinks=False):
+                            dirs.append((entry.name, entry.path))
+                        elif entry.is_file(follow_symlinks=False):
+                            fnames.append((entry.name, entry.path, entry.stat(follow_symlinks=False).st_size))
+                        else:
+                            return ""
+                dirs.sort()
+                fnames.sort()
+                for fname, fpath, size in fnames:
                     total_files += 1
                     tree_files += 1
                     total_bytes += size
                     if total_files > LICENSES_MAX_FILES or total_bytes > LICENSES_MAX_BYTES:
                         return ""
-                    rel = fpath.relative_to(root).as_posix()
                     fhash = sha256_file(fpath)
-                    hasher.update(f"{rel}\0{size}\0{fhash}\n".encode("utf-8"))
+                    hasher.update(f"{rel_prefix}{fname}\0{size}\0{fhash}\n".encode("utf-8"))
+                for dname, dpath in reversed(dirs):
+                    stack.append((dpath, f"{rel_prefix}{dname}/"))
             if tree_files == 0:
                 return ""
         return hasher.hexdigest()
