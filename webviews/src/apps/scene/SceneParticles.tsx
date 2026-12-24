@@ -1,3 +1,4 @@
+import { observeElementIntersection } from "../../ui/sharedIntersectionObserver";
 import { observeElementResize } from "../../ui/sharedResizeObserver";
 import { useEffect, useRef } from "react";
 import { sceneMotionEnv } from "./motionProps";
@@ -114,12 +115,11 @@ export function SceneParticles({ node }: { node: SceneNode }) {
     };
     resize();
     const stopResize = observeElementResize(canvas, resize);
-    const visibility = new view.IntersectionObserver((entries) => {
-      onScreen = entries.some((entry) => entry.isIntersecting);
+    const stopVisibility = observeElementIntersection(canvas, (entry) => {
+      onScreen = entry.isIntersecting;
       if (onScreen) start();
       else stop();
     });
-    visibility.observe(canvas);
     // The app's motion switch and Reduce Motion can change while the field runs.
     const recheck = () => {
       env = sceneMotionEnv(doc, canvas);
@@ -141,7 +141,7 @@ export function SceneParticles({ node }: { node: SceneNode }) {
     return () => {
       stop();
       stopResize();
-      visibility.disconnect();
+      stopVisibility();
       switches.disconnect();
       reduced?.removeEventListener?.("change", recheck);
       doc.removeEventListener("visibilitychange", recheck);

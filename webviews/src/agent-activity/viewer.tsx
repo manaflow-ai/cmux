@@ -7,6 +7,7 @@
 // whose full size is still on its way shows its thumbnail in the same place, so the stage is never
 // blank. Dragging across the frame or the filmstrip scrubs through the frames, and Full Screen (F)
 // fills the page with the viewer until Escape or the button again.
+import { hasIntersectionObserver, observeElementIntersection } from "../ui/sharedIntersectionObserver";
 import { createContext, use, useEffect, useRef, useState, type CSSProperties, type PointerEvent } from "react";
 import { Dialog } from "../ui/Dialog";
 import { watchPress } from "../ui/pressRelease";
@@ -61,13 +62,11 @@ function useInView(): [(element: Element | null) => void, boolean] {
   const [element, setElement] = useState<Element | null>(null);
   const [inView, setInView] = useState(typeof IntersectionObserver === "undefined");
   useEffect(() => {
-    if (!element || typeof IntersectionObserver === "undefined") return;
+    if (!element || !hasIntersectionObserver(element)) return;
     // A margin past each edge, so a thumbnail is there by the time a scroll shows it.
-    const observer = new IntersectionObserver((entries) => setInView(entries.some((entry) => entry.isIntersecting)), {
+    return observeElementIntersection(element, (entry) => setInView(entry.isIntersecting), {
       rootMargin: "200px",
     });
-    observer.observe(element);
-    return () => observer.disconnect();
   }, [element]);
   return [setElement, inView];
 }
