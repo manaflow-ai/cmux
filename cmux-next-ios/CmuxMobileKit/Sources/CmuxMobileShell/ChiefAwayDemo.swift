@@ -51,6 +51,9 @@ final class ChiefAwayDemo {
         } else {
             session.use(ChiefMockBackend())
         }
+        // As the signed-in app does at launch: iOS hands a push's payload only to a registered app
+        // (the simulator build needs the aps-environment entitlement for it).
+        if mode == "push" { UIApplication.shared.registerForRemoteNotifications() }
         let center = NotificationCenter.default
         observers = [
             center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
