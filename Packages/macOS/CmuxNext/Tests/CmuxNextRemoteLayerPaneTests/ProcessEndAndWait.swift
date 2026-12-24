@@ -12,13 +12,16 @@ nonisolated extension Process {
     func endAndWait(within limit: TimeInterval = 10) {
         terminate()
         let deadline = Date(timeIntervalSinceNow: limit)
-        while isRunning {
-            guard Date() < deadline else {
-                kill(processIdentifier, SIGKILL)
-                Issue.record("\(executableURL?.lastPathComponent ?? "the child") did not end within \(limit) s of SIGTERM")
-                return
-            }
+        while isRunning, Date() < deadline {
             usleep(5000)
         }
+        guard isRunning else { return }
+
+        kill(processIdentifier, SIGKILL)
+        let killDeadline = Date(timeIntervalSinceNow: 1)
+        while isRunning, Date() < killDeadline {
+            usleep(5000)
+        }
+        Issue.record("\(executableURL?.lastPathComponent ?? "the child") did not end within \(limit) s of SIGTERM")
     }
 }
