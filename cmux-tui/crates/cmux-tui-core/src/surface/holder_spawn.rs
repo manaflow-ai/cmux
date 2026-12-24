@@ -302,7 +302,8 @@ fn holder_command(opts: &SurfaceOptions) -> HolderCommand {
 }
 
 /// The holder child's environment: the daemon's own, then `TERM` and
-/// `COLORTERM`, then the launch's injected values, then
+/// `COLORTERM`, then the launch's injected values, then an `LC_CTYPE` when none
+/// of those names a locale ([`crate::terminal_ctype`]), then
 /// [`cmux_pty::TERMINAL_IDENTITY`], less the keys
 /// [`crate::shell_integration::keys_to_unset_in_child`] names. The holder gets
 /// the whole environment spelled out, so this happens here rather than
@@ -319,6 +320,11 @@ fn holder_environment(
         if !crate::login_shell::is_marker(key) {
             env.insert(key.into(), value.into());
         }
+    }
+    if let Some(ctype) =
+        crate::terminal_ctype::default_ctype(|key| env.get(OsStr::new(key)).cloned())
+    {
+        env.insert("LC_CTYPE".into(), ctype.into());
     }
     for (key, value) in cmux_pty::TERMINAL_IDENTITY {
         env.insert(key.into(), value.into());

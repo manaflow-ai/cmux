@@ -173,6 +173,7 @@ mod tasks_link;
 mod terminal_activity;
 #[cfg(unix)]
 mod terminal_backend;
+mod terminal_ctype;
 mod terminal_end;
 #[cfg(any(unix, windows))]
 mod terminal_loss_cause;

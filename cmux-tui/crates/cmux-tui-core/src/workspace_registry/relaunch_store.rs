@@ -64,6 +64,8 @@ pub(crate) use hookless_agents::HooklessAgent;
 ///   reports instead of providing Ghostty's native selection path.
 /// - `CMUX_SOCKET_PATH`, `CMUX_BUNDLE_ID`, `CMUX_TAG`: which app owns the
 ///   terminal, so the `cmux` CLI in the reopened shell talks to that app.
+/// - `LANG`, `LC_*`: the locale the app gave the shell, so text, dates and
+///   sort order stay the same after reopen.
 ///
 /// Per-terminal identities (`CMUX_SURFACE_ID`, `CMUX_TAB_ID`, `CMUX_PANEL_ID`,
 /// `CMUX_PANE_ID`, `CMUX_WORKSPACE_ID`) are left out: a reopened terminal gets
@@ -77,6 +79,14 @@ pub(crate) const ENV_KEYS: &[&str] = &[
     "CMUX_SOCKET_PATH",
     "CMUX_BUNDLE_ID",
     "CMUX_TAG",
+    "LANG",
+    "LC_ALL",
+    "LC_COLLATE",
+    "LC_CTYPE",
+    "LC_MESSAGES",
+    "LC_MONETARY",
+    "LC_NUMERIC",
+    "LC_TIME",
 ];
 
 /// Words that mark a key as a secret, matched case-insensitively anywhere in
