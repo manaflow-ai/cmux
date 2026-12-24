@@ -187,6 +187,425 @@ def uses_joined_workspace(root):
     return re.search(r'''(?m)^\s*workspace\s*=\s*["']\.\./\.\./cmux-tui["']\s*$''', text) is not None
 
 
+LOCAL_PATH_PACKAGES_SECONDS = 30  # bound for the Python 3.9 -> Homebrew 3.11+ tomllib helper
+
+
+class _LocalResolveFallback(Exception):
+    """Local Cargo.toml/Cargo.lock resolution could not prove exact parity; fall back to cargo."""
+
+
+def _path_packages_local(root, cargo_root, joined):
+    """Resolve local path package dirs from Cargo.toml + Cargo.lock without cargo fetch/network.
+
+    Matches `cargo metadata --format-version 1 --locked --offline` (all path packages in the
+    workspace when not joined; normal + build transitive path packages of FFI_PACKAGE when joined),
+    including workspace inheritance, optional-dependency feature activation, and [patch.*] path
+    overrides (direct or transitive through registry/git crates via Cargo.lock). Raises
+    _LocalResolveFallback whenever tomllib is unavailable or local manifests/lock cannot prove
+    exact parity so path_packages() falls back cleanly to cargo.
+    """
+    try:
+        import tomllib
+    except ModuleNotFoundError as e:
+        raise _LocalResolveFallback("no tomllib: %s" % e)
+    real = root.resolve()
+    cargo_root = cargo_root.resolve()
+    toml_cache = {}
+
+    def load_toml(path):
+        rp = path.resolve()
+        if rp not in toml_cache:
+            try:
+                toml_cache[rp] = tomllib.loads(rp.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as e:
+                raise _LocalResolveFallback("unreadable %s: %s" % (rp, e))
+        return toml_cache[rp]
+
+    root_doc = load_toml(cargo_root / "Cargo.toml")
+    if "replace" in root_doc:
+        raise _LocalResolveFallback("[replace] table in Cargo.toml")
+    lock_doc = load_toml(cargo_root / "Cargo.lock")
+    lock_pkgs = lock_doc.get("package") or []
+    if not isinstance(lock_pkgs, list):
+        raise _LocalResolveFallback("unexpected Cargo.lock package list")
+    lock_by_name = {}
+    lock_path_names = set()
+    for i, entry in enumerate(lock_pkgs):
+        if not isinstance(entry, dict) or not isinstance(entry.get("name"), str):
+            raise _LocalResolveFallback("unexpected Cargo.lock package entry")
+        lock_by_name.setdefault(entry["name"], []).append(i)
+        if entry.get("source") is None:
+            lock_path_names.add(entry["name"])
+
+    def resolve_lock_dep(spec):
+        parts = spec.split()
+        if not parts:
+            return []
+        cands = lock_by_name.get(parts[0], [])
+        if len(parts) == 1:
+            return cands
+        ver = parts[1]
+        cands = [i for i in cands if lock_pkgs[i].get("version") == ver]
+        if len(parts) >= 3:
+            src = parts[2].strip("()")
+            cands = [i for i in cands if lock_pkgs[i].get("source") == src]
+        return cands
+
+    ws_root_cache = {}
+
+    def find_ws_root(pkg_dir, doc):
+        pkg_dir = pkg_dir.resolve()
+        if pkg_dir in ws_root_cache:
+            return ws_root_cache[pkg_dir]
+        named = (doc.get("package") or {}).get("workspace")
+        if isinstance(named, str):
+            res = (pkg_dir / named).resolve()
+            ws_root_cache[pkg_dir] = res
+            return res
+        cur = pkg_dir
+        res = None
+        while True:
+            mf = cur / "Cargo.toml"
+            if mf.is_file() and "workspace" in load_toml(mf):
+                res = cur
+                break
+            if cur == real or cur == cur.parent:
+                break
+            cur = cur.parent
+        ws_root_cache[pkg_dir] = res
+        return res
+
+    ws_table = root_doc.get("workspace") or {}
+    excluded = set()
+    for pat in ws_table.get("exclude") or []:
+        if any(c in pat for c in "*?["):
+            for m in cargo_root.glob(pat):
+                excluded.add(m.resolve())
+        else:
+            excluded.add((cargo_root / pat).resolve())
+
+    def is_excluded(d):
+        return any(d == ex or ex in d.parents for ex in excluded)
+
+    members = set()
+    if "package" in root_doc:
+        members.add(cargo_root)
+    for pat in ws_table.get("members") or []:
+        if any(c in pat for c in "*?["):
+            for m in cargo_root.glob(pat):
+                if m.is_dir() and (m / "Cargo.toml").is_file() and not is_excluded(m.resolve()):
+                    members.add(m.resolve())
+        else:
+            m = (cargo_root / pat).resolve()
+            if not (m / "Cargo.toml").is_file():
+                raise _LocalResolveFallback("missing member manifest %s" % m)
+            if not is_excluded(m):
+                members.add(m)
+    if not members:
+        raise _LocalResolveFallback("no workspace members in %s" % cargo_root)
+
+    patched_by_name = {}
+    patched_by_name_ver = {}
+    for patch_tbl in (root_doc.get("patch") or {}).values():
+        if not isinstance(patch_tbl, dict):
+            continue
+        for spec in patch_tbl.values():
+            if isinstance(spec, dict) and isinstance(spec.get("path"), str):
+                pdir = (cargo_root / spec["path"]).resolve()
+                pdoc = load_toml(pdir / "Cargo.toml")
+                pkg_tbl = pdoc.get("package") or {}
+                pname = pkg_tbl.get("name")
+                if not isinstance(pname, str):
+                    raise _LocalResolveFallback("patched manifest lacks package.name: %s" % pdir)
+                patched_by_name.setdefault(pname, []).append(pdir)
+                pver = pkg_tbl.get("version")
+                if isinstance(pver, dict) and pver.get("workspace") is True:
+                    pws = find_ws_root(pdir, pdoc)
+                    if pws is not None:
+                        pver = ((load_toml(pws / "Cargo.toml").get("workspace") or {}).get("package") or {}).get("version")
+                if isinstance(pver, str):
+                    patched_by_name_ver.setdefault((pname, pver), []).append(pdir)
+
+    def match_patched_dirs(lock_pkg):
+        name, ver = lock_pkg["name"], lock_pkg.get("version")
+        if isinstance(ver, str) and (name, ver) in patched_by_name_ver:
+            return patched_by_name_ver[(name, ver)]
+        return patched_by_name.get(name, [])
+
+    def parse_pkg_deps(pkg_dir, doc, include_dev):
+        ws_root = find_ws_root(pkg_dir, doc)
+        ws_deps = ((load_toml(ws_root / "Cargo.toml").get("workspace") or {}).get("dependencies") or {}) if ws_root else {}
+        table_names = ("dependencies", "build-dependencies", "dev-dependencies") if include_dev else ("dependencies", "build-dependencies")
+        tables = [doc.get(t) for t in table_names]
+        for tv in (doc.get("target") or {}).values():
+            if isinstance(tv, dict):
+                tables.extend(tv.get(t) for t in table_names)
+        records = []
+        for tbl in tables:
+            if not isinstance(tbl, dict):
+                continue
+            for dep_key, spec in tbl.items():
+                is_opt = isinstance(spec, dict) and bool(spec.get("optional"))
+                path_dir = None
+                pkg_name = dep_key
+                dep_df = True
+                dep_feats = set()
+                if isinstance(spec, dict):
+                    if isinstance(spec.get("path"), str):
+                        path_dir = (pkg_dir / spec["path"]).resolve()
+                        pkg_name = spec.get("package") or dep_key
+                        if spec.get("default-features") is False:
+                            dep_df = False
+                        dep_feats.update(spec.get("features") or [])
+                    elif spec.get("workspace") is True:
+                        base = ws_deps.get(dep_key)
+                        if isinstance(base, dict):
+                            if isinstance(base.get("path"), str):
+                                path_dir = (ws_root / base["path"]).resolve()
+                            pkg_name = spec.get("package") or base.get("package") or dep_key
+                            base_df = base.get("default-features", True)
+                            spec_df = spec.get("default-features")
+                            dep_df = base_df if spec_df is None else bool(spec_df)
+                            dep_feats.update(base.get("features") or [])
+                            dep_feats.update(spec.get("features") or [])
+                        else:
+                            pkg_name = spec.get("package") or dep_key
+                            if spec.get("default-features") is False:
+                                dep_df = False
+                            dep_feats.update(spec.get("features") or [])
+                    else:
+                        pkg_name = spec.get("package") or dep_key
+                        if spec.get("default-features") is False:
+                            dep_df = False
+                        dep_feats.update(spec.get("features") or [])
+                records.append((dep_key, is_opt, path_dir, pkg_name, dep_df, frozenset(dep_feats)))
+        return records
+
+    if joined:
+        start = [m for m in members if (load_toml(m / "Cargo.toml").get("package") or {}).get("name") == FFI_PACKAGE]
+        if not start:
+            if FFI_PACKAGE not in lock_path_names:
+                raise ToolFailed("cargo metadata names no package %s" % FFI_PACKAGE)
+            raise _LocalResolveFallback("%s not in workspace members" % FFI_PACKAGE)
+    else:
+        start = sorted(members)
+
+    visited = set()
+    pkg_deps = {}
+    pkg_opt_keys = {}
+    enabled_feats = {}
+    default_applied = set()
+    active_opt_keys = {}
+    pending_dep_feats = {}
+    fired_edges = set()
+    visited_lock = set()
+    todo_lock = []
+
+    def visit_dir(d, want_default=True, extra_feats=()):
+        if d not in visited:
+            visited.add(d)
+            doc = load_toml(d / "Cargo.toml")
+            if (not joined and d not in members and cargo_root in d.parents
+                    and not is_excluded(d) and find_ws_root(d, doc) == cargo_root):
+                members.add(d)
+            include_dev = (not joined) and (d in members)
+            recs = parse_pkg_deps(d, doc, include_dev)
+            pkg_deps[d] = recs
+            pkg_opt_keys[d] = {r[0] for r in recs if r[1]}
+            enabled_feats.setdefault(d, set())
+            active_opt_keys.setdefault(d, set())
+            for idx, rec in enumerate(recs):
+                if not rec[1]:
+                    fire_edge(d, idx)
+        if want_default and d not in default_applied:
+            default_applied.add(d)
+            feats_tbl = load_toml(d / "Cargo.toml").get("features") or {}
+            if "default" in feats_tbl:
+                enable_feature(d, "default")
+        for feat in extra_feats:
+            enable_feature(d, feat)
+
+    def activate_opt_key(d, dep_key):
+        if dep_key not in pkg_opt_keys.get(d, ()) or dep_key in active_opt_keys[d]:
+            return
+        active_opt_keys[d].add(dep_key)
+        for idx, rec in enumerate(pkg_deps[d]):
+            if rec[0] == dep_key:
+                fire_edge(d, idx)
+
+    def forward_dep_feature(d, dep_key, feat, weak=False):
+        pending_dep_feats.setdefault((d, dep_key), set()).add(feat)
+        if not weak:
+            activate_opt_key(d, dep_key)
+        for idx, rec in enumerate(pkg_deps.get(d, ())):
+            if rec[0] == dep_key and (d, idx) in fired_edges:
+                if rec[2] is not None:
+                    enable_feature(rec[2], feat)
+                elif patched_by_name:
+                    for pdir in _lock_patched_targets(d, rec[3]):
+                        enable_feature(pdir, feat)
+
+    def enable_feature(d, feat):
+        if d not in visited or feat in enabled_feats[d]:
+            return
+        enabled_feats[d].add(feat)
+        feats_tbl = load_toml(d / "Cargo.toml").get("features") or {}
+        if feat in feats_tbl:
+            for item in feats_tbl[feat] or []:
+                if not isinstance(item, str):
+                    continue
+                if item.startswith("dep:"):
+                    activate_opt_key(d, item[4:])
+                elif "/" in item:
+                    lhs, rhs = item.split("/", 1)
+                    if lhs.endswith("?"):
+                        forward_dep_feature(d, lhs[:-1], rhs, weak=True)
+                    else:
+                        forward_dep_feature(d, lhs, rhs, weak=False)
+                else:
+                    if item in feats_tbl:
+                        enable_feature(d, item)
+                    if item in pkg_opt_keys[d]:
+                        activate_opt_key(d, item)
+        elif feat in pkg_opt_keys[d]:
+            activate_opt_key(d, feat)
+
+    def _lock_patched_targets(d, dep_pkg_name):
+        pname = (load_toml(d / "Cargo.toml").get("package") or {}).get("name")
+        targets = []
+        for idx in lock_by_name.get(pname, []):
+            if lock_pkgs[idx].get("source") is not None:
+                continue
+            for dep_spec in lock_pkgs[idx].get("dependencies") or []:
+                if dep_spec.split(" ", 1)[0] != dep_pkg_name:
+                    continue
+                for tidx in resolve_lock_dep(dep_spec):
+                    if lock_pkgs[tidx].get("source") is None:
+                        targets.extend(match_patched_dirs(lock_pkgs[tidx]))
+        return targets
+
+    def fire_edge(d, idx):
+        if (d, idx) in fired_edges:
+            return
+        fired_edges.add((d, idx))
+        dep_key, _, path_dir, pkg_name, dep_df, dep_feats = pkg_deps[d][idx]
+        extra = set(dep_feats) | pending_dep_feats.get((d, dep_key), set())
+        if path_dir is not None:
+            visit_dir(path_dir, want_default=dep_df, extra_feats=extra)
+            return
+        if patched_by_name:
+            pname = (load_toml(d / "Cargo.toml").get("package") or {}).get("name")
+            entries = [i for i in lock_by_name.get(pname, []) if lock_pkgs[i].get("source") is None]
+            if not entries:
+                raise _LocalResolveFallback("package %s missing from Cargo.lock" % pname)
+            for lidx in entries:
+                for dep_spec in lock_pkgs[lidx].get("dependencies") or []:
+                    if dep_spec.split(" ", 1)[0] != pkg_name:
+                        continue
+                    for tidx in resolve_lock_dep(dep_spec):
+                        if lock_pkgs[tidx].get("source") is None:
+                            for pdir in match_patched_dirs(lock_pkgs[tidx]):
+                                visit_dir(pdir, want_default=dep_df, extra_feats=extra)
+                        elif tidx not in visited_lock:
+                            todo_lock.append(tidx)
+
+    for s in start:
+        visit_dir(s, want_default=True)
+    while todo_lock:
+        lidx = todo_lock.pop()
+        if lidx in visited_lock:
+            continue
+        visited_lock.add(lidx)
+        for dep_spec in lock_pkgs[lidx].get("dependencies") or []:
+            for tidx in resolve_lock_dep(dep_spec):
+                if lock_pkgs[tidx].get("source") is None:
+                    for pdir in match_patched_dirs(lock_pkgs[tidx]):
+                        visit_dir(pdir, want_default=True)
+                elif tidx not in visited_lock:
+                    todo_lock.append(tidx)
+
+    dirs = set()
+    visited_names = set()
+    for d in visited:
+        try:
+            rel = d.relative_to(real)
+        except ValueError:
+            raise ToolFailed("path package %s is outside the repository" % d)
+        dirs.add(rel.as_posix())
+        pname = (load_toml(d / "Cargo.toml").get("package") or {}).get("name")
+        if not isinstance(pname, str):
+            raise _LocalResolveFallback("manifest lacks package.name: %s" % d)
+        visited_names.add(pname)
+
+    if not (visited_names <= lock_path_names):
+        raise _LocalResolveFallback("local manifests out of sync with Cargo.lock")
+
+    if not joined:
+        extra_lock = lock_path_names - visited_names
+        if extra_lock:
+            # Cargo.lock retains unactivated optional dependencies that `cargo metadata` omits.
+            # Account for them (and their transitive Cargo.lock path closure); fall back for anything else.
+            opt_seeds = []
+            for d in visited:
+                for idx, rec in enumerate(pkg_deps[d]):
+                    if rec[1] and (d, idx) not in fired_edges:
+                        if rec[2] is not None and (rec[2] / "Cargo.toml").is_file():
+                            oname = (load_toml(rec[2] / "Cargo.toml").get("package") or {}).get("name")
+                            if isinstance(oname, str):
+                                opt_seeds.extend(lock_by_name.get(oname, []))
+                        else:
+                            opt_seeds.extend(lock_by_name.get(rec[3], []))
+            opt_seen = set()
+            opt_path_names = set()
+            while opt_seeds:
+                oi = opt_seeds.pop()
+                if oi in opt_seen:
+                    continue
+                opt_seen.add(oi)
+                if lock_pkgs[oi].get("source") is None:
+                    opt_path_names.add(lock_pkgs[oi]["name"])
+                for dep_spec in lock_pkgs[oi].get("dependencies") or []:
+                    for tidx in resolve_lock_dep(dep_spec):
+                        if tidx not in opt_seen:
+                            opt_seeds.append(tidx)
+            unaccounted = extra_lock - opt_path_names
+            if unaccounted:
+                raise _LocalResolveFallback("unaccounted Cargo.lock path packages: %s" % sorted(unaccounted))
+
+    return sorted(dirs)
+
+
+def _path_packages_local_via_py311(root, cargo_root, joined):
+    """Run _path_packages_local under Homebrew Python 3.11+ when this process is macOS Python 3.9."""
+    py = next((p for p in ("/opt/homebrew/bin/python3", "/usr/local/bin/python3") if os.access(p, os.X_OK)), None)
+    if not py:
+        raise _LocalResolveFallback("no Python 3.11+ with tomllib")
+    script = (
+        "import importlib.util, json, pathlib, sys; "
+        "spec = importlib.util.spec_from_file_location('_ios_ffi_cache_local', sys.argv[1]); "
+        "m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m); "
+        "print(json.dumps(m._path_packages_local(pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3]), sys.argv[4] == '1')))"
+    )
+    try:
+        p = run_bounded([py, "-I", "-c", script, str(pathlib.Path(__file__).resolve()),
+                         str(root), str(cargo_root), "1" if joined else "0"],
+                        cwd=root, capture_output=True, text=True, timeout=LOCAL_PATH_PACKAGES_SECONDS)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise _LocalResolveFallback(str(e))
+    if p.returncode != 0:
+        err = (p.stderr or p.stdout).strip()
+        if "ToolFailed:" in err:
+            raise ToolFailed(err.split("ToolFailed:", 1)[1].strip()[:300])
+        raise _LocalResolveFallback(err[:300])
+    try:
+        dirs = json.loads(p.stdout)
+    except ValueError as e:
+        raise _LocalResolveFallback(str(e))
+    if not isinstance(dirs, list) or not all(isinstance(d, str) for d in dirs):
+        raise _LocalResolveFallback("unexpected py311 helper output")
+    return dirs
+
+
 def path_packages(root):
     """Repository-relative directories of the path packages the FFI workspace builds."""
     seam = os.environ.get("CMUX_IOS_FFI_PATH_PACKAGES")
@@ -200,6 +619,16 @@ def path_packages(root):
     restore = ws / "scripts" / "restore-ios-patch-lock.sh"
     if restore.is_file():
         cmd(["bash", str(restore)], ws)
+    try:
+        if sys.version_info >= (3, 11):
+            return _path_packages_local(root, cargo_root, joined)
+        return _path_packages_local_via_py311(root, cargo_root, joined)
+    except _LocalResolveFallback:
+        return _path_packages_via_cargo(root, cargo_root, joined)
+
+
+def _path_packages_via_cargo(root, cargo_root, joined):
+    """Fallback when local Cargo.toml/Cargo.lock resolution cannot prove exact parity."""
     cmd(["cargo", "fetch", "--locked"], cargo_root)
     meta = json.loads(cmd(["cargo", "metadata", "--format-version", "1", "--locked", "--offline"], cargo_root))
     real = root.resolve()
