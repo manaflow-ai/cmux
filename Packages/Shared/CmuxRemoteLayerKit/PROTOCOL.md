@@ -519,6 +519,10 @@ change: a client finds a control by identifier after its label or place changed.
 - When `accepts` is false, keys go raw as `key` messages, including key-ups and `flagsChanged`.
 - Keep `textState` current: send it when the focused view changes, when it starts or stops taking text, and when the
   caret moves.
+- Tab and Shift-Tab move through the window's key view loop. The SDK's window works it out again when views come and
+  go (`autorecalculatesKeyViewLoop`), as the window of an app whose content is SwiftUI's hosting view does: the order
+  is the one the view has in a window of its own. A helper that links its key views by hand (`nextKeyView`) sets
+  `view.window?.autorecalculatesKeyViewLoop = false` in its view's `viewDidMoveToWindow`, or AppKit replaces its links.
 
 ## States a pane shows
 

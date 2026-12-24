@@ -109,6 +109,13 @@ final class RemoteLayerWindow: NSWindow {
         level = .normal
         collectionBehavior = [.transient, .ignoresCycle, .fullScreenNone]
         animationBehavior = .none
+        // The Tab order is worked out again when it is next used after views come and go, as in the window SwiftUI's
+        // hosting view gets as an app's content (and Interface Builder's default). Without it AppKit works out a new
+        // table row's part of the order at once, laying the row out first: an assistive app reading a list's rows
+        // makes a row for each one off screen, and the helper's elements read 1.6 times slower than in the app's
+        // own window (cua-driver's look 831 ms against 131 ms for cmux's copy, 2026-12-23). A helper that links its
+        // key views by hand sets this back to false from its view (PROTOCOL.md, "Keyboard and text input").
+        autorecalculatesKeyViewLoop = true
     }
 
     /// The window's Core Animation context id: the root layer of its tree is what cmux shows. 0 before the window has
