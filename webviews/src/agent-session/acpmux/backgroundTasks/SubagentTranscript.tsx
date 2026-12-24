@@ -163,7 +163,7 @@ export function SubagentTranscript({
   // Scrolled up, the row the reader is on and its edge, taken from their scrolling once a frame: the
   // place a replacement of the rows keeps (`replaced`), read from the rows drawn before it.
   const place = useRef<Hold | undefined>(undefined);
-  const placeFrame = useRef(0);
+  const cancelPlaceFrame = useRef<(() => void) | null>(null);
   // Rows removed: the window is taken again before the paint (the layout effect below), around the
   // reader's row when they were scrolled up.
   const [replaced, setReplaced] = useState(false);
@@ -195,6 +195,13 @@ export function SubagentTranscript({
       else view.scrollTop = view.scrollHeight;
       return;
     }
+    // Flush any rAF-coalesced scroll read before checking pin-to-bottom or row replacement.
+    if (cancelPlaceFrame.current) {
+      cancelPlaceFrame.current();
+      cancelPlaceFrame.current = null;
+      atBottom.current = view.scrollHeight - view.scrollTop - view.clientHeight <= BOTTOM_SLACK;
+      if (!atBottom.current && held.current === undefined) place.current = capture(view, true);
+    }
     // The window moved: hold what the reader sees where it was.
     if (held.current !== undefined) {
       restore(view, held.current);
@@ -217,7 +224,13 @@ export function SubagentTranscript({
     setRange(windowRange(units, unit));
   }, [replaced, units]);
 
-  useEffect(() => () => cancelAnimationFrame(placeFrame.current), []);
+  useEffect(
+    () => () => {
+      cancelPlaceFrame.current?.();
+      cancelPlaceFrame.current = null;
+    },
+    [],
+  );
 
   // Rows streaming in keep the mounted units bounded. Following the newest row, once a window's worth
   // has streamed in under the reader, the units above the newest window unmount (the top sentinel
@@ -288,12 +301,27 @@ export function SubagentTranscript({
       className="acpmux-bg__transcript"
       onScroll={(event) => {
         const view = event.currentTarget;
-        atBottom.current = view.scrollHeight - view.scrollTop - view.clientHeight <= BOTTOM_SLACK;
-        if (atBottom.current || placeFrame.current !== 0) return;
-        placeFrame.current = requestAnimationFrame(() => {
-          placeFrame.current = 0;
-          place.current = capture(view, true);
+        if (cancelPlaceFrame.current) return;
+        const win = view.ownerDocument.defaultView;
+        const raf =
+          win?.requestAnimationFrame ??
+          (typeof requestAnimationFrame === "function" ? requestAnimationFrame : undefined);
+        const caf =
+          win?.cancelAnimationFrame ?? (typeof cancelAnimationFrame === "function" ? cancelAnimationFrame : undefined);
+        const readScroll = () => {
+          if (!view.isConnected) return;
+          atBottom.current = view.scrollHeight - view.scrollTop - view.clientHeight <= BOTTOM_SLACK;
+          if (!atBottom.current) place.current = capture(view, true);
+        };
+        if (!raf) {
+          readScroll();
+          return;
+        }
+        const id = raf(() => {
+          cancelPlaceFrame.current = null;
+          readScroll();
         });
+        cancelPlaceFrame.current = () => caf?.(id);
       }}
     >
       {notice && <p className="acpmux-bg__notice">{notice}</p>}
