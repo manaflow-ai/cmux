@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51599349402",
+  "recorded_at": "2026-12-24T14:05:25Z",
+  "reason": "cmux-tui 89aeb065bde2 changes the image's cmux-tui (pinned 767461e3be0c)",
+  "dry_run": false,
+  "cmux_tui": "89aeb065bde2c614a5c60a0860b035460ac1415a",
+  "fixes": [
+    {
+      "sha": "89aeb065bde2c614a5c60a0860b035460ac1415a",
+      "mergedAt": "2026-12-24T13:38:32Z",
+      "subject": "cmux-tui: avoid UTF-8 char-boundary panic in key_broker::parse_ttl (#88388)"
+    },
+    {
+      "sha": "5001e38da76c2583be484a342fba2fcdd64c0fb9",
+      "mergedAt": "2026-12-24T13:18:20Z",
+      "subject": "fix(ci): sync mobile-api.cmux.dev in hosts.txt and seed cmux_cloud_api::me_flags egress test (#88387)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-24T14:05:25Z",
+    "snapshot_id": "sh-7d6d2ec5a8984a338d276a5587d2b452",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51599349402): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "603a624afc709f0939d150214157dd931400912a",
+    "image": "cloud-native-auto-89aeb065-51599349402-1",
+    "revision": "ci-51599349402-1",
+    "at": "2026-12-24T14:05:25Z"
+  },
+  "rolled_back": false
+}
