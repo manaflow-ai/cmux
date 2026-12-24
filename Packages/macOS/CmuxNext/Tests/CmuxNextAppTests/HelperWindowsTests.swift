@@ -86,6 +86,12 @@ struct HelperWindowsTests {
                 #expect(helper.view.hidesStrip)
             }
 
+            // A tab made beside it shows under a stand-in's id (`pending_tab_…`) until the daemon's tab takes its place:
+            // the ids kept below are the daemon's, so each comparison names the same tabs before and after a close.
+            let tabs = { Self.panes(made.workspace).flatMap(\.tabs).map(\.id) }
+            try await PasswordManagerRouteTests.until({ !tabs().contains(where: { ProvisionalTab.isProvisional($0) }) && tabs().count == 3 },
+                                                       report: { "tabs still being made: \(tabs())" })
+
             // The helper focused, panes beside it: Cmd-W closes nothing. With a pane beside it focused, it closes that
             // pane's tab: the commands run in order, so what is left after each one shows what the one before it did.
             @MainActor func focus(_ pane: PaneModel) async throws {
@@ -109,7 +115,9 @@ struct HelperWindowsTests {
             // Alone again, it closes the row.
             try await PasswordManagerRouteTests.until({ helper.isLoneWindowHelper && window.focusedPane === helper }, report: { "the helper is not alone and focused" })
             Self.press(services, "closeTab")
-            try await PasswordManagerRouteTests.until({ services.daemon.store.workspace(id: made.workspace.id) == nil }, report: { "Cmd-W left the row" })
+            try await PasswordManagerRouteTests.until({ services.daemon.store.workspace(id: made.workspace.id) == nil }, report: {
+                "Cmd-W left the row: \(Self.panes(made.workspace).map { $0.tabs.map(\.id) }), lone \(helper.isLoneWindowHelper), focused \(window.focusedPane === helper)"
+            })
 
             Self.press(services, "reopenClosedBrowserPanel")
             try await PasswordManagerRouteTests.until({ services.daemon.store.workspace(holdingTab: made.tab.id)?.windowHelperTab?.id == made.tab.id }, report: {
