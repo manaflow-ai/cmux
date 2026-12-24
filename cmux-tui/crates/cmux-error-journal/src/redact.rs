@@ -258,20 +258,7 @@ fn contains_ascii_ci(haystack: &[u8], lower_needle: &[u8]) -> bool {
 
 #[inline]
 fn has_auth_or_cookie_hint(bytes: &[u8]) -> bool {
-    bytes.windows(6).any(|w| {
-        (w[0].eq_ignore_ascii_case(&b'c')
-            && w[1].eq_ignore_ascii_case(&b'o')
-            && w[2].eq_ignore_ascii_case(&b'o')
-            && w[3].eq_ignore_ascii_case(&b'k')
-            && w[4].eq_ignore_ascii_case(&b'i')
-            && w[5].eq_ignore_ascii_case(&b'e'))
-            || (w[0].eq_ignore_ascii_case(&b'a')
-                && w[1].eq_ignore_ascii_case(&b'u')
-                && w[2].eq_ignore_ascii_case(&b't')
-                && w[3].eq_ignore_ascii_case(&b'h')
-                && w[4].eq_ignore_ascii_case(&b'o')
-                && w[5].eq_ignore_ascii_case(&b'r'))
-    })
+    bytes.windows(6).any(|w| w.eq_ignore_ascii_case(b"cookie") || w.eq_ignore_ascii_case(b"author"))
 }
 
 #[inline]
@@ -294,25 +281,25 @@ fn replace_opaque_blobs<'a>(current: Cow<'a, str>) -> Cow<'a, str> {
     let mut i = 0;
     let mut out: Option<String> = None;
     let mut copied = 0;
-    while i < bytes.len() {
-        if !is_opaque_blob_byte(bytes[i]) {
+    while let Some(&b) = bytes.get(i) {
+        if !is_opaque_blob_byte(b) {
             i += 1;
             continue;
         }
         let start = i;
-        while i < bytes.len() && is_opaque_blob_byte(bytes[i]) {
+        while bytes.get(i).copied().is_some_and(is_opaque_blob_byte) {
             i += 1;
         }
         if i - start >= 48 {
             let buf = out.get_or_insert_with(|| String::with_capacity(bytes.len()));
-            buf.push_str(&current[copied..start]);
+            buf.push_str(current.get(copied..start).unwrap_or_default());
             buf.push_str("<blob>");
             copied = i;
         }
     }
     match out {
         Some(mut buf) => {
-            buf.push_str(&current[copied..]);
+            buf.push_str(current.get(copied..).unwrap_or_default());
             Cow::Owned(buf)
         }
         None => current,
@@ -327,11 +314,11 @@ fn replace_ranges<'a>(text: Cow<'a, str>, ranges: &[(usize, usize)]) -> Cow<'a, 
     let mut out = String::with_capacity(s.len());
     let mut last = 0;
     for &(start, end) in ranges {
-        out.push_str(&s[last..start]);
+        out.push_str(s.get(last..start).unwrap_or_default());
         out.push_str("<redacted>");
         last = end;
     }
-    out.push_str(&s[last..]);
+    out.push_str(s.get(last..).unwrap_or_default());
     Cow::Owned(out)
 }
 

@@ -82,7 +82,7 @@ pub fn template(message: &str, max_bytes: usize) -> String {
                 0 => b.contains(&0x1b),
                 1 => b.len() >= 19 && b.contains(&b'-') && b.contains(&b':'),
                 2 => b.len() >= 36 && b.contains(&b'-'),
-                3 => b.windows(2).any(|w| w[0] == b'0' && (w[1] == b'x' || w[1] == b'X')),
+                3 => b.windows(2).any(|w| matches!(w, [b'0', b'x' | b'X'])),
                 4 => s.contains("://"),
                 5 => b.contains(&b'/'),
                 6 => b.contains(&b'"'),
