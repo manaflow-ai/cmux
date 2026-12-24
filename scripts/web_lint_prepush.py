@@ -603,7 +603,6 @@ class _TreeIndex:
 
 
 _TREE_INDEXES: dict[tuple[str, str], _TreeIndex] = {}
-_LISTINGS: dict[tuple[str, str], tuple[list[str], list[str]]] = {}
 
 
 def _tree_index(repo: Path, sha: str) -> _TreeIndex:
@@ -649,7 +648,6 @@ def _tree_index(repo: Path, sha: str) -> _TreeIndex:
         special=special,
     )
     _TREE_INDEXES[key] = idx
-    _LISTINGS[key] = (symlinks, node_modules)
     return idx
 
 
@@ -657,10 +655,8 @@ def tree_listing(repo: Path, sha: str) -> tuple[list[str], list[str]]:
     """(every symlink, every path in a node_modules) of commit SHA, from one `git ls-tree -r` of the whole tree kept
     per commit: git's pathspecs can't match a folder whose case differs, so the trust checks filter the full list
     with fold(). Raises when git fails: an empty list must mean none, never that the listing failed."""
-    key = (str(repo), sha)
-    if key not in _LISTINGS:
-        _tree_index(repo, sha)
-    return _LISTINGS[key]
+    idx = _tree_index(repo, sha)
+    return idx.symlinks, idx.node_modules
 
 
 def tree_symlinks(repo: Path, sha: str) -> list[str]:
@@ -715,12 +711,12 @@ class CommitFiles:
             if not line:  # git died: never read that as "no such file"
                 raise SystemExit(f"web-lint: git cat-file stopped while reading {self.sha}; nothing was linted")
             header = line.split()
-            if len(header) == 3 and header[1] == b"blob":
+            if len(header) == 3 and header[1] == b"blob" and header[2].isdigit():
                 data = self.process.stdout.read(int(header[2]))
                 self.process.stdout.read(1)
                 self.cache[path] = data
             else:
-                if len(header) == 3:  # a tree or commit: skip its body
+                if len(header) == 3 and header[1] in (b"tree", b"commit", b"tag") and header[2].isdigit():
                     self.process.stdout.read(int(header[2]) + 1)
                 self.cache[path] = None
         return self.cache[path]
@@ -758,8 +754,9 @@ def module_candidates(importer: str, spec: str) -> list[str]:
     """The repository paths a relative SPEC in IMPORTER may load: every file Node, bun, Vite or TypeScript may try
     (a folder's package.json is read for the files it names)."""
     path = posixpath.normpath(posixpath.join(posixpath.dirname(importer), spec.split("?", 1)[0]))
-    found = [path, *(path + ext for ext in JS_EXTENSIONS), f"{path}/package.json",
-             *(f"{path}/index{ext}" for ext in JS_EXTENSIONS)]
+    prefix = "" if path == "." else f"{path}/"
+    found = [path, *(path + ext for ext in JS_EXTENSIONS), f"{prefix}package.json",
+             *(f"{prefix}index{ext}" for ext in JS_EXTENSIONS)]
     for js, typed in ((".js", (".ts", ".tsx")), (".mjs", (".mts",)), (".cjs", (".cts",)), (".jsx", (".tsx",))):
         if path.endswith(js):
             found += [path[:-len(js)] + ext for ext in typed]
@@ -786,7 +783,8 @@ def executed_sources(repo: Path, sha: str, package: ScriptPackage, scripts: dict
             path = todo.pop()
             if path in reached:
                 continue
-            oid = blobs.get(path)
+            lookup = path[2:] if path.startswith("./") else path
+            oid = blobs.get(lookup)
             if oid is None:
                 unresolved.add(path)
                 continue
@@ -798,7 +796,7 @@ def executed_sources(repo: Path, sha: str, package: ScriptPackage, scripts: dict
                 continue
             reached.add(path)
             text = data.decode("utf-8", "replace")
-            if path.endswith("/package.json"):
+            if path == "package.json" or path.endswith("/package.json"):
                 specs = package_entry_points(text)
             elif path.endswith(".json"):
                 specs = JSON_MODULE.findall(text)
@@ -818,7 +816,7 @@ def executed_sources(repo: Path, sha: str, package: ScriptPackage, scripts: dict
                     # Every candidate that exists, not only the first: resolvers try them in different orders (Vite
                     # .mjs before .ts), so a file a push adds beside the one this walk would pick is reached too.
                     candidates = module_candidates(path, spec)
-                    hits = [c for c in candidates if c in blobs]
+                    hits = [c for c in candidates if (c[2:] if c.startswith("./") else c) in blobs]
                     todo += hits
                     if not hits:
                         unresolved.add(candidates[0])
@@ -903,12 +901,12 @@ def _batch_read_blobs(repo: Path, sha: str, paths: list[str]) -> dict[str, bytes
             raise SystemExit(f"web-lint: git cat-file stopped while reading {sha}; nothing was linted")
         header = buf[pos:nl].split()
         pos = nl + 1
-        if len(header) == 3 and header[1] == b"blob":
+        if len(header) == 3 and header[1] == b"blob" and header[2].isdigit():
             size = int(header[2])
             out[path] = buf[pos:pos + size]
             pos += size + 1
         else:
-            if len(header) == 3:
+            if len(header) == 3 and header[1] in (b"tree", b"commit", b"tag") and header[2].isdigit():
                 pos += int(header[2]) + 1
             out[path] = None
     return out
@@ -1266,7 +1264,12 @@ def make_plan(repo: Path, files: list[str], guard_executed: bool, exists=None, t
         python_pieces_only = (
             not triggered
             and bool(pieces)
-            and all((light_argv(piece) or [None])[0] == "python3" for piece in pieces)
+            and all(
+                (argv := light_argv(piece)) is not None
+                and argv[0] == "python3"
+                and light_script(package, argv)
+                for piece in pieces
+            )
         )
         # The same trust checks hold for both: check code changed since the reviewed base (an earlier push of the
         # branch included), reached through a symlink or a tracked node_modules, or loaded as a module.

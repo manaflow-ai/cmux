@@ -3608,6 +3608,49 @@ class SwiftOnlyTrustAndFastPathTests(unittest.TestCase):
             read("webviews/missing.txt")
 
 
+    def _make_git_fixture(self, files: dict[str, str]) -> tuple[Path, str]:
+        holder = tempfile.mkdtemp(prefix="cmux-prepush-edge-")
+        self.addCleanup(shutil.rmtree, holder, True)
+        repo = Path(holder)
+        env = {**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
+        run = lambda *args: subprocess.run(["git", "-C", str(repo), *args], env=env, check=True, capture_output=True)
+        run("init", "--quiet")
+        for rel, body in files.items():
+            dst = repo / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_text(body, encoding="utf-8")
+        run("add", "-A")
+        run("-c", "user.email=a@b", "-c", "user.name=n", "commit", "--quiet", "-m", "x")
+        return repo, run("rev-parse", "HEAD").stdout.decode().strip()
+
+    def test_batch_read_blobs_and_commit_files_handle_missing_path_with_space(self):
+        lint = load_lint(SOURCE)
+        repo, sha = self._make_git_fixture({"webviews/package.json": "{}"})
+        res = lint._batch_read_blobs(repo, sha, ["webviews/missing file.py", "webviews/package.json"])
+        self.assertIsNone(res["webviews/missing file.py"])
+        self.assertEqual(res["webviews/package.json"], b"{}")
+        cf = lint.CommitFiles(repo, sha)
+        try:
+            self.assertIsNone(cf.read("webviews/missing file.py"))
+            self.assertEqual(cf.read("webviews/package.json"), b"{}")
+        finally:
+            cf.close()
+
+    def test_executed_sources_follows_depth1_parent_import_to_repo_root(self):
+        lint = load_lint(SOURCE)
+        repo, sha = self._make_git_fixture({
+            "package.json": "{\"main\": \"./root-helper.ts\"}",
+            "root-helper.ts": "export const ok = 1;\n",
+            "webviews/package.json": "{\"scripts\": {\"check\": \"bun run vite.config.ts\"}}",
+            "webviews/vite.config.ts": "import x from '../';\nexport default x;\n",
+        })
+        pkg = next(p for p in lint.SCRIPT_PACKAGES if p.directory == "webviews")
+        scripts = {"check": "bun run vite.config.ts"}
+        reached, problems = lint.executed_sources(repo, sha, pkg, scripts)
+        self.assertEqual(problems, [])
+        self.assertIn("package.json", reached)
+        self.assertIn("root-helper.ts", reached)
+
 if __name__ == "__main__":
     import unittest_shard
 
