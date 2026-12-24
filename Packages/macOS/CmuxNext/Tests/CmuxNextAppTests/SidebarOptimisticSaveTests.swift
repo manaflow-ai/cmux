@@ -343,9 +343,17 @@ struct SidebarDocOptimisticGroupTests {
             bridge.teardown()
             window.close()
         }
-        bridge.container.frame = NSRect(x: 0, y: 0, width: 260, height: 600)
-        window.contentView?.addSubview(bridge.container)
+        // Pinned to the window, as the app does it: the container sizes by constraints and ignores a frame, and a list
+        // with no height draws no row.
+        let content = try #require(window.contentView)
+        content.addSubview(bridge.container)
+        NSLayoutConstraint.activate([
+            bridge.container.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            bridge.container.topAnchor.constraint(equalTo: content.topAnchor),
+            bridge.container.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+        ])
         window.orderFrontRegardless()
+        content.layoutSubtreeIfNeeded()
         bridge.resync()
         let list = bridge.container.sidebarView.list
         list.reload(animated: false)

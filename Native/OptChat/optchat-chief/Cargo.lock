@@ -928,6 +928,7 @@ dependencies = [
  "cmux-server-core",
  "cmux-unix-socket",
  "cmux-upstream-error",
+ "flate2",
  "image",
  "libc",
  "optchat-chief",

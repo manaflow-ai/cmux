@@ -1151,12 +1151,34 @@ function trimmed(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
 }
 
+const XML_REGEX_CACHE_LIMIT = 64;
+const ATTRIBUTE_PATTERNS = new Map<string, RegExp>();
+const TAG_PATTERNS = new Map<string, RegExp>();
+
+function cachedXmlRegex(cache: Map<string, RegExp>, name: string, make: () => RegExp): RegExp {
+  const existing = cache.get(name);
+  if (existing !== undefined) {
+    cache.delete(name);
+    cache.set(name, existing);
+    return existing;
+  }
+  const built = make();
+  if (cache.size >= XML_REGEX_CACHE_LIMIT) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  cache.set(name, built);
+  return built;
+}
+
 function attribute(attributes: string, name: string): string {
-  return decodeXml(new RegExp(`(?:^|\\s)${name}="([^"]*)"`).exec(attributes)?.[1] ?? "").trim();
+  const pattern = cachedXmlRegex(ATTRIBUTE_PATTERNS, name, () => new RegExp(`(?:^|\\s)${name}="([^"]*)"`));
+  return decodeXml(pattern.exec(attributes)?.[1] ?? "").trim();
 }
 
 function tag(text: string, name: string): string {
-  return decodeXml(new RegExp(`<${name}>([\\s\\S]*?)</${name}>`).exec(text)?.[1] ?? "").trim();
+  const pattern = cachedXmlRegex(TAG_PATTERNS, name, () => new RegExp(`<${name}>([\\s\\S]*?)</${name}>`));
+  return decodeXml(pattern.exec(text)?.[1] ?? "").trim();
 }
 
 function decodeXml(text: string): string {

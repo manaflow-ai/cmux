@@ -122,7 +122,7 @@ impl Hub {
         use super::super::steer_end::{SteerWire, steer_wire};
         // Older records did not say whether "injected" alone was enough.
         let requires_read =
-            session.read_meta(|m| steer_wire(m.agent_info.as_ref()) == SteerWire::OpenCode);
+            session.read_meta(|m| steer_wire(m.agent_info.as_deref()) == SteerWire::OpenCode);
         let mut requests = HashMap::new();
         let mut accepted = HashMap::new();
         let mut refused = HashMap::new();
