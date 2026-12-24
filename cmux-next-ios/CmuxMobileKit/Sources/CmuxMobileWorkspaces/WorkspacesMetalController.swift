@@ -316,7 +316,7 @@ final class WorkspacesMetalController: NSObject {
             pendingMoves = []
         }
         pending = model
-        let firstRows = !showedRows && model.items.values.contains(where: \.isRow)
+        let firstRows = !showedRows && model.items.contains { $0.value.isRow }
         if firstRows || (shownSections.isEmpty && !model.sections.isEmpty) {
             // The list's first rows show in the update that brought them (as the UIKit list's): drawn now, with this
             // turn's commit, under the drawer that commit shows, not at the next display-link tick. After a model of
