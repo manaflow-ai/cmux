@@ -53,12 +53,17 @@ from __future__ import annotations
 
 import copy
 import datetime as dt
+import io
 import json
+import multiprocessing
 import os
+import pickle
 import re
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from functools import lru_cache
 from pathlib import Path
@@ -257,13 +262,33 @@ def _parsed_workflow(text: str) -> dict:
     return workflow_jobs.document(text)
 
 
+@lru_cache(maxsize=512)
+def _workflow_clone_source(text: str) -> tuple[bytes | None, dict | None]:
+    doc = _parsed_workflow(text)
+    try:
+        return pickle.dumps(doc, protocol=pickle.HIGHEST_PROTOCOL), None
+    except Exception:
+        return None, doc
+
+
+def _clone_workflow(text: str) -> dict:
+    blob, doc = _workflow_clone_source(text)
+    if blob is not None:
+        return pickle.loads(blob)
+    return copy.deepcopy(doc)
+
+
+def _workflow(name: str) -> dict:
+    return _clone_workflow((WORKFLOWS / name).read_text(encoding="utf-8"))
+
+
 def workflows() -> dict[str, dict]:
     # The signing fixtures mutate documents and jobs (including inherited env).
     # Reuse the exact-text parse, but return an independent graph every time.
     # Reading the bytes on each call also detects edits with unchanged metadata.
     out = {}
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
-        out[path.name] = copy.deepcopy(_parsed_workflow(path.read_text(encoding="utf-8")))
+        out[path.name] = _clone_workflow(path.read_text(encoding="utf-8"))
     return out
 
 
@@ -1069,7 +1094,7 @@ class SigningOwnedMacTests(unittest.TestCase):
         labels, why = signing_runner.owned_pick(env, lambda token, repo: runners, lambda url: {"jobs": []},
                                                 lambda token, repo: {}, now=NOW, sleep=lambda seconds: None)
         self.assertEqual(json.loads(labels), [slot, "glaeda-runner-host73-glaeda-nightly"], why)
-        jobs = workflows()["nightly.yml"]["jobs"]
+        jobs = _workflow("nightly.yml")["jobs"]
         step = next(s for s in jobs["find-nightly-next-recovery"]["steps"] if s.get("id") == "sign-owned")
         self.assertEqual(step["env"].get("DRAIN_ANYWAY"), "1", "the recovery sign drains a mini before Blacksmith")
 
@@ -1111,7 +1136,7 @@ class SigningOwnedMacTests(unittest.TestCase):
             self.assertTrue(signing_runner.signing_route_label(valid_signing), valid_signing)
         for label in ("glaeda-trusted-next-signing-2", "mac-trusted-signing-2", "glaeda-nightly-std-xcode-26.6", SIDE, "glaeda-std-xcode-26.6"):
             self.assertFalse(signing_runner.signing_route_label(label), label)
-        jobs = workflows()["nightly.yml"]["jobs"]
+        jobs = _workflow("nightly.yml")["jobs"]
         routes = set(signing_runner.SIGNER_LABELS)  # a literal: no variable chooses the label
         for job, step_id in (("find-nightly-next-recovery", "sign-owned"),):
             with self.subTest(job=job):
@@ -1827,7 +1852,7 @@ class PresenceConditionTests(unittest.TestCase):
         """A configured mini may narrow the trusted signer pool, never replace its label."""
         from nightly_expr_eval import evaluate, parse_expression
 
-        jobs = workflows()["nightly.yml"]["jobs"]
+        jobs = _workflow("nightly.yml")["jobs"]
         seen = 0
         for workflow, job_id in sorted(GLAEDA_EXCLUSIVE_JOBS):
             if workflow != "nightly.yml":
@@ -2379,5 +2404,131 @@ class ClaimGateTests(unittest.TestCase):
                     self.assertEqual(output.read_text(), "claim=owned\n")
 
 
+def _available_cpus() -> int:
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    try:
+        raw = Path("/sys/fs/cgroup/cpu.max").read_text(encoding="utf-8").strip().split()
+        if len(raw) == 2 and raw[0] != "max":
+            quota, period = int(raw[0]), int(raw[1])
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+    except (OSError, ValueError):
+        try:
+            quota = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read_text(encoding="utf-8").strip())
+            period = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read_text(encoding="utf-8").strip())
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+        except (OSError, ValueError):
+            pass
+    return max(1, cpus)
+
+
+def _run_one_signing_test(item: tuple[str, str]) -> tuple[int, list[tuple[str, str]], list[tuple[str, str]], int, int, int]:
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    suite = unittest.TestSuite([cls(method_name)])
+    result = unittest.TextTestRunner(stream=io.StringIO(), verbosity=0).run(suite)
+    return (
+        result.testsRun,
+        [(str(t), err) for t, err in result.failures],
+        [(str(t), err) for t, err in result.errors],
+        len(result.skipped),
+        len(result.expectedFailures),
+        len(result.unexpectedSuccesses),
+    )
+
+
+def _run_parallel_main() -> int:
+    t0 = time.perf_counter()
+    loader = unittest.defaultTestLoader
+    work: list[tuple[str, str]] = []
+    for obj in list(globals().values()):
+        if isinstance(obj, type) and issubclass(obj, unittest.TestCase) and obj is not unittest.TestCase:
+            for method in loader.getTestCaseNames(obj):
+                work.append((obj.__name__, method))
+
+    # Schedule full-workflow scan classes first so the heaviest cases start immediately.
+    _prio = {"ClassificationTests": 0, "SigningOwnedMacTests": 1, "ClaimInvocationTests": 2,
+             "PackedSigningJobsTests": 3, "TrustAgentRefreshTests": 4}
+    work.sort(key=lambda item: (_prio.get(item[0], 10), item[0], item[1]))
+    workers = min(len(work), min(_available_cpus(), 8))
+
+    # Pre-warm workflow parse & pickle caches once before fork() so workers share them copy-on-write.
+    for path in sorted(WORKFLOWS.glob("*.y*ml")):
+        _workflow_clone_source(path.read_text(encoding="utf-8"))
+
+    total_run = 0
+    all_failures: list[tuple[str, str]] = []
+    all_errors: list[tuple[str, str]] = []
+    total_skipped = 0
+    total_xfail = 0
+    total_xpass = 0
+
+    ctx = multiprocessing.get_context("fork")
+    pool = ctx.Pool(processes=workers)
+    try:
+        for ran, fails, errs, sk, xf, xp in pool.imap_unordered(_run_one_signing_test, work, chunksize=1):
+            total_run += ran
+            all_failures.extend(fails)
+            all_errors.extend(errs)
+            total_skipped += sk
+            total_xfail += xf
+            total_xpass += xp
+    finally:
+        pool.close()
+        pool.join()
+
+    elapsed = time.perf_counter() - t0
+    out = sys.stderr
+    for desc, err in sorted(all_errors, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"ERROR: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    for desc, err in sorted(all_failures, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"FAIL: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    out.write("-" * 70 + "\n")
+    out.write(f"Ran {total_run} test{'' if total_run == 1 else 's'} in {elapsed:.3f}s\n\n")
+    infos = []
+    ok = not all_failures and not all_errors and not total_xpass
+    if not ok:
+        out.write("FAILED")
+        if all_failures:
+            infos.append(f"failures={len(all_failures)}")
+        if all_errors:
+            infos.append(f"errors={len(all_errors)}")
+    else:
+        out.write("OK")
+    if total_skipped:
+        infos.append(f"skipped={total_skipped}")
+    if total_xfail:
+        infos.append(f"expected failures={total_xfail}")
+    if total_xpass:
+        infos.append(f"unexpected successes={total_xpass}")
+    if infos:
+        out.write(f" ({', '.join(infos)})")
+    out.write("\n")
+    out.flush()
+    return 0 if ok else 1
+
+
 if __name__ == "__main__":
+    if (
+        len(sys.argv) == 1
+        and os.environ.get("TEST_CI_SIGNING_OWNED_MAC_SERIAL") != "1"
+        and _available_cpus() > 1
+        and len(threading.enumerate()) == 1
+        and hasattr(os, "fork")
+    ):
+        sys.exit(_run_parallel_main())
     unittest.main()

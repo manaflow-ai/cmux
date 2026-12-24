@@ -5,10 +5,14 @@ setup.sh runs the installer last under `set -e`, so a non-zero exit reports the
 whole setup as failed. Existing hooks (a global core.hooksPath, or Git LFS's
 hooks in .git/hooks) are left alone with a warning; real errors still fail.
 """
+from __future__ import annotations
+
+import atexit
 import errno
 import importlib.util
 import io
 import json
+import multiprocessing
 import os
 from pathlib import Path
 import re
@@ -44,6 +48,30 @@ git lfs pre-push "$@"
 
 
 class InstallGitHooksTests(unittest.TestCase):
+    _base_repo_template: Path | None = None
+    _installed_sources_cache: list[str] | None = None
+    _copy_input_files_cache: list[str] | None = None
+
+    @classmethod
+    def _ensure_base_repo_template(cls) -> Path:
+        if cls._base_repo_template is None:
+            base = Path(tempfile.mkdtemp(prefix="cmux-install-hooks-template-"))
+            creator_pid = os.getpid()
+            atexit.register(lambda path=base, pid=creator_pid: os.getpid() == pid and shutil.rmtree(path, True))
+            repo = base / "repository"
+            global_config = base / "gitconfig"
+            global_config.write_text("")
+            env = {key: value for key, value in os.environ.items()
+                   if not key.startswith("GIT_") and key not in cls.AGENT_VARS}
+            env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(global_config), HOME=str(base))
+            git_fixture_env.without_auto_maintenance(env)
+            repo.mkdir()
+            subprocess.run(["git", "-C", str(repo), "init", "--quiet", "--initial-branch=main"],
+                           env=env, text=True, capture_output=True, check=True)
+            cls._copy_installer_files(repo)
+            cls._base_repo_template = repo
+        return cls._base_repo_template
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix="cmux-install-hooks-")
         self.addCleanup(self.temporary.cleanup)
@@ -54,15 +82,18 @@ class InstallGitHooksTests(unittest.TestCase):
         # Fixture commits stand for a person: an agent or CI environment makes a
         # missing formatter fatal, and these fixtures have none.
         self.env = {key: value for key, value in os.environ.items()
-                    if not key.startswith("GIT_") and key not in self.AGENT_VARS}
+                    if not key.startswith("GIT_") and key not in self.AGENT_VARS
+                    and key != "CMUX_PRE_COMMIT_WEB_CACHE_DIR"}
         self.env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(self.global_config),
-                        HOME=str(self.root))
+                        HOME=str(self.root), XDG_CACHE_HOME=str(self.root / ".cache"))
         git_fixture_env.without_auto_maintenance(self.env)
-        self.repo.mkdir()
-        self.git("init", "--quiet", "--initial-branch=main")
-        self.copy_installer(self.repo)
+        shutil.copytree(self._ensure_base_repo_template(), self.repo, symlinks=True)
 
     def copy_installer(self, root):
+        self._copy_installer_files(root)
+
+    @classmethod
+    def _copy_installer_files(cls, root):
         for relative in (
             "scripts/git-hooks",
             INSTALLER,
@@ -89,8 +120,8 @@ class InstallGitHooksTests(unittest.TestCase):
             "scripts/ci/ci_process_tree.py",
             "scripts/webviews_bun_version.py",
             "scripts/check-webviews-bun-version.sh",
-            *self.installed_sources(),
-            *self.copy_input_files(),
+            *cls.installed_sources(),
+            *cls.copy_input_files(),
         ):
             source, target = SOURCE / relative, root / relative
             if not source.exists():
@@ -101,37 +132,41 @@ class InstallGitHooksTests(unittest.TestCase):
             else:
                 shutil.copyfile(source, target)
 
-    @staticmethod
-    def installed_sources():
+    @classmethod
+    def installed_sources(cls):
         """Every scripts/ file the installer copies with `install`, so a new copy line never leaves the fixture behind.
 
         #48396 added scripts/ci/workflow_job_bounds.py to the installer and every fixture install failed with
         "cannot stat" until this list named it; reading the installer keeps the two in step.
         """
-        text = (SOURCE / INSTALLER).read_text(encoding="utf-8")
-        installed = set(re.findall(r"^\s*install\s+-m\s+\d+\s+(scripts/\S+)", text, re.MULTILINE))
-        # The checks copy's file inputs too: a37b619481 added scripts/ci/generated_files_guard.py and ci_process_tree.py to
-        # checks-copy-inputs and every fixture install lacked them, so the stamp test read a file the fixture never had.
-        manifest = SOURCE / "scripts/git-hooks/checks-copy-inputs"
-        if manifest.exists():
-            for line in manifest.read_text(encoding="utf-8").splitlines():
-                source = line.strip().split(" -> ")[0].strip()
-                if source and not source.startswith("#") and not source.endswith("/"):
-                    installed.add(source)
-        return sorted(installed)
+        if cls._installed_sources_cache is None:
+            text = (SOURCE / INSTALLER).read_text(encoding="utf-8")
+            installed = set(re.findall(r"^\s*install\s+-m\s+\d+\s+(scripts/\S+)", text, re.MULTILINE))
+            # The checks copy's file inputs too: a37b619481 added scripts/ci/generated_files_guard.py and ci_process_tree.py to
+            # checks-copy-inputs and every fixture install lacked them, so the stamp test read a file the fixture never had.
+            manifest = SOURCE / "scripts/git-hooks/checks-copy-inputs"
+            if manifest.exists():
+                for line in manifest.read_text(encoding="utf-8").splitlines():
+                    source = line.strip().split(" -> ")[0].strip()
+                    if source and not source.startswith("#") and not source.endswith("/"):
+                        installed.add(source)
+            cls._installed_sources_cache = sorted(installed)
+        return list(cls._installed_sources_cache)
 
-    @staticmethod
-    def copy_input_files():
+    @classmethod
+    def copy_input_files(cls):
         """Every single-file entry of scripts/git-hooks/checks-copy-inputs, so a new entry never leaves the fixture behind.
 
         The base added scripts/ci/generated_files_guard.py and scripts/ci/ci_process_tree.py to that list (prepush gate:
         refuse a push that commits a generated file) and the stamp test failed reading them from the fixture until it
         named them; reading the list keeps the two in step, like installed_sources() does for the installer.
         """
-        lines = (SOURCE / "scripts/git-hooks/checks-copy-inputs").read_text(encoding="utf-8").splitlines()
-        sources = (line.strip().split(" -> ")[0].strip() for line in lines
-                   if line.strip() and not line.strip().startswith("#"))
-        return sorted({source for source in sources if not source.endswith("/")})
+        if cls._copy_input_files_cache is None:
+            lines = (SOURCE / "scripts/git-hooks/checks-copy-inputs").read_text(encoding="utf-8").splitlines()
+            sources = (line.strip().split(" -> ")[0].strip() for line in lines
+                       if line.strip() and not line.strip().startswith("#"))
+            cls._copy_input_files_cache = sorted({source for source in sources if not source.endswith("/")})
+        return list(cls._copy_input_files_cache)
 
     def git(self, *args, check=True):
         return subprocess.run(["git", "-C", str(self.repo), *args], env=self.env,
@@ -3821,5 +3856,128 @@ class PreCommitToolResolutionDetectorTests(unittest.TestCase):
             BashCommands("cat <<EOF\nx\nEOF\n")
 
 
+def _available_cpus() -> int:
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    try:
+        raw = Path("/sys/fs/cgroup/cpu.max").read_text(encoding="utf-8").strip().split()
+        if len(raw) == 2 and raw[0] != "max":
+            quota, period = int(raw[0]), int(raw[1])
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+    except (OSError, ValueError):
+        try:
+            quota = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read_text(encoding="utf-8").strip())
+            period = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read_text(encoding="utf-8").strip())
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+        except (OSError, ValueError):
+            pass
+    return max(1, cpus)
+
+
+def _run_one_install_hooks_test(item: tuple[str, str]) -> tuple[int, list[tuple[str, str]], list[tuple[str, str]], int, int, int]:
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    suite = unittest.TestSuite([cls(method_name)])
+    result = unittest.TextTestRunner(stream=io.StringIO(), verbosity=0).run(suite)
+    return (
+        result.testsRun,
+        [(str(t), err) for t, err in result.failures],
+        [(str(t), err) for t, err in result.errors],
+        len(result.skipped),
+        len(result.expectedFailures),
+        len(result.unexpectedSuccesses),
+    )
+
+
+def _run_parallel_main() -> int:
+    t0 = time.perf_counter()
+    loader = unittest.defaultTestLoader
+    work: list[tuple[str, str]] = []
+    for obj in list(globals().values()):
+        if isinstance(obj, type) and issubclass(obj, unittest.TestCase) and obj is not unittest.TestCase:
+            for method in loader.getTestCaseNames(obj):
+                work.append((obj.__name__, method))
+
+    # Schedule InstallGitHooksTests first so long subprocess/hook cases start immediately.
+    work.sort(key=lambda item: (0 if item[0] == "InstallGitHooksTests" else 1, item[0], item[1]))
+    workers = min(len(work), min(_available_cpus(), 8))
+
+    # Pre-warm base git repo template once before fork() so zero workers run git init / copy_installer.
+    InstallGitHooksTests._ensure_base_repo_template()
+
+    total_run = 0
+    all_failures: list[tuple[str, str]] = []
+    all_errors: list[tuple[str, str]] = []
+    total_skipped = 0
+    total_xfail = 0
+    total_xpass = 0
+
+    ctx = multiprocessing.get_context("fork")
+    pool = ctx.Pool(processes=workers)
+    try:
+        for ran, fails, errs, sk, xf, xp in pool.imap_unordered(_run_one_install_hooks_test, work, chunksize=1):
+            total_run += ran
+            all_failures.extend(fails)
+            all_errors.extend(errs)
+            total_skipped += sk
+            total_xfail += xf
+            total_xpass += xp
+    finally:
+        pool.close()
+        pool.join()
+
+    elapsed = time.perf_counter() - t0
+    out = sys.stderr
+    for desc, err in sorted(all_errors, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"ERROR: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    for desc, err in sorted(all_failures, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"FAIL: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    out.write("-" * 70 + "\n")
+    out.write(f"Ran {total_run} test{'' if total_run == 1 else 's'} in {elapsed:.3f}s\n\n")
+    infos = []
+    ok = not all_failures and not all_errors and not total_xpass
+    if not ok:
+        out.write("FAILED")
+        if all_failures:
+            infos.append(f"failures={len(all_failures)}")
+        if all_errors:
+            infos.append(f"errors={len(all_errors)}")
+    else:
+        out.write("OK")
+    if total_skipped:
+        infos.append(f"skipped={total_skipped}")
+    if total_xfail:
+        infos.append(f"expected failures={total_xfail}")
+    if total_xpass:
+        infos.append(f"unexpected successes={total_xpass}")
+    if infos:
+        out.write(f" ({', '.join(infos)})")
+    out.write("\n")
+    out.flush()
+    return 0 if ok else 1
+
+
 if __name__ == "__main__":
+    if (
+        len(sys.argv) == 1
+        and os.environ.get("TEST_INSTALL_GIT_HOOKS_SERIAL") != "1"
+        and _available_cpus() > 1
+        and len(threading.enumerate()) == 1
+        and hasattr(os, "fork")
+    ):
+        sys.exit(_run_parallel_main())
     unittest.main()
