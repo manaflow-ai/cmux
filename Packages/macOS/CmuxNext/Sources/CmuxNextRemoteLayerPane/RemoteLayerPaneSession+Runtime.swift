@@ -31,7 +31,7 @@ extension RemoteLayerPaneSession {
             let result: Result<RemoteLayerHelperRuntime.SurfaceRegistration, any Error>
             do {
                 if request != nil, runtime.generation != run || !runtime.isRunning { throw CancellationError() }
-                result = .success(try await runtime.registerSurface(id: id, args: args, once: once,
+                result = .success(try await runtime.registerSurface(id: id, args: args, identity: self?.identity, once: once,
                                                                     onMessage: { [weak self] message in self?.handle(message) },
                                                                     onClose: { [weak self] reason in self?.channelClosed(reason) }))
             } catch { result = .failure(error) }
@@ -101,6 +101,8 @@ extension RemoteLayerPaneSession {
         hangWaitsFor = nil
         // Not ready yet: a helper still starting, or a program that never connects (``readyTimeout``), not a hang.
         guard readySeen else { return }
+        // Its pane waits for its tab: cmux has not sent the input yet.
+        if let surfaceID, runtime?.waitsForTab(surfaceID) == true { return armHangCheck() }
         if ackedSeq < waitingFor, channel != nil {
             set(.notResponding)
         } else if ackedSeq < sentSeq {

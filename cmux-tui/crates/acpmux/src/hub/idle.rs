@@ -357,12 +357,11 @@ impl Hub {
         self.peer_snapshots.stop_warming();
         self.idle_wake.notify_one();
         self.owner_return_wake.notify_one();
+        self.live_session_wake.notify_waiters();
     }
 
-    /// The agent of `session` restarts once nothing runs in it (`Session::respawn_when_quiet`):
-    /// its host moves as a host below this build's level does (`host_level.rs` `host_moves`),
-    /// after [`quiet_respawn`] with nothing logged, under every gate an idle exit has, the census
-    /// of what runs under it included, and its next prompt starts it again.
+    /// Marks `session` to restart once quiet (`Session::respawn_when_quiet`, `host_level.rs`),
+    /// after [`quiet_respawn`] under every idle-exit gate; its next prompt starts it again.
     pub(super) fn respawn_when_quiet(self: &Arc<Self>, session: &Session) {
         if !session.respawn_when_quiet.swap(true, Ordering::SeqCst) {
             session.state_seq.fetch_add(1, Ordering::SeqCst);
