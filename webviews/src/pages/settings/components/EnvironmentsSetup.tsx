@@ -50,7 +50,7 @@ import { deepEqual, useSettingsRouter, useSettingsSelector, useStore, useCardMem
 import { Switch } from "../editors/ToggleEditor";
 import { Icon } from "../icons";
 import { sectionHref } from "../router";
-import type { ConnectedGitHubRepo, SettingsStore, WorktreeProject } from "../store";
+import type { ConnectedGitHubRepo, SettingsState, SettingsStore, WorktreeProject } from "../store";
 import { t } from "../strings";
 import { CmuxAccountButtons } from "./CmuxAccountButtons";
 import { cmuxAccountView } from "./cmuxAccountView";
@@ -77,6 +77,8 @@ type Listing =
 
 const failureCode = (error: unknown) =>
   typeof error === "object" && error !== null && "code" in error ? String((error as { code: unknown }).code) : "";
+const cmuxAccessOf = (s: SettingsState) => ({ hasAccounts: s.accounts !== null, cmux: s.accounts?.cmux ?? null });
+const cmuxOf = (s: SettingsState) => s.accounts?.cmux ?? null;
 const LOADING: Listing = { kind: "loading" };
 
 type ProjectPart = "variables" | "script" | "secrets" | "network";
@@ -336,10 +338,7 @@ function createPendingEnvironmentStore(client: EnvironmentClient): { editor: Env
 
 export function EnvironmentsSetup({ title, focus = null }: { title: string; focus?: string | null }) {
   const store = useStore();
-  const { hasAccounts, cmux } = useSettingsSelector(
-    (state) => ({ hasAccounts: state.accounts !== null, cmux: state.accounts?.cmux ?? null }),
-    deepEqual,
-  );
+  const { hasAccounts, cmux } = useSettingsSelector(cmuxAccessOf, deepEqual);
   const [accountsRead, setAccountsRead] = useState(hasAccounts);
   useEffect(() => {
     if (accountsRead) return;
@@ -373,7 +372,7 @@ export function EnvironmentsSetup({ title, focus = null }: { title: string; focu
 /** Signed out: the account row's own actions (Sign In, or Open in Browser and Cancel while one runs), in its words. */
 function SignInPrompt() {
   const store = useStore();
-  const cmux = useSettingsSelector((state) => state.accounts?.cmux ?? null, deepEqual);
+  const cmux = useSettingsSelector(cmuxOf, deepEqual);
   const line = cmux ? (cmux.busy ? cmuxAccountView(cmux).title : cmux.note) : null;
   return (
     <div className="row" data-environments-unavailable="">
