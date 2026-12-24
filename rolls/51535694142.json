@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51535694142",
+  "recorded_at": "2026-12-24T07:43:44Z",
+  "reason": "cmux-tui 9cdb68e1599d changes the image's cmux-tui (pinned 494affedc364)",
+  "dry_run": false,
+  "cmux_tui": "9cdb68e1599d4878e61646df1bb1a96b13b848d8",
+  "fixes": [
+    {
+      "sha": "f74aa03f7e09e74c9f2796ec139bed784bb98634",
+      "mergedAt": "2026-12-23T22:47:53-08:00",
+      "subject": "build(bundle): pack cold embedded text assets with cmux_embed::packed_str! (-1.30 MiB) (#88243)"
+    },
+    {
+      "sha": "4883948fa10fb1afd9190d39983e972c68c57f82",
+      "mergedAt": "2026-12-24T01:47:50-05:00",
+      "subject": "build(rust): gate unused features and drop proc-macro deps across 13 crates (wave 40) (#87874)"
+    },
+    {
+      "sha": "50ed381e2988108007227f3238163b2bf8d10836",
+      "mergedAt": "2026-12-24T06:45:54Z",
+      "subject": "build(rust): trim proc-macro, ring, ws, and reqwest/json features across 6 crates (wave 41) (#87984)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-24T07:43:44Z",
+    "snapshot_id": "sh-b0b615d5eb7040c8b4f962a1c6dcea7e",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51535694142): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "89b7744ff3b8994f6b94939df4255155fc56bdcc",
+    "image": "cloud-native-auto-9cdb68e1-51535694142-1",
+    "revision": "ci-51535694142-1",
+    "at": "2026-12-24T07:43:44Z"
+  },
+  "rolled_back": false
+}
