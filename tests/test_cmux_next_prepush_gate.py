@@ -6,6 +6,8 @@ scripts/cmux-next checks and a small CmuxNext package, then pushes to a bare
 `origin` through the real `git push`, so the installed trusted hook copy is what
 runs. The base already carries a `try!` (base debt): only what a push adds counts.
 """
+from __future__ import annotations
+
 import atexit
 import codecs
 import contextlib
