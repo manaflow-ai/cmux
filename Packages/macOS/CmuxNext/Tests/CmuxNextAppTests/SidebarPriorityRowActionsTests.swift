@@ -271,7 +271,11 @@ struct SidebarPriorityRowActionsTests {
         #expect(offRequest == "\(Self.socket) done")
         let offToasts = center.toasts(in: window)
         #expect(offToasts.isEmpty, "v2 off offered an Undo")
-        fixture.chats.marks.unarchive("done")
+        // Restore, as the Archived fold does: the archive also listed the chat there.
+        #expect(fixture.chats.restore("done"))
+        let restored = await requests.next()
+        #expect(restored == "unarchive \(Self.socket) done")
+        #expect(fixture.chats.entry("done")?.title == "Chat done")
 
         center.v2 = true
         let archivedOn = fixture.registry.perform(Row.archive.actionID, invocation: run)
