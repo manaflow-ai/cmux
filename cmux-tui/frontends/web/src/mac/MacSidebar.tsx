@@ -34,6 +34,8 @@ interface MacSidebarProps {
   onBack(): void;
   onForward(): void;
   onNew(): void;
+  onCloudNew(): void;
+  onCloudLink(): void;
   onHome(): void;
   onSelect(key: string): void;
   onMenu(key: string): void;
@@ -55,12 +57,25 @@ export function MacSidebar(props: MacSidebarProps) {
   );
 
   const draw = (row: MacRow) => {
-    if (row.type === "header")
+    if (row.type === "header") {
+      const link = row.cloud ? state.cloud?.state : undefined;
       return (
         <div className="section-header" key={row.id}>
-          {row.title}
+          <span className="title">{row.title}</span>
+          {link === "connecting" && <MarkView mark="working" />}
+          {(link === "signin" || link === "down") && (
+            <button type="button" className="section-link" onClick={props.onCloudLink}>
+              {m(link === "signin" ? "cloudSignIn" : "retry")}
+            </button>
+          )}
+          {link === "up" && (
+            <button type="button" aria-label={m("newCloudWorkspace")} onClick={props.onCloudNew}>
+              <Icon name="add" size={16} />
+            </button>
+          )}
         </div>
       );
+    }
     if (row.type === "home")
       return (
         <button type="button" className="row" key={row.id} aria-current={selected === "home"} onClick={props.onHome}>

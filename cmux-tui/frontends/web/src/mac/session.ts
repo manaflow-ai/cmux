@@ -17,6 +17,8 @@ export interface MacTab {
   route?: string;
   dead?: boolean;
   mark?: Mark;
+  /** It runs on cmux Cloud: closing it here leaves it running. */
+  cloud?: boolean;
 }
 export interface MacPane {
   id: number;
@@ -41,11 +43,17 @@ export interface MacWorkspace {
   color: string | null;
   pinned: boolean;
   mark: Mark;
+  cloud?: boolean;
   screens: MacScreen[];
+}
+export interface CloudState {
+  state: "connecting" | "up" | "down" | "signin";
+  /** How many closed Cloud tabs and workspaces can come back. */
+  closed: number;
 }
 export type MacRow =
   | { type: "home"; id: string; depth: number }
-  | { type: "header"; id: string; title: string }
+  | { type: "header"; id: string; title: string; cloud?: boolean }
   | { type: "workspace"; id: string; key: string; depth: number; pinned: boolean; archived: boolean; group?: string }
   | {
       type: "group";
@@ -62,6 +70,8 @@ export interface MacState {
   workspaces: ReadonlyMap<string, MacWorkspace>;
   rows: MacRow[];
   elsewhere: number;
+  /** Absent when this Mac's bridge serves no Cloud. */
+  cloud?: CloudState;
   theme: ITheme | null;
   /** The agent pane's link token: undefined until asked for, null when this Mac serves no pane. */
   paneToken?: string | null;
@@ -88,15 +98,23 @@ export class CommandError extends Error {
 
 const HIDDEN_CLOSE_MS = 15_000;
 const COMMAND_TIMEOUT_MS = 15_000;
-// Starting a chat starts its agent program.
+// Starting a chat starts its agent program, and on Cloud its workspace.
 const START_TIMEOUT_MS = 90_000;
+const SLOW = new Set(["start-chat", "first-message", "cloud-sign-in"]);
+// Cloud surfaces have numbers of their own (scripts/cloudState.mjs `CLOUD_BASE`).
+const isCloud = (surface: number) => surface >= 2 ** 50;
+
+export interface Answer {
+  surface?: number;
+  url?: string;
+}
 
 export class MacSession {
   state: MacState = { link: "connecting", workspaces: new Map(), rows: [], elsewhere: 0, theme: null };
   private socket: WebSocket | null = null;
   private subscribers = new Set<() => void>();
   private streams = new Map<number, { listener: Listener; open: () => object }>();
-  private waiting = new Map<number, { resolve(data: { surface?: number }): void; reject(error: Error): void }>();
+  private waiting = new Map<number, { resolve(data: Answer): void; reject(error: Error): void }>();
   private next = 1;
   private attempt = 0;
   private wantsPane = false;
@@ -164,7 +182,7 @@ export class MacSession {
         const wait = this.waiting.get(message.id as number);
         this.waiting.delete(message.id as number);
         if (typeof message.error === "string") wait?.reject(new CommandError(message));
-        else wait?.resolve(message.data as { surface?: number });
+        else wait?.resolve(message.data as Answer);
       } else this.streams.get(message.surface as number)?.listener(message as unknown as StreamMessage);
     };
     socket.onclose = () => {
@@ -182,8 +200,11 @@ export class MacSession {
     const workspaces = new Map(whole ? [] : this.state.workspaces);
     for (const workspace of message.changed as MacWorkspace[]) workspaces.set(workspace.key, workspace);
     for (const key of message.removed as string[]) workspaces.delete(key);
-    const sidebar = message.sidebar as { rows: MacRow[]; elsewhere: number } | undefined;
+    const sidebar = message.sidebar as Pick<MacState, "rows" | "elsewhere" | "cloud"> | undefined;
+    const back = sidebar?.cloud?.state === "up" && this.state.cloud?.state !== "up";
     this.set({ link: "up", workspaces, ...sidebar });
+    // What was open on Cloud when its link went, or before it came, opens now.
+    if (back) for (const [surface, { open }] of this.streams) if (isCloud(surface)) this.post(open());
   }
 
   post(message: object) {
@@ -198,7 +219,7 @@ export class MacSession {
     this.post({ t: "pane" });
   }
 
-  command(cmd: string, args: object = {}): Promise<{ surface?: number }> {
+  command(cmd: string, args: object = {}): Promise<Answer> {
     return new Promise((resolve, reject) => {
       if (this.socket?.readyState !== WebSocket.OPEN) return reject(new Error("not connected"));
       const id = this.next++;
@@ -207,7 +228,7 @@ export class MacSession {
           this.waiting.delete(id);
           reject(new Error("no answer"));
         },
-        cmd === "start-chat" ? START_TIMEOUT_MS : COMMAND_TIMEOUT_MS,
+        SLOW.has(cmd) ? START_TIMEOUT_MS : COMMAND_TIMEOUT_MS,
       );
       const settle =
         <T>(then: (value: T) => void) =>

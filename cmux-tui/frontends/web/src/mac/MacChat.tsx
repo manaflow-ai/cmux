@@ -73,7 +73,7 @@ export function MacChat({ session, surface, bar = false }: Props) {
             const ask = toAsk(message.request);
             if (ask) setAsks((current) => [...current.filter(({ id }) => id !== ask.id), ask]);
           } else if (message.t === "fail") {
-            setError(String(message.error));
+            setError(message.code === "cloud-lost" ? m("cloudLost") : String(message.error));
             // A refused message goes back in the box.
             if (typeof message.text === "string") setDraft((current) => current || String(message.text));
           }

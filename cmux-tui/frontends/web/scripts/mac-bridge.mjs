@@ -3,7 +3,8 @@
 // running cmux session over its Unix socket.
 //
 //   bun scripts/mac-bridge.mjs --socket PATH --dist DIR --login you@example.com \
-//     --origin https://NAME.ts.net:8450 [--port 8450] [--theme GHOSTTY_THEME_FILE] [--acpmux PATH]
+//     --origin https://NAME.ts.net:8450 [--port 8450] [--theme GHOSTTY_THEME_FILE] [--acpmux PATH] \
+//     [--cloud HELPER --cloud-state DIR --cloud-layout DIR]
 //
 // It listens on loopback only; `tailscale serve --https=8450 http://127.0.0.1:8450` puts HTTPS and
 // the caller's identity in front. Terminals are full shell access, so a request without an allowed
@@ -12,11 +13,16 @@
 // With --acpmux, `/app/` is that acpmux daemon's own browser agent pane, passed through unchanged:
 // its token, Host and Origin rules (`websocket.allowedHosts`, `allowedOrigins`) and its email
 // sign-in all still hold.
+//
+// With --cloud, the sidebar gets a Cloud section through that helper (cloudLink.mjs). --cloud-state
+// keeps the web's own Cloud layout; --cloud-layout is where the Mac app keeps its own, only read.
 import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { connect } from "node:net";
 import { join, normalize } from "node:path";
 import { parseArgs } from "node:util";
+import { CloudLink } from "./cloudLink.mjs";
+import { isCloud, withCloud } from "./cloudState.mjs";
 import {
   CHAT_KINDS,
   admits,
@@ -38,10 +44,17 @@ const { values: opts } = parseArgs({
     origin: { type: "string", multiple: true },
     theme: { type: "string" },
     acpmux: { type: "string" },
+    cloud: { type: "string" },
+    "cloud-state": { type: "string" },
+    "cloud-layout": { type: "string" },
   },
 });
 if (!opts.socket || !opts.dist || !opts.login?.length || !opts.origin?.length) {
   console.error("mac-bridge: --socket, --dist, --login and --origin are required");
+  process.exit(2);
+}
+if (opts.cloud && !(opts["cloud-state"] && opts["cloud-layout"])) {
+  console.error("mac-bridge: --cloud needs --cloud-state and --cloud-layout");
   process.exit(2);
 }
 const access = { logins: opts.login.map((login) => login.toLowerCase()), origins: opts.origin };
@@ -218,9 +231,28 @@ function joinPane(ws) {
 }
 
 const viewers = new Set();
+let cloudTimer = null;
+const cloud = opts.cloud
+  ? new CloudLink({
+      helper: opts.cloud,
+      stateDir: opts["cloud-state"],
+      macDir: opts["cloud-layout"],
+      changed: () => {
+        cloudTimer ??= setTimeout(() => {
+          cloudTimer = null;
+          show();
+        }, 40);
+      },
+    })
+  : null;
+/** Whether a command or message is about Cloud: its own commands, and the shared ones by number. */
+const forCloud = (cmd, args) =>
+  cloud !== null &&
+  (cmd?.startsWith("cloud-") || [args?.surface, args?.pane, args?.workspace].some((value) => isCloud(value)));
 const titles = new Map();
 const asked = new Map();
 let shared = null;
+let mac = null;
 let state = null;
 let newChatHost = null;
 let refreshTimer = null;
@@ -253,6 +285,19 @@ async function watch() {
   }
 }
 
+/** The Mac's state joined with Cloud's, to every page. */
+function show() {
+  if (!mac) return;
+  cloud?.refresh();
+  state = cloud
+    ? {
+        workspaces: [...mac.workspaces, ...cloud.workspaces],
+        sidebar: withCloud(mac.sidebar, cloud.workspaces, { ...cloud.link, closed: cloud.closed }),
+      }
+    : mac;
+  for (const viewer of viewers) viewer.sync();
+}
+
 function queueRefresh() {
   if (refreshing) again = true;
   else refreshTimer ??= setTimeout(refresh, REFRESH_MS);
@@ -271,8 +316,8 @@ async function refresh() {
     ]);
     newChatHost = chatHost(tree);
     const workspaces = tree.workspaces.map((workspace) => projectWorkspace(workspace, titles));
-    state = { workspaces, sidebar: projectSidebar(doc, workspaces, session.info.session_id) };
-    for (const viewer of viewers) viewer.sync();
+    mac = { workspaces, sidebar: projectSidebar(doc, workspaces, session.info.session_id) };
+    show();
   } catch (error) {
     if (!session.closed) console.error("mac-bridge: refresh", error.message);
   } finally {
@@ -289,7 +334,7 @@ async function learnTitles(key) {
   const workspace = state?.workspaces.find((candidate) => candidate.key === key);
   const chats = (workspace?.screens ?? [])
     .flatMap((s) => s.panes.flatMap((p) => p.tabs))
-    .filter((tab) => tab.kind === "chat" && tab.here);
+    .filter((tab) => tab.kind === "chat" && tab.here && !tab.cloud);
   const due = chats.filter((tab) => (asked.get(tab.surface) ?? 0) < Date.now() - 60_000);
   if (!due.length) return;
   const session = new Session();
@@ -332,7 +377,8 @@ class Viewer {
   }
   async receive(message) {
     const { t, surface } = message;
-    if (t === "cmd") return this.#command(message);
+    if (t === "cmd") return forCloud(message.cmd, message.args) ? this.#cloud(message) : this.#command(message);
+    if (forCloud(null, { surface })) return cloud.receive(this, message);
     if (t === "look") return void learnTitles(message.key);
     if (t === "open") return this.#openTerminal(message);
     if (t === "chat") return this.#openChat(message);
@@ -366,6 +412,16 @@ class Viewer {
     else if (t === "shut") {
       this.open.delete(surface);
       session.close();
+    }
+  }
+  async #cloud({ id, cmd, args }) {
+    try {
+      const data = await cloud.command(cmd, args);
+      // The page finds the new surface in the state, so that goes first.
+      show();
+      this.push({ t: "done", id, data });
+    } catch (error) {
+      this.push({ t: "done", id, error: error.message });
     }
   }
   async #command({ id, cmd, args }) {
@@ -442,6 +498,7 @@ class Viewer {
     }
   }
   close() {
+    cloud?.leave(this);
     for (const session of this.open.values()) session.close();
     this.open.clear();
     this.control.close();
@@ -500,6 +557,7 @@ const server = Bun.serve({
       if (shared?.info) viewer.push({ t: "link", up: true, machine: shared.info.machine_name });
       viewer.sync();
       void watch();
+      cloud?.start();
       queueRefresh();
     },
     message(ws, raw) {
@@ -523,6 +581,7 @@ const server = Bun.serve({
       if (!viewers.size) {
         shared?.close();
         shared = null;
+        cloud?.stop();
       }
     },
   },

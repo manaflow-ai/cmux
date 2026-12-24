@@ -39,13 +39,22 @@ interface Live {
   send(data: string, paste?: boolean): void;
 }
 
-export function MacTerminal({ session, surface, focused }: { session: MacSession; surface: number; focused: boolean }) {
+interface TerminalProps {
+  session: MacSession;
+  surface: number;
+  focused: boolean;
+  /** Its shell runs on cmux Cloud, where the first look at it can start its workspace. */
+  cloud?: boolean;
+}
+
+export function MacTerminal({ session, surface, focused, cloud = false }: TerminalProps) {
   const host = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const live = useRef<Live | null>(null);
   const [typing, setTyping] = useState(false);
   const [ctrl, setCtrl] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [drawn, setDrawn] = useState(false);
   const [selection, setSelection] = useState("");
   const [again, setAgain] = useState(0);
   const coarse = touch();
@@ -56,6 +65,8 @@ export function MacTerminal({ session, surface, focused }: { session: MacSession
     if (!node) return;
     let gone = false;
     let cleanup = () => undefined as void;
+    setDrawn(false);
+    setNotice(null);
     void (async () => {
       const { module, ghostty } = await loadGhostty();
       if (gone) return;
@@ -72,7 +83,12 @@ export function MacTerminal({ session, surface, focused }: { session: MacSession
       terminal.open(node);
       if (coarse) node.removeAttribute("contenteditable");
       const send = (data: string, paste = false) =>
-        session.post({ t: "in", surface, data, ...(paste ? { paste } : {}) });
+        session.post({
+          t: "in",
+          surface,
+          data,
+          ...(paste ? { paste, bracketed: terminal.wasmTerm?.getMode(2004, false) ?? false } : {}),
+        });
       live.current = { terminal, fit, send };
       let ready = false;
       let size = "";
@@ -104,12 +120,14 @@ export function MacTerminal({ session, surface, focused }: { session: MacSession
               terminal.resize(message.cols as number, message.rows as number);
               ready = true;
               setNotice(null);
+              setDrawn(true);
             }
             terminal.write(bytes(message.data as string), () => {
               node.dataset.ready = "true";
             });
-          } else if (message.t === "ended") setNotice(m("exited"));
-          else if (message.t === "fail") setNotice(String(message.error));
+          } else if (message.t === "ended") setNotice(m(message.code === "cloud-taken" ? "cloudTaken" : "exited"));
+          else if (message.t === "fail")
+            setNotice(message.code === "cloud-lost" ? m("cloudLost") : String(message.error));
         },
       );
       if (wantsFocus.current && !coarse) terminal.focus();
@@ -211,6 +229,12 @@ export function MacTerminal({ session, surface, focused }: { session: MacSession
           >
             {m("copy")}
           </button>
+        )}
+        {cloud && !drawn && !notice && (
+          <div className="terminal-opening" role="status">
+            <span className="mark spinner" />
+            {m("cloudOpening")}
+          </div>
         )}
         {notice && (
           <div className="terminal-notice" role="status">

@@ -246,12 +246,31 @@ main {
   background: var(--tint, var(--line));
 }
 .section-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   padding: 10px 6px 4px;
   color: var(--quiet);
   font-size: 12px;
+}
+.section-header .title {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* Tall enough for a thumb without making the header taller. */
+.section-header button {
+  min-width: 36px;
+  height: 36px;
+  margin: -10px -4px;
+  display: grid;
+  place-items: center;
+}
+.section-header .section-link {
+  color: var(--accent);
+  padding: 0 4px;
 }
 .mark {
   width: 16px;
@@ -529,6 +548,16 @@ main {
   border-radius: 10px;
   background: var(--lift-2);
 }
+.terminal-opening {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--quiet);
+  pointer-events: none;
+}
 .terminal-notice button {
   color: var(--accent);
   white-space: nowrap;
@@ -773,6 +802,24 @@ main {
 .new-chat .chat-note {
   text-align: center;
 }
+.agent-pick {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--quiet);
+}
+.agent-pick select {
+  height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--lift);
+  color: var(--title);
+  font: inherit;
+  /* iOS zooms the page into a smaller field. */
+  font-size: 16px;
+}
 
 /* Over everything */
 .link-state {
@@ -816,8 +863,11 @@ main {
   color: var(--quiet);
 }
 .menu button {
-  height: 38px;
-  padding: 0 10px;
+  min-height: 38px;
+  padding: 6px 10px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
   border-radius: 9px;
   text-align: left;
 }
@@ -826,4 +876,73 @@ main {
 }
 .menu .danger {
   color: var(--danger);
+}
+.menu .icon {
+  color: var(--quiet);
+}
+.menu small {
+  display: block;
+  color: var(--quiet);
+  font-size: 12px;
+}
+
+/* A thumb needs more room than the Mac's pointer. */
+@media (pointer: coarse) {
+  .toolbar,
+  .titlebar,
+  .strip {
+    height: 44px;
+  }
+  .toolbar button,
+  .sidebar footer button {
+    width: 38px;
+    height: 38px;
+  }
+  .titlebar button:not(.workspace-title) {
+    width: 44px;
+    height: 44px;
+  }
+  .sidebar footer {
+    height: 44px;
+  }
+  .row {
+    height: 34px;
+  }
+  .tabs [role="tab"] {
+    height: 34px;
+  }
+  .tool {
+    min-width: 38px;
+    height: 40px;
+  }
+  .menu button {
+    min-height: 50px;
+    font-size: 16px;
+  }
+  .menu small {
+    font-size: 13px;
+  }
+}
+/* On a folded phone a menu comes from the bottom, by the thumb. */
+@media (pointer: coarse) and (max-width: 699px) {
+  .menu-back {
+    place-items: end center;
+  }
+  .menu {
+    width: 100%;
+    padding: 10px 10px calc(14px + env(safe-area-inset-bottom));
+    border-radius: 20px 20px 0 0;
+    animation: sheet 0.18s ease-out;
+  }
+}
+@keyframes sheet {
+  from {
+    transform: translateY(24px);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .menu {
+    animation: none;
+  }
 }

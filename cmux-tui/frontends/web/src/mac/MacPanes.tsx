@@ -52,9 +52,12 @@ interface BodyProps {
 
 function TabBody({ session, frame, tab, focused }: BodyProps) {
   if (tab.kind === "terminal")
-    return <MacTerminal key={tab.surface} session={session} surface={tab.surface} focused={focused} />;
+    return (
+      <MacTerminal key={tab.surface} session={session} surface={tab.surface} focused={focused} cloud={tab.cloud} />
+    );
   if (tab.kind === "chat" && tab.here)
     return <MacAgentPane key={tab.surface} session={session} frame={frame} tab={tab} focused={focused} />;
+  if (tab.cloud) return <Placeholder tab={tab} text={m("cloudBrowser")} />;
   if (tab.kind === "browser") return <Placeholder tab={tab} text={m("browserBody")} url={tab.url} />;
   return <Placeholder tab={tab} text={tab.kind === "chat" ? m("chatElsewhere") : m("pageBody")} url={tab.route} />;
 }

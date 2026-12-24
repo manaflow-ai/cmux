@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useVisualViewport } from "../hooks/useVisualViewport";
-import { Icon } from "./icons";
+import { Icon, type IconName } from "./icons";
 import { MacPanes, tabTitle } from "./MacPanes";
 import { ChatFrame } from "./chatFrame";
 import { setSimpleChat, simpleChat } from "./MacAgentPane";
@@ -32,7 +32,8 @@ function useNarrow(): boolean {
   );
 }
 
-type Menu = { title: string; items: { label: string; danger?: boolean; run(): void }[] };
+type MenuItem = { label: string; icon?: IconName; detail?: string; danger?: boolean; disabled?: boolean; run(): void };
+type Menu = { title: string; items: MenuItem[] };
 
 export function MacApp() {
   useVisualViewport();
@@ -114,6 +115,46 @@ export function MacApp() {
       (error: Error) => setToast(error.message),
     );
 
+  const cloudLink = () => {
+    if (state.cloud?.state !== "signin") return void run("cloud-retry");
+    session.command("cloud-sign-in").then(
+      ({ url }) =>
+        // The browser opens a page only from a tap, and the address came after the first one.
+        url &&
+        setMenu({
+          title: m("cloudSignInBody"),
+          items: [{ label: m("cloudSignInOpen"), icon: "browser", run: () => window.open(url, "_blank", "noopener") }],
+        }),
+      (error: Error) => setToast(error.message),
+    );
+  };
+  const newMenu = (onMac: boolean) => {
+    const { cloud } = state;
+    if (!cloud) return void run("new-workspace");
+    const up = cloud.state === "up";
+    if (up) session.command("cloud-warm").catch(() => undefined);
+    const make = (label: string, icon: IconName, mode: string, detail?: string): MenuItem => ({
+      label,
+      icon,
+      detail: up ? detail : m("cloudLost"),
+      disabled: !up,
+      run: () => void run("cloud-workspace", { mode }),
+    });
+    setMenu({
+      title: m("newWorkspace"),
+      items: [
+        ...(onMac ? [{ label: m("onThisMac"), icon: "terminal" as const, run: () => void run("new-workspace") }] : []),
+        make(m("cloudTerminal"), "cloud", "terminal", m("cloudTerminalBody")),
+        make(m("cloudChat"), "chat", "chat", m("cloudChatBody")),
+        make(m("cloudBoth"), "splitRight", "both"),
+        ...(cloud.closed && up
+          ? [{ label: m("cloudReopen"), icon: "back" as const, run: () => void run("cloud-reopen") }]
+          : []),
+        ...(up ? [] : [{ label: m(cloud.state === "signin" ? "cloudSignIn" : "retry"), run: cloudLink }]),
+      ],
+    });
+  };
+  const closeAsk = (name: string, cloud?: boolean) => confirm(m(cloud ? "cloudCloseAsk" : "closeAsk", { name }));
   const workspaceMenu = (key: string) => {
     const target = state.workspaces.get(key);
     if (!target) return;
@@ -131,7 +172,8 @@ export function MacApp() {
           label: m("closeWorkspace"),
           danger: true,
           run: () => {
-            if (confirm(m("closeAsk", { name: target.name }))) void run("close-workspace", { workspace: target.id });
+            if (closeAsk(target.name || m("untitled"), target.cloud))
+              void run("close-workspace", { workspace: target.id });
           },
         },
       ],
@@ -143,7 +185,7 @@ export function MacApp() {
       items: [
         { label: m("newTab"), run: () => void run("new-tab", { pane: inPane }) },
         { label: m("newChat"), run: () => void run("new-chat", { pane: inPane }) },
-        ...(target.kind === "chat" && target.here
+        ...(target.kind === "chat" && target.here && !target.cloud
           ? [
               {
                 label: m("reloadChat"),
@@ -174,8 +216,7 @@ export function MacApp() {
           label: m("closeTab"),
           danger: true,
           run: () => {
-            if (confirm(m("closeAsk", { name: tabTitle(target) })))
-              void run("close-surface", { surface: target.surface });
+            if (closeAsk(tabTitle(target), target.cloud)) void run("close-surface", { surface: target.surface });
           },
         },
       ],
@@ -194,7 +235,9 @@ export function MacApp() {
           onToggle={() => setSidebar(false)}
           onBack={() => step(past, future)}
           onForward={() => step(future, past)}
-          onNew={() => void run("new-workspace")}
+          onNew={() => newMenu(true)}
+          onCloudNew={() => newMenu(false)}
+          onCloudLink={cloudLink}
           onHome={() => show("home")}
           onSelect={show}
           onMenu={workspaceMenu}
@@ -215,7 +258,7 @@ export function MacApp() {
               >
                 {home ? m("chief") : workspace?.name}
               </button>
-              <button type="button" aria-label={m("newWorkspace")} onClick={() => void run("new-workspace")}>
+              <button type="button" aria-label={m("newWorkspace")} onClick={() => newMenu(true)}>
                 <Icon name="add" size={18} />
               </button>
             </div>
@@ -298,12 +341,17 @@ export function MacApp() {
                 role="menuitem"
                 key={item.label}
                 className={item.danger ? "danger" : ""}
+                disabled={item.disabled}
                 onClick={() => {
                   setMenu(null);
                   item.run();
                 }}
               >
-                {item.label}
+                {item.icon && <Icon name={item.icon} size={18} />}
+                <span>
+                  {item.label}
+                  {item.detail && <small>{item.detail}</small>}
+                </span>
               </button>
             ))}
           </div>
