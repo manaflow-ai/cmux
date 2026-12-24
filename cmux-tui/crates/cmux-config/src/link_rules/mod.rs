@@ -21,6 +21,8 @@
 
 pub mod pattern;
 
+use std::borrow::Cow;
+
 use serde_json::{Map, Value, json};
 
 use crate::schema::Schema;
@@ -222,8 +224,10 @@ impl Routing {
     /// (Shift-Command on a click) asks for the target the setting does not
     /// pick; `explicit` is a click that picked a cmux browser profile.
     pub fn target(&self, link: Link<'_>, other_target: bool, explicit: bool) -> RouteTarget {
-        let scheme = link.scheme.to_lowercase();
-        if !self.browser_enabled || (scheme != "http" && scheme != "https") {
+        if !self.browser_enabled
+            || (!link.scheme.eq_ignore_ascii_case("http")
+                && !link.scheme.eq_ignore_ascii_case("https"))
+        {
             return RouteTarget::System;
         }
         let cmux = self.opens_in_cmux(link, explicit);
@@ -245,7 +249,7 @@ impl Routing {
         if !self.external_rules.is_empty() && pattern::matches(&self.external_rules, link.url) {
             return false;
         }
-        let Some(host) = normalized_host(link.host) else { return false };
+        let Some(host) = normalized_host_cow(link.host) else { return false };
         if self.keeps_sign_in_page_in_cmux(link.sign_in_page) {
             return true;
         }
@@ -255,13 +259,16 @@ impl Routing {
         if self.embedded_hosts.is_empty() {
             return true;
         }
+        let host = host.as_ref();
         self.embedded_hosts.iter().any(|raw| {
-            let pattern = raw.trim().to_lowercase();
-            if let Some(suffix) = pattern.strip_prefix("*.") {
-                let Some(suffix) = normalized_host(suffix) else { return false };
-                return host == suffix || host.ends_with(&format!(".{suffix}"));
+            let trimmed = raw.trim();
+            if let Some(suffix) = trimmed.strip_prefix("*.") {
+                let Some(suffix) = normalized_host_cow(suffix) else { return false };
+                let suffix = suffix.as_ref();
+                return host == suffix
+                    || host.strip_suffix(suffix).is_some_and(|head| head.ends_with('.'));
             }
-            normalized_host(&pattern).as_deref() == Some(host.as_str())
+            normalized_host_cow(trimmed).as_deref() == Some(host)
         })
     }
 
@@ -319,14 +326,57 @@ fn read_bool(value: Option<&Value>, key: &str, field: &mut bool, problems: &mut 
     }
 }
 
+/// True when `trimmed` (already trimmed of whitespace and outer dots) is a plain ASCII DNS
+/// hostname that WHATWG `Url::parse("https://<host>").host_str()` returns unchanged modulo ASCII
+/// lowercasing (no punycode `xn--` labels, no empty labels, no IPv4 numeric ambiguity).
+fn is_plain_ascii_domain(trimmed: &str) -> bool {
+    if trimmed.is_empty() || !trimmed.is_ascii() {
+        return false;
+    }
+    if !trimmed.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.') {
+        return false;
+    }
+    let mut last_label = "";
+    for label in trimmed.split('.') {
+        if label.is_empty()
+            || label.as_bytes().get(..4).is_some_and(|head| head.eq_ignore_ascii_case(b"xn--"))
+        {
+            return false;
+        }
+        last_label = label;
+    }
+    let starts_hex =
+        last_label.as_bytes().get(..2).is_some_and(|head| head.eq_ignore_ascii_case(b"0x"));
+    !starts_hex && last_label.bytes().any(|b| b.is_ascii_alphabetic())
+}
+
+fn normalized_host_cow(raw: &str) -> Option<Cow<'_, str>> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let bare = trimmed.trim_matches('.');
+    if is_plain_ascii_domain(bare) {
+        if bare.bytes().any(|b| b.is_ascii_uppercase()) {
+            return Some(Cow::Owned(bare.to_ascii_lowercase()));
+        }
+        return Some(Cow::Borrowed(bare));
+    }
+    normalized_host_slow(trimmed).map(Cow::Owned)
+}
+
 /// Classic's host normalizer (`RemoteLoopbackProxyAlias.normalizeHost`):
 /// lowercase, no scheme, path, port, brackets or outer dots, IDN as punycode.
+pub fn normalized_host(raw: &str) -> Option<String> {
+    normalized_host_cow(raw).map(Cow::into_owned)
+}
+
 #[allow(
     clippy::string_slice,
     reason = "positions come from the value's own length or search, so they are in range"
 )]
-pub fn normalized_host(raw: &str) -> Option<String> {
-    let mut value = raw.trim().to_lowercase();
+fn normalized_host_slow(trimmed: &str) -> Option<String> {
+    let mut value = trimmed.to_lowercase();
     if value.is_empty() {
         return None;
     }
@@ -400,35 +450,31 @@ pub const PRESETS: [(&str, &str); 6] = [
 
 impl Target {
     /// Reads a target from its settings text; `None` when it names none.
-    #[allow(
-        clippy::string_slice,
-        reason = "positions come from the value's own length or search, so they are in range"
-    )]
     pub fn parse(text: &str) -> Option<Self> {
         let trimmed = text.trim();
-        let lower = trimmed.to_lowercase();
-        match lower.as_str() {
-            "cmux" => return Some(Self::Cmux),
-            "system" | "default" => return Some(Self::System),
-            _ => {}
+        if trimmed.eq_ignore_ascii_case("cmux") {
+            return Some(Self::Cmux);
+        }
+        if trimmed.eq_ignore_ascii_case("system") || trimmed.eq_ignore_ascii_case("default") {
+            return Some(Self::System);
         }
         if let Some(command) = strip_prefix_ignore_case(trimmed, "command:") {
             let command = trim_spaces(command);
             return (!command.is_empty()).then(|| Self::Command(command.to_owned()));
         }
-        let mut body = trimmed;
-        let mut profile = None;
-        if let Some(at) = body.rfind('@') {
-            let name = trim_spaces(&body[at + 1..]);
-            profile = (!name.is_empty()).then(|| name.to_owned());
-            body = &body[..at];
-        }
+        let (body, profile) = match trimmed.rsplit_once('@') {
+            Some((prefix, suffix)) => {
+                let name = trim_spaces(suffix);
+                (prefix, (!name.is_empty()).then(|| name.to_owned()))
+            }
+            None => (trimmed, None),
+        };
         if let Some(app) = strip_prefix_ignore_case(body, "app:") {
             let app = trim_spaces(app);
             return (!app.is_empty()).then(|| Self::App { app: app.to_owned(), profile });
         }
-        let key = trim_spaces(body).to_lowercase();
-        let (_, app) = PRESETS.iter().find(|(preset, _)| *preset == key)?;
+        let key = trim_spaces(body);
+        let (_, app) = PRESETS.iter().find(|(preset, _)| key.eq_ignore_ascii_case(preset))?;
         Some(Self::App { app: (*app).to_owned(), profile })
     }
 
@@ -524,13 +570,12 @@ impl Rule {
 
     /// Whether `url`, opened by a process chain named `callers`, matches.
     pub fn matches<S: AsRef<str>>(&self, url: &str, callers: &[S]) -> bool {
-        if !self.callers.is_empty() {
-            let lowered: Vec<String> =
-                callers.iter().map(|name| name.as_ref().to_lowercase()).collect();
-            if !self.callers.iter().any(|glob| lowered.iter().any(|name| glob_matches(glob, name)))
-            {
-                return false;
-            }
+        if !self.callers.is_empty()
+            && !self.callers.iter().any(|glob| {
+                callers.iter().any(|name| glob_matches_ignore_case(glob, name.as_ref()))
+            })
+        {
+            return false;
         }
         match &self.url_pattern {
             None => true,
@@ -544,20 +589,46 @@ impl Rule {
     }
 }
 
-/// `*` and `?` over the whole name.
-#[allow(
-    clippy::indexing_slicing,
-    reason = "positions come from the value's own length or search, so they are in range"
-)]
-fn glob_matches(pattern: &str, name: &str) -> bool {
+/// `*` and `?` over the whole name, case-insensitively (`pattern` is already lowercased).
+fn glob_matches_ignore_case(pattern: &str, name: &str) -> bool {
+    if pattern.is_ascii() && name.is_ascii() {
+        let p = pattern.as_bytes();
+        let n = name.as_bytes();
+        let (mut pi, mut ni, mut star, mut mark) = (0usize, 0usize, None::<usize>, 0usize);
+        while let Some(&nb) = n.get(ni) {
+            if let Some(&pb) = p.get(pi)
+                && (pb == b'?' || pb == nb.to_ascii_lowercase())
+            {
+                pi += 1;
+                ni += 1;
+            } else if p.get(pi) == Some(&b'*') {
+                star = Some(pi);
+                mark = ni;
+                pi += 1;
+            } else if let Some(star) = star {
+                pi = star + 1;
+                mark += 1;
+                ni = mark;
+            } else {
+                return false;
+            }
+        }
+        while p.get(pi) == Some(&b'*') {
+            pi += 1;
+        }
+        return pi == p.len();
+    }
+    let lowered = name.to_lowercase();
     let p: Vec<char> = pattern.chars().collect();
-    let n: Vec<char> = name.chars().collect();
+    let n: Vec<char> = lowered.chars().collect();
     let (mut pi, mut ni, mut star, mut mark) = (0usize, 0usize, None::<usize>, 0usize);
-    while ni < n.len() {
-        if pi < p.len() && (p[pi] == '?' || p[pi] == n[ni]) {
+    while let Some(&nc) = n.get(ni) {
+        if let Some(&pc) = p.get(pi)
+            && (pc == '?' || pc == nc)
+        {
             pi += 1;
             ni += 1;
-        } else if pi < p.len() && p[pi] == '*' {
+        } else if p.get(pi) == Some(&'*') {
             star = Some(pi);
             mark = ni;
             pi += 1;
@@ -569,7 +640,7 @@ fn glob_matches(pattern: &str, name: &str) -> bool {
             return false;
         }
     }
-    while pi < p.len() && p[pi] == '*' {
+    while p.get(pi) == Some(&'*') {
         pi += 1;
     }
     pi == p.len()
