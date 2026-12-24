@@ -1,0 +1,65 @@
+{
+  "version": 1,
+  "build": "5163378106901",
+  "notes": "notes/5163378106901.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 88471,
+      "title": "perf(webviews): consolidate 13 per-item IntersectionObservers onto sharedIntersectionObserver hub",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88471/hv-77fb1cc71d6d-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 88477,
+      "title": "ci: guard the empty-able roots array in swift-linux-packages (base red)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88458,
+      "title": "perf(scripts): eliminate fork+exec loops and non-CoW copies in CEF and handoff scripts (wave 7)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88463,
+      "title": "fix(acpmux): prune stale ssh-ls-cache and bg locks, rotate dead-letters.jsonl",
+      "author": "quota-goblin-9012[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88463/hv-a5abfd183f5a-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 88479,
+      "title": "perf(webviews): bound remaining 14 module-level caches with O(1) LRU and readonly tables",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88479/hv-91ccfe0c21b2-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 88462,
+      "title": "perf(acpmux): park idle hand sweeper and drop 2s suspend polling in hand/link",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88462/hv-f6673e3397f4-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 88478,
+      "title": "perf(scripts): unify strip-release-bundle.sh discovery, 4-byte Mach-O magic, parallel strip and .strings conversion (wave 9)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88461,
+      "title": "perf(cmux-tui): replace 5 machine worker 50ms/250ms polling loops with event-driven recv and select_biased",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88461/hv-7b9c0543c91f-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
