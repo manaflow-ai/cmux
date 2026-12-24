@@ -574,6 +574,7 @@ impl Hub {
 
     /// One pass of the idle reaper: every chat due leaves memory (at most [`EVICT_AT_ONCE`]).
     pub(super) fn evict_idle_chats(&self) -> usize {
+        crate::usage_stats::prune_transcript_index(crate::store::now_ms());
         let Some(after) = self.evicted.after() else { return 0 };
         let after = u64::try_from(after.as_nanos()).unwrap_or(u64::MAX);
         let now = self.clock_now();
