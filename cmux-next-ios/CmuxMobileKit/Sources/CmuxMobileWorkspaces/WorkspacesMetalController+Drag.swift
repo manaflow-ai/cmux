@@ -51,8 +51,11 @@ extension WorkspacesMetalController: @preconcurrency ListDragDelegate {
             return nil
         }
         let finger = list?.engine.dragPointer?.y
-        let accepted = Self.resolve(proposal, over: over, drag: drag, list: rows, items: items,
+        var accepted = Self.resolve(proposal, over: over, drag: drag, list: rows, items: items,
                                     sections: shownSections.map(\.id), finger: finger) { [weak self] id in self?.cellFrame(of: id) }
+        // A place the Mac does not take (over a pinned group's header, Pinned's top level): no line, no highlight, and
+        // letting go there puts the row back, as the UIKit list does (#87103 at c1275f71) and as on the Mac.
+        if let gap = accepted?.gap, refuses(gap, &drag) { accepted = nil }
         drag.gap = accepted?.gap
         drag.intoHeader = accepted?.into
         drag.destination = accepted?.slot.flatMap { slot in
@@ -71,6 +74,17 @@ extension WorkspacesMetalController: @preconcurrency ListDragDelegate {
             clearDropLine()
         }
         return accepted?.proposal
+    }
+
+    /// Whether the Mac's rules refuse the row dropped at `gap` (`WorkspacesCollectionActions.refusesDrop`), asked once
+    /// per gap as the UIKit list asks.
+    private func refuses(_ gap: WorkspaceDropGap, _ drag: inout RowDrag) -> Bool {
+        if drag.checked != gap {
+            drag.checked = gap
+            drag.refused = actions?.refusesDrop?(drag.item, gap) == true
+            if drag.refused { dragLog.debug("gap refused by the Mac's rules: \(String(describing: gap), privacy: .public)") }
+        }
+        return drag.refused
     }
 
     /// A group header's into band, the same as the UICollectionView list's (`WorkspaceDropGapNaming.intoBand`).
