@@ -1534,10 +1534,34 @@ test("on a chat, another harness's accounts list every account of that harness, 
       family,
       active: "codex-5",
       scope: "family",
-      builtins: { codex: { email: "work@cmux.dev", signedIn: true, enabled: false } },
+      builtins: {
+        codex: {
+          email: "work@cmux.dev",
+          signedIn: true,
+          enabled: false,
+          mergeKey: "work@cmux.dev\u0000personal",
+          mergeRank: 16512,
+        },
+      },
       accounts: [
-        { id: "codex-3", name: "ChatGPT", kind: "direct-subscription", email: "work@cmux.dev", signedIn: true },
-        { id: "codex-5", name: "ChatGPT 2", kind: "direct-subscription", email: "home@cmux.dev", signedIn: true },
+        {
+          id: "codex-3",
+          name: "ChatGPT",
+          kind: "direct-subscription",
+          email: "work@cmux.dev",
+          signedIn: true,
+          mergeKey: "work@cmux.dev\u0000personal",
+          mergeRank: 20480,
+        },
+        {
+          id: "codex-5",
+          name: "ChatGPT 2",
+          kind: "direct-subscription",
+          email: "home@cmux.dev",
+          signedIn: true,
+          mergeKey: "home@cmux.dev\u0000personal",
+          mergeRank: 22528,
+        },
       ],
     }),
   });
@@ -2596,7 +2620,15 @@ test("duplicate-email CLI login and subscription collapse into one row, keep sin
       family: "codex",
       active: "chatgpt-2",
       scope: "family",
-      builtins: { codex: { email: "lucas@cmux.dev", signedIn: true } },
+      // As acpmux writes them (account_merge.rs).
+      builtins: {
+        codex: {
+          email: "lucas@cmux.dev",
+          signedIn: true,
+          mergeKey: "lucas@cmux.dev\u0000personal",
+          mergeRank: 20608,
+        },
+      },
       accounts: [
         {
           id: "chatgpt-2",
@@ -2604,6 +2636,8 @@ test("duplicate-email CLI login and subscription collapse into one row, keep sin
           kind: "direct-subscription",
           email: "lucas@cmux.dev",
           signedIn: true,
+          mergeKey: "lucas@cmux.dev\u0000personal",
+          mergeRank: 22528,
         },
       ],
     },
@@ -2627,7 +2661,14 @@ test("merged email row picks the healthiest working method while API keys with t
       family: "codex",
       active: "work-sub",
       scope: "chat",
-      builtins: { codex: { email: "lucas@cmux.dev", signedIn: true } },
+      builtins: {
+        codex: {
+          email: "lucas@cmux.dev",
+          signedIn: true,
+          mergeKey: "lucas@cmux.dev\u0000personal",
+          mergeRank: 20608,
+        },
+      },
       accounts: [
         {
           id: "work-sub",
@@ -2635,6 +2676,8 @@ test("merged email row picks the healthiest working method while API keys with t
           kind: "direct-subscription",
           email: "work@acme.com",
           signedIn: true,
+          mergeKey: "work@acme.com\u0000personal",
+          mergeRank: 22528,
         },
         {
           id: "chatgpt-broken",
@@ -2642,6 +2685,8 @@ test("merged email row picks the healthiest working method while API keys with t
           kind: "direct-subscription",
           email: "lucas@cmux.dev",
           signedIn: false,
+          mergeKey: "lucas@cmux.dev\u0000personal",
+          mergeRank: 4096,
         },
         {
           id: "api-key",
@@ -2900,6 +2945,36 @@ test("signed-out Codex with in-place signIn opens AddAccountPanel instead of ste
   expect(inlineAdd).not.toBeNull();
   expect(inlineAdd?.querySelector(".acpmux-add-account-subtitle")?.textContent).toBe("Add ChatGPT account");
   expect(terminalLogins).toBe(0);
+});
+
+// A Claude setup token's row read "Claude Code token" beside rows that show an email. The daemon
+// now names the login on this Mac of the token's organization, and the row shows that email; a
+// token whose account is unknown, or one the person named, keeps its name.
+test("a setup token's row shows its account's email, and stays a row of its own", async () => {
+  await openMenu([claude, codex], "medium", undefined, {
+    family: "claude",
+    accounts: {
+      family: "claude",
+      active: "claude-token",
+      scope: "chat",
+      accounts: [
+        { id: "claude-token", name: "Claude Code token", kind: "claude-token", email: "work@cmux.dev" },
+        { id: "c2", name: "Claude 2", kind: "direct-subscription", email: "work@cmux.dev" },
+        { id: "claude-token-2", name: "Claude Code token", kind: "claude-token" },
+        { id: "claude-token-3", name: "Team token", kind: "claude-token", email: "team@cmux.dev" },
+      ],
+    },
+  });
+  await openCard();
+  const shown = [...accountsPanel()!.querySelectorAll<HTMLElement>(".acpmux-cols-acct-row")].map((row) => [
+    row.querySelector(".acpmux-cols-name")?.textContent,
+    row.querySelector(".acpmux-cols-acct-sub")?.textContent ?? null,
+  ]);
+  expect(shown).toContainEqual(["work@cmux.dev", "Setup token"]);
+  // The login of the same email is another credential: the token never merges into it.
+  expect(shown).toContainEqual(["work@cmux.dev", null]);
+  expect(shown).toContainEqual(["Claude Code token", "Setup token"]);
+  expect(shown).toContainEqual(["Team token", "team@cmux.dev"]);
 });
 
 test("subscription rows show no plan line (not the plan, Subscription or OAuth)", async () => {

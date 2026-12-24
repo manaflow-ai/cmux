@@ -1048,6 +1048,12 @@ export type ModelConnection = {
   canServeCloud?: boolean;
   cloudFamilies?: string[];
   launchHarness?: string | null;
+  /** acpmux (`account_merge.rs`): rows of one provider with the same key are one account; null never merges. */
+  mergeKey?: string | null;
+  /** acpmux: the highest-ranked member represents its account. */
+  mergeRank?: number | null;
+  /** acpmux: how big the plan is, for the account's plan. */
+  planRank?: number | null;
   /** acpmux: it runs Particle's inference (`byo_endpoint::is_particle`); hidden while Particle's release gate is closed. */
   particle?: boolean;
   /** True for a saved key checkable against its provider's standard endpoint. */
@@ -1395,6 +1401,12 @@ export type ProviderAccount = {
   default?: boolean;
   /** An API-key account: no login folder, sign-in or sign-out. */
   key?: boolean;
+  /** acpmux (`account_merge.rs`): rows of one provider with the same key are one account; null never merges. */
+  mergeKey?: string | null;
+  /** acpmux: the highest-ranked member represents its account. */
+  mergeRank?: number | null;
+  /** acpmux: how big the plan is, for the account's plan. */
+  planRank?: number | null;
   /** Plan 5-hour and weekly limits read when Settings opens (acpmux `_acpmux/account/usage`, the chat's `usageLimits` shape); null/absent if none read. Claude Code reports limits only during a turn, so Claude's are the newest its chats saved; a Codex keychain login is not asked.
    * `lastCacheMiss`: newest prompt cache miss of a Claude account's chats and likely cause (acpmux `hub/account_usage.rs`). */
   usage?: (AcpmuxUsageLimits & { lastCacheMiss?: AccountCacheMiss }) | null;

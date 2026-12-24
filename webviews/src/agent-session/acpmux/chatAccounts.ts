@@ -13,6 +13,11 @@ export type BuiltinAccountInfo = {
   signedIn?: boolean;
   enabled?: boolean;
   plan?: string;
+  /// acpmux (`account_merge.rs`): rows of one family with the same key are one account; null
+  /// never merges. The highest `mergeRank` represents it; `planRank` sizes its plan.
+  mergeKey?: string | null;
+  mergeRank?: number;
+  planRank?: number;
 };
 
 /// One account a chat can run on: an acpmux route (`_acpmux/route/list`, routes.rs) that serves
@@ -26,6 +31,11 @@ export type ChatAccount = {
   email?: string;
   plan?: string;
   builtin?: boolean;
+  /// acpmux (`account_merge.rs`): rows of one family with the same key are one account; null
+  /// never merges. The highest `mergeRank` represents it; `planRank` sizes its plan.
+  mergeKey?: string | null;
+  mergeRank?: number;
+  planRank?: number;
 };
 
 /// A new local account, sent only through the native host.
@@ -158,8 +168,18 @@ function readBuiltinInfo(raw: unknown): BuiltinAccountInfo | undefined {
     ...(typeof row.signedIn === "boolean" ? { signedIn: row.signedIn } : {}),
     ...(typeof row.enabled === "boolean" ? { enabled: row.enabled } : {}),
     ...(typeof row.plan === "string" && row.plan.trim() ? { plan: row.plan.trim() } : {}),
+    ...readMerge(row),
   };
   return Object.keys(info).length > 0 ? info : undefined;
+}
+
+/// acpmux's merge of a row (`account_merge.rs`), as it wrote it.
+function readMerge(row: Record<string, unknown>): Pick<ChatAccount, "mergeKey" | "mergeRank" | "planRank"> {
+  return {
+    ...(typeof row.mergeKey === "string" && row.mergeKey ? { mergeKey: row.mergeKey } : {}),
+    ...(typeof row.mergeRank === "number" ? { mergeRank: row.mergeRank } : {}),
+    ...(typeof row.planRank === "number" ? { planRank: row.planRank } : {}),
+  };
 }
 
 function routeServesFamily(route: RawRouteRow, family: string): boolean {
@@ -273,6 +293,7 @@ export function readChatAccounts(reply: unknown, requestedFamily?: string): Chat
       ...(email ? { email } : {}),
       ...(plan ? { plan } : {}),
       ...(typeof route.builtin === "boolean" ? { builtin: route.builtin } : {}),
+      ...readMerge(route as Record<string, unknown>),
     });
   }
 
@@ -289,6 +310,20 @@ export function readChatAccounts(reply: unknown, requestedFamily?: string): Chat
 
 /// One candidate backing a visible account row in the model picker: either the harness's built-in
 /// CLI login (`routeId: null`) or an acpmux route (`routeId: account.id`).
+/**
+ * The email Settings stored for an account, for a list that names none. A setup token never
+ * takes it: its email is the daemon's answer each time (the login of the token's organization
+ * on this Mac), so a stored one would still name a login that signed out or a token that was
+ * replaced.
+ */
+export function storedAccountEmail(
+  account: Pick<ChatAccount, "id" | "kind">,
+  accountEmails: Readonly<Record<string, string>>,
+): string | undefined {
+  if (account.kind === "claude-token") return undefined;
+  return accountEmails[account.id]?.trim() || undefined;
+}
+
 export type PickerAccountCandidate =
   | {
       kind: "builtin";
@@ -326,13 +361,12 @@ export function eligibleChatAccounts(list: ChatAccountList | undefined): ChatAcc
   );
 }
 
-/// Merges a family's built-in CLI login and its eligible acpmux routes by normalized email address so
-/// duplicate-email credentials (e.g. CLI login + browser subscription) appear as ONE row backed by
-/// the healthiest working method. API keys, setup tokens, and model routers stay separate.
+/// A family's built-in CLI login and its eligible acpmux routes as account rows: rows acpmux keys as
+/// one account (`account_merge.rs`: same email, e.g. CLI login + browser subscription) are ONE row
+/// backed by the member it ranks highest. API keys, setup tokens, and model routers stay separate.
 export function mergePickerAccounts({
   list,
   scope,
-  accountEmails,
   builtinEmail,
   builtinSignedIn,
   includeBuiltin,
@@ -340,7 +374,6 @@ export function mergePickerAccounts({
 }: {
   list: ChatAccountList | undefined;
   scope?: string;
-  accountEmails: Readonly<Record<string, string>>;
   builtinEmail?: string;
   builtinSignedIn: boolean;
   includeBuiltin: boolean;
@@ -365,20 +398,18 @@ export function mergePickerAccounts({
     entries.push({
       item: candidate,
       scope,
-      email: resolvedBuiltinEmail,
-      mergeable: true,
+      mergeKey: builtinMeta?.mergeKey,
+      mergeRank: builtinMeta?.mergeRank,
+      planRank: builtinMeta?.planRank,
       signedIn: resolvedBuiltinSignedIn,
       enabled: resolvedBuiltinEnabled,
       active: !list?.active,
-      builtin: true,
       plan: builtinMeta?.plan,
     });
   }
 
   for (const choice of choices) {
-    const email = choice.email?.trim() || accountEmails[choice.id]?.trim() || undefined;
-    const mergeable =
-      choice.kind !== "direct-api-key" && choice.kind !== "claude-token" && !isModelRouterKind(choice.kind);
+    const email = choice.email?.trim() || undefined;
     const signedIn = choice.signedIn !== false;
     const enabled = choice.enabled !== false;
     const candidate: PickerAccountCandidate = {
@@ -393,12 +424,12 @@ export function mergePickerAccounts({
     entries.push({
       item: candidate,
       scope,
-      email,
-      mergeable,
+      mergeKey: choice.mergeKey,
+      mergeRank: choice.mergeRank,
+      planRank: choice.planRank,
       signedIn,
       enabled,
       active: choice.id === list?.active,
-      builtin: false,
       plan: choice.plan,
     });
   }
