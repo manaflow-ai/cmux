@@ -796,6 +796,85 @@ class ReplayOutputTests(unittest.TestCase):
             head_out.write_bytes(result.stdout)
             self.assertEqual(step.head_failed_paths(head_out), {"tests/test_gate.py"})
 
+    def test_head_failed_paths_narrows_summary_failed_without_unittest_id(self) -> None:
+        """Non-unittest AssertionError/SystemExit failures and exit-124 timeouts narrow via summary FAILED lines."""
+        import python_tests_reading_changes as step
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # Plain AssertionError (e.g. test_ci_workflow_guards_are_wired.py): no FAIL:/ERROR: line in body,
+            # only `FAILED: <path> (exit 1)` in summary (which new_red_only.sh matches in test-id mode).
+            assertion_log = Path(tmp) / "assertion.out"
+            assertion_log.write_text(
+                "==> tests/test_pass.py ok in 1.0s\n"
+                "OK\n"
+                "==> tests/test_wired.py FAILED (exit 1) in 3.7s\n"
+                "Traceback (most recent call last):\n"
+                "  File \"tests/test_wired.py\", line 420, in test_allowlist\n"
+                "    assert exists\n"
+                "AssertionError: allowlisted file missing\n"
+                "==> 2 tests in 4.7s (jobs=8, serial=0); 1 failed\n"
+                "FAILED: tests/test_wired.py (exit 1)\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(step.head_failed_paths(assertion_log), {"tests/test_wired.py"})
+
+            # Timeout (exit 124, e.g. test_cmux_next_route.py): no FAIL: line in body, only summary FAILED line.
+            timeout_log = Path(tmp) / "timeout.out"
+            timeout_log.write_text(
+                "==> tests/test_pass.py ok in 1.0s\n"
+                "OK\n"
+                "==> tests/test_route.py FAILED (exit 124) in 134.5s\n"
+                "run_python_test_lane: killed after 134s timeout\n"
+                "==> 2 tests in 135.5s (jobs=8, serial=0); 1 failed\n"
+                "FAILED: tests/test_route.py (exit 124)\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(step.head_failed_paths(timeout_log), {"tests/test_route.py"})
+
+            # Without a summary FAILED line and with free-text-only body, still fails closed (None).
+            free_text_log = Path(tmp) / "freetext.out"
+            free_text_log.write_text(
+                "==> tests/test_a.py FAILED (exit 1) in 1.0s\n"
+                "free text only\n"
+                "==> 1 tests in 1.0s (jobs=1, serial=0); 1 failed\n",
+                encoding="utf-8",
+            )
+            self.assertIsNone(step.head_failed_paths(free_text_log))
+
+            # Passing test emitting ^red: still takes precedence over summary FAILED lines.
+            red_precedence_log = Path(tmp) / "red.out"
+            red_precedence_log.write_text(
+                "==> tests/test_a.py ok in 0.5s\n"
+                "red: x: y\n"
+                "==> tests/test_b.py FAILED (exit 1) in 0.5s\n"
+                "AssertionError: boom\n"
+                "==> 2 tests in 1.0s (jobs=2, serial=0); 1 failed\n"
+                "FAILED: tests/test_b.py (exit 1)\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(step.head_failed_paths(red_precedence_log), {"tests/test_a.py", "tests/test_b.py"})
+
+            # Unstructured crash (e.g. SyntaxError) and bare \r before FAIL: stay fail-closed (None).
+            for name, text in (
+                (
+                    "syntax_crash",
+                    "==> tests/test_red.py FAILED (exit 1) in 0.2s\n"
+                    "SyntaxError: invalid syntax\n"
+                    "==> 1 tests in 0.2s (jobs=8, serial=0); 1 failed\n"
+                    "FAILED: tests/test_red.py (exit 1)\n",
+                ),
+                (
+                    "cr_fail",
+                    "==> tests/test_red.py FAILED (exit 1) in 0.2s\n"
+                    "progress...\rFAIL: test_hidden (__main__.Suite)\n"
+                    "==> 1 tests in 0.2s (jobs=8, serial=0); 1 failed\n"
+                    "FAILED: tests/test_red.py (exit 1)\n",
+                ),
+            ):
+                bad = Path(tmp) / f"{name}.out"
+                bad.write_bytes(text.encode("utf-8"))
+                self.assertIsNone(step.head_failed_paths(bad), name)
+
 
 
 class CoveredSiblingDedupTests(unittest.TestCase):

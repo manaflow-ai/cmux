@@ -71,6 +71,9 @@ _RED_LINE_RE = re.compile(r"^red: ")
 _TEST_ID_RE = re.compile(
     r"^(?:(FAIL|ERROR): |(FAILED|ERROR) [^ ]+::|not ok [0-9]+|FAILED:? [^ ]+ \(exit -?[0-9]+\)$)"
 )
+_TIMEOUT_FOOTER_RE = re.compile(r"^run_python_test_lane: killed after [0-9]+s timeout$")
+_TRACEBACK_RE = re.compile(r"^Traceback \(most recent call last\):$")
+_ASSERTION_ERROR_RE = re.compile(r"^AssertionError(?:: |$)")
 _BUDGET_SKIP_RE = re.compile(r"^not run \(past the budget\): ", re.M)
 _DIFF_SENSITIVE_MARKERS = ("guard_delta", "CI_PATHS_FILE", "CMUX_GUARDS_BASE_SHA")
 _HEAD_SHA_MARKER = "CMUX_GUARDS_HEAD_SHA"
@@ -107,9 +110,12 @@ def extract_head_failed_paths(head_out: Path) -> list[str] | None:
     except OSError:
         return None
     failed: set[str] = set()
+    summary_failed: set[str] = set()
     seen_headers: set[str] = set()
     red_paths: set[str] = set()
     test_id_paths: set[str] = set()
+    traceback_paths: set[str] = set()
+    structured_failure_paths: set[str] = set()
     current_path: str | None = None
     in_summary = False
     summary_count = 0
@@ -134,7 +140,9 @@ def extract_head_failed_paths(head_out: Path) -> list[str] | None:
         if in_summary:
             summary = _FAILED_SUMMARY_RE.match(line)
             if summary:
-                failed.add(summary.group(1))
+                path = summary.group(1)
+                failed.add(path)
+                summary_failed.add(path)
                 continue
         if _RED_LINE_RE.match(line):
             if current_path is None:
@@ -144,12 +152,21 @@ def extract_head_failed_paths(head_out: Path) -> list[str] | None:
             if current_path is None:
                 return None
             test_id_paths.add(current_path)
+        elif current_path is not None and current_path in failed and "\r" not in line:
+            if _TIMEOUT_FOOTER_RE.match(line):
+                structured_failure_paths.add(current_path)
+            elif _TRACEBACK_RE.match(line):
+                traceback_paths.add(current_path)
+            elif current_path in traceback_paths and _ASSERTION_ERROR_RE.match(line):
+                structured_failure_paths.add(current_path)
     if summary_count != 1 or not failed:
         return None
     if red_paths:
         return sorted(failed | red_paths)
     if test_id_paths:
         return sorted(failed | test_id_paths)
+    if structured_failure_paths & summary_failed:
+        return sorted(failed)
     return None
 
 

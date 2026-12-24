@@ -577,6 +577,10 @@ class CacheKeyIsolationTest(unittest.TestCase):
                 "==> tests/a.py FAILED (exit 1) in 1.0s\nFAIL: test_1 (m.C)\n==> 1 tests in 1.0s (jobs=1, serial=0); 1 failed\nFAILED: tests/a.py (exit 1)\n",
                 "==> tests/a.py ok in 1.0s\n==> 1 tests in 1.0s (jobs=1, serial=0); 0 failed\n",
                 "==> tests/a.py FAILED (exit 1) in 1.0s\nfree text only\n==> 1 tests in 1.0s (jobs=1, serial=0); 1 failed\n",
+                "==> tests/pass.py ok in 0.5s\nOK\n==> tests/a.py FAILED (exit 1) in 1.0s\nTraceback (most recent call last):\n  File \"tests/a.py\", line 1\nAssertionError: boom\n==> 2 tests in 1.5s (jobs=2, serial=0); 1 failed\nFAILED: tests/a.py (exit 1)\n",
+                "==> tests/a.py FAILED (exit 1) in 0.2s\nSyntaxError: invalid syntax\n==> 1 tests in 0.2s (jobs=8, serial=0); 1 failed\nFAILED: tests/a.py (exit 1)\n",
+                "==> tests/a.py FAILED (exit 1) in 0.2s\nprogress...\rFAIL: test_hidden (__main__.Suite)\n==> 1 tests in 0.2s (jobs=8, serial=0); 1 failed\nFAILED: tests/a.py (exit 1)\n",
+                "==> tests/pass.py ok in 0.5s\nOK\n==> tests/a.py FAILED (exit 124) in 134.5s\nrun_python_test_lane: killed after 134s timeout\n==> 2 tests in 135.0s (jobs=2, serial=0); 1 failed\nFAILED: tests/a.py (exit 124)\n",
                 "==> tests/a.py ok in 0.5s\nred: x: y\n==> tests/b.py FAILED (exit 1) in 0.5s\nred: z: w\n==> 2 tests in 1.0s (jobs=2, serial=0); 1 failed\nFAILED: tests/b.py (exit 1)\n",
                 "truncated output without summary\n",
             ]
@@ -586,6 +590,63 @@ class CacheKeyIsolationTest(unittest.TestCase):
                 expected = python_tests_reading_changes.head_failed_paths(p)
                 got = base_cache.extract_head_failed_paths(p)
                 self.assertEqual(got, sorted(expected) if expected is not None else None, f"sample {i}")
+
+    def test_summary_failed_without_unittest_id_narrows_and_shares_cache_key_across_shards(self) -> None:
+        """A non-unittest AssertionError or exit-124 timeout narrows via summary FAILED and shares keys across shards."""
+        with tempfile.TemporaryDirectory(prefix="nro-narrow-summary.") as td:
+            root = Path(td)
+            repo = root / "repo"
+            repo.mkdir()
+            (repo / "tests").mkdir()
+            (repo / "tests" / "test_wired.py").write_text("assert False\n", encoding="utf-8")
+            (repo / "tests" / "test_route.py").write_text("import time\n", encoding="utf-8")
+            base_sha = "1" * 40
+            head_sha = "2" * 40
+            for name, body, expected_path in (
+                (
+                    "assertion.out",
+                    "==> tests/test_pass.py ok in 1.0s\nOK\n"
+                    "==> tests/test_wired.py FAILED (exit 1) in 3.7s\nTraceback (most recent call last):\n  File \"tests/test_wired.py\", line 1\nAssertionError: missing\n"
+                    "==> 2 tests in 4.7s (jobs=8, serial=0); 1 failed\n"
+                    "FAILED: tests/test_wired.py (exit 1)\n",
+                    "tests/test_wired.py",
+                ),
+                (
+                    "timeout.out",
+                    "==> tests/test_pass.py ok in 1.0s\nOK\n"
+                    "==> tests/test_route.py FAILED (exit 124) in 134.5s\nrun_python_test_lane: killed after 134s timeout\n"
+                    "==> 2 tests in 135.5s (jobs=8, serial=0); 1 failed\n"
+                    "FAILED: tests/test_route.py (exit 124)\n",
+                    "tests/test_route.py",
+                ),
+            ):
+                head_out = root / name
+                head_out.write_text(body, encoding="utf-8")
+                self.assertEqual(base_cache.extract_head_failed_paths(head_out), [expected_path])
+                self.assertEqual(python_tests_reading_changes.head_failed_paths(head_out), {expected_path})
+                res1 = base_cache.compute_cache_key(
+                    base_sha=base_sha,
+                    head_sha=head_sha,
+                    step_name="python-tests-reading-changes-2",
+                    argv=["python3", "scripts/ci/python_tests_reading_changes.py", "--shard", "2/4", "--paths-file", "/tmp/p1"],
+                    wrapper_path=WRAPPER,
+                    head_out_path=head_out,
+                    cwd=repo,
+                    env=_clean_env(),
+                )
+                res2 = base_cache.compute_cache_key(
+                    base_sha=base_sha,
+                    head_sha="3" * 40,
+                    step_name="python-tests-reading-changes-3",
+                    argv=["python3", "scripts/ci/python_tests_reading_changes.py", "--shard", "3/4", "--paths-file", "/tmp/p2"],
+                    wrapper_path=WRAPPER,
+                    head_out_path=head_out,
+                    cwd=repo,
+                    env=_clean_env(),
+                )
+                self.assertIsNotNone(res1)
+                self.assertIsNotNone(res2)
+                self.assertEqual(res1[0], res2[0])
 
 
 class DiskAndPrismdStorageTest(unittest.TestCase):
