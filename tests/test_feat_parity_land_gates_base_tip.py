@@ -92,6 +92,123 @@ class LandGatesReadAtTheTip(unittest.TestCase):
         self.assertNotIn("judged once, at the tip", got.stdout)
         self.assertIn("--fail-fast", got.stdout)
 
+    def _make_git_spy(self, log_file: Path) -> str:
+        import shlex, shutil
+        real_git = shutil.which("git", path="/opt/homebrew/bin:/usr/bin:/bin") or shutil.which("git")
+        assert real_git is not None
+        spy_dir = self.dir / f"spy-{log_file.stem}"
+        spy_dir.mkdir(exist_ok=True)
+        spy = spy_dir / "git"
+        spy.write_text(
+            "#!/usr/bin/env bash\n"
+            "printf '%s\\n' \"$*\" >> " + shlex.quote(str(log_file)) + "\n"
+            f"exec {shlex.quote(real_git)} \"$@\"\n",
+            encoding="utf-8",
+        )
+        spy.chmod(0o755)
+        return str(spy_dir) + os.pathsep + "/opt/homebrew/bin:/usr/bin:/bin"
+
+    def _fetch_lines(self, log_file: Path) -> list[str]:
+        if not log_file.is_file():
+            return []
+        return [l for l in log_file.read_text(encoding="utf-8").splitlines() if " fetch " in f" {l} "]
+
+    def test_unchanged_tip_skips_fetch(self):
+        self.head()
+        log_file = self.dir / "unchanged.log"
+        env = dict(os.environ, CMUX_CI_STEP_KEY="test", PATH=self._make_git_spy(log_file))
+        got = subprocess.run(["bash", str(SCRIPT), "land-gates", self.recorded], cwd=self.work, env=env,
+                             capture_output=True, text=True, timeout=120)
+        self.assertEqual(got.returncode, 1, got.stdout + got.stderr)
+        self.assertEqual(self._fetch_lines(log_file), [], f"unexpected fetch when tip unchanged: {self._fetch_lines(log_file)}")
+
+    def test_alternates_checkout_fetches_incrementally_without_depth_1000(self):
+        # Mirror has recorded + pr head (like /cache/git/manaflow-ai/cmux.git on owned workers).
+        self.head()
+        pr_head = git(self.work, "rev-parse", "HEAD")
+        git(self.work, "push", "-q", "origin", "HEAD:refs/heads/pr-head")
+        mirror = self.dir / "mirror.git"
+        git(self.dir, "clone", "-q", "--bare", str(self.origin), str(mirror))
+        # Now advance origin/feat-cmux-next AFTER the mirror snapshot (fix_on_base).
+        self.fix_on_base()
+        # Create an alternates-backed detached checkout with no origin remote, matching ci_step.go.
+        alt_work = self.dir / "alt-work"
+        git(self.dir, "init", "-q", str(alt_work))
+        (alt_work / ".git" / "objects" / "info" / "alternates").write_text(str(mirror / "objects") + "\n", encoding="utf-8")
+        git(alt_work, "checkout", "-q", "--detach", pr_head)
+        log_file = self.dir / "alt-fetch.log"
+        env = dict(os.environ, CMUX_CI_STEP_KEY="test", CMUX_CI_STEP_GIT_BASE=str(self.origin),
+                   PATH=self._make_git_spy(log_file))
+        # Point origin URL at self.origin via remote so feat-parity-check uses it directly.
+        git(alt_work, "remote", "add", "origin", str(self.origin))
+        got = subprocess.run(["bash", str(SCRIPT), "land-gates", self.recorded], cwd=alt_work, env=env,
+                             capture_output=True, text=True, timeout=120)
+        self.assertEqual(got.returncode, 0, got.stdout + got.stderr)
+        self.assertIn("judged once, at the tip", got.stdout)
+        fetches = self._fetch_lines(log_file)
+        self.assertTrue(fetches, "expected an incremental fetch for the new tip")
+        for line in fetches:
+            self.assertNotIn("--depth=", line, f"non-shallow alternates checkout must not pass --depth=: {line}")
+            self.assertIn(f"--negotiation-tip={self.recorded}", line, f"expected --negotiation-tip: {line}")
+        self.assertEqual(git(alt_work, "rev-parse", "--is-shallow-repository"), "false")
+
+    def test_alternates_checkout_with_tip_in_mirror_skips_fetch(self):
+        # Both pr_head and moved feat-cmux-next tip are already in the mirror alternates -> 0 fetches.
+        self.head()
+        pr_head = git(self.work, "rev-parse", "HEAD")
+        git(self.work, "push", "-q", "origin", "HEAD:refs/heads/pr-head")
+        self.fix_on_base()
+        mirror = self.dir / "mirror-fresh.git"
+        git(self.dir, "clone", "-q", "--bare", str(self.origin), str(mirror))
+        alt_work = self.dir / "alt-fresh"
+        git(self.dir, "init", "-q", str(alt_work))
+        (alt_work / ".git" / "objects" / "info" / "alternates").write_text(str(mirror / "objects") + "\n", encoding="utf-8")
+        git(alt_work, "checkout", "-q", "--detach", pr_head)
+        git(alt_work, "remote", "add", "origin", str(self.origin))
+        log_file = self.dir / "alt-fresh.log"
+        env = dict(os.environ, CMUX_CI_STEP_KEY="test", PATH=self._make_git_spy(log_file))
+        got = subprocess.run(["bash", str(SCRIPT), "land-gates", self.recorded], cwd=alt_work, env=env,
+                             capture_output=True, text=True, timeout=120)
+        self.assertEqual(got.returncode, 0, got.stdout + got.stderr)
+        self.assertIn("judged once, at the tip", got.stdout)
+        self.assertEqual(self._fetch_lines(log_file), [], f"expected 0 fetches when tip is in alternates: {self._fetch_lines(log_file)}")
+
+    def test_shallow_checkout_uses_progressive_depth_not_1000(self):
+        # Build >55 commits of history so --depth=50 in required_base keeps the repo shallow
+        # (matching Blacksmith shallow depth-1 clones of manaflow-ai/cmux).
+        git(self.work, "checkout", "-q", "-B", "deep-base", self.recorded)
+        for i in range(55):
+            (self.work / "a.yml").write_text(f"a-{i}\n")
+            git(self.work, "commit", "-qam", f"base-{i}")
+        deep_recorded = git(self.work, "rev-parse", "HEAD")
+        git(self.work, "push", "-q", "-f", "origin", "HEAD:feat-cmux-next")
+        # PR branch from deep_recorded
+        git(self.work, "checkout", "-q", "-B", "pr-shallow", deep_recorded)
+        (self.work / "b.txt").write_text("b\n")
+        git(self.work, "add", "-A")
+        git(self.work, "commit", "-qm", "pr-shallow")
+        git(self.work, "push", "-q", "origin", "HEAD:refs/heads/pr-shallow")
+        # Advance feat-cmux-next by 1 commit fixing the base red
+        git(self.work, "checkout", "-q", "-B", "fix-deep", deep_recorded)
+        (self.work / "listed.txt").write_text("a.yml\n")
+        git(self.work, "commit", "-qam", "fix-deep")
+        git(self.work, "push", "-q", "origin", "HEAD:feat-cmux-next")
+
+        shallow = self.dir / "shallow-work"
+        git(self.dir, "clone", "-q", "--depth=1", "--branch", "pr-shallow", "file://" + str(self.origin), str(shallow))
+        self.assertEqual(git(shallow, "rev-parse", "--is-shallow-repository"), "true")
+        log_file = self.dir / "shallow-fetch.log"
+        env = dict(os.environ, CMUX_CI_STEP_KEY="test", PATH=self._make_git_spy(log_file))
+        got = subprocess.run(["bash", str(SCRIPT), "land-gates", deep_recorded], cwd=shallow, env=env,
+                             capture_output=True, text=True, timeout=120)
+        self.assertEqual(got.returncode, 0, got.stdout + got.stderr)
+        self.assertIn("judged once, at the tip", got.stdout)
+        fetches = self._fetch_lines(log_file)
+        self.assertTrue(fetches)
+        for line in fetches:
+            self.assertNotIn("--depth=1000", line, f"shallow fetch escalated unnecessarily to --depth=1000: {line}")
+        self.assertTrue(any("--depth=25" in line for line in fetches), f"expected --depth=25 in {fetches}")
+
 
 if __name__ == "__main__":
     unittest.main()

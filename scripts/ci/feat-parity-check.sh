@@ -420,9 +420,31 @@ fi
 # minutes median." and "Stop making stupid labels"). Each takes BASE, the commit the
 # change is compared with (the pull request's base tip; its merge base with HEAD when the
 # checkout can reach it), and runs its workflow job's own commands.
+# Fetch REF from REMOTE into $root, advertising NEGOTIATION_TIP (when non-empty and present locally)
+# so alternates-backed checkouts with no local branch refs send an exact `have` and receive only the
+# incremental delta instead of a deep packfile. Retries without --negotiation-tip only if git rejects
+# the flag itself.
+_git_fetch_negotiated() { # REMOTE REF NEGOTIATION_TIP [EXTRA_FETCH_ARGS...]
+  local remote="$1" ref="$2" tip="$3" err
+  shift 3
+  local -a extra=("$@") tip_args=() ref_args=()
+  [[ -z "$ref" ]] || ref_args=("$ref")
+  if [[ -n "$tip" ]] && git -C "$root" cat-file -e "$tip^{commit}" 2>/dev/null; then
+    tip_args=(--negotiation-tip="$tip")
+  fi
+  if (( ${#tip_args[@]} > 0 )); then
+    if err="$(git -C "$root" fetch --no-recurse-submodules --quiet --no-tags         "${tip_args[@]}" ${extra[@]+"${extra[@]}"} "$remote" ${ref_args[@]+"${ref_args[@]}"} 2>&1)"; then
+      return 0
+    fi
+    if [[ "$err" != *"unknown option"* && "$err" != *"unrecognized"* ]]; then
+      return 1
+    fi
+  fi
+  git -C "$root" fetch --no-recurse-submodules --quiet --no-tags     ${extra[@]+"${extra[@]}"} "$remote" ${ref_args[@]+"${ref_args[@]}"}
+}
 required_base() { # BASE: fetch it when the checkout lacks it, then print the merge base (or BASE)
-  local base="$1" depth=() shallow=false remote
-  [[ "$(git -C "$root" rev-parse --is-shallow-repository)" == true ]] && { depth=(--depth=200); shallow=true; }
+  local base="$1" shallow=false remote head merged
+  [[ "$(git -C "$root" rev-parse --is-shallow-repository)" == true ]] && shallow=true
   # A pool worker's checkout is `git init` plus a depth-1 fetch of the head, so it has no origin remote. Use the
   # worker's configured Git base when present, otherwise the public repository. A normal checkout keeps its origin.
   remote="$(git -C "$root" remote get-url origin 2>/dev/null || true)"
@@ -430,14 +452,21 @@ required_base() { # BASE: fetch it when the checkout lacks it, then print the me
     remote="${CMUX_CI_STEP_GIT_BASE:-https://github.com}"
     [[ "$remote" == */cmux || "$remote" == */cmux.git ]] || remote="${remote%/}/manaflow-ai/cmux.git"
   fi
+  head="$(git -C "$root" rev-parse HEAD)"
   have_base() { git -C "$root" cat-file -e "$base^{commit}" 2>/dev/null; }
   # The exact commit first. A remote that refuses a fetch by SHA, or history too shallow to reach the base, gets
   # the base branch's tip and then the whole history (2026-11-20: cmux#46751 and #45681 failed with "base: cannot
-  # fetch" and `fatal: bad object`, exit 128, after the single fetch of the SHA).
-  have_base || git -C "$root" fetch --no-recurse-submodules --quiet --no-tags ${depth[@]+"${depth[@]}"} "$remote" "$base" || true
-  have_base || git -C "$root" fetch --no-recurse-submodules --quiet --no-tags --depth=1000 "$remote" "refs/heads/$requiredChecksBranch" || true
-  if ! have_base && [[ "$shallow" == true ]]; then
-    git -C "$root" fetch --no-recurse-submodules --quiet --no-tags --unshallow "$remote" || true
+  # fetch" and `fatal: bad object`, exit 128, after the single fetch of the SHA). On a shallow repo, step depth up
+  # (50 -> 200 -> 1000 -> unshallow); on a non-shallow repo (e.g. owned worker with glaeda mirror alternates), never
+  # pass --depth=1000, which forces a 1,000-commit shallow packfile instead of an incremental delta.
+  if [[ "$shallow" == true ]]; then
+    have_base || _git_fetch_negotiated "$remote" "$base" "$head" --depth=50 || true
+    have_base || _git_fetch_negotiated "$remote" "$base" "$head" --depth=200 || true
+    have_base || _git_fetch_negotiated "$remote" "refs/heads/$requiredChecksBranch" "$head" --depth=1000 || true
+    have_base || git -C "$root" fetch --no-recurse-submodules --quiet --no-tags --unshallow "$remote" || true
+  else
+    have_base || _git_fetch_negotiated "$remote" "$base" "$head" || true
+    have_base || _git_fetch_negotiated "$remote" "refs/heads/$requiredChecksBranch" "$head" || true
   fi
   if ! have_base; then
     # No verdict (exit 3, setup): the pool poster requeues a setup fault on the same head, where exit 1 is the
@@ -449,11 +478,12 @@ required_base() { # BASE: fetch it when the checkout lacks it, then print the me
   # found nothing and BASE (the base tip) stood in. Every file the base changed since the branch was cut then read as
   # the branch's own (2026-11-24: cmux#53262's panic ratchet counted its old cli/hub.rs, 890 indexing_slicing hits,
   # against a base where #51720 had rewritten it; the merge base was 20 commits back). Deepen HEAD until they meet.
-  local head merged
-  head="$(git -C "$root" rev-parse HEAD)"
   merged="$(git -C "$root" merge-base "$base" HEAD 2>/dev/null)" && { echo "$merged"; return 0; }
   if [[ "$(git -C "$root" rev-parse --is-shallow-repository)" == true ]]; then
-    git -C "$root" fetch --no-recurse-submodules --quiet --no-tags --deepen=200 "$remote" "$head" || true
+    _git_fetch_negotiated "$remote" "$head" "$base" --deepen=50 || true
+    merged="$(git -C "$root" merge-base "$base" HEAD 2>/dev/null)" && { echo "$merged"; return 0; }
+    _git_fetch_negotiated "$remote" "$base" "$head" --deepen=150 || true
+    _git_fetch_negotiated "$remote" "$head" "$base" --deepen=150 || true
     merged="$(git -C "$root" merge-base "$base" HEAD 2>/dev/null)" && { echo "$merged"; return 0; }
     git -C "$root" fetch --no-recurse-submodules --quiet --no-tags --unshallow "$remote" "$head" || true
     merged="$(git -C "$root" merge-base "$base" HEAD 2>/dev/null)" && { echo "$merged"; return 0; }
@@ -692,16 +722,47 @@ if [[ "$mode" == land-gates ]]; then
   judged_at_tip=0
   # The base branch's tip now, when the recorded TIP is behind it on that branch; empty otherwise.
   lg_newer_tip() {
-    local remote now
+    local remote now is_shallow d
     remote="$(git -C "$root" remote get-url origin 2>/dev/null || true)"
     if [[ -z "$remote" ]]; then
       remote="${CMUX_CI_STEP_GIT_BASE:-https://github.com}"
       [[ "$remote" == */cmux || "$remote" == */cmux.git ]] || remote="${remote%/}/manaflow-ai/cmux.git"
     fi
-    git -C "$root" fetch --no-recurse-submodules --quiet --no-tags --depth=1000 "$remote" "refs/heads/$requiredChecksBranch" ||
+    # Check the remote tip SHA via ls-remote first (~0.3s) so an unchanged tip or a commit already
+    # available through local mirror alternates fetches 0 bytes. When a fetch is needed, never pass
+    # --depth=1000 on a non-shallow alternates-backed checkout (which forced a 1,000-commit shallow
+    # packfile taking 10-13 min on owned workers); advertise $tip via --negotiation-tip so only the
+    # delta transfers, and use a progressive depth ladder (25 -> 200 -> 1000) on shallow checkouts.
+    now="$(git -C "$root" ls-remote "$remote" "refs/heads/$requiredChecksBranch" 2>/dev/null | awk 'NR==1 && $1 ~ /^[0-9a-f]{40}$/ { print $1 }')" || true
+    if [[ -z "$now" || "$now" == "$tip" ]]; then
       return 0
-    now="$(git -C "$root" rev-parse FETCH_HEAD)" || return 0
-    [[ "$now" != "$tip" ]] && git -C "$root" merge-base --is-ancestor "$tip" "$now" && echo "$now"
+    fi
+    if ! git -C "$root" cat-file -e "$now^{commit}" 2>/dev/null; then
+      is_shallow="$(git -C "$root" rev-parse --is-shallow-repository 2>/dev/null || echo false)"
+      if [[ "$is_shallow" == true ]]; then
+        for d in 25 200 1000; do
+          if ! _git_fetch_negotiated "$remote" "$now" "$tip" "--depth=$d"; then
+            if _git_fetch_negotiated "$remote" "refs/heads/$requiredChecksBranch" "$tip" "--depth=$d"; then
+              now="$(git -C "$root" rev-parse FETCH_HEAD 2>/dev/null || echo "$now")"
+            fi
+          fi
+          if git -C "$root" cat-file -e "$now^{commit}" 2>/dev/null &&
+              git -C "$root" merge-base --is-ancestor "$tip" "$now" 2>/dev/null; then
+            break
+          fi
+        done
+      else
+        if ! _git_fetch_negotiated "$remote" "$now" "$tip"; then
+          if _git_fetch_negotiated "$remote" "refs/heads/$requiredChecksBranch" "$tip"; then
+            now="$(git -C "$root" rev-parse FETCH_HEAD 2>/dev/null || echo "$now")"
+          else
+            return 0
+          fi
+        fi
+      fi
+    fi
+    [[ "$now" != "$tip" ]] && git -C "$root" cat-file -e "$now^{commit}" 2>/dev/null &&
+      git -C "$root" merge-base --is-ancestor "$tip" "$now" 2>/dev/null && echo "$now"
     return 0
   }
   # Judge ONCE, at the tip the land merges into. The recorded base can be behind that tip by the minutes a queued step
