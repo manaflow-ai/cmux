@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "build": "5167853016601",
+  "notes": "notes/5167853016601.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 88548,
+      "title": "test(remote layer): ending a test's child has a limit and names the child (swift test base stall)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88521,
+      "title": "perf(cmux-agent-pane-policy): zero-alloc scrub pipeline and ASCII grapheme fast paths (wave 3)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88521/hv-c39bb69cb9ac-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
