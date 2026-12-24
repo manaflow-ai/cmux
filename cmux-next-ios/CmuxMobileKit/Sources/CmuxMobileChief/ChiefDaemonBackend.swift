@@ -143,8 +143,11 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
 
     /// A page for the phone's kept history (``ChiefSession/syncHistory()``): its messages without
     /// their attachments' bytes, which the history never keeps, so reading it downloads none.
-    public func historyForKeeping(beforeSeq: Int?, limit: Int) async throws -> ConversationHistoryPage {
-        guard let beforeSeq else { return try await core.newestPage(limit: limit, readsAttachments: false) }
+    /// `fresh`: the newest page is asked of the Mac even when the connection's own page looks
+    /// current. After a suspension the link's waiting events have not reached this phone yet, so
+    /// that page may lack what Chief said meanwhile.
+    public func historyForKeeping(beforeSeq: Int?, limit: Int, fresh: Bool = false) async throws -> ConversationHistoryPage {
+        guard beforeSeq != nil || fresh else { return try await core.newestPage(limit: limit, readsAttachments: false) }
         return try await core.history(beforeSeq: beforeSeq, limit: limit, readsAttachments: false)
     }
 

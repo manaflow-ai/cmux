@@ -53,7 +53,7 @@ extension LiveCoordinator {
     }
 
     /// Chief is connected over the served link of its Mac.
-    private var chiefIsServed: Bool {
+    var chiefIsServed: Bool {
         // Read first: these are what Observation follows here.
         let connected = ChiefSession.shared.isConnected
         guard let owner = chiefMacID.flatMap({ sessions[$0] }) else { return false }

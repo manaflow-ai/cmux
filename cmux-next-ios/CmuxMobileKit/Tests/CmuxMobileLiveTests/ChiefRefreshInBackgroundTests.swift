@@ -19,6 +19,7 @@ import Testing
         private var messages: [[String: Any]] = []
         private var events: [Data] = []
         private var asked: [String] = []
+        private var subscribed = false
         var commands: [String] { lock.withLock { asked } }
 
         init(texts: [String]) { for text in texts { say(text, announced: false) } }
@@ -31,7 +32,8 @@ import Testing
                     "parts": [["type": "text", "text": text]], "created_at": "2026-12-20T09:41:07.000Z", "reactions": [],
                 ]
                 messages.append(message)
-                if announced {
+                // As the daemon: only a subscribed connection hears of it.
+                if announced, subscribed {
                     events.append(line(["event": "conversation-changed", "conversation": "conv_chief", "rev": seq,
                                         "transaction": NSNull(), "change": ["kind": "message", "message": message]]))
                 }
@@ -44,6 +46,11 @@ import Testing
                       let id = object["id"] as? String, let cmd = object["cmd"] as? String else { return [] }
                 return lock.withLock {
                     asked.append(cmd)
+                    if cmd == "conversation-list" { // a new connection's first request
+                        subscribed = false
+                        events = []
+                    }
+                    if cmd == "subscribe" { subscribed = true }
                     let summary: [String: Any] = [
                         "id": "conv_chief", "owner": "local", "title": "Chief", "rev": messages.count, "last_seq": messages.count,
                         "participants": [["id": "user_local", "kind": "human", "display_name": "You"],
@@ -77,13 +84,14 @@ import Testing
         let dialer = ChiefCountingDialer { mac, data in mac == "mine" ? chief.answer(data) : [] }
         let live = stays.coordinator(store: store, dialer: dialer)
         live.showing(macIDs: nil)
-        await stays.settle { ChiefSession.shared.isConnected && ChiefSession.shared.store.hasLoadedNewest && live.chiefHomeID == "mine" }
+        await stays.settle { live.chiefIsServed && ChiefSession.shared.store.hasLoadedNewest && texts == ["Morning."] }
         live.background()
         return (live, store, dialer)
     }
 
     private func finish(_ live: LiveCoordinator) {
         live.stop()
+        ChiefSession.shared.discardTranscripts()
         UserDefaults.standard.removeObject(forKey: stays.key)
     }
 
@@ -100,7 +108,11 @@ import Testing
         for index in 1...30 { chief.say("Update \(index)") }
 
         let result = await live.refreshChief(within: .seconds(20))
-        #expect(result == .current(news: true))
+        let mine = live.sessions["mine"]
+        #expect(result == .current(news: true), """
+        asked \(chief.commands), phase \(String(describing: mine?.link.phase)), served \(mine?.servedLink != nil), \
+        chiefLive \(live.chiefLive), connected \(ChiefSession.shared.isConnected), backend \(type(of: ChiefSession.shared.backend))
+        """)
         // Before the app is opened:
         #expect(live.isBackgrounded)
         #expect(texts.last == "Update 30")

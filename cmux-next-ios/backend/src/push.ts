@@ -629,22 +629,37 @@ export const wantedKinds = (regs: ReadonlyArray<Pick<PushRegistration, "kinds" |
 /** Interactive requests expire in one day, informational notifications in one hour. */
 export const pushLifetimeSeconds = (kind: PushKind): number => kind === "question" || kind === "permission" ? 86400 : 3600
 
+/**
+ * A phone that asks for Chief alone shows no notifications (the person turned them off): its push only wakes the
+ * app. APNs wakes an app without an alert for a background push only (its own type, priority 5, no alert or sound).
+ */
+export const onlyWakes = (target: Pick<PushRegistration, "kinds">, kind: PushKind): boolean =>
+  kind === "chief" && target.kinds.length === 1 && target.kinds[0] === "chief"
+
+/** The background push: what names the message, none of its text. */
+export const wakePayload = (e: NotifyEvent) => ({
+  aps: { "content-available": 1 as const },
+  cmuxMobile: { v: 2 as const, mac: e.macId, kind: e.kind, eventId: e.eventId }
+})
+
 export const apnsRequest = (target: PushRegistration, e: NotifyEvent, token: string, now: number): Request => {
+  const wakes = onlyWakes(target, e.kind)
   const host = target.environment === "production" ? "api.push.apple.com" : "api.sandbox.push.apple.com"
   return new Request(`https://${host}/3/device/${target.token}`, {
     method: "POST",
     headers: {
       authorization: `bearer ${token}`,
       "apns-topic": target.topic,
-      "apns-push-type": "alert",
-      "apns-priority": "10",
+      "apns-push-type": wakes ? "background" : "alert",
+      "apns-priority": wakes ? "5" : "10",
       // An ask matters for a day; a finished turn or a terminal notification for an hour.
       "apns-expiration": String(Math.floor(now / 1000) + pushLifetimeSeconds(e.kind)),
       "apns-collapse-id": collapseId(e),
       "content-type": "application/json"
     },
     body: JSON.stringify(
-      sealedFor(e, target) ? sealedPayload(e, sealedFor(e, target)!, { previews: target.previews }) : apnsPayload(e, { previews: target.previews })
+      wakes ? wakePayload(e)
+      : sealedFor(e, target) ? sealedPayload(e, sealedFor(e, target)!, { previews: target.previews }) : apnsPayload(e, { previews: target.previews })
     )
   })
 }

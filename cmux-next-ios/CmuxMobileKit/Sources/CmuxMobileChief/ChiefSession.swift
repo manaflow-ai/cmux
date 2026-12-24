@@ -432,7 +432,8 @@ public final class ChiefSession {
     /// Reads this Chief's whole history into the phone (``ChiefHistorySync``), while signed in
     /// and talking to the Mac's Chief or a Cloud Chief: offline and DEBUG mock backends have no
     /// history of their own, and a Mac-away replica holds only the newest messages.
-    public func syncHistory() {
+    /// `fresh`: asks the Mac for its newest page (``ChiefDaemonBackend/historyForKeeping(beforeSeq:limit:fresh:)``).
+    public func syncHistory(fresh: Bool = false) {
         guard let historySync, let transcripts, let key = chiefTarget else { return }
         let backend = backend
         let pageSize: Int
@@ -444,7 +445,7 @@ public final class ChiefSession {
         historySync.sync(key, cache: transcripts, pageSize: pageSize) { before, limit in
             // The kept history holds no attachment bytes: the Mac's pages are read without them.
             if let mac = backend as? ChiefDaemonBackend {
-                return try await mac.historyForKeeping(beforeSeq: before, limit: limit)
+                return try await mac.historyForKeeping(beforeSeq: before, limit: limit, fresh: fresh)
             }
             return try await backend.history(beforeSeq: before, limit: limit)
         }

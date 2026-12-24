@@ -3113,8 +3113,10 @@ APNs.
   same push also wakes the app in the background to read Chief's new messages
   from the Mac over its link. The push still carries nothing more than the
   banner does, and iOS may skip the wake (never for an app the person
-  force-quit). The app sends `kinds: ["chief"]` when the person turned
-  notifications off: iOS then shows nothing and still wakes it.
+  force-quit). The app sends `kinds: ["chief"]` alone when the person turned
+  notifications off. That phone gets a background push instead
+  (`apns-push-type: background`, priority 5): `{"aps": {"content-available":
+  1}, "cmuxMobile": {"v": 2, "mac", "kind", "eventId"}}`, no text and no box.
 - `thread-id`: `<mac>:<sessionId>`, else `<mac>:<tabId>` (terminal), else
   `<mac>:chief:<conversationId>`, else `<mac>`. Collapse ids are unchanged
   (#23803); a terminal notification collapses per Mac and `notificationId`

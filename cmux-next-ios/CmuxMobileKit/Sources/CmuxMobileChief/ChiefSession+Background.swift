@@ -16,7 +16,9 @@ extension ChiefSession {
     public func readNewMessages(within budget: Duration,
                                 wait: @MainActor (Duration, @escaping @MainActor () -> Bool) async -> Bool) async -> ConversationHistorySyncReport? {
         guard let historySync, let key = chiefTarget else { return nil }
-        if !historySync.isSyncing(key) { syncHistory() }
+        // Always a read of its own: the connection's page, and a sync from before the app was
+        // suspended, may be older than what Chief said since.
+        syncHistory(fresh: true)
         guard await wait(budget, { !historySync.isSyncing(key) }), let report = historySync.reports[key] else { return nil }
         // The open store reads its own page: the conversation is drawn from it when the app opens.
         let newest = report.range?.newestSeq ?? 0
