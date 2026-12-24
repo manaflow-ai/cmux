@@ -130,19 +130,23 @@ public struct CloudGitHubCompletion: Equatable, Sendable {
         error = value("error")
     }
 
+    private static let teamIDRegex = try? NSRegularExpression(pattern: #"^team_[0-9a-f]{20}$"#)
+    private static let repoOwnerRegex = try? NSRegularExpression(pattern: #"^[A-Za-z0-9_.-]{1,100}$"#)
+
     /// The state's `team` claim (`team_` and 20 hex), unverified: only where the completion is sent (`x-cmux-team`),
     /// as the console's callback routes it. The API checks the state's team against the session's.
     public var team: String? {
         guard let team = Self.claims(state)?["team"] as? String,
-              team.range(of: #"^team_[0-9a-f]{20}$"#, options: .regularExpression) != nil else { return nil }
+              Self.teamIDRegex?.firstMatch(in: team, range: NSRange(team.startIndex..., in: team)) != nil else { return nil }
         return team
     }
 
     /// The organization the connect was for (the state's `repo` claim's owner), unverified: words only.
     public var repoOwner: String? {
-        guard let repo = Self.claims(state)?["repo"] as? String, let owner = repo.split(separator: "/").first,
-              owner.range(of: #"^[A-Za-z0-9_.-]{1,100}$"#, options: .regularExpression) != nil else { return nil }
-        return String(owner)
+        guard let repo = Self.claims(state)?["repo"] as? String, let owner = repo.split(separator: "/").first else { return nil }
+        let ownerText = String(owner)
+        guard Self.repoOwnerRegex?.firstMatch(in: ownerText, range: NSRange(ownerText.startIndex..., in: ownerText)) != nil else { return nil }
+        return ownerText
     }
 
     /// GitHub's answer for an organization member who may not install the App: a request went to the owners, and there
