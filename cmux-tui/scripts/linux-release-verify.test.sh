@@ -73,6 +73,8 @@ allowed() { # LINE: a download whose bytes are the signed file, from it, or a na
     *'"$feed_url"'*) return 0 ;;
     # The vendor's own installer for Claude Code, not ours.
     *"fetch https://claude.ai/install.sh "*) return 0 ;;
+    # --system stages the apt/rpm OpenPGP archive keyring from files.cmux.com/linux/ (validated with gpg show-only).
+    *"--proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL --max-filesize 1048576"*'"$archive_keyring_url" -o "$package_keyring"'*) return 0 ;;
     # Outside the Linux release file: macOS (no darwin target, no OpenSSL 3).
     *"# unsigned: macOS only") return 0 ;;
     # machine-join's acpmux until phase 1b names it in the signed file.
@@ -128,6 +130,7 @@ done
 printf '%s\n' "$url" >>"$LRT_LOG"
 case "$url" in
   https://files.cmux.com/cmux-tui/*) src="$LRT_SERVE/${url#https://files.cmux.com/cmux-tui/}" ;;
+  https://files.cmux.com/linux/*) src="$LRT_SERVE/linux/${url#https://files.cmux.com/linux/}" ;;
   https://files-next.cmux.com/*) src="$LRT_SERVE/feed.xml" ;;
   https://cmux.com/api/install-events) exit 0 ;;
   *) exit 6 ;;
@@ -414,13 +417,27 @@ for tool in sudo apt-get dnf; do
   cat >"$shims/$tool" <<'EOF'
 #!/bin/sh
 printf '%s %s\n' "$(basename "$0")" "$*" >>"$LRT_LOG.pm"
-[ "$(basename "$0")" = sudo ] && exec "$@"
+if [ "$(basename "$0")" = sudo ]; then
+  case "${1:-}" in
+    install | rpm) exit 0 ;;
+  esac
+  exec "$@"
+fi
 for a; do :; done
 cp "$a" "$LRT_LOG.pkg"
 EOF
 done
+cat >"$shims/gpg" <<'EOF'
+#!/bin/sh
+for a; do :; done
+if [ -f "$a" ] && grep -q '^CMUX-TEST-OPENPGP-KEYRING$' "$a"; then
+  printf 'pub:u:4096:1:0000000000000000:1700000000:::\n'
+  exit 0
+fi
+exit 2
+EOF
 printf '#!/bin/sh\nexit 0\n' >"$shims/dpkg"
-chmod 755 "$shims/sudo" "$shims/apt-get" "$shims/dnf" "$shims/dpkg"
+chmod 755 "$shims/sudo" "$shims/apt-get" "$shims/dnf" "$shims/dpkg" "$shims/gpg"
 # A PATH with no apt-get or dpkg (this machine's included): the rpm path.
 nodeb="$root/nodeb"
 mkdir -p "$nodeb"
@@ -428,14 +445,16 @@ for f in /usr/local/bin/* /usr/bin/* /bin/*; do
   case "${f##*/}" in apt-get | dpkg) continue ;; esac
   [ -e "$nodeb/${f##*/}" ] || ln -s "$f" "$nodeb/${f##*/}" 2>/dev/null || :
 done
-for tool in sudo dnf curl uname; do ln -sf "$shims/$tool" "$nodeb/$tool"; done
+for tool in sudo dnf curl uname gpg; do ln -sf "$shims/$tool" "$nodeb/$tool"; done
 head -c 3000 /dev/urandom >"$root/deb"
 head -c 3500 /dev/urandom >"$root/rpm"
-# DIR COMMIT: the binaries' entries and the commit's .deb and .rpm.
+printf 'CMUX-TEST-OPENPGP-KEYRING\n' >"$root/keyring.gpg"
+# DIR COMMIT: the binaries' entries, the commit's .deb and .rpm, and the archive keyring.
 packaged() {
-  mkdir -p "$1/$2"
+  mkdir -p "$1/$2" "$1/linux"
   cp "$root/deb" "$1/$2/cmux-20261101000000-amd64.deb"
   cp "$root/rpm" "$1/$2/cmux-20261101000000-x86_64.rpm"
+  cp "$root/keyring.gpg" "$1/linux/cmux-archive-keyring.gpg"
   printf '%s,%s,%s' "$(entries "$1" "$2" "$root/bin1")" \
     "$(lrf_entry deb "https://files.cmux.com/cmux-tui/$2/cmux-20261101000000-amd64.deb" "$root/deb")" \
     "$(lrf_entry rpm "https://files.cmux.com/cmux-tui/$2/cmux-20261101000000-x86_64.rpm" "$root/rpm")"
@@ -450,9 +469,10 @@ run --system
 check "--system installs the .deb (rc $rc): $(cat "$d/err")" test "$rc" = 0
 check "apt-get was given the signed .deb" pm_got "$root/deb"
 check "through sudo: $(cat "$d/log.pm" 2>/dev/null)" grep -q '^sudo apt-get install -y /' "$d/log.pm"
+check "staged apt keyring and source list" grep -q '^sudo install -m 644 .*/cmux-archive-keyring.gpg /usr/share/keyrings/cmux-archive-keyring.gpg$' "$d/log.pm"
 check "nothing in ~/.cmux/bin" nothing_installed
-check "downloaded only the pointer and the .deb: $(cat "$d/log")" \
-  test "$(grep -vc -e '/channels/linux-feat-cmux-next.json$' -e "/$c1/cmux-20261101000000-amd64.deb\$" -e install-events "$d/log")" = 0
+check "downloaded only the pointer, the .deb, and the archive keyring: $(cat "$d/log")" \
+  test "$(grep -vc -e '/channels/linux-feat-cmux-next.json$' -e "/$c1/cmux-20261101000000-amd64.deb\$" -e '/linux/cmux-archive-keyring.gpg$' -e install-events "$d/log")" = 0
 
 new_case system-rpm
 payload "$d/p" "$c1" 20261101000000 "$later" "$(packaged "$d/serve" "$c1")"
@@ -462,7 +482,16 @@ env -i HOME="$d/home" PATH="$nodeb" TMPDIR="$d/tmp" SHELL=/bin/sh \
   LRT_SERVE="$d/serve" LRT_LOG="$d/log" sh "$root/install-static.sh" --system >"$d/out" 2>"$d/err" || rc=$?
 check "--system installs the .rpm without apt-get (rc $rc): $(cat "$d/err")" test "$rc" = 0
 check "dnf was given the signed .rpm" pm_got "$root/rpm"
-check "through sudo: $(cat "$d/log.pm" 2>/dev/null)" grep -q '^sudo dnf install -y /' "$d/log.pm"
+check "through sudo: $(cat "$d/log.pm" 2>/dev/null)" grep -q '^sudo dnf --disablerepo=cmux install -y /' "$d/log.pm"
+check "imported rpm archive keyring" grep -q '^sudo rpm --import .*/cmux-archive-keyring.gpg$' "$d/log.pm"
+
+new_case system-bad-keyring
+payload "$d/p" "$c1" 20261101000000 "$later" "$(packaged "$d/serve" "$c1")"
+publish "$d/p" "$c1"
+printf 'not an openpgp keyring\n' >"$d/serve/linux/cmux-archive-keyring.gpg"
+run --system
+refused "not a readable OpenPGP keyring"
+check "the package manager was not run on bad keyring" no_pm
 
 new_case system-no-package
 payload "$d/p" "$c1" 20261101000000 "$later" "$(entries "$d/serve" "$c1" "$root/bin1")"
