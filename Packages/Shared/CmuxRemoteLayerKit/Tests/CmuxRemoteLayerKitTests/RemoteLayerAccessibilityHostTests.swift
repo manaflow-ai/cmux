@@ -194,6 +194,58 @@ struct RemoteLayerAccessibilityHostTests {
         #expect(RemoteLayerRemoteElement(token: try #require(pane.elements.last), of: getpid()) != nil, "cmux still takes it")
     }
 
+    /// For people who point a tool at the helper's own process: its elements stay its own window's, and cmux, which gets
+    /// no element, goes on with its copy. Off, which is the default, they stand in cmux's tree.
+    @Test(arguments: [false, true]) func aHelperCanKeepItsElementsInItsOwnWindow(keeps: Bool) async throws {
+        let pane = try Pane(NSButton(title: "Add", target: nil, action: nil))
+        defer { pane.close() }
+        #expect(!pane.helper.keepsElementsInOwnWindow, "off by default")
+        if keeps { pane.helper.keepsElementsInOwnWindow = true }
+        try await pane.until { pane.surface != nil }
+        let surface = try #require(pane.surface), stage = surface.stage, window = surface.window
+        try pane.offer(windowNumber: 91_006)
+        // The answer to a message sent after the offer: the offer has been handled by then.
+        pane.host?.send(.surface(id: "a", message: .ping(.init(seq: 7))))
+        try await pane.until { pane.messages.contains(.surface(id: "a", message: .ack(.init(seq: 7)))) }
+        #expect(pane.elements.isEmpty == keeps)
+        #expect((stage.host == nil) == keeps && stage.isAccessibilityElement() == !keeps)
+        #expect(window.numberForAssistiveApps() == (keeps ? window.windowNumber : 91_006))
+        let presenter = NSSelectorFromString("accessibilityPresenterProcessIdentifier")
+        let read = unsafeBitCast(try #require(stage.method(for: presenter)), to: (@convention(c) (NSObject, Selector) -> pid_t).self)
+        #expect(read(stage, presenter) == (keeps ? 0 : getpid()))
+        // The tree cmux makes its copy of comes either way.
+        surface.contentChanged()
+        try await pane.until {
+            pane.messages.contains { if case .surface(_, .accessibilityTree(let tree)) = $0 { tree.nodes.contains { $0.label == "Add" } } else { false } }
+        }
+    }
+
+    /// The same for a helper with one view and no panes to open (version 1).
+    @Test(arguments: [false, true]) func aHelperOfOneViewCanKeepItsElementsToo(keeps: Bool) async throws {
+        RemoteLayerApplication.adopt(.shared)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 300), styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        let helper = RemoteLayerHelper(name: "test", view: NSButton(title: "Add", target: nil, action: nil))
+        helper.keepsElementsInOwnWindow = keeps
+        var pair: [Int32] = [-1, -1]
+        try #require(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0)
+        var messages: [Message] = []
+        let host = RemoteLayerMainChannel(fd: pair[1], label: "host-test", onMessage: { messages.append($0) }, onClose: { _ in })
+        defer { host.close(); window.close() }
+        helper.connect(fd: pair[0], exitWhenClosed: false)
+        let rect = Message.Geometry(width: 300, height: 200, screenX: 0, screenY: 0, scale: 2)
+        let look = Message.Appearance(dark: true, background: "#111111", foreground: "#eeeeee", accent: "#aa1177")
+        host.send(.hello(.init(version: 1, geometry: rect, appearance: look, focused: false, active: false)))
+        let token = try #require(RemoteLayerRemoteElement.token(for: window))
+        host.send(.accessibilityHost(.init(parent: token, window: token, windowNumber: 91_006)))
+        host.send(.ping(.init(seq: 7)))
+        let limit = ContinuousClock.now + .seconds(5)
+        while !messages.contains(.ack(.init(seq: 7))), ContinuousClock.now < limit { try await Task.sleep(for: .milliseconds(10)) } // test: bounded wait for the socket
+        try #require(messages.contains(.ack(.init(seq: 7))))
+        let given = messages.contains { if case .accessibilityElement = $0 { true } else { false } }
+        #expect(given == !keeps)
+    }
+
     @Test func aParentOfAnotherProcessIsNotTaken() async throws {
         let pane = try Pane(NSView())
         defer { pane.close() }

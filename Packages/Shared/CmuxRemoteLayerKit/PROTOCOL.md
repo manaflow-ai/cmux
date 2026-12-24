@@ -518,11 +518,23 @@ cmux's process on your view (`accessibilitySetPresenterProcessIdentifier:`) and 
   empties AppKit's tree: the SDK shows it again when a client first reads it. cmux sends a `geometry` before such a read
   if the pane has moved.
 - **When cmux shows its copy instead.** A build in Preview, which a client may read and not act on; a helper that is not
-  responding, which would keep the client waiting; a helper without `axElement`; a macOS without the means. A client that
+  responding, which would keep the client waiting; a helper without `axElement`, which includes one built with
+  `keepsElementsInOwnWindow` (see below); a macOS without the means. A client that
   reads the pane makes cmux ping the helper, unless it owes an answer already, so a hang is found though no input is
   sent.
 
 Keep sending `axTree`: it is that copy, and what `cmux helper tree` prints.
+
+**A tool pointed at your app itself**, by its name or process and not at cmux, may find none of your controls: an element
+can be in one window only, and yours say they are in cmux's. If people need that, set
+`helper.keepsElementsInOwnWindow = true` before `run()`. The SDK then ignores `axHost` (without the SDK: do not answer
+it), and your elements stay in your own window. The cost is that every pane of your app shows cmux's copy to a tool
+pointed at cmux, VoiceOver included, with the copy's limits:
+
+- Text selection, custom actions and your elements' own notifications are missing.
+- Places go stale when a view scrolls by itself, until you call `contentDidChange()`.
+- Peekaboo 4.11.0 presses a text field and then types. The copy takes the press without moving the keyboard, so the text
+  goes to the terminal beside the pane.
 
 ### The copy
 
@@ -828,6 +840,7 @@ Hooks and calls:
 | `onConnection: (Bool) -> Void` | The helper connected or disconnected. In version 2, the initial access grant is available on connection. |
 | `setTitle(_:)` | Sets the tab's title, any time (before `run()` too): each pane that connects gets the last one; an empty string goes back to the helper's name. |
 | `contentDidChange()` | The view changed on its own (a timer, finished work, a menu opened): sends the accessibility tree and text state again. Input and layout already do this. |
+| `keepsElementsInOwnWindow: Bool` | Off by default. On, a tool pointed at your app itself finds your controls, and one pointed at cmux gets cmux's copy of them instead of the real ones (see [Your own elements](#your-own-elements)). Set it before `run()`. |
 | `onPicture: () -> CGImage?` | Your own picture for cmux's screenshots of its window. Without it the SDK answers `snapshot` with the view as AppKit draws it (`cacheDisplay`), which leaves out content AppKit does not draw: Metal, video, layers with raw contents. |
 | `report(_:fatal:)` | Shows an error over the pane; `fatal` ends the helper. |
 | `open(_:background:)` | Opens a link as one clicked in the pane: an `http` or `https` link in cmux (`link.open`), by the person's link settings; any other link, or any link with a cmux that does not open links or while disconnected, with the system. Use it instead of `NSWorkspace.shared.open` (see [Links](#links)). |

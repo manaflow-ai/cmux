@@ -51,7 +51,8 @@ public final class RemoteLayerSurface {
     var accessibilityPending = false
     /// Waiting for cmux's keyboard (``takeHostKeyboard()``).
     var takingKeyboard = false
-    /// cmux's process, whose elements the pane's stand in (``standInHost(_:)``).
+    /// cmux's process, whose elements the pane's stand in (``standInHost(_:)``). Nil: they stay in the helper's own window
+    /// (``RemoteLayerHelper/keepsElementsInOwnWindow``).
     var hostPID: (() -> pid_t?)?
     /// Tells the helper when AppKit enters and leaves a tracking loop (``RemoteLayerInput/tracking``).
     var trackingLoops: RemoteLayerTrackingLoops?
