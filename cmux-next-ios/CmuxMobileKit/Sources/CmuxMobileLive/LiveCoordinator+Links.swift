@@ -407,12 +407,19 @@ extension LiveCoordinator {
         // The Mac's theme and wallpaper, for as long as this link lives (ask-87d30da8e5).
         let appearance = self.appearance
         Task { await appearance.read(on: link, macID: macID) }
+        // Chief beside the chats, never after them: a Mac whose agents answer late (up to the
+        // bind's 20 s) held Chief's messages back at each open, and for all of a background wake.
+        if session.macID == chiefHome() {
+            // task-owner: one channel open; ends with Chief on this link or offline
+            Task { [weak self] in await self?.startChief(link, on: session) }
+        }
         await chats.value
         guard session.currentLink === link else { return }
         // A failed chat channel is shown, not only logged.
         session.chatsError = session.acpmux.isReady ? nil : (session.acpmux.lastError ?? "chats are unavailable")
         phaseChanged(session)
-        if session.macID == chiefHome() { await startChief(link, on: session) }
+        // Chief's Mac became this one meanwhile (a refusal said on this link is not asked again).
+        if session.macID == chiefHome(), chiefMacID != session.macID { await startChief(link, on: session) }
     }
 
     /// Opens `link`'s `acpmux` channel and binds the chats to it, gated on `passed`.

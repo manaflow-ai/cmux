@@ -65,8 +65,11 @@ import Testing
                         ["messages": messages.filter { ($0["seq"] as? Int ?? 0) < (object["before_seq"] as? Int ?? .max) }]
                     default: [:]
                     }
+                    let answer = [line(["id": id, "ok": true, "data": reply])]
+                    // On the conversation's channel: Home's list has one of its own and shows no messages.
+                    guard cmd.hasPrefix("conversation-") else { return answer }
                     defer { events = [] }
-                    return [line(["id": id, "ok": true, "data": reply])] + events
+                    return answer + events
                 }
             }
         }
@@ -126,6 +129,17 @@ import Testing
 
         // A second wake with nothing new says so.
         #expect(await live.refreshChief(within: .seconds(20)) == .current(news: false))
+    }
+
+    /// The Mac's agents never answer here (the dialer has none): Chief comes up all the same, well
+    /// before that wait ends (20 s), so a wake has time left to read.
+    @Test func chiefDoesNotWaitForTheMacsAgents() async throws {
+        let chief = MacChief(texts: ["Morning."])
+        let started = ContinuousClock.now
+        let (live, _, _) = await away(chief)
+        defer { finish(live) }
+        #expect(ContinuousClock.now - started < .seconds(15))
+        #expect(live.sessions["mine"]?.acpmux.isReady == false)
     }
 
     /// Reading one Mac's Chief says nothing about another's: what its notifications showed waits for it.
