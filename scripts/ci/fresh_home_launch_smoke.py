@@ -1214,8 +1214,63 @@ def not_of_launch(path: Path, pid: int, app: Path, earlier: frozenset[int], star
             + ("" if own is None else " and not this launch's files"))
 
 
+_TERMINAL_HOST_RE = re.compile(r"(?:^|\s)__terminal-host(?:\s|$)")
+_DEFAULT_RUN_BOUNDED = run_bounded
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
+
+
+def _read_proc_cmdline(proc_entry_path: str) -> str:
+    try:
+        with open(f"{proc_entry_path}/cmdline", "rb") as fh:
+            raw = fh.read()
+    except OSError:
+        return ""
+    if raw:
+        return raw.rstrip(b"\x00").replace(b"\x00", b" ").decode("utf-8", errors="replace").strip()
+    try:
+        with open(f"{proc_entry_path}/comm", "rb") as fh:
+            comm = fh.read().strip()
+        if comm:
+            return "[" + comm.decode("utf-8", errors="replace") + "]"
+    except OSError:
+        pass
+    return ""
+
+
+def _user_processes_proc() -> list[tuple[int, str]] | None:
+    if (not sys.platform.startswith("linux")
+            or run_bounded is not _DEFAULT_RUN_BOUNDED
+            or subprocess.run is not _DEFAULT_SUBPROCESS_RUN):
+        return None
+    uid = os.getuid()
+    me = os.getpid()
+    found: list[tuple[int, str]] = []
+    try:
+        with os.scandir("/proc") as entries:
+            for entry in entries:
+                name = entry.name
+                if not name.isdigit():
+                    continue
+                pid = int(name)
+                if pid == me:
+                    continue
+                try:
+                    if entry.stat(follow_symlinks=False).st_uid != uid:
+                        continue
+                except OSError:
+                    continue
+                args = _read_proc_cmdline(entry.path)
+                found.append((pid, args))
+    except OSError:
+        return None
+    return found
+
+
 def user_processes() -> list[tuple[int, str]]:
     """(pid, command line) of this user's other processes."""
+    proc_list = _user_processes_proc()
+    if proc_list is not None:
+        return proc_list
     try:
         out = run_bounded(["ps", "-ww", "-o", "pid=", "-o", "args=", "-U", str(os.getuid())],
                              capture_output=True, text=True, timeout=30).stdout
@@ -1237,30 +1292,63 @@ HOST_RECORDS = ("h/Library/Application Support/cmux-next/tags/*/tui/terminal-hos
                 "h/Library/Application Support/cmux/tags/*/tui/terminal-hosts-*/*.json")
 
 
+def _terminal_host_pids_proc(candidates: list[int], uid: int) -> list[int] | None:
+    if (not sys.platform.startswith("linux")
+            or run_bounded is not _DEFAULT_RUN_BOUNDED
+            or subprocess.run is not _DEFAULT_SUBPROCESS_RUN
+            or not os.path.isdir("/proc")):
+        return None
+    pids: list[int] = []
+    for pid in candidates:
+        pdir = f"/proc/{pid}"
+        try:
+            if os.stat(pdir).st_uid != uid:
+                continue
+        except OSError:
+            continue
+        args = _read_proc_cmdline(pdir)
+        if _TERMINAL_HOST_RE.search(args):
+            pids.append(pid)
+    return pids
+
+
 def terminal_host_pids(root: Path) -> list[int]:
     """The terminal hosts this run's app started, by the host_pid their records under ROOT name. A host's command
     line is `cmux-tui __terminal-host ...`, which never names the root, so pids_under misses it, and it outlives
     the app on purpose (cmux#36625: 17 of them ran for days on a CI Mac). A recorded pid counts only while it
     still runs as a __terminal-host of this user, so a reused pid is never stopped."""
-    pids = []
+    candidates: list[int] = []
+    seen: set[int] = set()
+    me = os.getpid()
     for record in sorted(r for pattern in HOST_RECORDS for r in root.glob(pattern)):
         try:
             pid = json.loads(record.read_text()).get("host_pid")
         except (OSError, ValueError, AttributeError):
             continue
-        if not isinstance(pid, int) or pid <= 1 or pid == os.getpid() or pid in pids:
+        if not isinstance(pid, int) or pid <= 1 or pid == me or pid in seen:
             continue
-        try:
-            # Only this pid: BSD ps adds selections together, so `-p PID -U UID` would list every process of the user.
-            lines = run_bounded(["ps", "-ww", "-o", "uid=,args=", "-p", str(pid)],
-                                   capture_output=True, text=True, timeout=30).stdout.splitlines()
-        except (OSError, subprocess.SubprocessError):
-            continue
-        fields = lines[0].split(None, 1) if len(lines) == 1 else []
-        if (len(fields) == 2 and fields[0] == str(os.getuid())
-                and re.search(r"(?:^|\s)__terminal-host(?:\s|$)", fields[1])):
-            pids.append(pid)
-    return pids
+        seen.add(pid)
+        candidates.append(pid)
+    if not candidates:
+        return []
+    uid = os.getuid()
+    proc_hits = _terminal_host_pids_proc(candidates, uid)
+    if proc_hits is not None:
+        return proc_hits
+    uid_str = str(uid)
+    live: dict[int, tuple[str, str]] = {}
+    try:
+        # Only these pids: BSD ps adds selections together, so `-p PID -U UID` would list every process of the user.
+        lines = run_bounded(["ps", "-ww", "-o", "pid=,uid=,args=", "-p", ",".join(str(p) for p in candidates)],
+                            capture_output=True, text=True, timeout=30).stdout.splitlines()
+    except (OSError, subprocess.SubprocessError):
+        return []
+    for line in lines:
+        fields = line.split(None, 2)
+        if len(fields) == 3 and fields[0].isdigit():
+            live[int(fields[0])] = (fields[1], fields[2])
+    return [pid for pid in candidates
+            if (info := live.get(pid)) is not None and info[0] == uid_str and _TERMINAL_HOST_RE.search(info[1])]
 
 
 def executable_path(pid: int) -> str | None:

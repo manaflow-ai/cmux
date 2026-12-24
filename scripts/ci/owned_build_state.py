@@ -215,14 +215,20 @@ def write_outputs(result: dict[str, str]) -> None:
 
 def tree_bytes(root: Path) -> int:
     total = 0
-    for base, _, files in os.walk(root):
-        for name in files:
-            path = Path(base, name)
-            if not path.is_symlink():
-                try:
-                    total += path.stat().st_size
-                except OSError:
-                    pass
+    stack = [os.fspath(root)]
+    while stack:
+        try:
+            with os.scandir(stack.pop()) as entries:
+                for entry in entries:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        elif not entry.is_symlink():
+                            total += entry.stat(follow_symlinks=False).st_size
+                    except OSError:
+                        pass
+        except OSError:
+            pass
     return total
 
 

@@ -20,6 +20,7 @@ Exit 0: every name may be a suite. Exit 2: at least one is not (message on stder
 
 from __future__ import annotations
 
+import os
 import pathlib
 import re
 import sys
@@ -33,19 +34,22 @@ DEPENDENCY_PATH = re.compile(r'\.package\(\s*(?:name:\s*"[^"]*"\s*,\s*)?path:\s*
 def swift_files(root: pathlib.Path):
     if not root.is_dir():
         return
-    stack = [root]
+    stack = [os.fspath(root)]
     while stack:
         directory = stack.pop()
         try:
-            entries = list(directory.iterdir())
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            if entry.name not in SKIP_DIRS:
+                                stack.append(entry.path)
+                        elif entry.name.endswith(".swift") and len(entry.name) > 6:
+                            yield pathlib.Path(entry.path)
+                    except OSError:
+                        continue
         except OSError:
             continue
-        for entry in entries:
-            if entry.is_dir() and not entry.is_symlink():
-                if entry.name not in SKIP_DIRS:
-                    stack.append(entry)
-            elif entry.suffix == ".swift":
-                yield entry
 
 
 def test_roots(package: pathlib.Path) -> list[pathlib.Path]:
@@ -83,7 +87,7 @@ def missing_names(package: pathlib.Path, names: list[str]) -> list[str] | None:
                 text = path.read_text(encoding="utf-8", errors="replace")
             except OSError:
                 return None  # an unreadable source could hold the suite
-            unseen = {short for short in unseen if not patterns[short].search(text)}
+            unseen = {short for short in unseen if short not in text or not patterns[short].search(text)}
             if not unseen:
                 return []
     if scanned == 0:
@@ -106,13 +110,31 @@ def owning_packages(package: pathlib.Path, short: str) -> list[str]:
     declared = re.compile(
         r"\b(?:struct|class|actor|enum|extension)\s+" + re.escape(short) + r"(?![A-Za-z0-9_])")
     found: list[str] = []
-    for manifest in sorted(root.rglob("Package.swift")):
+    manifests: list[pathlib.Path] = []
+    stack = [os.fspath(root)]
+    while stack:
+        directory = stack.pop()
+        try:
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            if entry.name not in SKIP_DIRS:
+                                stack.append(entry.path)
+                        elif entry.name == "Package.swift":
+                            manifests.append(pathlib.Path(entry.path))
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    for manifest in sorted(manifests):
         other = manifest.parent
-        if SKIP_DIRS & set(other.relative_to(root).parts) or other == package:
+        if other == package:
             continue
         for path in swift_files(other / "Tests"):
             try:
-                if declared.search(path.read_text(encoding="utf-8", errors="replace")):
+                text = path.read_text(encoding="utf-8", errors="replace")
+                if short in text and declared.search(text):
                     found.append(str(other.relative_to(root.parent)))
                     break
             except OSError:

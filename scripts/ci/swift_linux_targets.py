@@ -96,6 +96,22 @@ IF_RE = re.compile(r"^\s*#if\b(.*)")
 ELSEIF_RE = re.compile(r"^\s*#(elseif|else)\b(.*)")
 ENDIF_RE = re.compile(r"^\s*#endif\b")
 TARGET_RE = re.compile(r"\.(target|testTarget|executableTarget|binaryTarget|macro|plugin|systemLibrary)\s*\(")
+_STRIP_COMMENTS_RE = re.compile(r'"(?:\\.|[^"\\\n])*"|/\*.*?\*/|//[^\n]*', re.S)
+_DEP_CALL_RE = re.compile(r"\.(?:product|target|byName)\(")
+_WHEN_PLATFORMS_RE = re.compile(r"\.when\(\s*platforms:\s*\(([^)]*)\)")
+_NAME_RE = re.compile(r'name:\s*"([^"]+)"')
+_PATH_RE = re.compile(r'\bpath:\s*"([^"]+)"')
+_DEPS_RE = re.compile(r"\bdependencies:\s*\[")
+_PROD_DEP_RE = re.compile(r'\.product\(\s*name:\s*"([^"]+)"\s*,\s*package:\s*"([^"]+)"')
+_PROD_STRIP_RE = re.compile(r"\.product\([^)]*\)")
+_TARGET_DEP_RE = re.compile(r'\.(?:target|byName)\(\s*name:\s*"([^"]+)"')
+_CALL_STRIP_RE = re.compile(r"\.\w+\([^)]*\)")
+_QUOTED_RE = re.compile(r'"([^"]+)"')
+_PRODUCT_DECL_RE = re.compile(r"\.(?:library|executable)\s*\(")
+_TARGETS_LIST_RE = re.compile(r"targets:\s*\[([^\]]*)\]")
+_LOCAL_PKG_RE = re.compile(r'\.package\(\s*(?:name:\s*"([^"]+)"\s*,\s*)?path:\s*"([^"]+)"')
+_COND_CALL_RE = re.compile(r"\b(\w+)\s*\(([^()]*)\)")
+_COND_IDENT_RE = re.compile(r"\b(?!True\b|False\b)([A-Za-z_]\w*)\b")
 
 
 @dataclass
@@ -115,19 +131,19 @@ class Target:
 
 def strip_comments(text: str) -> str:
     """The text without `//` and `/* */` comments; a `//` inside a string literal (a URL) is kept."""
-    return re.sub(r'"(?:\\.|[^"\\\n])*"|/\*.*?\*/|//[^\n]*',
-                  lambda m: m.group(0) if m.group(0).startswith('"') else "", text, flags=re.S)
+    return _STRIP_COMMENTS_RE.sub(
+        lambda m: m.group(0) if m.group(0).startswith('"') else "", text)
 
 
 def drop_off_linux(dbody: str) -> str:
     """A dependency list without the entries whose `condition: .when(platforms: ...)` leaves out Linux
     (`.target(name: "FFI", condition: .when(platforms: (.iOS)))`): a Linux build never links them."""
     out, i = [], 0
-    for m in re.finditer(r"\.(?:product|target|byName)\(", dbody):
+    for m in _DEP_CALL_RE.finditer(dbody):
         if m.start() < i:
             continue
         call = balanced(dbody, m.end() - 1)
-        cond = re.search(r"\.when\(\s*platforms:\s*\(([^)]*)\)", call)
+        cond = _WHEN_PLATFORMS_RE.search(call)
         if cond and ".linux" not in cond.group(1):
             out.append(dbody[i:m.start()])
             i = m.end() - 1 + len(call)
@@ -158,11 +174,24 @@ def balanced(text: str, start: int) -> str:
 
 
 def manifests() -> list[Path]:
-    out = []
-    for dirpath, dirnames, filenames in os.walk(ROOT):
-        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".")]
-        if "Package.swift" in filenames:
-            out.append(Path(dirpath) / "Package.swift")
+    out: list[Path] = []
+    stack = [os.fspath(ROOT)]
+    while stack:
+        directory = stack.pop()
+        try:
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    name = entry.name
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            if name not in SKIP_DIRS and not name.startswith("."):
+                                stack.append(entry.path)
+                        elif name == "Package.swift":
+                            out.append(Path(entry.path))
+                    except OSError:
+                        continue
+        except OSError:
+            continue
     return sorted(out)
 
 
@@ -179,14 +208,14 @@ def parse_manifest(path: Path) -> tuple[list[Target], dict[str, list[str]], dict
             continue
         body = balanced(text, m.end() - 1)
         inside = m.end() - 1 + len(body)
-        name = re.search(r'name:\s*"([^"]+)"', body)
+        name = _NAME_RE.search(body)
         if not name or name.group(1) in seen:
             continue
         kind = m.group(1)
         if kind == "systemLibrary":
             continue
         seen.add(name.group(1))
-        p = re.search(r'\bpath:\s*"([^"]+)"', body)
+        p = _PATH_RE.search(body)
         if p:
             tpath = p.group(1)
         elif kind == "testTarget":
@@ -196,26 +225,26 @@ def parse_manifest(path: Path) -> tuple[list[Target], dict[str, list[str]], dict
         else:
             tpath = f"Sources/{name.group(1)}"
         deps = []
-        dm = re.search(r"\bdependencies:\s*\[", body)
+        dm = _DEPS_RE.search(body)
         if dm:
             dbody = drop_off_linux(balanced(body.replace("[", "(").replace("]", ")"), dm.end() - 1))
-            for prod in re.finditer(r'\.product\(\s*name:\s*"([^"]+)"\s*,\s*package:\s*"([^"]+)"', dbody):
+            for prod in _PROD_DEP_RE.finditer(dbody):
                 deps.append(f"product:{prod.group(2)}:{prod.group(1)}")
-            dbody_no_prod = re.sub(r"\.product\([^)]*\)", "", dbody)
-            for t in re.finditer(r'\.(?:target|byName)\(\s*name:\s*"([^"]+)"', dbody_no_prod):
+            dbody_no_prod = _PROD_STRIP_RE.sub("", dbody)
+            for t in _TARGET_DEP_RE.finditer(dbody_no_prod):
                 deps.append(t.group(1))
-            dbody_plain = re.sub(r"\.\w+\([^)]*\)", "", dbody_no_prod)
-            deps.extend(re.findall(r'"([^"]+)"', dbody_plain))
+            dbody_plain = _CALL_STRIP_RE.sub("", dbody_no_prod)
+            deps.extend(_QUOTED_RE.findall(dbody_plain))
         targets.append(Target(package=pkg, name=name.group(1), type=kind, path=f"{pkg}/{tpath}", deps=deps))
     products: dict[str, list[str]] = {}
-    for m in re.finditer(r"\.(?:library|executable)\s*\(", text):
+    for m in _PRODUCT_DECL_RE.finditer(text):
         body = balanced(text, m.end() - 1)
-        n = re.search(r'name:\s*"([^"]+)"', body)
-        t = re.search(r"targets:\s*\[([^\]]*)\]", body)
+        n = _NAME_RE.search(body)
+        t = _TARGETS_LIST_RE.search(body)
         if n and t:
-            products[n.group(1)] = re.findall(r'"([^"]+)"', t.group(1))
+            products[n.group(1)] = _QUOTED_RE.findall(t.group(1))
     local: dict[str, str] = {}
-    for m in re.finditer(r'\.package\(\s*(?:name:\s*"([^"]+)"\s*,\s*)?path:\s*"([^"]+)"', text):
+    for m in _LOCAL_PKG_RE.finditer(text):
         d = (path.parent / m.group(2)).resolve()
         try:
             rel = d.relative_to(ROOT).as_posix()
@@ -247,9 +276,9 @@ def linux_condition(cond: str) -> bool:
             return " True "
         return " False "  # targetEnvironment(simulator), _endian and the rest
 
-    expr = re.sub(r"\b(\w+)\s*\(([^()]*)\)", call, expr)
-    expr = re.sub(r"\b(?!True\b|False\b)([A-Za-z_]\w*)\b",
-                  lambda m: " True " if m.group(1) in LINUX_FLAGS else " False ", expr)
+    expr = _COND_CALL_RE.sub(call, expr)
+    expr = _COND_IDENT_RE.sub(
+        lambda m: " True " if m.group(1) in LINUX_FLAGS else " False ", expr)
     expr = expr.replace("&&", " and ").replace("||", " or ").replace("!", " not ")
     try:
         return bool(eval(expr, {"__builtins__": {}}, {}))  # only True/False/and/or/not/parens remain
@@ -257,12 +286,32 @@ def linux_condition(cond: str) -> bool:
         return True  # an unparsed condition: assume the code compiles, so the import counts
 
 
+def _scandir_swift(root: Path) -> list[Path]:
+    found: list[Path] = []
+    stack = [os.fspath(root)]
+    while stack:
+        directory = stack.pop()
+        try:
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        elif entry.name.endswith(".swift"):
+                            found.append(Path(entry.path))
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    return sorted(found)
+
+
 def scan_imports(target: Target) -> None:
     """The modules a target imports in code a Linux debug build compiles."""
     root = ROOT / target.path
     if not root.is_dir():
         return
-    for f in sorted(root.rglob("*.swift")):
+    for f in _scandir_swift(root):
         # One frame per open `#if`: (this branch compiles on Linux, an earlier branch did).
         stack: list[tuple[bool, bool]] = []
         rel = f.relative_to(ROOT).as_posix()
@@ -271,24 +320,29 @@ def scan_imports(target: Target) -> None:
         except OSError:
             continue
         for line in lines:
-            m = IF_RE.match(line)
-            if m:
-                on = linux_condition(m.group(1))
-                stack.append((on, on))
+            stripped = line.lstrip()
+            if not stripped:
                 continue
-            m = ELSEIF_RE.match(line)
-            if m and stack:
-                _, taken = stack[-1]
-                on = not taken and (m.group(1) == "else" or linux_condition(m.group(2)))
-                stack[-1] = (on, taken or on)
-                continue
-            if ENDIF_RE.match(line):
-                if stack:
-                    stack.pop()
-                continue
-            m = IMPORT_RE.match(line)
-            if m and all(on for on, _ in stack):
-                target.imports.setdefault(m.group(1), rel)
+            if stripped[0] == "#":
+                m = IF_RE.match(stripped)
+                if m:
+                    on = linux_condition(m.group(1))
+                    stack.append((on, on))
+                    continue
+                m = ELSEIF_RE.match(stripped)
+                if m and stack:
+                    _, taken = stack[-1]
+                    on = not taken and (m.group(1) == "else" or linux_condition(m.group(2)))
+                    stack[-1] = (on, taken or on)
+                    continue
+                if ENDIF_RE.match(stripped):
+                    if stack:
+                        stack.pop()
+                    continue
+            elif "import" in stripped:
+                m = IMPORT_RE.match(stripped)
+                if m and all(on for on, _ in stack):
+                    target.imports.setdefault(m.group(1), rel)
 
 
 def import_kind(module: str) -> str:

@@ -19,6 +19,9 @@ import sys  # noqa: E402
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
 from ci_process_tree import run_bounded  # noqa: E402
 
+_DEFAULT_RUN_BOUNDED = run_bounded
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
+
 
 class HostFailure(RuntimeError):
     pass
@@ -137,6 +140,34 @@ def rpc(path, method, params=None, *, timeout=10):
         raise HostFailure("host_rpc_unavailable") from None
 
 
+def _live_pgid_exists(pgid):
+    """Return True if any non-zombie process belongs to pgid, False if none, or None to fall back to ps."""
+    if (not sys.platform.startswith("linux")
+            or run_bounded is not _DEFAULT_RUN_BOUNDED
+            or subprocess.run is not _DEFAULT_SUBPROCESS_RUN):
+        return None
+    target = str(pgid).encode()
+    try:
+        with os.scandir("/proc") as entries:
+            for entry in entries:
+                if not entry.name.isdigit():
+                    continue
+                try:
+                    with open(f"{entry.path}/stat", "rb") as fh:
+                        raw = fh.read()
+                except OSError:
+                    continue
+                rparen = raw.rfind(b")")
+                if rparen < 0:
+                    continue
+                fields = raw[rparen + 2:].split(None, 3)
+                if len(fields) >= 3 and fields[2] == target and not fields[0].startswith(b"Z"):
+                    return True
+    except OSError:
+        return None
+    return False
+
+
 def stop(proc):
     if proc is None:
         return
@@ -159,13 +190,17 @@ def stop(proc):
     proc.wait(timeout=10)
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
-        state = run_bounded(["ps", "-axo", "pgid=,stat="],
-                               capture_output=True, text=True, timeout=5)
-        if state.returncode:
-            raise subprocess.SubprocessError("owned_group_state_unavailable")
-        if not any(len(fields := line.split()) == 2 and fields[0] == str(proc.pid)
-                   and not fields[1].startswith("Z") for line in state.stdout.splitlines()):
+        live = _live_pgid_exists(proc.pid)
+        if live is False:
             return
+        if live is None:
+            state = run_bounded(["ps", "-axo", "pgid=,stat="],
+                                capture_output=True, text=True, timeout=5)
+            if state.returncode:
+                raise subprocess.SubprocessError("owned_group_state_unavailable")
+            if not any(len(fields := line.split()) == 2 and fields[0] == str(proc.pid)
+                       and not fields[1].startswith("Z") for line in state.stdout.splitlines()):
+                return
         time.sleep(min(0.1, max(0, deadline - time.monotonic())))
     raise subprocess.SubprocessError("owned_group_still_running")
 
