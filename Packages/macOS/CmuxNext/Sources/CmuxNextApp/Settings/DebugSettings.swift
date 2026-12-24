@@ -50,13 +50,21 @@ enum DebugMainMenu {
                 return .object(["error": .string("no window")])
             }
             // Typed selectors only: a string selector raises on an unknown name (crash ratchet dynamic_dispatch).
-            let selectors: [String: Selector] = ["undo:": #selector(DebugEditActions.undo(_:)), "redo:": #selector(DebugEditActions.redo(_:))]
+            let selectors: [String: Selector] = ["undo:": #selector(DebugEditActions.undo(_:)), "redo:": #selector(DebugEditActions.redo(_:)), "paste:": #selector(NSText.paste(_:))]
             guard let selector = selectors[action] else {
                 return .object(["error": .string("unsupported action \(action); one of \(selectors.keys.sorted())")])
             }
             let responder: NSResponder = window.firstResponder ?? window
+            let lengthBefore = (responder as? NSText)?.string.utf16.count ?? -1
+            let started = ProcessInfo.processInfo.systemUptime
             let performed = responder.tryToPerform(selector, with: nil)
-            return .object(["performed": .bool(performed), "window_number": .number(Double(window.windowNumber)),
+            let actionMs = (ProcessInfo.processInfo.systemUptime - started) * 1000
+            window.contentView?.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
+            let drawnMs = (ProcessInfo.processInfo.systemUptime - started) * 1000
+            let lengthAfter = (responder as? NSText)?.string.utf16.count ?? -1
+            return .object(["performed": .bool(performed), "length_before": .number(Double(lengthBefore)), "length_after": .number(Double(lengthAfter)),
+                            "action_ms": .number(actionMs), "drawn_ms": .number(drawnMs), "window_number": .number(Double(window.windowNumber)),
                             "responder": .string(String(describing: type(of: responder)))])
         }
         guard let title = params["title"]?.stringValue, let menu = NSApp.mainMenu else {

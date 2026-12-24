@@ -32,7 +32,7 @@ final class OmnibarFieldEditor: NSTextView {
     /// Between `shouldChangeText` and `didChangeText`: selection changes
     /// there belong to the edit and are reported with it.
     private var isChangingText = false
-    private var isPasting = false
+    var isPasting = false
     private var kind: OmnibarState.EditKind = .insert
     /// The fade over the hidden ends of an address longer than the field (`OmnibarFieldEditor+Overflow`): a mask on
     /// the layer of the field that edits, `fadedLayer`, while an end is hidden.

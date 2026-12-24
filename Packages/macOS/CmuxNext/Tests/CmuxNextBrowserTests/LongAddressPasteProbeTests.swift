@@ -42,9 +42,16 @@ struct LongAddressPasteProbeTests {
             let board = NSPasteboard(name: NSPasteboard.Name("cmux-long-address-probe"))
             board.clearContents()
             let address = "https://example.com/?q=" + String(repeating: "a", count: count)
-            board.setString(address, forType: .string)
+            let wrote = board.setString(address, forType: .string)
             editor.pasteboard = board
-            let paste = ms { editor.paste(nil) }
+            print("PASTEPROBE board n=\(count) wrote=\(wrote) reads=\(board.string(forType: .string)?.count ?? -1) editable=\(editor.isEditable) before=\(editor.string.count)")
+            // What `pasteSanitized` does after it reads the clipboard, so a Mac with no clipboard service measures it too.
+            let paste = ms {
+                let cleaned = OmnibarRules.sanitizedForPaste(address)
+                editor.isPasting = true
+                editor.insertText(cleaned, replacementRange: NSRange(location: NSNotFound, length: 0))
+                editor.isPasting = false
+            }
             let pasteDraw = ms { draw(window) }
             let landed = editor.string == address
             let rowsStart = CACurrentMediaTime()
