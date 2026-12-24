@@ -87,6 +87,8 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
     var systemDragStart: (rowID: String, point: CGPoint)?
     /// Menu previews the system shows now, per row (`+MenuPreview`).
     var menuPreviewsShown: [String: Int] = [:]
+    /// Rows whose menu shows, from its start to the end of its dismissal (`+MenuPreview`).
+    var menusShown: Set<String> = []
 
     /// `pipelines`: the host's shader cache (`ListPipelineCache`), made once at launch and shared by its lists.
     public init?(presenter: ListRowPresenter, motion: ListMotion = .default,

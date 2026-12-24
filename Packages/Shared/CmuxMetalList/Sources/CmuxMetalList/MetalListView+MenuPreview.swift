@@ -27,5 +27,33 @@ extension MetalListView {
         engine.previewedRows = rows
         setNeedsRedraw()
     }
+
+    /// The menu starts to show: its row is clear from now, in this commit, as the collection view hides the cell its
+    /// menu lifts. The system puts the preview in a window a frame or more into the lift, and until then the row showed
+    /// in its slot under the rising preview (3 frames in the parity run's rename clip at 6816e940).
+    public func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
+                                       willDisplayMenuFor configuration: UIContextMenuConfiguration,
+                                       animator: (any UIContextMenuInteractionAnimating)?) {
+        guard let id = Self.rowID(configuration.identifier), menusShown.insert(id).inserted else { return }
+        menuPreview(of: id, shown: true)
+        drawWithCommit()
+    }
+
+    /// The menu goes: its row stays clear until the dismissal ends (the dismissal preview, flying back to the slot,
+    /// keeps it clear while it shows).
+    public func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
+                                       willEndFor configuration: UIContextMenuConfiguration,
+                                       animator: (any UIContextMenuInteractionAnimating)?) {
+        guard let id = Self.rowID(configuration.identifier), menusShown.contains(id) else { return }
+        let done = { [weak self] in
+            guard let self, self.menusShown.remove(id) != nil else { return }
+            self.menuPreview(of: id, shown: false)
+        }
+        if let animator { animator.addCompletion(done) } else { done() }
+    }
+
+    static func rowID(_ identifier: any NSCopying) -> String? {
+        identifier as? String ?? (identifier as? NSString).map { $0 as String }
+    }
 }
 #endif

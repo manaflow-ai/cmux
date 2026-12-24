@@ -67,5 +67,64 @@ import UIKit
         #expect(opacity() == 1, "the row is back once the system is done with its previews")
         #expect(list.engine.previewedRows.isEmpty)
     }
+
+    /// The row is clear from the menu's start, before the system puts any preview in a window (it did that a frame or
+    /// more into the lift: 3 frames of the row in its slot under the rising preview, rename clip at 6816e940), and back
+    /// once the menu's end has run.
+    @Test func aRowIsClearFromTheMenusStartToItsEnd() throws {
+        let controller = WorkspacesMetalController(control: WorkspacesListControl())
+        let view = controller.makeView()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        let screen = UIViewController()
+        window.rootViewController = screen
+        view.frame = screen.view.bounds
+        view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        screen.view.addSubview(view)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let store = AppStore.mock()
+        let creator = WorkspaceCreator(store: store, backend: MockWorkspaceCreationBackend(latency: .zero))
+        let owner = WorkspacesList(store: store, creator: creator, open: { _ in })
+        let actions = WorkspacesCollectionActions(
+            row: { model in WorkspaceListRow(model: model, host: owner).equatable() },
+            content: { _, _ in AnyView(EmptyView()) },
+            menu: { _, _ in nil },
+            swipe: { _, _ in nil },
+            refresh: nil
+        )
+        controller.update(model: WorkspacesApplyPerFrameTests.model(6, version: 1), actions: actions, animated: false,
+                          membershipKey: 0)
+        view.layoutIfNeeded()
+        for _ in 0..<5 { turn() }
+        let list = try #require(controller.list)
+        let id = WorkspacesListModel.rowID("w2")
+        func opacity() -> CGFloat? {
+            list.engine.frame(at: CACurrentMediaTime()).rows.first { $0.id == id && $0.index != nil }?.opacity
+        }
+        let interaction = UIContextMenuInteraction(delegate: list)
+        let configuration = UIContextMenuConfiguration(identifier: id as NSString, previewProvider: nil, actionProvider: nil)
+        _ = list.contextMenuInteraction(interaction, configuration: configuration,
+                                        highlightPreviewForItemWithIdentifier: id as NSString)
+        #expect(opacity() == 1)
+        list.contextMenuInteraction(interaction, willDisplayMenuFor: configuration, animator: nil)
+        #expect(opacity() == 0, "clear as the menu starts, no preview in a window yet")
+        let ending = FakeMenuAnimator()
+        list.contextMenuInteraction(interaction, willEndFor: configuration, animator: ending)
+        #expect(opacity() == 0, "still clear while the menu goes")
+        ending.finish()
+        #expect(opacity() == 1, "back once the menu's end has run")
+        #expect(list.engine.previewedRows.isEmpty)
+        // An end with no start (a press let go before the menu) changes nothing.
+        list.contextMenuInteraction(interaction, willEndFor: configuration, animator: nil)
+        #expect(opacity() == 1)
+    }
+}
+
+@MainActor private final class FakeMenuAnimator: NSObject, UIContextMenuInteractionAnimating {
+    var previewViewController: UIViewController? { nil }
+    private var completions: [() -> Void] = []
+    func addAnimations(_ animations: @escaping () -> Void) {}
+    func addCompletion(_ completion: @escaping () -> Void) { completions.append(completion) }
+    func finish() { completions.forEach { $0() } }
 }
 #endif
