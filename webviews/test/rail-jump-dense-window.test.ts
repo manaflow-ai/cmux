@@ -225,8 +225,11 @@ test("motionToken ignores non-stylesheet <head> mutations while invalidating on 
   });
   const doc = dom.window.document;
   const root = doc.documentElement;
+  const ms = (n: number) => `${n}ms`;
+  const initialDuration = ms(180);
+  const updatedDuration = ms(0);
   let calls = 0;
-  let current = "180ms";
+  let current = initialDuration;
   dom.window.getComputedStyle = (() => {
     calls += 1;
     return {
@@ -234,7 +237,7 @@ test("motionToken ignores non-stylesheet <head> mutations while invalidating on 
     } as CSSStyleDeclaration;
   }) as typeof dom.window.getComputedStyle;
 
-  expect(motionToken(root, "--agent-motion-in", doc)).toBe("180ms");
+  expect(motionToken(root, "--agent-motion-in", doc)).toBe(initialDuration);
   expect(calls).toBe(1);
 
   // Mutating <title> and adding <meta> must not bump the motion token epoch.
@@ -243,16 +246,16 @@ test("motionToken ignores non-stylesheet <head> mutations while invalidating on 
   meta.setAttribute("name", "test");
   doc.head.appendChild(meta);
   await Promise.resolve();
-  expect(motionToken(root, "--agent-motion-in", doc)).toBe("180ms");
+  expect(motionToken(root, "--agent-motion-in", doc)).toBe(initialDuration);
   expect(calls).toBe(1);
 
   // Adding a <style> element must invalidate the cache.
-  current = "0ms";
+  current = updatedDuration;
   const style = doc.createElement("style");
-  style.textContent = ":root { --agent-motion-in: 0ms; }";
+  style.textContent = `:root { --agent-motion-in: ${updatedDuration}; }`;
   doc.head.appendChild(style);
   await Promise.resolve();
-  expect(motionToken(root, "--agent-motion-in", doc)).toBe("0ms");
+  expect(motionToken(root, "--agent-motion-in", doc)).toBe(updatedDuration);
   expect(calls).toBe(2);
   dom.window.close();
 });
