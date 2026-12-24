@@ -42,6 +42,22 @@ struct OmnibarFocusLayoutShiftTests {
         return box
     }
 
+    private func profile(_ field: NSView, _ scale: Int) -> String {
+        let w = Int(field.bounds.width) * scale, h = Int(field.bounds.height) * scale
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: w, pixelsHigh: h, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                                         isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return "none" }
+        rep.size = field.bounds.size
+        field.cacheDisplay(in: field.bounds, to: rep)
+        var out: [String] = [], mass = 0.0, moment = 0.0
+        for x in 0..<w {
+            var column = 0.0, peak = 0.0
+            for y in 0..<h { let a = Double(rep.colorAt(x: x, y: y)?.alphaComponent ?? 0); column += a; peak = max(peak, a) }
+            mass += column; moment += column * Double(x)
+            if x < 14 * scale { out.append(String(format: "%.2f/%.2f", column, peak)) }
+        }
+        return String(format: "mass %.2f centroid %.3f ", mass, mass > 0 ? moment / mass : -1) + out.joined(separator: " ")
+    }
+
     private struct Frames: Equatable {
         var chip: NSRect
         var field: NSRect
@@ -74,6 +90,13 @@ struct OmnibarFocusLayoutShiftTests {
         editor.setSelectedRange(NSRange(location: 0, length: 0))
         let editing = try #require(inkBox(bar.field))
 
+        for scale in [1, 2] {
+            print("INKDIAG window scale \(window.backingScaleFactor) editor tk2 \(editor.textLayoutManager != nil) origin \(editor.convert(editor.textContainerOrigin, to: bar.field)) title \(String(describing: bar.field.cell?.titleRect(forBounds: bar.field.bounds))) bounds \(bar.field.bounds) font \(String(describing: editor.font))")
+            print("INKDIAG \(scale)x editing \(profile(bar.field, scale))")
+        }
+        window.makeFirstResponder(nil)
+        bar.field.write("github.com/manaflow-ai/cmuxterm-hq", style: .plain)
+        for scale in [1, 2] { print("INKDIAG \(scale)x rest \(profile(bar.field, scale))") }
         #expect(frames(bar) == restFrames, "chip, field and star keep their frames")
         #expect(editing.minX == rest.minX, "text left edge: rest \(rest.minX) px, editing \(editing.minX) px")
         #expect(editing.minY == rest.minY, "text top: rest \(rest.minY) px, editing \(editing.minY) px")

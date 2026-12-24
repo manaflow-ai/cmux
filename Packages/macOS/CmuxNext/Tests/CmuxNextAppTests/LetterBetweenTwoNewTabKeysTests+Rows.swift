@@ -440,6 +440,14 @@ extension LetterBetweenTwoNewTabKeysTests {
                 The elements of the first page that can take text, after the call: \(fields). The focus messages of the 2 pages \
                 in the app's journal (it was on before the row: \(journalWasOn)): \(journal.suffix(24).joined(separator: " | "))
                 """)
+            for (name, key) in [("first", tab1), ("second", tab2)] {
+                let readiness = scene.pane.existingContent(for: key)?.inputReadiness
+                guard case .agent(let view)? = scene.pane.existingContent(for: key) else { print("PAGEDIAG \(name): no agent view"); continue }
+                let web = view.page?.webKitViewIfLoaded
+                print("PAGEDIAG \(name): same readiness \(readiness === (name == "first" ? page1 : page2)) ready \(readiness?.isReady ?? false) editable \(readiness?.isEditableFocused ?? false) engine \(String(describing: view.page?.engineDecision)) loaded \(view.page?.loaded ?? false) painted \(view.page?.hasPainted ?? false) chromium \(view.page?.showsChromium ?? false) url \(web?.url?.absoluteString.prefix(90) ?? "-") loading \(web?.isLoading ?? false) progress \(web?.estimatedProgress ?? -1) window \(view.window != nil) frame \(view.frame)")
+                let ask = "return document.readyState + ' visible ' + document.visibilityState + ' active ' + (document.activeElement ? document.activeElement.outerHTML.slice(0, 200) : '-') + ' state ' + (globalThis.__cmuxInputReadyState ? JSON.stringify(globalThis.__cmuxInputReadyState()) : 'none') + ' body ' + (document.body ? document.body.innerText.slice(0, 200) : '-') + ' errors ' + String((window.__cmuxErrors || []).length) + ' fields ' + document.querySelectorAll('[contenteditable]').length;"
+                print("PAGEDIAG \(name) document: \(String(describing: try? await view.callPageScript(ask, timeout: .seconds(5))))")
+            }
             if hidden == nil {
                 try #require(shown != nil, "setup: no New Tab page reported its field ready in 20 s in this test process (\(process)): the row gives no verdict")
             }

@@ -389,18 +389,19 @@ struct PageWebViewChromiumTests {
         }
         router.routing = { .fallback }
         router.sourceTab = { _ in "source-tab" }
-        var opened: (URL, Bool, String?)?
-        router.openInCmux = { url, background, source in opened = (url, background, source) }
-
         let hosting = FakeChromiumHosting()
         let view = try makeView(hosting)
         view.chromiumClock = PageTestClock.never
         await view.chromiumStart?.value
         let page = try #require(hosting.made.first)
-        page.onEvent?(.devTools(FakeChromiumPage.bindingCall([
-            "name": PageChromiumDocumentScripts.navigateHandler,
-            "body": ["url": "https://example.com/shift-middle-router", "command": false, "shift": true],
-        ])))
+        // The host checks the message's sender with the page before it opens the link, so the open comes later.
+        let opened: (URL, Bool, String?)? = await PageTestWait.value("open") { done in
+            router.openInCmux = { url, background, source in done((url, background, source)) }
+            page.onEvent?(.devTools(FakeChromiumPage.bindingCall([
+                "name": PageChromiumDocumentScripts.navigateHandler,
+                "body": ["url": "https://example.com/shift-middle-router", "command": false, "shift": true],
+            ])))
+        }
 
         #expect(opened?.0 == URL(string: "https://example.com/shift-middle-router"))
         #expect(opened?.1 == false, "Shift-middle opens the new tab in front")
