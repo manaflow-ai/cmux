@@ -40,20 +40,22 @@ LEXICAL_START = re.compile(r'//|/\*|"|#{1,7}"')
 TYPE_DECL = re.compile(r"\b(struct|class|enum|actor|extension)\s+([A-Za-z_][\w.]*)")
 # Check the method modifiers only once the literal func has matched.
 TEST_MARK = re.compile(r"@Test\b|\bfunc(?<!static func)(?<!class func)\s+test\w*\s*\(\s*\)")
+SCAN_TOKEN = re.compile(r"[{}]|" + TYPE_DECL.pattern + "|" + TEST_MARK.pattern)
 DIRECTIVE = re.compile(r"^\s*#(if|elseif|else|endif)\b(.*)$")
 DEFINE = re.compile(r"\.define\(\s*\"(\w+)\"\s*(,\s*\.when\(\s*configuration:\s*\.(\w+)\s*\))?\s*\)")
+_COND_CALL_RE = re.compile(r"\b(canImport|os|arch|swift|compiler|targetEnvironment|hasFeature|hasAttribute)\s*\(([^()]*)\)")
+_COND_NOT_RE = re.compile(r"!(?!=)")
+_COND_WORD_RE = re.compile(r"[A-Za-z_]\w*")
+_COND_SAFE_RE = re.compile(r"[\sA-Za-z()]*")
 
 
 def blank_comments_and_strings(text: str) -> str:
     """`text` with comments blanked and string contents replaced by `x`, same length and lines."""
-    out, i, n = list(text), 0, len(text)
+    first = LEXICAL_START.search(text)
+    if first is None:
+        return text
+    out, i, n = list(text), first.start(), len(text)
     while i < n:
-        # Ordinary source has no effect on the mask. Find the next lexical
-        # boundary in C instead of probing every character in Python.
-        start = LEXICAL_START.search(text, i)
-        if start is None:
-            break
-        i = start.start()
         if text.startswith("//", i):
             while i < n and text[i] != "\n":
                 out[i] = " "
@@ -62,27 +64,35 @@ def blank_comments_and_strings(text: str) -> str:
             end = text.find("*/", i + 2)
             end = n if end < 0 else end + 2
             for j in range(i, end):
-                out[j] = out[j] if text[j] == "\n" else " "
+                if text[j] != "\n":
+                    out[j] = " "
             i = end
-        elif text[i] == '"' or (text[i] == "#" and re.match(r'#+"', text[i:i + 8])):
+        elif text[i] == '"' or text[i] == "#":
             hashes = 0
-            while text[i] == "#":
+            while i < n and text[i] == "#":
                 hashes += 1
                 i += 1
-            quote = ('"""' if text.startswith('"""', i) else '"') + "#" * hashes
-            j = i + len(quote) - hashes
-            while j < n and not text.startswith(quote, j):
-                if text[j] == "\\" and not hashes:
-                    out[j] = "x"
+            if i >= n or text[i] != '"':
+                i += 1
+            else:
+                quote = ('"""' if text.startswith('"""', i) else '"') + "#" * hashes
+                j = i + len(quote) - hashes
+                while j < n and not text.startswith(quote, j):
+                    if text[j] == "\\" and not hashes:
+                        out[j] = "x"
+                        j += 1
+                    if j < n and text[j] != "\n":
+                        out[j] = "x"
                     j += 1
-                if j < n and text[j] != "\n":
-                    out[j] = "x"
-                j += 1
-                if quote.rstrip("#") == '"' and j < n and text[j] == "\n":
-                    break
-            i = j + len(quote)
+                    if quote.rstrip("#") == '"' and j < n and text[j] == "\n":
+                        break
+                i = j + len(quote)
         else:
             i += 1
+        start = LEXICAL_START.search(text, i)
+        if start is None:
+            break
+        i = start.start()
     return "".join(out)
 
 
@@ -121,9 +131,9 @@ def condition_holds(condition: str, defines: set[str]) -> bool:
             return "False"
         return "True"  # canImport, swift, compiler, hasFeature, hasAttribute
 
-    expr = re.sub(r"\b(canImport|os|arch|swift|compiler|targetEnvironment|hasFeature|hasAttribute)\s*\(([^()]*)\)", call, expr)
+    expr = _COND_CALL_RE.sub(call, expr)
     expr = expr.replace("&&", " and ").replace("||", " or ")
-    expr = re.sub(r"!(?!=)", " not ", expr)
+    expr = _COND_NOT_RE.sub(" not ", expr)
 
     def name(match: re.Match) -> str:
         word = match.group(0)
@@ -135,8 +145,8 @@ def condition_holds(condition: str, defines: set[str]) -> bool:
             return "False"
         return "True" if word == "DEBUG" or word in defines else "False"
 
-    expr = re.sub(r"[A-Za-z_]\w*", name, expr)
-    if not re.fullmatch(r"[\sA-Za-z()]*", expr):
+    expr = _COND_WORD_RE.sub(name, expr)
+    if not _COND_SAFE_RE.fullmatch(expr):
         return True
     try:
         return bool(eval(expr, {"__builtins__": {}}, {}))  # only and/or/not/True/False/parentheses remain
@@ -185,8 +195,7 @@ def scan(text: str, defines: set[str]) -> tuple[set[str], set[str]]:
     # Brace scopes: each a type name or None. A declaration's name applies to the next `{`.
     scopes: list[str | None] = []
     pending: str | None = None
-    token = re.compile(r"[{}]|" + TYPE_DECL.pattern + "|" + TEST_MARK.pattern)
-    for match in token.finditer(code):
+    for match in SCAN_TOKEN.finditer(code):
         piece = match.group(0)
         if piece == "{":
             scopes.append(pending)
@@ -211,15 +220,25 @@ def package_files(package_dir: Path) -> list[Path]:
     def included(name: str) -> bool:
         return not (name.startswith(".build") or name == ".swiftpm")
 
-    found = []
-    for root, dirs, files in os.walk(package_dir, followlinks=False):
-        # Do not even enter generated package/cache trees: warm target
-        # directories may contain far more entries than the source checkout.
-        dirs[:] = [name for name in dirs if included(name)]
-        # Preserve rglob's matching entries, including links/directories with
-        # a Swift suffix (the subsequent read handles unreadable entries).
-        found.extend(Path(root) / name for name in (*dirs, *files)
-                     if name.endswith(".swift") and included(name))
+    found: list[Path] = []
+    stack = [os.fspath(package_dir)]
+    while stack:
+        current = stack.pop()
+        try:
+            with os.scandir(current) as it:
+                for entry in it:
+                    name = entry.name
+                    if not included(name):
+                        continue
+                    if name.endswith(".swift"):
+                        found.append(Path(entry.path))
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                    except OSError:
+                        continue
+        except OSError:
+            continue
     return sorted(found)
 
 

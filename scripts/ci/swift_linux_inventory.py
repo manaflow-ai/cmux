@@ -25,6 +25,7 @@ Manifests are read with regexes, not `swift package dump-package`, so this runs 
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import subprocess
 import sys
@@ -143,6 +144,50 @@ def strip_comments(text: str) -> str:
     return re.sub(r'(?m)^((?:[^"\n/]|"(?:\\.|[^"\\\n])*"|/(?!/))*)//.*$', r"\1", text)
 
 
+def _walk_suffixes(root: Path, suffixes: tuple[str, ...]) -> list[Path]:
+    """Iterative os.scandir walk pruning SKIP_DIRS before descending."""
+    found: list[Path] = []
+    stack = [os.fspath(root)]
+    while stack:
+        current = stack.pop()
+        try:
+            with os.scandir(current) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            if name not in SKIP_DIRS:
+                                stack.append(entry.path)
+                            continue
+                    except OSError:
+                        continue
+                    if name.endswith(suffixes):
+                        found.append(Path(entry.path))
+        except OSError:
+            continue
+    return sorted(found)
+
+
+def _has_any_swift(root: Path) -> bool:
+    stack = [os.fspath(root)]
+    while stack:
+        current = stack.pop()
+        try:
+            with os.scandir(current) as it:
+                for entry in it:
+                    name = entry.name
+                    if name.endswith(".swift") and not entry.is_dir(follow_symlinks=False):
+                        return True
+                    try:
+                        if entry.is_dir(follow_symlinks=False) and name not in SKIP_DIRS:
+                            stack.append(entry.path)
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    return False
+
+
 def manifest_targets(manifest: Path) -> list[Target]:
     pkg = manifest.parent
     rel = pkg.relative_to(ROOT).as_posix()
@@ -174,7 +219,7 @@ def manifest_targets(manifest: Path) -> list[Target]:
     named = {t.src.resolve() for t in out if t.src}
     for sub, kind in (("Sources", "target"), ("Tests", "testTarget")):
         for d in sorted((pkg / sub).glob("*/")) if (pkg / sub).is_dir() else []:
-            if d.is_dir() and any(d.rglob("*.swift")) and d.resolve() not in named and not any(
+            if d.is_dir() and _has_any_swift(d) and d.resolve() not in named and not any(
                 d.resolve().is_relative_to(n) or n.is_relative_to(d.resolve()) for n in named
             ):
                 out.append(Target(rel, d.name, kind + " (by dir)", d))
@@ -189,11 +234,12 @@ XCODE_TARGET = re.compile(
 
 def xcode_targets(pbxproj: Path) -> list[Target]:
     rel = pbxproj.parent.relative_to(ROOT).as_posix()
-    sdk = "iOS" if "IPHONEOS_DEPLOYMENT_TARGET" in pbxproj.read_text(errors="replace") and (
+    text = pbxproj.read_text(errors="replace")
+    sdk = "iOS" if "IPHONEOS_DEPLOYMENT_TARGET" in text and (
         "ios" in rel.lower() or "Keyboard" in rel
     ) else "macOS"
     out = []
-    for m in XCODE_TARGET.finditer(pbxproj.read_text(errors="replace")):
+    for m in XCODE_TARGET.finditer(text):
         kind = m.group("type").removeprefix("com.apple.product-type.")
         t = Target(rel, m.group("name"), f"xcode {kind}", None, MAC)
         t.reasons.append(f"Xcode {sdk} {kind}")
@@ -210,7 +256,7 @@ APPLE_C_HEADER = re.compile(
 
 
 def scan_c_sources(t: Target) -> None:
-    files = [p for p in sorted(t.src.rglob("*")) if p.suffix in {".c", ".h", ".m", ".mm", ".cpp", ".cc"}]
+    files = _walk_suffixes(t.src, (".c", ".h", ".m", ".mm", ".cpp", ".cc"))
     objc = sorted({p.suffix for p in files if p.suffix in {".m", ".mm"}})
     headers = sorted({m.group(1).rstrip("/-") for p in files for m in APPLE_C_HEADER.finditer(p.read_text(errors="replace"))})
     if objc or headers:
@@ -229,9 +275,7 @@ def scan_sources(t: Target, local_modules: set[str]) -> None:
         t.level = SHIMS
         t.reasons.append("sources not in the repo (generated at build time)")
         return
-    files = [t.src] if t.src.is_file() else [
-        p for p in sorted(t.src.rglob("*.swift")) if not SKIP_DIRS & set(p.relative_to(t.src).parts)
-    ]
+    files = [t.src] if t.src.is_file() else _walk_suffixes(t.src, (".swift",))
     hard, soft, unknown = set(), set(), set()
     for f in files:
         stack: list[bool] = []

@@ -51,19 +51,66 @@ WORKER_PID_HELP = (f"hold until this process exits instead of the nearest {WORKE
                    "0 holds for --max-hold only")
 
 
+def _proc_ppid_and_comm(pid: int) -> tuple[int, str] | None:
+    """Read (ppid, comm) from /proc on Linux without forking ps; None if unavailable."""
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as handle:
+            data = handle.read()
+        lparen = data.find(b"(")
+        rparen = data.rfind(b")")
+        if lparen == -1 or rparen <= lparen:
+            return None
+        rest = data[rparen + 2:].split(None, 3)
+        if len(rest) < 2 or not rest[1].isdigit():
+            return None
+        ppid = int(rest[1])
+        comm = data[lparen + 1:rparen].decode("utf-8", "replace")
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as handle:
+                raw_cmd = handle.read()
+            if raw_cmd:
+                argv0 = raw_cmd.split(b"\0", 1)[0].decode("utf-8", "replace").strip()
+                if argv0:
+                    comm = argv0
+        except OSError:
+            pass
+        return ppid, comm
+    except OSError:
+        return None
+
+
 def worker_pid(start: int) -> int | None:
-    """The nearest Runner.Worker among start's ancestors, from ps."""
+    """The nearest Runner.Worker among start's ancestors (/proc on Linux, single ps table on macOS)."""
     pid = start
+    if os.path.isdir("/proc"):
+        for _ in range(64):
+            if pid <= 1:
+                return None
+            info = _proc_ppid_and_comm(pid)
+            if info is None:
+                return None
+            ppid, comm = info
+            if os.path.basename(comm) == WORKER:
+                return pid
+            pid = ppid
+        return None
+    # macOS / non-procfs: read the whole process table in one ps call instead of up to 64 forks.
+    done = subprocess.run(["ps", "-axo", "pid=,ppid=,comm="], capture_output=True, text=True)
+    table: dict[int, tuple[int, str]] = {}
+    for line in done.stdout.splitlines():
+        parts = line.split(None, 2)
+        if len(parts) == 3 and parts[0].isdigit() and parts[1].isdigit():
+            table[int(parts[0])] = (int(parts[1]), parts[2].strip())
     for _ in range(64):
         if pid <= 1:
             return None
-        done = subprocess.run(["ps", "-o", "ppid=,comm=", "-p", str(pid)], capture_output=True, text=True)
-        fields = done.stdout.strip().split(None, 1)
-        if len(fields) != 2:
+        entry = table.get(pid)
+        if entry is None:
             return None
-        if os.path.basename(fields[1]) == WORKER:
+        ppid, comm = entry
+        if os.path.basename(comm) == WORKER:
             return pid
-        pid = int(fields[0])
+        pid = ppid
     return None
 
 

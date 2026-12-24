@@ -46,28 +46,38 @@ def unzip(archive: str, dest: str) -> None:
     if os.listdir(dest):
         fail(f"{dest} is not empty")
     root = os.path.realpath(dest)
+    root_prefix = root + os.sep
+    verified_dirs = {root}
 
     def inside(path: str) -> bool:
-        return os.path.realpath(path).startswith(root + os.sep)
+        return os.path.realpath(path).startswith(root_prefix)
 
     def safe_parent(target: str) -> None:
         # Every existing directory between root and target is a real directory inside root (no link),
         # so a file or directory is never created through a link, whatever made it.
+        # Because no symlinks are created until after all files/dirs are unpacked, verified parents
+        # stay verified for the rest of the file/dir phase.
         parent = os.path.dirname(target)
+        if parent in verified_dirs:
+            return
         os.makedirs(parent, exist_ok=True)
         rel = os.path.relpath(parent, root)
         cur = root
         for part in ([] if rel == "." else rel.split(os.sep)):
             cur = os.path.join(cur, part)
+            if cur in verified_dirs:
+                continue
             if os.path.islink(cur) or not os.path.isdir(cur):
                 fail(f"archive entry {target} would be written through {cur}")
+            verified_dirs.add(cur)
         if not inside(target) and os.path.realpath(parent) != root:
             fail(f"archive entry {target} leaves the archive")
 
     links, dirs = [], []
     with zipfile.ZipFile(archive, metadata_encoding="utf-8") as zf:
-        names = {info.filename.rstrip("/") for info in zf.infolist()}
-        for info in zf.infolist():
+        infos = zf.infolist()
+        names = {info.filename.rstrip("/") for info in infos}
+        for info in infos:
             path = PurePosixPath(info.filename)
             if path.is_absolute() or ".." in path.parts or "\\" in info.filename:
                 fail(f"unsafe archive entry {info.filename!r}")
@@ -82,6 +92,7 @@ def unzip(archive: str, dest: str) -> None:
                 if os.path.islink(target):
                     fail(f"archive entry {target} would be written through a link")
                 os.makedirs(target, exist_ok=True)
+                verified_dirs.add(target)
                 dirs.append((target, stat.S_IMODE(mode) or 0o755))
             else:
                 safe_parent(target)
@@ -89,7 +100,10 @@ def unzip(archive: str, dest: str) -> None:
                 with zf.open(info) as src, os.fdopen(fd, "wb") as out:
                     while chunk := src.read(1 << 20):
                         out.write(chunk)
-                os.chmod(target, (stat.S_IMODE(mode) & 0o777) or 0o644)
+                    os.fchmod(out.fileno(), (stat.S_IMODE(mode) & 0o777) or 0o644)
+    # Symlink phase: clear verified_dirs so every symlink parent is checked live.
+    verified_dirs.clear()
+    verified_dirs.add(root)
     for target, link in links:
         if os.path.isabs(link):
             fail(f"symlink {target} -> {link} leaves the archive")
@@ -109,24 +123,41 @@ def unzip(archive: str, dest: str) -> None:
 
 def zip_app(app: str, archive: str) -> None:
     app = os.path.abspath(app.rstrip("/"))
-    parent = os.path.dirname(app)
+    root_name = os.path.basename(app)
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, strict_timestamps=False) as zf:
-        zf.write(app, os.path.relpath(app, parent))
-        for top, subdirs, files in os.walk(app):
-            subdirs.sort()
-            for name in subdirs + sorted(files):
-                path = os.path.join(top, name)
-                arcname = os.path.relpath(path, parent)
-                st = os.lstat(path)
+        zf.write(app, root_name)
+        stack = [(app, root_name)]
+        while stack:
+            top, arc_prefix = stack.pop()
+            with os.scandir(top) as it:
+                entries = list(it)
+            subdirs = []
+            files = []
+            for entry in entries:
+                st = entry.stat(follow_symlinks=False)
+                mode = st.st_mode
+                if stat.S_ISDIR(mode):
+                    subdirs.append((entry.name, entry.path, st))
+                else:
+                    files.append((entry.name, entry.path, st))
+            subdirs.sort(key=lambda row: row[0])
+            files.sort(key=lambda row: row[0])
+            for name, path, st in subdirs:
+                arcname = f"{arc_prefix}/{name}"
+                zf.write(path, arcname)
+            for name, path, st in files:
+                arcname = f"{arc_prefix}/{name}"
                 if stat.S_ISLNK(st.st_mode):
                     info = zipfile.ZipInfo(arcname, (1980, 1, 1, 0, 0, 0))
                     info.create_system = 3
                     info.external_attr = st.st_mode << 16
                     zf.writestr(info, os.readlink(path), zipfile.ZIP_STORED)
-                elif stat.S_ISDIR(st.st_mode) or stat.S_ISREG(st.st_mode):
+                elif stat.S_ISREG(st.st_mode):
                     zf.write(path, arcname)
                 else:
                     fail(f"{path} is not a file, directory or symlink")
+            for name, path, _ in reversed(subdirs):
+                stack.append((path, f"{arc_prefix}/{name}"))
 
 
 def edit_plist(path: str, edit) -> None:

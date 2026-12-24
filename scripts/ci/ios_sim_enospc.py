@@ -142,30 +142,62 @@ def volume_line(path: str, free: int, under: int) -> str:
     return f"{free >> 20} MiB free on the volume that holds {path}, under {under >> 20} MiB"
 
 
-def children(pid: int) -> list[int]:
-    """Every process under PID (children, theirs, ...), from `ps`, asked up to three times: a host out of processes
-    can refuse its fork once."""
-    out = None
-    for attempt in range(3):
-        try:
-            r = run_bounded(["ps", "-axo", "pid=,ppid="], capture_output=True, text=True, timeout=60)
-            if r.returncode == 0:
-                out = r.stdout
-                break
-        except (OSError, subprocess.SubprocessError):
-            pass
-        time.sleep(1)
-    if out is None:
-        return []
+def _proc_children_map() -> dict[int, list[int]] | None:
+    """Build ppid -> [pid, ...] directly from /proc on Linux (zero ps forks); None if /proc unavailable."""
+    if not os.path.isdir("/proc"):
+        return None
     kids: dict[int, list[int]] = {}
-    for line in out.splitlines():
-        parts = line.split()
-        if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
-            kids.setdefault(int(parts[1]), []).append(int(parts[0]))
-    found, todo = [], [pid]
+    try:
+        with os.scandir("/proc") as it:
+            for entry in it:
+                name = entry.name
+                if not name.isdigit():
+                    continue
+                try:
+                    with open(f"/proc/{name}/stat", "rb") as handle:
+                        data = handle.read()
+                except OSError:
+                    continue
+                rparen = data.rfind(b")")
+                if rparen == -1:
+                    continue
+                rest = data[rparen + 2:].split(None, 3)
+                if len(rest) >= 2 and rest[1].isdigit():
+                    kids.setdefault(int(rest[1]), []).append(int(name))
+    except OSError:
+        return None
+    return kids
+
+
+def children(pid: int) -> list[int]:
+    """Every process under PID (children, theirs, ...), from /proc on Linux else `ps` (asked up to three times:
+    a host out of processes can refuse its fork once)."""
+    kids = _proc_children_map()
+    if kids is None:
+        out = None
+        for attempt in range(3):
+            try:
+                r = run_bounded(["ps", "-axo", "pid=,ppid="], capture_output=True, text=True, timeout=60)
+                if r.returncode == 0:
+                    out = r.stdout
+                    break
+            except (OSError, subprocess.SubprocessError):
+                pass
+            time.sleep(1)
+        if out is None:
+            return []
+        kids = {}
+        for line in out.splitlines():
+            parts = line.split()
+            if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
+                kids.setdefault(int(parts[1]), []).append(int(parts[0]))
+    found: list[int] = []
+    seen: set[int] = set()
+    todo = [pid]
     while todo:
-        for c in kids.get(todo.pop(), []):
-            if c not in found:
+        for c in kids.get(todo.pop(), ()):
+            if c not in seen:
+                seen.add(c)
                 found.append(c)
                 todo.append(c)
     return found

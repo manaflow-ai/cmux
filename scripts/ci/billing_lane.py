@@ -224,15 +224,27 @@ def storekit_target(root: Path = ROOT) -> tuple[str, str]:
     app = root / "cmux-next-ios"
     if not app.is_dir():
         return "", ""
-    for directory, subdirs, _ in os.walk(app):
-        subdirs[:] = sorted(d for d in subdirs if not d.startswith(".") and d not in ("node_modules", "target"))
-        if Path(directory).name != STOREKIT_TARGET:
+    # Iterative os.scandir in sorted order (pruning hidden, node_modules, target before descending).
+    stack = [os.fspath(app)]
+    while stack:
+        directory = stack.pop()
+        if os.path.basename(directory) == STOREKIT_TARGET:
+            for parent in Path(directory).parents:
+                if (parent / "Package.swift").is_file():
+                    return "package", parent.relative_to(root).as_posix()
+                if parent == app:
+                    break
+        try:
+            with os.scandir(directory) as it:
+                subdirs = sorted(
+                    entry.path for entry in it
+                    if not entry.name.startswith(".") and entry.name not in ("node_modules", "target")
+                    and entry.is_dir(follow_symlinks=False)
+                )
+        except OSError:
             continue
-        for parent in Path(directory).parents:
-            if (parent / "Package.swift").is_file():
-                return "package", parent.relative_to(root).as_posix()
-            if parent == app:
-                break
+        for sub in reversed(subdirs):
+            stack.append(sub)
     if declares_storekit_target(app / "project.yml"):
         return "project", "cmux-next-ios"
     return "", ""
@@ -292,33 +304,57 @@ def route() -> int:
 
 
 def _candidate_tests(web: Path) -> list[Path]:
-    found = []
-    for directory, subdirs, files in os.walk(web):
-        subdirs[:] = sorted(d for d in subdirs if d != "node_modules" and not d.startswith("."))
-        for name in files:
-            if TEST_FILE.search(name):
-                found.append(Path(directory) / name)
+    found: list[Path] = []
+    stack = [os.fspath(web)]
+    while stack:
+        directory = stack.pop()
+        try:
+            with os.scandir(directory) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            if name != "node_modules" and not name.startswith("."):
+                                stack.append(entry.path)
+                            continue
+                    except OSError:
+                        continue
+                    if TEST_FILE.search(name):
+                        found.append(Path(entry.path))
+        except OSError:
+            continue
     return sorted(found)
 
 
-def is_billing_test(path: Path, web: Path = WEB) -> bool:
+def is_billing_test(path: Path, web: Path = WEB, *, text: str | None = None) -> bool:
     relative = path.relative_to(web).as_posix()
     if any(_compiled(glob).match(path.name) for glob in TEST_NAME_GLOBS):
         return True
     if matches(f"web/{relative}", WEB_PATTERNS) and not relative.startswith("tests/"):
         # A test that lives inside a billing module directory.
         return True
-    return bool(BILLING_IMPORT.search(path.read_text(encoding="utf-8", errors="ignore")))
+    body = path.read_text(encoding="utf-8", errors="ignore") if text is None else text
+    return bool(BILLING_IMPORT.search(body))
 
 
 def web_tests(db_only: bool = False, web: Path = WEB) -> list[str]:
     selected = []
     for path in _candidate_tests(web):
-        if not is_billing_test(path, web):
-            continue
-        if db_only and DB_GATE not in path.read_text(encoding="utf-8", errors="ignore"):
-            continue
-        selected.append("./" + path.relative_to(web).as_posix())
+        relative = path.relative_to(web).as_posix()
+        by_name = (
+            any(_compiled(glob).match(path.name) for glob in TEST_NAME_GLOBS)
+            or (matches(f"web/{relative}", WEB_PATTERNS) and not relative.startswith("tests/"))
+        )
+        if by_name:
+            if db_only and DB_GATE not in path.read_text(encoding="utf-8", errors="ignore"):
+                continue
+        else:
+            body = path.read_text(encoding="utf-8", errors="ignore")
+            if not BILLING_IMPORT.search(body):
+                continue
+            if db_only and DB_GATE not in body:
+                continue
+        selected.append("./" + relative)
     return selected
 
 
