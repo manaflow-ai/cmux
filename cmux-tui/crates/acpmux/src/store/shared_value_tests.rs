@@ -142,3 +142,43 @@ fn bookkeeping_is_bounded_and_does_not_retain_catalogs() {
     pool.intern(Value::Null, u64::MAX);
     assert_eq!(pool.0.len(), 1);
 }
+
+#[test]
+fn compact_json_round_trips_and_canonicalizes_across_serde_paths() {
+    let raw = json!({
+        "categories": [{"id": "system", "kind": "used", "name": "System", "tokens": 1200}],
+        "skills": [{"name": "a", "tokens": 50}, {"name": "b", "tokens": 75}],
+        "totalTokens": 1325,
+        "maxTokens": 200_000,
+    });
+    let from_val = CompactJson::from(raw.clone());
+    let from_json_value: CompactJson = serde_json::from_value(raw.clone()).unwrap();
+    let from_pretty: CompactJson =
+        serde_json::from_str(r#"{ "maxTokens": 200000, "totalTokens": 1325, "skills": [{"tokens": 50, "name": "a"}, {"tokens": 75, "name": "b"}], "categories": [{"tokens": 1200, "name": "System", "kind": "used", "id": "system"}] }"#)
+            .unwrap();
+    assert_eq!(from_val, from_json_value);
+    assert_eq!(from_val, from_pretty);
+    assert_eq!(from_val.to_value(), raw);
+    assert_eq!(serde_json::to_value(&from_val).unwrap(), raw);
+    let wire = serde_json::to_string(&from_val).unwrap();
+    assert_eq!(wire, from_val.as_str());
+    let cloned = from_val.clone();
+    assert!(Arc::ptr_eq(&from_val.0, &cloned.0));
+}
+
+#[test]
+fn compact_json_does_not_evict_shared_catalogs() {
+    let catalog_raw = json!([{"id": "compact-json-test-catalog", "options": ["x", "y"]}]);
+    let first: SharedValue = serde_json::from_value(catalog_raw.clone()).unwrap();
+    // Creating more unique CompactJson payloads than INTERN_SLOTS must never touch CATALOGS.
+    let kept: Vec<CompactJson> = (0..(INTERN_SLOTS + 64))
+        .map(|i| {
+            CompactJson::from(
+                json!({"totalTokens": i, "skills": [{"name": format!("s{i}"), "tokens": i}]}),
+            )
+        })
+        .collect();
+    let second: SharedValue = serde_json::from_value(catalog_raw).unwrap();
+    assert!(first.shares(&second), "CompactJson must not evict shared catalogs from CATALOGS");
+    assert_eq!(kept.len(), INTERN_SLOTS + 64);
+}
