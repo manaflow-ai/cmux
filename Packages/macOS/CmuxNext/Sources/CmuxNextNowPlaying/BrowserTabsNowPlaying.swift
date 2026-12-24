@@ -14,6 +14,7 @@ import CmuxNextWakeups
 public final class BrowserTabsNowPlaying: NowPlayingSource {
     @ObservationIgnored private let labels: SidebarNowPlaying.Labels
     @ObservationIgnored private var sessions: () -> [NowPlayingSession] = { [] }
+    @ObservationIgnored private var tabURL: @MainActor (BrowserTabID) -> URL? = { _ in nil }
     @ObservationIgnored private var sendMedia: @MainActor (BrowserTabID, BrowserMediaCommand) async -> Void = { _, _ in }
     @ObservationIgnored private var fetchArtwork: @MainActor (BrowserTabID, URL) async -> NSImage? = { _, _ in nil }
     /// `media.pictureInPicture.enabled`: off, the card offers no Picture in Picture and its button does nothing.
@@ -42,9 +43,11 @@ public final class BrowserTabsNowPlaying: NowPlayingSource {
 
     /// Follows these tabs: the media sessions in either engine, plus media command and artwork fetch hooks.
     public func follow(sessions: @escaping () -> [NowPlayingSession],
+                       tabURL: @escaping @MainActor (BrowserTabID) -> URL?,
                        sendMedia: @escaping @MainActor (BrowserTabID, BrowserMediaCommand) async -> Void,
                        fetchArtwork: @escaping @MainActor (BrowserTabID, URL) async -> NSImage?) {
         self.sessions = sessions
+        self.tabURL = tabURL
         self.sendMedia = sendMedia
         self.fetchArtwork = fetchArtwork
         generation &+= 1
@@ -59,7 +62,7 @@ public final class BrowserTabsNowPlaying: NowPlayingSource {
             title: media.title, artist: media.artist, artwork: artworkData(media.artworkURL, tab: shown.tab), isPlaying: media.isPlaying,
             position: media.position, duration: media.duration, rate: media.rate, positionDate: media.positionDate,
             canPrevious: media.actions.contains(.previoustrack), canNext: media.actions.contains(.nexttrack),
-            site: Self.site(browserTab(shown.tab)?.state.url),
+            site: Self.site(tabURL(shown.tab)),
             canPictureInPicture: media.canPictureInPicture && allowsPictureInPicture(),
             isPictureInPicture: media.isPictureInPicture,
             canReveal: onRevealTab != nil,

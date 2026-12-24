@@ -77,7 +77,7 @@ import Testing
         let tab = MockBrowserEngine(kind: .cef).makeMockTab(BrowserTabConfiguration(initialURL: URL(string: "https://music.youtube.com/watch?v=1")))
         let media = BrowserMediaState(title: "day by day", artist: "gothcandy", isPlaying: true, isVideo: false, canPictureInPicture: false)
         let source = BrowserTabsNowPlaying(labels: SidebarNowPlaying.Labels(play: BrowserMediaStrings.play, pause: BrowserMediaStrings.pause, previous: BrowserMediaStrings.previous, next: BrowserMediaStrings.next, pictureInPicture: BrowserMediaStrings.pictureInPicture, exitPictureInPicture: BrowserMediaStrings.exitPictureInPicture, reveal: BrowserMediaStrings.goToTab))
-        source.follow(sessions: { [NowPlayingSession(tab: tab.id, media: media)] }, sendMedia: { _, cmd in await tab.media(cmd) }, fetchArtwork: { _, url in await tab.fetchFavicon(url) })
+        source.follow(sessions: { [NowPlayingSession(tab: tab.id, media: media)] }, tabURL: { _ in tab.state.url }, sendMedia: { _, cmd in await tab.media(cmd) }, fetchArtwork: { _, url in await tab.fetchFavicon(url) })
 
         #expect(source.nowPlaying?.canPictureInPicture == false)
         source.perform(.pictureInPicture)
@@ -95,7 +95,7 @@ import Testing
         let media = BrowserMediaState(title: "day by day", artist: "gothcandy", isPlaying: true, position: 30, duration: 180)
         var revealedTab: BrowserTabID?
         let source = BrowserTabsNowPlaying(labels: SidebarNowPlaying.Labels(play: BrowserMediaStrings.play, pause: BrowserMediaStrings.pause, previous: BrowserMediaStrings.previous, next: BrowserMediaStrings.next, pictureInPicture: BrowserMediaStrings.pictureInPicture, exitPictureInPicture: BrowserMediaStrings.exitPictureInPicture, reveal: BrowserMediaStrings.goToTab))
-        source.follow(sessions: { [NowPlayingSession(tab: tab.id, media: media)] }, sendMedia: { _, cmd in await tab.media(cmd) }, fetchArtwork: { _, url in await tab.fetchFavicon(url) })
+        source.follow(sessions: { [NowPlayingSession(tab: tab.id, media: media)] }, tabURL: { _ in tab.state.url }, sendMedia: { _, cmd in await tab.media(cmd) }, fetchArtwork: { _, url in await tab.fetchFavicon(url) })
         source.onRevealTab = { revealedTab = $0 }
 
         let shown = try #require(source.nowPlaying)
