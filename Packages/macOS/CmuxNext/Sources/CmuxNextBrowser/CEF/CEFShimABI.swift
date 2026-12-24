@@ -18,7 +18,7 @@ nonisolated enum CEFShimABI {
     }
 
     static func bundledIdentity(in bundle: Bundle) -> String? {
-        PackedBundleResource.data(forResource: resourceName, withExtension: "h", in: bundle).map(identity(of:))
+        PackedBundleResource(bundle: bundle).data(forResource: resourceName, withExtension: "h").map(identity(of:))
     }
 
     /// 64 lowercase hex digits, as `shasum -a 256` prints them.

@@ -70,7 +70,7 @@ nonisolated enum TopLevelDomains {
     private static let all: Set<String> = load(in: .module)
 
     static func load(in bundle: Bundle) -> Set<String> {
-        guard let contents = PackedBundleResource.string(forResource: "TopLevelDomains", withExtension: "txt", in: bundle) else {
+        guard let contents = PackedBundleResource(bundle: bundle).string(forResource: "TopLevelDomains", withExtension: "txt") else {
             return []
         }
         return Set(contents.split(whereSeparator: \.isNewline).lazy

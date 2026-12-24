@@ -52,12 +52,13 @@ import Testing
         ])
         defer { try? FileManager.default.removeItem(at: root) }
 
-        let url = PackedBundleResource.url(forResource: "BrowserDesignModeRuntime", withExtension: "js", in: bundle)
-        let design = BrowserDesignModeScript(resourceURL: url)
+        let reader = PackedBundleResource(bundle: bundle)
+        let url = reader.url(forResource: "BrowserDesignModeRuntime", withExtension: "js")
+        let design = BrowserDesignModeScript(resourceURL: url, reader: reader)
         #expect(try design.runtime() == String(decoding: script, as: UTF8.self))
 
-        let badURL = PackedBundleResource.url(forResource: "corrupt", withExtension: "js", in: bundle)
-        let badDesign = BrowserDesignModeScript(resourceURL: badURL)
+        let badURL = reader.url(forResource: "corrupt", withExtension: "js")
+        let badDesign = BrowserDesignModeScript(resourceURL: badURL, reader: reader)
         #expect(throws: (any Error).self) { _ = try badDesign.runtime() }
     }
 

@@ -10,18 +10,23 @@ public nonisolated struct BrowserDesignModeScript: Sendable {
     public static let chromiumBinding = "cmuxDesignModePost"
 
     private let resourceURL: URL?
+    private let reader: PackedBundleResource
 
     public init() {
-        self.init(resourceURL: PackedBundleResource.url(forResource: "BrowserDesignModeRuntime", withExtension: "js"))
+        let reader = PackedBundleResource()
+        self.init(resourceURL: reader.url(forResource: "BrowserDesignModeRuntime", withExtension: "js"), reader: reader)
     }
 
-    init(resourceURL: URL?) { self.resourceURL = resourceURL }
+    init(resourceURL: URL?, reader: PackedBundleResource = PackedBundleResource()) {
+        self.resourceURL = resourceURL
+        self.reader = reader
+    }
 
     /// The runtime's source.
     /// - Throws: A Cocoa file error when the bundled resource is missing or unreadable.
     public func runtime() throws -> String {
         guard let resourceURL else { throw CocoaError(.fileNoSuchFile) }
-        let bytes = try PackedBundleResource.data(at: resourceURL)
+        let bytes = try reader.data(at: resourceURL)
         guard let text = String(data: bytes, encoding: .utf8) else { throw CocoaError(.fileReadCorruptFile) }
         return text
     }

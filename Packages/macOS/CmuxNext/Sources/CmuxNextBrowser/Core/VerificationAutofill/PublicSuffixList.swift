@@ -49,7 +49,7 @@ public nonisolated struct PublicSuffixList: Sendable {
     }
 
     static func bundled(in bundle: Bundle) -> PublicSuffixList? {
-        guard let text = PackedBundleResource.string(forResource: "PublicSuffixList", withExtension: "dat", in: bundle) else {
+        guard let text = PackedBundleResource(bundle: bundle).string(forResource: "PublicSuffixList", withExtension: "dat") else {
             return nil
         }
         return PublicSuffixList(listText: text)
