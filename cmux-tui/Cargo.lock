@@ -133,6 +133,7 @@ dependencies = [
  "memchr",
  "mimalloc",
  "notify",
+ "parking_lot",
  "plist",
  "png",
  "proc-macro2",
