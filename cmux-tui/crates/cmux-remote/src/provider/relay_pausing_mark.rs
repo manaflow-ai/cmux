@@ -174,7 +174,7 @@ mod linux_watch {
     }
 
     fn scan_events(bytes: &[u8], target: &[u8]) -> Result<bool> {
-        let hdr = std::mem::size_of::<libc::inotify_event>();
+        let hdr = size_of::<libc::inotify_event>();
         let mut off = 0usize;
         let mut matched = false;
         while let Some(name_start) = off.checked_add(hdr) {
@@ -208,7 +208,7 @@ mod linux_watch {
     pub(super) async fn watch<F, Fut>(path: PathBuf, fallback_poll: Duration, mut on_pause: F)
     where
         F: FnMut() -> Fut,
-        Fut: std::future::Future<Output = ()>,
+        Fut: Future<Output = ()>,
     {
         let mut watch = MarkWatch::starting_at(mark_at(&path));
         let mut inotify = InotifyWatch::new(&path)

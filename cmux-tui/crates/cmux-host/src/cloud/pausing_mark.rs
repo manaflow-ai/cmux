@@ -166,7 +166,7 @@ pub(super) mod linux_watch {
     }
 
     fn scan_events(bytes: &[u8], target: &[u8]) -> Result<bool> {
-        let hdr = std::mem::size_of::<libc::inotify_event>();
+        let hdr = size_of::<libc::inotify_event>();
         let mut off = 0usize;
         let mut matched = false;
         while let Some(name_start) = off.checked_add(hdr) {
