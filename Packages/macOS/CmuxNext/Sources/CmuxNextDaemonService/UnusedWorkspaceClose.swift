@@ -1,7 +1,8 @@
 import CmuxNextDaemon
 
 /// Closes a workspace a failed or cut-off import left half made, unless the person already works in it.
-public enum UnusedWorkspaceClose {
+public struct UnusedWorkspaceClose {
+    public init() {}
     /// Closes the workspace `id` of `daemon` with its terminals, unless a command or an agent runs in one of them.
     ///
     /// After a reconnect the store may not know yet what runs. So it first catches up with the daemon, and a
