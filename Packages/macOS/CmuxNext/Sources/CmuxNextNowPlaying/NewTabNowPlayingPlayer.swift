@@ -6,8 +6,8 @@ public nonisolated struct NewTabNowPlayingTrack: Hashable, Sendable {
     public var artist: String
     public var artwork: String?
     public var isPlaying: Bool
-    public var position: TimeInterval
-    public var duration: TimeInterval
+    public var position: TimeInterval?
+    public var duration: TimeInterval?
     public var rate: Double
     public var positionDate: Date
     public var canPrevious: Bool
@@ -16,7 +16,7 @@ public nonisolated struct NewTabNowPlayingTrack: Hashable, Sendable {
     public var source: String?
 
     public init(title: String, artist: String, artwork: String? = nil, isPlaying: Bool,
-                position: TimeInterval, duration: TimeInterval, rate: Double, positionDate: Date,
+                position: TimeInterval?, duration: TimeInterval?, rate: Double, positionDate: Date,
                 canPrevious: Bool, canNext: Bool, labels: [String: String], source: String? = nil) {
         self.title = title; self.artist = artist; self.artwork = artwork; self.isPlaying = isPlaying
         self.position = position; self.duration = duration; self.rate = rate; self.positionDate = positionDate
