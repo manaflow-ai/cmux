@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51654394934",
+  "recorded_at": "2026-12-24T19:56:04Z",
+  "reason": "cmux-tui be6e24a7c51b changes the image's cmux-tui (pinned c554512c6f5c)",
+  "dry_run": false,
+  "cmux_tui": "be6e24a7c51b2f8c8baef5b5c3b65e26c4d32330",
+  "fixes": [
+    {
+      "sha": "004fa73b2110b6ec4fe0a7ada808a16efa47b98c",
+      "mergedAt": "2026-12-24T19:10:18Z",
+      "subject": "perf(cmux-customize): eliminate redundant stat syscalls and per-entry allocs in tree scan, doctor, and store prune (#88528)"
+    },
+    {
+      "sha": "c2efed586fa688f7e626f753c9d8d7cfe1dcfe54",
+      "mergedAt": "2026-12-24T11:06:19-08:00",
+      "subject": "perf(acpmux): back off granted share-host readiness probes, skip unchanged helper writes, and park unused carrier key_check timer (#88526)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-24T19:56:04Z",
+    "snapshot_id": "sh-8f19c3f551eb4014a0a647bca8a2d811",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51654394934): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "96cb13d337e9cf3fcb63c075eb9cf44924197082",
+    "image": "cloud-native-auto-be6e24a7-51654394934-1",
+    "revision": "ci-51654394934-1",
+    "at": "2026-12-24T19:56:04Z"
+  },
+  "rolled_back": false
+}
