@@ -5,6 +5,7 @@ import CmuxNextDesign
 @testable import CmuxNextApp
 @testable import CmuxNextDaemon
 @testable import CmuxNextSidebar
+import CmuxNextTestSupport
 import Foundation
 import Testing
 
@@ -16,7 +17,7 @@ import Testing
 /// title or activity change runs) must still show the change; after it the change is gone and the refusal HUD
 /// says why. Group Delete only patched the model: the next recompute drew the group again until the daemon's
 /// delete came back, and a failed save went back without a word.
-@MainActor @Suite(.serialized)
+@MainActor @Suite(.serialized, .closesItsWindows)
 struct SidebarOptimisticSaveTests {
     final class Notices {
         var shown: [String] = []
@@ -179,7 +180,7 @@ struct SidebarOptimisticSaveTests {
 /// drew a group's name, color and icon, and a new group, from the confirmed records only, so Rename, a color and
 /// New Group showed at the daemon's echo. The document is `SidebarGroupDragRailTests.document`; its remote never
 /// answers, or refuses every change.
-@MainActor @Suite(.serialized)
+@MainActor @Suite(.serialized, .closesItsWindows)
 struct SidebarDocOptimisticGroupTests {
     @MainActor final class Remote: SidebarDocRemote {
         struct Refused: Error {}
