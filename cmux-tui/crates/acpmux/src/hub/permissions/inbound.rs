@@ -9,6 +9,23 @@ use super::*;
 const BROKEN_ANSWER_BOUND: std::time::Duration = std::time::Duration::from_secs(20);
 
 impl Session {
+    /// Installs `child` into `slot` (`session.child`) and records its generation so late exits
+    /// from replaced children remain fenced even if `child` later detaches.
+    pub(in crate::hub) fn set_child(
+        &self,
+        slot: &mut Option<Arc<ChildAgent>>,
+        child: Arc<ChildAgent>,
+    ) {
+        self.floor.installed_child_generation.store(child.generation, Ordering::SeqCst);
+        *slot = Some(child);
+    }
+
+    /// Locks `session.child` and installs `child` via [`Session::set_child`].
+    pub(in crate::hub) async fn install_child(&self, child: Arc<ChildAgent>) {
+        let mut slot = self.child.lock().await;
+        self.set_child(&mut slot, child);
+    }
+
     /// Check the incarnation and the exact Stop before dispatching
     /// any request, including one held across a link handoff.
     pub(super) async fn request_child(
@@ -390,83 +407,115 @@ impl Hub {
                         });
                     }
                 }
-                Inbound::Exited { pid, code, host_seq } => {
-                    {
+                Inbound::Exited { agent, pid, code, host_seq } => {
+                    let rate_limit_exit = {
                         let mut slot = session.child.lock().await;
-                        // A late exit from a process that was already replaced
-                        // must not detach the new one.
-                        if slot.as_ref().is_some_and(|c| c.pid != pid) {
+                        // A late exit from a process that was already replaced must not detach
+                        // or wipe the new one (even if both share `pid: None` as hosted/in-process
+                        // agents, or the replacement child has already detached).
+                        let stale = match slot.as_ref() {
+                            Some(c) => c.generation != agent || c.pid != pid,
+                            None => {
+                                let installed =
+                                    session.floor.installed_child_generation.load(Ordering::SeqCst);
+                                installed != 0 && installed != agent
+                            }
+                        };
+                        if stale {
                             continue;
                         }
                         #[cfg(unix)]
                         crate::agent::copilot_auth::remove_legacy_session(&session.id);
                         *slot = None;
-                    }
+                        // Hold `session.child` across all synchronous exit teardown so no
+                        // replacement child can be installed before teardown finishes and have
+                        // its live grants, permissions, processes, subagents, loop goal, or
+                        // turn state wiped. Every call in this block is synchronous (only
+                        // leaf sync locks / journal appends; no `.await`).
+                        self.cancel_pending_permissions(&session);
+                        self.revoke_permission_chat(&session);
+                        // A new agent holds no grant and no undeclared mode.
+                        session.floor.harness_grant.store(false, Ordering::SeqCst);
+                        session.floor.unsandboxed.store(false, Ordering::SeqCst);
+                        *session.floor.undeclared_mode.lock().unwrap_or_else(|e| e.into_inner()) =
+                            None;
+                        session
+                            .floor
+                            .asked_options
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .clear();
+                        // Its background processes ended with it (`processes.rs`).
+                        self.processes_lost(&session, processes::HARNESS_EXIT);
+                        // So did its background subagents (`work_below.rs`).
+                        self.end_background_subagents(&session);
+                        // And its loops, also when a forced Stop dropped its own clear (`loop_goal.rs`).
+                        self.end_loop_goal(&session);
+                        // And a turn it ran on its own: its line ends here, as a hosted agent's does on
+                        // the host's exit (`tap.rs`), so a direct agent's never spins on in the pane
+                        // (`background_turn.rs`). One the host's exit ended already is no second record.
+                        session.harness_turn.store(false, Ordering::SeqCst);
+                        self.end_background_turn(&session, "exit");
+                        // The idle exit marked it before it ended the harness (`idle.rs`); a stop clears the mark.
+                        let hibernating = session.hibernated_at.load(Ordering::SeqCst) != 0
+                            && session.status() != SessionStatus::Closed;
+                        let intentional = hibernating
+                            || matches!(
+                                session.status(),
+                                SessionStatus::Idle | SessionStatus::Closed
+                            );
+                        // This process's line, taken at every exit so the next process starts with none.
+                        let last =
+                            session.exit_line.lock().unwrap_or_else(|e| e.into_inner()).take();
+                        // An agent host's exit was logged before its ack.
+                        if host_seq.is_none() {
+                            self.append(
+                                &session,
+                                "mux",
+                                if intentional { "stopped" } else { "exited" },
+                                if hibernating {
+                                    json!({"code": code, "hibernated": true})
+                                } else if intentional {
+                                    json!({"code": code})
+                                } else {
+                                    // Its stderr was queued before its exit (`agent.rs`): the line is
+                                    // what it said last since its last good turn (`exit_reason.rs`).
+                                    super::exit_reason::exited_data(code, last.as_deref())
+                                },
+                            );
+                        }
+                        if !intentional {
+                            self.set_status(&session, NotWaiting::Disconnected);
+                            // The agent's next prompt says its process ended on its own, not that the
+                            // person stopped it (`cut_cause.rs`), unless the person was stopping it.
+                            if !session
+                                .turn()
+                                .is_some_and(|t| super::cancel::is_stopping(&session, &t.turn_id))
+                            {
+                                let cause = super::cut_cause::harness_exited(code, last.as_deref());
+                                super::cut_cause::set_unless_said(&session, cause);
+                            }
+                            // Quit on the account's limit: held until its reset, then started
+                            // again with no prompt (`rate_hold.rs` `hold_at_exit`).
+                            // This process's own line (`exit_line`), not `stderr_tail`, which still
+                            // holds a 429 an earlier turn retried past.
+                            last.filter(|l| super::exit_reason::exit_cause(l) == "rate_limit").map(
+                                |line| {
+                                    (
+                                        line,
+                                        session.status_changes.load(Ordering::SeqCst),
+                                        session.stops.load(Ordering::SeqCst),
+                                    )
+                                },
+                            )
+                        } else {
+                            None
+                        }
+                    };
                     // Its host ends next: the rows' view follows it to its death (`host_view.rs`).
                     self.hosts_changed(Some(&session.id));
-                    self.cancel_pending_permissions(&session);
-                    self.revoke_permission_chat(&session);
-                    // A new agent holds no grant and no undeclared mode.
-                    session.floor.harness_grant.store(false, Ordering::SeqCst);
-                    session.floor.unsandboxed.store(false, Ordering::SeqCst);
-                    *session.floor.undeclared_mode.lock().unwrap_or_else(|e| e.into_inner()) = None;
-                    session.floor.asked_options.lock().unwrap_or_else(|e| e.into_inner()).clear();
-                    // Its background processes ended with it (`processes.rs`).
-                    self.processes_lost(&session, processes::HARNESS_EXIT);
-                    // So did its background subagents (`work_below.rs`).
-                    self.end_background_subagents(&session);
-                    // And its loops, also when a forced Stop dropped its own clear (`loop_goal.rs`).
-                    self.end_loop_goal(&session);
-                    // And a turn it ran on its own: its line ends here, as a hosted agent's does on
-                    // the host's exit (`tap.rs`), so a direct agent's never spins on in the pane
-                    // (`background_turn.rs`). One the host's exit ended already is no second record.
-                    session.harness_turn.store(false, Ordering::SeqCst);
-                    self.end_background_turn(&session, "exit");
-                    // The idle exit marked it before it ended the harness (`idle.rs`); a stop clears the mark.
-                    let hibernating = session.hibernated_at.load(Ordering::SeqCst) != 0
-                        && session.status() != SessionStatus::Closed;
-                    let intentional = hibernating
-                        || matches!(session.status(), SessionStatus::Idle | SessionStatus::Closed);
-                    // This process's line, taken at every exit so the next process starts with none.
-                    let last = session.exit_line.lock().unwrap_or_else(|e| e.into_inner()).take();
-                    // An agent host's exit was logged before its ack.
-                    if host_seq.is_none() {
-                        self.append(
-                            &session,
-                            "mux",
-                            if intentional { "stopped" } else { "exited" },
-                            if hibernating {
-                                json!({"code": code, "hibernated": true})
-                            } else if intentional {
-                                json!({"code": code})
-                            } else {
-                                // Its stderr was queued before its exit (`agent.rs`): the line is
-                                // what it said last since its last good turn (`exit_reason.rs`).
-                                super::exit_reason::exited_data(code, last.as_deref())
-                            },
-                        );
-                    }
-                    if !intentional {
-                        self.set_status(&session, NotWaiting::Disconnected);
-                        // The agent's next prompt says its process ended on its own, not that the
-                        // person stopped it (`cut_cause.rs`), unless the person was stopping it.
-                        if !session
-                            .turn()
-                            .is_some_and(|t| super::cancel::is_stopping(&session, &t.turn_id))
-                        {
-                            let cause = super::cut_cause::harness_exited(code, last.as_deref());
-                            super::cut_cause::set_unless_said(&session, cause);
-                        }
-                        // Quit on the account's limit: held until its reset, then started
-                        // again with no prompt (`rate_hold.rs` `hold_at_exit`).
-                        // This process's own line (`exit_line`), not `stderr_tail`, which still
-                        // holds a 429 an earlier turn retried past.
-                        let limit = last
-                            .as_deref()
-                            .filter(|l| super::exit_reason::exit_cause(l) == "rate_limit");
-                        if let Some(line) = limit {
-                            self.hold_at_exit(&session, line).await;
-                        }
+                    if let Some((line, status_changes, stops)) = rate_limit_exit {
+                        self.hold_at_exit(&session, &line, agent, status_changes, stops).await;
                     }
                 }
             }
@@ -736,3 +785,7 @@ mod stopped_request_tests {
         hub.shutdown_all().await;
     }
 }
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "inbound_exited_race_tests.rs"]
+mod exited_race_tests;

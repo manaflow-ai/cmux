@@ -1,0 +1,17 @@
+# Migrated pure-tree Linux unit suite into ci/steps.d (YAML-Exodus Slice 32).
+[step.analyze-ios-network-log-unit]
+job = "linux"
+reads_diff = false
+tier = "pr"
+land_gate = false
+timeout = 180
+title = "iOS network log analyzer unit tests"
+about = "unit tests for scripts/analyze-ios-network-log.py"
+needs = []
+inputs = [
+  "ci/steps.d/analyze-ios-network-log-unit.toml",
+  "scripts/analyze-ios-network-log.py",
+  "scripts/tests/test_analyze_ios_network_log.py",
+]
+ignore = ["**/*.md"]
+run = "python3 -m unittest scripts/tests/test_analyze_ios_network_log.py"

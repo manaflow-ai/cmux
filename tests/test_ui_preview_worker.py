@@ -450,6 +450,9 @@ class FakeWorker(w.Worker):
     def ensure_tree(self, tree, sparse, sha):
         self.checked_out = sha
 
+    def tree_sha(self):
+        return self.checked_out
+
     def build_shell(self, cold=False):
         pass
 
@@ -478,7 +481,7 @@ class HeavyHostTests(unittest.TestCase):
     def test_shoot_product_requests_and_keeps_both_appearances(self):
         with tempfile.TemporaryDirectory() as tmp:
             worker = w.Worker(Path(tmp) / "state", None, None, None, host="t")
-            worker.shell_binary = lambda product: Path("/bin/cmux-ui-layer")
+            worker.shell_binary = lambda product: Path("/bin/sh")
             out = Path(tmp) / "out"
             receipt = {"shots": [
                 {"scene": "tabs", "appearance": "light", "files": ["tabs-light.png"]},

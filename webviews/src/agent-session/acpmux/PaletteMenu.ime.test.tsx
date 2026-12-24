@@ -176,6 +176,23 @@ test("palette sections and search use actual Japanese translations", async () =>
   expect(sections.map((section) => section.title)).toEqual(["ツール", "アプリ", "セッション", "開いているタブ"]);
 });
 
+test("registry palette sections name the highlighted Return action", () => {
+  const sections = paletteSections(
+    () => {},
+    translate,
+    ["tools", "apps", "sessions", "tabs"].map((section) => ({
+      id: section,
+      section: section as "tools" | "apps" | "sessions" | "tabs",
+      name: section,
+      description: section,
+      icon: "terminal",
+      keywords: [],
+      action: { kind: "command" as const, id: section },
+    })),
+  );
+  expect(sections.map((section) => section.verb)).toEqual(["Open", "Run", "Open", "Open"]);
+});
+
 for (const button of [1, 2]) {
   test(`mouse button ${button} cannot open or dispatch the palette`, async () => {
     let picks = 0;
