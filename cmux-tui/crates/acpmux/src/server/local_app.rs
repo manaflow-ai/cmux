@@ -408,14 +408,18 @@ mod tests {
                 names_preset(&params, meta),
                 "expected names_preset=true for params={params} meta={meta:?}"
             );
-            let Err(err) = preset_by_id_only(&params, meta) else {
-                panic!("expected preset_by_id_only refusal for params={params} meta={meta:?}");
-            };
-            assert_eq!(err.code, -32602, "params={params} meta={meta:?}: {err:?}");
+            let res = preset_by_id_only(&params, meta);
             assert!(
-                err.message.contains("by its id only"),
-                "params={params} meta={meta:?}: {err:?}"
+                res.is_err(),
+                "expected preset_by_id_only refusal for params={params} meta={meta:?}"
             );
+            if let Err(err) = res {
+                assert_eq!(err.code, -32602, "params={params} meta={meta:?}: {err:?}");
+                assert!(
+                    err.message.contains("by its id only"),
+                    "params={params} meta={meta:?}: {err:?}"
+                );
+            }
         }
 
         for (params, meta) in [
@@ -424,11 +428,11 @@ mod tests {
             (json!({}), Some(&string_meta)),
         ] {
             assert!(names_preset(&params, meta));
-            if let Err(err) = preset_by_id_only(&params, meta) {
-                panic!(
-                    "unexpected refusal for clean preset params={params} meta={meta:?}: {err:?}"
-                );
-            }
+            let res = preset_by_id_only(&params, meta);
+            assert!(
+                res.is_ok(),
+                "unexpected refusal for clean preset params={params} meta={meta:?}: {res:?}"
+            );
         }
 
         for (params, meta) in [
@@ -441,9 +445,11 @@ mod tests {
                 !names_preset(&params, meta),
                 "expected names_preset=false for params={params} meta={meta:?}"
             );
-            if let Err(err) = preset_by_id_only(&params, meta) {
-                panic!("unexpected refusal for non-preset params={params} meta={meta:?}: {err:?}");
-            }
+            let res = preset_by_id_only(&params, meta);
+            assert!(
+                res.is_ok(),
+                "unexpected refusal for non-preset params={params} meta={meta:?}: {res:?}"
+            );
         }
     }
 }
