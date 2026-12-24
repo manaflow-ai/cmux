@@ -75,11 +75,7 @@ public nonisolated struct AgentPaneAddAccount: Equatable, Sendable {
             }
             let value: [String: Any]
             if let environment = await model.host.answerEnvironment(socket: socket) {
-                let data = try await environment.harness(.routeAdd, params: params)
-                guard let decoded = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                    throw AcpmuxStatusClient.Failure.rpc("_acpmux/route/add reply was not an object")
-                }
-                value = decoded
+                value = try await environment.personHarnessResult(.routeAdd, params: params)
             } else {
                 value = try await AcpmuxStatusClient.call(socketPath: socket, method: "_acpmux/route/add",
                                                           params: params, deadline: .seconds(20), detailed: true)

@@ -592,12 +592,22 @@ fn validate_contents(file: &RouteFile) -> Result<(), RouteError> {
                 .into(),
         ));
     }
-    if file.kind == RouteKind::ClaudeToken
-        && (file.secret.is_none() || file.families.as_slice() != ["claude"])
-    {
-        return Err(RouteError::BadParams(
-            "a claude-token route serves claude and needs secret (keychain:ITEM)".into(),
-        ));
+    if file.kind == RouteKind::ClaudeToken {
+        if file.secret.is_none() || file.families.as_slice() != ["claude"] {
+            return Err(RouteError::BadParams(
+                "a claude-token route serves claude and needs secret (keychain:ITEM)".into(),
+            ));
+        }
+        if file.health_url.is_some()
+            || file.anthropic_base_url.is_some()
+            || file.openai_base_url.is_some()
+            || !file.headers.is_empty()
+            || file.auth.is_some()
+        {
+            return Err(RouteError::BadParams(
+                "a claude-token route does not accept custom URLs, headers or auth".into(),
+            ));
+        }
     }
     crate::route_account::validate(file)
 }
@@ -1027,23 +1037,25 @@ pub fn add(
     let _guard = lock_route_files(dir)?;
     let mut file = file.clone();
     file.credential_instance = None;
-    if replace
-        && let Ok(previous) = find(dir, id)
-        && previous.file.kind == file.kind
-    {
-        let same_provider = previous.file.provider() == file.provider();
-        let changed_key =
-            file.kind == RouteKind::DirectApiKey && previous.file.secret != file.secret;
-        if same_provider && !changed_key {
-            file.credential_instance = previous.file.credential_instance;
+    if replace && let Ok(previous) = find(dir, id) {
+        if previous.file.kind == RouteKind::ClaudeToken && file.kind != RouteKind::ClaudeToken {
+            return Err(RouteError::BadParams("sign in with Claude Code on this machine".into()));
         }
-        if changed_key {
-            file.cloud_enabled = Some(false);
-        } else if file.kind == RouteKind::DirectApiKey
-            && file.cloud_enabled.is_none()
-            && (same_provider || previous.file.cloud_enabled == Some(false))
-        {
-            file.cloud_enabled = previous.file.cloud_enabled;
+        if previous.file.kind == file.kind {
+            let same_provider = previous.file.provider() == file.provider();
+            let changed_key =
+                file.kind == RouteKind::DirectApiKey && previous.file.secret != file.secret;
+            if same_provider && !changed_key {
+                file.credential_instance = previous.file.credential_instance;
+            }
+            if changed_key {
+                file.cloud_enabled = Some(false);
+            } else if file.kind == RouteKind::DirectApiKey
+                && file.cloud_enabled.is_none()
+                && (same_provider || previous.file.cloud_enabled == Some(false))
+            {
+                file.cloud_enabled = previous.file.cloud_enabled;
+            }
         }
     }
     write_route(dir, id, file, replace, false)

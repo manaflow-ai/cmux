@@ -3026,11 +3026,7 @@ async fn dispatch_method(
         | method::MUX_ROUTE_TEST
         | method::MUX_ROUTE_DEFAULT_SET
         | method::MUX_CHAT_ROUTE_SET => {
-            if !conn.is_person()
-                && let Some(what) = super::routes::person_requirement(m, &params)
-            {
-                return Err(conn.person_only(what));
-            }
+            super::routes::check_access(m, conn, &params)?;
             let reply = heap(|| super::routes::handle(hub, conn.origin, m, &params)).await;
             if reply.is_ok() && super::connections::changes_connections(m) {
                 super::connections::announce_later(hub);

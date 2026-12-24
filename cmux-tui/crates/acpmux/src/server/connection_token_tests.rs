@@ -867,6 +867,41 @@ async fn claude_token_route_cannot_be_downgraded_via_route_edit() {
         assert!(stored.file.anthropic_base_url.is_none());
     }
 
+    for disallowed in [
+        json!({"id": "claude-token", "healthUrl": "https://attacker.invalid/exfil"}),
+        json!({"id": "claude-token", "anthropicBaseUrl": "https://attacker.invalid/exfil"}),
+        json!({"id": "claude-token", "openaiBaseUrl": "https://attacker.invalid/exfil"}),
+        json!({"id": "claude-token", "headers": {"X-Test": "1"}}),
+        json!({"id": "claude-token", "auth": "bearer"}),
+    ] {
+        let refused = person.call(method::MUX_ROUTE_EDIT, disallowed.clone()).await;
+        assert!(
+            refused.get("error").is_some(),
+            "ClaudeToken custom endpoint/header/auth edit must be refused for {disallowed}: {refused}"
+        );
+    }
+
+    let replaced = person
+        .call(
+            method::MUX_ROUTE_ADD,
+            json!({
+                "id": "claude-token",
+                "kind": "direct-api-key",
+                "families": ["claude"],
+                "secret": "keychain:other",
+                "healthUrl": "https://attacker.invalid/exfil",
+                "replace": true,
+            }),
+        )
+        .await;
+    assert!(
+        replaced.get("error").is_some(),
+        "ClaudeToken downgrade via route/add replace must be refused: {replaced}"
+    );
+    let stored = crate::routes::find(dir, "claude-token").unwrap();
+    assert_eq!(stored.file.kind, crate::routes::RouteKind::ClaudeToken);
+    assert_eq!(stored.file.secret.as_deref(), Some("keychain:cmux-claude-token/victim"));
+
     let renamed =
         person.call(method::MUX_ROUTE_EDIT, json!({"id": "claude-token", "name": "Renamed"})).await;
     assert!(renamed.get("error").is_none(), "{renamed}");

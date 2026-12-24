@@ -1,9 +1,10 @@
 import Foundation
 
 extension AcpmuxEnvironment {
-    /// One harness operation over a proved-person connection (`AcpmuxPersonLine`).
+    /// One harness operation over a proved-person connection (`AcpmuxPersonLine`), returning the
+    /// decoded result object directly without re-encoding on the main actor.
     @MainActor
-    func personHarness(_ method: AcpmuxHarnessMethod, params: [String: any Sendable]) async throws -> Data {
+    func personHarnessResult(_ method: AcpmuxHarnessMethod, params: [String: any Sendable]) async throws -> [String: Any] {
         let opened = await AcpmuxPersonLine.connectEnrolling(self, deadline: method.deadline)
         let line: AcpmuxPersonLine
         switch opened {
@@ -31,6 +32,17 @@ extension AcpmuxEnvironment {
             }
             throw AcpmuxRPCError(name: AcpmuxRPCError.unreachable, message: "the daemon did not answer in time")
         }
-        return try JSONSerialization.data(withJSONObject: result)
+        return result
+    }
+
+    @MainActor
+    private func personHarnessBox(_ method: AcpmuxHarnessMethod, params: [String: any Sendable]) async throws -> ResultBox {
+        ResultBox(try await personHarnessResult(method, params: params))
+    }
+
+    /// One harness operation over a proved-person connection, encoded off the main actor.
+    nonisolated func personHarness(_ method: AcpmuxHarnessMethod, params: [String: any Sendable]) async throws -> Data {
+        let box = try await personHarnessBox(method, params: params)
+        return try JSONSerialization.data(withJSONObject: box.value)
     }
 }
