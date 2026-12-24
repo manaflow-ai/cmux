@@ -110,7 +110,12 @@ final class WorkspacesMetalParityUITests: XCTestCase {
             // read lb-ws42 after lifting lb-ws16, and failed the UIKit list for a row it never moved).
             let lifted = String(from.identifier.dropFirst("workspace.row.".count))
             mark("autoscroll", list, "lift \(from.identifier)")
-            let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.86))
+            // The list's visible bottom edge is the composer's top: a drop over the composer is no drop, and the
+            // UIKit list sent the row back from 0.86 of the screen (over the composer at 08fbbd85, with no scroll).
+            let composer = app.descendants(matching: .any)["workspaces.inlineComposer.field"]
+            let edgeY = composer.exists && composer.frame.minY > window.midY ? composer.frame.minY - 6 : window.minY + window.height * 0.8
+            let edge = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: window.midX, dy: edgeY))
+            note("CMUX_UI_EDGE autoscroll \(list) y=\(edgeY) composer=\(composer.exists ? composer.frame.minY : -1)")
             let gesture = Self.found[list] ?? Self.found["old"] ?? Self.gestures[0]
             from.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
                 .press(forDuration: gesture.hold, thenDragTo: edge, withVelocity: XCUIGestureVelocity(gesture.speed),
