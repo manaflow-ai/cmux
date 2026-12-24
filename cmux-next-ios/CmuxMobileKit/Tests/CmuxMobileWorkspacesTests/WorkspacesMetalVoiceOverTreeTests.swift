@@ -84,21 +84,25 @@ import UIKit
     }
 
     @Test func everyRowIsReachableAndFocusScrollsItIn() throws {
-        let (controller, list, window) = try host(rows: 200)
+        // Enough rows that some stay `pending` whatever the near window is (the full kit run at 08fbbd85 held 82 of
+        // 200 pending and read 118; run alone, every row of 200 was converted and the test passed without them).
+        let count = 600
+        let (controller, list, window) = try host(rows: count)
         defer { window.isHidden = true }
+        #expect(!controller.snapshots.pending.isEmpty, "some rows are held pending")
         let rows = elements(list).filter { $0.accessibilityLabel?.hasPrefix("agent ") == true }
-        let lastID = WorkspacesListModel.rowID("w199")
+        let lastID = WorkspacesListModel.rowID("w\(count - 1)")
         let lastItem = list.engine.item(lastID)
-        #expect(rows.count == 200, """
+        #expect(rows.count == count, """
             every row, drawn or not: \(rows.count) of \(list.accessibilityElements?.count ?? -1) elements, \
             \(elements(list).count) with words, \(list.engine.items.count) items; \
             last row: \(String(describing: lastItem?.row.content(as: WorkspacesMetalContent.self)?.body)), \
             presenter says \(lastItem.map { controller.presenter.accessibility(for: $0.row).label } ?? "no item"), \
             spoken \(controller.spokenContent(lastID)?.label ?? "nil"), closure \(controller.presenter.pendingSpoken != nil)
             """)
-        #expect(list.engine.drawnRows.count < 200)
+        #expect(list.engine.drawnRows.count < count)
         let last = try #require(rows.last)
-        #expect(last.accessibilityLabel?.hasPrefix("agent 199") == true)
+        #expect(last.accessibilityLabel?.hasPrefix("agent \(count - 1)") == true)
         #expect(last.accessibilityFrameInContainerSpace.minY > list.bounds.height, "the last row's slot is below the screen")
         let before = list.engine.offset
         last.accessibilityElementDidBecomeFocused()
