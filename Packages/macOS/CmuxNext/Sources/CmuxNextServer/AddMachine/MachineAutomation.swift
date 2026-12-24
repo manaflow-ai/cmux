@@ -48,7 +48,7 @@ extension MachineJoinLineModel.Phase {
         case .expired: return ["phase": .string("expired")]
         case let .failed(failure): return ["phase": .string("failed"), "failure": .string(String(describing: failure))]
         case let .showing(line):
-            let expiresAt = Date.ISO8601FormatStyle(includingFractionalSeconds: true).format(line.expiresAt)
+            let expiresAt = line.expiresAt.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
             return ["phase": .string("showing"), "line": .string(line.line), "joinTokenId": .string(line.joinTokenId),
                     "expiresAt": .string(expiresAt),
                     "secondsLeft": .number(Double(max(0, Int(line.expiresAt.timeIntervalSince(now).rounded(.up))))),

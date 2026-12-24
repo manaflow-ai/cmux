@@ -21,7 +21,8 @@ const paneThemeType = () => (document.documentElement.dataset.theme === "light" 
 export function usePierreCode(code: string, lang: string, unsafeCSS: string, wrap: boolean, open = false) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<PierreFile | undefined>(undefined);
-  const pool = paneHighlightPool("word-alt", isHighlighted(lang) ? lang : "text");
+  // Pierre's File ignores lineDiffType (`getFileRenderOptions`), so sharing the "none" pool with EditDiffHunks halves per-tab highlight workers and AST caches.
+  const pool = paneHighlightPool("none", isHighlighted(lang) ? lang : "text");
   const workerFailed = useSyncExternalStore(subscribeHighlightWorker, highlightWorkerFailed, () => false);
   const [painted, setPainted] = useState(false);
   // A highlight job past its budget (highlightWatchdog.ts) draws the card as plain text.

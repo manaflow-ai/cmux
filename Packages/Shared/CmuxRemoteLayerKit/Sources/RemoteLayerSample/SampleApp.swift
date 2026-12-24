@@ -15,6 +15,7 @@ import CmuxRemoteLayerKit
 // It is a v2 helper: one process serves every pane opened on it (Open Another Pane asks cmux for one more), declares
 // CMUXHelperBackground in its embedded Info.plist (Info.plist beside Package.swift), and logs its lifecycle to
 // ~/Library/Logs/cmux-helper-sample/<pid>.log (SampleLifecycleLog.swift).
+// Each pane keeps its presses, checkbox, slider and text in a file of the sample's own, named by its tab (SampleState.swift).
 
 @main
 enum SampleMain {
@@ -27,6 +28,7 @@ enum SampleMain {
         }
         if let delay = argument("--start-delay").flatMap(Double.init) { Thread.sleep(forTimeInterval: delay) }
         var panes = 0
+        let files = SampleFiles()
         weak var running: RemoteLayerHelper?
         let helper = RemoteLayerHelper(name: "Sample Helper") { open, cmux in
             panes += 1
@@ -34,7 +36,7 @@ enum SampleMain {
             func has(_ flag: String) -> Bool { flags.has(flag) }
             if has("--glass"), let glass = SampleGlass.surface(opaqueCanvas: has("--opaque-canvas")) { return glass }
             let view = SampleView(frame: NSRect(x: 0, y: 0, width: 640, height: 480))
-            view.showPane(open.id, number: panes)
+            view.showPane(open.id, number: panes, tab: open.instance)
             view.onOpenAnother = { running?.requestSurface(args: ["--from", open.id]) }
             let surface = RemoteLayerSurface(view: view)
             surface.onTheme = { view.apply($0) }
@@ -54,11 +56,16 @@ enum SampleMain {
             view.attentionRow.follow(surface)
             view.onTitle = { [weak surface] in surface?.setTitle($0) }
             view.onContent = { [weak surface] in surface?.contentDidChange() }
+            view.keep(open.instance, link: open.link.flatMap(URL.init), temporary: open.temporary, in: files)
             return surface
         }
         running = helper
         let lifecycle = SampleLifecycleLog()
         lifecycle.follow(helper)
+        helper.cleanUpTabs(saved: { files.links }, delete: { link in
+            files.delete(link)
+            lifecycle.write("tab gone \(link.absoluteString)")
+        })
         helper.run()
     }
 }
@@ -72,12 +79,14 @@ final class SampleView: NSView, NSTextFieldDelegate {
     var onContent: (() -> Void)?
     /// Asks cmux for one more pane on this same process.
     var onOpenAnother: (() -> Void)?
+    /// Saves what the pane shows (SampleState.swift).
+    var save: (() -> Void)?
     private let header = NSTextField(labelWithString: "Sample Helper")
     private let subtitle = NSTextField(labelWithString: "A separate process, drawn in this pane")
-    private let field = NSTextField(string: "")
-    private let button = NSButton(title: "Press Me", target: nil, action: nil)
-    private let checkbox = NSButton(checkboxWithTitle: "Checkbox", target: nil, action: nil)
-    private let slider = NSSlider(value: 0.5, minValue: 0, maxValue: 1, target: nil, action: nil)
+    let field = NSTextField(string: "")
+    let button = NSButton(title: "Press Me", target: nil, action: nil)
+    let checkbox = NSButton(checkboxWithTitle: "Checkbox", target: nil, action: nil)
+    let slider = NSSlider(value: 0.5, minValue: 0, maxValue: 1, target: nil, action: nil)
     private let popup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let canvas = GestureCanvas()
     private let dropZone = DropZone()
@@ -95,7 +104,7 @@ final class SampleView: NSView, NSTextFieldDelegate {
     private let logScroll = NSScrollView()
     private let textScroll = NSScrollView()
     private let textView = NSTextView()
-    private var presses = 0
+    var presses = 0
     private var lines: [String] = []
 
     override init(frame: NSRect) {
@@ -270,8 +279,8 @@ final class SampleView: NSView, NSTextFieldDelegate {
     }
 
     /// Which pane of this process this view is: every pane shows the same pid, each its own id.
-    func showPane(_ id: String, number: Int) {
-        subtitle.stringValue = "Pane \(number) (\(id)) of process \(getpid()), drawn in this pane"
+    func showPane(_ id: String, number: Int, tab: String?) {
+        subtitle.stringValue = "Pane \(number) of process \(getpid()), \(tab ?? "no lasting tab")"
         log("pane \(number): surface \(id)")
     }
 
@@ -284,6 +293,7 @@ final class SampleView: NSView, NSTextFieldDelegate {
         presses += 1
         button.title = "Pressed \(presses)"
         log("button: pressed (\(presses))")
+        save?()
     }
 
     @objc private func named() {
@@ -291,8 +301,8 @@ final class SampleView: NSView, NSTextFieldDelegate {
         onTitle?(field.stringValue)
     }
 
-    @objc private func toggled() { log("checkbox: \(checkbox.state == .on ? "on" : "off")") }
-    @objc private func slid() { log(String(format: "slider: %.2f", slider.doubleValue)) }
+    @objc private func toggled() { log("checkbox: \(checkbox.state == .on ? "on" : "off")"); save?() }
+    @objc private func slid() { log(String(format: "slider: %.2f", slider.doubleValue)); save?() }
     @objc private func picked() { log("popup: \(popup.titleOfSelectedItem ?? "")") }
 
     @objc private func crashNow() {
@@ -313,7 +323,7 @@ final class SampleView: NSView, NSTextFieldDelegate {
         while true { sleep(1) }
     }
 
-    func controlTextDidChange(_ notification: Notification) { log("text: \(field.stringValue)") }
+    func controlTextDidChange(_ notification: Notification) { log("text: \(field.stringValue)"); save?() }
 
     @objc func copy(_ sender: Any?) { log("edit: copy") }
 }

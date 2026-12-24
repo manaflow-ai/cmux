@@ -123,7 +123,7 @@ nonisolated enum AppStoreCommunityWire {
 
     /// An ISO 8601 date, with or without fractional seconds.
     static func date(_ text: String) -> Date? {
-        (try? Date(text, strategy: .iso8601))
-            ?? (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(text))
+        (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(text))
+            ?? (try? Date.ISO8601FormatStyle(includingFractionalSeconds: false).parse(text))
     }
 }

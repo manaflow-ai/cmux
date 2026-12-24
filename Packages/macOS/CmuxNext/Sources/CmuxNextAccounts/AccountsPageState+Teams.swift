@@ -286,7 +286,7 @@ extension AccountsModel {
     /// The invitation's expiry as a short local date, or nil when the server's date does not parse.
     static func expiryDate(_ iso: String) -> String? {
         let date = (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(iso))
-            ?? (try? Date(iso, strategy: .iso8601))
+            ?? (try? Date.ISO8601FormatStyle(includingFractionalSeconds: false).parse(iso))
         return date?.formatted(date: .abbreviated, time: .omitted)
     }
 }

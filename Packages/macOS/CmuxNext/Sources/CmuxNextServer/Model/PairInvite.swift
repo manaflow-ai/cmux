@@ -78,7 +78,7 @@ public nonisolated enum PairInviteFrame: Sendable, Equatable {
         }
         guard let text = value as? String else { return nil }
         return (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(text))
-            ?? (try? Date(text, strategy: .iso8601))
+            ?? (try? Date.ISO8601FormatStyle(includingFractionalSeconds: false).parse(text))
     }
 }
 

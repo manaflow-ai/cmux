@@ -45,8 +45,8 @@ public nonisolated struct GmailInboxFeed: Sendable, Hashable {
 
     private static func date(_ text: String) -> Date? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return (try? Date(trimmed, strategy: .iso8601))
-            ?? (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(trimmed))
+        return (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(trimmed))
+            ?? (try? Date.ISO8601FormatStyle(includingFractionalSeconds: false).parse(trimmed))
     }
 }
 
