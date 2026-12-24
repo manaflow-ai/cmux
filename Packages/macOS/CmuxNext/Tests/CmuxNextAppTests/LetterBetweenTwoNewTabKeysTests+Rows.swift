@@ -332,8 +332,13 @@ extension LetterBetweenTwoNewTabKeysTests {
     @Test func aNewTabPageThatThePaneNoLongerShowsReportsItsField() async throws {
         try #require(AgentPaneView.bundledPage != nil, "setup: this build has no bundled page; the row needs the real New Tab page")
         try await Self.withScene(pages: [:]) { scene in
-            // On a machine with a screen the window is on it, as a person's window is.
-            if !NSScreen.screens.isEmpty { scene.window.orderFrontRegardless() }
+            // The window is in front, as a person's window is. A test Mac can have no screen, or another window over
+            // this one: WebKit then tells the pages that they are hidden, and a hidden page never focuses its field.
+            // So the pages of this row do not ask whether the window is covered (`seen`).
+            scene.window.orderFrontRegardless()
+            func seen(_ tab: String) {
+                if let web = scene.services.agentTabs.existingView(tab)?.webKitViewIfLoaded { PageWebView.keepRenderingWhenCovered(web) }
+            }
             // Print only: the app's input journal has the focus messages of the pages from here on.
             let journalWasOn = InputJournal.shared.isEnabled
             if !journalWasOn { InputJournal.shared.configure(InputJournalPolicy(enabled: true, recordsCharacters: false)) }
@@ -341,6 +346,7 @@ extension LetterBetweenTwoNewTabKeysTests {
             defer { if !journalWasOn { InputJournal.shared.configure(InputJournalPolicy(enabled: false, recordsCharacters: false)) } }
             let mark = InputJournal.shared.entries(last: 1).last?.seq ?? 0
             let tab1 = try scene.newTab()
+            seen(tab1)
             await Self.frame(scene.services)
             let page1 = try #require(scene.pane.existingContent(for: tab1)?.inputReadiness,
                                      "setup: the first new tab has no page with a field after one frame of the app")
@@ -349,6 +355,7 @@ extension LetterBetweenTwoNewTabKeysTests {
             // goes to the tab that the pane shows next (`NewTabHoldMovesItsPageTests`), and this row needs 2 page views.
             if case .agent(let view)? = scene.pane.existingContent(for: tab1) { view.model.hostTouch.mark("the test's click") }
             let tab2 = try scene.newTab()
+            seen(tab2)
             let start = ContinuousClock.now
             await Self.frame(scene.services)
             await LargeSessionWindowFixture.drainMain()

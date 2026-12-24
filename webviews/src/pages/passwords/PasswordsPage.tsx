@@ -6,6 +6,7 @@
 // row and the one whose username is being edited, and the rows native Tab moves to (the first, the
 // last and the focused row's neighbours). Rows are memoized on their row and offset with
 // stable handlers, so a focus, a scroll step or a reply that changes one row draws only that row.
+import { observeElementsResize } from "../../ui/sharedResizeObserver";
 import {
   memo,
   useCallback,
@@ -406,10 +407,7 @@ function WindowedList<T>({ scroller, list, size, kept, item }: WindowedListProps
     if (!scroller) return;
     const update = () => setMargin(space.current?.offsetTop ?? 0);
     update();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(update);
-    for (const section of scroller.children) observer.observe(section);
-    return () => observer.disconnect();
+    return observeElementsResize(Array.from(scroller.children), update);
   }, [scroller]);
   // One function per list: TanStack measures every item again when it changes.
   const itemKey = useCallback((index: number) => list.keys[index]!, [list]);

@@ -2,7 +2,7 @@ import Foundation
 
 /// A count of handled entries includes skipped and failed workspaces. Only the
 /// final migration result can confirm that everything was restored.
-struct ClassicRestoreDisplay: Equatable, Encodable {
+nonisolated struct ClassicRestoreDisplay: Equatable, Encodable, Sendable {
     let fraction: Double
     let handled: Int
     let total: Int
