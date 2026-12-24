@@ -35,7 +35,7 @@ public struct MacScreenUiScene {
         var held: [AnyObject] = []
         let look = MacScreenTunables.devicesLook.value
         for (title, sharing, devices, look) in [("Viewing", viewing, devices, look), ("Permissions missing", missing, devices, look),
-                                                ("Offline Macs", viewing, offline, .offlineLines)] {
+                                                ("Start cmux on a Mac", viewing, offline, .offlineLines)] {
             let snapshot = MacScreenHomeSnapshot(devices: .list(devices), sharing: sharing,
                                                  keyboard: .init(enabled: false, needsAccessibility: false),
                                                  sharingLook: MacScreenTunables.sharingLook.value, devicesLook: look)
