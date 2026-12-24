@@ -66,7 +66,7 @@ pub(crate) async fn session_info(client: &Client, key: &str, row_will_do: bool) 
             e
         }
     }) {
-        Ok(v) => Ok(v),
+        Ok(v) => Ok(crate::collate::with_session_cost(v)),
         // A row `ls` lists from the send relay (`send_relay.rs`) is no session here: the refusal
         // says what reaches it and carries its row.
         Err(e) if crate::send_relay::no_such_session(&e) => {

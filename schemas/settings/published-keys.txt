@@ -131,6 +131,9 @@ agents.claudeOutputStyle
 agents.cmuxMcp
 agents.cmuxMcpClaude
 agents.cmuxMcpCodex
+agents.collate.enabled
+agents.collate.scanCpuSeconds
+agents.collate.scanSlots
 agents.codexPersonality
 agents.coldWake.compact
 agents.coldWake.compactAboveTokens
