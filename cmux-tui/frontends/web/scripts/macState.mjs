@@ -231,3 +231,16 @@ export function replayOf(event) {
   if (event.event !== "vt-state" && event.event !== "resized") return null;
   return { cols: event.cols, rows: event.rows, data: event.replay ?? event.data ?? "" };
 }
+
+/** The chat records the page draws. cmux refuses the whole request for one name with a slash, so the
+ * ACP method names ("session/prompt") cannot be here. */
+export const CHAT_KINDS = [
+  "user_message",
+  "agent_message_chunk",
+  "tool_call",
+  "tool_call_update",
+  "turn_started",
+  "turn_end",
+  "turn_result",
+  "stopped",
+];

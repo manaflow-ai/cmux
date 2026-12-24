@@ -86,18 +86,7 @@ describe("chat log", () => {
     msg: { params: { update: fields } },
   });
   const log: ChatRecord[] = [
-    {
-      seq: 1,
-      kind: "session/prompt",
-      msg: {
-        params: {
-          prompt: [
-            { type: "text", text: "from cli", _meta: { acpmux: { attribution: true } } },
-            { type: "text", text: "Hi" },
-          ],
-        },
-      },
-    },
+    { seq: 1, kind: "user_message", msg: { text: "Hi" } },
     update(2, "agent_message_chunk", { content: { type: "text", text: "Hel" } }),
     update(3, "agent_message_chunk", { content: { type: "text", text: "lo" } }),
     update(4, "tool_call", { toolCallId: "t", title: "ls", status: "in_progress" }),
@@ -112,7 +101,8 @@ describe("chat log", () => {
       ],
       working: true,
     });
-    expect(foldChat([...log, { seq: 6, kind: "turn_end" }]).working).toBe(false);
+    for (const kind of ["turn_end", "turn_result", "stopped"])
+      expect(foldChat([...log, { seq: 6, kind }]).working).toBe(false);
   });
   it("merges an earlier page once and in order", () => {
     expect(mergeRecords(log.slice(2), log.slice(0, 3)).map(({ seq }) => seq)).toEqual([1, 2, 3, 4, 5]);

@@ -5,8 +5,8 @@ export interface ChatRecord {
   seq: number;
   kind: string;
   msg?: {
+    text?: string;
     params?: {
-      prompt?: { type?: string; text?: string; _meta?: { acpmux?: { attribution?: boolean } } }[];
       update?: {
         content?: { type?: string; text?: string } | unknown[];
         toolCallId?: string;
@@ -28,17 +28,12 @@ export function foldChat(records: readonly ChatRecord[]): { items: ChatItem[]; w
   let working = false;
   for (const { seq, kind, msg } of records) {
     const update = msg?.params?.update;
-    if (kind === "session/prompt") {
-      // acpmux adds a line that names the sender; the person did not write it.
-      const text = (msg?.params?.prompt ?? [])
-        .filter((part) => part.type === "text" && !part._meta?.acpmux?.attribution)
-        .map((part) => part.text ?? "")
-        .join("\n")
-        .trim();
+    if (kind === "user_message") {
+      const text = (msg?.text ?? "").trim();
       if (text) items.push({ type: "user", id: seq, text });
       working = true;
     } else if (kind === "turn_started") working = true;
-    else if (kind === "turn_end") working = false;
+    else if (kind === "turn_end" || kind === "turn_result" || kind === "stopped") working = false;
     else if (kind === "agent_message_chunk") {
       const text = update?.content && !Array.isArray(update.content) ? (update.content.text ?? "") : "";
       const last = items.at(-1);

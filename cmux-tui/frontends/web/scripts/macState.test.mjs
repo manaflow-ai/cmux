@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  CHAT_KINDS,
   admits,
   allowedCommand,
   diffState,
@@ -157,4 +158,9 @@ it("takes a replay from either field, and none from other events", () => {
   expect(replayOf({ event: "vt-state", ...size, data: "QQ==" })).toEqual({ ...size, data: "QQ==" });
   expect(replayOf({ event: "resized", ...size, replay: "Qg==" })).toEqual({ ...size, data: "Qg==" });
   expect(replayOf({ event: "output", data: "Qw==" })).toBeNull();
+});
+
+it("asks only for chat records cmux accepts by name", () => {
+  expect(CHAT_KINDS).toContain("user_message");
+  for (const kind of CHAT_KINDS) expect(kind).toMatch(/^[a-z_]+$/);
 });

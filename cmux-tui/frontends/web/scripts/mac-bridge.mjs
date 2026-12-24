@@ -13,6 +13,7 @@ import { connect } from "node:net";
 import { join, normalize } from "node:path";
 import { parseArgs } from "node:util";
 import {
+  CHAT_KINDS,
   admits,
   allowedCommand,
   diffState,
@@ -38,14 +39,6 @@ if (!opts.socket || !opts.dist || !opts.login?.length || !opts.origin?.length) {
 }
 const access = { logins: opts.login.map((login) => login.toLowerCase()), origins: opts.origin };
 const CAPABILITIES = ["conversation-tabs-v1", "agent-session-tabs-v1", "page-tabs-v1", "page-tab-route-v1"];
-const CHAT_KINDS = [
-  "session/prompt",
-  "agent_message_chunk",
-  "tool_call",
-  "tool_call_update",
-  "turn_started",
-  "turn_end",
-];
 const REFRESH_MS = 700;
 const theme = opts.theme ? parseTheme(readFileSync(opts.theme, "utf8")) : null;
 
