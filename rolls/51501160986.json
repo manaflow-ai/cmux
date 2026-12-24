@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51501160986",
+  "recorded_at": "2026-12-24T03:42:14Z",
+  "reason": "cmux-tui 82332c828ce5 changes the image's cmux-tui (pinned aef87d9cb427)",
+  "dry_run": false,
+  "cmux_tui": "82332c828ce54e901ff663cafb6cec95377befa7",
+  "fixes": [
+    {
+      "sha": "731888c76960402c6f532808b4a9d8999572ed93",
+      "mergedAt": "2026-12-23T19:11:50-08:00",
+      "subject": "Helper apps: a lasting id and link for each tab (#87826)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-24T03:42:14Z",
+    "snapshot_id": "sh-20f17d8036084eb5a25bd1a7a219defb",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51501160986): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "ecd73f53b69da361e0e5a6fdfb07bed6e32b1047",
+    "image": "cloud-native-auto-82332c82-51501160986-1",
+    "revision": "ci-51501160986-1",
+    "at": "2026-12-24T03:42:14Z"
+  },
+  "rolled_back": false
+}
