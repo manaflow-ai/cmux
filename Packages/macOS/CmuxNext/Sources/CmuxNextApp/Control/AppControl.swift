@@ -314,7 +314,7 @@ final class AppControl {
             // Remote localhost proxy: port, counters, recent outcomes.
             .mainActor("debug.remote-localhost") { [weak services] _ in
                 guard let services else { return .value(.null) }
-                return .value((try? JSONDecoder().decode(CmuxNextSettings.JSONValue.self, from: JSONEncoder().encode(services.remoteLocalhost.report()))) ?? .null)
+                let r = services.remoteLocalhost.report(); return .value(.object(["ports": .object(r.ports.mapValues { .number(Double($0)) }), "enabled": .bool(r.enabled), "machines": .number(Double(r.machines)), "debug_socket": r.debugSocket.map(CmuxNextSettings.JSONValue.string) ?? .null, "proxy": .object(r.proxy.mapValues { .number(Double($0)) }), "recent": .array(r.recent.map(CmuxNextSettings.JSONValue.string)), "plans": .object(r.plans.mapValues(CmuxNextSettings.JSONValue.string)), "bound": .object(r.bound.mapValues { $0.map(CmuxNextSettings.JSONValue.string) ?? .null }), "cloud_egress": .object(r.cloudEgress.mapValues(CmuxNextSettings.JSONValue.string))]))
             },
             // Every Chromium page's origin, hidden state and renderer client ids (bench_power.py loaded).
             .mainActor("debug.cef_pages") { [weak services] _ in
