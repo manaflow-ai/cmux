@@ -135,6 +135,7 @@ cmux-app-host.workspace = true
 [dev-dependencies]
 # The integration tests serve `identify` with no cmux-tui binary (server/identify_reply.rs).
 cmux-tui-core = { path = ".", features = ["bundled-identify"] }
+cmux-device-kind.workspace = true
 # Seeded-secret tests: gated clients send to a local capture server (server/forum_routed.rs).
 cmux-egress = { workspace = true, features = ["capture"] }
 # The headless Mac output to iPhone paint row (server/output_to_paint_tests.rs).

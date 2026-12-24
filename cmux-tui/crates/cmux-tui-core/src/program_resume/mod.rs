@@ -23,7 +23,7 @@ const MAX_ANCESTRY: usize = 64;
 /// shell has its terminal back).
 #[derive(Debug, Default)]
 pub(crate) struct PendingReports {
-    pub(crate) bodies: Vec<Vec<u8>>,
+    pub(crate) bodies: std::collections::VecDeque<Vec<u8>>,
     pub(crate) command_started: bool,
     pub(crate) prompt_started: bool,
     /// A prompt started after a command started, both in this take: the
@@ -38,9 +38,9 @@ pub(crate) struct PendingReports {
 impl PendingReports {
     pub(crate) fn push(&mut self, body: &[u8]) {
         if self.bodies.len() == MAX_PENDING {
-            self.bodies.remove(0);
+            self.bodies.pop_front();
         }
-        self.bodies.push(body.to_vec());
+        self.bodies.push_back(body.to_vec());
     }
 
     pub(crate) fn is_empty(&self) -> bool {
