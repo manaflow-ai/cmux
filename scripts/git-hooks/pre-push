@@ -597,7 +597,8 @@ else
     exit 1
 fi
 # 2c. cmux-doctor ratchet (always, under a second on a --changed scan): the installed copy's cmux-doctor (never the
-#    pushed tree's code) scans the files this checkout changes from origin/feat-cmux-next and refuses a push that adds,
+#    pushed tree's code) rewrites what --fix can (scripts/cmux-doctor/fixes.py; commit and push again), then scans the
+#    files this checkout changes from origin/feat-cmux-next and refuses a push that adds,
 #    on a line it adds, a finding of a rule scripts/cmux-doctor/ratchet-policy.json marks "block" (each rule's measured
 #    false-positive rate is there), or that fixes a finding scripts/cmux-doctor/baseline.tsv still lists (shrink it with
 #    `python3 scripts/cmux-doctor/cmux-doctor.py --write-baseline`). Warn-only rules print and never refuse; the backlog
@@ -608,8 +609,15 @@ DOCTOR="$CHECKS/cmux-doctor/cmux-doctor.py"
 if [[ -n "${CMUX_DOCTOR_SKIP_REASON:-}" ]]; then
     echo "pre-push: cmux-doctor ratchet skipped: $CMUX_DOCTOR_SKIP_REASON" >&2
 elif (( HAS_WORK_TREE )) && [[ -f "$DOCTOR" ]]; then
+    # RFD 0023 section 4: a finding --fix can rewrite (fixes.py) is rewritten in this checkout, not refused for; the
+    # push it cannot carry stops once so the rewrite is committed, like the namespace autofix below.
+    DOCTOR_BEFORE="$(git -C "$REPO_ROOT" status --porcelain --untracked-files=no)"
     bounded "cmux-doctor ratchet" CMUX_PREPUSH_DOCTOR_TIMEOUT_SECONDS 30 "CI's \`static checks (changed inputs)\` job checks it" refuse -- \
-        "$PYTHON3_BIN" -I "$DOCTOR" --root "$REPO_ROOT" --ratchet --changed --base origin/feat-cmux-next
+        "$PYTHON3_BIN" -I "$DOCTOR" --root "$REPO_ROOT" --fix --ratchet --changed --base origin/feat-cmux-next
+    if [[ "$DOCTOR_BEFORE" != "$(git -C "$REPO_ROOT" status --porcelain --untracked-files=no)" ]]; then
+        echo "pre-push: cmux-doctor --fix rewrote the files named above in this checkout: review, commit them, and push again." >&2
+        exit 1
+    fi
 fi
 # 2b. Typecheck (always; refuses only on a finding or a compile error): the Swift files this push changes are read by
 #    swift_build_break_lint.py, the copy install-git-hooks.sh puts beside this hook, never the pushed tree's (public

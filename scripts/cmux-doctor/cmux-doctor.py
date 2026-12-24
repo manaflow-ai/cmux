@@ -12,6 +12,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 from engine import DoctorReport, SEVERITY_RANK, list_changed_files, run_doctor  # noqa: E402
+import fixes  # noqa: E402
 import ratchet  # noqa: E402
 from packs import BUILTIN_PACKS, load_external_packs, resolve_packs  # noqa: E402
 
@@ -118,6 +119,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Rewrite baseline.tsv from a full scan (after fixing findings, so the baseline shrinks)",
     )
+    p.add_argument(
+        "--fix",
+        action="store_true",
+        help="Apply the safe rewrites (fixes.py) to the files the scan reads, then report what is left",
+    )
     p.add_argument("--baseline", default=None, help="Baseline file (default: scripts/cmux-doctor/baseline.tsv in --root, the tree judged: the pre-push hook runs this script from its trusted copy and reads the pushed tree's baseline only as data)")
     p.add_argument("--policy", default=None, help="Rule policy file (default: ratchet-policy.json beside this script)")
     p.add_argument(
@@ -172,6 +178,10 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     changed_base = args.base if args.changed else None
     report = run_doctor(root, packs, changed_base=changed_base)
+    if args.fix:
+        for rel, count in fixes.apply_fixes(root, report.findings):
+            print(f"cmux-doctor: fixed {count} finding(s) in {rel}", file=sys.stderr)
+        report = run_doctor(root, packs, changed_base=changed_base)
 
     if args.ratchet:
         scanned = None

@@ -104,10 +104,10 @@
 # Prints one line per change ("fixed: ..."), skip ("skipped (frozen): ...") or
 # repair left to a person ("left: ...").
 #
-# Usage: scripts/cmux-next/base-autofix.sh [--generated DIR] [--package-dump FILE] [--strings] [--sdk] [--capabilities] [--docs-shortcuts] [--app-host] [--app-host-committed-exports] [--unverified-exports] [--unverified-settings-exports] [--ratchets] [--cloud-clients] [--webviews-fmt-patch PATCH] [--locks] [--acpmux-ir] [--cli-requests] [--phone-api] [--ios-ffi] [--job-inputs] [--no-fmt] [--cargo-only] [--api-compat|--no-api-compat] REPO
+# Usage: scripts/cmux-next/base-autofix.sh [--generated DIR] [--package-dump FILE] [--strings] [--sdk] [--capabilities] [--docs-shortcuts] [--app-host] [--app-host-committed-exports] [--unverified-exports] [--unverified-settings-exports] [--ratchets] [--doctor] [--cloud-clients] [--webviews-fmt-patch PATCH] [--locks] [--acpmux-ir] [--cli-requests] [--phone-api] [--ios-ffi] [--job-inputs] [--no-fmt] [--cargo-only] [--api-compat|--no-api-compat] REPO
 set -euo pipefail
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-generated="" package_dump="" sdk=0 capabilities=0 docs_shortcuts=0 app_host=0 app_host_committed=0 unverified_exports=0 unverified_settings=0 ratchets=0 cloud_clients=0 webviews_patch="" locks=0 acpmux_ir=0 cli_requests=0 phone_api=0 ios_ffi=0 job_inputs=0 fmt=1 cargo_only=0 api_compat=
+generated="" package_dump="" sdk=0 capabilities=0 docs_shortcuts=0 app_host=0 app_host_committed=0 unverified_exports=0 unverified_settings=0 ratchets=0 doctor=0 cloud_clients=0 webviews_patch="" locks=0 acpmux_ir=0 cli_requests=0 phone_api=0 ios_ffi=0 job_inputs=0 fmt=1 cargo_only=0 api_compat=
 while (( $# > 1 )); do
   case "$1" in
     --generated) generated="$2"; shift 2 ;;
@@ -121,6 +121,7 @@ while (( $# > 1 )); do
     --unverified-exports) unverified_exports=1; shift ;;
     --unverified-settings-exports) unverified_settings=1; shift ;;
     --ratchets) ratchets=1; shift ;;
+    --doctor) doctor=1; shift ;;
     --cloud-clients) cloud_clients=1; shift ;;
     --webviews-fmt-patch) webviews_patch="$2"; shift 2 ;;
     --locks) locks=1; shift ;;
@@ -133,10 +134,10 @@ while (( $# > 1 )); do
     --cargo-only) cargo_only=1; shift ;;
     --api-compat) api_compat=1; shift ;;
     --no-api-compat) api_compat=0; shift ;;
-    *) echo "usage: $0 [--generated DIR] [--package-dump FILE] [--strings] [--sdk] [--capabilities] [--docs-shortcuts] [--app-host] [--app-host-committed-exports] [--unverified-exports] [--unverified-settings-exports] [--ratchets] [--cloud-clients] [--webviews-fmt-patch PATCH] [--locks] [--acpmux-ir] [--cli-requests] [--phone-api] [--ios-ffi] [--job-inputs] [--no-fmt] [--cargo-only] [--api-compat|--no-api-compat] REPO" >&2; exit 2 ;;
+    *) echo "usage: $0 [--generated DIR] [--package-dump FILE] [--strings] [--sdk] [--capabilities] [--docs-shortcuts] [--app-host] [--app-host-committed-exports] [--unverified-exports] [--unverified-settings-exports] [--ratchets] [--doctor] [--cloud-clients] [--webviews-fmt-patch PATCH] [--locks] [--acpmux-ir] [--cli-requests] [--phone-api] [--ios-ffi] [--job-inputs] [--no-fmt] [--cargo-only] [--api-compat|--no-api-compat] REPO" >&2; exit 2 ;;
   esac
 done
-repo="$(cd "${1:?usage: $0 [--generated DIR] [--package-dump FILE] [--strings] [--sdk] [--capabilities] [--docs-shortcuts] [--app-host] [--app-host-committed-exports] [--unverified-exports] [--unverified-settings-exports] [--ratchets] [--cloud-clients] [--webviews-fmt-patch PATCH] [--locks] [--acpmux-ir] [--cli-requests] [--phone-api] [--ios-ffi] [--job-inputs] [--no-fmt] [--cargo-only] [--api-compat|--no-api-compat] REPO}" && pwd)"
+repo="$(cd "${1:?usage: $0 [--generated DIR] [--package-dump FILE] [--strings] [--sdk] [--capabilities] [--docs-shortcuts] [--app-host] [--app-host-committed-exports] [--unverified-exports] [--unverified-settings-exports] [--ratchets] [--doctor] [--cloud-clients] [--webviews-fmt-patch PATCH] [--locks] [--acpmux-ir] [--cli-requests] [--phone-api] [--ios-ffi] [--job-inputs] [--no-fmt] [--cargo-only] [--api-compat|--no-api-compat] REPO}" && pwd)"
 frozen_list="$script_dir/base-autofix-frozen.txt"
 # The daemon ABI surface follows --sdk unless --api-compat or --no-api-compat says otherwise.
 [[ -n "$api_compat" ]] || api_compat=$sdk
@@ -592,6 +593,32 @@ if (( ratchets )) && [[ -f "$repo/$ratchet" ]]; then
     before="$(cksum < "$repo/$ratchet")"
     (cd "$repo" && NAMESPACE_RATCHET_UPDATE=1 bash scripts/lint-ios-package-conventions.sh >/dev/null 2>&1) || true
     [[ "$before" == "$(cksum < "$repo/$ratchet")" ]] || echo "fixed: dropped stale rows from $ratchet"
+  fi
+fi
+
+# 1f-doctor. cmux-doctor's safe rewrites (scripts/cmux-doctor/fixes.py; with --doctor): a whole-store settings read
+# of named fields becomes a selector per field (RFD 0023 section 4: a mechanical finding is fixed where it is found,
+# only what cannot be rewritten fails the PR check). Then the ratchet baseline drops the findings the change fixed
+# (shrink only: --write-baseline rewrites it from the tree, and the PR check refuses any new blocking finding). A
+# frozen file is put back.
+if (( doctor )) && [[ -f "$repo/scripts/cmux-doctor/cmux-doctor.py" ]]; then
+  doctor_before="$(git -C "$repo" diff --name-only)"
+  (cd "$repo" && python3 -I scripts/cmux-doctor/cmux-doctor.py --fix --json >/dev/null 2>&1) || true
+  while IFS= read -r path; do
+    [[ -n "$path" ]] || continue
+    grep -qxF "$path" <<<"$doctor_before" && continue
+    if frozen "$path"; then
+      git -C "$repo" checkout --quiet -- "$path"
+      echo "skipped (frozen): $path (python3 scripts/cmux-doctor/cmux-doctor.py --fix)"
+    else
+      echo "fixed: $path (cmux-doctor --fix)"
+    fi
+  done < <(git -C "$repo" diff --name-only -- 'webviews/src/*')
+  # Only a shrink is written: a new finding (the ratchet's red) is never baselined by the bot.
+  if (cd "$repo" && python3 -I scripts/cmux-doctor/cmux-doctor.py --ratchet 2>/dev/null | grep -q '^cmux-doctor: fixed, still in baseline') \
+     && (cd "$repo" && python3 -I scripts/cmux-doctor/cmux-doctor.py --ratchet >/dev/null 2>&1); then
+    (cd "$repo" && python3 -I scripts/cmux-doctor/cmux-doctor.py --write-baseline >/dev/null 2>&1) || true
+    echo "fixed: dropped fixed findings from scripts/cmux-doctor/baseline.tsv"
   fi
 fi
 
