@@ -159,20 +159,17 @@ public final class CloudMachineChanges {
 
     /// Runs and tracks a machine mutation. The request is tracked before awaiting the API;
     /// reconciliation uses ``pendingStatus(for:)`` to retain it over stale list records.
-    /// Returns what `call` returned (a power op's answered status).
-    @discardableResult
-    public func run<T>(_ change: CloudMachine.Status, machineID: String,
-                       of holder: () -> (any CloudMachineHolder)?,
-                       onRollback: @escaping @MainActor (UUID) -> Void = { _ in },
-                       _ call: () async throws -> T) async throws -> T {
+    public func run(_ change: CloudMachine.Status, machineID: String,
+                    of holder: () -> (any CloudMachineHolder)?,
+                    onRollback: @escaping @MainActor (UUID) -> Void = { _ in },
+                    _ call: () async throws -> Void) async throws {
         let id = UUID()
         let shown = changes("cloud_machine_changes_begin", Begin(state: state, machine: machineID, id: id.uuidString, change: change,
                                                                  baseline: holder()?.machine), as: Answer.self)
         show(shown?.shown, on: holder())
         do {
-            let value = try await call()
+            try await call()
             _ = changes("cloud_machine_changes_returned", Step(state: state, machine: machineID, id: id.uuidString), as: Answer.self)
-            return value
         } catch {
             if let answer = changes("cloud_machine_changes_rollback", Step(state: state, machine: machineID, id: id.uuidString), as: Answer.self),
                answer.rolledBack == true {
@@ -185,13 +182,12 @@ public final class CloudMachineChanges {
 
     /// A person's change (`user`) runs as the tracked ``run(_:machineID:of:onRollback:_:)``; a script's hint (a typing
     /// prewarm, cmux#34974) runs untracked, so no overlay holds back the person's connect and a refused hint stays retryable.
-    @discardableResult
-    public func run<T>(_ change: CloudMachine.Status, machineID: String, origin: AppsRunRequest.Origin,
-                       of holder: () -> (any CloudMachineHolder)?,
-                       onRollback: @escaping @MainActor (UUID) -> Void = { _ in },
-                       _ call: () async throws -> T) async throws -> T {
+    public func run(_ change: CloudMachine.Status, machineID: String, origin: AppsRunRequest.Origin,
+                    of holder: () -> (any CloudMachineHolder)?,
+                    onRollback: @escaping @MainActor (UUID) -> Void = { _ in },
+                    _ call: () async throws -> Void) async throws {
         guard origin != .script else { return try await call() }
-        return try await run(change, machineID: machineID, of: holder, onRollback: onRollback, call)
+        try await run(change, machineID: machineID, of: holder, onRollback: onRollback, call)
     }
 
     private struct Shown: Decodable {
