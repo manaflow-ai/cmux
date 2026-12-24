@@ -111,6 +111,10 @@ class App : public CefApp, public CefBrowserProcessHandler {
     }
   }
 
+  void OnBeforeChildProcessLaunch(CefRefPtr<CefCommandLine> command_line) override {
+    RestoreChildProcessTaskBatching(command_line);
+  }
+
   void OnContextInitialized() override {
     InstallForkObserver();
     InstallWindowRequestHandler();
