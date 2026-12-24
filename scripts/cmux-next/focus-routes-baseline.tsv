@@ -28,7 +28,7 @@ Packages/macOS/CmuxNext/Sources/CmuxNextApp/Notifications/HandoffNotices.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Notifications/Panel/NotificationsPanelController.swift	3
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Onboarding/ExternalOpenController.swift	2
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Pages/Chromium/CEFPageChromiumPage.swift	1
-Packages/macOS/CmuxNext/Sources/CmuxNextApp/Popups/CornerPanelMotion.swift	1
+Packages/macOS/CmuxNext/Sources/CmuxNextPopups/CornerPanelMotion.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/RemoteView/MachineBrowserPageTab.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Vault/VaultPageTab.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Windows/WindowCloseMotion.swift	1

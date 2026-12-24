@@ -10,6 +10,7 @@ import CmuxNextBridge
 import CmuxNextBrowser
 import CmuxNextBrowserHistory
 import CmuxNextChromiumWarmup
+import CmuxNextClassic
 import CmuxNextCloud
 import CmuxNextCloudUI
 import CmuxNextCompat
@@ -477,11 +478,14 @@ final class AppServices {
     private(set) lazy var actionLatencyHUD = ActionLatencyHUD(monitor: actionBudget)
     /// Quit: origin, the keep-or-end sheet and the end of the local sessions.
     private(set) lazy var quit = QuitCoordinator(services: self)
+    /// cmux Classic's windows in this process (File > New Classic Window); nothing loads before the first.
+    private(set) lazy var classic = ClassicWindows(menuTitles: { ["file": Strings.menuFile, "view": Strings.menuView, "window": Strings.menuWindow, "help": Strings.menuHelp] },
+                                                    willOpen: { [weak self] in self?.background.windowWillAppear(activates: true) }, noneOpen: { [weak self] in self?.background.windowsDidChange() })
     /// Background mode (cx-ghagp): no window open means no Dock icon or Cmd-Tab entry, and a menu bar item instead.
     /// Only the process's own services drive it, and not while quitting (window teardown runs inside a quit).
     private(set) lazy var background = BackgroundActivation(registry: registry, icon: MenuBarIcon().image(), mayEnter: { [weak self] in
         guard let self else { return false }
-        return AppProcessRoot.shared.services === self && self.windows.controllers.isEmpty && !self.quit.isQuitting
+        return AppProcessRoot.shared.services === self && self.windows.controllers.isEmpty && !self.classic.hasWindows && !self.quit.isQuitting
             && self.settings?.snapshot.hideDockIconWithoutWindows ?? CmuxConfigSnapshot.hideDockIconWithoutWindowsDefault
     }, menuBarItemShown: { [weak self] in self?.menuBarExtra.isShown ?? false })
     /// The cmux menu bar item (`app.showMenuBarIcon`): account, agents, help, community, updates, logs, Quit.
@@ -761,23 +765,7 @@ final class AppServices {
         registry.dispatchingInputEvent = { inputDispatch.event }
         registry.isDispatchingKeyDown = { inputDispatch.isKeyDown }
         (NSApp as? CmuxApplication)?.assistiveClientsChanged = { [weak self] active in self?.cache.cef.setAssistiveClientActive(active) }
-        (NSApp as? CmuxApplication)?.keyDownInterceptor = { [weak self] event, window in
-            guard let self else { return false }
-            // Sleepy Mode and immersive onboarding consume key-downs before KeyRouter sees them.
-            if self.sleepyMode.consumesKeyDown() || self.onboarding.immersiveController?.interceptKeyDown(event) == true { return true }
-            return self.keyRouter.interceptKeyDown(event, in: window)
-        }
-        (NSApp as? CmuxApplication)?.keyUpOrClickInterceptor = { [weak self] in self?.linkHints.inputWillDispatch($0) ?? false }
-        (NSApp as? CmuxApplication)?.crossWindowKeyGuard = { [weak self] event, keyWindow in
-            self?.onboarding.immersiveController?.takesKeyDown(event) == true ? false : CrossWindowInputGuard.drops(keyTypedInto: event.window, keyWindow: keyWindow, router: self?.keyRouter)
-        }
-        (NSApp as? CmuxApplication)?.dispatchScope = { [weak self] event, body in
-            guard let self else { return body() }
-            windows.dispatching(eventFrom: event.window, body)
-        }
-        (NSApp as? CmuxApplication)?.actionTargetOverride = { [weak self] action, found in
-            self?.keyRouter.pasteTarget(for: action, found: found, in: NSApp.keyWindow)
-        }
+        (NSApp as? CmuxApplication)?.sendEvents(to: self)
         surfaceInvariant.services = self
         surfaceInvariant.observeWindowOcclusion()
         cache.presentationChanges.subscribe("surface-invariant") { [weak self] in self?.surfaceInvariant.noteChange() }

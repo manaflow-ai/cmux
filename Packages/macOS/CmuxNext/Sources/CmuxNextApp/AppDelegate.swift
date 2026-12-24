@@ -572,6 +572,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let services else { return }
         // Something the user opened with cmux: an update relaunch's startup ends, so it can come forward.
         services.input.endRelaunchBehind("external open")
+        if services.classic.opens(url) { return } // the browser's return to a sign-in Classic started
         let auth = services.cloud.auth // GitHub's install redirect handed back here: the app finishes it itself (#46018)
         guard !SlackConnectedLink.handle(url, scheme: services.linkScheme, show: { try? services.settingsWindow.show(section: .accounts, route: $0) }), !services.accounts.github.finishCompletion(url, auth: auth), OpenedURLRouting(isAuthCallback: { auth.isCallback($0) }, open: { services.externalOpen.open($0) }).route(url) == .auth else { return }
         Task { if await auth.callbackFailed(url) { try? services.settingsWindow.show(section: .accounts) } }
@@ -582,6 +583,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidChangeScreenParameters(_ notification: Notification) { services?.onboarding.immersiveController?.handleScreenParametersChanged() }
 
     func applicationWillTerminate(_ notification: Notification) {
+        services?.classic.willTerminate()
         cloudBootstrap?.cancel()
         cloudBootstrap = nil
         services?.crashRecovery.applicationWillTerminate()
@@ -590,9 +592,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // The release push's socket closes and nothing reconnects (ReleasePushListener).
         services?.updater.stopReleasePush()
         AppProcessRoot.shared.hangReports?.applicationWillTerminate()
-        services?.viewers.diffPages.terminate()
-        services?.viewers.markdownPages.terminate()
-        services?.viewers.editorPages.terminate()
+        services?.viewers.terminate()
         // Design mode's Home composer files left by cards still in a draft (BrowserDesignModeTempFiles).
         BrowserDesignModeController.tempFiles.removeAll()
         services?.home.applicationWillTerminate()
@@ -626,7 +626,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         services?.input.endRelaunchBehind("dock click", activating: true) // in an update relaunch's startup: the user chose cmux
         // Under CMUX_NEXT_NO_ACTIVATE=1 too the user chose cmux, so its activation is not handed back (https://github.com/manaflow-ai/cmux/issues/34575).
         services?.input.noteReopenRequested()
-        if let onb = services?.onboarding.immersiveController, onb.isPresented { onb.handleAppReopen() } else { services?.windows.reopenOrCreateWindow() }
+        if let onb = services?.onboarding.immersiveController, onb.isPresented { onb.handleAppReopen() } else if services?.classic.reopen(hostHasWindow: services?.windows.active != nil) != true { services?.windows.reopenOrCreateWindow() }
         return false
     }
 }

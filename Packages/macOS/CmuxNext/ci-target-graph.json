@@ -393,6 +393,7 @@
         "CmuxNextChiefViews",
         "CmuxNextChromiumRuntime",
         "CmuxNextChromiumWarmup",
+        "CmuxNextClassic",
         "CmuxNextCloud",
         "CmuxNextCloudCredentials",
         "CmuxNextCloudUI",
@@ -564,6 +565,7 @@
         "CmuxNextChecklist",
         "CmuxNextChiefMemory",
         "CmuxNextChromiumRuntime",
+        "CmuxNextClassic",
         "CmuxNextCloud",
         "CmuxNextCloudCredentials",
         "CmuxNextCloudUI",
@@ -1027,6 +1029,15 @@
       ],
       "packages": [],
       "reads": []
+    },
+    "CmuxNextClassic": {
+      "kind": "regular",
+      "path": "Packages/macOS/CmuxNext/Sources/CmuxNextClassic",
+      "targets": [
+        "CmuxNextActions",
+        "CmuxNextCompat"
+      ],
+      "packages": []
     },
     "CmuxNextCloud": {
       "kind": "regular",

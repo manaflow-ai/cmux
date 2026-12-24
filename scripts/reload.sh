@@ -1870,6 +1870,17 @@ if [[ "$PROD_AUTH" -eq 1 ]]; then
   CMUX_WWW_ORIGIN_VALUE="https://cmux.com"
 fi
 
+# cmux Classic (plans/cmux-next/classic-side-by-side.md) is a second app's worth of Swift few dev builds need: a
+# build carries it when CMUX_NEXT_CLASSIC=1 asks, or when its tag starts with classic- (a fleet build gets no
+# environment). Cached by its pin, patch and Xcode.
+RELOAD_CLASSIC=0
+if [[ "${CMUX_NEXT_CLASSIC:-}" == 1 || "${TAG_SLUG:-}" == classic-* ]]; then
+  RELOAD_CLASSIC=1
+  reload_classic_archs="$RELOAD_HELPER_ARCHS"
+  [[ "$BUILD_CONFIGURATION" == Release ]] || reload_classic_archs="$(uname -m)"
+  "$PWD/scripts/cmux-next/classic/build.sh" --prepare "$reload_classic_archs" || exit 1
+fi
+
 # Quiet logging: capture all noisy build output (xcodebuild, zig, codesign,
 # plistbuddy, etc.) to a single log file. On success we print only a one-line
 # summary plus the App/CLI paths. On failure we dump the log. The log is in a folder of this account's own
@@ -2852,6 +2863,12 @@ elif [[ -n "${CMUX_NEXT_SCREEN_HELPER_BIN:-}" && -x "$PWD/scripts/cmux-next/bund
   env CONFIGURATION="$BUILD_CONFIGURATION" CMUX_NEXT_REQUIRE_SCREEN_HELPER=1 \
     EXPANDED_CODE_SIGN_IDENTITY="${CMUX_DEV_SIGN_IDENTITY:-}" CMUX_TIMESTAMP=none \
     "$PWD/scripts/cmux-next/bundle-screen-sharing-helper.sh" --app "$APP_PATH" || exit 1
+fi
+# cmux Classic's windows inside this app (plans/cmux-next/classic-side-by-side.md), compiled above.
+if [[ "$RELOAD_CLASSIC" -eq 1 ]]; then
+  echo "==> cmux-next: bundling cmux Classic into $APP_PATH"
+  CMUX_TIMESTAMP=none "$PWD/scripts/cmux-next/classic/build.sh" --app "$APP_PATH" \
+    --identity "${CMUX_DEV_SIGN_IDENTITY:--}" || exit 1
 fi
 # The Bundle cmux-tui phase already placed the same-tree cmux-tui (or the pin
 # with CMUX_NEXT_TUI_MODE=pin, or CMUX_NEXT_TUI_BIN); refuse anything else.

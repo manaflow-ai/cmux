@@ -46,6 +46,13 @@ final class ViewerService {
         self.recents = recents
     }
 
+    /// The app quits: the page services' processes and files end with it.
+    func terminate() {
+        diffPages.terminate()
+        markdownPages.terminate()
+        editorPages.terminate()
+    }
+
     /// Opens `file` through ``fileOpener`` (the markdown page, a previewing tab, or the editor).
     /// `userChose` false for a page's or an agent's open. `asText` (Open as Text): HTML, SVG or
     /// Markdown opens as its source in the code editor. Returns why it did not open.

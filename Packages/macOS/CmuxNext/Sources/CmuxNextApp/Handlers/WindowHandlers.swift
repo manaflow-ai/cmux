@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextDesign
 import CmuxNextActions
+import CmuxNextClassic
 import CmuxNextDaemon
 import CmuxNextHostPressureTunables
 import CmuxNextKeepAwake
@@ -54,6 +55,7 @@ enum WindowHandlers {
         registry.debugActions = DebugActionGate(isOn: { [weak services = context.services] in
             services?.settings.map { InternalDeveloperModeSetting().value(in: $0.snapshot.root) } ?? false
         })
+        context.services.classic.bind(into: registry)
         registry.bind("about", run: { _ in
             context.activateApp()
             context.services.updater.showAboutPanel()

@@ -157,8 +157,13 @@ final class QuitCoordinator {
             services.windows.recordSaver.layoutCache.flushNow() // the layout as seen, before anything leaves the screen
             let choice = QuitPolicy.decide(origin, behavior: behavior)
             // Unsaved documents (R96 quit hook) are the only question a quit can ask.
-            guard await reply.holding({ await resolveUnsaved(origin) }) else { // the person may be asked
+            // cmux Classic's windows come after them, with Classic's own question and last save.
+            guard await reply.holding({
+                guard await resolveUnsaved(origin) else { return false }
+                return await services.classic.readyToQuit(asking: asksClassic(origin))
+            }) else { // the person may be asked
                 isQuitting = false
+                services.classic.quitWasRefused()
                 reply.send(false)
                 quitRefused()
                 return
@@ -183,9 +188,15 @@ final class QuitCoordinator {
                                              writeDrafts: { [drafts = services.recoveryDrafts] in await drafts.writePending() })
     }
 
+    /// Classic may ask about its busy terminals when a person quits here or restarts to update (its programs end with this process).
+    private func asksClassic(_ origin: QuitOrigin) -> Bool {
+        origin == .interactive || services.updater.relaunchingForUpdate
+    }
+
     private func complete(_ choice: QuitSessionsChoice, _ reply: QuitReplyWatchdog) async {
         logger.notice("quit choice=\(choice.rawValue, privacy: .public)")
         DebugTimings.markLaunch("quit.decided")
+        services.classic.willTerminate()
         let services = services
         // Sparkle installs a staged update as the app exits unless `updates.installOnQuit` is off
         // (then cancelled now), once the rollback keep ends (bounded); its relaunch is a hand-off.

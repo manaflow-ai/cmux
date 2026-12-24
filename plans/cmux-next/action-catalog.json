@@ -126807,7 +126807,7 @@
       },
       "defaultChord" : null,
       "defaultShortcut" : null,
-      "description" : "Opens a helper app in a new tab of a pane (pane, else the focused one): an executable or .app built with the cmux pane SDK (path, with its arguments in args, comma-separated), or a helper already listening on a Unix socket (socket). Give exactly one of path and socket. A helper app that is not added yet shows the person cmux's approval card, and the run waits for their answer; without it the run fails (declined, timed_out, not_signed). Returns the new tab's key (tab). Leaves the focus alone unless focus is true.",
+      "description" : "Opens a helper app in a new tab of a pane (pane, else the focused one): an executable or .app built with the cmux pane SDK (path, with its arguments in args, comma-separated), or a helper already listening on a Unix socket (socket). Give exactly one of path and socket. A helper app that is not added yet shows the person cmux's approval card, and the run waits for their answer; without it the run fails (declined, timed_out, not_signed). Returns the new tab's key (tab), with parked: true when the pane is in a workspace no window shows: the tab opens there unselected, and focus moves nothing. Leaves the focus alone unless focus is true.",
       "focuses" : false,
       "group" : "HelperActionCatalog",
       "hint" : null,
@@ -126854,6 +126854,117 @@
 
       ],
       "title" : "Open Helper App…",
+      "waitsForKeyedCreate" : false,
+      "waitsForPerson" : true,
+      "waitsForResult" : false
+    },
+    {
+      "arguments" : [
+        {
+          "isAskedInPalette" : false,
+          "isRequired" : true,
+          "isSuppliedByTarget" : false,
+          "isTargetDescription" : false,
+          "isTargetName" : false,
+          "kind" : "string",
+          "name" : "helper",
+          "suggestions" : {
+            "allowsMultiple" : false,
+            "otherTitle" : null,
+            "pinned" : [
+
+            ],
+            "source" : "op:remoteLayer.helpers.openable"
+          },
+          "title" : "Helper App"
+        },
+        {
+          "isAskedInPalette" : false,
+          "isRequired" : false,
+          "isSuppliedByTarget" : false,
+          "isTargetDescription" : false,
+          "isTargetName" : false,
+          "kind" : {
+            "target" : "pane"
+          },
+          "name" : "pane",
+          "suggestions" : null,
+          "title" : "Pane"
+        },
+        {
+          "isAskedInPalette" : false,
+          "isRequired" : false,
+          "isSuppliedByTarget" : false,
+          "isTargetDescription" : false,
+          "isTargetName" : false,
+          "kind" : "bool",
+          "name" : "focus",
+          "suggestions" : null,
+          "title" : "Focus"
+        }
+      ],
+      "category" : "pane",
+      "cliName" : "helper open-named",
+      "computed" : {
+        "canonical_action_id" : "helper.openNamed",
+        "cli" : true,
+        "default_aliases" : [
+
+        ],
+        "is_palette_visible" : true,
+        "palette_family" : null,
+        "palette_suggestion_rank" : null,
+        "palette_tier" : "standard"
+      },
+      "defaultChord" : null,
+      "defaultShortcut" : null,
+      "description" : "Opens the sample helper cmux carries (helper: cmux.sample), or a helper app the person added (helper: its id, name or path; `helper list`), in a new tab of a pane (pane, else the focused one). It grants nothing: a helper whose code is not what the person added asks on cmux's approval card, as Open Helper App does.",
+      "focuses" : false,
+      "group" : "HelperActionCatalog",
+      "hint" : null,
+      "id" : "helper.openNamed",
+      "isDebugOnly" : false,
+      "isDestructive" : false,
+      "isGlobalHotKey" : false,
+      "isPersonOnly" : false,
+      "keywords" : [
+        "helper",
+        "app",
+        "pane",
+        "open",
+        "sample",
+        "added",
+        "any content",
+        "remote layer"
+      ],
+      "mainMenu" : null,
+      "opensWorkspaceContent" : false,
+      "paletteTarget" : null,
+      "paletteTargetSource" : null,
+      "requires" : [
+
+      ],
+      "shortcutFamily" : null,
+      "shortcutLabel" : null,
+      "startsTerminal" : false,
+      "surfacePlan" : {
+        "cli" : "offered",
+        "contextMenuExemption" : "pointerMenuTrim",
+        "contextMenus" : [
+
+        ],
+        "mcpExemption" : null,
+        "palette" : "offered"
+      },
+      "surfaces" : [
+        "palette",
+        "keyboard"
+      ],
+      "symbol" : "square.on.square.dashed",
+      "targets" : [
+
+      ],
+      "title" : "Open Helper…",
       "waitsForKeyedCreate" : false,
       "waitsForPerson" : true,
       "waitsForResult" : false

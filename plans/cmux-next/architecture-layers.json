@@ -55,6 +55,7 @@
     "CmuxNextBrowserAutomation": {"layer": "service", "plan": "depend on BrowserCore, not Browser"},
     "CmuxNextBrowserHost": {"layer": "service", "plan": "depend on BrowserCore, not Browser"},
     "CmuxNextKeepAwake": {"layer": "service"},
+    "CmuxNextClassic": {"layer": "service", "note": "cmux Classic's windows in this app (classic-side-by-side.md): loads its bundle and hands it the menu bar, quit, links and notification clicks; only CmuxNextApp imports it"},
     "CmuxNextLaunchImages": {"layer": "ui"},
     "CmuxNextPhoneAccess": {"layer": "service"},
     "CmuxNextComputerUse": {"layer": "service"},

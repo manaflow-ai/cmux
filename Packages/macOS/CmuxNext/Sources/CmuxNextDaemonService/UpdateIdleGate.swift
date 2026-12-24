@@ -20,6 +20,7 @@ public final class UpdateIdleGate {
     private weak var daemon: DaemonService?
     private let tabActivity: @MainActor (TabModel) -> RelaunchTabActivity
     private let newChatDrafts: @MainActor () -> Int?
+    private let endsWork: @MainActor () -> Bool
     private let rules = WindowRules()
     /// When the staged update began waiting (the gate is asked once a second while one waits; a gap longer than
     /// ``waitGap`` is a new wait), so the rule can accept a natural break after two hours.
@@ -27,10 +28,14 @@ public final class UpdateIdleGate {
     private var lastAsked: Date?
     private static let waitGap: TimeInterval = 30
 
-    /// - Parameter newChatDrafts: new chats' typed text the app keeps before they have a session; nil unknown.
+    /// - Parameters:
+    ///   - endsWork: whether a relaunch would end running programs (cmux Classic's terminals live in the app's process).
+    ///   - newChatDrafts: new chats' typed text the app keeps before they have a session; nil unknown.
     public init(activity: UpdateAgentActivity, daemon: DaemonService,
                 tabActivity: @escaping @MainActor (TabModel) -> RelaunchTabActivity,
+                endsWork: @escaping @MainActor () -> Bool = { false },
                 newChatDrafts: @escaping @MainActor () -> Int?) {
+        self.endsWork = endsWork
         self.activity = activity
         self.daemon = daemon
         self.tabActivity = tabActivity
@@ -70,7 +75,7 @@ public final class UpdateIdleGate {
         case .backoff?: return (.backoff, nil)
         default: break
         }
-        guard let daemon else { return (.unknown, nil) }
+        guard let daemon, !endsWork() else { return (.unknown, nil) }
         let blockers = activity.applying(to: daemon.currentRelaunchBlockers(quietInput: nil, tabActivity: tabActivity))
         if let drafts = Self.agentFacts(census: activity.census, blockers: blockers, newChatDrafts: newChatDrafts()) {
             facts.unsentDrafts = drafts

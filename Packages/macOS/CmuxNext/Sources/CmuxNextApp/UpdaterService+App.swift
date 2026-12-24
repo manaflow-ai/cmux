@@ -23,7 +23,7 @@ extension UpdaterService {
         let activity = UpdateAgentActivity(environment: QuitAgents.environment(services))
         relaunchBlockers = { [weak self, weak services, activity] in services.map { activity.applying(to: $0.machines.local.currentRelaunchBlockers(quietInput: self?.idleInstallQuiet, tabActivity: StatusMapping.shared.relaunchTabActivity)) } ?? .daemonUnavailable }
         // Before the settings apply (`apply(_:)`): Update When Idle installs nothing without its gate (UpdateIdleGate).
-        let idle = UpdateIdleGate(activity: activity, daemon: services.machines.local, tabActivity: StatusMapping.shared.relaunchTabActivity) { [weak services] in services?.agentTabs.unsentDrafts.count }
+        let idle = UpdateIdleGate(activity: activity, daemon: services.machines.local, tabActivity: StatusMapping.shared.relaunchTabActivity, endsWork: { [weak services] in services?.classic.hasBusyTerminals ?? false }) { [weak services] in services?.agentTabs.unsentDrafts.count }
         useIdleGate(idle.answer, nextCheck: idle.nextCheck)
         // Restart to Update is a plain quit and relaunch, no afterimage (Leo, 2026-11-24: "not the wannabe smooth transition thing"):
         // the windows leave as the quit starts, the relaunched app restores them the normal way; a failed install brings them back (`UpdateWindowHandoff`).

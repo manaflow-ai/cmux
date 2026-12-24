@@ -429,6 +429,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextChiefViews",
                 "CmuxNextChromiumRuntime",
                 "CmuxNextChromiumWarmup",
+                "CmuxNextClassic",
                 "CmuxNextCloud",
                 "CmuxNextCloudCredentials",
                 "CmuxNextCloudUI",
@@ -545,6 +546,17 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             plugins: [
                 .plugin(name: "WindowRulesWireTypesPlugin"),
             ]
+        ),
+        // cmux Classic's windows in this app (plans/cmux-next/classic-side-by-side.md): loads its bundle, swaps the
+        // menu bar with the key window and passes on quit, links and notification clicks.
+        .target(
+            name: "CmuxNextClassic",
+            dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
+                "CmuxNextActions",
+                "CmuxNextCompat",
+            ],
+            resources: [.process("Resources/Localizable.xcstrings")],
+            swiftSettings: uiSwiftSettings
         ),
         // macOS notification banners (moved out of CmuxNextApp/Notifications): the system
         // notifier (UNUserNotificationCenter, its banner categories and permission) and the
@@ -3330,6 +3342,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextChecklist",
                 "CmuxNextChiefMemory",
                 "CmuxNextChromiumRuntime",
+                "CmuxNextClassic",
                 "CmuxNextCloud",
                 "CmuxNextCloudCredentials",
                 "CmuxNextCloudUI",
