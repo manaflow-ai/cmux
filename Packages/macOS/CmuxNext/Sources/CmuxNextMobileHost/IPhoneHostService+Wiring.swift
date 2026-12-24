@@ -1,11 +1,28 @@
 public import CmuxNextAgentPane
 public import CmuxNextCloud
 public import CmuxNextCompat
-import CmuxNextDaemon
-public import CmuxNextDaemonService
+public import CmuxNextDaemon
 public import CmuxNextMobile
 public import CmuxNextSettings
 public import Foundation
+
+/// Local daemon hooks supplied by the App so `CmuxNextMobileHost` does not depend on `CmuxNextDaemonService`.
+public struct IPhoneHostDaemonBridge {
+    public let applicationSupport: URL
+    public let socketPath: @MainActor () async throws -> String
+    public let coldStart: @MainActor () -> IPhoneHostDaemonColdStart
+    public let workspaces: @MainActor () -> [WorkspaceModel]
+
+    public init(applicationSupport: URL,
+                socketPath: @escaping @MainActor () async throws -> String,
+                coldStart: @escaping @MainActor () -> IPhoneHostDaemonColdStart,
+                workspaces: @escaping @MainActor () -> [WorkspaceModel]) {
+        self.applicationSupport = applicationSupport
+        self.socketPath = socketPath
+        self.coldStart = coldStart
+        self.workspaces = workspaces
+    }
+}
 
 extension IPhoneHostService {
     /// The mobile service phones and this Mac meet at: production for production sign-in, the dev
@@ -32,7 +49,7 @@ extension IPhoneHostService {
     ///   - surfaceHosts: The app's streamed surfaces: phone tabs' simulators and the owner's Cloud desktops (nil: this Mac streams none).
     ///   - siteData: Reads a browser tab's cookies and site storage for Open on iPhone (nil: this build cannot,
     ///     and hostd never hears `mobile.siteDataHandoff`).
-    public func wire(auth: CloudAuth, daemon: DaemonService,
+    public func wire(auth: CloudAuth, daemon: IPhoneHostDaemonBridge,
                      acpmuxHost: @escaping @MainActor @Sendable () -> (any AgentPaneHostProviding)?,
                      acpmuxEnvironment: AcpmuxEnvironment? = nil,
                      agentTabHost: @escaping @MainActor () -> String? = { nil },
@@ -66,7 +83,7 @@ extension IPhoneHostService {
         let executable = [override, bundled].compactMap { $0 }.first { FileManager.default.isExecutableFile(atPath: $0.path) }
         // Each Worker accepts only its own sign-in project's tokens.
         guard let base = auth.configuration.runtimeSelection?.mobileOrigin ?? serviceOverride ?? (auth.configuration.isProductionAuth ? Self.productionAPI : Self.developmentAPI) else { return }
-        let stateRoot = Self.stateRoot(applicationSupport: DaemonLauncher.applicationSupportDirectory(), bundleID: bundleID)
+        let stateRoot = Self.stateRoot(applicationSupport: daemon.applicationSupport, bundleID: bundleID)
         let state = MobileHostStateDirectory(parent: auth.configuration.runtimeSelection?.storageNamespace.map {
             stateRoot.appendingPathComponent($0, isDirectory: true)
         } ?? stateRoot).resolve()
@@ -110,21 +127,8 @@ extension IPhoneHostService {
                 if force { return try await auth.coordinator.forceRefreshAccessToken() }
                 return try await auth.tokens().access
             },
-            daemonSocket: { [weak daemon] in
-                guard let daemon else { throw DaemonError.notConnected }
-                do {
-                    return try await daemon.endpoint().socketPath
-                } catch DaemonError.endpointBlocked(let reason) {
-                    throw DaemonSocketBlocked(reason: reason)
-                }
-            },
-            daemonColdStart: { [weak daemon] in
-                guard let daemon else { return IPhoneHostDaemonColdStart() }
-                return IPhoneHostDaemonColdStart(
-                    firstConnectionPending: daemon.connection == nil && daemon.startup == .connecting && !daemon.policyBlock.isBlocked,
-                    expectedSocket: daemon.expectedSocket, restoringMs: daemon.recovery.restoring?.waitedMs,
-                    connected: daemon.connection != nil)
-            },
+            daemonSocket: daemon.socketPath,
+            daemonColdStart: daemon.coldStart,
             acpmux: {
                 guard let host = await acpmuxHost(),
                       let connection = try? await host.handshake(sessionId: nil).connection,
@@ -136,7 +140,7 @@ extension IPhoneHostService {
                 let home = FileManager.default.homeDirectoryForCurrentUser.path
                 return (chats.roots + chats.managedRoots).map { $0.hasPrefix("~/") ? home + $0.dropFirst() : $0 }
             },
-            workspaces: { [weak daemon] in daemon?.store.workspaces ?? [] },
+            workspaces: daemon.workspaces,
             agentTabHost: agentTabHost,
             newChatPicks: newChatPicks,
             // Each build is its own device on the phone: the Stable lane by the computer's name

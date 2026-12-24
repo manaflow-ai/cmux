@@ -159,8 +159,8 @@ final class AppOnboardingServices: OnboardingServices {
 }
 
 extension OnboardingService: ImmersiveOnboardingAppAdapter {
-    var daemon: DaemonService { services.daemon }
-    var settings: SettingsController? { services.settings }
+    var daemonStore: DaemonStore { services.daemon.store }; var daemonConnection: DaemonConnection? { services.daemon.connection }; var settings: SettingsController? { services.settings }
+    func sendDaemonNotification(_ label: String, _ work: @escaping @Sendable (DaemonConnection) async throws -> Void) { services.daemon.send(label, work) }; func runOnOnboardingWorkspaceLane(_ work: @escaping @MainActor () async -> Void) async { _ = await WorkspaceLanes.shared.run(in: onboardingWindowID) { await work(); return nil }.value }
     func existingBrowserEntry(_ tabID: String) -> BrowserEntry? { services.cache.existingBrowser(tabID) }
     func localBrowserTabIDs() -> [String] {
         // The live homepage stays in the background showcase. Only the current
@@ -190,7 +190,7 @@ extension OnboardingService: ImmersiveOnboardingAppAdapter {
     private func activeAgentPaneView(inPaneID paneID: String?) -> AgentPaneView? { if let paneID { return paneController(id: paneID)?.currentTabKey.flatMap { services.agentTabs.existingView($0) } }; guard let ctrl = activeOnboardingController() else { return nil }; return ctrl.focusedPane?.currentTabKey.flatMap { services.agentTabs.existingView($0) } ?? ctrl.content?.panes.values.compactMap { $0.currentTabKey.flatMap { services.agentTabs.existingView($0) } }.first }
     func realAppWindow() -> NSWindow? { activeOnboardingController()?.window }
     func ensureOnboardingWindow() async -> NSWindow? { if let w = realAppWindow() { return w }; if !ownsDedicatedOnboardingWindow { services.windows.reopenOrCreateWindow(); return realAppWindow() }; _ = await createDemoWorkspace(name: "workspace-1", withAgentChat: false, opensNewTabPage: true, command: nil); return realAppWindow() }
-    func isAppAndDaemonReady() -> Bool { guard (ownsDedicatedOnboardingWindow || realAppWindow() != nil), daemon.connection != nil else { return false }; switch services.windows.restorePhase { case .restored, .gaveUp: return true; case .waitingLaunch, .restoring: return false } }
+    func isAppAndDaemonReady() -> Bool { guard (ownsDedicatedOnboardingWindow || realAppWindow() != nil), daemonConnection != nil else { return false }; switch services.windows.restorePhase { case .restored, .gaveUp: return true; case .waitingLaunch, .restoring: return false } }
     func focusRealWindow() { if let c = activeOnboardingController() { services.windows.bringToFront(c) } }
     func isSidebarHidden() -> Bool { activeOnboardingController().map { $0.sidebar.model.isHidden || $0.state.sidebarHidden } ?? false }
     func sidebarWidth() -> CGFloat { guard let c = activeOnboardingController() else { return Metrics.sidebarWidth }; let dx = c.root.contentHost.frame.minX; if !c.sidebar.model.isHidden, !c.state.sidebarHidden, dx > 40 { return dx }; let m = CGFloat(c.sidebar.model.width); let w = (m > 40 ? m : Metrics.sidebarWidth) + (CornerFlush.current.sidebarGap ?? Metrics.mainPaneGutter); return w > 40 ? w : Metrics.sidebarWidth }
