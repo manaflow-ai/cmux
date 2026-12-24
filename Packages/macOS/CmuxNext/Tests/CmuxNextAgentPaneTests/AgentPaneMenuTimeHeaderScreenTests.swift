@@ -97,6 +97,8 @@ struct AgentPaneMenuTimeHeaderScreenTests {
             guard let rep = root.bitmapImageRepForCachingDisplay(in: root.bounds) else { return }
             root.cacheDisplay(in: root.bounds, to: rep)
             shot.image = rep.cgImage
+            func tree(_ v: NSView, _ d: Int) -> String { String(repeating: " ", count: d) + "\(type(of: v)) \(v.frame) \(v.accessibilityLabel() ?? "-") \((v as? NSTextField)?.stringValue ?? "")\n" + v.subviews.map { tree($0, d + 1) }.joined() }
+            for w in windows { print("DIAG win \(type(of: w)) \(w.frame)\n" + tree(w.contentView?.superview ?? NSView(), 0)) }
             let fields = AgentPaneMenuTimeHeaderScreenTests.fields(root)
             func text(_ title: String) -> Text? {
                 guard let field = fields.first(where: { $0.stringValue == title }) else { return nil }

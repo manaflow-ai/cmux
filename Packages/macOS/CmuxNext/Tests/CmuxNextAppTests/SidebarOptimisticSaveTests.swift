@@ -351,6 +351,7 @@ struct SidebarDocOptimisticGroupTests {
         list.layoutSubtreeIfNeeded()
 
         let group = GroupID("g_g-work")
+        print("DIAG rows \(list.rowViews.keys.map { "\($0)" }.sorted()) | sections \(bridge.model.sections.map { s in "\(s.id): " + s.nodes.map { n in if case let .group(g) = n { "G \(g.id.rawValue) \(g.name) \(g.members.count)" } else { "W" } }.joined(separator: ",") }) | active \(services.sidebarDoc.isActive) same \(services.sidebarDoc.store === docStore) list \(list.frame) hidden \(list.isHiddenOrHasHiddenAncestor) registry \(services.windows.registry.provisional)")
         let header = try #require(list.rowViews[.group(group)] as? GroupHeaderRowView, "group header not realized")
         try #require(header.name.stringValue == "Work")
 

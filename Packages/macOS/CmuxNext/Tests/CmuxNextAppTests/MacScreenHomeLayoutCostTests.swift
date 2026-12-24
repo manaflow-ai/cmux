@@ -24,7 +24,9 @@ import Testing
         window.contentView = home
         home.build(MacScreenHomeSnapshot(devices: .list(Self.devices(200)),
                                          keyboard: .init(enabled: false, needsAccessibility: false), sharingLook: .list))
+        print("DIAG built \(ContinuousClock.now)"); fflush(stdout)
         home.layoutPage()
+        print("DIAG laid out \(ContinuousClock.now)"); fflush(stdout)
         home.layoutSubtreeIfNeeded()
         let tall = home.subviews.compactMap { ($0 as? NSScrollView)?.documentView?.frame.height }.first ?? 0
         #expect(tall > 640, "200 rows make the document taller than the page")
@@ -37,6 +39,7 @@ import Testing
             home.layoutPage()
         }
         let spent = ContinuousClock.now - start
+        print("DIAG 500 passes \(spent)"); fflush(stdout)
         #expect(home.pageMeasures == before, "an unchanged page is not measured again")
         #expect(spent < .milliseconds(500), "500 layout passes of an unchanged 200-row page: \(spent)")
 
@@ -44,6 +47,7 @@ import Testing
         window.setContentSize(NSSize(width: 420, height: 640))
         home.layoutSubtreeIfNeeded()
         home.layoutPage()
+        print("DIAG narrowed \(ContinuousClock.now)"); fflush(stdout)
         #expect(home.pageMeasures > before)
         let narrow = home.subviews.compactMap { ($0 as? NSScrollView)?.documentView?.frame.height }.first ?? 0
         #expect(narrow >= tall, "wrapped rows are not shorter")
