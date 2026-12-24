@@ -106,6 +106,9 @@ final class WorkspacesMetalParityUITests: XCTestCase {
                 .sorted { $0.frame.minY < $1.frame.minY }
             // No row to lift fails the test (it returned early before, and passed with nothing dragged).
             let from = try XCTUnwrap(first.first, "\(list): a row of the list's own section to lift")
+            // Its id now: the element is bound by index, and after the scroll it names whatever row sits there (f56475fc
+            // read lb-ws42 after lifting lb-ws16, and failed the UIKit list for a row it never moved).
+            let lifted = String(from.identifier.dropFirst("workspace.row.".count))
             mark("autoscroll", list, "lift \(from.identifier)")
             let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.86))
             let gesture = Self.found[list] ?? Self.found["old"] ?? Self.gestures[0]
@@ -119,7 +122,6 @@ final class WorkspacesMetalParityUITests: XCTestCase {
             let after = order(app)
             XCTAssertNotEqual(before, after, "\(list): the list scrolled and the row moved")
             // The row itself moved: the row above it is another one (a scroll alone keeps its neighbours).
-            let lifted = String(from.identifier.dropFirst("workspace.row.".count))
             let above = { (rows: [String]) -> String? in rows.firstIndex(of: lifted).flatMap { $0 > 0 ? rows[$0 - 1] : nil } }
             XCTAssertNotNil(after.firstIndex(of: lifted), "\(list): the lifted row \(lifted) is on screen where it dropped")
             XCTAssertNotEqual(above(after), above(before), "\(list): \(lifted) has another row above it after the drop")
