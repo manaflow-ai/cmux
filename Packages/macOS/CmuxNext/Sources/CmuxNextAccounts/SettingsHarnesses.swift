@@ -239,7 +239,7 @@ public final class SettingsHarnesses {
     /// `/bin/sh 'PATH'` for a 0700 script in this user's temporary folder that runs `line`, written
     /// off the main actor. The lines are acpmux's single-quoted words (`AcpmuxEnvironment.shellLine`),
     /// which sh reads as bash and zsh do; the short line runs in fish too.
-    nonisolated static func scriptLine(for line: String, folder: URL = FileManager.default.temporaryDirectory) async throws -> String {
+    @concurrent nonisolated static func scriptLine(for line: String, folder: URL = FileManager.default.temporaryDirectory) async throws -> String {
         let script = folder.appending(path: "cmux-sign-in-\(UUID().uuidString.lowercased()).sh", directoryHint: .notDirectory)
         guard !script.path.contains("'") else { throw PageError.invalidParams("this sign-in cannot be typed into a shell") }
         let body = "#!/bin/sh\nrm -f \"$0\"\n" + line + "\n"
