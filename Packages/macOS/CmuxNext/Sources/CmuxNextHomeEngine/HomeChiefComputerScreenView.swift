@@ -154,10 +154,11 @@ final class HomeChiefComputerScreenView: NSView, TypedKeysOwner {
 
     /// Edit > Paste (Command-V) while the person drives: the Mac's clipboard text is typed on the computer,
     /// where the computer's own clipboard does not have it.
-    @objc func paste(_ sender: Any?) { paste(from: .general) }
+    @objc func paste(_ sender: Any?) { paste(from: NSPasteboard.general) }
 
-    /// Types `pasteboard`'s text on the computer while the person drives.
-    func paste(from pasteboard: NSPasteboard) {
+    /// Types `pasteboard`'s text on the computer while the person drives. Takes any text source, so tests
+    /// need no pasteboard server (CI test steps have none: a named NSPasteboard there reads nil).
+    func paste(from pasteboard: some HomeChiefPasteSource) {
         guard let input, let text = Self.pasteText(pasteboard.string(forType: .string)) else { return }
         input(.type(text))
     }
@@ -185,3 +186,10 @@ extension HomeChiefComputerScreenView: NSMenuItemValidation {
         return input != nil && NSPasteboard.general.string(forType: .string) != nil
     }
 }
+
+/// Where a paste's text comes from: the Mac's pasteboard in the app, an in-memory one in tests.
+protocol HomeChiefPasteSource {
+    func string(forType type: NSPasteboard.PasteboardType) -> String?
+}
+
+extension NSPasteboard: HomeChiefPasteSource {}
