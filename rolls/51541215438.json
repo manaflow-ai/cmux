@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51541215438",
+  "recorded_at": "2026-12-24T08:11:56Z",
+  "reason": "cmux-tui 7b2c5384569f changes the image's cmux-tui (pinned b39d1a51880d)",
+  "dry_run": false,
+  "cmux_tui": "7b2c5384569ffff4af1e608babdb93811a031dc1",
+  "fixes": [
+    {
+      "sha": "905a3936612b64b18f51b37550335125fb4b063f",
+      "mergedAt": "2026-12-24T02:27:18-05:00",
+      "subject": "perf(acpmux): delay and pace startup cold-archive, stream previews, and drop cold caches (#88271)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-24T08:11:56Z",
+    "snapshot_id": "sh-460f711dbfd94fc887d0a1042afbf8fd",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51541215438): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "d949ec2cf55d0b5a2adc1ffa21646f6f251a224b",
+    "image": "cloud-native-auto-7b2c5384-51541215438-1",
+    "revision": "ci-51541215438-1",
+    "at": "2026-12-24T08:11:56Z"
+  },
+  "rolled_back": false
+}
