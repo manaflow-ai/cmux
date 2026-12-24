@@ -132,16 +132,19 @@ def bundles(app: Path) -> list[Path]:
 def lproj_files(lproj: Path) -> list[Path]:
     """Every file under an .lproj, refusing symlinks and anything that is not a file or directory."""
     files = []
-    for root, dirs, names in os.walk(lproj):
-        for name in dirs + names:
-            path = Path(root) / name
-            if path.is_symlink():
-                die(f"{path} is a symlink; language packs carry none")
-        for name in names:
-            path = Path(root) / name
-            if not path.is_file():
-                die(f"{path} is not a regular file")
-            files.append(path)
+    stack = [os.fspath(lproj)]
+    while stack:
+        cur = stack.pop()
+        with os.scandir(cur) as it:
+            for entry in it:
+                if entry.is_symlink():
+                    die(f"{entry.path} is a symlink; language packs carry none")
+                if entry.is_dir(follow_symlinks=False):
+                    stack.append(entry.path)
+                elif entry.is_file(follow_symlinks=False):
+                    files.append(Path(entry.path))
+                else:
+                    die(f"{entry.path} is not a regular file")
     return sorted(files)
 
 
@@ -174,7 +177,25 @@ def selection(app: Path, keep: list[str]):
                 chosen[lang].append((bundle, lproj, lproj_files(lproj)))
             else:
                 left.add(lang)
-        for locales in sorted(p for p in resources.rglob(WEB_LOCALES_DIR) if p.is_dir() and not p.is_symlink()):
+        locale_dirs: list[Path] = []
+        lstack = [os.fspath(resources)]
+        while lstack:
+            lcur = lstack.pop()
+            try:
+                with os.scandir(lcur) as it:
+                    for entry in it:
+                        try:
+                            if entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
+                                continue
+                            if entry.name == WEB_LOCALES_DIR:
+                                locale_dirs.append(Path(entry.path))
+                            elif not entry.name.endswith(".lproj"):
+                                lstack.append(entry.path)
+                        except OSError:
+                            pass
+            except OSError:
+                pass
+        for locales in sorted(locale_dirs):
             for lang in chosen:
                 web = locales / f"{lang}.js"
                 if web.is_symlink():
@@ -220,7 +241,20 @@ def pack_entries(items, chromium: Path | None = None) -> list[tuple[str, Path | 
         directories = [d for d in [top, *top.parents] if d == bundle or bundle in d.parents]
         directories = [d for d in directories if d.is_dir()]
         if top.is_dir():
-            directories += [p for p in top.rglob("*") if p.is_dir() and not p.is_symlink()]
+            dstack = [os.fspath(top)]
+            while dstack:
+                dcur = dstack.pop()
+                try:
+                    with os.scandir(dcur) as it:
+                        for entry in it:
+                            try:
+                                if not entry.is_symlink() and entry.is_dir(follow_symlinks=False):
+                                    directories.append(Path(entry.path))
+                                    dstack.append(entry.path)
+                            except OSError:
+                                pass
+                except OSError:
+                    pass
         for directory in directories:
             entries[directory.relative_to(base).as_posix()] = None
         entries[f"{bundle.name}/Contents/Info.plist"] = bundle / "Contents" / "Info.plist"
