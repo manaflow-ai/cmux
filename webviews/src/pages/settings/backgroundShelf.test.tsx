@@ -202,3 +202,21 @@ test("upward popover shows 6 quick-pick ovals on top right and keeps bottom anch
   await click(swatches[5]!);
   expect(rendered.store.getSnapshot().rows.get("appearance.background")?.value).toBe("daily");
 });
+
+// https://github.com/manaflow-ai/cmux/issues/83982: None used to write Background visibility 1, so 80% became 100%.
+test("choosing None keeps the Background visibility the person set", async () => {
+  page = await renderPage({
+    path: "/settings/appearance",
+    mock: { values: { "appearance.background": "van-gogh-starry-night", "appearance.backgroundOpacity": 0.8 } },
+  });
+  await act(async () => page!.provider.setHost({ ...page!.provider.host, backdrops: SAMPLE_BACKDROPS }));
+  await settle();
+  const shelf = page.container.querySelector<HTMLElement>('[data-card="backgroundShelf"]')!;
+  const none = [...shelf.querySelectorAll<HTMLButtonElement>(".bg-shelf-grid .bg-shelf-tile")].find(
+    (b) => b.querySelector(".bg-shelf-name")?.textContent?.trim() === "None",
+  )!;
+  await click(none);
+  const rows = page.store.getSnapshot().rows;
+  expect(rows.get("appearance.background")?.value).toBe("none");
+  expect(rows.get("appearance.backgroundOpacity")?.value).toBe(0.8);
+});

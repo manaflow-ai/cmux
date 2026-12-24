@@ -2650,6 +2650,7 @@
         "CmuxNextActions",
         "CmuxNextCompat",
         "CmuxNextDesign",
+        "CmuxNextDesignTestSupport",
         "CmuxNextDesignTokens",
         "CmuxNextIcons",
         "CmuxNextSidebar",
