@@ -490,7 +490,9 @@ public final class ListLayoutEngine {
 
         if !animated || motion.reducedOrNone {
             rowMotion.removeAll()
-            ghosts.removeAll()
+            // A landing dropped row flies on: the data path's model of the move follows the drop's apply, unanimated
+            // too, and cleared it in its first frame (the folded-group clip at 1d8ad998: no shrink, the row gone).
+            ghosts.removeAll { !$0.lands }
             rowTracks.removeAll()
             bands.removeAll()
             if let settling, let landing, !motion.reducedOrNone {
@@ -1423,6 +1425,7 @@ public final class ListLayoutEngine {
         guard w > 0, h > 0 else { return }
         let fit = min(Double(box.width) / w, Double(box.height) / h, 1)
         var ghost = Ghost(id: settling.id, display: display, contentY: settling.viewportY + offset)
+        ghost.lands = true
         ghost.dx.set(settleX)
         ghost.scale.set(settling.scale)
         ghost.dy.animate(to: Double(box.midY) - (ghost.contentY + h / 2), curve: motion.settle, now: now)

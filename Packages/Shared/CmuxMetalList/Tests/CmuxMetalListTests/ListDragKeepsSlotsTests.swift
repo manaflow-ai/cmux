@@ -82,6 +82,9 @@ import Testing
         let first = engine.frame(at: 3.001).rows.first { $0.id == "a0" }
         #expect(first != nil, "the dropped row is still drawn in the drop's frame")
         #expect(first.map { abs(Double($0.origin.y) - startY) < 2 } == true, "from where it was held")
+        // The data path's own model of the move follows, unanimated: the landing flies on (at 1d8ad998 it cleared it).
+        engine.apply(snapshot(["a1", "a2"], ["b0", "b1", "b2"]), animated: false)
+        #expect(engine.frame(at: 3.05).rows.contains { $0.id == "a0" }, "the landing outlives the next apply")
         let mid = engine.frame(at: 3.15).rows.first { $0.id == "a0" }
         let midCentre = mid.map { Double($0.origin.y) + 20 } ?? -1
         #expect(mid.map { $0.scale < 0.95 && $0.scale > 1.0 / 3 } == true, "shrinking: \(String(describing: mid?.scale))")

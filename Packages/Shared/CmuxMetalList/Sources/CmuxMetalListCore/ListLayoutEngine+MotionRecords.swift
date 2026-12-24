@@ -75,6 +75,9 @@ struct Ghost {
     /// scale about its centre. Other ghosts keep 0 and 1.
     var dx = ListAnimatedValue(0)
     var scale = ListAnimatedValue(1)
+    /// A landing dropped row: it outlives the unanimated applies that follow the drop (the data path's own model of
+    /// the move), which drop every other ghost.
+    var lands = false
     /// Additive motion (`ListMotion.additive`): its offset from `contentY`, opacity, open height and fold band.
     var track: RowTrack?
 }
