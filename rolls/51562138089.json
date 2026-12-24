@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51562138089",
+  "recorded_at": "2026-12-24T10:21:16Z",
+  "reason": "cmux-tui 651f9e9fb261 changes the image's cmux-tui (pinned 5b0e24d9136a)",
+  "dry_run": false,
+  "cmux_tui": "651f9e9fb2619ff2dce64ebfd608bc78bcde4da0",
+  "fixes": [
+    {
+      "sha": "670f1cce77258c90afb2825f7998fc8260c5afa5",
+      "mergedAt": "2026-12-24T09:36:21Z",
+      "subject": "perf(rust): skip unchanged build.rs writes and convert hot FIFO queues to VecDeque (#88287)"
+    },
+    {
+      "sha": "06ca65b22fb4dfc7890295ea5c2be16521d5336a",
+      "mergedAt": "2026-12-24T09:32:51Z",
+      "subject": "fix(acpmux): fail closed on symlink or foreign-owned socket dir in bind_unix (#88314)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-24T10:21:16Z",
+    "snapshot_id": "sh-356f8684e5ad46a3919211220166ca3f",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51562138089): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "06661ffb46dd32fa223e563d0691fdeaf61ff0c5",
+    "image": "cloud-native-auto-651f9e9f-51562138089-1",
+    "revision": "ci-51562138089-1",
+    "at": "2026-12-24T10:21:16Z"
+  },
+  "rolled_back": false
+}
