@@ -1,3 +1,4 @@
+import { sameJson } from "../../../sameJson";
 import { useState } from "react";
 import { useStore } from "../context";
 import { t } from "../strings";
@@ -44,7 +45,7 @@ export function JsonEditor({ row, value, disabled, labelId }: EditorProps) {
     }
     setProblem(null);
     setDraft(null);
-    if (JSON.stringify(parsed) !== JSON.stringify(value)) void store.set(row.key, parsed);
+    if (!sameJson(parsed, value)) void store.set(row.key, parsed);
   };
   return (
     <span className="json-editor">
