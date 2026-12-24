@@ -58,10 +58,27 @@ if [ "$package" = "$kit" ] && [ ! -f "$kit/Frameworks/CmuxMobileLinkFFI.xcframew
   fi
 fi
 
+# Seed SwiftPM's shared binary-artifact cache (MAC_STORE) and resolve with retry/auth before compiling:
+# without this, packages with remote binary targets (e.g. CmuxSentryTelemetry's 759 MB sentry-cocoa zips)
+# re-download from GitHub via NSURLSession on every fallback rerun instead of hard-linking from cache.
+guard_script="$(dirname "${BASH_SOURCE[0]}")/swiftpm-binary-module-guard.sh"
+if [ -f "$guard_script" ]; then
+  # shellcheck source=scripts/ci/swiftpm-binary-module-guard.sh
+  source "$guard_script" || exit 2
+  resolve_rc=0
+  swiftpm_resolve_package "$package" || resolve_rc=$?
+  [ "$resolve_rc" -ne 75 ] || exit 75
+fi
+
+jobs_args=()
+if [[ "${CMUX_CI_CPU_BUDGET:-}" =~ ^[1-9][0-9]*$ ]]; then
+  jobs_args=(--jobs "$CMUX_CI_CPU_BUDGET")
+fi
+
 filter=()
 [ -z "$extra" ] || filter=(--filter "$extra")
 # Swift Testing's width: the cores, as package-test-lane.sh caps it (tests/test_ci_kit_test_width.py).
 export SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH="${SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH:-$(sysctl -n hw.physicalcpu 2>/dev/null || echo 4)}"
-swift build --package-path "$package" --build-tests || exit 1
+swift build --package-path "$package" --build-tests ${jobs_args[@]+"${jobs_args[@]}"} || exit 1
 [ -d "$package/Tests" ] || exit 0
 swift test --package-path "$package" --skip-build --parallel ${filter[@]+"${filter[@]}"}
