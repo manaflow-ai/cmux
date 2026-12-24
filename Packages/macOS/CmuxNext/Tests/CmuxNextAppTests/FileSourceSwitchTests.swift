@@ -17,31 +17,31 @@ import Testing
 /// The tab menu shows each only on a tab it applies to.
 @MainActor @Suite(.serialized, .enabled(if: SameTreeDaemonBinary.url != nil, "needs the same-tree cmux-tui"))
 struct FileSourceSwitchTests {
-    private static func folder() throws -> URL {
+    static func folder() throws -> URL {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("cn-source-\(UUID().uuidString.prefix(8))")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         return folder.resolvingSymlinksInPath()
     }
 
-    private static func write(_ name: String, in folder: URL, _ text: String) throws -> URL {
+    static func write(_ name: String, in folder: URL, _ text: String) throws -> URL {
         let file = folder.appendingPathComponent(name)
         try text.write(to: file, atomically: true, encoding: .utf8)
         return file
     }
 
-    private static func pane(_ services: AppServices) throws -> PaneController {
+    static func pane(_ services: AppServices) throws -> PaneController {
         try #require(services.windows.active?.focusedPane)
     }
 
     /// The strip tab whose page `pages` shows `file`, in any pane of the active window.
-    private static func pageTab(showing file: URL, in pages: FilePageService, _ services: AppServices) -> String? {
+    static func pageTab(showing file: URL, in pages: FilePageService, _ services: AppServices) -> String? {
         guard let key = pages.debugTabs.first(where: { $0.file?.resolvingSymlinksInPath().path == file.path })?.key else { return nil }
         let panes = services.windows.controllers.flatMap { $0.content?.panes.values.map { $0 } ?? [] }
         return panes.lazy.flatMap(\.stripModel.tabs).map(\.id.rawValue).first { FilePageHandlers.providerKey($0, services) == key }
     }
 
     /// A daemon browser tab showing `file`, in any workspace.
-    private static func browserTab(showing file: URL, _ services: AppServices) -> TabModel? {
+    static func browserTab(showing file: URL, _ services: AppServices) -> TabModel? {
         services.daemon.store.workspaces.flatMap(\.screens).flatMap(\.panes).flatMap(\.tabs).first {
             guard let url = $0.url.flatMap(URL.init(string:)), url.isFileURL else { return false }
             return url.resolvingSymlinksInPath().path == file.path
@@ -63,7 +63,7 @@ struct FileSourceSwitchTests {
     /// What an open that never landed was waiting on, for the failure's report: each daemon tab with
     /// its pane and whether an open beside that pane still holds its turn (`LinkOpener.turns`), the
     /// focused pane, and the refusals since the run.
-    private static func openState(source: String, page: String, refusals: [String], _ services: AppServices) -> String {
+    static func openState(source: String, page: String, refusals: [String], _ services: AppServices) -> String {
         let store = services.daemon.store
         let tabs = store.workspaces.flatMap(\.screens).flatMap(\.panes).flatMap(\.tabs).map { tab -> String in
             let pane = store.pane(holding: tab).flatMap { services.paneController(for: $0) }
@@ -75,7 +75,7 @@ struct FileSourceSwitchTests {
             + "focused pane: \(services.windows.active?.focusedPane?.paneKey ?? "none") refusals: \(refusals)"
     }
 
-    private static func run(_ id: ActionID, onTab tab: String, _ services: AppServices) -> Bool {
+    static func run(_ id: ActionID, onTab tab: String, _ services: AppServices) -> Bool {
         services.registry.perform(id, invocation: ActionInvocation(target: ActionTargetRef(kind: .tab, id: tab), origin: .cli))
     }
 

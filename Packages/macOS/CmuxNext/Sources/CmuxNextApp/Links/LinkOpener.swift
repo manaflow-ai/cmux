@@ -143,10 +143,12 @@ final class LinkOpener {
         guard let source = source ?? services?.windows.active?.focusedPane else { return false }
         var opened = true
         let now = turns.serially(beside: source.layoutPaneID) { [weak self, weak source] done in
+            OpenPageTrace.note("turn begins self=\(self != nil) source=\(source.map { "\($0.layoutPaneID)" } ?? "GONE")")
             guard let self, let source else { return done() }
             opened = self.place(from: source, background: background, mainPane: mainPane, besideChat: besideChat, kind: kind, opening: opening, focusing: focus,
                                 split: split, make, done: done)
         }
+        OpenPageTrace.note("open from=\(source.layoutPaneID) now=\(now) opened=\(opened)")
         return now ? opened : true
     }
 
@@ -154,6 +156,7 @@ final class LinkOpener {
     /// failed, so the next open beside `source` reads the column it left.
     private func place(from source: PaneController, background: Bool, mainPane: Bool, besideChat: Bool, kind: RightColumnPlacement.Kind?, opening: LinkOpenPlacement<LayoutPaneID>.Opening, focusing focus: FocusState.Target,
                        split: SplitMake?, _ make: Make, done: @escaping @MainActor () -> Void) -> Bool {
+        OpenPageTrace.note("place from=\(source.layoutPaneID) target=\(target(from: source, mainPane: mainPane, besideChat: besideChat, kind: kind, opening: opening))")
         switch target(from: source, mainPane: mainPane, besideChat: besideChat, kind: kind, opening: opening) {
         case .pane(let id):
             defer { done() }

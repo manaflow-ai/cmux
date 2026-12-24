@@ -75,6 +75,7 @@ struct PaneBrowserTabOpener {
         let browserTabs = services.cache.browserTabs
         let route = BrowserTabRoute(isLocal: daemon.isLocal, connected: daemon.connection != nil,
                                     servesTabs: browserTabs.isAvailable(in: controller.pane))
+        OpenPageTrace.note("browserTab route=\(route) pane=\(controller.pane.handle) layout=\(controller.layoutPaneID) background=\(background) placementOwner=\(placementOwner) then=\(then != nil) standIn=\(standInApplies(opener: opener, placementOwner: placementOwner))")
         // Another machine that is not connected says so (cx-2cob).
         if route == .refuseNotConnected {
             child?.close()
@@ -149,6 +150,7 @@ struct PaneBrowserTabOpener {
                     controller.workspace?.expectFocus(on: surface, target: url == nil ? .addressBar : .content, generation: intent)
                     return nil
                 } catch {
+                    OpenPageTrace.note("browserTab FAILED: \(String(reflecting: error)) pane now=\(model.handle)")
                     outbound?.finish(moved: false)
                     if callerOwnsHomePlacement { OutboundTab.cancelLatest(in: controller) }
                     child?.close()
@@ -279,6 +281,7 @@ extension PaneBrowserTabOpener {
                 if selected == pending.tab || (!background && (selected == nil || target.pendingSelect.surface == pending.surface)) { controller.selectWhenReported(surface: surface) }
                 landed = true; then?(surface); return nil
             } catch {
+                OpenPageTrace.note("standIn FAILED: \(String(reflecting: error)) pane now=\(model.handle)")
                 if !(error is NewBrowserTabCancelled) { pending.reject() }
                 if opener != nil { pageRequests.openers.forgetStandIn(provisional.surface) }
                 cache.release(pending.tab)

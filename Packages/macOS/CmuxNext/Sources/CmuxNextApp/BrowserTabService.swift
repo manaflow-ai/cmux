@@ -143,7 +143,9 @@ final class BrowserTabService {
         create = { daemon, pane, url, engine, profile, activate, after, split in
             // An older daemon without the capability would ignore the field: send it only when served.
             let background = !activate && daemon.supports(DaemonCapability.frontendBrowserActivate.rawValue), slot = daemon.supports(DaemonCapability.frontendBrowserInsertAfter.rawValue) ? after : nil
+            OpenPageTrace.note("create pane=\(pane) url=\(url)")
             let targetPane = try await daemon.store.daemonTarget(pane)
+            OpenPageTrace.note("create resolved=\(targetPane) inStore=\(daemon.store.pane(targetPane) != nil)")
             // Through the funnel: the action scope waits for the tab's echo
             // before it maps `created` to public ids.
             return try await daemon.perform(NewFrontendBrowserTabRequest.command) { connection in
