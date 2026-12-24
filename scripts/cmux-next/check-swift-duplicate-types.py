@@ -20,6 +20,8 @@ Usage: check-swift-duplicate-types.py [--root DIR] [FILE ...]
 from __future__ import annotations
 
 import argparse
+import contextlib
+import multiprocessing
 import os
 import re
 import subprocess
@@ -42,11 +44,26 @@ def _blank(text: str) -> str:
     return _NON_NL.sub(lambda m: " " * len(m.group(0)), text)
 
 
+_SIMPLE_STRIP_RE = re.compile(r'//[^\n]*|"(?:\\.|[^"\\\n])*\\?"?')
+
+
+def _simple_blank(match: re.Match) -> str:
+    return " " * len(match.group(0))
+
+
 def strip(source: str) -> str:
     """`source` with comments and string literals blanked (newlines kept), so braces and words
     in them are not read as code. Interpolated code inside a string is blanked too."""
     if "//" not in source and "/*" not in source and '"' not in source:
         return source
+    if (
+        "/*" not in source
+        and '#"' not in source
+        and '"""' not in source
+        and "\\(" not in source
+        and "\\\n" not in source
+    ):
+        return _SIMPLE_STRIP_RE.sub(_simple_blank, source)
     out: list[str] = []
     last = 0
     i, n = 0, len(source)
@@ -309,6 +326,27 @@ def _declared(text: str):
                 yield (_full(parent, hm), where_now, cond_t), line_at(pending_start + hm.start(3)), _private(hm)
 
 
+def _modules_str(root: Path) -> dict[str, list[str]]:
+    files = subprocess.run(
+        ["git", "-C", str(root), "ls-files", "-z", "--", *ROOTS],
+        capture_output=True, check=True,
+    ).stdout.decode("utf-8", errors="surrogateescape").split("\0")
+    grouped: dict[str, list[str]] = defaultdict(list)
+    root_prefix = str(root).rstrip(os.sep) + os.sep
+    for name in files:
+        if not name or "Sources/" not in name:
+            continue
+        parts = name.split("/")
+        try:
+            at = parts.index("Sources")
+        except ValueError:
+            continue
+        if at + 2 >= len(parts):  # a file directly in Sources/ names no target
+            continue
+        grouped["/".join(parts[: at + 2])].append(root_prefix + name)
+    return grouped
+
+
 def modules(root: Path) -> dict[str, list[Path]]:
     files = subprocess.run(
         ["git", "-C", str(root), "ls-files", "-z", "--", *ROOTS],
@@ -330,34 +368,123 @@ def modules(root: Path) -> dict[str, list[Path]]:
     return grouped
 
 
+_CANDIDATE_DECL_B = re.compile(
+    rb"\b(?:class|struct|enum|actor|protocol|typealias)\s+([A-Za-z_][A-Za-z0-9_.\x80-\xff]*)"
+)
+_KW_COMMENT_GAP_B = re.compile(
+    rb"\b(?:class|struct|enum|actor|protocol|typealias)\s*(?:/\*|//)"
+)
+
+
+@contextlib.contextmanager
+def _managed_fork_pool(workers: int):
+    """Yield a bounded fork pool, closing/joining on normal exit and terminating/joining on BaseException."""
+    if workers < 2 or not hasattr(os, "fork"):
+        yield None
+        return
+    try:
+        pool = multiprocessing.get_context("fork").Pool(processes=workers)
+    except (OSError, ValueError):
+        yield None
+        return
+    try:
+        yield pool
+    except BaseException:
+        pool.terminate()
+        pool.join()
+        raise
+    else:
+        pool.close()
+        pool.join()
+
+
+def _has_type_decl_kw_b(raw_b: bytes) -> bool:
+    return (
+        b"struct" in raw_b
+        or b"class" in raw_b
+        or b"enum" in raw_b
+        or b"actor" in raw_b
+        or b"protocol" in raw_b
+        or b"typealias" in raw_b
+    )
+
+
 def duplicates(files: list[Path], root: Path | None = None):
     seen: dict[tuple, list[str]] = defaultdict(list)
     root_prefix = (str(root).rstrip(os.sep) + os.sep) if root is not None else None
     prefix_len = len(root_prefix) if root_prefix is not None else 0
+    # Pass 1: collect candidate leaf type names across the module in raw bytes (strict over-approximation).
+    # Only files sharing a candidate name with another declaration in the module (or having a comment
+    # immediately after a declaration keyword) need full comment/string stripping and scope parsing.
+    name_counts: dict[bytes, int] = {}
+    entries: list[tuple[Path, bytes, list[bytes], bool]] = []
     for path in files:
         try:
             with open(path, "rb") as handle:
                 raw_b = handle.read()
         except OSError:
             continue
-        # Only files containing a Swift type-declaration keyword can declare a non-extension type.
-        if not any(kw in raw_b for kw in _TYPE_DECL_KW_B):
+        if not _has_type_decl_kw_b(raw_b):
+            continue
+        force_full = (b"/*" in raw_b or b"//" in raw_b) and _KW_COMMENT_GAP_B.search(raw_b) is not None
+        names: list[bytes] = []
+        for m in _CANDIDATE_DECL_B.finditer(raw_b):
+            leaf = m.group(1).rsplit(b".", 1)[-1]
+            names.append(leaf)
+            name_counts[leaf] = name_counts.get(leaf, 0) + 1
+        if force_full or names:
+            entries.append((path, raw_b, names, force_full))
+
+    # Step 2a: parse any comment-gap files first so their real declared leaf names are counted in name_counts.
+    force_parsed: dict[int, list[tuple[tuple, int, bool]]] = {}
+    for idx, (_, raw_b, _, force_full) in enumerate(entries):
+        if not force_full:
             continue
         try:
             source = raw_b.decode("utf-8")
         except UnicodeDecodeError:
+            force_parsed[idx] = []
             continue
         if "\r" in source:
             source = source.replace("\r\n", "\n").replace("\r", "\n")
+        decls = list(_declared(strip(source)))
+        force_parsed[idx] = decls
+        for key, _, private in decls:
+            if not private:
+                leaf_b = key[0].rsplit(".", 1)[-1].encode("utf-8")
+                name_counts[leaf_b] = name_counts.get(leaf_b, 0) + 1
+
+    # Step 2b: in exact original file order, parse only files that can possibly participate in a duplicate.
+    for idx, (path, raw_b, names, force_full) in enumerate(entries):
+        if not force_full and not any(name_counts[n] >= 2 for n in names):
+            continue
         if root_prefix is not None:
             path_str = str(path)
-            shown: str | Path = path_str[prefix_len:] if path_str.startswith(root_prefix) else path.relative_to(root)
+            shown: str | Path = path_str[prefix_len:] if path_str.startswith(root_prefix) else Path(path).relative_to(root)
         else:
             shown = path
-        for key, line, private in _declared(strip(source)):
+        if force_full:
+            decls_iter = force_parsed[idx]
+        else:
+            try:
+                source = raw_b.decode("utf-8")
+            except UnicodeDecodeError:
+                continue
+            if "\r" in source:
+                source = source.replace("\r\n", "\n").replace("\r", "\n")
+            decls_iter = _declared(strip(source))
+        for key, line, private in decls_iter:
             if not private:
                 seen[key].append(f"{shown}:{line}")
     return {key: places for key, places in seen.items() if len(places) > 1}
+
+
+_DUP_TASKS: list[tuple[list[tuple[str, list[Path]]], Path | None]] | None = None
+
+
+def _duplicates_batch_idx(idx: int) -> list[tuple[str, dict[tuple, list[str]]]]:
+    assert _DUP_TASKS is not None
+    return _duplicates_batch(_DUP_TASKS[idx])
 
 
 def _duplicates_batch(
@@ -373,11 +500,12 @@ def _duplicates_batch(
 
 
 def main(argv: list[str]) -> int:
+    global _DUP_TASKS
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument("files", nargs="*", type=Path)
     args = parser.parse_args(argv)
-    groups = {"(files)": args.files} if args.files else modules(args.root)
+    groups = {"(files)": args.files} if args.files else _modules_str(args.root)
     root_arg = None if args.files else args.root
     sorted_groups = sorted(groups.items())
     total_files = sum(len(files) for _, files in sorted_groups)
@@ -388,26 +516,28 @@ def main(argv: list[str]) -> int:
         and len(sorted_groups) >= 4
         and workers >= 2
         and threading.active_count() == 1
-        and getattr(sys.modules.get(__name__), "_duplicates_batch", None) is _duplicates_batch
+        and getattr(sys.modules.get(__name__), "_duplicates_batch_idx", None) is _duplicates_batch_idx
     ):
+        # Balance batches by file count so large modules don't straggle behind small ones.
+        buckets: list[list[tuple[str, list[Path]]]] = [[] for _ in range(workers * 2)]
+        bucket_sizes = [0] * (workers * 2)
+        for item in sorted(sorted_groups, key=lambda pair: -len(pair[1])):
+            idx = min(range(len(buckets)), key=bucket_sizes.__getitem__)
+            buckets[idx].append(item)
+            bucket_sizes[idx] += len(item[1])
+        tasks = [(b, root_arg) for b in buckets if b]
+        prev_tasks = _DUP_TASKS
+        _DUP_TASKS = tasks
         try:
-            import multiprocessing
-            from concurrent.futures import ProcessPoolExecutor
-
-            # Balance batches by file count so large modules don't straggle behind small ones.
-            buckets: list[list[tuple[str, list[Path]]]] = [[] for _ in range(workers * 2)]
-            bucket_sizes = [0] * (workers * 2)
-            for item in sorted(sorted_groups, key=lambda pair: -len(pair[1])):
-                idx = min(range(len(buckets)), key=bucket_sizes.__getitem__)
-                buckets[idx].append(item)
-                bucket_sizes[idx] += len(item[1])
-            tasks = [(b, root_arg) for b in buckets if b]
-            with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("fork")) as pool:
-                for res in pool.map(_duplicates_batch, tasks):
-                    module_dups.extend(res)
-            module_dups.sort(key=lambda pair: pair[0])
-        except (OSError, ValueError):
-            module_dups = _duplicates_batch((sorted_groups, root_arg))
+            with _managed_fork_pool(workers) as pool:
+                if pool is not None:
+                    for res in pool.map(_duplicates_batch_idx, range(len(tasks))):
+                        module_dups.extend(res)
+                    module_dups.sort(key=lambda pair: pair[0])
+                else:
+                    module_dups = _duplicates_batch((sorted_groups, root_arg))
+        finally:
+            _DUP_TASKS = prev_tasks
     else:
         module_dups = _duplicates_batch((sorted_groups, root_arg))
     found = 0
