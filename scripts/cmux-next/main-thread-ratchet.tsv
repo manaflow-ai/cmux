@@ -2,54 +2,6 @@
 # down). Columns: rule, path, line, code. A hit matches a row by rule, path and code; the line is for the reader.
 # Fixed one? `python3 -I scripts/cmux-next/main-thread-ratchet.py update` after committing drops its row. Never add
 # a row by hand: a new hit takes the fix the check prints, or an inline `// <rule>-allow: <why>` a reviewer accepts.
-quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextAccounts/SettingsModels+ClaudeLogin.swift	116	claudeLogins[.cloud] = nil
-quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextActions/ActionRegistry+Shortcuts.swift	96	chordOverrides.removeValue(forKey: id)
-quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextActions/ActionRegistry+Shortcuts.swift	97	alternateShortcuts.removeValue(forKey: id)
-quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextActions/ActionRegistry+Shortcuts.swift	104	chordOverrides.removeValue(forKey: id)
-quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextActions/ActionRegistry+Shortcuts.swift	105	alternateShortcuts.removeValue(forKey: id)
-quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextActions/ActionRegistry+Shortcuts.swift	106	shortcutOverrides.removeValue(forKey: id)
-quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextActions/ActionRegistry.swift	429	placeholders.remove(id)
-quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextActions/ShortcutChord.swift	45	shortcutOverrides.removeValue(forKey: id)
-quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextActions/ShortcutChord.swift	46	alternateShortcuts.removeValue(forKey: id)
-quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextAgentActivity/AgentActivityModel.swift	204	if on { watching.insert(session) } else { watching.remove(session) }
-quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/DaemonUpdateBoard.swift	41	if event.state != .updating, event.state != .retrying { clicked.remove(event.id) }
-quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/DaemonUpdateBoard.swift	44	targets[event.id] = nil
-quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextAgentUpdates/AgentCLIUpdateActions+Recovery.swift	142	settled.insert(key); pendingSince[key] = nil
-quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Apps/AppsProviderChannel.swift	144	running.removeValue(forKey: id)?.task.cancel()
-quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Apps/AppsProviderChannel.swift	222	self?.running[call.requestID] = nil
-quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Bookmarks/BookmarkService.swift	164	trees[profile] = nil
-quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Notifications/NotificationCenterService+Lookup.swift	291	dismissedHighlights = dismissedHighlights.filter { $0.key.machine != key.machine || $0.key.session == key.session }
-quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Notifications/NotificationCenterService+Lookup.swift	292	dismissedMarks = dismissedMarks.filter { $0.key.machine != key.machine || $0.key.session == key.session }
-quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextApps/Client/AppsClient.swift	181	rejections[intent.app] = nil
-quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/ChromiumHost/ChromiumHostSession.swift	207	pongs.removeValue(forKey: frame.seq)?.resume(returning: frame)
-quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/Core/BrowserLinkTitles.swift	37	titles = titles.filter { now - $0.value.at < Self.lifetime }
-quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextBrowserCore/Core/AgentIncognitoSessions.swift	66	if let old = session.workspace, old != workspace { sessionByWorkspace[old] = nil }
-quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextBrowserCore/Core/AgentIncognitoSessions.swift	91	public func endCreating(_ id: String) { creating.remove(id) }
-quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextBrowserCore/Core/AgentIncognitoSessions.swift	112	guard let session = sessions.removeValue(forKey: id) else { return }
-quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextBrowserCore/Core/AgentIncognitoSessions.swift	113	creating.remove(id)
-quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextBrowserCore/Core/AgentIncognitoSessions.swift	115	sessionByWorkspace[workspace] = nil
-quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextBrowserHost/BrowserHostProvider+Tabs.swift	214	if leases.removeValue(forKey: targetID) != nil { notifyLease(targetID, nil) }
-quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextCloud/API/CloudVmHostStore.swift	108	entries[machineID] = nil
-quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Store/ScreenModel.swift	99	if visible { hiddenDividers.remove(split) } else { hiddenDividers.insert(split) }
-quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextDesign/DesignSettings.swift	541	overrides[key] = nil
-quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextDevices/DeviceHub.swift	398	tickets[id] = nil
-quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextDevices/DeviceHub.swift	610	tickets[id] = nil
-quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextDevices/DeviceHub.swift	662	openedSecrets[id] = nil
-quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextFloating/Avatars/AvatarUploads.swift	220	guard let self, let upload = uploads.removeValue(forKey: key) else { return }
-quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/HomeChiefArchive.swift	126	if on { hidden.insert(id) } else { hidden.remove(id) }
-quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/HomeConversationSession.swift	120	if on { typing.insert(participant) } else { typing.remove(participant) }
-quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/HomeSidebarSource.swift	301	guard hidden.removeValue(forKey: id) != nil else { return }
-quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextHomeModel/ChatColors/HomeChatColorStore.swift	32	if colors.isEmpty { chats[conversation] = nil } else { chats[conversation] = colors }
-quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextLayout/Model/LayoutModel+AttentionEntry.swift	33	if DesignSettings.shared.attention.flashesOnRead { attentionReadByEntry.insert(pane) } else if holdsAttentionUntilShown { attentionWhileHeld[pane] = nil } // no blink: it goes unseen under the hold
-quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextMacScreen/MacScreenDeviceSetup.swift	334	runs[id] = nil
-quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextMacScreen/MacScreenDevicesSettings.swift	497	checks[id] = nil
-quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextMacScreen/MacScreenDevicesSettings.swift	542	checks[relay.id] = nil
-quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextOnboarding/Model/AgentsStepModel.swift	225	installs[id] = nil
-quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextOnboarding/Model/ImportStepModel.swift	285	if !store { kinds.remove(.passwords) }
-quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextOnboarding/Model/ImportStepModel.swift	356	targets[profile.id] = nil
-quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextServer/AddMachine/JoinedMachineStore.swift	179	failed[id] = nil
-quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Logic/ClosingWorkspaces.swift	42	ids.remove(id)
-quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextWorkspaceRepair/EmptyWorkspaceRepair.swift	461	failures[key] = nil
 observable-generic	Packages/macOS/CmuxNext/Sources/CmuxNextCompat/ObservedMap.swift	23	public final class ObservedMap<Key: Hashable & Sendable, Value: Equatable> {
 observable-generic	Packages/macOS/CmuxNext/Sources/CmuxNextWakeups/WorkTurn.swift	49	public final class WorkLine<Result: Sendable> {
 store-scan	Packages/macOS/CmuxNext/Sources/CmuxNextApp/ActionScope.swift	46	return services.machines.daemon(machine: machine)?.store.workspaces.first { $0.id == target.id }

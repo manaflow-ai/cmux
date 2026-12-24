@@ -45,6 +45,7 @@
 // (composerStates.css), so the chat above moves one row at most, and scrolls freely: a scroll rests
 // where it stops, its end too. It stays open for its chat until closed (not across reloads);
 // prompts sent now always show.
+import { createSharedResizeObserver, observeElementResize } from "../../ui/sharedResizeObserver";
 import { RESUME_NOTE_DELAY_MS, useAfterDelay } from "./afterDelay";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useEffectEvent } from "react";
 import { createPortal } from "react-dom";
@@ -605,7 +606,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       current.style.maxHeight = height;
       current.style.minHeight = height;
     };
-    const observer = new (view?.ResizeObserver ?? ResizeObserver)(shrinkToRoom);
+    const observer = createSharedResizeObserver(shrinkToRoom);
     const watch = () => {
       for (const part of above()) for (const box of [part, ...part.children]) observer.observe(box);
       for (const box of [dock, main]) if (box) observer.observe(box);
@@ -717,7 +718,12 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   }, [queue, editing, onLost]);
   // Whole rows only: fit the list height after every draw, on width change, and on row height change
   // (prompt opened fully, images read).
-  const watched = useRef<{ list: HTMLElement; observer: ResizeObserver; rows: ResizeObserver }>(undefined);
+  const watched = useRef<{
+    list: HTMLElement;
+    stopList: () => void;
+    onRowResize: () => void;
+    rows: Map<Element, () => void>;
+  }>(undefined);
   const fitReadyFrame = useRef<number | undefined>(undefined);
   const wasOpen = useRef(unfolded);
   // Prompts drawn last: one arriving or leaving (send behind the turn, acpmux taking the next)
@@ -761,26 +767,33 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     }
     wasOpen.current = unfolded;
     if (watched.current?.list !== current) {
-      watched.current?.observer.disconnect();
-      watched.current?.rows.disconnect();
+      watched.current?.stopList();
+      if (watched.current) for (const stop of watched.current.rows.values()) stop();
       watched.current = undefined;
-      if (current && typeof ResizeObserver !== "undefined") {
+      if (current) {
         let width = current.clientWidth;
-        const observer = new ResizeObserver(() => {
+        const stopList = observeElementResize(current, () => {
           if (current.clientWidth === width) return;
           width = current.clientWidth;
           fit(current);
         });
-        observer.observe(current);
-        const rows = new ResizeObserver(() => fit(current));
-        watched.current = { list: current, observer, rows };
+        const onRowResize = () => fit(current);
+        watched.current = { list: current, stopList, onRowResize, rows: new Map() };
       }
     }
     // Rows drawn now; a gone row stops being watched with its element.
-    const rows = watched.current?.rows;
-    if (rows && current) {
-      rows.disconnect();
-      for (const row of current.querySelectorAll(":scope > .acpmux-queued")) rows.observe(row);
+    const watch = watched.current;
+    if (watch && current) {
+      const nextRows = new Set<Element>(current.querySelectorAll(":scope > .acpmux-queued"));
+      for (const [row, stop] of watch.rows) {
+        if (!nextRows.has(row)) {
+          stop();
+          watch.rows.delete(row);
+        }
+      }
+      for (const row of nextRows) {
+        if (!watch.rows.has(row)) watch.rows.set(row, observeElementResize(row, watch.onRowResize));
+      }
     }
   }, [
     queue,
@@ -803,8 +816,11 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       const document = list.current?.ownerDocument;
       if (fitReadyFrame.current !== undefined && document) cancelFitFrame(document, fitReadyFrame.current);
       fitReadyFrame.current = undefined;
-      watched.current?.observer.disconnect();
-      watched.current?.rows.disconnect();
+      watched.current?.stopList();
+      if (watched.current) {
+        for (const stop of watched.current.rows.values()) stop();
+        watched.current.rows.clear();
+      }
     },
     [],
   );

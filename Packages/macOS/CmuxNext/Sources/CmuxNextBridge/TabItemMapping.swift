@@ -1,6 +1,5 @@
 public import CmuxNextDesign
 import CmuxAgentBrands
-import CmuxNextIcons
 import Foundation
 public import CmuxNextDaemon
 public import CmuxNextTabs

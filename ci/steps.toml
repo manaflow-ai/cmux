@@ -265,6 +265,7 @@ about = "the IndexNow notifier's tests (scripts/ci/notify-indexnow.py)"
 inputs = [
   ".github/workflows/indexnow.yml",
   "scripts/ci/notify-indexnow.py",
+  "scripts/ci/deadline_http.py",
   "tests/test_indexnow_notification.py",
   "tests/workflow_jobs.py",
   "scripts/ci/gh_expressions.py",
@@ -1688,7 +1689,29 @@ inputs = [
   "tests/git_fixture_env.py",
   "scripts/ci/new_red_only.sh",
 ]
-ignore = ["**/*.md"]
+# Mirrors scripts/ci/persisted_formats.py::is_test_path() strictly under the source roots (Wave 21),
+# keeping persisted-formats/** fixtures and tests/test_ci_persisted_formats.py intact.
+ignore = [
+  "**/*.md",
+  "cmux-tui/crates/*/src/**/tests/**",
+  "cmux-tui/crates/*/src/**/fixtures/**",
+  "cmux-tui/crates/*/src/**/*_test.rs",
+  "cmux-tui/crates/*/src/**/*_tests.rs",
+  "cmux-tui/crates/*/src/**/test.rs",
+  "cmux-tui/crates/*/src/**/tests.rs",
+  "Packages/*/*/Sources/**/Tests/**",
+  "Packages/*/*/Sources/**/tests/**",
+  "Packages/*/*/Sources/**/fixtures/**",
+  "cmux-next-ios/*/Sources/**/Tests/**",
+  "cmux-next-ios/*/Sources/**/tests/**",
+  "cmux-next-ios/*/Sources/**/fixtures/**",
+  "webviews/src/**/__tests__/**",
+  "webviews/src/**/tests/**",
+  "webviews/src/**/fixtures/**",
+  "webviews/src/**/*.test.*",
+  "webviews/src/**/*.spec.*",
+  "webviews/src/**/node_modules/**",
+]
 run = '''
 base="$(git rev-parse HEAD^1)"
 git cat-file -e "$base^{commit}"
@@ -1733,11 +1756,27 @@ inputs = [
   "scripts/cmux-next/classic-ids-baseline.d/*.tsv",
   "scripts/ci/new_red_only.sh",
 ]
+# Mirrors scripts/cmux-next/check-state-roots.sh SR_PRUNE/IDS_PRUNE and test-file skips (Wave 21).
 ignore = [
+  "**/*.md",
   "**/node_modules/**",
+  "**/target/**",
+  "**/.build/**",
+  "**/tests/**",
+  "**/Tests/**",
+  "**/fixtures/**",
+  "**/benches/**",
   "**/*.test.*",
   "**/*.spec.*",
   "**/__tests__/**",
+  "**/*tests.rs",
+  "**/*Tests.swift",
+  "webviews/**/dist/**",
+  "webviews/**/test_*",
+  "webviews/**/*_test.*",
+  "scripts/cmux-next/**/dist/**",
+  "scripts/cmux-next/**/test_*",
+  "scripts/cmux-next/**/*_test.*",
 ]
 run = '''
 scripts/ci/new_red_only.sh "No literal state roots" -- bash scripts/cmux-next/check-state-roots.sh .
@@ -1757,6 +1796,13 @@ inputs = [
   "scripts/cmux-next/ffi-caller-baseline.txt",
   "scripts/cmux-next/ffi_caller_ratchet.py",
   "scripts/ci/new_red_only.sh",
+]
+# Mirrors scripts/cmux-next/ffi_caller_ratchet.py::is_test_source() (Wave 21).
+ignore = [
+  "**/*.md",
+  "Packages/**/Tests/**",
+  "Packages/**/*Tests/**",
+  "**/.build/**",
 ]
 run = '''
 scripts/ci/new_red_only.sh "FFI caller ratchet" -- python3 -I scripts/cmux-next/ffi_caller_ratchet.py
@@ -1781,6 +1827,17 @@ inputs = [
   "scripts/cmux-next/baseline_renames.py",
   "scripts/cmux-next/spawn-owner-baseline.tsv",
   "scripts/ci/new_red_only.sh",
+]
+# Mirrors scripts/cmux-next/check-spawn-owner.py SKIP_DIRS (Wave 21).
+ignore = [
+  "**/*.md",
+  "cmux-tui/crates/**/tests/**",
+  "cmux-tui/crates/**/benches/**",
+  "cmux-tui/crates/**/examples/**",
+  "cmux-tui/crates/**/fixtures/**",
+  "cmux-tui/crates/**/target/**",
+  "cmux-tui/crates/**/.build/**",
+  "cmux-tui/crates/**/node_modules/**",
 ]
 run = '''
 base="$(git rev-parse HEAD^1)"
@@ -1944,6 +2001,16 @@ inputs = [
   "scripts/cmux-next/crash-allowlist.json",
   "scripts/cmux-next/env-write-allowlist.json",
   "scripts/ci/new_red_only.sh",
+]
+# Fail-closed Wave 21 ignores: keeps Swift Tests/ (env_write) and Rust *_tests.rs (cfg(test) mod decls).
+ignore = [
+  "**/*.md",
+  "**/node_modules/**",
+  "**/.build/**",
+  "**/target/**",
+  "cmux-tui/crates/*/src/**/fixtures/**",
+  "cmux-tui/crates/*/src/**/benches/**",
+  "cmux-tui/crates/*/src/**/examples/**",
 ]
 run = '''
 base="$(git rev-parse HEAD^1)"
