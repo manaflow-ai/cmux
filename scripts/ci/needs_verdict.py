@@ -123,6 +123,8 @@ superseded_push() {  # scripts/ci/needs_verdict.py SUPERSEDED_RULE, copied verba
 NEEDS_RESULT = re.compile(r"needs\.([A-Za-z0-9_-]+)\.result\b")
 
 
+# The files the next function opens are the shell scripts a workflow step names, in these two folders.
+# guard-inputs: .github/**/*.sh scripts/**/*.sh
 def expand_run_references(run: str) -> str:
     """Include checked-in shell scripts invoked by a workflow step when linting its body.
 
