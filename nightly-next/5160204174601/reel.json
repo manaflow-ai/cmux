@@ -1,0 +1,58 @@
+{
+  "version": 1,
+  "build": "5160204174601",
+  "notes": "notes/5160204174601.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 88392,
+      "title": "acpmux: authorize _acpmux/computer_use_call before parsing params",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88386,
+      "title": "fix(acpmux): prevent null _meta.acpmux.preset from masking top-level preset",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88386/hv-eca240c1450f-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 88374,
+      "title": "tests: wait for the page's answer and keep its watcher alive",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88302,
+      "title": "fix(acpmux): gate Claude token capture and ChatGPT sign-in methods against local agents",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88302/hv-90947db5515e-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 88400,
+      "title": "fix(acpmux): require dir=mux in hub transferred_in scans",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88348,
+      "title": "fix(acpmux): fix daemon lock alias/TOCTOU and bound start_and_connect dials",
+      "author": "quota-goblin-9016[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88348/hv-daa23884b3da-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 88375,
+      "title": "tests: stop depending on the Mac's display ticks",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
