@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51631696633",
+  "recorded_at": "2026-12-24T17:23:49Z",
+  "reason": "cmux-tui 0d40985f7888 changes the image's cmux-tui (pinned 1cec7843c97f)",
+  "dry_run": false,
+  "cmux_tui": "0d40985f78889f4168ca4af5c7382a25a75afa97",
+  "fixes": [
+    {
+      "sha": "0d40985f78889f4168ca4af5c7382a25a75afa97",
+      "mergedAt": "2026-12-24T16:54:29Z",
+      "subject": "perf(acpmux): park idle hand sweeper and drop 2s suspend polling in hand/link (#88462)"
+    },
+    {
+      "sha": "617c6aa2a2376e75441769eab58ab74a9a3ffc37",
+      "mergedAt": "2026-12-24T08:49:46-08:00",
+      "subject": "perf(cmux-tui): replace 5 machine worker 50ms/250ms polling loops with event-driven recv and select_biased (#88461)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-24T17:23:49Z",
+    "snapshot_id": "sh-df3f693be7bb4c19aa78ff9c6426ec65",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51631696633): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "8f2e62d283ca260baa08cde2b1bdca1aabd879a2",
+    "image": "cloud-native-auto-0d40985f-51631696633-1",
+    "revision": "ci-51631696633-1",
+    "at": "2026-12-24T17:23:49Z"
+  },
+  "rolled_back": false
+}
