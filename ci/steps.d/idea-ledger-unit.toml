@@ -1,0 +1,17 @@
+# Migrated pure-tree Linux unit suite into ci/steps.d (YAML-Exodus Slice 31).
+[step.idea-ledger-unit]
+job = "linux"
+reads_diff = false
+tier = "pr"
+land_gate = false
+timeout = 180
+title = "Idea ledger unit tests"
+about = "unit tests for scripts/cmux-next/idea-ledger.py"
+needs = []
+inputs = [
+  "ci/steps.d/idea-ledger-unit.toml",
+  "tests/test_idea_ledger.py",
+  "scripts/cmux-next/idea-ledger.py",
+]
+ignore = ["**/*.md"]
+run = "python3 tests/test_idea_ledger.py"
