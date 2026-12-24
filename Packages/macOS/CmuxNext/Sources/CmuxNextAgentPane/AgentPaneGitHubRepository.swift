@@ -18,8 +18,8 @@ public nonisolated struct AgentPaneGitHubRepository {
     public static func parse(_ remote: String) -> String? {
         let value = remote.trimmingCharacters(in: .whitespacesAndNewlines)
         let path: String
-        if let match = value.range(of: "^git@github\\.com:", options: .regularExpression) {
-            path = String(value[match.upperBound...])
+        if value.hasPrefix("git@github.com:") {
+            path = String(value.dropFirst("git@github.com:".count))
         } else if let url = URL(string: value), url.host?.lowercased() == "github.com" {
             path = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         } else {

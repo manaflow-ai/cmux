@@ -1,6 +1,7 @@
 // The App Store page (plans/cmux-next/react-pages.md 3.3; behavior of the Swift App Store in
 // CmuxNextApps/Store). It fills an app screen or a narrow tab: the grid adapts its columns, the
 // detail keeps a readable width, split stacks below 640 px. State lives in `AppsStore`.
+import { observeElementResize } from "../../ui/sharedResizeObserver";
 import {
   memo,
   useCallback,
@@ -403,10 +404,8 @@ function CatalogList({
   useLayoutEffect(placeLayout, [placeLayout, apps.length === 0, layout, card]);
   useEffect(() => {
     const listing = space.current?.closest(".apps-discover-list");
-    if (!listing || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => place(true));
-    observer.observe(listing);
-    return () => observer.disconnect();
+    if (!listing) return;
+    return observeElementResize(listing, () => place(true));
   }, [place]);
   const columns = grid ? gridColumns(box.width) : 1;
   const previous = useRef<CatalogRows | undefined>(undefined);

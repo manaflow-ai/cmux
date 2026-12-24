@@ -61,7 +61,6 @@
         "CmuxNextCloud",
         "CmuxNextCodeRouter",
         "CmuxNextCompat",
-        "CmuxNextDaemon",
         "CmuxNextDaemonService",
         "CmuxNextDesign",
         "CmuxNextHomeEngine",
@@ -229,7 +228,6 @@
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextAgentList",
       "targets": [
         "CCmuxAppFFI",
-        "CmuxNextAgentActivity",
         "CmuxNextCompat",
         "CmuxNextWakeups"
       ],
@@ -1017,7 +1015,6 @@
       "kind": "regular",
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextChromiumWarmup",
       "targets": [
-        "CmuxNextBrowser",
         "CmuxNextCompat",
         "CmuxNextWakeups"
       ],
@@ -1027,7 +1024,6 @@
       "kind": "test",
       "path": "Packages/macOS/CmuxNext/Tests/CmuxNextChromiumWarmupTests",
       "targets": [
-        "CmuxNextBrowser",
         "CmuxNextChromiumWarmup"
       ],
       "packages": [],
@@ -1929,7 +1925,6 @@
         "CmuxNextCompat",
         "CmuxNextControl",
         "CmuxNextDaemon",
-        "CmuxNextNotifications",
         "CmuxNextPages",
         "CmuxNextSettings",
         "CmuxNextWakeups"
@@ -2136,7 +2131,6 @@
       "targets": [
         "CmuxNextActions",
         "CmuxNextAgentPane",
-        "CmuxNextBridge",
         "CmuxNextCompat",
         "CmuxNextControl",
         "CmuxNextDaemon",
@@ -2532,7 +2526,6 @@
         "CmuxNextCloud",
         "CmuxNextCompat",
         "CmuxNextDesign",
-        "CmuxNextIcons",
         "CmuxNextPages",
         "CmuxNextPalette",
         "CmuxNextRemote",

@@ -65,7 +65,7 @@ base64 = { workspace = true, optional = true }
 cmux-build-space = { workspace = true, optional = true }
 cmux-cloud-environment = { path = "../cmux-cloud-environment", default-features = false, optional = true }
 cmux-server-core = { path = "../cmux-server-core", default-features = false }
-cmux-signed-envelope = { workspace = true, optional = true }
+cmux-signed-envelope = { path = "../cmux-signed-envelope", default-features = false, optional = true }
 # Shared elapsed authority budgets; cmux-link has no server dependency.
 cmux-link = { path = "../cmux-link", default-features = false, optional = true }
 # Patience: bounded waits for a transient refusal (another apply's lock).

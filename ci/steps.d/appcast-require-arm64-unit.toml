@@ -1,0 +1,17 @@
+# Migrated pure-tree Linux unit suite into ci/steps.d (YAML-Exodus Slice 29).
+[step.appcast-require-arm64-unit]
+job = "linux"
+reads_diff = false
+tier = "pr"
+land_gate = false
+timeout = 180
+title = "Appcast require-arm64 unit tests"
+about = "unit tests for scripts/cmux-next/appcast-require-arm64.py"
+needs = []
+inputs = [
+  "ci/steps.d/appcast-require-arm64-unit.toml",
+  "tests/test_appcast_require_arm64.py",
+  "scripts/cmux-next/appcast-require-arm64.py",
+]
+ignore = ["**/*.md"]
+run = "python3 tests/test_appcast_require_arm64.py"

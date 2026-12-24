@@ -28,7 +28,7 @@ import { useSenderIdentity } from "../subagents/subsessions";
 import { SenderIdentityLabel } from "../SenderIdentityLabel";
 import { PromptMarksSession } from "./promptMarks";
 import { timeLabel } from "./previewCardTime";
-import { writeScrollBy } from "../conversation/scrollController";
+import { writeBoxScrollTop, writeScrollBy } from "../conversation/scrollController";
 
 const GITHUB_PR_RE = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)/;
 const LONG_TOKEN_RE = /(\S{40,})/;
@@ -136,8 +136,7 @@ function scrollCardReply(card: HTMLElement, target: EventTarget | null, event: W
   if (target instanceof Element && target.closest(".acpmux-minimap__reply")) return;
   const reply = card.querySelector<HTMLElement>(".acpmux-minimap__reply");
   if (!reply || reply.scrollHeight <= reply.clientHeight) return;
-  // scroll-writer-ok: the preview card's own reply box, not the transcript.
-  reply.scrollTop += wheelPixels(event, reply.clientHeight);
+  writeBoxScrollTop(reply, reply.scrollTop + wheelPixels(event, reply.clientHeight));
 }
 
 type PlacedContent = {
