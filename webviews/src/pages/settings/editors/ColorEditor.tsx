@@ -1,3 +1,4 @@
+import { observeRootAttributes } from "../../../ui/rootAttributeObserver";
 import { useEffect, useState } from "react";
 import { Input } from "../../../ui/Input";
 import { useSettingsSelector, useStore } from "../context";
@@ -142,17 +143,14 @@ export function ColorEditor({ row, value, disabled, labelId }: EditorProps) {
     const bump = () => setThemeTick((n) => n + 1);
     const media = typeof window.matchMedia === "function" ? window.matchMedia("(prefers-color-scheme: dark)") : null;
     media?.addEventListener?.("change", bump);
-    const observer =
-      typeof MutationObserver === "function" && typeof document !== "undefined" ? new MutationObserver(bump) : null;
-    if (observer && typeof document !== "undefined") {
-      observer.observe(document.documentElement, {
-        attributes: true,
-        attributeFilter: ["style", "class", "data-theme"],
-      });
-    }
+    const stopRoot = observeRootAttributes(
+      typeof document !== "undefined" ? document : undefined,
+      ["style", "class", "data-theme"],
+      bump,
+    );
     return () => {
       media?.removeEventListener?.("change", bump);
-      observer?.disconnect();
+      stopRoot();
     };
   }, [isBubbleColor]);
   // A surface color while unset shows the window's color, dimmed, with a badge (never the

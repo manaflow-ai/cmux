@@ -26,10 +26,10 @@ fn changed_text() -> RpcError {
 /// the gap before the corresponding journal record is written.
 #[derive(Default)]
 pub(in crate::hub) struct CancelScopes {
-    epochs: std::sync::Mutex<std::collections::VecDeque<(u64, Option<String>)>>,
+    epochs: crate::fast_mutex::FastMutex<std::collections::VecDeque<(u64, Option<String>)>>,
     /// Keep the most recent exact Stop through turn end. Requests
     /// already read may still be waiting for the child slot.
-    recovered: std::sync::Mutex<Option<ExactStop>>,
+    recovered: crate::fast_mutex::FastMutex<Option<ExactStop>>,
 }
 
 impl Session {

@@ -337,6 +337,12 @@ cmux-panic-log = { path = "../../../cmux-tui/crates/cmux-panic-log" }
 cmux-mcp-connect = { path = "../../../cmux-tui/crates/cmux-mcp-connect" }
 # Image downscales in linear light (model copies, link preview pictures).
 cmux-image-linear = { path = "../../../cmux-tui/crates/cmux-image-linear" }
+# Inflate build-time raw-DEFLATE bundled assets (inspector.html, skills, toolpacks, pricing/routing).
+# Already resolved in Cargo.lock (via png/ureq); zero new external crates.
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+
+[build-dependencies]
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 
 [features]
 # Only the tests' in-process fake acpmux daemons: a socket peer that is this

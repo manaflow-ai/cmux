@@ -4,6 +4,11 @@ import { observeRootAttributes } from "./rootAttributeObserver";
 import { startShimmerCadence } from "../agent-session/acpmux/conversation/shimmerCadence";
 import { gridScale } from "../agent-session/acpmux/transcriptGrid";
 import { motionToken } from "./motion/motionTokens";
+import { attachHoverMarquee } from "./hoverMarquee";
+import { onScrollerStyleChange } from "../scrollers";
+import { subscribeIconFamily } from "../agent-session/acpmux/icons/iconPack";
+import { subscribeHighlightWorker } from "../agent-session/acpmux/conversation/highlightWorkerState";
+import { followSolidAnnotationFills } from "../diff-viewer/solidAnnotationFills";
 
 const scope = globalThis as Record<string, unknown>;
 const saved = new Map<string, unknown>();
@@ -216,5 +221,41 @@ test("preserves queued mutations when subscribing or unsubscribing another attri
   expect(themeHits).toBe(2);
 
   stopTheme();
+  expect(env.moActive()).toBe(0);
+});
+
+test("consolidates migrated root attribute subscribers (hoverMarquee, scrollers, iconPack, highlightWorker, solidAnnotationFills) onto 1 observer", async () => {
+  const env = installDom();
+  const stops: Array<() => void> = [];
+
+  for (let i = 0; i < 10; i += 1) {
+    const el = env.doc.createElement("div");
+    env.doc.body.append(el);
+    stops.push(attachHoverMarquee(el, () => []));
+  }
+  let scrollerStyles = 0;
+  let iconFamilies = 0;
+  let workerFlips = 0;
+  stops.push(onScrollerStyleChange(() => void (scrollerStyles += 1), env.doc.documentElement));
+  stops.push(subscribeIconFamily(() => void (iconFamilies += 1)));
+  stops.push(subscribeHighlightWorker(() => void (workerFlips += 1)));
+  stops.push(followSolidAnnotationFills(env.doc));
+
+  // 14 independent root-attribute subscribers share 1 native MutationObserver.
+  expect(env.moConstructed()).toBe(1);
+  expect(env.moActive()).toBe(1);
+
+  env.doc.documentElement.setAttribute("data-scrollers", "legacy");
+  await Promise.resolve();
+  expect(scrollerStyles).toBe(1);
+  expect(iconFamilies).toBe(0);
+  expect(workerFlips).toBe(0);
+
+  env.doc.documentElement.setAttribute("data-cmux-highlight-worker", "failed");
+  await Promise.resolve();
+  expect(workerFlips).toBe(1);
+  expect(scrollerStyles).toBe(1);
+
+  for (const stop of stops) stop();
   expect(env.moActive()).toBe(0);
 });

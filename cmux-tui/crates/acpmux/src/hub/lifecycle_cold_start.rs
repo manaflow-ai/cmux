@@ -3,7 +3,6 @@
 //! `lifecycle.rs`).
 
 use super::*;
-use crate::no_panic::LockExt;
 
 impl Hub {
     /// Its starting harness while the start itself is not being polled: the start may hold the

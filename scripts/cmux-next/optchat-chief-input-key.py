@@ -208,9 +208,16 @@ INCLUDE_OUT_DIR = re.compile(r'\binclude(?:_str|_bytes)?!\s*\(\s*concat!\s*\(\s*
 INCLUDE_MANIFEST = re.compile(r'\binclude(?:_str|_bytes)?!\s*\(\s*concat!\s*\(\s*env!\s*\(\s*"CARGO_MANIFEST_DIR"\s*\)\s*,\s*"([^"]+)"\s*\)\s*\)')
 
 
+# Files outside the optchat-chief crate tree compiled into bundled_assets.deflate by build.rs.
+BUILD_RS_OUTSIDE_INPUTS = (
+    "skills/cmux-native-pane/SKILL.md",
+    "cmux-tui/crates/acpmux/src/pricing/prices.json",
+)
+
+
 def outside_includes(crates: list[str]) -> list[str]:
     """Files compiled in with include_str!/include_bytes! from outside the hashed crates."""
-    found: set[str] = set()
+    found: set[str] = {p for p in BUILD_RS_OUTSIDE_INPUTS if (ROOT / p).is_file()}
     for crate in crates:
         for source in sorted((ROOT / crate).rglob("*.rs")):
             relative_parts = source.relative_to(ROOT / crate).parts

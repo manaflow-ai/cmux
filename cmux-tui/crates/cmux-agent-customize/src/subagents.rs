@@ -8,7 +8,7 @@
 //! `tools` (a comma list or a YAML list; none is every tool), `model` and `color` are shown as
 //! written. Codex has no user-defined subagents.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -16,7 +16,9 @@ use serde::Serialize;
 
 use crate::frontmatter;
 use crate::paths::{Homes, project_dirs};
-use crate::skills::{claude_enabled_plugins, claude_installed_plugins, read_head};
+use crate::skills::{
+    FileKey, claude_enabled_plugins, claude_installed_plugins, read_head_with_key,
+};
 
 /// Subagent folders are searched this deep.
 const MAX_DEPTH: usize = 6;
@@ -84,10 +86,26 @@ pub fn list(homes: &Homes, cwd: Option<&Path>) -> Listing {
     let root = dirs.last().cloned();
     let mut problems = Vec::new();
     let mut out = Vec::new();
+    // The same file reached twice (a symlinked folder) counts once.
+    let mut seen_files: HashSet<FileKey> = HashSet::new();
     for dir in &dirs {
-        folder(&dir.join(".claude/agents"), Scope::Project, None, &mut out, &mut problems);
+        folder(
+            &dir.join(".claude/agents"),
+            Scope::Project,
+            None,
+            &mut seen_files,
+            &mut out,
+            &mut problems,
+        );
     }
-    folder(&homes.claude.join("agents"), Scope::User, None, &mut out, &mut problems);
+    folder(
+        &homes.claude.join("agents"),
+        Scope::User,
+        None,
+        &mut seen_files,
+        &mut out,
+        &mut problems,
+    );
     let mut settings = vec![homes.claude_settings()];
     if let Some(root) = &root {
         settings.push(root.join(".claude/settings.json"));
@@ -104,6 +122,7 @@ pub fn list(homes: &Homes, cwd: Option<&Path>) -> Listing {
             &install.join("agents"),
             Scope::Plugin,
             Some((&short, &id)),
+            &mut seen_files,
             &mut out,
             &mut problems,
         );
@@ -111,17 +130,14 @@ pub fn list(homes: &Homes, cwd: Option<&Path>) -> Listing {
             agent.active = on;
         }
     }
-    // The same file reached twice (a symlinked folder) counts once.
-    let mut seen_files = HashSet::new();
-    out.retain(|a| seen_files.insert(fs::canonicalize(&a.path).unwrap_or_else(|_| a.path.clone())));
     // The first of a name wins; a plugin that is off never shadows anything.
-    let mut winners: Vec<(String, PathBuf)> = Vec::new();
+    let mut winners: HashMap<String, PathBuf> = HashMap::new();
     for agent in &mut out {
-        if let Some((_, path)) = winners.iter().find(|(name, _)| *name == agent.name) {
+        if let Some(path) = winners.get(&agent.name) {
             agent.shadowed_by = Some(path.clone());
             agent.active = false;
         } else if agent.active {
-            winners.push((agent.name.clone(), agent.path.clone()));
+            winners.insert(agent.name.clone(), agent.path.clone());
         }
     }
     Listing { subagents: out, problems }
@@ -132,6 +148,7 @@ fn folder(
     root: &Path,
     scope: Scope,
     plugin: Option<(&str, &str)>,
+    seen_files: &mut HashSet<FileKey>,
     out: &mut Vec<Subagent>,
     problems: &mut Vec<Problem>,
 ) {
@@ -140,7 +157,7 @@ fn folder(
     files.sort();
     let start = out.len();
     for path in files {
-        let text = read_head(&path);
+        let (text, key) = read_head_with_key(&path);
         let front = frontmatter::parse(&text);
         let Some(front) = front else {
             problems.push(Problem { path, message: "no `---` frontmatter block".into() });
@@ -154,6 +171,9 @@ fn folder(
             });
             continue;
         };
+        if !seen_files.insert(key) {
+            continue;
+        }
         out.push(Subagent {
             scope,
             name: match plugin {
@@ -179,16 +199,24 @@ fn find_md(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
         let name = entry.file_name();
-        if name.to_string_lossy().starts_with('.') {
+        let name_lossy = name.to_string_lossy();
+        if name_lossy.starts_with('.') {
             continue;
         }
         let path = entry.path();
-        let Ok(meta) = fs::metadata(&path) else { continue };
-        if meta.is_dir() {
+        let is_dir = match entry.file_type() {
+            Ok(kind) if kind.is_dir() => true,
+            Ok(kind) if kind.is_file() => false,
+            _ => match fs::metadata(&path) {
+                Ok(meta) => meta.is_dir(),
+                Err(_) => continue,
+            },
+        };
+        if is_dir {
             if depth + 1 < MAX_DEPTH {
                 find_md(&path, depth + 1, out);
             }
-        } else if path.extension().is_some_and(|ext| ext == "md") {
+        } else if name_lossy.ends_with(".md") {
             out.push(path);
         }
     }

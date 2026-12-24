@@ -2604,26 +2604,54 @@ if [[ -n "$DERIVED_DATA" ]]; then
     APP_EXECUTABLE_NAME="$FALLBACK_APP_NAME"
   fi
 else
-  APP_BINARY="$(
-    find "$HOME/Library/Developer/Xcode/DerivedData" -path "*/Build/Products/${BUILD_CONFIGURATION}/${SEARCH_APP_NAME}.app/Contents/MacOS/${SEARCH_APP_NAME}" -print0 \
-    | xargs -0 /usr/bin/stat -f "%m %N" 2>/dev/null \
-    | sort -nr \
-    | head -n 1 \
-    | cut -d' ' -f2-
-  )"
-  if [[ -n "${APP_BINARY}" ]]; then
-    APP_PATH="$(dirname "$(dirname "$(dirname "$APP_BINARY")")")"
-  fi
-  if [[ -z "${APP_PATH}" && "$SEARCH_APP_NAME" != "$FALLBACK_APP_NAME" ]]; then
-    APP_BINARY="$(
-      find "$HOME/Library/Developer/Xcode/DerivedData" -path "*/Build/Products/${BUILD_CONFIGURATION}/${FALLBACK_APP_NAME}.app/Contents/MacOS/${FALLBACK_APP_NAME}" -print0 \
-      | xargs -0 /usr/bin/stat -f "%m %N" 2>/dev/null \
-      | sort -nr \
-      | head -n 1 \
-      | cut -d' ' -f2-
-    )"
-    if [[ -n "${APP_BINARY}" ]]; then
-      APP_PATH="$(dirname "$(dirname "$(dirname "$APP_BINARY")")")"
+  # Probe only top-level DerivedData project directories via os.scandir (O(projects)
+  # instead of walking every build artifact under ~/Library/Developer/Xcode/DerivedData).
+  IFS=$'\t' read -r _found_app_path _found_app_exe < <(
+    /usr/bin/python3 -I - "$HOME/Library/Developer/Xcode/DerivedData" "$BUILD_CONFIGURATION" "$SEARCH_APP_NAME" "$FALLBACK_APP_NAME" <<'PY'
+import os, sys
+
+dd_root, cfg, search_name, fallback_name = sys.argv[1:5]
+
+
+def find_newest(app_name: str) -> str:
+    best_mtime = -1.0
+    best_app = ""
+    try:
+        it = os.scandir(dd_root)
+    except OSError:
+        return ""
+    with it:
+        for entry in it:
+            if not entry.is_dir(follow_symlinks=True):
+                continue
+            app_dir = os.path.join(entry.path, "Build", "Products", cfg, f"{app_name}.app")
+            bin_path = os.path.join(app_dir, "Contents", "MacOS", app_name)
+            try:
+                st = os.stat(bin_path)
+            except OSError:
+                continue
+            if st.st_mtime > best_mtime:
+                best_mtime = st.st_mtime
+                best_app = app_dir
+    return best_app
+
+
+found = find_newest(search_name)
+if found:
+    print(f"{found}\t{search_name}")
+elif search_name != fallback_name:
+    fb = find_newest(fallback_name)
+    if fb:
+        print(f"{fb}\t{fallback_name}")
+    else:
+        print("\t")
+else:
+    print("\t")
+PY
+  )
+  if [[ -n "${_found_app_path:-}" ]]; then
+    APP_PATH="$_found_app_path"
+    if [[ "$_found_app_exe" == "$FALLBACK_APP_NAME" && "$SEARCH_APP_NAME" != "$FALLBACK_APP_NAME" ]]; then
       APP_EXECUTABLE_NAME="$FALLBACK_APP_NAME"
     fi
   fi
@@ -2650,7 +2678,10 @@ if [[ "$LIVE_CODE_DEV" -eq 1 ]]; then
   # shellcheck source=scripts/live-code/lib/two-pass.sh
   source "$SCRIPT_DIR/live-code/lib/two-pass.sh"
   if live_code_list "$APP_PATH/Contents/MacOS/$APP_EXECUTABLE_NAME" "$LIVE_CODE_DEV_DIR" >/dev/null 2>&1; then
-    live_code_list_sum="$(shasum "$LIVE_CODE_DEV_DIR/interposable.txt" | cut -c1-12)"
+    live_code_list_sum="$(/usr/bin/python3 -I -c 'import hashlib,sys; h=hashlib.sha1();
+with open(sys.argv[1],"rb") as f:
+    for c in iter(lambda: f.read(65536), b""): h.update(c)
+print(h.hexdigest()[:12])' "$LIVE_CODE_DEV_DIR/interposable.txt")"
     live_code_list_path="$LIVE_CODE_DEV_DIR/interposable-$live_code_list_sum.txt"
     mv -f "$LIVE_CODE_DEV_DIR/interposable.txt" "$live_code_list_path"
     if [[ "${CMUX_LIVE_CODE_INTERPOSABLE_LIST:-}" != "$live_code_list_path" && "${CMUX_LIVE_CODE_DEV_RELINK:-0}" != "1" ]]; then
@@ -3162,39 +3193,59 @@ if [[ "$LAUNCH" -eq 1 ]]; then
       )
     fi
     TAG_LAUNCH_PLIST="$CMUX_TAG_LAUNCH_LOG_DIRECTORY/$TAG_LAUNCHD_LABEL.plist"
-    /usr/bin/plutil -create xml1 "$TAG_LAUNCH_PLIST"
-    /usr/bin/plutil -insert Label -string "$TAG_LAUNCHD_LABEL" "$TAG_LAUNCH_PLIST"
     # A launchd job inherits the GUI domain environment even when the plist has
     # its own EnvironmentVariables dictionary. That domain can contain stale
     # test/socket overrides from another dev session. Run through `env -i` so
     # the app receives only the ordinary user context and this tag's explicit
     # values; `env` execs the app in place, so launchd still tracks its lifetime.
-    TAG_LAUNCH_PROGRAM_ARGUMENTS=(
-      /usr/bin/env
-      -i
-      HOME="${HOME:-/Users/$(id -un)}"
-      USER="$(id -un)"
-      LOGNAME="$(id -un)"
-      SHELL="${SHELL:-/bin/zsh}"
-      PATH="/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-      TMPDIR="${TMPDIR:-/tmp}"
-    )
-    if [[ -n "${SSH_AUTH_SOCK:-}" ]]; then
-      TAG_LAUNCH_PROGRAM_ARGUMENTS+=(SSH_AUTH_SOCK="$SSH_AUTH_SOCK")
-    fi
-    TAG_LAUNCH_PROGRAM_ARGUMENTS+=("${TAG_LAUNCH_ENV[@]}" "$APP_EXECUTABLE")
-    /usr/bin/plutil -insert ProgramArguments -array "$TAG_LAUNCH_PLIST"
-    for TAG_LAUNCH_ARGUMENT_INDEX in "${!TAG_LAUNCH_PROGRAM_ARGUMENTS[@]}"; do
-      /usr/bin/plutil -insert "ProgramArguments.$TAG_LAUNCH_ARGUMENT_INDEX" \
-        -string "${TAG_LAUNCH_PROGRAM_ARGUMENTS[$TAG_LAUNCH_ARGUMENT_INDEX]}" \
-        "$TAG_LAUNCH_PLIST"
-    done
-    /usr/bin/plutil -insert RunAtLoad -bool true "$TAG_LAUNCH_PLIST"
-    /usr/bin/plutil -insert KeepAlive -bool false "$TAG_LAUNCH_PLIST"
-    /usr/bin/plutil -insert ProcessType -string Interactive "$TAG_LAUNCH_PLIST"
-    /usr/bin/plutil -insert StandardOutPath -string "$TAG_LAUNCH_LOG" "$TAG_LAUNCH_PLIST"
-    /usr/bin/plutil -insert StandardErrorPath -string "$TAG_LAUNCH_LOG" "$TAG_LAUNCH_PLIST"
-    chmod 0600 "$TAG_LAUNCH_PLIST"
+    # Write the full launchd plist in one python3 -I plistlib.dump call instead
+    # of 10-25 sequential /usr/bin/plutil spawns and 3 `id -un` subshells.
+    /usr/bin/python3 -I - \
+      "$TAG_LAUNCH_PLIST" "$TAG_LAUNCHD_LABEL" "$TAG_LAUNCH_LOG" \
+      "${HOME:-}" "${SHELL:-/bin/zsh}" "${TMPDIR:-/tmp}" "${SSH_AUTH_SOCK:-}" \
+      ${TAG_LAUNCH_ENV[@]+"${TAG_LAUNCH_ENV[@]}"} "$APP_EXECUTABLE" <<'PY'
+import os, plistlib, pwd, sys
+
+plist_path, label, log_path, home_val, shell_val, tmpdir_val, ssh_sock = sys.argv[1:8]
+tail_args = sys.argv[8:]
+user_name = pwd.getpwuid(os.getuid()).pw_name
+if not home_val:
+    home_val = f"/Users/{user_name}"
+prog_args = [
+    "/usr/bin/env",
+    "-i",
+    f"HOME={home_val}",
+    f"USER={user_name}",
+    f"LOGNAME={user_name}",
+    f"SHELL={shell_val}",
+    "PATH=/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+    f"TMPDIR={tmpdir_val}",
+]
+if ssh_sock:
+    prog_args.append(f"SSH_AUTH_SOCK={ssh_sock}")
+prog_args.extend(tail_args)
+
+payload = {
+    "Label": label,
+    "ProgramArguments": prog_args,
+    "RunAtLoad": True,
+    "KeepAlive": False,
+    "ProcessType": "Interactive",
+    "StandardOutPath": log_path,
+    "StandardErrorPath": log_path,
+}
+fd = os.open(plist_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+try:
+    with os.fdopen(fd, "wb") as f:
+        plistlib.dump(payload, f, fmt=plistlib.FMT_XML)
+    os.chmod(plist_path, 0o600)
+except Exception:
+    try:
+        os.unlink(plist_path)
+    except OSError:
+        pass
+    raise
+PY
     if ! /bin/launchctl bootstrap "$TAG_LAUNCHD_DOMAIN" "$TAG_LAUNCH_PLIST"; then
       echo "error: failed to bootstrap one-shot tagged launch job: $TAG_LAUNCHD_LABEL" >&2
       exit 1

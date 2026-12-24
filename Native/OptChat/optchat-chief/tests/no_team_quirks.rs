@@ -58,7 +58,7 @@ fn assert_generic(what: &str, text: &str) {
 
 #[test]
 fn no_shipped_skill_has_team_quirks() {
-    for (name, text) in BUILTIN {
+    for &(name, text) in BUILTIN.iter() {
         assert_generic(&format!("skill {name}"), text);
     }
 }

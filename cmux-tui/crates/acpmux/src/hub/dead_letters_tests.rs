@@ -133,3 +133,33 @@ fn a_burst_of_bounces_about_one_target_wakes_its_sender_once() {
     assert_eq!(bounce_class(&mut woke, "s1", "far/a", t0 + FOLD_MS), PromptClass::Result);
     assert_eq!(bounce_class(&mut woke, "s1", "far/a", t0 + FOLD_MS + 1), PromptClass::Fyi);
 }
+
+#[cfg(unix)]
+#[test]
+fn dead_letters_rotates_past_cap_and_bounds_disk_usage() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let log = dir.path().join(FILE);
+    let prev = crate::xhost_audit::previous(&log);
+    let cap = 2048u64;
+    let payload = "x".repeat(200);
+    for i in 0..80 {
+        let entry = json!({
+            "ts": i,
+            "deliveryId": format!("d-{i}"),
+            "target": "far/lane",
+            "reason": "expired",
+            "text": payload,
+        });
+        append_capped(&log, &entry, cap).unwrap();
+    }
+    let len = |p: &std::path::Path| std::fs::metadata(p).map_or(0, |m| m.len());
+    assert!(prev.exists(), "previous dead-letters.jsonl.1 must exist after rotation");
+    let one_line = 320u64;
+    assert!(len(&log) <= cap + one_line, "active log {} exceeded cap", len(&log));
+    assert!(len(&prev) <= cap + one_line, "rotated log {} exceeded cap", len(&prev));
+    let active = std::fs::read_to_string(&log).unwrap();
+    assert!(active.contains(r#""deliveryId":"d-79""#), "newest dead letter kept in active file");
+}

@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 import { useT } from "../i18n";
 import { sizeRow, sleepRow, whyRow, type ComputerStatus } from "./computerStatus";
 import { Button } from "../../../ui/Button";
+import { formatDate } from "../../../ui/intl";
 import { Icon } from "../icons/Icon";
 
 export type SleepChoice = { mode: "auto" } | { mode: "keep_awake"; hours: 1 | 4 };
@@ -21,7 +22,7 @@ export type AutoComputerRowsProps = {
   onOpenDetails(): void;
 };
 
-const defaultTime = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+const defaultTime = (ms: number) => formatDate(ms, undefined, { hour: "2-digit", minute: "2-digit" });
 
 function PinMark() {
   const t = useT();

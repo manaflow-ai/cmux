@@ -118,14 +118,14 @@ fn nothing_shipped_to_a_new_chief_points_at_cmuxs_own_repository() {
     for (what, text) in shipped_prompts() {
         assert_repo_agnostic(&what, &text);
     }
-    for (name, text) in skills::BUILTIN {
+    for &(name, text) in skills::BUILTIN.iter() {
         assert_repo_agnostic(&format!("the built-in skill {name}"), text);
     }
-    for (name, pack, skill) in toolpacks::BUILTIN {
+    for &(name, pack, skill) in toolpacks::BUILTIN.iter() {
         assert_repo_agnostic(&format!("the tool pack {name} (pack.toml)"), pack);
         assert_repo_agnostic(&format!("the tool pack {name} (SKILL.md)"), skill);
     }
-    for (name, file, script) in toolpacks::BUILTIN_SCRIPTS {
+    for &(name, file, script) in toolpacks::BUILTIN_SCRIPTS.iter() {
         assert_repo_agnostic(&format!("the tool pack {name} script {file}"), script);
     }
 }

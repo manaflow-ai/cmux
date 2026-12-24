@@ -18,8 +18,8 @@ final class SuggestionRowView: NSView {
             updateFill()
         }
     }
-    var leadingIconCenter: CGFloat = 16 { didSet { needsLayout = true } }
-    var textLeading: CGFloat = 33 { didSet { needsLayout = true } }
+    var leadingIconCenter: CGFloat = 16 { didSet { if leadingIconCenter != oldValue { needsLayout = true } } }
+    var textLeading: CGFloat = 33 { didSet { if textLeading != oldValue { needsLayout = true } } }
 
     let icon = NSImageView()
     let label = NSTextField(labelWithString: "")
