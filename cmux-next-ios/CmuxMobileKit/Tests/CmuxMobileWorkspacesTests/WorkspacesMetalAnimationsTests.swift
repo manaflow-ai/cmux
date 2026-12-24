@@ -157,7 +157,7 @@ import UIKit
         let frame = engine.frame(at: engine.now + 1)
         controller.animations.place(frame, lineFont: font)
         let shape = try #require(WorkspacesMetalAnimations.liftedShape(frame))
-        let row = try #require(frame.rows.first(where: \.isLifted))
+        let row = try #require(frame.rows.first { $0.isLifted })
         let spinner = try #require(controller.animations.shownSpinners[working])
         let shimmer = try #require(controller.animations.shownShimmers[working])
         #expect(shape.rect.intersects(spinner) && shape.rect.intersects(shimmer), "\(shape.rect) \(spinner) \(shimmer)")

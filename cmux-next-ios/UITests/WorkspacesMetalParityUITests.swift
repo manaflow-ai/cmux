@@ -70,6 +70,10 @@ final class WorkspacesMetalParityUITests: XCTestCase {
 
     /// A row held at the screen's bottom edge: the list scrolls under it (autoscroll), then the row drops there.
     @MainActor func testDragToTheBottomEdgeScrolls() throws {
+        // Each list's row neighbour after the drop: the Metal list lands the row where the UIKit list does. For this
+        // fixture the UIKit list scrolls under the held row and then sends it back to its slot (b3d61155: lb-ws16 under
+        // lb-g0 again), so the test asks for the same end, not for a move.
+        var landed: [String: String] = [:]
         for list in Self.lists {
             let app = launch(list, env: ["CMUX_LIST_BENCH": "open", "CMUX_LIST_BENCH_FIXTURES": "n50",
                                          "CMUX_LIST_BENCH_STILL": "top", "CMUX_LIST_BENCH_RENDERER": list])
@@ -125,14 +129,14 @@ final class WorkspacesMetalParityUITests: XCTestCase {
             XCTAssertFalse(menuShows(app), "\(list): the row menu opened instead of a drag")
             pause(2)
             let after = order(app)
-            XCTAssertNotEqual(before, after, "\(list): the list scrolled and the row moved")
-            // The row itself moved: the row above it is another one (a scroll alone keeps its neighbours).
+            XCTAssertNotEqual(before, after, "\(list): the list scrolled under the held row")
             let above = { (rows: [String]) -> String? in rows.firstIndex(of: lifted).flatMap { $0 > 0 ? rows[$0 - 1] : nil } }
-            XCTAssertNotNil(after.firstIndex(of: lifted), "\(list): the lifted row \(lifted) is on screen where it dropped")
-            XCTAssertNotEqual(above(after), above(before), "\(list): \(lifted) has another row above it after the drop")
+            XCTAssertNotNil(after.firstIndex(of: lifted), "\(list): the lifted row \(lifted) is on screen where it landed")
+            landed[list] = "\(lifted) under \(above(after) ?? "-")"
             shot(app, "autoscroll-\(list)")
             note("CMUX_UI_ORDER autoscroll \(list) before=\(before) after=\(after)")
         }
+        XCTAssertEqual(landed["metal"], landed["old"], "the Metal list lands the row where the UIKit list does")
     }
 
     /// One drag on each list: `from` lifted, moved to `dy` (0 top, 1 bottom) of `to`, held, dropped. Both lists end
