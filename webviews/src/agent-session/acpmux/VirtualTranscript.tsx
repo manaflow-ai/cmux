@@ -349,6 +349,12 @@ import { SNAPSHOT_HOST_TAG } from "./chatSnapshot/shared";
 import { useStreamAppendDeclaration } from "./devMotionAudit";
 export { RowContent } from "./transcript/RowFrame";
 export type { ScrollAnchor } from "./transcript/scrollAnchors";
+
+function sameScrollAnchor(a: ScrollAnchor | null, b: ScrollAnchor | null): boolean {
+  if (a === b) return true;
+  if (a === null || b === null) return false;
+  return a.rowId === b.rowId && a.offset === b.offset && a.seq === b.seq;
+}
 export { JumpToLatest, JumpUp } from "./transcript/JumpButtons";
 import { cssEscape } from "../../cssEscape";
 
@@ -6388,7 +6394,7 @@ function TranscriptView({
   ]);
   useEffect(() => clearFindHighlights, []);
   // Where the view rests once a scroll settles; the latest message is null.
-  const reportedAnchor = useRef<string | undefined>(undefined);
+  const reportedAnchor = useRef<ScrollAnchor | null | undefined>(undefined);
   const anchorTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const latestLayout = useRef({ layout, rows });
   latestLayout.current = { layout, rows };
@@ -6493,9 +6499,8 @@ function TranscriptView({
     const here = anchorHere();
     if (!here) return;
     const { anchor } = here;
-    const key = JSON.stringify(anchor);
-    if (key === reportedAnchor.current) return;
-    reportedAnchor.current = key;
+    if (reportedAnchor.current !== undefined && sameScrollAnchor(anchor, reportedAnchor.current)) return;
+    reportedAnchor.current = anchor;
     onAnchor(anchor);
   };
   // Find's stable callback reports through the latest sink, even if it appeared after mount.
