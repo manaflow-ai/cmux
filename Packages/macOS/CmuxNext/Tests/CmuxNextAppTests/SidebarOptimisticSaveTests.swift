@@ -345,6 +345,8 @@ struct SidebarDocOptimisticGroupTests {
         bridge.container.frame = NSRect(x: 0, y: 0, width: 260, height: 600)
         window.contentView?.addSubview(bridge.container)
         window.orderFrontRegardless()
+        // The whole sidebar is laid out, as the window does it: a list whose clip has no height yet draws no row.
+        bridge.container.layoutSubtreeIfNeeded()
         bridge.resync()
         let list = bridge.container.sidebarView.list
         list.reload(animated: false)
