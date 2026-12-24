@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51637099063",
+  "recorded_at": "2026-12-24T18:00:53Z",
+  "reason": "cmux-tui 6c7388a3e3d3 changes the image's cmux-tui (pinned c748bc9c87de)",
+  "dry_run": false,
+  "cmux_tui": "6c7388a3e3d3b54c671b8f808645942b34553254",
+  "fixes": [
+    {
+      "sha": "6c7388a3e3d3b54c671b8f808645942b34553254",
+      "mergedAt": "2026-12-24T17:29:01Z",
+      "subject": "perf(cmux-tui-core,cmux-remote): weak-intern git checkpoint/diff locks and cap relay refused set (#88484)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-24T18:00:53Z",
+    "snapshot_id": "sh-6ca64ca089bf41309ea0a038df0011c7",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51637099063): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "8fdb736874b092909725a213a7887c7503531a95",
+    "image": "cloud-native-auto-6c7388a3-51637099063-1",
+    "revision": "ci-51637099063-1",
+    "at": "2026-12-24T18:00:53Z"
+  },
+  "rolled_back": false
+}
