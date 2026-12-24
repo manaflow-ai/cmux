@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "build": "5161955388101",
+  "notes": "notes/5161955388101.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 88441,
+      "title": "ci(steps): Wave 21 — fail-closed test/skip ignore closures for 5 high-write ratchet steps",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88438,
+      "title": "perf(cmux-next): accelerate check-scrollbars, check-removed-ui, check-app-id-special-cases, and check-linux-export-sources (wave 11)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88424,
+      "title": "perf(acpmux): reap abandoned agent-host death watches on timeout or cancel",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88424/hv-9c90d9b474d6-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 85787,
+      "title": "fix(acpmux): label palette return actions",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/85787/hv-6ce10013301c-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 88425,
+      "title": "perf(webviews): consolidate 17 remaining ResizeObservers across transcripts, queue, listbox, overlays, and gallery onto sharedResizeObserver",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88425/hv-af4950cc8a73-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    }
+  ]
+}
