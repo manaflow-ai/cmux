@@ -51,9 +51,19 @@ extension KeepAwakeService {
                       phone: KeepAwakePowerMode(rawValue: s.phoneKeepAwake.rawValue) ?? .pluggedIn,
                       phoneWhileConnected: s.phoneKeepsAwakeWhileConnected)
               },
-              store: store,
+              workspaces: { [weak store] in store?.workspaces },
+              readWorkspace: { ws, readCmds in
+                  let tabs = ws.screens.flatMap(\.panes).flatMap(\.tabs)
+                  let cmds: [KeepAwakeCommandEntry] = readCmds ? tabs.compactMap {
+                      guard let since = $0.commandSinceMs else { return nil }
+                      return KeepAwakeCommandEntry.from(KeepAwakeTabCommandSnapshot(
+                          commandSinceMs: since, commandSeenAt: $0.commandSeenAt,
+                          lastOutputMs: $0.lastOutputMs, lastOutputSeenAt: $0.lastOutputSeenAt,
+                          hasAgent: $0.agent != nil || $0.agentSession != nil, isTerminal: $0.kind == .pty))
+                  } : []
+                  return KeepAwakeWorkspaceWork(agentsWorking: tabsWorking(tabs), commands: cmds)
+              },
               onKeepingAwake: { [weak menuBar] in menuBar?.keepingAwake = $0 },
-              hasWorkingChat: hasWorkingChat,
-              tabsWorking: tabsWorking)
+              hasWorkingChat: hasWorkingChat)
     }
 }

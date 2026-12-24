@@ -126,7 +126,6 @@
 //!   again is the next strike, so the waits double and the sixth parks the chat.
 
 use super::*;
-use std::sync::Mutex as StdMutex;
 use std::time::Duration;
 
 /// The context past which a chat is compacted before its first turn after a reset.
@@ -173,7 +172,7 @@ pub(super) fn backoff_base(delays: &[u64]) -> u64 {
 /// A chat's rate-limit hold (`Session::rate_hold`).
 #[derive(Default)]
 pub(crate) struct RateHold {
-    state: StdMutex<HoldState>,
+    state: crate::fast_mutex::FastMutex<HoldState>,
     /// The deadline moved or the hold ended: the timer looks again.
     changed: Notify,
     /// The deadline passed while a continuation waits for it ([`Hub::wait_rate_hold`]).
@@ -221,7 +220,7 @@ struct HoldState {
 }
 
 impl RateHold {
-    fn lock(&self) -> std::sync::MutexGuard<'_, HoldState> {
+    fn lock(&self) -> parking_lot::MutexGuard<'_, HoldState> {
         self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
