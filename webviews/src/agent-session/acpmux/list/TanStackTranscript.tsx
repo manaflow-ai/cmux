@@ -14,6 +14,7 @@
 //   - First-commit target projection + `data-pending-scroll` prevent top->bottom flashes and avoid
 //     mounting stale top rows on open or chat switch
 
+import { observeElementsResize } from "../../../ui/sharedResizeObserver";
 import React, { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { pageAway } from "../../shared/pageReveal";
@@ -2777,10 +2778,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       }
     };
     doc.addEventListener("visibilitychange", onVisibility);
-    if (typeof ResizeObserver !== "function") {
-      return () => doc.removeEventListener("visibilitychange", onVisibility);
-    }
-    const observer = new ResizeObserver(() => {
+    const onResize = () => {
       if ((!boxMeasuredRef.current || pendingScrollRef.current) && el.clientHeight > 0) {
         setLayoutReadyTick((n) => n + 1);
         return;
@@ -2830,13 +2828,12 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         virtualApi.syncOffset(landed);
         minimapPlaced.current?.(landed);
       }
-    });
-    observer.observe(el);
+    };
     const spacer = el.querySelector<HTMLElement>(":scope > .acpmux-spacer");
-    if (spacer) observer.observe(spacer);
+    const stopResize = observeElementsResize([el, spacer], onResize);
     return () => {
       doc.removeEventListener("visibilitychange", onVisibility);
-      observer.disconnect();
+      stopResize();
     };
   }, [canLoadNewer, virtualApi, writeProgrammaticScrollTop, restoreReadingAnchor]);
 

@@ -5,6 +5,7 @@
 // (`AnnotationSurface`); a store holds the annotations (`AnnotationOverlayStore`). Drawn on the
 // document's body. It reads the DOM only on a selection's end, and, while there are annotations,
 // when the page scrolls or a watched element changes size.
+import { observeElementResize } from "../ui/sharedResizeObserver";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, memo, useMemo, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "../ui/Button";
@@ -350,11 +351,10 @@ function useSurfaceChanges(doc: Document, active: boolean, watched: () => Watche
     view.addEventListener("resize", schedule);
     // The watched elements, from when the surface has its root (a page can mount it later).
     const watch = (root: Element, rows: string | undefined, mountPoint: Element | null | undefined) => {
-      const sizes = view.ResizeObserver ? new view.ResizeObserver(schedule) : undefined;
-      const seen = new Set<Element>();
+      const seen = new Map<Element, () => void>();
       const rowsOf = (node: Element) => (rows ? Array.from(node.querySelectorAll(rows)) : []);
       const watchRows = (records?: MutationRecord[]) => {
-        if (!sizes) return;
+        if (!view.ResizeObserver) return;
         if (records?.length) {
           const isLayer = (node: Node) =>
             node instanceof view.Element && node.classList.contains("cv-annotation-layer");
@@ -371,14 +371,15 @@ function useSurfaceChanges(doc: Document, active: boolean, watched: () => Watche
           for (const node of Array.from(record.removedNodes)) {
             if (!(node instanceof view.Element)) continue;
             for (const element of [node, ...rowsOf(node)]) {
-              if (!seen.delete(element)) continue;
-              sizes.unobserve(element);
+              const stop = seen.get(element);
+              if (!stop) continue;
+              seen.delete(element);
+              stop();
             }
           }
         for (const element of [root, ...rowsOf(root)]) {
           if (seen.has(element)) continue;
-          seen.add(element);
-          sizes.observe(element);
+          seen.set(element, observeElementResize(element, schedule));
         }
         schedule();
       };
@@ -386,7 +387,8 @@ function useSurfaceChanges(doc: Document, active: boolean, watched: () => Watche
       const mounts = view.MutationObserver ? new view.MutationObserver(watchRows) : undefined;
       mounts?.observe(mountPoint ?? root, { childList: true, subtree: !rows });
       return () => {
-        sizes?.disconnect();
+        for (const stop of seen.values()) stop();
+        seen.clear();
         mounts?.disconnect();
       };
     };
