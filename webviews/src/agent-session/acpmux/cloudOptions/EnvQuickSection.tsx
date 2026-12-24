@@ -2,6 +2,7 @@
 // environment the chat starts in (its pick, else the selected folder/repo's environment, else Default).
 // Supports root environment variables (`env_vars` / `secrets`) and nested directory `.env` files (`files`),
 // pasting a `.env` into any Key input (or multi-line / blank Value input), and immediate auto-save.
+import { observeElementResize } from "../../../ui/sharedResizeObserver";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CloudEnvironment, EnvironmentPatch } from "../../../pages/cloud/environmentModel";
 import { DOTENV_LINE_BREAK, parseDotenv } from "../../../pages/shared/dotenv";
@@ -200,10 +201,7 @@ export function EnvQuickSection({
       }
     };
     measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(el);
-    return () => observer.disconnect();
+    return observeElementResize(el, measure);
   }, [disabled, listing.state, environment?.id]);
 
   // Sync editable rows when the target environment or active directory switches.

@@ -1,3 +1,4 @@
+import { observeElementResize } from "../../ui/sharedResizeObserver";
 import { useEffect, useRef } from "react";
 import { sceneMotionEnv } from "./motionProps";
 import { drawParticles, ParticleField, particlePreset } from "./particleField";
@@ -112,8 +113,7 @@ export function SceneParticles({ node }: { node: SceneNode }) {
       context?.setTransform(scale, 0, 0, scale, 0, 0);
     };
     resize();
-    const resizer = typeof view.ResizeObserver === "function" ? new view.ResizeObserver(resize) : undefined;
-    resizer?.observe(canvas);
+    const stopResize = observeElementResize(canvas, resize);
     const visibility = new view.IntersectionObserver((entries) => {
       onScreen = entries.some((entry) => entry.isIntersecting);
       if (onScreen) start();
@@ -140,7 +140,7 @@ export function SceneParticles({ node }: { node: SceneNode }) {
     doc.addEventListener("visibilitychange", recheck);
     return () => {
       stop();
-      resizer?.disconnect();
+      stopResize();
       visibility.disconnect();
       switches.disconnect();
       reduced?.removeEventListener?.("change", recheck);
