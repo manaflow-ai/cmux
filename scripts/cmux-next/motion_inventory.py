@@ -30,8 +30,11 @@ from __future__ import annotations
 
 import json
 import math
+import multiprocessing
 import os
 import re
+import sys
+import threading
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -95,6 +98,8 @@ _CSS_COMMENT = re.compile(r"/\*[\s\S]*?\*/")
 _NOT_NL_RE = re.compile(r"[^\n]")
 _CSS_VAR_HINT = re.compile(r"--[\w-]")
 _CSS_VAR_HINT_B = re.compile(rb"--[A-Za-z0-9_\-\x80-\xff]")
+_CSS_VAR_DECL_HINT_B = re.compile(rb"--[A-Za-z0-9_\-\x80-\xff]+[ \t\r\n]*:")
+_SCRIPT_VAR_DECL_HINT_B = re.compile(rb"""--[A-Za-z0-9_\-\x80-\xff]+["']?[ \t\r\n]*[:=,]""")
 
 
 def _blank(match: re.Match) -> str:
@@ -503,27 +508,97 @@ def scan_web_file(surface: str, rel: str, text: str, defs: WebDefs, out: list[Si
 
 
 def web_files(root: Path, trees: tuple[str, ...]) -> list[str]:
-    files = []
+    files: list[str] = []
+    root_str = str(root).rstrip(os.sep)
+    prefix_len = len(root_str) + 1
+    skip_dirs = WEB_SKIP_DIRS
+    keep_roots = WEB_KEEP_ROOTS
     for tree in trees:
-        base = root / tree
-        if not base.exists():
+        base = os.path.join(root_str, tree)
+        if not os.path.isdir(base):
             continue
-        for directory, dirs, names in os.walk(base):
-            rel_dir = os.path.relpath(directory, root).replace(os.sep, "/")
-            dirs[:] = [d for d in dirs if d not in WEB_SKIP_DIRS or f"{rel_dir}/{d}" in WEB_KEEP_ROOTS]
-            if tree == "first-party-apps" and "/web-src" not in rel_dir + "/" and rel_dir.count("/") >= 1:
-                # first-party apps: only their web panes (web-src) draw UI with CSS.
-                if not any(part == "web-src" for part in rel_dir.split("/")):
-                    continue
-            for name in names:
-                if name.endswith(WEB_SUFFIXES) and not WEB_SKIP_FILE.search(name):
-                    files.append(f"{rel_dir}/{name}")
+        is_first_party = tree == "first-party-apps"
+        stack = [base]
+        while stack:
+            directory = stack.pop()
+            rel_dir = directory[prefix_len:].replace(os.sep, "/")
+            skip_files = (
+                is_first_party
+                and "/web-src" not in rel_dir + "/"
+                and rel_dir.count("/") >= 1
+                and "web-src" not in rel_dir.split("/")
+            )
+            try:
+                with os.scandir(directory) as it:
+                    for entry in it:
+                        name = entry.name
+                        try:
+                            is_dir = entry.is_dir(follow_symlinks=True)
+                        except OSError:
+                            continue
+                        if is_dir:
+                            if not entry.is_symlink():
+                                if name not in skip_dirs or f"{rel_dir}/{name}" in keep_roots:
+                                    stack.append(entry.path)
+                            continue
+                        if skip_files:
+                            continue
+                        if name.endswith(WEB_SUFFIXES) and not WEB_SKIP_FILE.search(name):
+                            files.append(f"{rel_dir}/{name}")
+            except OSError:
+                continue
     return sorted(files)
 
 
 _WEB_VAR_DEF = re.compile(r"(?<![\w-])(--[\w-]+)\s*:\s*([^;{}\n]*)")
 _WEB_SCRIPT_ANY_B = (b"transition", b"animation", b"Transition", b"duration-", b"_MS", b".animate")
 _WEB_CSS_ANY_B = (b"transition", b"animation", b"duration-")
+def _has_web_script_needle_b(raw: bytes) -> bool:
+    return (
+        b"transition" in raw
+        or b"animation" in raw
+        or b"Transition" in raw
+        or b"duration-" in raw
+        or b"_MS" in raw
+        or b".animate" in raw
+    )
+
+
+def _has_web_css_needle_b(raw: bytes) -> bool:
+    return b"transition" in raw or b"animation" in raw or b"duration-" in raw
+
+_FORK_MIN_ITEMS = 128
+
+
+def _can_use_fork_pool(n_items: int) -> bool:
+    return (
+        n_items >= _FORK_MIN_ITEMS
+        and min(os.cpu_count() or 1, 8) >= 2
+        and threading.active_count() == 1
+        and hasattr(os, "fork")
+        and getattr(sys.modules.get(__name__), "_mi_web_phase1_chunk", None) is _mi_web_phase1_chunk
+    )
+
+
+def open_pool():
+    """Open a bounded fork worker pool for sharing across inventory() and raw_colours(), or None if unavailable."""
+    workers = min(os.cpu_count() or 1, 8)
+    if (
+        workers < 2
+        or threading.active_count() != 1
+        or not hasattr(os, "fork")
+        or getattr(sys.modules.get(__name__), "_mi_web_phase1_chunk", None) is not _mi_web_phase1_chunk
+    ):
+        return None
+    try:
+        return multiprocessing.get_context("fork").Pool(processes=workers)
+    except (OSError, ValueError):
+        return None
+
+
+def _chunked(items: list, workers: int) -> list[list]:
+    size = max(32, (len(items) + workers * 4 - 1) // (workers * 4))
+    return [items[i : i + size] for i in range(0, len(items), size)]
 
 
 def _read_bytes_cached(root_str: str, rel: str, raw_cache: dict[str, bytes] | None) -> bytes | None:
@@ -541,44 +616,126 @@ def _read_bytes_cached(root_str: str, rel: str, raw_cache: dict[str, bytes] | No
     return raw
 
 
+def _web_phase1_one(
+    surface: str, rel: str, raw: bytes
+) -> tuple[str, str, str, str, list[tuple[str, str]]] | None:
+    script = rel.endswith((".ts", ".tsx"))
+    has_non_var = _has_web_script_needle_b(raw) if script else _has_web_css_needle_b(raw)
+    if b"--" in raw:
+        if script:
+            has_var = _SCRIPT_VAR_DECL_HINT_B.search(raw) is not None or (
+                b"/*" in raw and _CSS_VAR_HINT_B.search(raw) is not None
+            )
+        else:
+            has_var = b":" in raw and (
+                _CSS_VAR_DECL_HINT_B.search(raw) is not None
+                or (b"/*" in raw and _CSS_VAR_HINT_B.search(raw) is not None)
+            )
+    else:
+        has_var = False
+    if not has_non_var and not has_var:
+        return None
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    if "\r" in text:
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
+    body = blank_comments(text, script)
+    var_defs: list[tuple[str, str]] = []
+    if has_var and "--" in body:
+        for m in _WEB_VAR_DEF.finditer(body):
+            var_defs.append((m.group(1), m.group(2).strip().strip("\"'`")))
+    return (rel, surface, text, body, var_defs)
+
+
+def _mi_web_phase1_chunk(
+    args: tuple[str, list[tuple[str, str]]]
+) -> list[tuple[str, str, str, str, list[tuple[str, str]]]]:
+    root_str, items = args
+    out = []
+    for surface, rel in items:
+        try:
+            with open(os.path.join(root_str, rel), "rb") as handle:
+                raw = handle.read()
+        except OSError:
+            continue
+        res = _web_phase1_one(surface, rel, raw)
+        if res is not None:
+            out.append(res)
+    return out
+
+
+def _mi_web_phase2_chunk(args: tuple[WebDefs, list[tuple[str, str, str, str]]]) -> list[Site]:
+    defs, items = args
+    sites: list[Site] = []
+    for rel, surface, text, body in items:
+        scan_web_file(surface, rel, text, defs, sites, pre_body=body)
+    return sites
+
+
 def scan_web(
     root: Path,
     scale: dict,
     *,
     _raw_cache: dict[str, bytes] | None = None,
     _body_cache: dict[str, str] | None = None,
+    _pool=None,
 ) -> list[Site]:
     defs = WebDefs(scale)
     texts: dict[str, tuple[str, str, str]] = {}
     root_str = str(root)
+    work: list[tuple[str, str]] = []
     for surface, trees in WEB_TREES.items():
         for rel in web_files(root, trees):
-            raw = _read_bytes_cached(root_str, rel, _raw_cache)
-            if raw is None:
-                continue
-            script = rel.endswith((".ts", ".tsx"))
-            needles = _WEB_SCRIPT_ANY_B if script else _WEB_CSS_ANY_B
-            has_non_var = any(n in raw for n in needles)
-            has_var = b"--" in raw and _CSS_VAR_HINT_B.search(raw) is not None
-            if not has_non_var and not has_var:
-                continue
-            try:
-                text = raw.decode("utf-8")
-            except UnicodeDecodeError:
-                continue
-            if "\r" in text:
-                text = text.replace("\r\n", "\n").replace("\r", "\n")
-            body = blank_comments(text, script)
-            if _body_cache is not None:
-                _body_cache[rel] = body
-            texts[rel] = (surface, text, body)
-            if has_var and "--" in body:
-                for m in _WEB_VAR_DEF.finditer(body):
-                    defs.add(m.group(1), m.group(2).strip().strip("\"'`"))
-    sites: list[Site] = []
-    for rel, (surface, text, body) in texts.items():
-        scan_web_file(surface, rel, text, defs, sites, pre_body=body)
-    return sites
+            work.append((surface, rel))
+
+    own_pool = None
+    pool = _pool
+    use_pool = _raw_cache is None and (pool is not None or _can_use_fork_pool(len(work)))
+    if use_pool and pool is None:
+        own_pool = open_pool()
+        pool = own_pool
+    try:
+        if pool is not None and len(work) >= _FORK_MIN_ITEMS and _raw_cache is None:
+            workers = min(os.cpu_count() or 1, 8)
+            chunks = [(root_str, c) for c in _chunked(work, workers)]
+            for part in pool.map(_mi_web_phase1_chunk, chunks):
+                for rel, surface, text, body, var_defs in part:
+                    if _body_cache is not None:
+                        _body_cache[rel] = body
+                    texts[rel] = (surface, text, body)
+                    for k, v in var_defs:
+                        defs.add(k, v)
+            phase2_items = [(rel, surface, text, body) for rel, (surface, text, body) in texts.items()]
+            if len(phase2_items) >= _FORK_MIN_ITEMS:
+                p2_chunks = [(defs, c) for c in _chunked(phase2_items, workers)]
+                sites: list[Site] = []
+                for part in pool.map(_mi_web_phase2_chunk, p2_chunks):
+                    sites.extend(part)
+                return sites
+        else:
+            for surface, rel in work:
+                raw = _read_bytes_cached(root_str, rel, _raw_cache)
+                if raw is None:
+                    continue
+                res = _web_phase1_one(surface, rel, raw)
+                if res is None:
+                    continue
+                _, _, text, body, var_defs = res
+                if _body_cache is not None:
+                    _body_cache[rel] = body
+                texts[rel] = (surface, text, body)
+                for k, v in var_defs:
+                    defs.add(k, v)
+        sites = []
+        for rel, (surface, text, body) in texts.items():
+            scan_web_file(surface, rel, text, defs, sites, pre_body=body)
+        return sites
+    finally:
+        if own_pool is not None:
+            own_pool.close()
+            own_pool.join()
 
 
 # --- Native ------------------------------------------------------------------------------------------------------
@@ -614,45 +771,144 @@ def swift_code(line: str) -> str:
     return line
 
 
-def scan_native(root: Path, *, _raw_cache: dict[str, bytes] | None = None) -> list[Site]:
-    base = root / NATIVE_SOURCES
+_ANIMATOR_GATE_RE = re.compile(r"\bMotion\.|\bgate\.")
+
+
+def _scan_native_bytes(rel: str, raw: bytes) -> list[Site]:
+    if NATIVE_PREFILTER_B.search(raw) is None:
+        return []
+    text = raw.decode("utf-8")
+    if "\r" in text:
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
+    lines = text.splitlines()
+    use_finditer = len(lines) == (text.count("\n") + (0 if text.endswith("\n") else 1)) if text else True
     sites: list[Site] = []
-    if not base.exists():
+    if use_finditer:
+        line_of = None
+        last_index = -1
+        for m in NATIVE_PREFILTER.finditer(text):
+            if line_of is None:
+                line_of = _line_index(text)
+            index = line_of(m.start()) - 1
+            if index == last_index:
+                continue
+            last_index = index
+            line = lines[index]
+            stripped = line.strip()
+            if stripped.startswith(("//", "*", "///")):
+                continue
+            code = swift_code(line)
+            allowed = bool(NATIVE_ALLOW.search(line) or (index and NATIVE_ALLOW.search(lines[index - 1])))
+            gate = GATE_CALL.findall(code)
+            for member in gate:
+                sites.append(Site("native", rel, index + 1, stripped[:160], True, None,
+                                  bool(LOOP_CALL.search(member)), allowed, member))
+            if not gate and RAW_NATIVE.search(code):
+                window = "\n".join(swift_code(l) for l in lines[max(0, index - 40):index + 41])
+                if ".animator()" in code and _ANIMATOR_GATE_RE.search(window) and not allowed:
+                    continue
+                if not allowed:
+                    continue
+                sites.append(Site("native", rel, index + 1, stripped[:160], False, None, False, True))
         return sites
-    root_str = str(root)
-    prefix_len = len(root_str.rstrip(os.sep)) + 1
-    for directory, _, names in os.walk(str(base)):
-        for name in names:
-            if not name.endswith(".swift"):
+    for index, line in enumerate(lines):
+        stripped = line.strip()
+        if stripped.startswith(("//", "*", "///")):
+            continue
+        if not NATIVE_PREFILTER.search(line):
+            continue
+        code = swift_code(line)
+        allowed = bool(NATIVE_ALLOW.search(line) or (index and NATIVE_ALLOW.search(lines[index - 1])))
+        gate = GATE_CALL.findall(code)
+        for member in gate:
+            sites.append(Site("native", rel, index + 1, stripped[:160], True, None,
+                              bool(LOOP_CALL.search(member)), allowed, member))
+        if not gate and RAW_NATIVE.search(code):
+            window = "\n".join(swift_code(l) for l in lines[max(0, index - 40):index + 41])
+            if ".animator()" in code and _ANIMATOR_GATE_RE.search(window) and not allowed:
                 continue
-            full = os.path.join(directory, name)
-            rel = full[prefix_len:].replace(os.sep, "/")
-            if rel.startswith(NATIVE_TOKEN_DIRS):
+            if not allowed:
                 continue
-            raw = _read_bytes_cached(root_str, rel, _raw_cache)
-            if raw is None or NATIVE_PREFILTER_B.search(raw) is None:
-                continue
-            lines = raw.decode("utf-8").splitlines()
-            for index, line in enumerate(lines):
-                stripped = line.strip()
-                if stripped.startswith(("//", "*", "///")):
-                    continue
-                if not NATIVE_PREFILTER.search(line):
-                    continue
-                code = swift_code(line)
-                allowed = bool(NATIVE_ALLOW.search(line) or (index and NATIVE_ALLOW.search(lines[index - 1])))
-                gate = GATE_CALL.findall(code)
-                for member in gate:
-                    sites.append(Site("native", rel, index + 1, stripped[:160], True, None,
-                                      bool(LOOP_CALL.search(member)), allowed, member))
-                if not gate and RAW_NATIVE.search(code):
-                    window = "\n".join(swift_code(l) for l in lines[max(0, index - 40):index + 41])
-                    if ".animator()" in code and re.search(r"\bMotion\.|\bgate\.", window) and not allowed:
-                        continue  # an .animator() change inside a gate's group: counted at the gate call
-                    if not allowed:
-                        continue  # check-motion.sh fails these; nothing unmarked survives on a green base
-                    sites.append(Site("native", rel, index + 1, stripped[:160], False, None, False, True))
+            sites.append(Site("native", rel, index + 1, stripped[:160], False, None, False, True))
     return sites
+
+
+def _mi_native_chunk(args: tuple[str, list[str]]) -> list[Site]:
+    root_str, rels = args
+    sites: list[Site] = []
+    for rel in rels:
+        try:
+            with open(os.path.join(root_str, rel), "rb") as handle:
+                raw = handle.read()
+        except OSError:
+            continue
+        sites.extend(_scan_native_bytes(rel, raw))
+    return sites
+
+
+def _native_files(root: Path) -> list[str]:
+    base = root / NATIVE_SOURCES
+    if not base.is_dir():
+        return []
+    root_str = str(root).rstrip(os.sep)
+    prefix_len = len(root_str) + 1
+    files: list[str] = []
+    stack = [str(base)]
+    while stack:
+        directory = stack.pop()
+        try:
+            with os.scandir(directory) as it:
+                for entry in it:
+                    try:
+                        is_dir = entry.is_dir(follow_symlinks=True)
+                    except OSError:
+                        continue
+                    if is_dir:
+                        if not entry.is_symlink():
+                            stack.append(entry.path)
+                        continue
+                    name = entry.name
+                    if not name.endswith(".swift"):
+                        continue
+                    rel = entry.path[prefix_len:].replace(os.sep, "/")
+                    if rel.startswith(NATIVE_TOKEN_DIRS):
+                        continue
+                    files.append(rel)
+        except OSError:
+            continue
+    return sorted(files)
+
+
+def scan_native(root: Path, *, _raw_cache: dict[str, bytes] | None = None, _pool=None) -> list[Site]:
+    rels = _native_files(root)
+    if not rels:
+        return []
+    root_str = str(root)
+    own_pool = None
+    pool = _pool
+    use_pool = _raw_cache is None and (pool is not None or _can_use_fork_pool(len(rels)))
+    if use_pool and pool is None:
+        own_pool = open_pool()
+        pool = own_pool
+    try:
+        if pool is not None and len(rels) >= _FORK_MIN_ITEMS and _raw_cache is None:
+            workers = min(os.cpu_count() or 1, 8)
+            chunks = [(root_str, c) for c in _chunked(rels, workers)]
+            sites: list[Site] = []
+            for part in pool.map(_mi_native_chunk, chunks):
+                sites.extend(part)
+            return sites
+        sites = []
+        for rel in rels:
+            raw = _read_bytes_cached(root_str, rel, _raw_cache)
+            if raw is None:
+                continue
+            sites.extend(_scan_native_bytes(rel, raw))
+        return sites
+    finally:
+        if own_pool is not None:
+            own_pool.close()
+            own_pool.join()
 
 
 def spring_visible_end(response: float, damping: float) -> float:
@@ -776,15 +1032,26 @@ def inventory(
     *,
     _raw_cache: dict[str, bytes] | None = None,
     _body_cache: dict[str, str] | None = None,
+    _pool=None,
 ) -> Inventory:
     scale = load_scale(root)
-    sites = (
-        scan_native(root, _raw_cache=_raw_cache)
-        + native_tokens(root, scale)
-        + scan_web(root, scale, _raw_cache=_raw_cache, _body_cache=_body_cache)
-        + rust_tokens(root, scale)
-    )
-    return Inventory(sites)
+    own_pool = None
+    pool = _pool
+    if pool is None and _raw_cache is None:
+        own_pool = open_pool()
+        pool = own_pool
+    try:
+        sites = (
+            scan_native(root, _raw_cache=_raw_cache, _pool=pool)
+            + native_tokens(root, scale)
+            + scan_web(root, scale, _raw_cache=_raw_cache, _body_cache=_body_cache, _pool=pool)
+            + rust_tokens(root, scale)
+        )
+        return Inventory(sites)
+    finally:
+        if own_pool is not None:
+            own_pool.close()
+            own_pool.join()
 
 
 def coverage(inv: Inventory, scale_on: set | None = None) -> dict:
@@ -866,28 +1133,120 @@ _WEB_COLOUR_NEEDLES = ("#", "rgb(", "rgba(", "hsl(", "hsla(", "hwb(", "oklch(", 
 
 
 def colour_files(root: Path) -> list[str]:
-    files = []
-    root_str = str(root)
-    prefix_len = len(root_str.rstrip(os.sep)) + 1
+    files: list[str] = []
+    root_str = str(root).rstrip(os.sep)
+    prefix_len = len(root_str) + 1
+    skip_dirs = WEB_SKIP_DIRS
     for tree in COLOUR_TREES:
         base = os.path.join(root_str, tree)
         if not os.path.isdir(base):
             continue
-        for directory, dirs, names in os.walk(base):
-            dirs[:] = [d for d in dirs if d not in WEB_SKIP_DIRS]
-            for name in names:
-                if not name.endswith((".swift", ".css", ".ts", ".tsx")) or WEB_SKIP_FILE.search(name):
-                    continue
-                if COLOUR_TOKEN_NAME.search(name):
-                    continue
-                rel = os.path.join(directory, name)[prefix_len:].replace(os.sep, "/")
-                if rel.startswith(COLOUR_TOKEN_PATHS):
-                    continue
-                files.append(rel)
+        stack = [base]
+        while stack:
+            directory = stack.pop()
+            try:
+                with os.scandir(directory) as it:
+                    for entry in it:
+                        name = entry.name
+                        try:
+                            is_dir = entry.is_dir(follow_symlinks=True)
+                        except OSError:
+                            continue
+                        if is_dir:
+                            if not entry.is_symlink() and name not in skip_dirs:
+                                stack.append(entry.path)
+                            continue
+                        if not name.endswith((".swift", ".css", ".ts", ".tsx")) or WEB_SKIP_FILE.search(name):
+                            continue
+                        if COLOUR_TOKEN_NAME.search(name):
+                            continue
+                        rel = entry.path[prefix_len:].replace(os.sep, "/")
+                        if rel.startswith(COLOUR_TOKEN_PATHS):
+                            continue
+                        files.append(rel)
+            except OSError:
+                continue
     return sorted(files)
 
 
 _WEB_COLOUR_NEEDLES_RE = re.compile("|".join(re.escape(t) for t in _WEB_COLOUR_NEEDLES))
+
+
+def _has_web_colour_needle_b(raw: bytes) -> bool:
+    return (
+        b"#" in raw
+        or b"rgb(" in raw
+        or b"rgba(" in raw
+        or b"hsl(" in raw
+        or b"hsla(" in raw
+        or b"hwb(" in raw
+        or b"oklch(" in raw
+        or b"oklab(" in raw
+        or b"lab(" in raw
+        or b"lch(" in raw
+    )
+
+
+def _raw_colours_one(rel: str, raw: bytes, cached_body: str | None = None) -> list[tuple[int, str]]:
+    swift = rel.endswith(".swift")
+    is_css = not swift and rel.endswith(".css")
+    if swift:
+        if b"Color" not in raw and not (b".init(" in raw and (b"red:" in raw or b"Red:" in raw)):
+            return []
+    elif is_css:
+        if b"--" not in raw or not _has_web_colour_needle_b(raw):
+            return []
+    else:
+        if not _has_web_colour_needle_b(raw):
+            return []
+    text = raw.decode("utf-8", errors="replace")
+    if "\r" in text:
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
+    hits: list[tuple[int, str]] = []
+    text_lines = text.splitlines()
+    if swift:
+        for index, raw_line in enumerate(text_lines):
+            if ("Color" not in raw_line and ".init(" not in raw_line) or raw_line.lstrip().startswith(("//", "*")):
+                continue
+            line = swift_code(raw_line)
+            if "Color" not in line and ".init(" not in line:
+                continue
+            found = SWIFT_COLOUR.findall(line)
+            if found and not colour_allowed(text_lines, index):
+                hits.append((index + 1, line.strip()[:140]))
+        return hits
+    body = cached_body if cached_body is not None else blank_comments(text, not is_css)
+    for index, line in enumerate(body.split("\n")):
+        if is_css:
+            if "--" not in line or _WEB_COLOUR_NEEDLES_RE.search(line) is None:
+                continue
+            found = []
+            for m in _CSS_VAR_DECL_RE.finditer(line):
+                value = _VAR_CALL_RE.sub(" ", m.group(1))
+                found += HEX.findall(value) + FUNC_COLOUR.findall(value)
+        else:
+            if _WEB_COLOUR_NEEDLES_RE.search(line) is None:
+                continue
+            found = HEX.findall(line) + FUNC_COLOUR.findall(line)
+            found = [f for f in found if re.search(r"[\"'`][^\"'`]*" + re.escape(f), line)]
+        if found and not colour_allowed(text_lines, index):
+            hits.append((index + 1, line.strip()[:140]))
+    return hits
+
+
+def _mi_colours_chunk(args: tuple[str, list[str]]) -> list[tuple[str, list[tuple[int, str]]]]:
+    root_str, rels = args
+    out: list[tuple[str, list[tuple[int, str]]]] = []
+    for rel in rels:
+        try:
+            with open(os.path.join(root_str, rel), "rb") as handle:
+                raw = handle.read()
+        except OSError:
+            continue
+        hits = _raw_colours_one(rel, raw)
+        if hits:
+            out.append((rel, hits))
+    return out
 
 
 def raw_colours(
@@ -895,62 +1254,40 @@ def raw_colours(
     *,
     _raw_cache: dict[str, bytes] | None = None,
     _body_cache: dict[str, str] | None = None,
+    _pool=None,
 ) -> dict[str, list[tuple[int, str]]]:
-    out: dict[str, list[tuple[int, str]]] = {}
+    rels = colour_files(root)
+    if not rels:
+        return {}
     root_str = str(root)
-    for rel in colour_files(root):
-        raw = _read_bytes_cached(root_str, rel, _raw_cache)
-        if raw is None:
-            continue
-        swift = rel.endswith(".swift")
-        if swift:
-            if b"Color" not in raw and not (b".init(" in raw and (b"red:" in raw or b"Red:" in raw)):
+    own_pool = None
+    pool = _pool
+    use_pool = _raw_cache is None and _body_cache is None and (pool is not None or _can_use_fork_pool(len(rels)))
+    if use_pool and pool is None:
+        own_pool = open_pool()
+        pool = own_pool
+    try:
+        out: dict[str, list[tuple[int, str]]] = {}
+        if pool is not None and len(rels) >= _FORK_MIN_ITEMS and _raw_cache is None and _body_cache is None:
+            workers = min(os.cpu_count() or 1, 8)
+            chunks = [(root_str, c) for c in _chunked(rels, workers)]
+            for part in pool.map(_mi_colours_chunk, chunks):
+                for rel, hits in part:
+                    out[rel] = hits
+            return out
+        for rel in rels:
+            raw = _read_bytes_cached(root_str, rel, _raw_cache)
+            if raw is None:
                 continue
-        elif rel.endswith(".css"):
-            if b"--" not in raw or not any(tok in raw for tok in _WEB_COLOUR_NEEDLES_B):
-                continue
-        else:
-            if not any(tok in raw for tok in _WEB_COLOUR_NEEDLES_B):
-                continue
-        text = raw.decode("utf-8", errors="replace")
-        if "\r" in text:
-            text = text.replace("\r\n", "\n").replace("\r", "\n")
-        is_css = rel.endswith(".css")
-        if not swift:
             cached_body = _body_cache.get(rel) if _body_cache is not None else None
-            body = cached_body if cached_body is not None else blank_comments(text, not is_css)
-        else:
-            body = "\n".join(
-                "" if l.strip().startswith(("//", "*")) else swift_code(l) for l in text.splitlines())
-        hits = []
-        text_lines = text.splitlines()
-        for index, line in enumerate(body.split("\n")):
-            if swift:
-                if "Color" not in line and ".init(" not in line:
-                    continue
-                found = SWIFT_COLOUR.findall(line)
-            elif is_css:
-                # A stylesheet's declarations are check-design-tokens.ts's; a page-local palette
-                # (`--x: #fff` outside the token files) is this ratchet's.
-                if "--" not in line or _WEB_COLOUR_NEEDLES_RE.search(line) is None:
-                    continue
-                found = []
-                for m in _CSS_VAR_DECL_RE.finditer(line):
-                    value = _VAR_CALL_RE.sub(" ", m.group(1))
-                    found += HEX.findall(value) + FUNC_COLOUR.findall(value)
-            else:
-                # A script: colours inside string literals or CSS templates.
-                if _WEB_COLOUR_NEEDLES_RE.search(line) is None:
-                    continue
-                found = HEX.findall(line) + FUNC_COLOUR.findall(line)
-                found = [f for f in found if re.search(r"[\"'`][^\"'`]*" + re.escape(f), line)]
-            if found and colour_allowed(text_lines, index):
-                found = []
-            if found:
-                hits.append((index + 1, line.strip()[:140]))
-        if hits:
-            out[rel] = hits
-    return out
+            hits = _raw_colours_one(rel, raw, cached_body=cached_body)
+            if hits:
+                out[rel] = hits
+        return out
+    finally:
+        if own_pool is not None:
+            own_pool.close()
+            own_pool.join()
 
 
 def raw_durations(inv: Inventory) -> dict[str, list[Site]]:
