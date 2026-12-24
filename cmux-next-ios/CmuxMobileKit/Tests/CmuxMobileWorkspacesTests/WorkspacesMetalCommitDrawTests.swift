@@ -74,6 +74,39 @@ import UIKit
         #expect(list.engine.lastFrame.rows.contains { $0.id == WorkspacesListModel.rowID("w0") })
     }
 
+    /// A SwiftUI host gives the list its rows before the list joins the window (a screen being pushed): the list's
+    /// first layout draws them, in the commit that shows the screen, with no display tick. The open clip at 08fbbd85
+    /// showed the new screen's drawer over no rows for three refreshes where the UIKit list showed its rows at once.
+    @Test func rowsGivenBeforeTheListIsOnScreenAreDrawnByItsFirstLayout() throws {
+        let store = AppStore.mock()
+        let creator = WorkspaceCreator(store: store, backend: MockWorkspaceCreationBackend(latency: .zero))
+        let owner = WorkspacesList(store: store, creator: creator, open: { _ in })
+        let actions = WorkspacesCollectionActions(
+            row: { model in WorkspaceListRow(model: model, host: owner).equatable() },
+            content: { _, _ in AnyView(EmptyView()) }, menu: { _, _ in nil }, swipe: { _, _ in nil }, refresh: nil)
+        let controller = WorkspacesMetalController(control: WorkspacesListControl())
+        let view = controller.makeView()
+        let list = try #require(controller.list)
+        controller.update(model: WorkspacesApplyPerFrameTests.model(50, version: 1), actions: actions,
+                          animated: false, membershipKey: 0)
+        #expect(list.window == nil)
+        #expect(list.drawsWithLayout, "off screen, the rows wait for the list's first layout")
+        let before = list.surface.frameSerial
+        let screen = UIViewController()
+        view.frame = screen.view.bounds
+        view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        screen.view.addSubview(view)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        defer { window.isHidden = true; withExtendedLifetime(controller) {} }
+        window.rootViewController = screen
+        window.makeKeyAndVisible()
+        // The layout pass of the commit that shows the list, and no turn of the run loop: the rows' frame is made.
+        window.layoutIfNeeded()
+        #expect(!list.drawsWithLayout)
+        #expect(list.surface.frameSerial > before, "the first layout draws the rows")
+        #expect(list.engine.lastFrame.rows.contains { $0.id == WorkspacesListModel.rowID("w0") })
+    }
+
     /// UIKit can move the scroll view's insets before it tells the list (the drawer's collapse, then the settle): the
     /// frame drawn with the commit is at the scroll view's insets and offset, not the engine's stale ones.
     @Test func theCommitsFrameTakesTheScrollViewsInsetsFirst() throws {

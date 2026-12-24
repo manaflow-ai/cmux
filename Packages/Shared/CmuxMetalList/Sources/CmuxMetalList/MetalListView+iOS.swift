@@ -72,6 +72,9 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
     private var settingOffset = false
     private var accessibilityCache: [ListRowAccessibilityElement]?
     private var accessibilityElementsByID: [String: ListRowAccessibilityElement] = [:]
+    /// A `drawWithCommit` asked for before the list had a window or a size: the next layout draws it, in the commit
+    /// that first shows the list.
+    public private(set) var drawsWithLayout = false
     private lazy var menuInteraction = UIContextMenuInteraction(delegate: self)
     /// The row a system drag is lifting, and where the press was (`+SystemDrag`).
     var systemDragStart: (rowID: String, point: CGPoint)?
@@ -259,10 +262,20 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
     /// phone's Workspaces list calls it for its first rows and for the search drawer's tuck, which a tick drew one or
     /// two refreshes after the drawer (its open clip at 999fcb25: two frames of the drawer over no rows, where the
     /// UICollectionView list showed one, over its rows). The engine first takes the scroll view's offset and insets,
-    /// which UIKit may not have told it of yet in this turn. Returns whether it drew.
+    /// which UIKit may not have told it of yet in this turn. Returns whether it drew (not yet when off screen: its first
+    /// layout draws).
     @discardableResult
     public func drawWithCommit() -> Bool {
-        guard window != nil, !surface.rendersOffMain else { return false }
+        guard !surface.rendersOffMain else { return false }
+        guard window != nil, bounds.width > 0, bounds.height > 0 else {
+            // A list given its rows before it is on screen (a SwiftUI host updates its view before the view joins the
+            // window): its first layout draws them, so they show in the commit that shows the list. The open clip at
+            // 08fbbd85 showed the new screen's drawer over no rows for three refreshes, until the display link drew.
+            drawsWithLayout = true
+            setNeedsLayout()
+            return false
+        }
+        drawsWithLayout = false
         if usesSystemInsets, abs(engine.contentInsetTop - (systemTop + extraTopInset)) > 0.25 { systemInsetsChanged() }
         let offset = Double(scrollView.contentOffset.y) + systemTop
         if !settingOffset, abs(engine.offset - offset) > 0.25 { engine.setOffset(offset) }
@@ -301,6 +314,7 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
         } else {
             updateAppearance()
             setNeedsRedraw()
+            if drawsWithLayout { setNeedsLayout() }
         }
     }
 
@@ -315,6 +329,7 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
         engine.setViewport(width: bounds.width, height: Double(bounds.height), scale: scale)
         syncScrollView()
         setNeedsRedraw()
+        if drawsWithLayout, window != nil, bounds.width > 0, bounds.height > 0 { drawWithCommit() }
     }
 
     private func updateAppearance() {
