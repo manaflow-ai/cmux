@@ -31,12 +31,30 @@ from urllib.parse import quote
 
 SOCKET = os.environ.get("CMUX_OVERMAC_SOCKET", "/var/run/cmux-overmac/overmacd.sock")
 POLL_SECONDS = 0.25
+# One request waits this long for its answer.
+REQUEST_SECONDS = 30
+# overmacd not answering, or answering 504 (its console check ran out of time), means this Mac is too slow, not that
+# the step failed. A request that is safe to repeat is asked again every RETRY_SECONDS until it has gone unanswered
+# this long in all; then the step ends with STALLED_EXIT.
+STALL_LIMIT_SECONDS = 120
+RETRY_SECONDS = 5
+# EX_TEMPFAIL. The log line that goes with it is what the rescue reads to run the job on another Mac.
+STALLED_EXIT = 75
+STALLED_LINE = "overmac-shell: machine stalled: "
+
+
+class Unanswered(Exception):
+    """overmacd gave no answer in time."""
+
+
+class MachineStalled(Exception):
+    """overmacd gave no answer for as long as this step waits for one."""
 VALID_BACKENDS = frozenset({"auto", "overmac", "host-world", "direct"})
 
 
 class UnixHTTP(http.client.HTTPConnection):
-    def __init__(self, path: str):
-        super().__init__("overmacd", timeout=30)
+    def __init__(self, path: str, timeout: float = REQUEST_SECONDS):
+        super().__init__("overmacd", timeout=timeout)
         self.path = path
 
     def connect(self) -> None:
@@ -46,19 +64,50 @@ class UnixHTTP(http.client.HTTPConnection):
         self.sock = sock
 
 
-def call(method: str, path: str, body: dict | None = None) -> dict:
-    conn = UnixHTTP(SOCKET)
+def request(method: str, path: str, body: dict | None = None, timeout: float = REQUEST_SECONDS) -> dict:
+    """One request to overmacd. Unanswered when it timed out, dropped the connection or answered 504."""
+    conn = UnixHTTP(SOCKET, timeout)
     try:
         encoded = json.dumps(body).encode() if body is not None else None
         headers = {"Content-Type": "application/json"} if encoded is not None else {}
         conn.request(method, path, encoded, headers)
         response = conn.getresponse()
         raw = response.read()
+    except (TimeoutError, ConnectionResetError, BrokenPipeError) as error:  # RemoteDisconnected is a ConnectionResetError
+        raise Unanswered(f"overmacd {method} {path}: {error or type(error).__name__}") from error
     finally:
         conn.close()
     if response.status >= 300:
-        raise RuntimeError(f"overmacd {method} {path}: HTTP {response.status}: {raw[:400].decode(errors='replace')}")
+        message = f"overmacd {method} {path}: HTTP {response.status}: {raw[:400].decode(errors='replace')}"
+        raise Unanswered(message) if response.status == 504 else RuntimeError(message)
     return json.loads(raw) if raw.strip() else {}
+
+
+def call(method: str, path: str, body: dict | None = None) -> dict:
+    """request(), asked again while overmacd does not answer. Only a poll and a lease are repeated: a lease whose
+    answer was lost goes with this process, but a command whose answer was lost may be running already."""
+    repeatable = method == "GET" or path == "/leases"
+    start = time.monotonic()
+    while True:
+        left = STALL_LIMIT_SECONDS - (time.monotonic() - start)
+        try:
+            return request(method, path, body, min(REQUEST_SECONDS, left))
+        except Unanswered as error:
+            waited = time.monotonic() - start
+            if not repeatable or waited + RETRY_SECONDS >= STALL_LIMIT_SECONDS:
+                raise MachineStalled(f"no answer in {waited:.0f}s: {error}") from error
+            print(f"overmac-shell: {error}; asking again", file=sys.stderr, flush=True)
+            time.sleep(RETRY_SECONDS)
+
+
+def report_stalled(error: MachineStalled) -> int:
+    """Ends the step as the machine's fault, and tells the job's later steps (CMUX_MACHINE_STALLED) not to start."""
+    print(f"{STALLED_LINE}{error}", file=sys.stderr, flush=True)
+    path = os.environ.get("GITHUB_ENV")
+    if path:
+        with open(path, "a", encoding="utf-8") as env:
+            env.write("CMUX_MACHINE_STALLED=1\n")
+    return STALLED_EXIT
 
 
 def direct(script: str) -> int:
@@ -243,6 +292,8 @@ def main(argv: list[str]) -> int:
             if status.get("done"):
                 return int(status.get("exit_code", 1))
             time.sleep(POLL_SECONDS)
+    except MachineStalled as error:
+        return report_stalled(error)
     except (OSError, KeyError, RuntimeError, ValueError) as error:
         print(f"overmac-shell: {error}", file=sys.stderr)
         return 1
@@ -250,7 +301,7 @@ def main(argv: list[str]) -> int:
         if lease and lease.get("id"):
             try:
                 call("DELETE", f"/leases/{quote(lease['id'], safe='')}")
-            except (OSError, RuntimeError, ValueError):
+            except (OSError, RuntimeError, ValueError, MachineStalled):
                 pass
 
 

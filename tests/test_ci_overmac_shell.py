@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import http.client
 import importlib.util
 import io
+import json
 import os
 import re
+import runpy
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -16,6 +20,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/ci"))
 import gh_expressions  # noqa: E402  (finds each ${{ }}: a regex cuts at a }} in a string)
+own_sleep = runpy.run_path(str(Path(__file__).resolve().parent / "own_clock.py"))["own_sleep"]  # patches one module's time.sleep
 SPEC = importlib.util.spec_from_file_location("overmac_shell", ROOT / "scripts/ci/overmac-shell.py")
 assert SPEC and SPEC.loader
 overmac_shell = importlib.util.module_from_spec(SPEC)
@@ -230,6 +235,82 @@ class OvermacShell(unittest.TestCase):
         argv = calls[1][2]["argv"]
         self.assertEqual(argv[:2], ["/usr/bin/env", "PATH=/home/x/.cargo/bin:/usr/bin"])
         self.assertEqual(argv[2], "/bin/bash")
+
+    def run_step(self, answers):
+        """main() against overmacd answering each request with the next of `answers` (an exception is raised; one that
+        is a TimeoutError first spends the request's whole timeout), on a clock only sleeps and timeouts move."""
+        clock, asked = [0.0], []
+
+        class Overmacd:
+            def __init__(self, _path, timeout=30):
+                self.timeout = timeout
+
+            def request(self, method, path, _body, _headers):
+                asked.append((method, path))
+
+            def getresponse(self):
+                answer = answers.pop(0) if len(answers) > 1 else answers[0]
+                if isinstance(answer, Exception):
+                    if isinstance(answer, TimeoutError):
+                        clock[0] += self.timeout
+                    raise answer
+                status, body = answer
+                return mock.Mock(status=status, read=lambda: json.dumps(body).encode())
+
+            def close(self):
+                pass
+
+        def sleep(seconds):
+            clock[0] += seconds
+
+        with tempfile.TemporaryDirectory() as tmp:
+            env = Path(tmp) / "env"
+            env.touch()
+            with mock.patch.dict(os.environ, {"CMUX_OVERMAC_EXEC": "1", "GITHUB_ENV": str(env)}), \
+                    mock.patch.object(overmac_shell, "SOCKET", tmp), \
+                    mock.patch.object(overmac_shell, "UnixHTTP", Overmacd), \
+                    mock.patch.object(overmac_shell.time, "monotonic", lambda: clock[0]), \
+                    own_sleep(overmac_shell, sleep), \
+                    mock.patch("sys.stdout", new_callable=io.StringIO) as stdout, \
+                    mock.patch("sys.stderr", new_callable=io.StringIO) as stderr:
+                code = overmac_shell.main(["step.sh"])
+            return mock.Mock(code=code, asked=asked, seconds=clock[0], out=stdout.getvalue(), err=stderr.getvalue(),
+                             env=env.read_text())
+
+    SLOW = (504, {"error": "console check timed out after 5s: this Mac is too slow to say who is logged in"})
+    NOBODY = (503, {"error": "no console user is logged in: instances run in the console's GUI session"})
+    DONE = (200, {"done": True, "exit_code": 0, "offset": 3, "output": "ok\n"})
+
+    def test_a_slow_console_check_is_asked_again(self):
+        step = self.run_step([self.SLOW, self.SLOW, (200, {"id": "om1"}), (200, {"id": "ex1"}), self.DONE, (200, {})])
+        self.assertEqual((step.code, step.out, step.env), (0, "ok\n", ""))
+        self.assertEqual(step.asked.count(("POST", "/leases")), 3)
+
+    def test_one_dropped_reply_does_not_lose_the_step(self):
+        dropped = http.client.RemoteDisconnected("Remote end closed connection without response")
+        step = self.run_step([(200, {"id": "om1"}), (200, {"id": "ex1"}), dropped, self.DONE, (200, {})])
+        self.assertEqual((step.code, step.out, step.env), (0, "ok\n", ""))
+        self.assertEqual(step.asked.count(("POST", "/leases/om1/exec")), 1)
+
+    def test_a_mac_that_stays_slow_ends_the_step_as_stalled(self):
+        for answer in (self.SLOW, TimeoutError("timed out")):
+            with self.subTest(answer=answer):
+                step = self.run_step([answer])
+                self.assertEqual((step.code, step.env), (overmac_shell.STALLED_EXIT, "CMUX_MACHINE_STALLED=1\n"))
+                self.assertRegex(step.err, "(?m)^overmac-shell: machine stalled: no answer in ")
+                self.assertGreater(step.seconds, 100)
+                self.assertLessEqual(step.seconds, overmac_shell.STALL_LIMIT_SECONDS)
+
+    def test_nobody_logged_in_is_not_a_stall(self):
+        step = self.run_step([self.NOBODY])
+        self.assertEqual((step.code, step.env, step.seconds), (1, "", 0))
+        self.assertEqual(step.asked, [("POST", "/leases")])
+        self.assertNotIn("machine stalled", step.err)
+
+    def test_a_command_whose_answer_was_lost_is_never_started_twice(self):
+        step = self.run_step([(200, {"id": "om1"}), ConnectionResetError("reset"), (200, {})])
+        self.assertEqual(step.code, overmac_shell.STALLED_EXIT)
+        self.assertEqual(step.asked, [("POST", "/leases"), ("POST", "/leases/om1/exec"), ("DELETE", "/leases/om1")])
 
     def test_workflow_routes_each_gui_job_before_side_fallback(self):
         workflow = (ROOT / ".github/workflows/cmux-next.yml").read_text()
