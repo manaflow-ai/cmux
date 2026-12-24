@@ -2670,6 +2670,7 @@ version = "0.1.0"
 dependencies = [
  "cmux-action-catalog",
  "cmux-motion",
+ "libc",
  "proptest",
  "serde",
  "serde_json",
