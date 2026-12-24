@@ -154,13 +154,20 @@ class RootfsExportTest(unittest.TestCase):
 
     def test_publish_r2_transfers_have_a_bounded_retry_window(self) -> None:
         text = (ROOT / "scripts/ci/vm-image-qcow2-publish.sh").read_text()
-        helper = text[text.index("curl_r2() {"):text.index("\n}\n\npresign()", text.index("curl_r2() {"))]
-        for option in ("--connect-timeout", "--max-time", "--speed-limit", "--speed-time", "--retry-max-time"):
+        helper = text[text.index("curl_r2() {"):text.index("\n}\n\n# The rootfs download", text.index("curl_r2() {")) + 2]
+        stream = text[text.index("curl_r2_stream() {"):text.index("\n}\n\npresign()", text.index("curl_r2_stream() {")) + 2]
+        for option in ("--connect-timeout", "--max-time", "--speed-limit", "--speed-time"):
             self.assertIn(option, helper)
+            self.assertIn(option, stream)
+        self.assertIn("--retry-max-time", helper)
         self.assertIn('QCOW2_CURL_RETRY_MAX_TIME_S:-1200', helper)
-        self.assertIn('QCOW2_CURL_TOTAL_TIMEOUT_S:-1200', helper)
-        self.assertIn('timeout --signal=TERM --kill-after=5s', helper)
-        self.assertEqual(text.count("curl_r2 "), 4)
+        for bounded in (helper, stream):
+            self.assertIn('QCOW2_CURL_TOTAL_TIMEOUT_S:-1200', bounded)
+            self.assertIn('timeout --signal=TERM --kill-after=5s', bounded)
+        self.assertNotIn("--retry", stream)
+        self.assertEqual(text.count("curl_r2 "), 3)
+        self.assertEqual(text.count("curl_r2_stream "), 1)
+        self.assertIn('curl_r2_stream -fsS "$get_url" | tee', text)
         self.assertNotIn("curl -fsS --retry 5", text)
 
 
