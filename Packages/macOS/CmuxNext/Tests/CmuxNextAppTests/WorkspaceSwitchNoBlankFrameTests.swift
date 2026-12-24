@@ -307,6 +307,31 @@ import CmuxNextWakeupsTestSupport
         #expect(reserved.frame.size == host, "shown at \(reserved.frame.size), not the window's \(host)")
     }
 
+    /// The same with the page in a pane that says the size it wants for its content, as the app's panes do
+    /// (`RevealPendingHosting`): a page at the older size is no reason to keep the key waiting either.
+    @Test func cmdNsReservedViewWhosePanesHoldAnOlderSizeShowsAtOnce() throws {
+        final class SizedPane: NSView, RevealPendingHosting {
+            var pendingRevealView: NSView? { nil }
+            var expectedContentSizeForReveal: CGSize?
+        }
+        let (window, root) = WorkspaceSwitchRedrawHoldTests.root()
+        defer { window.close() }
+        let old = WorkspaceSwitchRedrawHoldTests.workspace(NSView())
+        WorkspaceSwitchRedrawHoldTests.show(old, in: root)
+        let host = root.contentHost.bounds.size
+        let pane = SizedPane(), page = WorkspaceSwitchRedrawHoldTests.DrawnPage()
+        pane.expectedContentSizeForReveal = host
+        page.frame = NSRect(x: 0, y: 0, width: host.width - 100, height: host.height)
+        pane.addSubview(page)
+        let reserved = WorkspaceSwitchRedrawHoldTests.workspace(pane)
+        reserved.setParked(true)
+        root.contentHost.addPrewarmedSubview(reserved)
+        try #require(WorkspaceFirstFrame(of: reserved).hasChildMismatchOrPendingReveal(targetSize: host), "SETUP: the page is at the window's size")
+        root.show(reserved)
+        #expect(reserved.alphaValue == 1, "the held reserved view waited for its page")
+        #expect(old.isHidden, "the outgoing workspace stayed after the key")
+    }
+
     @Test func aWorkspaceWhosePagesPaintedShowsAtOnce() {
         let (window, root) = WorkspaceSwitchRedrawHoldTests.root()
         defer { window.close() }
