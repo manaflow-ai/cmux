@@ -29,9 +29,11 @@ use crate::value::number_value;
 
 /// The per-row facts that are not a row's own definition (validation domains, kept on Reset All,
 /// the app id rule).
-static ROW_FACTS: &str = include_str!("../../../../../schemas/settings/source/row-facts.json");
+static ROW_FACTS: cmux_embed::PackedStr =
+    cmux_embed::packed_str!(include_str!("../../../../../schemas/settings/source/row-facts.json"));
 /// The conformance sample sets, by validation domain and by kind.
-static SAMPLES: &str = include_str!("../../../../../schemas/settings/source/samples.json");
+static SAMPLES: cmux_embed::PackedStr =
+    cmux_embed::packed_str!(include_str!("../../../../../schemas/settings/source/samples.json"));
 
 /// Format version of the export; bump on an incompatible change.
 pub const EXPORT_VERSION: u64 = 1;
@@ -342,19 +344,19 @@ pub fn surfaces(facts: &SurfaceFacts) -> Value {
 
 // MARK: - Rows
 
-fn parsed(text: &'static str, cell: &'static OnceLock<Value>) -> &'static Value {
+fn parsed(text: &cmux_embed::PackedStr, cell: &'static OnceLock<Value>) -> &'static Value {
     // The files are compiled in and parsed by the export tests on every run.
-    cell.get_or_init(|| serde_json::from_str(text).unwrap_or_default())
+    cell.get_or_init(|| serde_json::from_str(&text.inflate()).unwrap_or_default())
 }
 
 fn row_facts() -> &'static Value {
     static FACTS: OnceLock<Value> = OnceLock::new();
-    parsed(ROW_FACTS, &FACTS)
+    parsed(&ROW_FACTS, &FACTS)
 }
 
 fn sample_sets() -> &'static Value {
     static SETS: OnceLock<Value> = OnceLock::new();
-    parsed(SAMPLES, &SETS)
+    parsed(&SAMPLES, &SETS)
 }
 
 /// How another validator checks a row (Swift `SettingsSchema.validationByKey`, then

@@ -3514,6 +3514,143 @@ class BloblessMirrorRefTests(unittest.TestCase):
         self.assert_still_missing()
 
 
+
+
+class SwiftOnlyTrustAndFastPathTests(unittest.TestCase):
+    """Swift-only lone python3 pieces skip JS/TS module-closure scanning while preserving every trust guard,
+    and the ASCII fold / _tree_index / batch snapshot paths match the slow path on edge cases."""
+
+    def test_real_repo_swift_only_guarded_plan_runs_python_pieces_without_js_closure_refusal(self):
+        lint = load_lint(SOURCE)
+        head = subprocess.run(["git", "-C", str(SOURCE), "rev-parse", "HEAD"], text=True, capture_output=True,
+                              check=True).stdout.strip()
+        exists, read = lint.snapshot(SOURCE, head)
+        swift_file = "Packages/macOS/CmuxNext/Sources/CmuxNextApp/HistoryControl.swift"
+        plan = lint.make_plan(SOURCE, [swift_file], guard_executed=True, exists=exists,
+                              trusted_files=[swift_file], sha=head, read=read)
+        self.assertEqual(plan.untrusted, [],
+                         "a Swift-only push must not be refused over dynamic JS imports in webviews")
+        self.assertEqual(list(plan.script_pieces), ["webviews"])
+        self.assertTrue(any("check-text-focus-rings.py" in p for p in plan.script_pieces["webviews"]))
+
+    def test_swift_only_guarded_plan_still_refuses_changed_package_json_or_scripts_cmux_next(self):
+        lint = load_lint(SOURCE)
+        head = subprocess.run(["git", "-C", str(SOURCE), "rev-parse", "HEAD"], text=True, capture_output=True,
+                              check=True).stdout.strip()
+        exists, read = lint.snapshot(SOURCE, head)
+        swift_file = "Packages/macOS/CmuxNext/Sources/CmuxNextApp/HistoryControl.swift"
+        for changed_check in ("webviews/package.json", "scripts/cmux-next/check-text-focus-rings.py"):
+            with self.subTest(changed_check=changed_check):
+                plan = lint.make_plan(SOURCE, [swift_file], guard_executed=True, exists=exists,
+                                      trusted_files=[swift_file, changed_check], sha=head, read=read)
+                self.assertEqual(len(plan.untrusted), 1)
+                self.assertEqual(plan.untrusted[0][0], "webviews")
+                self.assertIn(changed_check, plan.untrusted[0][1])
+                self.assertEqual(plan.script_pieces, {})
+
+    def test_swift_plus_webviews_change_still_runs_js_executed_sources(self):
+        lint = load_lint(SOURCE)
+        head = subprocess.run(["git", "-C", str(SOURCE), "rev-parse", "HEAD"], text=True, capture_output=True,
+                              check=True).stdout.strip()
+        exists, read = lint.snapshot(SOURCE, head)
+        files = ["Packages/macOS/CmuxNext/Sources/CmuxNextApp/HistoryControl.swift", "webviews/src/app.ts"]
+        with mock.patch.object(lint, "executed_sources", wraps=lint.executed_sources) as spy:
+            lint.make_plan(SOURCE, files, guard_executed=True, exists=exists,
+                           trusted_files=files, sha=head, read=read)
+            self.assertEqual(spy.call_count, 1)
+
+    def test_fold_ascii_fast_path_matches_unicode_slow_path_and_in_node_modules(self):
+        import unicodedata
+
+        lint = load_lint(SOURCE)
+        slow_fold = lambda s: "".join(c for c in unicodedata.normalize("NFC", s)
+                                      if unicodedata.category(c) != "Cf").casefold()
+        samples = [chr(cp) for cp in range(128)] + [
+            "Packages/macOS/CmuxNext/Sources/App.swift",
+            "webviews/Node_Modules/pkg/index.js",
+            "webviews/node_\u200cmodules/pkg/index.js",
+            "webviews/my_node_modules/pkg/index.js",
+            "node_modules",
+            "a/node_modules",
+            "Cafe\u0301/Stra\u00dfe/\u0130/\ufefffile.ts",
+        ]
+        for sample in samples:
+            self.assertEqual(lint.fold(sample), slow_fold(sample), repr(sample))
+        self.assertTrue(lint.in_node_modules("node_modules"))
+        self.assertTrue(lint.in_node_modules("a/node_modules"))
+        self.assertTrue(lint.in_node_modules("webviews/Node_Modules/pkg/index.js"))
+        self.assertTrue(lint.in_node_modules("webviews/node_\u200cmodules/pkg/index.js"))
+        self.assertFalse(lint.in_node_modules("webviews/my_node_modules/pkg/index.js"))
+        self.assertFalse(lint.in_node_modules("webviews/src/node_modules_helper.ts"))
+
+    def test_snapshot_batch_prefetch_handles_non_utf8_and_missing_blobs_per_file(self):
+        lint = load_lint(SOURCE)
+        holder = tempfile.mkdtemp(prefix="cmux-snapshot-batch-")
+        self.addCleanup(shutil.rmtree, holder, True)
+        repo = Path(holder)
+        env = {**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
+        run = lambda *args: subprocess.run(["git", "-C", str(repo), *args], env=env, check=True, capture_output=True)
+        run("init", "--quiet")
+        (repo / "webviews").mkdir()
+        (repo / "webviews/package.json").write_bytes(b'{"scripts":{}}\n')
+        (repo / "webviews/bad.bin").write_bytes(b"\xff\xfe\x00invalid")
+        run("add", "-A")
+        run("-c", "user.email=a@b", "-c", "user.name=n", "commit", "--quiet", "-m", "x")
+        head = run("rev-parse", "HEAD").stdout.decode().strip()
+
+        exists, read = lint.snapshot(repo, head)
+        self.assertTrue(exists("webviews/package.json"))
+        read.prefetch(["webviews/package.json", "webviews/bad.bin", "webviews/missing.txt"])
+        self.assertEqual(read("webviews/package.json"), '{"scripts":{}}\n')
+        with self.assertRaises(ValueError):
+            read("webviews/bad.bin")
+        with self.assertRaises(SystemExit):
+            read("webviews/missing.txt")
+
+
+    def _make_git_fixture(self, files: dict[str, str]) -> tuple[Path, str]:
+        holder = tempfile.mkdtemp(prefix="cmux-prepush-edge-")
+        self.addCleanup(shutil.rmtree, holder, True)
+        repo = Path(holder)
+        env = {**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
+        run = lambda *args: subprocess.run(["git", "-C", str(repo), *args], env=env, check=True, capture_output=True)
+        run("init", "--quiet")
+        for rel, body in files.items():
+            dst = repo / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_text(body, encoding="utf-8")
+        run("add", "-A")
+        run("-c", "user.email=a@b", "-c", "user.name=n", "commit", "--quiet", "-m", "x")
+        return repo, run("rev-parse", "HEAD").stdout.decode().strip()
+
+    def test_batch_read_blobs_and_commit_files_handle_missing_path_with_space(self):
+        lint = load_lint(SOURCE)
+        repo, sha = self._make_git_fixture({"webviews/package.json": "{}"})
+        res = lint._batch_read_blobs(repo, sha, ["webviews/missing file.py", "webviews/package.json"])
+        self.assertIsNone(res["webviews/missing file.py"])
+        self.assertEqual(res["webviews/package.json"], b"{}")
+        cf = lint.CommitFiles(repo, sha)
+        try:
+            self.assertIsNone(cf.read("webviews/missing file.py"))
+            self.assertEqual(cf.read("webviews/package.json"), b"{}")
+        finally:
+            cf.close()
+
+    def test_executed_sources_follows_depth1_parent_import_to_repo_root(self):
+        lint = load_lint(SOURCE)
+        repo, sha = self._make_git_fixture({
+            "package.json": "{\"main\": \"./root-helper.ts\"}",
+            "root-helper.ts": "export const ok = 1;\n",
+            "webviews/package.json": "{\"scripts\": {\"check\": \"bun run vite.config.ts\"}}",
+            "webviews/vite.config.ts": "import x from '../';\nexport default x;\n",
+        })
+        pkg = next(p for p in lint.SCRIPT_PACKAGES if p.directory == "webviews")
+        scripts = {"check": "bun run vite.config.ts"}
+        reached, problems = lint.executed_sources(repo, sha, pkg, scripts)
+        self.assertEqual(problems, [])
+        self.assertIn("package.json", reached)
+        self.assertIn("root-helper.ts", reached)
+
 if __name__ == "__main__":
     import unittest_shard
 
