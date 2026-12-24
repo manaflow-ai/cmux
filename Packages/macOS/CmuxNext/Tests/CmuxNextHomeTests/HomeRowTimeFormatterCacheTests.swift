@@ -157,4 +157,28 @@ struct HomeRowTimeFormatterCacheTests {
             #expect(HomeChiefRoster.activity(of: row, now: now) == expected)
         }
     }
+
+    @Test func nilCacheReusesFallbackCacheAndMatchesUncachedFormatter() {
+        let now = Date(timeIntervalSince1970: 1_766_500_000)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .current
+        let locale = Locale(identifier: "en_US")
+        let samples = [
+            now.addingTimeInterval(-60),
+            now.addingTimeInterval(-86_400),
+            now.addingTimeInterval(-3 * 86_400),
+            now.addingTimeInterval(-20 * 86_400),
+        ]
+        for sample in samples {
+            let actual = sample.homeListTime(now: now, calendar: calendar, locale: locale)
+            let expected = Self.uncachedHomeListTime(sample, now: now, calendar: calendar, locale: locale)
+            #expect(actual == expected)
+        }
+        let cachedAfterFirstPass = HomeListTimeFormatterCache.fallback().cache.count
+        #expect(cachedAfterFirstPass >= 3)
+        for sample in samples {
+            _ = sample.homeListTime(now: now, calendar: calendar, locale: locale)
+        }
+        #expect(HomeListTimeFormatterCache.fallback().cache.count == cachedAfterFirstPass)
+    }
 }

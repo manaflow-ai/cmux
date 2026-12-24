@@ -86,10 +86,6 @@ const UNLISTED = new Set(["appearance.themeEdits", "appearance.favoriteThemes"])
 /** A row search never offers: one the page never lists. */
 const unlisted = (key: string) => UNLISTED.has(key);
 
-/** Maps every visible schema row key to the sidebar category and group that actually renders it. */
-const visibleSectionByKey = new Map<string, string>();
-const rowGroupByKey = new Map<string, CategoryGroup>();
-
 function buildVisibleGroups(category: Category): CategoryGroup[] {
   const phase1 = PHASE1_PAGES[category.id];
   if (phase1) {
@@ -139,14 +135,25 @@ const visibleCandidatesDev = visibleSearchCategories(true, true).map((category) 
   groups: buildVisibleGroups(category),
 }));
 
-for (const { category, groups } of visibleCandidatesDev) {
-  for (const group of groups) {
-    for (const row of group.rows) {
-      if (!visibleSectionByKey.has(row.key)) visibleSectionByKey.set(row.key, category.id);
-      if (!rowGroupByKey.has(row.key)) rowGroupByKey.set(row.key, group);
+/** Maps every visible schema row key to the sidebar category and group that actually renders it. */
+function buildVisibleRowMaps(candidates: readonly { category: Category; groups: CategoryGroup[] }[]): {
+  visibleSectionByKey: ReadonlyMap<string, string>;
+  rowGroupByKey: ReadonlyMap<string, CategoryGroup>;
+} {
+  const sections = new Map<string, string>();
+  const groupsByKey = new Map<string, CategoryGroup>();
+  for (const { category, groups } of candidates) {
+    for (const group of groups) {
+      for (const row of group.rows) {
+        if (!sections.has(row.key)) sections.set(row.key, category.id);
+        if (!groupsByKey.has(row.key)) groupsByKey.set(row.key, group);
+      }
     }
   }
+  return { visibleSectionByKey: sections, rowGroupByKey: groupsByKey };
 }
+
+const { visibleSectionByKey, rowGroupByKey } = buildVisibleRowMaps(visibleCandidatesDev);
 
 /** The visible sidebar category that renders `key`, or null when `key` is hidden off the page. */
 export function visibleRowSection(key: string): string | null {

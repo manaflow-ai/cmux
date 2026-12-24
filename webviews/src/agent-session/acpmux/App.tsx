@@ -1,3 +1,4 @@
+import { sameJson } from "./sameJson";
 import { startVisibleInterval } from "../../ui/visibleInterval";
 import { loginTerminal } from "./loginTerminal";
 import { watchLogin } from "./loginWatch";
@@ -2362,8 +2363,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     const client = directClient.current;
     // Equal rules (every chat switch reads them) keep the held list: a new equal list rerendered the
     // whole pane before a switch's first frame painted.
-    const show = (next: ForumRule[]) =>
-      setRules((held) => (JSON.stringify(held) === JSON.stringify(next) ? held : next));
+    const show = (next: ForumRule[]) => setRules((held) => (sameJson(held, next) ? held : next));
     if (!connected || !client || !rulesLocal) {
       show([]);
       return;
