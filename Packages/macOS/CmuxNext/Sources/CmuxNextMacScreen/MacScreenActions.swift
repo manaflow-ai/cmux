@@ -1,5 +1,6 @@
 public import CmuxNextActions
 import CmuxNextAgentActivity
+import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextDevices
 public import CmuxNextPalette
