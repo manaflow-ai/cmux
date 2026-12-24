@@ -3,8 +3,8 @@ import CmuxNextPages
 import Foundation
 
 /// Calls a sign-in or token-capture RPC over the proved-person unix line (`AcpmuxPersonLine`),
-/// mirroring `SettingsModels.callChatGPTDevice`. Under `override` (tests), routes through the
-/// injected test daemon closure instead.
+/// mirroring `SettingsModels.callChatGPTDevice`. Under `daemonOverride` (tests), routes through
+/// the injected test daemon closure instead.
 enum SettingsModelsPersonDaemon {
     @MainActor
     static func call(
@@ -12,9 +12,9 @@ enum SettingsModelsPersonDaemon {
         _ method: AcpmuxHarnessMethod,
         _ params: [String: any Sendable],
         deadline: Duration,
-        override: (() async throws -> Data)? = nil
+        daemonOverride: (@MainActor () async throws -> Data)? = nil
     ) async throws -> JSONValue {
-        if let override { return try JSONValue.parse(try await override()) }
+        if let daemonOverride { return try JSONValue.parse(try await daemonOverride()) }
         guard let line = await AcpmuxPersonLine.open(environment, deadline: deadline) else {
             throw PageError.unavailable("cannot reach the local acpmux")
         }
