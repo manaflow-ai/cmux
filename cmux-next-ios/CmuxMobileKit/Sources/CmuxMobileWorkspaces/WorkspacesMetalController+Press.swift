@@ -12,7 +12,11 @@ extension WorkspacesMetalController {
     nonisolated static let pressFillTag: ListTag = "pressFill"
     nonisolated static let pressFillFade = ListCurve.spring(ListSpring(response: 0.5, dampingFraction: 1))
 
-    /// A tap on a group header that ended before its press showed: the fill shows in the next frame, the fold's first.
+    /// How long a tap's fill waits for a fold before it fades anyway (a tap that folds nothing).
+    static let tapPressWait: Duration = .milliseconds(250)
+
+    /// A tap on a group header that ended before its press showed: the fill shows in the next frame and holds until the
+    /// fold is drawn.
     func showTapPress(_ id: String) {
         guard let list, pressedID != id else { return }
         if let last = lastPressEnd, last.id == id, CACurrentMediaTime() - last.at < 0.5 { return }
@@ -20,11 +24,22 @@ extension WorkspacesMetalController {
         list.engine.setPressed(id)
         list.setNeedsRedraw()
         releasesTapPress = true
+        tapPressApplies = applyCount
+        // A deadline, not a sync: a tap whose fold never comes still lets its fill go.
+        Task(priority: .userInitiated) { @MainActor [weak self] in
+            try? await Task.sleep(for: Self.tapPressWait)
+            guard let self, self.releasesTapPress, self.pressedID == id else { return }
+            self.releasesTapPress = false
+            self.clearPress()
+        }
     }
 
-    /// After a frame is drawn: a tap's fill, now on screen, is let go to fade.
+    /// After a frame is drawn: once that frame holds the fold (an apply made after the tap), the tap's fill is let go
+    /// and fades from the next frame, a frame after the rows began to move, as the UIKit list's header (its fill's fade
+    /// starts 14 to 25 ms after its rows move in the fold clip at 08fbbd85; the Metal fill let go before the fold's apply
+    /// and faded ahead of the rows: 0.33 faded at half the fold where the UIKit list's was 0.15).
     func releaseTapPress() {
-        guard releasesTapPress else { return }
+        guard releasesTapPress, applyCount > tapPressApplies else { return }
         releasesTapPress = false
         clearPress()
     }

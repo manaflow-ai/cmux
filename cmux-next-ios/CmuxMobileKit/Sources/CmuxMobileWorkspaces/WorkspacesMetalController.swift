@@ -164,9 +164,11 @@ final class WorkspacesMetalController: NSObject {
     /// A finger moves the list: on it, or its coast (UIKit's flags; tests stand in for a finger).
     var fingerMoves: @MainActor (UIScrollView) -> Bool = { $0.isTracking || $0.isDragging || $0.isDecelerating }
     var pressedID: String?
-    /// The press that ended last and when, and a tap's press to let go after its frame (`+Press.swift`).
+    /// The press that ended last and when, and a tap's press to let go once its fold is drawn, counted from the
+    /// applies made before the tap (`+Press.swift`).
     var lastPressEnd: (id: String, at: CFTimeInterval)?
     var releasesTapPress = false
+    var tapPressApplies = 0
 
     init(control: WorkspacesListControl) {
         self.control = control

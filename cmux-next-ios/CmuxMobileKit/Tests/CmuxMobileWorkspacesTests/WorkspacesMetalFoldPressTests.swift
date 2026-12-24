@@ -56,7 +56,17 @@ import UIKit
         row?.display.items.contains { $0.tag == WorkspacesMetalController.pressFillTag } == true
     }
 
-    @Test func aQuickTapShowsTheHeadersFillForTheFoldsFirstFrameThenFadesIt() throws {
+    /// The model with the group folded: its rows gone, the loose row kept.
+    private func folded() -> WorkspacesListModel {
+        var model = grouped()
+        model.sections = [ListSectionIDs(id: "recent", items: ["group.g", WorkspacesListModel.rowID("o")])]
+        model.items[WorkspacesListModel.rowID("m")] = nil
+        model.items[WorkspacesListModel.rowID("n")] = nil
+        model.version = 2
+        return model
+    }
+
+    @Test func aQuickTapHoldsTheHeadersFillUntilTheFoldIsDrawnThenFadesIt() throws {
         let (window, controller, actions) = mounted()
         defer { window.isHidden = true; withExtendedLifetime(controller) {} }
         controller.update(model: grouped(), actions: actions, animated: false, membershipKey: 0)
@@ -67,17 +77,39 @@ import UIKit
         list.onSelect?("group.g")
         #expect(list.engine.pressedID == "group.g", "the tap shows the press it ended before")
         #expect(list.drawWithCommit())
+        #expect(pressFill(list.engine.lastFrame.rows.first { $0.id == "group.g" }))
+        #expect(list.engine.pressedID == "group.g", "held: the fold is not drawn yet")
+
+        // The fold's apply, then its first frame: the rows move and the fill is still whole.
+        controller.update(model: folded(), actions: actions, animated: true, membershipKey: 0)
+        controller.applyPending()
+        list.setNeedsRedraw()
+        #expect(list.drawWithCommit())
         let first = list.engine.lastFrame.rows.first { $0.id == "group.g" }
         #expect(pressFill(first), "the fill is in the fold's first frame")
         #expect(first?.overrides[WorkspacesMetalController.pressFillTag] == nil, "whole, not fading in")
-        #expect(list.engine.pressedID == nil, "let go once that frame is drawn")
+        #expect(list.engine.pressedID == nil, "let go once the fold's first frame is drawn")
 
         list.setNeedsRedraw()
         #expect(list.drawWithCommit())
         let next = try #require(list.engine.lastFrame.rows.first { $0.id == "group.g" })
         #expect(!pressFill(next))
         #expect(next.fadingOut.contains { $0.display.items[$0.item].tag == WorkspacesMetalController.pressFillTag },
-                "it fades out")
+                "it fades out from the next frame")
+    }
+
+    /// A tap whose fold never comes (nothing to fold) still lets its fill go.
+    @Test func aTapThatFoldsNothingLetsItsFillGo() async throws {
+        let (window, controller, actions) = mounted()
+        defer { window.isHidden = true; withExtendedLifetime(controller) {} }
+        controller.update(model: grouped(), actions: actions, animated: false, membershipKey: 0)
+        let list = try #require(controller.list)
+        list.onSelect?("group.g")
+        #expect(list.drawWithCommit())
+        #expect(list.engine.pressedID == "group.g")
+        try await Task.sleep(for: WorkspacesMetalController.tapPressWait + .milliseconds(150))
+        #expect(list.engine.pressedID == nil)
+        #expect(!controller.releasesTapPress)
     }
 
     /// The header's wash is `.cmuxPressFill`'s own colour: the fold clip at 08fbbd85 read 236 under the Metal header
