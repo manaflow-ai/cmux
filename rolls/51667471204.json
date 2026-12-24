@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51667471204",
+  "recorded_at": "2026-12-24T21:24:16Z",
+  "reason": "cmux-tui 822df65d3abb changes the image's cmux-tui (pinned bdf9e96e8ca4)",
+  "dry_run": false,
+  "cmux_tui": "822df65d3abbd87833e3710feaa51122692fdb9b",
+  "fixes": [
+    {
+      "sha": "822df65d3abbd87833e3710feaa51122692fdb9b",
+      "mergedAt": "2026-12-24T20:50:00Z",
+      "subject": "perf(cmux-agent-customize): cut skills/subagents/commands readlink (99%), stat, and double-config-parse overhead (#88540)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-24T21:24:16Z",
+    "snapshot_id": "sh-e928e954b1204d6ca273cb2d1d2ef0c9",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51667471204): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "5da4679367170945c76ee370b8b96dc89d1de33d",
+    "image": "cloud-native-auto-822df65d-51667471204-1",
+    "revision": "ci-51667471204-1",
+    "at": "2026-12-24T21:24:16Z"
+  },
+  "rolled_back": false
+}
