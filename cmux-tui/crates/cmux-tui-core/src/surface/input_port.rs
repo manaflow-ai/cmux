@@ -334,6 +334,55 @@ pub(crate) struct InputPort {
     shared: Arc<PortShared>,
     /// Recent identified sends for this terminal, shared by every surface placement.
     pub(crate) input_ids: crate::input_ids::InputIds,
+    /// Orders a resume the daemon types with the clients' input.
+    pub(super) turn: super::input_turn::InputTurn,
+}
+
+/// A write the port took, whose result is still to come ([`InputPort::begin_write`]).
+pub(super) struct PendingWrite {
+    written: std::sync::mpsc::Receiver<std::io::Result<()>>,
+    state: Arc<AtomicU8>,
+    wait: Duration,
+}
+
+impl PendingWrite {
+    /// The frame's result, at most the port's reply wait after now ([`InputPort::write`]).
+    pub(super) fn wait(self) -> std::io::Result<()> {
+        let Self { written, state, wait } = self;
+        match written.recv_timeout(wait) {
+            Ok(result) => result,
+            // The waiter's sender dropped unanswered: the writer stopped. A frame it had taken may be partly written.
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                if state.load(Ordering::Acquire) == FRAME_TAKEN {
+                    Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, InputMayBeWritten))
+                } else {
+                    Err(InputNotWritten::mark(std::io::Error::new(
+                        std::io::ErrorKind::BrokenPipe,
+                        "the terminal's input port stopped before it wrote the input",
+                    )))
+                }
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                if state
+                    .compare_exchange(
+                        FRAME_QUEUED,
+                        FRAME_CANCELLED,
+                        Ordering::AcqRel,
+                        Ordering::Acquire,
+                    )
+                    .is_ok()
+                {
+                    return Err(InputNotWritten::mark(std::io::Error::new(
+                        std::io::ErrorKind::TimedOut,
+                        "terminal input not written: the terminal's input port did not reach it in time",
+                    )));
+                }
+                written.try_recv().unwrap_or_else(|_| {
+                    Err(std::io::Error::new(std::io::ErrorKind::TimedOut, InputMayBeWritten))
+                })
+            }
+        }
+    }
 }
 
 impl Drop for InputPort {
@@ -367,43 +416,21 @@ impl InputPort {
         kind: MessageKind,
         bytes: &[u8],
     ) -> std::io::Result<()> {
+        self.begin_write(terminal, kind, bytes)?.wait()
+    }
+
+    /// The first half of [`Self::write`]: the port took the frame, in order, when this returns.
+    pub(super) fn begin_write(
+        &self,
+        terminal: &Arc<PtyTerminalRuntime>,
+        kind: MessageKind,
+        bytes: &[u8],
+    ) -> std::io::Result<PendingWrite> {
         let (done, written) = std::sync::mpsc::sync_channel(1);
         let state = Arc::new(AtomicU8::new(FRAME_QUEUED));
         let waiter = FrameWaiter { done, state: Arc::clone(&state) };
         self.enqueue_frame(terminal, kind, bytes, Some(waiter))?;
-        match written.recv_timeout(self.reply_wait()) {
-            Ok(result) => result,
-            // The waiter's sender dropped unanswered: the writer stopped. A frame it had taken may be partly written.
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                if state.load(Ordering::Acquire) == FRAME_TAKEN {
-                    Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, InputMayBeWritten))
-                } else {
-                    Err(InputNotWritten::mark(std::io::Error::new(
-                        std::io::ErrorKind::BrokenPipe,
-                        "the terminal's input port stopped before it wrote the input",
-                    )))
-                }
-            }
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                if state
-                    .compare_exchange(
-                        FRAME_QUEUED,
-                        FRAME_CANCELLED,
-                        Ordering::AcqRel,
-                        Ordering::Acquire,
-                    )
-                    .is_ok()
-                {
-                    return Err(InputNotWritten::mark(std::io::Error::new(
-                        std::io::ErrorKind::TimedOut,
-                        "terminal input not written: the terminal's input port did not reach it in time",
-                    )));
-                }
-                written.try_recv().unwrap_or_else(|_| {
-                    Err(std::io::Error::new(std::io::ErrorKind::TimedOut, InputMayBeWritten))
-                })
-            }
-        }
+        Ok(PendingWrite { written, state, wait: self.reply_wait() })
     }
 
     /// The terminal published a new input route (a replacement connection, a failed link, an exited host; the caller

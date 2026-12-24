@@ -1400,7 +1400,7 @@ def refresh_stale_session_backup(backup_dir: Path, manifest: dict[str, Any]) -> 
     shutil.copy2(sess, dst)
     manifest["had_classic_session"] = True
     manifest["classic_session_backup"] = str(dst)
-    prefs = Path.home() / "Library" / "Preferences" / f"{STABLE_BUNDLE_ID}.plist"
+    prefs = prefs_plist_path()
     if prefs.is_file():
         shutil.copy2(prefs, backup_dir / prefs.name)
         manifest["had_prefs_plist"] = True
@@ -1409,48 +1409,97 @@ def refresh_stale_session_backup(backup_dir: Path, manifest: dict[str, Any]) -> 
     return True
 
 
+def prefs_plist_path(home: Path | None = None) -> Path:
+    return (home or Path.home()) / "Library" / "Preferences" / f"{STABLE_BUNDLE_ID}.plist"
+
+
+def _back_up_copy(src: Path, dst: Path) -> None:
+    """Copy ``src`` to ``dst`` whole or not at all: a failed copy raises and never looks like a backup."""
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    partial = dst.with_name(dst.name + ".partial")
+    if partial.is_dir():
+        shutil.rmtree(partial)
+    if src.is_dir():
+        shutil.copytree(src, partial)
+    else:
+        shutil.copy2(src, partial)
+    partial.replace(dst)
+
+
+def back_up_next_state(backup_dir: Path, manifest: dict[str, Any]) -> bool:
+    """Add to the backup every part of the real NEXT state it lacks; True when the manifest changed.
+
+    A part the manifest never recorded (an earlier run backed up the Classic session only) becomes its backup, which
+    `restore` puts back. A part recorded as absent that exists now was made since, by a lab update or by the person: it
+    is copied to `made-since`, so a reset never deletes the only copy, and `restore` says where it is. A backup already
+    there is never overwritten.
+    """
+    before = json.dumps(manifest, sort_keys=True)
+    since = manifest.get("next_state_made_since", [])
+
+    def keep_made_since(src: Path) -> None:
+        dst = backup_dir / "made-since" / src.name
+        if not dst.exists():
+            _back_up_copy(src, dst)
+        entry = {"original": str(src), "backup": str(dst)}
+        if entry not in since:
+            since.append(entry)
+
+    for src, had_key, backup_key in (
+        (next_migration_dir(), "had_next_migration", "next_migration_backup"),
+        (prefs_plist_path(), "had_prefs_plist", "prefs_plist_backup"),
+    ):
+        if had_key not in manifest:
+            if src.exists():
+                dst = backup_dir / src.name
+                if not dst.exists():
+                    _back_up_copy(src, dst)
+                manifest[backup_key] = str(dst)
+            manifest[had_key] = src.exists()
+        elif not manifest[had_key] and src.exists():
+            keep_made_since(src)
+
+    recorded = "stable_tui_session_backups" in manifest
+    sessions = manifest.setdefault("stable_tui_session_backups", [])
+    known = {entry["original"] for entry in sessions}
+    for src in stable_tui_session_dirs():
+        if str(src) in known:
+            continue
+        if recorded:
+            keep_made_since(src)
+            continue
+        dst = backup_dir / "cmux-tui-sessions" / src.name
+        if not dst.exists():
+            _back_up_copy(src, dst)
+        sessions.append({"original": str(src), "backup": str(dst)})
+    if since:
+        manifest["next_state_made_since"] = since
+    return json.dumps(manifest, sort_keys=True) != before
+
+
 def backup_real_state(lab_dir: Path, *, backup_session: bool, backup_migration: bool) -> dict[str, Any]:
+    """Back up the person's real state, adding what an earlier backup lacks. Runs before anything is deleted."""
     backup_dir = lab_dir / "backup"
     meta_path = backup_dir / "manifest.json"
     if meta_path.is_file():
         manifest = json.loads(meta_path.read_text(encoding="utf-8"))
-        if backup_session and refresh_stale_session_backup(backup_dir, manifest):
-            meta_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        changed = backup_session and refresh_stale_session_backup(backup_dir, manifest)
+        if changed:
             print(f"Refreshed real Classic session backup: {manifest['classic_session_backup']}", flush=True)
-        return manifest
-    backup_dir.mkdir(parents=True, exist_ok=True)
-    manifest: dict[str, Any] = {"created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
-
-    sess = classic_session_path()
-    if backup_session:
-        manifest["had_classic_session"] = sess.is_file()
-        if sess.is_file():
-            shutil.copy2(sess, backup_dir / sess.name)
-            manifest["classic_session_backup"] = str(backup_dir / sess.name)
-
-    mig = next_migration_dir()
-    if backup_migration:
-        manifest["had_next_migration"] = mig.exists()
-        if mig.exists():
-            dst = backup_dir / "classic-migration"
-            shutil.copytree(mig, dst)
-            manifest["next_migration_backup"] = str(dst)
-        prefs = Path.home() / "Library" / "Preferences" / f"{STABLE_BUNDLE_ID}.plist"
-        manifest["had_prefs_plist"] = prefs.is_file()
-        if prefs.is_file():
-            shutil.copy2(prefs, backup_dir / prefs.name)
-            manifest["prefs_plist_backup"] = str(backup_dir / prefs.name)
-        tui_dirs = stable_tui_session_dirs()
-        manifest["stable_tui_session_backups"] = []
-        if tui_dirs:
-            tui_backup_root = backup_dir / "cmux-tui-sessions"
-            tui_backup_root.mkdir(parents=True, exist_ok=True)
-            for td in tui_dirs:
-                dst = tui_backup_root / td.name
-                shutil.copytree(td, dst)
-                manifest["stable_tui_session_backups"].append({"original": str(td), "backup": str(dst)})
-
-    meta_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    else:
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        manifest = {"created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+        changed = True
+        sess = classic_session_path()
+        if backup_session:
+            manifest["had_classic_session"] = sess.is_file()
+            if sess.is_file():
+                shutil.copy2(sess, backup_dir / sess.name)
+                manifest["classic_session_backup"] = str(backup_dir / sess.name)
+    if backup_migration and back_up_next_state(backup_dir, manifest):
+        changed = True
+    if changed:
+        meta_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     return manifest
 
 
@@ -2096,6 +2145,8 @@ def cmd_restore(args: argparse.Namespace) -> int:
                 orig.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copytree(bak, orig)
                 print(f"Restored stable NEXT session: {orig}")
+        for entry in manifest.get("next_state_made_since") or []:
+            print(f"Not restored, made after the backup: {entry['original']} (copy: {entry['backup']})")
     else:
         print("No backup manifest found to restore.")
 

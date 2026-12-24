@@ -247,12 +247,7 @@ extension AppOnboardingServices {
 
         // A cut-off run's half-made workspaces close before they are made again, except one the person works in: that one stays beside its remake.
         let store = services.daemon.store
-        if let connection = services.daemon.connection {
-            for half in plan.cleanup {
-                guard let made = store.workspace(id: half), let key = made.key, !made.screens.flatMap(\.panes).flatMap(\.tabs).contains(where: \.runsCommandOrAgent) else { continue }
-                _ = try? await connection.closeWorkspace(key, endTerminals: true)
-            }
-        }
+        for half in plan.cleanup { await services.daemon.closeUnusedWorkspace(half) }
         let groups = await makeClassicGroups(plan.groups, client: client)
 
         // Every SSH host starts connecting now, all together. A workspace whose

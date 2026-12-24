@@ -243,18 +243,29 @@ extension SettingsController {
         guard !marker.bool(forKey: Self.classicConfigImportedKey) else { return }
         let classic = classicURL ?? CmuxConfigFile.classicURL(environment: environment)
         let allEdits = try await file.missingClassicSettings(from: classic)
-        let edits = preserveNextSidebarRowDefaults ? allEdits.filter { edit in
-            let p = edit.path
-            if p == ["sidebar", "showWorkspaceDirectory"] { return false }
-            guard p.count >= 3, p.prefix(2).elementsEqual(["sidebar", "workspaceRow"]) else { return true }
-            return !["directory", "branch"].contains(p[2])
-        } : allEdits
+        let edits = preserveNextSidebarRowDefaults ? allEdits.flatMap(Self.withoutRowDetailsTurnedOn) : allEdits
         if !edits.isEmpty {
             _ = try await file.setUnset(edits)
             await reloadAfterWrite()
         }
         _ = try await migrateClassicSettings()
         marker.set(true, forKey: Self.classicConfigImportedKey)
+    }
+
+    /// The sidebar row details that are off in NEXT, under each name a Classic file can hold.
+    private static let rowDetails: Set<[String]> = [
+        ["sidebar", "showBranchDirectory"], ["sidebar", "showPullRequests"], ["sidebar", "showPorts"],
+        ["sidebar", "showWorkspaceDirectory"], ["sidebar", "workspaceRow", "directory"], ["sidebar", "workspaceRow", "branch"],
+        ["sidebar", "workspaceRow", "pullRequest"], ["sidebar", "workspaceRow", "ports"],
+    ]
+
+    /// `edit` without the row details Classic had on: after the update a row is its name, until the person turns a
+    /// detail on. Off comes over. A missing `sidebar` arrives as one edit with the whole object, so it is split first.
+    private static func withoutRowDetailsTurnedOn(_ edit: (path: [String], value: JSONValue)) -> [(path: [String], value: JSONValue)] {
+        if edit.path.first == "sidebar", case .object(let values) = edit.value, !values.isEmpty {
+            return values.flatMap { withoutRowDetailsTurnedOn((edit.path + [$0.key], $0.value)) }
+        }
+        return rowDetails.contains(edit.path) && edit.value == .bool(true) ? [] : [edit]
     }
 
     /// The per-user marker for the confirmed Classic config import.

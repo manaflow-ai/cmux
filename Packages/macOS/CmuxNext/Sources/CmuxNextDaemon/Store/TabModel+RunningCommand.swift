@@ -31,3 +31,10 @@ extension TabModel {
     /// state (an unsaved buffer, a remote session), so freeing never relaunches it.
     public var runsInteractiveCommand: Bool { commandSinceMs == nil && runningCommandSinceMs != nil }
 }
+
+extension WorkspaceModel {
+    /// A command or an agent runs in one of its tabs: closing the workspace unasked would lose it.
+    public var runsCommandOrAgent: Bool {
+        screens.contains { $0.panes.contains { $0.tabs.contains(where: \.runsCommandOrAgent) } }
+    }
+}

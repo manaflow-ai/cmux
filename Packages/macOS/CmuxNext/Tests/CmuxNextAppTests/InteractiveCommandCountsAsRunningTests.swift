@@ -95,9 +95,9 @@ struct InteractiveCommandCountsAsRunningTests {
         tab.applyState(nil, progress: nil, inUseSinceMs: 2_500)
         #expect(tab.runsLiveAgent, "an agent that reported at its command's start was not the command")
         tab.agent = nil
-        #expect(tab.runsCommandOrAgent)
+        #expect(tab.runsCommandOrAgent && workspace.runsCommandOrAgent)
         tab.applyState(nil, progress: nil)
-        #expect(!tab.runsCommandOrAgent, "a shell at its prompt has nothing to lose")
+        #expect(!tab.runsCommandOrAgent && !workspace.runsCommandOrAgent, "a shell at its prompt has nothing to lose")
         tab.applyState(nil, progress: nil, inUseSinceMs: 2_000)
 
         // claude, /exit, then vim: the ended agent is not the program any more, so the vim counts everywhere, and

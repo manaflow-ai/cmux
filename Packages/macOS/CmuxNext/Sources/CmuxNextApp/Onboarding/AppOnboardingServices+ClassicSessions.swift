@@ -93,8 +93,8 @@ extension AppOnboardingServices {
             summary.opened += 1
             return id
         } catch {
-            // Close the half-made workspace now, before anyone works in it: the retry at the next launch closes it with its terminals.
-            if let half { _ = try? await connected(daemon).connection?.closeWorkspace(WorkspaceKey(rawValue: half), endTerminals: true) }
+            // Close the half-made workspace now, unless the person already runs something in it. The next launch makes it again.
+            if let half, let ready = try? await connected(daemon) { await ready.closeUnusedWorkspace(half) }
             for case .terminal(_, let replay?) in node.tabs { try? FileManager.default.removeItem(atPath: replay) }
             logger.error("classic session import failed: \(String(describing: error), privacy: .public)")
             throw error

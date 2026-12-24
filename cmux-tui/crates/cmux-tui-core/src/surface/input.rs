@@ -30,6 +30,17 @@ pub(super) fn host_connection_lost(error: &std::io::Error) -> bool {
     )
 }
 
+/// Bytes in their place in the terminal's input: written, or taken by its input port.
+#[cfg(any(unix, windows))]
+pub(super) struct InputTaken(Option<input_port::PendingWrite>);
+
+#[cfg(any(unix, windows))]
+impl InputTaken {
+    pub(super) fn written(self) -> std::io::Result<()> {
+        self.0.map_or(Ok(()), input_port::PendingWrite::wait)
+    }
+}
+
 impl Surface {
     /// Write input bytes to the PTY child. On the input lane (R-DAEMON-STATE S1) a hosted terminal's write answers
     /// when its input port wrote it ([`InputReply::Written`]), with the write's error as before.
@@ -146,12 +157,28 @@ impl Surface {
         bytes: &[u8],
         reply: InputReply,
     ) -> Option<std::io::Result<()>> {
+        Some(match Self::input_port_takes(pty)? {
+            Err(refused) => Err(refused),
+            Ok(false) => Ok(()),
+            Ok(true) => match reply {
+                InputReply::Accepted => {
+                    pty.input_port.enqueue(&pty.terminal, kind, bytes).map_err(Into::into)
+                }
+                InputReply::Written => pty.input_port.write(&pty.terminal, kind, bytes),
+            },
+        })
+    }
+
+    /// Whether `pty`'s input goes to its input port now: false drops it (an exited host's final screen), an error
+    /// refuses it, `None` when the lane is off or the terminal is not hosted.
+    #[cfg(any(unix, windows))]
+    fn input_port_takes(pty: &PtySurface) -> Option<std::io::Result<bool>> {
         if !pty.mux.upgrade().is_some_and(|mux| mux.input_lane.on()) {
             return None;
         }
         match pty.input_route.load().as_deref() {
             None => None,
-            Some(input_port::InputRoute::Exited) => Some(Ok(())),
+            Some(input_port::InputRoute::Exited) => Some(Ok(false)),
             Some(input_port::InputRoute::Failed) => {
                 Some(Err(input_port::InputNotWritten::mark(std::io::Error::new(
                     std::io::ErrorKind::NotConnected,
@@ -167,13 +194,20 @@ impl Surface {
                     "the terminal's host connection ended; input not written",
                 ))))
             }
-            Some(input_port::InputRoute::Hosted(_)) => Some(match reply {
-                InputReply::Accepted => {
-                    pty.input_port.enqueue(&pty.terminal, kind, bytes).map_err(Into::into)
-                }
-                InputReply::Written => pty.input_port.write(&pty.terminal, kind, bytes),
-            }),
+            Some(input_port::InputRoute::Hosted(_)) => Some(Ok(true)),
         }
+    }
+
+    /// [`Self::write_bytes`] up to where no later write can pass these bytes.
+    #[cfg(any(unix, windows))]
+    pub(super) fn take_bytes(&self, bytes: &[u8]) -> std::io::Result<InputTaken> {
+        if let Some(pty) = self.as_pty()
+            && let Some(Ok(true)) = Self::input_port_takes(pty)
+        {
+            let pending = pty.input_port.begin_write(&pty.terminal, MessageKind::Input, bytes)?;
+            return Ok(InputTaken(Some(pending)));
+        }
+        self.write_bytes(bytes).map(|()| InputTaken(None))
     }
 
     /// Send input to a hosted terminal's host, across a lost host

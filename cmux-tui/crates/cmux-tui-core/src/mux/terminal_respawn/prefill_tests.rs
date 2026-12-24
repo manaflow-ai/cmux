@@ -578,6 +578,41 @@ fn an_unmarked_prompt_someone_typed_on_is_left_alone() {
     assert_eq!(typed, Err("input_on_prompt"));
 }
 
+/// A key that starts after the resume looked at the prompt keeps it away, and
+/// one that starts during its write comes after it.
+#[cfg(unix)]
+#[test]
+fn a_resume_and_a_key_of_the_person_are_never_one_line() {
+    let (_mux, surface, home) = unmarked_bash("prefill-input-turn", "");
+    let seen = surface.input_starts();
+    surface.note_input_starts();
+    let armed = std::cell::Cell::new(false);
+    let refused = surface.write_before_input(seen, b"echo late\r", || armed.set(true));
+    assert!(refused.is_none(), "the resume went after the key");
+    assert!(!armed.get(), "a resume that is not typed is not watched");
+
+    let (started, starts) = std::sync::mpsc::channel();
+    let (counted, done) = std::sync::mpsc::channel();
+    let typist = Arc::clone(&surface);
+    let key = std::thread::spawn(move || {
+        starts.recv().unwrap();
+        typist.note_input_starts();
+        counted.send(()).unwrap();
+    });
+    let typed = surface.write_before_input(surface.input_starts(), b"true\r", || {
+        started.send(()).unwrap();
+        assert!(
+            done.recv_timeout(Duration::from_millis(300)).is_err(),
+            "the key was written during the resume"
+        );
+    });
+    assert!(matches!(typed, Some(Ok(()))));
+    done.recv_timeout(Duration::from_secs(10)).unwrap();
+    key.join().unwrap();
+    drop(surface);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 #[test]
 fn a_session_not_resumed_is_named_with_the_command_that_continues_it() {
     let agent = cmux_classic_import::model::Agent {

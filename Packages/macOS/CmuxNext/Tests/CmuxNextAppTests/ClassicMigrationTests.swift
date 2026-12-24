@@ -475,6 +475,24 @@ struct ClassicMigrationTests {
         #expect(ledger.state == "completed" && ledger.workspaces[key]?.stage == "done", "\(ledger)")
     }
 
+    /// An import that fails closes the workspace it was making, through the same rule: idle it closes, in use it stays.
+    @Test func aFailedImportClosesOnlyAWorkspaceNothingRunsIn() async throws {
+        let mac = try Mac()
+        _ = try await launch(mac) { services in
+            let daemon = services.daemon, store = daemon.store
+            let made = try #require(try mac.readLedger().workspaces[ClassicTestHome.pinnedKey]?.nextWorkspace)
+            let tab = try #require(store.workspace(id: made)?.screens.flatMap(\.panes).flatMap(\.tabs).first)
+            tab.applyState(nil, progress: nil, commandSinceMs: 1_000)
+            await daemon.closeUnusedWorkspace(made)
+            _ = try await daemon.appliedThroughSyncBarrier()
+            #expect(store.workspace(id: made) != nil, "the workspace in use was closed")
+            tab.applyState(nil, progress: nil)
+            await daemon.closeUnusedWorkspace(made)
+            _ = try await daemon.appliedThroughSyncBarrier()
+            #expect(store.workspace(id: made) == nil, "the idle workspace stayed open")
+        }
+    }
+
     /// A terminal whose shell ends at once (a broken login file) costs its own tab, never the workspace: the import
     /// used to fail on the changed layout and leave the workspace half made, and the next launch closed it, ending
     /// whatever the person had started in it since.

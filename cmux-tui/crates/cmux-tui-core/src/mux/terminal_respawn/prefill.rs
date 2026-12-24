@@ -297,7 +297,9 @@ impl Prefill {
                         .is_some_and(|name| shell_reads(&name, &self.text)))
         });
         let unmarked = wait == PromptWait::NewShell && shell_foreground && unmarked_prompt(surface);
-        let untouched = surface.terminal_last_input().is_none();
+        // Counted before the screen is read: input from here on keeps the resume away.
+        let input = surface.input_starts();
+        let untouched = input == 0 && surface.terminal_last_input().is_none();
         let typed = surface.try_with_terminal(|term| {
             if unmarked && !live_prompt(term) {
                 return match (untouched, empty_prompt_line(term)) {
@@ -319,11 +321,13 @@ impl Prefill {
         if surface.is_dead() {
             return Err("terminal_ended");
         }
-        before_write();
-        surface.write_bytes(text.as_bytes()).map_err(|error| {
-            eprintln!("cmux-tui: could not pre-fill a respawned terminal: {error}");
-            "write_failed"
-        })
+        surface
+            .write_before_input(input, text.as_bytes(), before_write)
+            .ok_or("input_on_prompt")?
+            .map_err(|error| {
+                eprintln!("cmux-tui: could not pre-fill a respawned terminal: {error}");
+                "write_failed"
+            })
     }
 }
 

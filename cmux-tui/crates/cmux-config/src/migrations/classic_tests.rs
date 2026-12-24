@@ -344,6 +344,7 @@ fn classic_settings_window_choices_come_over() {
             ("paneBorderColor", json!("#112233")),
             ("activePaneBorderColor", json!("#445566")),
             ("sidebarShowPorts", json!(true)),
+            ("sidebarShowPullRequest", json!(true)),
             ("sidebarShowBranchDirectory", json!(true)),
             ("sidebarShowAgentActivity", json!(false)),
             ("sidebarActiveTabIndicatorStyle", json!("rail")),
@@ -389,9 +390,6 @@ fn classic_settings_window_choices_come_over() {
         ("notifications.desktop", json!("whenInactive")),
         ("layout.paneBorderColor", json!("#112233")),
         ("focusRing.color", json!("#445566")),
-        ("sidebar.workspaceRow.ports", json!(true)),
-        ("sidebar.workspaceRow.directory", json!(true)),
-        ("sidebar.workspaceRow.branch", json!(true)),
         ("workspaceColors.indicatorStyle", json!("leftRail")),
         ("terminal.predictiveLocalEcho", json!(false)),
         ("markdown.font.size", json!(20)),
@@ -403,6 +401,10 @@ fn classic_settings_window_choices_come_over() {
         assert_eq!(at(&root, path), Some(&value), "{path}");
     }
     assert_eq!(at(&root, "sidebar.workspaceRow.working"), Some(&json!(false)));
+    // Rows stay minimal after the update: a detail Classic had on is not carried, one it had off is.
+    for detail in ["ports", "pullRequest", "directory", "branch"] {
+        assert_eq!(at(&root, &format!("sidebar.workspaceRow.{detail}")), None, "{detail}");
+    }
     // Classic's titlebar preference is intentionally not carried. cmux v2 keeps
     // its own default for every upgrade.
     assert_eq!(at(&root, "window.titlebar"), None);
@@ -543,4 +545,23 @@ fn notification_and_link_opener_choices_come_over() {
     });
     let import = preference_edits(&BTreeSet::new(), &json!({}), &[defaults]);
     assert!(import.edits.is_empty(), "{:?}", import.edits);
+}
+
+/// Off is next's default for these row details, so a Classic off needs no edit, and a file that has one on keeps it.
+#[test]
+fn a_row_detail_classic_had_off_stays_off() {
+    let own = json!({
+        "sidebarShowPorts": false,
+        "sidebarShowPullRequest": false,
+        "sidebarShowBranchDirectory": false,
+    });
+    let schema = Schema::embedded();
+    for detail in ["ports", "pullRequest", "directory", "branch"] {
+        let row = schema.row_at(&owned(&["sidebar", "workspaceRow", detail])).unwrap();
+        assert_eq!(row.default, Some(json!(false)), "{detail}");
+    }
+    let file = json!({"sidebar": {"workspaceRow": {"ports": true}}});
+    for file in [json!({}), file] {
+        assert_eq!(preference_edits(&BTreeSet::new(), &file, &[own.clone()]).edits, vec![]);
+    }
 }

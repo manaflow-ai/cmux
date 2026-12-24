@@ -454,6 +454,78 @@ class StaleBackupTests(unittest.TestCase):
             saved = json.loads((lab / "backup" / "manifest.json").read_text(encoding="utf-8"))
             self.assertIn("refreshed_at", saved)
 
+    def _reset_module(self, tmp: Path):
+        """The lab with every real path under ``tmp`` and nothing stopped, launched or cleared."""
+        mod = load_module()
+        home = tmp / "home"
+        for name in ("classic_session_path", "next_migration_dir", "next_sidebar_snapshot_path",
+                     "stable_tui_session_dirs", "prefs_plist_path"):
+            real = getattr(mod, name)
+            setattr(mod, name, lambda *_a, _real=real, **_k: _real(home))
+        mod.stop_stable_cmux_instances = lambda *a, **k: []
+        mod.clear_v2_onboarding_defaults = lambda *a, **k: {}
+        ledger = mod.next_migration_dir() / "ledger.json"
+        session = home / "Library/Application Support/cmux-tui/sessions/cmux-app-0123456789abcdef/state.json"
+        prefs = mod.prefs_plist_path()
+        return mod, ledger, session, prefs
+
+    def _write(self, text: str, *paths: Path) -> None:
+        for path in paths:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+
+    def test_a_reset_backs_up_next_state_an_older_backup_lacks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            mod, ledger, session, prefs = self._reset_module(Path(tmp))
+            lab = Path(tmp) / "lab"
+            self._write("real", ledger, session, prefs)
+            # An earlier run backed up the Classic session only.
+            mod.backup_real_state(lab, backup_session=True, backup_migration=False)
+            mod.reset_fresh_upgrade_state(lab)
+            self.assertFalse(ledger.exists() or session.exists())
+            manifest = json.loads((lab / "backup" / "manifest.json").read_text(encoding="utf-8"))
+            self.assertTrue(manifest["had_next_migration"] and manifest["had_prefs_plist"])
+            self.assertEqual((Path(manifest["next_migration_backup"]) / "ledger.json").read_text(), "real")
+            self.assertEqual(Path(manifest["prefs_plist_backup"]).read_text(), "real")
+            (entry,) = manifest["stable_tui_session_backups"]
+            self.assertEqual(entry["original"], str(session.parent))
+            self.assertEqual((Path(entry["backup"]) / "state.json").read_text(), "real")
+
+            # A later reset, with state a lab update made, keeps the first backup.
+            self._write("lab", ledger, session)
+            mod.reset_fresh_upgrade_state(lab)
+            self.assertEqual((Path(manifest["next_migration_backup"]) / "ledger.json").read_text(), "real")
+            self.assertEqual((Path(entry["backup"]) / "state.json").read_text(), "real")
+
+    def test_a_reset_keeps_a_copy_of_next_state_made_after_the_backup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            mod, ledger, session, prefs = self._reset_module(Path(tmp))
+            lab = Path(tmp) / "lab"
+            mod.backup_real_state(lab, backup_session=True, backup_migration=True)
+            self._write("later", ledger, session, prefs)
+            mod.reset_fresh_upgrade_state(lab)
+            self.assertFalse(ledger.exists() or session.exists())
+            manifest = json.loads((lab / "backup" / "manifest.json").read_text(encoding="utf-8"))
+            self.assertFalse(manifest["had_next_migration"])
+            self.assertEqual(manifest["stable_tui_session_backups"], [])
+            copies = {e["original"]: Path(e["backup"]) for e in manifest["next_state_made_since"]}
+            self.assertEqual((copies[str(ledger.parent)] / "ledger.json").read_text(), "later")
+            self.assertEqual((copies[str(session.parent)] / "state.json").read_text(), "later")
+            self.assertEqual(copies[str(prefs)].read_text(), "later")
+
+    def test_a_backup_that_fails_deletes_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            mod, ledger, session, _ = self._reset_module(Path(tmp))
+            self._write("real", ledger, session)
+
+            def refuse(*_a, **_k):
+                raise OSError("disk full")
+
+            mod._back_up_copy = refuse
+            with self.assertRaises(OSError):
+                mod.reset_fresh_upgrade_state(Path(tmp) / "lab")
+            self.assertTrue(ledger.exists() and session.exists())
+
     def test_seeded_fixture_never_replaces_the_real_backup(self):
         mod = load_module()
         with tempfile.TemporaryDirectory() as tmp:
