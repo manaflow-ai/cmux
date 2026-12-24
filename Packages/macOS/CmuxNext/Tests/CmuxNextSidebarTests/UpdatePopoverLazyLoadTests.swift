@@ -61,14 +61,20 @@ struct UpdatePopoverLazyLoadTests {
         return window
     }
 
+    /// Closes the test's window and the card window its popover opened, which the sidebar keeps for the next card.
+    private static func closeWindows(notIn others: Set<ObjectIdentifier>) {
+        for window in NSApp.windows where !others.contains(ObjectIdentifier(window)) { window.closeAfterTest() }
+    }
+
     @Test func updatedNotesPopoverStaysUnbuiltUntilHoverOrExplicitOpen() throws {
         _ = NSApplication.shared
         let surfaces = SpySurfaces()
         let model = SidebarModel(sections: [])
         model.updatedCard = Self.updatedCard
         let sidebar = SidebarView(model: model, design: DesignSettings())
+        let others = Set(NSApp.windows.map(ObjectIdentifier.init))
         let window = Self.makeWindow(content: sidebar)
-        defer { window.close() }
+        defer { Self.closeWindows(notIn: others) }
         sidebar.updateSurfaces = surfaces
         let host = sidebar.updatedCardView
         host.configure(Self.updatedCard)
@@ -112,8 +118,9 @@ struct UpdatePopoverLazyLoadTests {
         let model = SidebarModel(sections: [])
         model.updateCard = Self.readyCard
         let sidebar = SidebarView(model: model, design: DesignSettings())
+        let others = Set(NSApp.windows.map(ObjectIdentifier.init))
         let window = Self.makeWindow(content: sidebar)
-        defer { window.close() }
+        defer { Self.closeWindows(notIn: others) }
         sidebar.updateSurfaces = surfaces
         let cardView = sidebar.updateCardView
         cardView.configure(Self.readyCard)
