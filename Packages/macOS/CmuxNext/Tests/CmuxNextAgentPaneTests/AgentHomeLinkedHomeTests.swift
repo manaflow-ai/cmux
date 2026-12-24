@@ -19,6 +19,10 @@ import Testing
 
     @Test func aBaseUnderALinkedHomeMakesTheFolder() throws {
         let home = try Self.linkedHome()
+        // An account's home has Library/Application Support; `ensure` makes only cmux's own folders
+        // under it (``AgentHome/privateFoldersRefusal(_:from:)``, #68711), so the fixture has it too.
+        try FileManager.default.createDirectory(atPath: home.real + "/Library/Application Support",
+                                                withIntermediateDirectories: true)
         let base = home.link + "/Library/Application Support/cmux-next/agent-home"
         #expect(AgentHome(base: base).ensure("home") == nil, "the unresolved base meets the link")
         let anchored = AgentHome.anchored(base, anchors: [home.link])
