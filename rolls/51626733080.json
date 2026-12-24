@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51626733080",
+  "recorded_at": "2026-12-24T16:58:14Z",
+  "reason": "cmux-tui 7bcf4c2fcaa5 changes the image's cmux-tui (pinned 48537225d6ee)",
+  "dry_run": false,
+  "cmux_tui": "7bcf4c2fcaa5530b79551524533e9c5358f4eb01",
+  "fixes": [
+    {
+      "sha": "7bcf4c2fcaa5530b79551524533e9c5358f4eb01",
+      "mergedAt": "2026-12-24T16:20:25Z",
+      "subject": "perf(cmux-process,cmux-tui): add event-driven Child::wait_or_wake and park carrier tunnel hub owner (#88445)"
+    },
+    {
+      "sha": "f01beb78724eb475d34e02daf34ca557928242cc",
+      "mergedAt": "2026-12-24T08:09:04-08:00",
+      "subject": "perf(cmux-rd-host,cmux-hub-host): replace 20Hz pause/consent polling with Linux inotify and demand-driven socket waits (#88432)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-24T16:58:14Z",
+    "snapshot_id": "sh-4af9ab002a3b443f891232014c6be15b",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51626733080): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "7ecf15f5ff02cd2059bcbed528bbb52b8f5dd461",
+    "image": "cloud-native-auto-7bcf4c2f-51626733080-1",
+    "revision": "ci-51626733080-1",
+    "at": "2026-12-24T16:58:14Z"
+  },
+  "rolled_back": false
+}
