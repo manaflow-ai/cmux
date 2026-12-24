@@ -2063,6 +2063,9 @@
    "26.6": true,
    "27.2.1": true
   },
+  "NSWindow call:accessibilitySetValue/2:forAttribute": {
+   "27.0.1": true
+  },
   "NSWindow call:addChildWindow/2:ordered": {
    "26.5.2": true,
    "26.7": true,
@@ -2071,6 +2074,9 @@
    "26.5.1": true,
    "26.6": true,
    "27.2.1": true
+  },
+  "NSWindow call:animation/1": {
+   "27.0.1": true
   },
   "NSWindow call:becomeKey/0": {
    "26.5.2": true,
