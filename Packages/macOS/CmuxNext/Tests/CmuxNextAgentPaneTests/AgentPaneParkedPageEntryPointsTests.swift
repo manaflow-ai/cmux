@@ -1,6 +1,7 @@
 import AppKit
 @testable import CmuxNextAgentPane
 import CmuxNextPages
+import CmuxNextTestSupport
 import Testing
 
 /// The two calls that worked on a parked New Tab page in someone else's turn, each counted on the page's parking view
@@ -11,7 +12,7 @@ import Testing
 ///   control of 2026-12-08);
 /// - every answer of the chat list started a frame capture of the parked page (a show, a picture and a hide), which
 ///   then started the three split renders again (108 and 92 ms in the same control).
-@MainActor @Suite(.serialized) struct AgentPaneParkedPageEntryPointsTests {
+@MainActor @Suite(.serialized, .closesItsWindows) struct AgentPaneParkedPageEntryPointsTests {
     private actor NoHost: AgentPaneHostProviding {
         func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
     }

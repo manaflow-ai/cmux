@@ -1,6 +1,7 @@
 public import AppKit
 public import Foundation
 import CmuxNextRemoteFetch
+import ImageIO
 
 /// Loads favicons for tabs.
 public protocol BrowserFaviconLoading: AnyObject {
@@ -100,12 +101,11 @@ public final class BrowserFaviconLoader: BrowserFaviconLoading {
     }
 
     /// Decodes an icon file (PNG, ICO, SVG, ...) and redraws its best
-    /// representation at most ``maximumPixels`` square.
+    /// representation at most ``maximumPixels`` square. Single-frame raster icons
+    /// larger than ``maximumPixels`` downsample via ImageIO first to avoid full-res bitmaps.
     nonisolated static func decode(_ data: Data) -> NSImage? {
-        guard let source = NSImage(data: data), source.size.width > 0, source.size.height > 0 else { return nil }
+        guard let best = decodeBestCGImage(data) else { return nil }
         let side = CGFloat(maximumPixels)
-        var proposed = CGRect(x: 0, y: 0, width: side, height: side)
-        guard let best = source.cgImage(forProposedRect: &proposed, context: nil, hints: nil) else { return nil }
         let scale = min(1, side / CGFloat(max(best.width, best.height)))
         let width = max(1, Int((CGFloat(best.width) * scale).rounded()))
         let height = max(1, Int((CGFloat(best.height) * scale).rounded()))
@@ -118,6 +118,31 @@ public final class BrowserFaviconLoader: BrowserFaviconLoading {
         // 16 pt wide (a favicon's size) with up to 4x pixels behind it.
         let points = CGFloat(16) / CGFloat(max(width, height))
         return NSImage(cgImage: image, size: NSSize(width: CGFloat(width) * points, height: CGFloat(height) * points))
+    }
+
+    private nonisolated static func decodeBestCGImage(_ data: Data) -> CGImage? {
+        if let source = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceGetCount(source) == 1,
+           let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+           let width = properties[kCGImagePropertyPixelWidth] as? Int,
+           let height = properties[kCGImagePropertyPixelHeight] as? Int,
+           width > 0, height > 0 {
+            if max(width, height) > maximumPixels {
+                let options: [CFString: Any] = [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceThumbnailMaxPixelSize: maximumPixels,
+                ]
+                if let thumb = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
+                    return thumb
+                }
+            } else if let image = CGImageSourceCreateImageAtIndex(source, 0, nil) {
+                return image
+            }
+        }
+        guard let source = NSImage(data: data), source.size.width > 0, source.size.height > 0 else { return nil }
+        let side = CGFloat(maximumPixels)
+        var proposed = CGRect(x: 0, y: 0, width: side, height: side)
+        return source.cgImage(forProposedRect: &proposed, context: nil, hints: nil)
     }
 
 }

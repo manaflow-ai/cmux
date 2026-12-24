@@ -11,11 +11,39 @@ export interface OutlineState {
 }
 
 export interface OutlineDeps {
-  /** The element a heading draws as (`MarkdownEditor.headingElement`). */
-  element(pos: number): HTMLElement | null;
+  /** The element a heading draws as (`MarkdownEditor.headingElement` / `headingElementAt`). */
+  element(pos: number, index: number): HTMLElement | null;
   scroller(): HTMLElement | null;
   /** Scrolls to a heading by its anchor (the link router's `#slug`). */
   go(slug: string): void;
+}
+
+/** Whether two heading lists present the same outline entries (ignoring document `pos` shifts). */
+export function sameOutlineHeadings(a: readonly HeadingTarget[], b: readonly HeadingTarget[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const left = a[i]!;
+    const right = b[i]!;
+    if (left.slug !== right.slug || left.text !== right.text || left.level !== right.level) return false;
+  }
+  return true;
+}
+
+/**
+ * Position-independent unique React keys for outline headings.
+ * Using `pos` in the key caused React to unmount and remount every subsequent dash and list item
+ * whenever an edit shifted heading positions; `slug` is stable across edits outside that heading.
+ */
+export function outlineHeadingKeys(headings: readonly HeadingTarget[]): string[] {
+  const seen = new Map<string, number>();
+  const keys: string[] = [];
+  for (let i = 0; i < headings.length; i++) {
+    const slug = headings[i]!.slug;
+    const count = seen.get(slug) ?? 0;
+    seen.set(slug, count + 1);
+    keys.push(count === 0 ? slug : `${slug}\u0000${count}`);
+  }
+  return keys;
 }
 
 /** A section counts as current once its heading is this far under the pane's top edge or higher. */
@@ -38,6 +66,7 @@ export function activeHeading(count: number, top: (index: number) => number, lin
 
 export class Outline {
   private state: OutlineState = { headings: [], active: -1 };
+  private positions: readonly HeadingTarget[] = [];
   private readonly listeners = new Set<() => void>();
   private frame = 0;
 
@@ -51,7 +80,15 @@ export class Outline {
   readonly getState = (): OutlineState => this.state;
 
   setHeadings(headings: readonly HeadingTarget[]): void {
-    this.set({ headings, active: this.state.active });
+    this.positions = headings;
+    if (!sameOutlineHeadings(this.state.headings, headings)) {
+      this.set({ headings, active: this.state.active });
+    }
+    this.track();
+  }
+
+  /** Re-tracks the active section after a non-heading edit shifted positions without changing the outline. */
+  positionsChanged(): void {
     this.track();
   }
 
@@ -87,11 +124,13 @@ export class Outline {
         scroller.scrollHeight > scroller.clientHeight &&
         scroller.scrollTop > 0 &&
         scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2;
+      const positions = this.positions.length === headings.length ? this.positions : headings;
       const active = atEnd
         ? headings.length - 1
         : activeHeading(
             headings.length,
-            (index) => this.deps.element(headings[index]!.pos)?.getBoundingClientRect().top ?? Number.POSITIVE_INFINITY,
+            (index) =>
+              this.deps.element(positions[index]!.pos, index)?.getBoundingClientRect().top ?? Number.POSITIVE_INFINITY,
             line,
           );
       if (active !== this.state.active) this.set({ headings, active });

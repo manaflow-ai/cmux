@@ -866,7 +866,7 @@ pub(super) fn is_unenforceable(e: &RpcError) -> bool {
 /// of the chat's policy, mode or harness (or its entry, or the default policy) changes the key,
 /// and the person's own prompt clears it (`Session::person_wrote`), so either tries once more.
 #[derive(Default)]
-pub(crate) struct RefusalLatch(std::sync::Mutex<Option<(String, RpcError)>>);
+pub(crate) struct RefusalLatch(crate::fast_mutex::FastMutex<Option<(String, RpcError)>>);
 
 impl RefusalLatch {
     /// The refusal held under `key`, or None; one held under another key is dropped.

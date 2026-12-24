@@ -9,7 +9,6 @@
 //! error, or the person's own prompt (`Session::person_wrote`) ends it at once.
 
 use crate::rpc::RpcError;
-use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 pub(super) const FIRST_HOLD: Duration = Duration::from_secs(30);
@@ -30,7 +29,7 @@ struct Held {
 /// A chat's last launch failure: how many times in a row it repeated, and until when a start
 /// fails with it (`Session::launch_backoff`).
 #[derive(Default)]
-pub(crate) struct LaunchBackoff(Mutex<Option<Held>>);
+pub(crate) struct LaunchBackoff(crate::fast_mutex::FastMutex<Option<Held>>);
 
 impl LaunchBackoff {
     /// The error a start at `now` fails with, starting nothing, or None.

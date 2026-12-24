@@ -69,19 +69,23 @@ public nonisolated struct CloudIncludedInference: Sendable {
     }
 
     /// `GET /v1/model-route/inference`: the backend's `InferenceStatus`, as it is.
-    public func status() async throws -> JSONValue {
+    @concurrent public func status() async throws -> JSONValue {
         try await Self.object(call("GET", Self.statusPath, nil))
     }
 
     /// Sends `change`, then answers the status after it. A refused change throws and nothing is read.
-    public func set(_ change: Change) async throws -> JSONValue {
+    @concurrent public func set(_ change: Change) async throws -> JSONValue {
         _ = try await Self.object(call("PUT", Self.retentionPath, JSONEncoder().encode(change.body)))
         return try await status()
     }
 
     /// `GET /v1/account/usage`: the backend's `AccountUsage`, as it is; nil when it could not be read (signed out,
     /// a backend without the route, any failure), so the billing card draws without it.
-    public func accountUsage() async -> JSONValue? {
+    public func accountUsage() async -> JSONValue? { await fetchAccountUsage() }
+
+    // Kept behind a non-`@concurrent` public forwarder so `@MainActor` `lazy var` initializers with `@concurrent`
+    // default arguments (such as `SettingsWindowService.billingUsage`) do not trip Swift's default-argument isolation check.
+    @concurrent private func fetchAccountUsage() async -> JSONValue? {
         guard let usage = try? await Self.object(call("GET", Self.usagePath, nil)), usage["state"]?.stringValue != "unavailable" else { return nil }
         return usage
     }
@@ -89,7 +93,7 @@ public nonisolated struct CloudIncludedInference: Sendable {
     /// The payment page of `pack` (`POST /v1/model-route/credits/checkout`), returning to `returnTo` when paid or
     /// cancelled; nil when the backend sells none here ("purchases are not available here"), answered anything but an
     /// https address, or could not be asked. The caller then opens the billing page instead.
-    public func checkoutURL(pack: String, returnTo: URL) async -> URL? {
+    @concurrent public func checkoutURL(pack: String, returnTo: URL) async -> URL? {
         let body: JSONValue = ["kind": "inference", "pack": .string(pack), "success_url": .string(returnTo.absoluteString),
                                "cancel_url": .string(returnTo.absoluteString)]
         guard let data = try? JSONEncoder().encode(body), let answer = try? await Self.object(call("POST", Self.checkoutPath, data)),

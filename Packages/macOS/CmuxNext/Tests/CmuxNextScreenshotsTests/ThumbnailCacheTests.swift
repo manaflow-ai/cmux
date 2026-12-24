@@ -1,4 +1,4 @@
-import CmuxNextFileGrid
+@testable import CmuxNextFileGrid
 import CoreGraphics
 import Foundation
 import Testing
@@ -9,13 +9,17 @@ nonisolated final class CountingGenerator: ThumbnailGenerating, @unchecked Senda
     private(set) var renders = 0
     private(set) var durationReads = 0
     let delay: Duration
+    let pixelSide: Int
 
-    init(delay: Duration = .zero) { self.delay = delay }
+    init(delay: Duration = .zero, pixelSide: Int = 1) {
+        self.delay = delay
+        self.pixelSide = pixelSide
+    }
 
     func thumbnail(for url: URL, side: CGFloat, scale: CGFloat) async -> CGImage? {
         renders += 1
         if delay > .zero { try? await Task.sleep(for: delay) }
-        let context = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+        let context = CGContext(data: nil, width: pixelSide, height: pixelSide, bitsPerComponent: 8, bytesPerRow: pixelSide * 4,
                                 space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
         return context?.makeImage()
     }
@@ -67,5 +71,15 @@ nonisolated final class CountingGenerator: ThumbnailGenerating, @unchecked Senda
         #expect(await cache.duration(for: Self.item("a.mov")) == 7.4)
         #expect(await cache.duration(for: Self.item("a.png")) == nil)
         #expect(generator.durationReads == 1)
+    }
+
+    @Test func staysWithinItsByteBudget() async {
+        // Each 32x32 RGBA thumbnail is 4096 bytes; an 8192-byte ceiling keeps at most 2 tiles.
+        let cache = ThumbnailCache(capacity: 100, maxBytes: 8_192, generator: CountingGenerator(pixelSide: 32))
+        for index in 0..<10 { _ = await cache.thumbnail(for: Self.item("big-\(index).png"), side: 100, scale: 2) }
+        #expect(await cache.count <= 2)
+        #expect(await cache.bytes <= 8_192)
+        #expect(await cache.cachedThumbnail(for: Self.item("big-9.png"), side: 100, scale: 2) != nil)
+        #expect(await cache.cachedThumbnail(for: Self.item("big-0.png"), side: 100, scale: 2) == nil)
     }
 }

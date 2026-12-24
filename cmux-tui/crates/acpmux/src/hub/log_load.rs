@@ -885,7 +885,7 @@ impl Hub {
 
 /// Marks a chat's log read when its load ends, however it ends (`load_session_log`).
 /// The third field: the read is to be tried again, so it is not marked done.
-struct Loaded<'a>(std::sync::MutexGuard<'a, bool>, &'a AtomicBool, bool);
+struct Loaded<'a>(parking_lot::MutexGuard<'a, bool>, &'a AtomicBool, bool);
 
 impl Loaded<'_> {
     fn done(&mut self) {

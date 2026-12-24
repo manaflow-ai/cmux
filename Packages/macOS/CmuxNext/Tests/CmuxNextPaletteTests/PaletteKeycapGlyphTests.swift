@@ -11,7 +11,7 @@ import Testing
 /// keys), and `Shortcut.keyGlyph` drew those characters as they are: the default Palette: Page Up,
 /// Page Down, First Item and Last Item rows ended in a box or nothing.
 @MainActor
-@Suite
+@Suite(.closesItsWindows)
 struct PaletteKeycapGlyphTests {
     /// The key-equivalent character AppKit names a function key by (NSEvent's `NSHomeFunctionKey`...).
     static func key(_ code: Int) -> String { String(Character(UnicodeScalar(UInt32(code)) ?? UnicodeScalar(0))) }
