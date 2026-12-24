@@ -201,11 +201,7 @@ impl HostWatch {
     }
 
     pub(super) fn identity_every(&self, fallback: Duration, sweep: Duration) -> Duration {
-        if self.watches_identity() {
-            sweep
-        } else {
-            fallback
-        }
+        self.watches_identity().then_some(sweep).unwrap_or(fallback)
     }
 
     /// How long `hold_socket` can sleep waiting on the hub WebSocket + inotify descriptor.
