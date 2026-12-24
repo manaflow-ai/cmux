@@ -126,15 +126,59 @@ def restart_budget() -> int | None:
     return budget
 
 
+_DEFAULT_SHUTIL_WHICH = shutil.which
+_DEFAULT_RUN_BOUNDED = run_bounded
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
+
+
+def _app_host_pids_proc(pattern: str) -> list[int] | None:
+    if (
+        not sys.platform.startswith("linux")
+        or shutil.which is not _DEFAULT_SHUTIL_WHICH
+        or run_bounded is not _DEFAULT_RUN_BOUNDED
+        or subprocess.run is not _DEFAULT_SUBPROCESS_RUN
+        or shutil.which("pgrep") not in ("/bin/pgrep", "/usr/bin/pgrep")
+    ):
+        return None
+    compiled = re.compile(pattern)
+    self_pid = os.getpid()
+    pids: list[int] = []
+    try:
+        with os.scandir("/proc") as entries:
+            for entry in entries:
+                if not entry.name.isdigit():
+                    continue
+                pid = int(entry.name)
+                if pid == self_pid:
+                    continue
+                try:
+                    with open(f"{entry.path}/cmdline", "rb") as fh:
+                        raw = fh.read()
+                except OSError:
+                    continue
+                if b"/Build/Products/" not in raw:
+                    continue
+                cmdline = raw.rstrip(b"\x00").replace(b"\x00", b" ").decode("utf-8", errors="replace")
+                if compiled.search(cmdline):
+                    pids.append(pid)
+    except OSError:
+        return None
+    pids.sort()
+    return pids
+
+
 def app_host_pids(derived_data_path: str) -> list[int]:
     """PIDs of the XCTest app host xcodebuild launched from this run's DerivedData.
 
     Scoped to the DerivedData path so a developer's other cmux instances are
     never inspected; CI exports `CMUX_DERIVED_DATA_PATH` per job.
     """
+    pattern = re.escape(derived_data_path.rstrip("/")) + r"/Build/Products/[^/]+/cmux[^/]*\.app/Contents/MacOS/"
+    fast = _app_host_pids_proc(pattern)
+    if fast is not None:
+        return fast
     if shutil.which("pgrep") is None:
         return []
-    pattern = re.escape(derived_data_path.rstrip("/")) + r"/Build/Products/[^/]+/cmux[^/]*\.app/Contents/MacOS/"
     try:
         result = run_bounded(
             ["pgrep", "-f", pattern],

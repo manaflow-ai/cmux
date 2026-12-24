@@ -188,32 +188,48 @@ def graph_inputs(root: Path) -> list[str] | None:
                 todo.extend(deps(crate))
         # What any member's sources name outside it ("../" literals): path -> the members that name it.
         named: dict[str, set[str]] = {}
+        skip_dirs = frozenset({"target", "node_modules", ".git"})
         for rel in members:
-            for folder, dirs, files in os.walk(root / rel):
-                dirs[:] = [d for d in dirs if d not in ("target", "node_modules", ".git")]
-                for file in files:
-                    if not file.endswith(".rs"):
-                        continue
-                    text = Path(folder, file).read_text(encoding="utf-8", errors="replace")
-                    if "../" not in text:
-                        continue
-                    for literal in RELATIVE_REF.findall(text):
-                        for anchor in (os.path.join(top, os.path.relpath(folder, root)), os.path.join(top, rel)):
-                            target = Path(os.path.relpath(os.path.normpath(os.path.join(anchor, literal.lstrip("/"))),
-                                                          top)).as_posix()
-                            if target.startswith("..") or target == rel or target.startswith(rel + "/"):
+            crate_dir = root / rel
+            if not crate_dir.is_dir():
+                continue
+            stack: list[tuple[str, str]] = [(str(crate_dir), rel)]
+            while stack:
+                folder, folder_rel = stack.pop()
+                try:
+                    with os.scandir(folder) as entries:
+                        for entry in entries:
+                            name = entry.name
+                            if entry.is_dir(follow_symlinks=False):
+                                if name not in skip_dirs:
+                                    stack.append((entry.path, f"{folder_rel}/{name}"))
                                 continue
-                            if target == ".":
-                                listed = " ".join(AFFECTED_READS.findall(text)).split()
-                                if listed == ["none"]:
-                                    continue
-                                reads = listed if listed and all(exists(p) for p in listed) else ["."]
-                            elif exists(target):
-                                reads = [target]
-                            else:
+                            if not name.endswith(".rs") or not entry.is_file(follow_symlinks=False):
                                 continue
-                            for read in reads:
-                                named.setdefault(read, set()).add(rel)
+                            with open(entry.path, "rb") as fh:
+                                raw = fh.read()
+                            if b"../" not in raw:
+                                continue
+                            text = raw.decode("utf-8", errors="replace")
+                            for literal in RELATIVE_REF.findall(text):
+                                for anchor in (os.path.join(top, folder_rel), os.path.join(top, rel)):
+                                    target = Path(os.path.relpath(os.path.normpath(os.path.join(anchor, literal.lstrip("/"))),
+                                                                  top)).as_posix()
+                                    if target.startswith("..") or target == rel or target.startswith(rel + "/"):
+                                        continue
+                                    if target == ".":
+                                        listed = " ".join(AFFECTED_READS.findall(text)).split()
+                                        if listed == ["none"]:
+                                            continue
+                                        reads = listed if listed and all(exists(p) for p in listed) else ["."]
+                                    elif exists(target):
+                                        reads = [target]
+                                    else:
+                                        continue
+                                    for read in reads:
+                                        named.setdefault(read, set()).add(rel)
+                except OSError:
+                    continue
         for read, crates in named.items():
             if crates & closure:
                 if read == ".":

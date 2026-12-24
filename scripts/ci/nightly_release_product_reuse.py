@@ -65,18 +65,28 @@ REQUIRED = ("Contents/Frameworks/Chromium Embedded Framework.framework",
 
 def product_members(products: Path) -> list[str]:
     """cmux.app and every dSYM outside it, relative to the products directory."""
-    members: list[Path] = []
+    members: list[str] = []
     # The archive already adds the entire app and each selected dSYM tree.
     # Do not enumerate their descendants just to discard every nested match.
-    for root, dirs, files in os.walk(products, topdown=True, followlinks=False):
-        parent = Path(root).relative_to(products)
-        if parent == Path("."):
-            dirs[:] = [name for name in dirs if name != APP]
-        for name in (*dirs, *files):
-            if name.endswith(".dSYM"):
-                members.append(parent / name)
-        dirs[:] = [name for name in dirs if not name.endswith(".dSYM")]
-    return [APP, *(str(path) for path in sorted(members))]
+    stack: list[tuple[str, str]] = [(str(products), "")]
+    while stack:
+        cur_dir, prefix = stack.pop()
+        try:
+            with os.scandir(cur_dir) as entries:
+                for entry in entries:
+                    name = entry.name
+                    if not prefix and name == APP and entry.is_dir(follow_symlinks=False):
+                        continue
+                    rel = f"{prefix}/{name}" if prefix else name
+                    if name.endswith(".dSYM"):
+                        members.append(rel)
+                        continue
+                    if entry.is_dir(follow_symlinks=False):
+                        stack.append((entry.path, rel))
+        except OSError:
+            continue
+    members.sort(key=lambda rel: rel.split("/"))
+    return [APP, *members]
 
 
 class _ForgetInodes(dict):

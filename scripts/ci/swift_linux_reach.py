@@ -178,18 +178,35 @@ def listed_rows(root: Path) -> list[str]:
     return rows
 
 
+_PACKAGE_PRUNE = frozenset({".build", ".git", "node_modules", ".swiftpm"})
+
+
 def packages(root: Path) -> dict[str, set[str]]:
     """Every package directory under PACKAGE_ROOTS -> the package directories it names by path."""
     found: dict[str, set[str]] = {}
     for top in PACKAGE_ROOTS:
         base = root / top
-        if not base.exists():
+        if not base.is_dir():
             continue
-        for dirpath, dirnames, filenames in os.walk(base):
-            dirnames[:] = [d for d in dirnames if d not in (".build", ".git", "node_modules", ".swiftpm")]
-            if "Package.swift" in filenames:
-                rel = Path(dirpath).relative_to(root).as_posix()
-                text = (Path(dirpath) / "Package.swift").read_text(errors="replace")
+        stack: list[tuple[str, str]] = [(str(base), top.rstrip("/"))]
+        while stack:
+            dirpath, rel = stack.pop()
+            manifest_path: str | None = None
+            try:
+                with os.scandir(dirpath) as entries:
+                    for entry in entries:
+                        name = entry.name
+                        if name == "Package.swift":
+                            if not entry.is_dir(follow_symlinks=False):
+                                manifest_path = entry.path
+                            continue
+                        if name not in _PACKAGE_PRUNE and entry.is_dir(follow_symlinks=False):
+                            stack.append((entry.path, f"{rel}/{name}"))
+            except OSError:
+                continue
+            if manifest_path is not None:
+                with open(manifest_path, encoding="utf-8", errors="replace") as fh:
+                    text = fh.read()
                 deps = {os.path.normpath(os.path.join(rel, m.group(1))) for m in PATH_DEP.finditer(text)}
                 found[rel] = deps
     return found

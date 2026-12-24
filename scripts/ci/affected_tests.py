@@ -119,20 +119,68 @@ def split(items: list[str], shards: int) -> list[list[str]]:
     return [items[i::n] for i in range(n)]
 
 
+_SWIFT_PKG_PRUNE = frozenset({".build", "Tests", "Sources", ".git", ".swiftpm", "node_modules"})
+_NATIVE_LOCK_PRUNE = frozenset({"target", ".git", "node_modules", ".build"})
+
+
 def swift_test_targets(root: Path, package: str) -> list[str]:
     tests = root / package / "Tests"
-    return sorted(p.name for p in tests.iterdir() if p.is_dir()) if tests.is_dir() else []
+    try:
+        with os.scandir(tests) as entries:
+            return sorted(e.name for e in entries if e.is_dir())
+    except OSError:
+        return []
 
 
 def swift_packages(root: Path) -> list[str]:
-    found = []
-    for manifest in sorted((root / "Packages").glob("**/Package.swift")):
-        rel = manifest.parent.relative_to(root).as_posix()
-        if "/.build" in rel or "/Tests/" in rel or "/Sources/" in rel:
+    packages_dir = root / "Packages"
+    if not packages_dir.is_dir():
+        return []
+    found: list[str] = []
+    stack: list[tuple[str, str]] = [(str(packages_dir), "Packages")]
+    while stack:
+        cur_dir, rel = stack.pop()
+        has_manifest = False
+        subdirs: list[tuple[str, str]] = []
+        try:
+            with os.scandir(cur_dir) as entries:
+                for entry in entries:
+                    name = entry.name
+                    if name == "Package.swift":
+                        if entry.is_file():
+                            has_manifest = True
+                        continue
+                    if name in _SWIFT_PKG_PRUNE:
+                        continue
+                    if entry.is_dir(follow_symlinks=False):
+                        subdirs.append((entry.path, f"{rel}/{name}"))
+        except OSError:
             continue
-        if swift_test_targets(root, rel):
+        if has_manifest and swift_test_targets(root, rel):
             found.append(rel)
-    return found
+        stack.extend(subdirs)
+    return sorted(found)
+
+
+def _native_cargo_locks(root: Path) -> list[str]:
+    native_dir = root / "Native"
+    if not native_dir.is_dir():
+        return []
+    locks: list[str] = []
+    stack: list[tuple[str, str]] = [(str(native_dir), "Native")]
+    while stack:
+        cur_dir, rel = stack.pop()
+        try:
+            with os.scandir(cur_dir) as entries:
+                for entry in entries:
+                    name = entry.name
+                    if name == "Cargo.lock" and entry.is_file():
+                        locks.append(f"{rel}/{name}")
+                    elif name not in _NATIVE_LOCK_PRUNE and entry.is_dir(follow_symlinks=False):
+                        stack.append((entry.path, f"{rel}/{name}"))
+        except OSError:
+            continue
+    return locks
 
 
 def web_tests(root: Path) -> list[str]:
@@ -448,7 +496,7 @@ def plan(root: Path, base: str, head: str, files: list[str] | None, shards: int,
         unregistered = unregistered_python_tests(root)
         if unregistered:
             p.not_run.append({"what": f"{len(unregistered)} Python tests outside the lane registry", "why": UNREGISTERED_WHY})
-        locks = {focused_tests.native_manifest(root, m.relative_to(root).as_posix()) or "" for m in root.glob("Native/**/Cargo.lock")}
+        locks = {focused_tests.native_manifest(root, rel) or "" for rel in _native_cargo_locks(root)}
         p.native(sorted(locks - {""}), workspaces)
     else:
         if focused["cargo"]["changed"] or rust_may_read(root, files):

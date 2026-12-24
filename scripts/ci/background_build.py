@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import fcntl
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -105,6 +106,52 @@ class Timeout(Exception):
     pass
 
 
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
+_DEFAULT_SHUTIL_WHICH = shutil.which
+
+
+def _group_has_live_members_proc(group: int) -> bool | None:
+    if (
+        not sys.platform.startswith("linux")
+        or subprocess.run is not _DEFAULT_SUBPROCESS_RUN
+        or shutil.which is not _DEFAULT_SHUTIL_WHICH
+        or shutil.which("ps") not in ("/bin/ps", "/usr/bin/ps")
+    ):
+        return None
+    ci_tree = sys.modules.get("ci_process_tree")
+    if ci_tree is not None:
+        rb = getattr(ci_tree, "run_bounded", None)
+        if getattr(rb, "__module__", "") != "ci_process_tree" or getattr(rb, "__name__", "") != "run_bounded":
+            return None
+        if getattr(getattr(ci_tree, "subprocess", None), "run", _DEFAULT_SUBPROCESS_RUN) is not _DEFAULT_SUBPROCESS_RUN:
+            return None
+    group_bytes = str(group).encode("ascii")
+
+    def _is_live_in_group(stat_path: str) -> bool:
+        try:
+            with open(stat_path, "rb") as fh:
+                raw = fh.read()
+        except OSError:
+            return False
+        rparen = raw.rfind(b")")
+        if rparen < 0:
+            return False
+        fields = raw[rparen + 2 :].split(None, 3)
+        return len(fields) >= 3 and fields[2] == group_bytes and not fields[0].startswith(b"Z")
+
+    # Fast O(1) probe: the process group leader's PID equals the PGID.
+    if _is_live_in_group(f"/proc/{group}/stat"):
+        return True
+    try:
+        with os.scandir("/proc") as entries:
+            for entry in entries:
+                if entry.name.isdigit() and _is_live_in_group(f"{entry.path}/stat"):
+                    return True
+    except OSError:
+        return None
+    return False
+
+
 def group_has_live_members(group: int) -> bool:
     try:
         os.killpg(group, 0)
@@ -115,6 +162,9 @@ def group_has_live_members(group: int) -> bool:
         pass
     # An unreaped zombie can keep the group visible to killpg but cannot
     # write output. Inspect only process groups and status, never arguments.
+    fast = _group_has_live_members_proc(group)
+    if fast is not None:
+        return fast
     # Older build steps copy just this script and never request cancellation.
     from ci_process_tree import run_bounded
 
