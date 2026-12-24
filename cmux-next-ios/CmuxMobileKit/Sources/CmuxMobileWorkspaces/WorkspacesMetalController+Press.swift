@@ -9,8 +9,8 @@ import QuartzCore
 /// shows after `minimumPressDuration`) and cleared a held one at once.
 extension WorkspacesMetalController {
     /// The header's fill primitive (`WorkspacesMetalPresenter`), which fades out on its own curve (`motion`).
-    static let pressFillTag: ListTag = "pressFill"
-    static let pressFillFade = ListCurve.spring(ListSpring(response: 0.5, dampingFraction: 1))
+    nonisolated static let pressFillTag: ListTag = "pressFill"
+    nonisolated static let pressFillFade = ListCurve.spring(ListSpring(response: 0.5, dampingFraction: 1))
 
     /// A tap on a group header that ended before its press showed: the fill shows in the next frame, the fold's first.
     func showTapPress(_ id: String) {
