@@ -18,8 +18,8 @@ extension MainThreadWatchdog {
     /// (``NestedRunLoopWatch``), and closes its hang file once it ended. A busy turn that spans the threshold is
     /// the heartbeat's hang, reported once by it. Watchdog thread only.
     func checkNestedRunLoop(sampler: ThreadStackSampler?) {
-        let busySince = mainAsleep.load(ordering: .acquiring) ? nil : beatNanos.load(ordering: .acquiring)
-        switch nested.take(now: uptime(), hangNanos: hangNanos, busySince: busySince) {
+        switch nested.take(now: uptime(), hangNanos: hangNanos,
+                           busySince: mainAsleep.load(ordering: .acquiring) ? nil : beatNanos.load(ordering: .acquiring)) {
         case .idle:
             return
         case let .ended(id, durationNanos):

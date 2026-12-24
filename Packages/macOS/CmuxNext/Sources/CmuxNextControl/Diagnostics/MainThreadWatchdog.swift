@@ -389,7 +389,6 @@ public final class MainThreadWatchdog: Sendable {
             #endif
             let previousCPU = beatCPUNanos.load(ordering: .acquiring)
             stall = endStall(start: previous, nanos: now - previous, cpuNanos: cpu > previousCPU ? cpu - previousCPU : 0, beat: beat)
-            if now - previous >= hangNanos { nested.hangTurnEnded(now: now) } // reported as a hang: not as a parked run too
         }
         beatCPUNanos.store(cpu, ordering: .releasing)
         beatNanos.store(now, ordering: .releasing)
@@ -410,19 +409,6 @@ public final class MainThreadWatchdog: Sendable {
         } else if asleep, !wasAsleep {
             alarm.disarm()
         }
-    }
-
-    /// A finished stall between ``endStall(start:nanos:cpuNanos:beat:)`` and ``finishStall(_:)``.
-    private struct EndedStall {
-        var start: UInt64
-        var nanos: UInt64
-        var cpuNanos: UInt64
-        var addresses: [UInt]
-        var details: [String: JSONValue]
-        /// The highest host load read while the stall ran (``stallHost(beat:)``).
-        var host: HostLoad?
-        /// This process's CPU in cores since the watchdog sampled the stall (``stallProcessCores(beat:)``).
-        var processCores: Double?
     }
 
     /// The part of a stall's record that must be read before the next heartbeat is published: the
@@ -448,6 +434,7 @@ public final class MainThreadWatchdog: Sendable {
         }
         if nanos >= hangNanos {
             lastHangUptime.store(start &+ nanos, ordering: .releasing)
+            nested.hangTurnEnded(now: start &+ nanos) // reported as a hang: not as a parked run too
             hangEnds.withLock { $0.append((beat, nanos, cpuNanos)); if $0.count > 4 { $0.removeFirst() } }
         }
         return EndedStall(start: start, nanos: nanos, cpuNanos: cpuNanos, addresses: addresses, details: details,
