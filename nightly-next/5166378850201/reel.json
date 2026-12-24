@@ -1,0 +1,96 @@
+{
+  "version": 1,
+  "build": "5166378850201",
+  "notes": "notes/5166378850201.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 88543,
+      "title": "perf(webviews): memoize Agent Activity scrub panels and cache frame/session lookups",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88543/hv-83314ff0f595-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 88545,
+      "title": "cmux-next: pin CCmuxAppFFI to cmux-app-ffi-6d6bf1a85e919ec9f8427a17d44f430bc04c47e0",
+      "author": "manaflow-cmux-ffi-release[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88534,
+      "title": "perf(acpmux): replace Session StdMutex fields with inline parking_lot FastMutex",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88536,
+      "title": "perf(cmux-tui): eliminate 10Hz machine_agent polling and 10s inference_gateway watch interval",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88536/hv-0905c6138d87-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 88541,
+      "title": "perf(cmux-browser-rules): zero-alloc UrlFilter PreparedUrl, cookie/address/agent_url ASCII fast paths",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88523,
+      "title": "perf(bundle): compress optchat-chief embeds (flate2) and cmux-agent-pane-policy policy.json (zstd) (-374 KiB)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88523/hv-d403c89f02d0-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 88537,
+      "title": "perf(webviews): consolidate 16 duplicate sameJsonValue copies and drop hot JSON.stringify dedups",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88529,
+      "title": "perf(macos): bound remaining unbounded wallpaper, thumbnail, and icon caches",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88503,
+      "title": "test(sidebar): the inline rename test gives the sidebar a height (swift test base red)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88533,
+      "title": "perf(agent-pane): feed UpdateAgentActivity census from watch stream and reuse sessionPages socket",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88535,
+      "title": "perf(cmux-palette-ranker): 2.58x faster Search All Windows Corpus::hits & 1.72x faster palette rank_full (Wave 6)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88531,
+      "title": "perf(webviews): skip markdown outline re-renders on pos-only edits and stabilize heading keys",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88531/hv-88e1872f9b72-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 88532,
+      "title": "perf(cmux-chat-index): single-stat scan_root, sidecar dir skip, and single-open OpenedSession across JSONL adapters",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88532/hv-6751ae258541-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
