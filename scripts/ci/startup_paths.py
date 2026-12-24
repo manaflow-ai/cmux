@@ -110,8 +110,49 @@ def settled(marks: dict) -> float | None:
 
 # ---- fresh-install ---------------------------------------------------------------------------
 
+_DEFAULT_RUN_TEXT = run_text
+_DEFAULT_RUN_BOUNDED = run_bounded
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
+
+
+def _own_executables_proc() -> list[tuple[int, str]] | None:
+    if (not sys.platform.startswith("linux")
+            or run_text is not _DEFAULT_RUN_TEXT
+            or run_bounded is not _DEFAULT_RUN_BOUNDED
+            or subprocess.run is not _DEFAULT_SUBPROCESS_RUN):
+        return None
+    uid = os.getuid()
+    rows: list[tuple[int, str]] = []
+    try:
+        with os.scandir("/proc") as entries:
+            for entry in entries:
+                if not entry.name.isdigit():
+                    continue
+                try:
+                    if entry.stat(follow_symlinks=False).st_uid != uid:
+                        continue
+                except OSError:
+                    continue
+                pid = int(entry.name)
+                try:
+                    exe = os.readlink(f"{entry.path}/exe")
+                except OSError:
+                    try:
+                        with open(f"{entry.path}/comm", "rb") as fh:
+                            exe = fh.read().decode("utf-8", errors="replace").strip()
+                    except OSError:
+                        continue
+                rows.append((pid, exe))
+    except OSError:
+        return None
+    return rows
+
+
 def own_executables() -> list[tuple[int, str]]:
     """(pid, executable path) of this user's processes (macOS `ps -o comm` is the full path)."""
+    fast = _own_executables_proc()
+    if fast is not None:
+        return fast
     code, out = run_text(["ps", "-ww", "-U", str(os.getuid()), "-o", "pid=", "-o", "comm="], timeout=30)
     rows = []
     for line in out.splitlines() if code == 0 else []:

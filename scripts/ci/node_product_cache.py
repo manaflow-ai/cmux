@@ -984,11 +984,17 @@ def _copy_verified(source: Path, target: Path, expected_digest: str) -> int:
         return target.stat().st_size
     digest = hashlib.sha256()
     size = 0
+    buf = bytearray(1024 * 1024)
+    view = memoryview(buf)
     with source.open("rb") as incoming, target.open("xb") as output:
-        for chunk in iter(lambda: incoming.read(1024 * 1024), b""):
+        while True:
+            n = incoming.readinto(buf)
+            if not n:
+                break
+            chunk = view[:n]
             output.write(chunk)
             digest.update(chunk)
-            size += len(chunk)
+            size += n
         output.flush()
         os.fsync(output.fileno())
     if digest.hexdigest() != expected_digest:
@@ -1397,19 +1403,32 @@ def reclaim(
         staging_reclaims, staging_reclaimed_bytes = _reclaim_abandoned_staging(store)
     candidates = []
     total = 0
-    for prefix in (store.root / "objects").glob("*"):
-        if prefix.is_symlink() or not prefix.is_dir() or not re.fullmatch(r"[a-f0-9]{2}", prefix.name):
+    objects_root = store.root / "objects"
+    hex2 = re.compile(r"[a-f0-9]{2}")
+    expected_children = {METADATA_NAME, OBJECT_NAME}
+    try:
+        prefix_entries = list(os.scandir(objects_root))
+    except OSError:
+        prefix_entries = []
+    for prefix_entry in prefix_entries:
+        if prefix_entry.is_symlink() or not prefix_entry.is_dir(follow_symlinks=False) or not hex2.fullmatch(prefix_entry.name):
             continue
-        for entry in prefix.iterdir():
-            if entry.is_symlink() or not entry.is_dir() or not _HEX64.fullmatch(entry.name):
+        try:
+            obj_entries = list(os.scandir(prefix_entry.path))
+        except OSError:
+            continue
+        for obj_entry in obj_entries:
+            if obj_entry.is_symlink() or not obj_entry.is_dir(follow_symlinks=False) or not _HEX64.fullmatch(obj_entry.name):
                 continue
+            entry = Path(obj_entry.path)
             metadata_path = entry / METADATA_NAME
             object_path = entry / OBJECT_NAME
             if metadata_path.is_symlink() or object_path.is_symlink() or not object_path.is_file():
                 continue
             try:
-                if {child.name for child in entry.iterdir()} != {METADATA_NAME, OBJECT_NAME}:
-                    continue
+                with os.scandir(obj_entry.path) as child_it:
+                    if {child.name for child in child_it} != expected_children:
+                        continue
             except OSError:
                 continue
             metadata = _read_json(entry / METADATA_NAME)

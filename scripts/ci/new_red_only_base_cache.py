@@ -189,42 +189,61 @@ def _hash_tree(root: Path, subdirs: Sequence[str] | None = None) -> str | None:
         targets = [root] if subdirs is None else [root / rel for rel in subdirs]
         # The land overlay copies the entire source (cp -pR). Never digest a
         # nested Git object database; fall back rather than omitting copied data.
+        def _digest_bytes(path_str: str, buf: bytearray | None) -> bytes:
+            with open(path_str, "rb") as fh:
+                if hasattr(hashlib, "file_digest"):
+                    return hashlib.file_digest(fh, "sha256").digest()
+                content = hashlib.sha256()
+                if buf is None:
+                    buf = bytearray(262144)
+                view = memoryview(buf)
+                while True:
+                    n = fh.readinto(buf)
+                    if not n:
+                        break
+                    content.update(view[:n])
+                return content.digest()
+
+        buf = None if hasattr(hashlib, "file_digest") else bytearray(262144)
         for target in targets:
             try:
-                target.lstat()
+                t_st = target.lstat()
             except FileNotFoundError:
                 # Optional ci-stable staged/ and infra-only.txt inputs.
                 if subdirs is not None and not target.is_symlink():
                     continue
                 return None
+            rel_top = target.relative_to(root).as_posix()
             if target.resolve(strict=True) != real_root / target.relative_to(root):
                 return None
-            stack = [target]
+            stack: list[tuple[str, str, int, bool]] = [
+                (os.fspath(target), rel_top, t_st.st_mode, ".git" in target.relative_to(root).parts)
+            ]
             while stack:
-                path = stack.pop()
-                rel = path.relative_to(root)
-                if ".git" in rel.parts:
+                path_str, rel_posix, mode, has_git = stack.pop()
+                if has_git:
                     return None
-                mode = path.lstat().st_mode
                 if stat.S_ISDIR(mode):
                     kind = b"d"
-                    with os.scandir(path) as children:
-                        stack.extend(sorted((Path(e.path) for e in children),
-                                            key=lambda p: os.fsencode(p.name), reverse=True))
+                    prefix = "" if rel_posix == "." else rel_posix + "/"
+                    with os.scandir(path_str) as children:
+                        child_rows = [
+                            (e.name, e.path, e.stat(follow_symlinks=False).st_mode)
+                            for e in children
+                        ]
+                    child_rows.sort(key=lambda item: os.fsencode(item[0]), reverse=True)
+                    for cname, cpath, cmode in child_rows:
+                        stack.append((cpath, f"{prefix}{cname}", cmode, cname == ".git"))
                 elif stat.S_ISREG(mode):
                     kind = b"f"
                 else:
                     return None
-                hasher.update(os.fsencode(rel.as_posix()))
+                hasher.update(os.fsencode(rel_posix))
                 hasher.update(b"\x00")
                 hasher.update(kind)
                 hasher.update(stat.S_IMODE(mode).to_bytes(2, "big"))
                 if kind == b"f":
-                    content = hashlib.sha256()
-                    with path.open("rb") as fh:
-                        for chunk in iter(lambda: fh.read(65536), b""):
-                            content.update(chunk)
-                    hasher.update(content.digest())
+                    hasher.update(_digest_bytes(path_str, buf))
         return hasher.hexdigest()
     except (OSError, RuntimeError):
         return None
@@ -267,14 +286,26 @@ def compute_overlay_digest(cwd: Path, env: Mapping[str, str]) -> tuple[str, str]
                     if raw:
                         paths.add(os.fsdecode(raw))
             hasher = hashlib.sha256()
+            verified_parents: set[str] = set()
+            cwd_str = os.fspath(cwd)
+            has_fd = hasattr(hashlib, "file_digest")
+            buf = None if has_fd else bytearray(262144)
+            view = None if buf is None else memoryview(buf)
             for rel in sorted(paths):
-                fpath = cwd / rel
+                fpath_str = os.path.join(cwd_str, rel)
                 # lay_base_overlay uses shutil.copy2 (including the source mode,
                 # and following symlinks). Never key a copied symlink as absent;
                 # its target may be outside the known overlay, even through a parent.
-                if fpath.is_symlink() or fpath.resolve(strict=True) != Path(cwd_real) / rel:
+                parent_rel = os.path.dirname(rel)
+                if parent_rel not in verified_parents:
+                    parent_path = os.path.join(cwd_str, parent_rel) if parent_rel else cwd_str
+                    expected_parent = os.path.join(cwd_real, parent_rel) if parent_rel else cwd_real
+                    if os.path.realpath(parent_path) != expected_parent:
+                        return None
+                    verified_parents.add(parent_rel)
+                mode = os.lstat(fpath_str).st_mode
+                if stat.S_ISLNK(mode):
                     return None
-                mode = fpath.lstat().st_mode
                 if stat.S_ISDIR(mode):
                     continue
                 if not stat.S_ISREG(mode):
@@ -284,11 +315,17 @@ def compute_overlay_digest(cwd: Path, env: Mapping[str, str]) -> tuple[str, str]
                 hasher.update(os.fsencode(rel))
                 hasher.update(b"\x00")
                 hasher.update(stat.S_IMODE(mode).to_bytes(2, "big"))
-                content = hashlib.sha256()
-                with fpath.open("rb") as fh:
-                    for chunk in iter(lambda: fh.read(65536), b""):
-                        content.update(chunk)
-                hasher.update(content.digest())
+                with open(fpath_str, "rb") as fh:
+                    if has_fd:
+                        hasher.update(hashlib.file_digest(fh, "sha256").digest())
+                    else:
+                        content = hashlib.sha256()
+                        while True:
+                            n = fh.readinto(buf)
+                            if not n:
+                                break
+                            content.update(view[:n])
+                        hasher.update(content.digest())
             return ("gha_overlay", hasher.hexdigest())
         except (subprocess.SubprocessError, OSError, RuntimeError):
             return None

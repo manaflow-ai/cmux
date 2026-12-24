@@ -314,16 +314,49 @@ def check_unreviewed_ratchet(registry_name: str, registry: dict, base_registry: 
     return errors
 
 
+_SKIP_TEST_DIRS = frozenset({"node_modules", ".git", ".build", ".swiftpm", "target"})
+
+
+def _scandir_test_files(root: Path, *, endswith: str = "", contains: str = "", name_contains: str = "") -> list[Path]:
+    found: list[Path] = []
+    if not root.is_dir():
+        return found
+    stack = [os.fspath(root)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            if name not in _SKIP_TEST_DIRS:
+                                stack.append(entry.path)
+                        else:
+                            if endswith and not name.endswith(endswith):
+                                continue
+                            if contains and contains not in name:
+                                continue
+                            if name_contains and name_contains not in name:
+                                continue
+                            found.append(Path(entry.path))
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    return found
+
+
 def test_files(root: Path, surface: Surface, file: str) -> tuple[str, list[Path]]:
     """Where a migrate entry's test lives: its crate, its Swift package's Tests, or webviews' tests."""
     parts = Path(file).parts
     if file.endswith(".rs"):
         crate = root / surface.prefix / parts[0] / parts[1]
-        return f"{surface.prefix}{parts[0]}/{parts[1]}", list(crate.rglob("*.rs"))
+        return f"{surface.prefix}{parts[0]}/{parts[1]}", _scandir_test_files(crate, endswith=".rs")
     if file.endswith(".swift") and "Sources" in parts:
         package = Path(*parts[:parts.index("Sources")])
-        return f"{package.as_posix()}/Tests", list((root / package / "Tests").rglob("*.swift"))
-    tests = [p for p in (root / WEBVIEWS).rglob("*.ts*") if ".test." in p.name and "node_modules" not in p.parts]
+        return f"{package.as_posix()}/Tests", _scandir_test_files(root / package / "Tests", endswith=".swift")
+    tests = _scandir_test_files(root / WEBVIEWS, contains=".ts", name_contains=".test.")
     return f"{WEBVIEWS} (*.test.ts)", tests
 
 

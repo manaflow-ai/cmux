@@ -116,6 +116,51 @@ def staged_base(staged: Path) -> str | None:
     return value if FULL_SHA.fullmatch(value) else None
 
 
+def _sha256_file(path: str | Path) -> str:
+    with open(path, "rb") as handle:
+        if hasattr(hashlib, "file_digest"):
+            return hashlib.file_digest(handle, "sha256").hexdigest()
+        digest = hashlib.sha256()
+        buf = bytearray(262144)
+        view = memoryview(buf)
+        while True:
+            n = handle.readinto(buf)
+            if not n:
+                break
+            digest.update(view[:n])
+        return digest.hexdigest()
+
+
+def _scandir_regular_files(root: Path, *, skip_suffix: str = "") -> list[tuple[str, Path]]:
+    found: list[tuple[str, Path]] = []
+    if not root.is_dir():
+        return found
+    stack: list[tuple[str, str]] = [(os.fspath(root), "")]
+    while stack:
+        cur_dir, prefix = stack.pop()
+        try:
+            with os.scandir(cur_dir) as it:
+                for entry in it:
+                    name = entry.name
+                    if name == "__pycache__":
+                        continue
+                    try:
+                        if entry.is_symlink():
+                            continue
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append((entry.path, f"{prefix}{name}/"))
+                        elif entry.is_file(follow_symlinks=False):
+                            if skip_suffix and name.endswith(skip_suffix):
+                                continue
+                            found.append((f"{prefix}{name}", Path(entry.path)))
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    found.sort(key=lambda item: item[1])
+    return found
+
+
 def staged_copies(staged_root: Path) -> dict[str, dict[Path, str]]:
     """{"tests/X": {file: sha256}} for every staged copy of each guarded test under STAGED_ROOT/tests (STAGED_ROOT is
     a `staged` folder): the primary tests/X and any number of tests/X.<tag>.staged copies, one per cmux pull request."""
@@ -123,13 +168,12 @@ def staged_copies(staged_root: Path) -> dict[str, dict[Path, str]]:
     out: dict[str, dict[Path, str]] = {}
     if not base.is_dir():
         return out
-    for p in sorted(base.rglob("*")):
-        if p.is_file() and not p.is_symlink() and not p.name.endswith(BASE_SUFFIX) and "__pycache__" not in p.parts:
-            rel = str(Path("tests") / p.relative_to(base))
-            m = VARIANT.match(rel)
-            if m:
-                rel = m["base"]
-            out.setdefault(rel, {})[p] = sha256(p.read_bytes())
+    for rel_tail, p in _scandir_regular_files(base, skip_suffix=BASE_SUFFIX):
+        rel = f"tests/{rel_tail}"
+        m = VARIANT.match(rel)
+        if m:
+            rel = m["base"]
+        out.setdefault(rel, {})[p] = _sha256_file(p)
     return out
 
 
@@ -388,18 +432,20 @@ def overlay(root: Path, tree: Path, base: str | None = None) -> None:
                 if (line := raw.strip()) and not line.startswith("#")} if private.is_file() else set()
     matches = set(kept(root / STAGED, tree_reader(tree), tree, resolve_base(tree, base)))
     counts = {}
+    verified_dirs: set[Path] = set()
     for section in ("scripts/ci", "tests"):
         count = 0
-        for src in sorted((root / section).rglob("*")):
-            rel = src.relative_to(root).as_posix()
-            if rel in excluded or rel in matches or "__pycache__" in src.parts or src.suffix == ".pyc":
-                continue
-            if not src.is_file() or src.is_symlink():
+        for rel_tail, src in _scandir_regular_files(root / section, skip_suffix=".pyc"):
+            rel = f"{section}/{rel_tail}"
+            if rel in excluded or rel in matches:
                 continue
             dest = tree / rel
-            if dest.parent.resolve() != dest.parent:
-                raise SystemExit(f"staged_tests: refusing to overlay through a symlink: {rel}")
-            dest.parent.mkdir(parents=True, exist_ok=True)
+            parent = dest.parent
+            if parent not in verified_dirs:
+                if parent.resolve() != parent:
+                    raise SystemExit(f"staged_tests: refusing to overlay through a symlink: {rel}")
+                parent.mkdir(parents=True, exist_ok=True)
+                verified_dirs.add(parent)
             dest.unlink(missing_ok=True)
             shutil.copy2(src, dest)
             count += 1

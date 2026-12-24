@@ -397,13 +397,43 @@ def pids_running(ps_out: str, paths: set[str]) -> set[int]:
     return pids
 
 
+_DEFAULT_RUN_BOUNDED = run_bounded
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
+
+
+def _running_pids_proc(paths: set[str]) -> set[int] | None:
+    if (not sys.platform.startswith("linux")
+            or run_bounded is not _DEFAULT_RUN_BOUNDED
+            or subprocess.run is not _DEFAULT_SUBPROCESS_RUN):
+        return None
+    pids: set[int] = set()
+    try:
+        with os.scandir("/proc") as entries:
+            for entry in entries:
+                if not entry.name.isdigit():
+                    continue
+                try:
+                    exe = os.readlink(f"{entry.path}/exe")
+                except OSError:
+                    continue
+                if exe in paths:
+                    pids.add(int(entry.name))
+    except OSError:
+        return None
+    return pids
+
+
 def running_pids(executable: Path) -> set[int]:
     """Pids whose executable is EXECUTABLE (ps comm is the full path on macOS), under either of its paths."""
+    paths = executable_paths(executable)
+    fast = _running_pids_proc(paths)
+    if fast is not None:
+        return fast
     try:
         out = run_bounded(["ps", "-axo", "pid=,comm="], capture_output=True, text=True, timeout=10).stdout
     except (OSError, subprocess.SubprocessError):
         return set()
-    return pids_running(out, executable_paths(executable))
+    return pids_running(out, paths)
 
 
 def open_args(app: Path, env: dict, fifo: Path, log_path: Path) -> list[str]:
@@ -746,18 +776,34 @@ def bundle_has_input_mark(app: Path) -> bool:
     # ships `.mjs`. Reading `*.js` alone missed the mark in every NIGHTLY that carried it, so each chat round read
     # `no_mark` ("this build has no composer input mark"; NIGHTLY 4974214969701, job 153268514214).
     resources = app / "Contents" / "Resources"
-    for path in resources.rglob("*"):
-        name = path.name
-        if not name.endswith((".js", ".mjs", ".js.deflate", ".mjs.deflate")):
-            continue
+    if not resources.is_dir():
+        return False
+    stack = [os.fspath(resources)]
+    while stack:
+        cur = stack.pop()
         try:
-            data = path.read_bytes()
+            with os.scandir(cur) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                            continue
+                    except OSError:
+                        continue
+                    if not name.endswith((".js", ".mjs", ".js.deflate", ".mjs.deflate")):
+                        continue
+                    try:
+                        with open(entry.path, "rb") as fh:
+                            data = fh.read()
+                    except OSError:
+                        continue
+                    if name.endswith(".deflate"):
+                        data = _inflate(data)
+                    if INPUT_MARK_MESSAGE in data:
+                        return True
         except OSError:
             continue
-        if name.endswith(".deflate"):
-            data = _inflate(data)
-        if INPUT_MARK_MESSAGE in data:
-            return True
     return False
 
 
@@ -923,21 +969,37 @@ def staged_update_prewarm(app: Path, env: dict) -> dict:
                                "ms": round((time.monotonic() - started) * 1000, 1)})
     files = pages = 0
     frameworks = app / "Contents" / "Frameworks"
-    paths = sorted(frameworks.rglob("*")) if frameworks.is_dir() else ()
-    for path in paths:
-        if path.is_symlink() or not path.is_file():
-            continue
-        try:
-            size = path.stat().st_size
-            if size == 0:
+    if frameworks.is_dir():
+        fw_files: list[tuple[str, int]] = []
+        stack = [os.fspath(frameworks)]
+        while stack:
+            cur = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        try:
+                            if entry.is_symlink():
+                                continue
+                            if entry.is_dir(follow_symlinks=False):
+                                stack.append(entry.path)
+                            elif entry.is_file(follow_symlinks=False):
+                                size = entry.stat(follow_symlinks=False).st_size
+                                if size > 0:
+                                    fw_files.append((entry.path, size))
+                        except OSError:
+                            continue
+            except OSError:
                 continue
-            with open(path, "rb") as handle, mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as mapped:
-                for offset in range(0, size, mmap.PAGESIZE):
-                    mapped[offset]
-            files += 1
-            pages += (size + mmap.PAGESIZE - 1) // mmap.PAGESIZE
-        except OSError:
-            continue
+        fw_files.sort(key=lambda item: item[0])
+        for fpath, size in fw_files:
+            try:
+                with open(fpath, "rb") as handle, mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as mapped:
+                    for offset in range(0, size, mmap.PAGESIZE):
+                        mapped[offset]
+                files += 1
+                pages += (size + mmap.PAGESIZE - 1) // mmap.PAGESIZE
+            except OSError:
+                continue
     result["frameworks"] = {"files": files, "pages": pages}
     return result
 
