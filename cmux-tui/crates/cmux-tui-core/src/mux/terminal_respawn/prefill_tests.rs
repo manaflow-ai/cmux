@@ -444,13 +444,18 @@ fn zsh_with(name: &str, zshrc: &str) -> Option<(std::path::PathBuf, Arc<Mux>, Ar
     std::fs::create_dir_all(&home).unwrap();
     std::fs::write(home.join(".zshenv"), "setopt NO_GLOBAL_RCS\n").unwrap();
     std::fs::write(home.join(".zshrc"), zshrc).unwrap();
-    let launch = crate::shell_integration::integrate_default_shell(
+    let launch = crate::shell_integration::integrate_under(
+        &home,
         vec![zsh.to_string()],
         vec![
             ("HOME".into(), home.to_string_lossy().into_owned()),
             ("ZDOTDIR".into(), home.to_string_lossy().into_owned()),
             ("HISTFILE".into(), home.join("history").to_string_lossy().into_owned()),
         ],
+    );
+    assert!(
+        launch.env.iter().any(|(key, _)| key == "GHOSTTY_ZSH_ZDOTDIR"),
+        "zsh starts without cmux's integration, so it never marks a prompt"
     );
     let mux = Mux::new_for_test(name, SurfaceOptions::default());
     let surface = Surface::spawn(
