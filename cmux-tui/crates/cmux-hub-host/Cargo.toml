@@ -19,6 +19,7 @@ workspace = true
 # `cmux-build-space`.
 default = ["full"]
 full = [
+    "cmux-rd-proto/serde",
     "dep:cmux-build-space",
     "dep:cmux-device-kind",
     "dep:cmux-file-lock",
@@ -45,7 +46,7 @@ cmux-device-kind = { workspace = true, optional = true }
 # The dev build's hub data space (X-Cmux-Build-Space), so a tagged dev build's host registers
 # where its viewers look.
 cmux-build-space = { workspace = true, optional = true }
-cmux-rd-proto = { path = "../cmux-rd-proto", features = ["serde"] }
+cmux-rd-proto = { path = "../cmux-rd-proto" }
 libc = { workspace = true, optional = true }
 # The session's helper (`cmux-rd serve`): owned, ended with its session, and on macOS its own
 # responsible process when asked.
