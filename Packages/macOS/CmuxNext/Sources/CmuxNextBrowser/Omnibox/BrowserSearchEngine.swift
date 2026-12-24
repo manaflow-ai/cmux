@@ -35,7 +35,7 @@ public nonisolated struct BrowserSearchEngine: Hashable, Sendable, Codable, Iden
 
     private static func fill(_ template: String, with query: String) -> URL? {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty,
+        guard !trimmed.isEmpty, !BrowserURLResolver.containsCmuxLink(trimmed),
               template.contains(placeholder),
               let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: queryValueAllowed) else {
             return nil
@@ -143,6 +143,9 @@ public nonisolated struct OmniboxResolver: Sendable {
     /// forced-query prefix).
     public func destination(for input: String) -> OmniboxDestination? {
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        if BrowserURLResolver.containsCmuxLink(trimmed) {
+            return BrowserURLResolver.cmuxLinkURL(trimmed).map(OmniboxDestination.url)
+        }
         if trimmed.hasPrefix("?") {
             let query = trimmed.dropFirst().trimmingCharacters(in: .whitespaces)
             guard !query.isEmpty, let url = searchEngine.searchURL(for: query) else { return nil }

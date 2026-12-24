@@ -19,6 +19,8 @@ public nonisolated enum OmnibarEndReason: Equatable, Sendable {
     case keyword(extensionID: String, text: String, disposition: OmnibarDisposition)
     /// Enter or a click on a Switch to Tab row: the App reveals tab `key`.
     case switchToTab(key: String)
+    /// An explicit app destination. Keep the source page and its history intact.
+    case cmuxLink(String, background: Bool)
 }
 
 /// Editing boundaries the App routes (focus handoff between the omnibar and

@@ -204,6 +204,7 @@ nonisolated struct OmnibarStep {
             return
         }
         let trimmed = OmnibarRules.sanitizedForPaste(text).trimmingCharacters(in: .whitespaces)
+        if openCmuxLink(trimmed, .currentTab) { return }
         guard !trimmed.isEmpty, let url = resolver.destination(for: trimmed)?.url else {
             effects.append(.beep)
             return
@@ -235,9 +236,27 @@ nonisolated struct OmnibarStep {
         query()
     }
 
+    mutating func openCmuxLink(_ text: String, _ disposition: OmnibarInput.Disposition) -> Bool {
+        guard BrowserURLResolver.containsCmuxLink(text) else { return false }
+        finishLocalNavigation(.cmuxLink(text, background: disposition == .newBackgroundTab))
+        return true
+    }
+
+    mutating func finishLocalNavigation(_ reason: OmnibarEndReason) {
+        leaveKeyword(restoreText: false)
+        state.phase = .idle
+        state.retainedText = nil
+        state.savedSelection = nil
+        state.editHasPaste = false
+        endSession()
+        effects.append(.cancelQuery)
+        effects.append(.ended(reason))
+    }
+
     /// Loads `url` and ends editing; background-tab opens leave the omnibar
     /// session intact (Chromium `OmniboxEditModel::OpenMatch`).
     mutating func commit(_ url: URL, _ disposition: OmnibarInput.Disposition) {
+        if openCmuxLink(url.absoluteString, disposition) { return }
         if disposition == .newBackgroundTab {
             state.generation &+= 1
             effects.append(.cancelQuery)
@@ -255,25 +274,7 @@ nonisolated struct OmnibarStep {
         effects.append(.ended(here ? .commit(url) : .open(url, disposition)))
     }
 
-    /// Where Enter goes now, nil when the text resolves to nothing.
-    var commitDestination: URL? {
-        switch state.phase {
-        case .focused:
-            if let selected = state.popup.selected, state.popup.rows.indices.contains(selected), !state.popup.stale {
-                return state.popup.rows[selected].url
-            }
-            let text = state.permanentText
-            return text.isEmpty ? nil : resolver.destination(for: text)?.url
-        case .editing:
-            let popup = state.popup
-            if let selected = popup.selected, popup.rows.indices.contains(selected), selected > 0 || !popup.stale {
-                return popup.rows[selected].url
-            }
-            return resolver.destination(for: state.fieldText)?.url
-        case .idle, .committing:
-            return nil
-        }
-    }
+    var commitDestination: URL? { state.commitDestination(using: resolver) }
 
     // MARK: Suggestions
 
@@ -315,6 +316,25 @@ nonisolated struct OmnibarStep {
 }
 
 nonisolated extension OmnibarState {
+    /// Where Enter goes now, nil when the text resolves to nothing.
+    func commitDestination(using resolver: OmniboxResolver) -> URL? {
+        switch phase {
+        case .focused:
+            if let selected = popup.selected, popup.rows.indices.contains(selected), !popup.stale {
+                return popup.rows[selected].url
+            }
+            let text = permanentText
+            return text.isEmpty ? nil : resolver.destination(for: text)?.url
+        case .editing:
+            if let selected = popup.selected, popup.rows.indices.contains(selected), selected > 0 || !popup.stale {
+                return popup.rows[selected].url
+            }
+            return resolver.destination(for: fieldText)?.url
+        case .idle, .committing:
+            return nil
+        }
+    }
+
     /// What the user sees as their text: the arrowed row's text, else what
     /// they typed without the inline completion.
     var visibleUserText: String {

@@ -49,12 +49,7 @@ nonisolated extension OmnibarStep {
     mutating func switchToTab(_ row: BrowserSuggestion, key: String, _ disposition: OmnibarInput.Disposition) {
         switch disposition {
         case .currentTab:
-            leaveKeyword(restoreText: false)
-            state.phase = .idle
-            state.retainedText = nil
-            endSession()
-            effects.append(.cancelQuery)
-            effects.append(.ended(.switchToTab(key: key)))
+            finishLocalNavigation(.switchToTab(key: key))
         case .newWindow:
             commit(row.url, .currentTab)
         case .newBackgroundTab, .newForegroundTab:

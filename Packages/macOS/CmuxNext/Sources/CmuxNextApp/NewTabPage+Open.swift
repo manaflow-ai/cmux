@@ -67,6 +67,7 @@ extension NewTabPage {
         let machineID = pane.daemon.machineID, cloud = CloudChatFocus.cloudChat(shownBy: pane.selectedTab, services: services)
         var handler = Self.handler(services, cwd: cwd) { [weak pane, weak services] key, request in
             guard let target = services.flatMap({ Self.hosting(key, $0, onMachine: machineID) }) ?? pane else { return }
+            if NewTabSubmit.handlePageLink(request.text, kind: request.kind, search: request.search, registry: target.services.registry, linkScheme: target.services.linkScheme) { return }
             if let cloud, Self.opensOnCloud(request, chat: cloud, in: target, services: target.services, close: closingPage(key, in: target)) { return }
             BenchSpans.measure("newTab.replace") { Self.replace(key, with: request, cwd: request.cwd ?? cwd, in: target) }
         }
@@ -250,16 +251,6 @@ extension NewTabPage {
             && ChatColumnPlacement.resolve(from: pane, services: pane.services, ignoringPages: true) == .dockChat
     }
 
-    /// The address a browser pick of the page goes to: a search, a cmux/Chromium page, or the typed
-    /// destination (typos fixed).
-    static func browserURL(_ request: AgentPaneOpenTab, services: AppServices) -> URL? {
-        let resolver = services.cache.suggestionEngine.resolver
-        let text = request.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return request.search
-            ? resolver.searchEngine.searchURL(for: text)
-            : ChromiumInternalURL(typed: text)?.url ?? resolver.commitTypoFix(for: text) ?? resolver.destination(for: request.text)?.url
-    }
-
     /// Closes New Tab page `key` one frame after what it opened shows (``opensBeside(_:in:)`` keeps
     /// a lone page in place, so this never empties the person's pane).
     static func closingPage(_ key: String, in pane: PaneController) -> @MainActor () -> Void {
@@ -338,6 +329,7 @@ extension NewTabPage {
     private static func nativeActions(_ key: String, cwd: String?, pane: PaneController, list: NativeNewTabList) -> NativeNewTabActions {
         NativeNewTabActions(
             submit: { [weak pane] text, kind, search, event in
+                if let pane, NewTabSubmit.handlePageLink(text, kind: kind, search: search, registry: pane.services.registry, linkScheme: pane.services.linkScheme) { return }
                 if let pane, Self.submitNativeOnCloud(key, text: text, kind: kind, search: search, cwd: cwd, in: pane) { return }
                 if let pane, submitNative(text, kind: kind, search: search, cwd: cwd, in: pane, page: key, event: event) { closingPage(key, in: pane)() }
             },
