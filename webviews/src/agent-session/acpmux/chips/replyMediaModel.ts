@@ -88,7 +88,11 @@ export async function loadPlayableMediaOutcome(
 ): Promise<{ src?: string; declined?: boolean }> {
   const web = webURL(source) !== undefined;
   const known = web ? webGranted.get(source) : undefined;
-  if (known) return { src: known };
+  if (known) {
+    webGranted.delete(source);
+    webGranted.set(source, known);
+    return { src: known };
+  }
   const asked = web && auto;
   const { reply, code } = await callChipHostWithCode(
     "media.load",
@@ -99,15 +103,26 @@ export async function loadPlayableMediaOutcome(
   // pane's own host or the shared page host (`cmux-page://cmux.agent/__media/`).
   if (typeof url !== "string" || !GRANTED_MEDIA.test(url))
     return { declined: asked && code !== undefined && NEEDS_CLICK.has(code) };
-  if (web) webGranted.set(source, url);
+  if (web) rememberWebGranted(source, url);
   return { src: url };
 }
 
 /// A URL the host grants: a `__media/` path on one of the agent page's two origins, or the gallery's data URL.
 const GRANTED_MEDIA = /^(cmux-agent:\/\/pane\/__media\/|cmux-page:\/\/cmux\.agent\/__media\/|data:(video|audio)\/)/;
 
+/// Most granted web media URLs kept across remounts in LRU order; evicted entries re-fetch on demand.
+export const MAX_WEB_GRANTED_MEDIA = 128;
+
 /// The host's copy of each web link already fetched, so a remount plays it without Load again.
 export const webGranted = new Map<string, string>();
+
+function rememberWebGranted(source: string, url: string): void {
+  webGranted.delete(source);
+  webGranted.set(source, url);
+  while (webGranted.size > MAX_WEB_GRANTED_MEDIA) {
+    webGranted.delete(webGranted.keys().next().value!);
+  }
+}
 
 /// How long a player may wait for data with nothing to show before it counts as failed: the native
 /// player's spinner never turns forever over a file that never streams (a granted URL whose ranges
