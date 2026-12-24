@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 
 /// One observation the phone sends to cmux's telemetry store (Axiom), through ``TelemetryUplink``.
 ///

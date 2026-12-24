@@ -1211,7 +1211,7 @@
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextCookieImport",
       "targets": [
         "CmuxNextActions",
-        "CmuxNextBrowser",
+        "CmuxNextBrowserCore",
         "CmuxNextBrowserImport",
         "CmuxNextCompat",
         "CmuxNextDesign",
@@ -1263,7 +1263,6 @@
       "targets": [
         "CmuxNextActions",
         "CmuxNextAgentPane",
-        "CmuxNextApps",
         "CmuxNextCloud",
         "CmuxNextCompat",
         "CmuxNextControl",
@@ -1901,7 +1900,6 @@
         "CmuxNextActions",
         "CmuxNextCompat",
         "CmuxNextDaemon",
-        "CmuxNextSettings",
         "CmuxNextWakeups"
       ],
       "packages": []
@@ -1910,8 +1908,7 @@
       "kind": "test",
       "path": "Packages/macOS/CmuxNext/Tests/CmuxNextKeepAwakeTests",
       "targets": [
-        "CmuxNextKeepAwake",
-        "CmuxNextSettings"
+        "CmuxNextKeepAwake"
       ],
       "packages": [],
       "reads": []
@@ -2247,7 +2244,6 @@
         "CCmuxAppFFI",
         "CmuxNextActions",
         "CmuxNextCompat",
-        "CmuxNextDaemon",
         "CmuxNextDesign",
         "CmuxNextSignposts",
         "CmuxNextWakeups"
@@ -2955,7 +2951,6 @@
       "kind": "regular",
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextWebUpdates",
       "targets": [
-        "CmuxNextAgentPane",
         "CmuxNextCompat",
         "CmuxNextControl",
         "CmuxNextDaemon",

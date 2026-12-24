@@ -204,7 +204,7 @@ let daemonSwiftSettings: [SwiftSetting] = [
 /// line together (scripts/cmux-next/repin-app-ffi.sh), never anything else.
 /// scripts/cmux-next/check-app-ffi-pin.sh fails CI when the FFI sources
 /// differ from the pinned source sha.
-// app-ffi-pin-checksum: f3cc470311e55f351ab7830518a472f999791b121f0a875effbe01784a7cf079
+// app-ffi-pin-checksum: 30836628ca3297aaea4104568478edacd5fb24158cc41b20295059eea4687495
 struct AppFFIPin: Decodable {
     let url: String
     let checksum: String
@@ -928,7 +928,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             name: "CmuxNextCookieImport",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CmuxNextActions",
-                "CmuxNextBrowser",
+                "CmuxNextBrowserCore",
                 "CmuxNextBrowserImport",
                 "CmuxNextCompat",
                 "CmuxNextDesign",
@@ -1203,7 +1203,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CmuxNextActions",
                 "CmuxNextAgentPane",
-                "CmuxNextApps",
                 "CmuxNextCloud",
                 "CmuxNextCompat",
                 "CmuxNextControl",
@@ -1588,7 +1587,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextActions",
                 "CmuxNextCompat",
                 "CmuxNextDaemon",
-                "CmuxNextSettings",
                 "CmuxNextWakeups",
             ],
             swiftSettings: uiSwiftSettings
@@ -1597,7 +1595,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             name: "CmuxNextKeepAwakeTests",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CmuxNextKeepAwake",
-                "CmuxNextSettings",
             ],
             swiftSettings: uiSwiftSettings
         ),
@@ -2325,7 +2322,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
         .target(
             name: "CmuxNextWebUpdates",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
-                "CmuxNextAgentPane",
                 "CmuxNextCompat",
                 "CmuxNextControl",
                 "CmuxNextDaemon",
@@ -2847,8 +2843,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CCmuxAppFFI",
                 "CmuxNextActions",
                 "CmuxNextCompat",
-                // CmuxNextDaemon: Search All Windows reads terminal text from daemons (TerminalTextSearch).
-                "CmuxNextDaemon",
                 "CmuxNextDesign",
                 "CmuxNextSignposts",
                 // CmuxNextWakeups: the resting preview's DemandTimer.

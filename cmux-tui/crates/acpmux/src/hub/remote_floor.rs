@@ -97,6 +97,11 @@ pub(crate) struct FloorState {
     /// new agent's generation is always newer). Generations only grow, so nothing is kept per
     /// agent and nothing expires (reviews 3, 5 and 6 of #26052).
     pub(super) retired_through: AtomicU64,
+    /// `ChildAgent::generation` of the most recently installed child (0 before any install),
+    /// updated under `session.child`'s lock by [`Session::set_child`]. Lets `Inbound::Exited` and
+    /// `hold_at_exit` fence stale exits even after a replacement child detaches or when a
+    /// warm-pooled replacement carries a lower global generation.
+    pub(super) installed_child_generation: AtomicU64,
     /// The agent process holds a lasting grant a client gave it ("allow
     /// always"): Web control ends until the agent exits (`web_control.rs`).
     pub(super) harness_grant: AtomicBool,

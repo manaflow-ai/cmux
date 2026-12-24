@@ -2,6 +2,7 @@
 // file renders it: a toolbar (file, save status, rich text or source), the conflict banner, and the
 // editor or the source text. The editor mounts through a callback ref. Cmd/Ctrl chords (Cmd-S)
 // come from the app's key dispatcher as page commands, never from page key handlers.
+import { observeElementResize } from "../../ui/sharedResizeObserver";
 import {
   lazy,
   Suspense,
@@ -54,9 +55,7 @@ function paneWidth(element: HTMLElement | null): (() => void) | void {
   if (!element) return;
   const write = (width: number) => element.style.setProperty("--md-pane-width", `${width}px`);
   write(element.clientWidth);
-  const observer = new ResizeObserver(([entry]) => entry && write(entry.contentRect.width));
-  observer.observe(element);
-  return () => observer.disconnect();
+  return observeElementResize(element, (entry) => entry && write(entry.contentRect.width));
 }
 
 export interface MarkdownPageProps {

@@ -1,0 +1,18 @@
+# Migrated pure-tree Linux unit suite into ci/steps.d (YAML-Exodus Slice 31).
+[step.ext-prompt-palette-unit]
+job = "linux"
+reads_diff = false
+tier = "pr"
+land_gate = false
+timeout = 180
+title = "Extension prompt palette unit tests"
+about = "unit tests for scripts/cmux-next/ext_prompt_palette.py"
+needs = []
+inputs = [
+  "ci/steps.d/ext-prompt-palette-unit.toml",
+  "tests/test_ext_prompt_palette.py",
+  "scripts/cmux-next/ext_prompt_palette.py",
+  "examples/extensions/widget-clock/**",
+]
+ignore = ["**/*.md"]
+run = "python3 tests/test_ext_prompt_palette.py"

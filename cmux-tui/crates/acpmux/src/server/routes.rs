@@ -3,11 +3,13 @@
 //! the app's chat menu and the Cloud hand's gateway manage routes through the
 //! daemon. The store is `crate::routes`.
 //!
-//! Who may call them: `add`, `edit`, `remove` and `restore` change where a
-//! harness sends prompts and which secret it sends, so only the unix socket
-//! may call them (the app's host calls them over it from a user action). The
-//! local app may read (`list`, `show`), `test` and pick a route
-//! (`default.set`, `chat/route.set`). Web and peer may call none of them.
+//! Who may call them: `add`, `edit`, `remove`, `restore` and `test` mutate
+//! where a harness sends prompts/secrets or probe endpoints with resolved
+//! secrets, so all five require a proved-person connection (`conn.is_person()`,
+//! checked by `check_access`), and `add`/`edit`/`remove`/`restore` additionally
+//! require the unix socket (`Origin::Local`). The local app may read (`list`,
+//! `show`) and pick a route (`default.set`, `chat/route.set`). Web and peer
+//! may call none of them.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -249,6 +251,22 @@ fn list_response(
     })
 }
 
+pub(super) fn check_access(m: &str, conn: &super::Conn, params: &Value) -> Result<(), RpcError> {
+    if conn.is_person() {
+        return Ok(());
+    }
+    let what = match m {
+        method::MUX_ROUTE_ADD => "adding a route",
+        method::MUX_ROUTE_EDIT => "editing a route",
+        method::MUX_ROUTE_REMOVE => "removing a route",
+        method::MUX_ROUTE_RESTORE => "restoring a route",
+        method::MUX_ROUTE_TEST if params["listModels"] == true => "checking a model connection",
+        method::MUX_ROUTE_TEST => "testing a route",
+        _ => return Ok(()),
+    };
+    Err(conn.person_only(what))
+}
+
 pub(super) async fn handle(
     hub: &Arc<Hub>,
     origin: Origin,
@@ -366,7 +384,9 @@ pub(super) async fn handle(
                     {
                         file.cloud_enabled = old.cloud_enabled;
                     }
-                    if file.kind == routes::RouteKind::ClaudeToken {
+                    if old.kind == routes::RouteKind::ClaudeToken
+                        || file.kind == routes::RouteKind::ClaudeToken
+                    {
                         if file.kind != old.kind || file.secret != old.secret {
                             return Err(routes::RouteError::BadParams(
                                 "sign in with Claude Code on this machine".into(),

@@ -576,6 +576,16 @@ reads_diff = false
 title = "CDN readers name their client"
 about = "every read of a cmux CDN host (files-next.cmux.com and the rest) sends a User-Agent, since the CDN refuses Python-urllib's default with 403 error code 1010"
 inputs = ["**/*.py", "**/*.json"]
+# tracked() in tests/test_ci_cdn_user_agent.py skips tests/, tests_v2/, test_*.py, *_test.py, and node_modules/;
+# mirror those skips here so test-only edits do not bust cdn-user-agent's cache key (Wave 19).
+ignore = [
+  "tests/**",
+  "tests_v2/**",
+  "**/test_*.py",
+  "**/*_test.py",
+  "**/node_modules/**",
+  "!tests/test_ci_cdn_user_agent.py",
+]
 # pr_scope = false: its `**` globs route on no pull request under --pr-scope (#57511).
 pr_scope = false
 run = '''
@@ -1385,6 +1395,7 @@ inputs = [
   ".github/workflows/cloud-vm-image-bake.yml",
   ".github/workflows/cloud-vm-image-promote.yml",
 ]
+ignore = ["**/*.md"]
 run = '''
 cd web
 flock "$CI_TOOLS/bun-install.lock" bun install --frozen-lockfile
@@ -1419,6 +1430,7 @@ inputs = [
   "web/tests/vm-image-manifest.test.ts",
   "web/tests/vm-image-cmux-vm-lock.test.ts",
 ]
+ignore = ["**/*.md"]
 run = '''
 cd web
 flock "$CI_TOOLS/bun-install.lock" bun install --frozen-lockfile
@@ -2235,6 +2247,8 @@ exit "$status"
 # run every test there. Leo, 2026-11-21: "de facto, im asking for 99% fewer minutes of ci time, period."
 [step.web-tests-affected]
 job = "linux"
+# reuse = false: reads $CI_PATHS_FILE with inputs = ["**"] (0% hit rate, ~93 dead writes/day; Wave 19).
+reuse = false
 timeout = 300
 pr_scope = false
 title = "Web tests the change reaches"
@@ -2313,6 +2327,9 @@ bun run vercel-build
 [step.security-holes]
 job = "linux"
 timeout = 300
+# reuse = false: ratchet.py diffs --base HEAD^1 --head HEAD (not hashed by step_key) with inputs = ["**"]
+# (0% hit rate, ~100 dead writes/day; Wave 19).
+reuse = false
 # A pull request runs it on every change (not left to the post-merge batch, --pr-scope): a secret or a workflow hole
 # found after landing is already out.
 pr_scope = false
@@ -2341,6 +2358,8 @@ exit "$status"
 [step.tooling-tests-1]
 job = "linux"
 timeout = 300
+# reuse = false: diffs HEAD^1..HEAD + $CI_PATHS_FILE with inputs = ["**"] (0% hit rate, dead writes; Wave 19).
+reuse = false
 title = "Tooling tests 1 (release, publication and PR comment scripts)"
 about = "cmux-next-guards.yml tooling-tests' steps tt-asc-developer-id-app to tt-backdrop-art, those the change reaches"
 inputs = ["**"]
@@ -2385,6 +2404,8 @@ exit "$status"
 [step.tooling-tests-2]
 job = "linux"
 timeout = 300
+# reuse = false: diffs HEAD^1..HEAD + $CI_PATHS_FILE with inputs = ["**"] (0% hit rate, dead writes; Wave 19).
+reuse = false
 title = "Tooling tests 2 (fast gates, ratchets and test registries)"
 about = "cmux-next-guards.yml tooling-tests' steps tt-fast-gates to tt-swift-cloud-http-tests, those the change reaches"
 inputs = ["**"]
@@ -2434,6 +2455,8 @@ exit "$status"
 [step.tooling-tests-3]
 job = "linux"
 timeout = 300
+# reuse = false: diffs HEAD^1..HEAD + $CI_PATHS_FILE with inputs = ["**"] (0% hit rate, dead writes; Wave 19).
+reuse = false
 title = "Tooling tests 3 (iOS simulator, App Store and selector scripts)"
 about = "cmux-next-guards.yml tooling-tests' steps tt-app-crate-licenses to tt-asc-review-package, those the change reaches"
 inputs = ["**"]
@@ -2482,6 +2505,8 @@ exit "$status"
 [step.tooling-tests-4]
 job = "linux"
 timeout = 300
+# reuse = false: diffs HEAD^1..HEAD + $CI_PATHS_FILE with inputs = ["**"] (0% hit rate, dead writes; Wave 19).
+reuse = false
 title = "Tooling tests 4 (display suites, Swift package and media scripts)"
 about = "cmux-next-guards.yml tooling-tests' steps tt-display-suites to tt-media-publish-windows, those the change reaches"
 inputs = ["**"]
@@ -2521,6 +2546,8 @@ exit "$status"
 [step.tooling-tests-5]
 job = "linux"
 timeout = 300
+# reuse = false: diffs HEAD^1..HEAD + $CI_PATHS_FILE with inputs = ["**"] (0% hit rate, dead writes; Wave 19).
+reuse = false
 title = "Tooling tests 5 (measure, checkup, packaging and web routing scripts)"
 about = "cmux-next-guards.yml tooling-tests' steps tt-macho-candidates to tt-ci-step-table, those the change reaches"
 # `**` routes every change (pr_scope = false, below); the named inputs name what tt-ci-step-table reads.

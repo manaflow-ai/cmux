@@ -460,10 +460,16 @@ struct ClassicMigrationTests {
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: shell.path)
         mac.shell = shell.path
         let tree = try await launch(mac) { services in
-            let before = Set(services.daemon.store.workspaces.map(\.id))
+            // The workspaces the run made, by its ledger. The store may still list the launch's empty New Tab page,
+            // which the run closes at its end and whose close reaches the store with the daemon's next events.
+            let imported = Set(try mac.readLedger().workspaces.values.compactMap(\.nextWorkspace))
+            #expect(imported.count >= Self.classicNames.count, "\(imported)")
             let again = try await Self.relaunch(services)
             #expect(again.opened.isEmpty && again.decision != .resume, "\(again)")
-            #expect(before.isSubset(of: Set(services.daemon.store.workspaces.map(\.id))))
+            // A close by the relaunch would reach the store the same way: read it once it has caught up.
+            await services.placementsSettled()
+            let open = Set(services.daemon.store.workspaces.map(\.id))
+            #expect(imported.isSubset(of: open), "closed: \(imported.subtracting(open))")
         }
         #expect(tree.names.contains("split api"), "\(tree.names)")
         let ledger = try mac.readLedger()
