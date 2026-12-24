@@ -57,6 +57,8 @@ struct WorkspacesMetalRow: Hashable, Sendable {
     /// A last-known row: the whole row at 0.55.
     var isStale: Bool
     var compact: Bool
+    /// Old's status mark animates when this changes (`.animation(snap, value: status)`), a Mac's change too.
+    var status: WorkspaceStatus
 
     var showsLine: Bool { lineLead != nil || lineRest != nil }
 }
@@ -432,7 +434,7 @@ final class WorkspacesMetalSnapshotBuilder {
             timeStrong: status == .needsYou, lineLead: line.lead, lineRest: line.rest, lineShimmers: line.shimmers,
             titleInk: status == .offline ? .label3 : archived ? .label2 : .label,
             glyphOpacity: glyphOpacity, lineOpacity: status == .offline ? 0.6 : glyphOpacity,
-            isStale: model.isStale, compact: model.compact)
+            isStale: model.isStale, compact: model.compact, status: status)
         return spokenContent(model, body: .row(row), spacing: spacing, now: now)
     }
 

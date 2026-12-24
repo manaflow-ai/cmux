@@ -230,6 +230,8 @@ final class WorkspacesMetalController: NSObject {
         list.engine.dragDelegate = self
         // The UIKit list's drag: rows hold still, a line shows the place (`WorkspacesMetalController+DropLine.swift`).
         list.engine.dragKeepsSlots = true
+        // The cells' own animations of a changed value, a Mac's change too (`+PartMotion.swift`).
+        list.engine.partMotion = { old, new in Self.partMotion(old, new) }
         // Its own slot keeps the row, dimmed, as the UICollectionView keeps its drag source's cell (0.5, measured
         // against the row before the lift in the parity run's video at 69ac7ef7).
         list.engine.dragSourceOpacity = 0.5

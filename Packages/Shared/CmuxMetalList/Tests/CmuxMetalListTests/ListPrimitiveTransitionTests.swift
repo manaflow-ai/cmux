@@ -34,6 +34,44 @@ import Testing
         #expect(going.scale < 1 && going.scale > 0.6, "the badge scales out toward 0.6 as it fades")
     }
 
+    /// A change applied without animation (a publication from elsewhere): the parts the host's `partMotion` names
+    /// animate on their curves, the rest show at once, and under Reduce Motion nothing animates (a cell's
+    /// `.animation(_:value:)`, which runs with no transaction, unless Reduce Motion).
+    @MainActor @Test func anUnanimatedChangeMovesOnlyThePartsTheHostNames() throws {
+        for reduced in [false, true] {
+            var fixture = ListFixture.make(count: 50)
+            var motion = ListMotion.default
+            motion.reduced = reduced
+            let engine = makeEngine(fixture, motion: motion, height: 2_000)
+            var asked = 0
+            engine.partMotion = { _, _ in
+                asked += 1
+                return [ListTag("unread"): .spring(.critical(0.5))]
+            }
+            let quiet = try #require(rows(engine).first { workspace($0)?.unread == 0 })
+            fixture.apply([.unread(id: quiet.id, 3)])
+            engine.apply(fixture.snapshot(), animated: false)
+            let row = try #require(engine.frame(at: 1.03).rows.first { $0.id == quiet.id })
+            if reduced {
+                #expect(asked == 0)
+                #expect(row.overrides[ListTag("unread")] == nil, "Reduce Motion: at once")
+            } else {
+                #expect(asked >= 1)
+                let coming = try #require(row.overrides[ListTag("unread")])
+                #expect(coming.opacity < 1, "the named part fades in, with no transaction")
+            }
+            // A part the host does not name shows at once.
+            engine.partMotion = { _, _ in [:] }
+            fixture.apply([.unread(id: quiet.id, 0)])
+            engine.apply(fixture.snapshot(), animated: false)
+            var time = 1.03
+            while engine.hasMotion, time < 4 { time += 1.0 / 120; _ = engine.frame(at: time) }
+            fixture.apply([.unread(id: quiet.id, 5)])
+            engine.apply(fixture.snapshot(), animated: false)
+            #expect(engine.frame(at: time + 0.03).rows.first { $0.id == quiet.id }?.overrides[ListTag("unread")] == nil)
+        }
+    }
+
     @MainActor @Test func aPartTakesItsOwnCurve() throws {
         var fixture = ListFixture.make(count: 50)
         var motion = ListMotion.default

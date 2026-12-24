@@ -152,6 +152,11 @@ public final class ListLayoutEngine {
     /// the main thread, the lifted row stood still for 100 to 240 ms whenever the main thread was held mid-drag (the
     /// parity clips at d6ef20ba and 6816e940), where the UIKit list's preview went on.
     public var dragPreviewIsSystems = false
+    /// The parts of a row that animate on their own when its content changes, as SwiftUI's `.animation(_:value:)` on a
+    /// cell's views: given a row's content before and after, the tags that move and each one's curve. Asked for a
+    /// change applied without animation (a publication from elsewhere, with no transaction); a change applied animated
+    /// animates every tagged part on `motion`'s curves as before. Under Reduce Motion nothing is asked.
+    public var partMotion: ((_ old: ListRow, _ new: ListRow) -> [ListTag: ListCurve])?
     /// The last drop into a folded group (`landDroppedRow`): the dropped row and the row it lands in, inset by
     /// `insetX` at each side and `insetY` at top and bottom.
     public private(set) var droppedLanding: (rowID: String, into: String, insetX: Double, insetY: Double)?
@@ -485,7 +490,11 @@ public final class ListLayoutEngine {
                 counters.rowsLaidOut += 1
                 sync += 1
                 cache[id] = display
-                if animated { animatePrimitives(id: id, from: cached, to: display) }
+                if animated {
+                    animatePrimitives(id: id, from: cached, to: display)
+                } else if let old = oldIndex[id], old < oldItems.count {
+                    animateParts(id: id, old: oldItems[old].row, new: row, from: cached, to: display)
+                }
                 geometry.heights.set(index, Double(display.height))
             }
         }
@@ -628,7 +637,11 @@ public final class ListLayoutEngine {
                 counters.rowsLaidOut += 1
                 sync += 1
                 cache[row.id] = display
-                if animated, !motion.reducedOrNone { animatePrimitives(id: row.id, from: cached, to: display) }
+                if animated, !motion.reducedOrNone {
+                    animatePrimitives(id: row.id, from: cached, to: display)
+                } else if !animated {
+                    animateParts(id: row.id, old: old, new: row, from: cached, to: display)
+                }
                 if Double(display.height) != geometry.heights.height(index) {
                     geometry.heights.set(index, Double(display.height))
                     changedHeight = true
@@ -761,7 +774,17 @@ public final class ListLayoutEngine {
 
     // MARK: Per-primitive motion
 
-    private func animatePrimitives(id: String, from old: ListRowDisplay, to new: ListRowDisplay) {
+    /// A change applied without animation: the parts `partMotion` names animate, each on its own curve.
+    private func animateParts(id: String, old: ListRow, new: ListRow, from: ListRowDisplay, to: ListRowDisplay) {
+        guard !motion.reduced, let partMotion, old.contentHash != new.contentHash else { return }
+        let parts = partMotion(old, new)
+        guard !parts.isEmpty else { return }
+        animatePrimitives(id: id, from: from, to: to, only: parts)
+    }
+
+    /// `only`: these tags alone, each on its curve (`partMotion`); nil: every tag, on `motion`'s curves.
+    private func animatePrimitives(id: String, from old: ListRowDisplay, to new: ListRowDisplay,
+                                   only: [ListTag: ListCurve]? = nil) {
         guard old.key.width == new.key.width, old.key.scale == new.key.scale else { return }
         var oldTagged: [ListTag: Int] = [:]
         for (index, item) in old.items.enumerated() where item.tag != .none && oldTagged[item.tag] == nil {
@@ -774,7 +797,8 @@ public final class ListLayoutEngine {
         guard !oldTagged.isEmpty || !newTagged.isEmpty else { return }
         var state = rowMotion[id] ?? RowMotion()
         for (tag, newItem) in newTagged {
-            let curve = motion.primitiveCurves[tag] ?? motion.primitive
+            if let only, only[tag] == nil { continue }
+            let curve = only?[tag] ?? motion.primitiveCurves[tag] ?? motion.primitive
             guard curve != .none else { continue }
             var primitive = state.primitives[tag] ?? PrimitiveMotion()
             if motion.closedForm { primitive.closedFormSettle = motion.springSettle }
@@ -803,7 +827,8 @@ public final class ListLayoutEngine {
             if primitive.isAnimating { state.primitives[tag] = primitive }
         }
         for (tag, oldItem) in oldTagged where newTagged[tag] == nil {
-            let curve = motion.primitiveCurves[tag] ?? motion.primitive
+            if let only, only[tag] == nil { continue }
+            let curve = only?[tag] ?? motion.primitiveCurves[tag] ?? motion.primitive
             guard curve != .none else { continue }
             var fading = FadingPrimitive(display: old, item: oldItem)
             if motion.closedForm { fading.opacity.closedFormSettle = motion.springSettle }
