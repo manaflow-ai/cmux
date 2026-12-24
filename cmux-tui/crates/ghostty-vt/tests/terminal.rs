@@ -16,6 +16,19 @@ fn clipboard_write_accepts_split_text_but_not_reads_or_nonstandard_data() {
     term.vt_write(b"\x1b]52;c;YWJj\x07");
     assert_eq!(term.write_live_output(b"next frame"), None);
 }
+
+#[test]
+fn clipboard_write_ignores_replayed_escape_but_keeps_the_next_live_osc() {
+    let mut term = Terminal::new(20, 4, 1000, Callbacks::default()).unwrap();
+    term.vt_write(b"\x1b");
+    assert_eq!(term.write_live_output(b"]52;c;YWJj\x1b\\"), None);
+    term.vt_write(b"\x1b]52;c;YW");
+    assert_eq!(term.write_live_output(b"Jj\x1b"), None);
+    assert_eq!(term.write_live_output(b"\\\x9d52;c;bmV3\x9c").as_deref(), Some("new"));
+    term.vt_write(b"\x1b]52;c;YW");
+    assert_eq!(term.write_live_output(b"Jj\x07\x1b]52;c;bmV3\x07").as_deref(), Some("new"));
+}
+
 fn snapshot_cells(term: &mut Terminal) -> Vec<Vec<Cell>> {
     let mut rs = RenderState::new().unwrap();
     rs.update(term).unwrap();

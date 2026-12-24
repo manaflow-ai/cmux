@@ -855,6 +855,7 @@ pub struct Terminal {
     // Heap-pinned so the userdata pointer stays valid for the terminal's
     // lifetime.
     callbacks: Box<CallbackState>,
+    live_clipboard_stream: bool,
     cursor_override: CursorOverrideTracker,
     palette_override: Box<PaletteOverrideTracker>,
     color_overrides: ColorOverrideTracker,
@@ -2107,6 +2108,7 @@ impl Terminal {
             vt_boundary: VtBoundaryTracker::default(),
             prompt_semantic: PromptSemanticTracker::default(),
             callbacks: Box::new(CallbackState { handlers: callbacks, clipboard: None }),
+            live_clipboard_stream: false,
             cursor_override: CursorOverrideTracker::default(),
             palette_override: Box::default(),
             color_overrides: ColorOverrideTracker::default(),
@@ -2186,24 +2188,24 @@ impl Terminal {
 
     /// Only the client parsing live output opts in, after snapshot replay.
     pub fn write_live_output(&mut self, data: &[u8]) -> Option<String> {
-        // Scope the callback to this feed. Replays and subsequent writes after
-        // a configuration reload must not inherit permission to write.
+        let _ = self.feed_vt(data, true);
+        self.callbacks.clipboard.take()
+    }
+
+    fn feed_clipboard_enabled(&mut self, data: &[u8]) {
         unsafe {
             sys::ghostty_terminal_set(
                 self.raw,
                 sys::GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE,
                 clipboard_write_trampoline as *const c_void,
             );
-        }
-        self.vt_write(data);
-        unsafe {
+            sys::ghostty_terminal_vt_write(self.raw, data.as_ptr(), data.len());
             sys::ghostty_terminal_set(
                 self.raw,
                 sys::GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE,
                 ptr::null(),
             );
         }
-        self.callbacks.clipboard.take()
     }
 
     /// Feed VT-encoded bytes (pty output) into the terminal.
@@ -2219,6 +2221,10 @@ impl Terminal {
     /// Process hosts should publish this returned stream so every frontend
     /// parses the same bytes as the authoritative terminal.
     pub fn vt_write_with_normalized<'a>(&mut self, data: &'a [u8]) -> Cow<'a, [u8]> {
+        self.feed_vt(data, false)
+    }
+
+    fn feed_vt<'a>(&mut self, data: &'a [u8], live: bool) -> Cow<'a, [u8]> {
         if data.is_empty() {
             return Cow::Borrowed(data);
         }
@@ -2227,6 +2233,17 @@ impl Terminal {
         let history_anchor_missing = previous_history_rows > 0 && self.history_anchor.is_null();
         let normalized = self.c1_normalizer.normalize(data);
         let normalized = self.empty_kitty_probe_filter.write(normalized);
+        // An ESC dispatches any pending OSC and starts a new escape. Feed it
+        // with capture off when finishing a replay, then allow the rest of
+        // this same frame. C1 introducers have already been normalized to ESC.
+        let capture_from = if !live {
+            None
+        } else if self.live_clipboard_stream || self.vt_boundary.is_safe() {
+            Some(0)
+        } else {
+            normalized.iter().position(|&byte| byte == 0x1b).map(|i| i + 1)
+        };
+        self.live_clipboard_stream = capture_from.is_some();
         self.kitty_inflight.write(&normalized);
         self.vt_boundary.feed(&normalized);
         self.prompt_semantic.feed(&normalized);
@@ -2234,7 +2251,13 @@ impl Terminal {
         self.palette_override.write(&normalized);
         self.color_overrides.write(&normalized);
         let mouse_modes_may_have_changed = self.mouse_mode_change_detector.write(&normalized);
-        unsafe { sys::ghostty_terminal_vt_write(self.raw, normalized.as_ptr(), normalized.len()) };
+        let (plain, capture) = normalized.split_at(capture_from.unwrap_or(normalized.len()));
+        if !plain.is_empty() {
+            unsafe { sys::ghostty_terminal_vt_write(self.raw, plain.as_ptr(), plain.len()) };
+        }
+        if !capture.is_empty() {
+            self.feed_clipboard_enabled(capture);
+        }
         let history_rows = self.scrollback_rows();
         let history_anchor_evicted = !self.history_anchor.is_null()
             && !unsafe { sys::ghostty_tracked_grid_ref_has_value(self.history_anchor) };
