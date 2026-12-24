@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "build": "5152312835101",
+  "notes": "notes/5152312835101.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 86510,
+      "title": "perf(cef): drive immediate CEFMessagePump work via CFRunLoopSource0",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88047,
+      "title": "perf(swift): decouple CmuxNextAgentCursor from CmuxNextDesign and CmuxNextHistoryPages from CmuxNextBrowserAutomation/CmuxNextStash",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88047/hv-9abab7dc483a-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
