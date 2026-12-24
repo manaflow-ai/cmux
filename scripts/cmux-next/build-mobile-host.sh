@@ -65,9 +65,20 @@ inputs=(cmux-next-ios/rust cmux-tui/crates/cmux-wg cmux-tui/crates/cmux-transpor
 # catch_unwind FFI guards) keeps unwinding: it is built by its own scripts.
 size_profile=(CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 CARGO_PROFILE_RELEASE_PANIC=abort)
 key_material="${size_profile[*]}"$'\n'
-for input in "${inputs[@]}"; do
-  key_material+="$(git -C "$repo_root" rev-parse "HEAD:$input" 2>/dev/null || echo "missing:$input")"$'\n'
-done
+# Batch all 10 HEAD:<input> lookups into one git cat-file --batch-check fork
+# instead of 10 sequential git rev-parse forks (byte-identical key_material).
+idx=0
+while IFS= read -r oid_line; do
+  input="${inputs[$idx]}"
+  idx=$((idx + 1))
+  case "$oid_line" in
+    *" missing"|*" ambiguous"|"missing"|"") key_material+="missing:$input"$'\n' ;;
+    *) key_material+="$oid_line"$'\n' ;;
+  esac
+done < <(
+  printf 'HEAD:%s\n' "${inputs[@]}" | git -C "$repo_root" cat-file --batch-check='%(objectname)' 2>/dev/null ||
+  printf 'missing\n%.0s' "${inputs[@]}"
+)
 key_material+="$(git -C "$repo_root" diff HEAD -- "${inputs[@]}" 2>/dev/null || true)"
 key_material+="$(git -C "$repo_root" ls-files --others --exclude-standard -- "${inputs[@]}" 2>/dev/null || true)"
 if command -v shasum >/dev/null 2>&1; then sha256() { shasum -a 256; }; else sha256() { sha256sum; }; fi
@@ -100,7 +111,7 @@ copy_output() {
   mkdir -p "$(dirname "$output")"
   if ! { [[ -f "$output" && -x "$output" && ! -L "$output" ]] && cmp -s "$cache_bin" "$output"; }; then
     rm -f "$output"
-    cp -f "$cache_bin" "$output"
+    cp -c "$cache_bin" "$output" 2>/dev/null || cp -f "$cache_bin" "$output"
     chmod 755 "$output"
   fi
   if [[ -f "$cache_bin.ref" ]]; then
