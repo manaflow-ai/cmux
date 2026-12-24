@@ -13,6 +13,7 @@ public import Foundation
 /// for card in cards.receive(message, pageURL: tab.state.url) { send(card) }
 /// ```
 public nonisolated struct BrowserDesignModeCards: Sendable {
+    private static let leadingNumberRegex = try? NSRegularExpression(pattern: "^\\d+\\.\\s*")
     /// Per pick key the latest snapshot holds: its card id and what its card says that can change
     /// (the edits, the comment and the pin's number), so a change of any of them replaces the card.
     private var sent: [String: Sent] = [:]
@@ -169,7 +170,7 @@ public nonisolated struct BrowserDesignModeCards: Sendable {
         if !edits.isEmpty { text += "\nEdits made in design mode:\n" + edits }
         if let picked {
             let title = ((selection["text_content"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let stripped = title.replacingOccurrences(of: "^\\d+\\.\\s*", with: "", options: .regularExpression)
+            let stripped = Self.leadingNumberRegex?.stringByReplacingMatches(in: title, range: NSRange(title.startIndex..., in: title), withTemplate: "") ?? title
             text = "Picked design variation \(picked)" + (stripped.isEmpty ? "" : ": \(stripped)") + "\n\n" + text
         }
         return BrowserDesignModeCard(

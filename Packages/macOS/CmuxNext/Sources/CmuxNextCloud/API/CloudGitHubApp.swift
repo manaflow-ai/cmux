@@ -82,8 +82,12 @@ public enum CloudGitHubApp: String, Equatable, Sendable {
     /// (https://github.com/apps/<slug>/installations/new, or `/new/permissions` preselecting the repository's owner), or,
     /// for a repository whose owner has the App installed already, GitHub's authorize page
     /// (https://github.com/login/oauth/authorize), which comes back with a code and no install step (#55104).
+    private static let installationPathRegex = try? NSRegularExpression(pattern: #"^(/apps/[A-Za-z0-9-]+/installations/new(/permissions)?|/login/oauth/authorize)$"#)
+    private static let configurePathRegex = try? NSRegularExpression(pattern: #"^(/organizations/[A-Za-z0-9-]+)?/settings/installations/[0-9]+$"#)
+    private static let appSlugRegex = try? NSRegularExpression(pattern: #"^[A-Za-z0-9-]{1,100}$"#)
+
     public static func installationURL(_ raw: String) -> URL? {
-        gitHubPage(raw, path: #"^(/apps/[A-Za-z0-9-]+/installations/new(/permissions)?|/login/oauth/authorize)$"#)
+        gitHubPage(raw, pathRegex: installationPathRegex)
     }
 
     /// A ready (or suspended, ``needsReauth``) connection's installation settings (`connection.configure_url`), where the
@@ -96,7 +100,7 @@ public enum CloudGitHubApp: String, Equatable, Sendable {
         guard app == .ready || (app == .needsReauth && reauthDetail(status: status, body: body)?.lowercased().contains("uninstall") != true),
               let object = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
               let raw = (object["connection"] as? [String: Any])?["configure_url"] as? String else { return nil }
-        return gitHubPage(raw, path: #"^(/organizations/[A-Za-z0-9-]+)?/settings/installations/[0-9]+$"#)
+        return gitHubPage(raw, pathRegex: configurePathRegex)
     }
 
     /// Settings' Reconfigure for a ready connection: its installation settings (``configureURL(status:body:)``), where
@@ -108,7 +112,7 @@ public enum CloudGitHubApp: String, Equatable, Sendable {
         guard CloudGitHubApp(status: status, body: body) == .ready,
               let object = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
               let slug = object["app_slug"] as? String,
-              slug.range(of: #"^[A-Za-z0-9-]{1,100}$"#, options: .regularExpression) != nil else { return nil }
+              appSlugRegex?.firstMatch(in: slug, range: NSRange(slug.startIndex..., in: slug)) != nil else { return nil }
         return installationURL("https://github.com/apps/\(slug)/installations/new")
     }
 
@@ -125,11 +129,12 @@ public enum CloudGitHubApp: String, Equatable, Sendable {
         return Date(timeIntervalSince1970: expires)
     }
 
-    /// `raw` when it is an https://github.com page whose path matches `path`, with no user, password or port.
-    static func gitHubPage(_ raw: String, path: String) -> URL? {
+    /// `raw` when it is an https://github.com page whose path matches `pathRegex`, with no user, password or port.
+    static func gitHubPage(_ raw: String, pathRegex: NSRegularExpression?) -> URL? {
         guard let url = URL(string: raw), url.scheme == "https", url.host == "github.com",
-              url.user == nil, url.password == nil, url.port == nil,
-              url.path.range(of: path, options: .regularExpression) != nil else { return nil }
+              url.user == nil, url.password == nil, url.port == nil else { return nil }
+        let path = url.path
+        guard pathRegex?.firstMatch(in: path, range: NSRange(path.startIndex..., in: path)) != nil else { return nil }
         return url
     }
 }

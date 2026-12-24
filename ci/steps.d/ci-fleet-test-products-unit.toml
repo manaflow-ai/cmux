@@ -1,0 +1,26 @@
+# ci-guards.yml fleet-test-products.py archive and path-mapping unit suite:
+# runs tests/test_ci_fleet_test_products.py directly in the step-table linux job.
+[step.ci-fleet-test-products-unit]
+job = "linux"
+# reads_diff = false: pure-tree Python unittest suite over scripts/ci/fleet-test-products.py with synthetic tar archives; never reads git diff or HEAD^1.
+reads_diff = false
+tier = "pr"
+land_gate = false
+pr_scope = false
+alone = false
+timeout = 180
+title = "Fleet test products archive unit tests"
+about = "run tests/test_ci_fleet_test_products.py from ci-guards.yml"
+needs = []
+inputs = [
+  "ci/steps.d/ci-fleet-test-products-unit.toml",
+  "scripts/ci/fleet-test-products.py",
+  "tests/test_ci_fleet_test_products.py",
+]
+ignore = [
+  "**/*.md",
+]
+run = """
+set -euo pipefail
+python3 tests/test_ci_fleet_test_products.py
+"""

@@ -125,7 +125,8 @@ function refreshFromStorage(): boolean {
 }
 
 /// Re-reads the latest cross-page background command focus request and notifies mounted panels when
-/// another page wrote a newer request.
+/// another page wrote a newer request. The App reveals the panel for each request (App.tsx), so a
+/// panel needs no read of its own when its page is shown or focused.
 export function syncBackgroundFocus(): BackgroundFocus | undefined {
   if (refreshFromStorage()) notify();
   return current;
@@ -139,19 +140,9 @@ const onStorage = (event: StorageEvent) => {
   notify();
 };
 
-const onWindowFocus = () => {
-  syncBackgroundFocus();
-};
-
-const onVisibilityChange = () => {
-  if (globalThis.document?.visibilityState === "visible") syncBackgroundFocus();
-};
-
 const subscribe = (listener: () => void) => {
   if (listeners.size === 0) {
     globalThis.addEventListener?.("storage", onStorage);
-    globalThis.addEventListener?.("focus", onWindowFocus);
-    globalThis.document?.addEventListener?.("visibilitychange", onVisibilityChange);
   }
   listeners.add(listener);
   // Sync with anything another tab wrote before this page subscribed.
@@ -160,8 +151,6 @@ const subscribe = (listener: () => void) => {
     listeners.delete(listener);
     if (listeners.size === 0) {
       globalThis.removeEventListener?.("storage", onStorage);
-      globalThis.removeEventListener?.("focus", onWindowFocus);
-      globalThis.document?.removeEventListener?.("visibilitychange", onVisibilityChange);
     }
   };
 };

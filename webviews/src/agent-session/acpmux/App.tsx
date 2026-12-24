@@ -1,3 +1,4 @@
+import { startVisibleInterval } from "../../ui/visibleInterval";
 import { loginTerminal } from "./loginTerminal";
 import { watchLogin } from "./loginWatch";
 import { agentKey } from "../shared/agentKey";
@@ -2393,7 +2394,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     [notices],
   );
   // A page without a session checks its own selected target (NewTabScreen), never a guessed one.
-  const setChatRoute = useCallback(async (sessionId: string, routeId: string | null) => {
+  const setChatRoute = useCallback(async (sessionId: string, routeId: string | null): Promise<string | void> => {
     const client = directClient.current;
     if (!client) throw new Error("acpmux.notConnected");
     try {
@@ -2403,7 +2404,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         error && typeof error === "object" ? (error as { reason?: unknown; data?: { reason?: unknown } }) : undefined;
       const reason = typeof candidate?.reason === "string" ? candidate.reason : candidate?.data?.reason;
       if (reason !== "route.account_home_mismatch") throw error;
-      await client.forkToAccount(sessionId, routeId);
+      const forked = await client.forkToAccount(sessionId, routeId);
+      markDocumentBecameChat();
+      await callNative("chat.persistSession", { sessionId: forked }).catch(() => undefined);
+      return forked;
     }
   }, []);
   const { routeChanging, routeAuthPending, settleRoute, switchRoute } = useRouteAuthSwitch(
@@ -10418,13 +10422,17 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     ask();
     // The route of a machine still starting comes a little later.
     let left = 8;
-    const timer = window.setInterval(() => {
-      if (live && left-- > 0) ask();
-      else window.clearInterval(timer);
-    }, 4000);
+    const stop = startVisibleInterval(
+      () => {
+        if (!live || left-- <= 0) return false;
+        ask();
+      },
+      4000,
+      { runOnResume: false },
+    );
     return () => {
       live = false;
-      window.clearInterval(timer);
+      stop();
     };
   }, [v2Shown, v2Known, v2Working]);
   // Terminal and Browser change what is beside the chat: [+] follows once the split lands.
@@ -10668,9 +10676,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     if (!steering) return;
     setSteerLog(readSteerLog());
     setSteerNow(Date.now());
-    // Ages tick while the queue is open, and only then.
-    const timer = window.setInterval(() => setSteerNow(Date.now()), 30_000);
-    return () => window.clearInterval(timer);
+    // Ages tick while the queue is open and visible, and only then.
+    return startVisibleInterval(() => setSteerNow(Date.now()), 30_000);
   }, [steering]);
   // Kept as the list changes (sessionReaders.ts): a chat's change moves only that chat.
   const steerReader = useRef<SteerQueueReader | null>(null);

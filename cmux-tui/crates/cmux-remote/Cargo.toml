@@ -89,13 +89,13 @@ subtle.workspace = true
 tokio.workspace = true
 tokio-tungstenite.workspace = true
 # The daemon's warn when it refuses a handshake (crypto_refusal.rs).
-tracing = "0.1"
+tracing = { version = "0.1", default-features = false, features = ["std"] }
 tower = { workspace = true, optional = true }
 tower-http = { workspace = true, optional = true }
 url.workspace = true
 uuid.workspace = true
 x25519-dalek.workspace = true
-zeroize.workspace = true
+zeroize = { version = "1", default-features = false, features = ["alloc"] }
 # A Linux build's wire-only `.zst` sibling, decoded on arrival (ssh_artifacts).
 zstd = { workspace = true, optional = true }
 

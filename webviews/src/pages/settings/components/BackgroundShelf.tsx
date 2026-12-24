@@ -11,7 +11,7 @@ import { Input } from "../../../ui/Input";
 import { Select, type SelectOption } from "../../../ui/Select";
 import { Tooltip } from "../../../ui/Tooltip";
 import { useWindowColorScheme } from "../colorScheme";
-import { useSettingsState, useStore } from "../context";
+import { deepEqual, shallowEqual, useSettingsSelector, useStore } from "../context";
 import { Icon } from "../icons";
 import { rowsByKey } from "../schema";
 import { text } from "../strings";
@@ -205,7 +205,18 @@ function offsetTopWithin(el: HTMLElement, ancestor: HTMLElement): number {
 
 export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
   const store = useStore();
-  const state = useSettingsState();
+  const hostBackdrops = useSettingsSelector((state) => state.host?.backdrops ?? EMPTY_BACKDROPS, deepEqual);
+  const { current, currentOpacity, opacityCustomized, disabled } = useSettingsSelector((state) => {
+    const bgRow = state.rows.get(BACKGROUND_KEY);
+    const opacityRow = state.rows.get(BACKGROUND_OPACITY_KEY);
+    const rawOpacity = opacityRow?.value ?? state.host?.derived?.[BACKGROUND_OPACITY_KEY] ?? opacityRow?.default;
+    return {
+      current: ((bgRow?.value ?? bgRow?.default) as string | undefined) ?? "none",
+      currentOpacity: typeof rawOpacity === "number" && Number.isFinite(rawOpacity) ? rawOpacity : 1,
+      opacityCustomized: Boolean(opacityRow?.customized),
+      disabled: !state.connected || !state.readable,
+    };
+  }, shallowEqual);
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<PopoverTab>("gallery");
   const [collection, setCollection] = useState("all");
@@ -229,23 +240,16 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
-  const hostBackdrops = state.host?.backdrops ?? EMPTY_BACKDROPS;
   const hasHostBackdrops = hostBackdrops.length > 0;
-  const bgRow = state.rows.get(BACKGROUND_KEY);
-  const current = ((bgRow?.value ?? bgRow?.default) as string | undefined) ?? "none";
-  const opacityRow = state.rows.get(BACKGROUND_OPACITY_KEY);
-  const rawOpacity = opacityRow?.value ?? state.host?.derived?.[BACKGROUND_OPACITY_KEY] ?? opacityRow?.default;
-  const currentOpacity = typeof rawOpacity === "number" && Number.isFinite(rawOpacity) ? rawOpacity : 1;
   const lastWallpaperOpacityRef = useRef<number | null>(readLastWallpaperOpacity());
   const windowColorScheme = useWindowColorScheme();
-  const disabled = !state.connected || !state.readable;
 
   useEffect(() => {
-    if (current !== "none" && opacityRow?.customized && currentOpacity > 0 && currentOpacity < 1) {
+    if (current !== "none" && opacityCustomized && currentOpacity > 0 && currentOpacity < 1) {
       lastWallpaperOpacityRef.current = currentOpacity;
       writeLastWallpaperOpacity(currentOpacity);
     }
-  }, [current, currentOpacity, opacityRow?.customized]);
+  }, [current, currentOpacity, opacityCustomized]);
 
   // Build normalized catalog from real host backdrops, falling back to schema choices in bare mock mode.
   const catalog = useMemo<BackdropChoice[]>(() => {

@@ -7,58 +7,80 @@
  * - Keeps separate Windows / iframes isolated.
  * - Isolates tests that stub `window.ResizeObserver` or `globalThis.ResizeObserver`, disconnecting
  *   automatically when the last subscriber leaves.
+ *
+ * Two-phase delivery:
+ * - Phase 1 runs every notified listener (pure DOM reads across all rows while layout is clean).
+ * - Phase 2 runs any deferred DOM-write thunks returned by Phase 1 listeners, preventing
+ *   interleaved write -> read forced synchronous layouts across sibling rows during resize waves.
  */
 
-export type ElementResizeListener = (entry: ResizeObserverEntry | undefined) => void;
+export type ElementResizeListener = (entry: ResizeObserverEntry | undefined) => void | (() => void);
+export type BatchResizeListener = (entries: readonly ResizeObserverEntry[]) => void | (() => void);
+
+type ListenerRecord = { kind: "single"; fn: ElementResizeListener } | { kind: "batch"; fn: BatchResizeListener };
 
 type ResizeHub = {
   observer: ResizeObserver;
-  byTarget: Map<Element, Set<ElementResizeListener>>;
+  byTarget: Map<Element, Set<ListenerRecord>>;
+  liveCounts: Map<ElementResizeListener | BatchResizeListener, number>;
   observingTarget: Element | null;
 };
 
 const hubs = new WeakMap<typeof ResizeObserver, ResizeHub>();
 
-function resolveResizeObserverCtor(element: Element): typeof ResizeObserver | undefined {
-  const view = element.ownerDocument?.defaultView;
+function resolveResizeObserverCtor(element?: Element | null): typeof ResizeObserver | undefined {
+  const view = element?.ownerDocument?.defaultView;
   const ctor = view?.ResizeObserver ?? (typeof ResizeObserver === "function" ? ResizeObserver : undefined);
   return typeof ctor === "function" ? ctor : undefined;
+}
+
+export function hasResizeObserver(element?: Element | null): boolean {
+  return resolveResizeObserverCtor(element) !== undefined;
 }
 
 function getHub(ctor: typeof ResizeObserver): ResizeHub {
   const existing = hubs.get(ctor);
   if (existing) return existing;
-  const byTarget = new Map<Element, Set<ElementResizeListener>>();
+  const byTarget = new Map<Element, Set<ListenerRecord>>();
+  const liveCounts = new Map<ElementResizeListener | BatchResizeListener, number>();
   const hub: ResizeHub = {
     observer: null as unknown as ResizeObserver,
     byTarget,
+    liveCounts,
     observingTarget: null,
   };
   hub.observer = new ctor((entries?: ResizeObserverEntry[]) => {
-    const called = new Set<ElementResizeListener>();
-    let firstError: unknown;
-    let hasError = false;
-    const invoke = (set: Set<ElementResizeListener> | undefined, entry: ResizeObserverEntry | undefined) => {
+    const singleCalls: Array<{
+      set: Set<ListenerRecord>;
+      rec: Extract<ListenerRecord, { kind: "single" }>;
+      entry: ResizeObserverEntry | undefined;
+    }> = [];
+    const seenSingle = new Set<ElementResizeListener>();
+    const batchEntries = new Map<BatchResizeListener, ResizeObserverEntry[]>();
+
+    const collect = (set: Set<ListenerRecord> | undefined, entry: ResizeObserverEntry | undefined) => {
       if (!set || set.size === 0) return;
-      for (const listener of Array.from(set)) {
-        if (called.has(listener) || !set.has(listener)) continue;
-        called.add(listener);
-        try {
-          listener(entry);
-        } catch (error) {
-          if (!hasError) {
-            firstError = error;
-            hasError = true;
+      for (const rec of Array.from(set)) {
+        if (rec.kind === "single") {
+          if (seenSingle.has(rec.fn)) continue;
+          seenSingle.add(rec.fn);
+          singleCalls.push({ set, rec, entry });
+        } else {
+          let list = batchEntries.get(rec.fn);
+          if (!list) {
+            list = [];
+            batchEntries.set(rec.fn, list);
           }
+          if (entry) list.push(entry);
         }
       }
     };
 
     if (!entries || entries.length === 0) {
       if (hub.observingTarget !== null) {
-        invoke(byTarget.get(hub.observingTarget), undefined);
+        collect(byTarget.get(hub.observingTarget), undefined);
       } else {
-        for (const set of Array.from(byTarget.values())) invoke(set, undefined);
+        for (const set of Array.from(byTarget.values())) collect(set, undefined);
       }
     } else {
       const latestByTarget = new Map<Element, ResizeObserverEntry>();
@@ -75,10 +97,56 @@ function getHub(ctor: typeof ResizeObserver): ResizeHub {
       }
 
       for (const [target, entry] of latestByTarget) {
-        invoke(byTarget.get(target), entry);
+        collect(byTarget.get(target), entry);
       }
       if (hasUntargeted) {
-        for (const set of Array.from(byTarget.values())) invoke(set, untargetedEntry);
+        for (const set of Array.from(byTarget.values())) collect(set, untargetedEntry);
+      }
+    }
+
+    let firstError: unknown;
+    let hasError = false;
+    const writes: Array<[ElementResizeListener | BatchResizeListener, () => void]> = [];
+
+    // Phase 1: run all listener reads before applying any deferred DOM writes.
+    for (let i = 0; i < singleCalls.length; i += 1) {
+      const { set, rec, entry } = singleCalls[i]!;
+      if (!set.has(rec)) continue;
+      try {
+        const write = rec.fn(entry);
+        if (typeof write === "function") writes.push([rec.fn, write]);
+      } catch (error) {
+        if (!hasError) {
+          firstError = error;
+          hasError = true;
+        }
+      }
+    }
+
+    for (const [fn, matched] of batchEntries) {
+      if (!liveCounts.has(fn)) continue;
+      try {
+        const write = fn(matched);
+        if (typeof write === "function") writes.push([fn, write]);
+      } catch (error) {
+        if (!hasError) {
+          firstError = error;
+          hasError = true;
+        }
+      }
+    }
+
+    // Phase 2: apply all deferred DOM writes in one batch after reads complete.
+    for (let i = 0; i < writes.length; i += 1) {
+      const [owner, write] = writes[i]!;
+      if (!liveCounts.has(owner)) continue;
+      try {
+        write();
+      } catch (error) {
+        if (!hasError) {
+          firstError = error;
+          hasError = true;
+        }
       }
     }
 
@@ -88,11 +156,7 @@ function getHub(ctor: typeof ResizeObserver): ResizeHub {
   return hub;
 }
 
-/**
- * Observes `element` via the shared ResizeObserver for its window and returns an idempotent
- * cleanup function. Returns a no-op when `ResizeObserver` is unavailable.
- */
-export function observeElementResize(element: Element, listener: ElementResizeListener): () => void {
+function subscribe(element: Element, rec: ListenerRecord): () => void {
   const ctor = resolveResizeObserverCtor(element);
   if (!ctor) return () => {};
   const hub = getHub(ctor);
@@ -102,13 +166,17 @@ export function observeElementResize(element: Element, listener: ElementResizeLi
     set = new Set();
     hub.byTarget.set(element, set);
   }
-  set.add(listener);
+  set.add(rec);
+  hub.liveCounts.set(rec.fn, (hub.liveCounts.get(rec.fn) ?? 0) + 1);
   if (needsObserve) {
     try {
       hub.observingTarget = element;
       hub.observer.observe(element);
     } catch (error) {
-      set.delete(listener);
+      set.delete(rec);
+      const nextCount = (hub.liveCounts.get(rec.fn) ?? 1) - 1;
+      if (nextCount <= 0) hub.liveCounts.delete(rec.fn);
+      else hub.liveCounts.set(rec.fn, nextCount);
       if (set.size === 0) {
         hub.byTarget.delete(element);
         if (hub.byTarget.size === 0) {
@@ -127,8 +195,10 @@ export function observeElementResize(element: Element, listener: ElementResizeLi
     if (!active) return;
     active = false;
     const current = hub.byTarget.get(element);
-    if (!current) return;
-    current.delete(listener);
+    if (!current || !current.delete(rec)) return;
+    const nextCount = (hub.liveCounts.get(rec.fn) ?? 1) - 1;
+    if (nextCount <= 0) hub.liveCounts.delete(rec.fn);
+    else hub.liveCounts.set(rec.fn, nextCount);
     if (current.size > 0) return;
     hub.byTarget.delete(element);
     if (hub.byTarget.size === 0) {
@@ -138,6 +208,22 @@ export function observeElementResize(element: Element, listener: ElementResizeLi
       hub.observer.unobserve?.(element);
     }
   };
+}
+
+/**
+ * Observes `element` via the shared ResizeObserver for its window and returns an idempotent
+ * cleanup function. Returns a no-op when `ResizeObserver` is unavailable.
+ */
+export function observeElementResize(element: Element, listener: ElementResizeListener): () => void {
+  return subscribe(element, { kind: "single", fn: listener });
+}
+
+/**
+ * Observes `element` via the shared ResizeObserver and delivers all matching entries for
+ * `listener` in a single batched callback per ResizeObserver delivery.
+ */
+export function observeElementResizeBatch(element: Element, listener: BatchResizeListener): () => void {
+  return subscribe(element, { kind: "batch", fn: listener });
 }
 
 /**

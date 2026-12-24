@@ -14,6 +14,7 @@
 //   to its output drawn as Markdown, never raw JSON (`outputMarkdown`).
 // An agent names its model only where it is not the workflow's. A running agent is a spinner, never
 // a pulsing dot.
+import { observeElementResize } from "../../../ui/sharedResizeObserver";
 import { Fragment, useId, useLayoutEffect, useRef, useState } from "react";
 import { compactTokens } from "../conversation/compactionNoteModel";
 import { Spinner } from "../conversation/icons";
@@ -584,11 +585,8 @@ function OutputPreview({ text }: { text: string }) {
     if (!node || open) return;
     const measure = () => setLong(node.scrollHeight - node.clientHeight > 1);
     measure();
-    if (typeof ResizeObserver !== "function") return;
-    // Stops with the effect: the cleanup disconnects it when the text changes, it opens or unmounts.
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
-    return () => observer.disconnect();
+    // Stops with the effect: the cleanup unsubscribes when the text changes, it opens or unmounts.
+    return observeElementResize(node, measure);
   }, [text, open]);
   return (
     <>

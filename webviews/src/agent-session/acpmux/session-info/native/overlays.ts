@@ -17,7 +17,7 @@ import { useEffect } from "react";
 import { onVisualViewport, visualViewportScale } from "../../../../ui/visualViewportBox";
 import { HOST_GLASS_INERT_ATTRIBUTE, hostGlassPageZoom } from "../../../../ui/glass/hostGlass";
 import { INTERFACE_SCALE_EVENT } from "../../../../ui/interfaceScale";
-import { PAGE_HIDDEN_ATTRIBUTE } from "../../../../ui/spinnerClock";
+import { isPageHidden as pageHidden, onPageVisibilityChange } from "../../../../ui/visibleInterval";
 import { postNative } from "../../native";
 
 export const OVERLAY_SELECTOR = ".ui-popup, .ui-tooltip, [data-native-overlay]";
@@ -92,7 +92,7 @@ export function reportOverlays(doc: Document, post: (rects: OverlayRect[]) => vo
   let sent = "[]";
   let listening = false;
 
-  const isPageHidden = () => doc.hidden || Boolean(root?.hasAttribute(PAGE_HIDDEN_ATTRIBUTE));
+  const isPageHidden = () => pageHidden(doc);
   const cancelFrame = () => {
     if (frame) {
       view.cancelAnimationFrame(frame);
@@ -265,9 +265,7 @@ export function reportOverlays(doc: Document, post: (rects: OverlayRect[]) => vo
     }
     if (mounted.size > 0 || sent !== "[]") kick();
   };
-  doc.addEventListener("visibilitychange", onVisibility);
-  const visibilityObserver = root ? new view.MutationObserver(onVisibility) : undefined;
-  visibilityObserver?.observe(root, { attributes: true, attributeFilter: [PAGE_HIDDEN_ATTRIBUTE] });
+  const stopVisibility = onPageVisibilityChange(onVisibility, doc);
   for (const element of doc.querySelectorAll(OVERLAY_SELECTOR)) adopt(element);
   if (mounted.size > 0) {
     watchTracked();
@@ -277,9 +275,8 @@ export function reportOverlays(doc: Document, post: (rects: OverlayRect[]) => vo
   return () => {
     observer.disconnect();
     trackedAttrs.disconnect();
-    visibilityObserver?.disconnect();
     resize?.disconnect();
-    doc.removeEventListener("visibilitychange", onVisibility);
+    stopVisibility();
     cancelFrame();
     mounted.clear();
     syncActiveListeners();
