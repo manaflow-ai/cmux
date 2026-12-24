@@ -86,8 +86,9 @@ pub async fn run(cfg: HandConfig) -> Result<()> {
             why = fatal.raised() => anyhow::bail!("hand: {why}; exiting so it starts again"),
             ended = serve(&cfg, &agents, &approvals, &out_tx, &mut out_rx, &mut network, &mut connected) => ended,
         };
+        let retry_on_net = !matches!(ended, Err(Ended::Revoked(_)));
         // A link that came up starts the backoff again (a long-lived hand does not drift to the maximum).
-        if connected && !matches!(ended, Err(Ended::Revoked(_))) {
+        if connected && retry_on_net {
             backoff = Duration::from_secs(1);
         }
         match ended {
@@ -109,7 +110,6 @@ pub async fn run(cfg: HandConfig) -> Result<()> {
         }
         // A bounded, intentional delay between reconnects (not synchronization); a kernel
         // network change ends a non-revoked backoff early so wake from sleep dials immediately.
-        let retry_on_net = !matches!(ended, Err(Ended::Revoked(_)));
         tokio::select! {
             why = fatal.raised() => anyhow::bail!("hand: {why}; exiting so it starts again"),
             () = crate::peer::network::changed(&mut network), if retry_on_net => {
@@ -324,7 +324,7 @@ async fn serve(
             frame = out_rx.recv() => {
                 let Some(frame) = frame else { return Ok(()) };
                 if suspend_jumped(&mut sleep_watch) {
-                    if frame["t"] == "res" || frame["t"] == "approve" {
+                    if matches!(frame.get("t").and_then(Value::as_str), Some("res" | "approve")) {
                         let _ = out_tx.try_send(frame);
                     }
                     return Err(Ended::Resumed);
