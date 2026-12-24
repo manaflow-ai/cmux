@@ -109,26 +109,50 @@ def candidate_files(root: Path) -> list[Path]:
                 files.add(Path(entry.path))
     actions_dir = root / ".github/actions"
     if actions_dir.is_dir():
-        for dirpath, _dirnames, filenames in os.walk(actions_dir):
-            for fname in filenames:
-                if fname in ("action.yml", "action.yaml"):
-                    files.add(Path(dirpath, fname))
+        stack = [os.fspath(actions_dir)]
+        while stack:
+            cur = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        name = entry.name
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                if name != "__pycache__":
+                                    stack.append(entry.path)
+                            elif name in ("action.yml", "action.yaml"):
+                                files.add(Path(entry.path))
+                        except OSError:
+                            continue
+            except OSError:
+                continue
     for directory in ("scripts/ci", ".github/scripts"):
         base = root / directory
         if base.is_dir():
-            for dirpath, _dirnames, filenames in os.walk(base):
-                if "/tests/" in (dirpath + "/"):
+            stack = [os.fspath(base)]
+            while stack:
+                cur = stack.pop()
+                try:
+                    with os.scandir(cur) as it:
+                        for entry in it:
+                            name = entry.name
+                            try:
+                                if entry.is_dir(follow_symlinks=False):
+                                    if name not in ("tests", "__pycache__"):
+                                        stack.append(entry.path)
+                                    continue
+                                if name.startswith("test_"):
+                                    continue
+                                dot = name.rfind(".")
+                                suffix = name[dot:] if dot > 0 else ""
+                                if suffix not in _SCRIPT_SUFFIXES:
+                                    continue
+                                if entry.is_file():
+                                    files.add(Path(entry.path))
+                            except OSError:
+                                continue
+                except OSError:
                     continue
-                for fname in filenames:
-                    if fname.startswith("test_"):
-                        continue
-                    dot = fname.rfind(".")
-                    suffix = fname[dot:] if dot > 0 else ""
-                    if suffix not in _SCRIPT_SUFFIXES:
-                        continue
-                    full = Path(dirpath, fname)
-                    if full.is_file():
-                        files.add(full)
     this = Path(__file__).resolve()
     this_name = this.name
     return sorted(

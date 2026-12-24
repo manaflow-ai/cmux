@@ -12,9 +12,12 @@ from __future__ import annotations
 import os
 import signal
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Optional
+
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
 
 TERM_GRACE_SECONDS = 5.0
 KILL_REAP_SECONDS = 1.0
@@ -50,12 +53,52 @@ def usable_cpus(proc_cgroup: Path = PROC_CGROUP, cgroup_root: Path = CGROUP_ROOT
     return max(1, cpus)
 
 
+def _process_tree_proc(root: int) -> list[tuple[int, str]] | None:
+    if not sys.platform.startswith("linux") or subprocess.run is not _DEFAULT_SUBPROCESS_RUN:
+        return None
+    children: dict[int, list[int]] = {}
+    names: dict[int, str] = {}
+    try:
+        with os.scandir("/proc") as entries:
+            for entry in entries:
+                if not entry.name.isdigit():
+                    continue
+                pid = int(entry.name)
+                try:
+                    with open(f"{entry.path}/stat", "rb") as fh:
+                        raw = fh.read()
+                except OSError:
+                    continue
+                lparen = raw.find(b"(")
+                rparen = raw.rfind(b")")
+                if lparen < 0 or rparen <= lparen:
+                    continue
+                fields = raw[rparen + 2:].split(None, 2)
+                if len(fields) < 2 or not fields[1].isdigit():
+                    continue
+                parent = int(fields[1])
+                children.setdefault(parent, []).append(pid)
+                names[pid] = raw[lparen + 1 : rparen].decode("utf-8", errors="replace")
+    except OSError:
+        return None
+    tree, pending = [], [root]
+    while pending:
+        pid = pending.pop()
+        if pid in names:
+            tree.append((pid, names[pid]))
+        pending.extend(child for child in children.get(pid, ()) if child != pid)
+    return tree
+
+
 def process_tree(root: int) -> list[tuple[int, str]]:
     """The root's descendants (and itself), by parent link.
 
     SwiftPM starts `swiftpm-testing-helper` in its own process group, so a
     process-group lookup or `killpg` misses the process that actually hangs.
     """
+    fast = _process_tree_proc(root)
+    if fast is not None:
+        return fast
     try:
         listing = subprocess.run(
             ["ps", "-A", "-o", "pid=", "-o", "ppid=", "-o", "comm="],

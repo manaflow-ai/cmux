@@ -291,8 +291,14 @@ def extract_verified(bundle: Path, manifest: dict, out_dir: Path) -> Path:
             out_dir.mkdir(parents=True, exist_ok=True)
             dest = out_dir / name
             digest = hashlib.sha256()
+            buf = bytearray(1 << 20)
+            view = memoryview(buf)
             with artifact.open(info) as source, dest.open("wb") as sink:
-                for chunk in iter(lambda: source.read(1 << 20), b""):
+                while True:
+                    n = source.readinto(buf)
+                    if not n:
+                        break
+                    chunk = view[:n]
                     digest.update(chunk)
                     sink.write(chunk)
     except KeyError as error:
@@ -399,11 +405,18 @@ SWIFT_MODES = ("auto", "singlefile", "wholemodule")
 
 
 def sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
     with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1 << 20), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+        if hasattr(hashlib, "file_digest"):
+            return hashlib.file_digest(stream, "sha256").hexdigest()
+        digest = hashlib.sha256()
+        buf = bytearray(262144)
+        view = memoryview(buf)
+        while True:
+            n = stream.readinto(buf)
+            if not n:
+                break
+            digest.update(view[:n])
+        return digest.hexdigest()
 
 
 def record(args: argparse.Namespace, env: dict[str, str], lane: Lane = DEV) -> dict:

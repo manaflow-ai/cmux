@@ -115,12 +115,64 @@ def contract() -> dict:
     return value
 
 
+_DEFAULT_PATH_LSTAT = Path.lstat
+
+
+def _digest_regular_file(path_str: str, buf: bytearray | None) -> bytes:
+    with open(path_str, "rb") as stream:
+        if hasattr(hashlib, "file_digest"):
+            return hashlib.file_digest(stream, "sha256").digest()
+        file_hash = hashlib.sha256()
+        if buf is None:
+            buf = bytearray(262144)
+        view = memoryview(buf)
+        while True:
+            n = stream.readinto(buf)
+            if not n:
+                break
+            file_hash.update(view[:n])
+        return file_hash.digest()
+
+
 def product_digest(app: Path) -> str:
     """Digest app entry type/path/content while canonicalizing symlink mode."""
     if not app.is_dir():
         raise ValueError("Release app is missing")
     digest = hashlib.sha256()
     root = app.parent
+    buf = None if hasattr(hashlib, "file_digest") else bytearray(262144)
+    if Path.lstat is _DEFAULT_PATH_LSTAT:
+        app_rel = app.relative_to(root).as_posix()
+        app_st = os.lstat(app)
+        rows: list[tuple[str, str, int]] = [(app_rel, os.fspath(app), app_st.st_mode)]
+        stack: list[tuple[str, str]] = [(os.fspath(app), app_rel)]
+        while stack:
+            cur_dir, prefix = stack.pop()
+            with os.scandir(cur_dir) as it:
+                for entry in it:
+                    rel = f"{prefix}/{entry.name}"
+                    st_mode = entry.stat(follow_symlinks=False).st_mode
+                    rows.append((rel, entry.path, st_mode))
+                    if stat.S_ISDIR(st_mode):
+                        stack.append((entry.path, rel))
+        rows.sort(key=lambda item: item[0])
+        for rel_str, path_str, st_mode in rows:
+            rel = rel_str.encode()
+            is_link = stat.S_ISLNK(st_mode)
+            mode = 0 if is_link else stat.S_IMODE(st_mode)
+            if is_link:
+                kind = b"L"
+                payload = os.readlink(path_str).encode()
+            elif stat.S_ISDIR(st_mode):
+                kind = b"D"
+                payload = b""
+            elif stat.S_ISREG(st_mode):
+                kind = b"F"
+                payload = _digest_regular_file(path_str, buf)
+            else:
+                raise ValueError(f"unsupported Release product entry: {path_str}")
+            digest.update(kind + b"\0" + rel + b"\0" + f"{mode:o}".encode() + b"\0" + payload + b"\n")
+        return digest.hexdigest()
     entries = [app, *app.rglob("*")]
     for path in sorted(entries, key=lambda item: item.relative_to(root).as_posix()):
         rel = path.relative_to(root).as_posix().encode()
@@ -137,11 +189,7 @@ def product_digest(app: Path) -> str:
             payload = b""
         elif path.is_file():
             kind = b"F"
-            file_hash = hashlib.sha256()
-            with path.open("rb") as stream:
-                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-                    file_hash.update(chunk)
-            payload = file_hash.digest()
+            payload = _digest_regular_file(os.fspath(path), buf)
         else:
             raise ValueError(f"unsupported Release product entry: {path}")
         digest.update(kind + b"\0" + rel + b"\0" + f"{mode:o}".encode() + b"\0" + payload + b"\n")
@@ -199,6 +247,18 @@ def allowed_symlink(member_name: str, link_name: str) -> bool:
 def bounded_copy(source, output, limit: int) -> int:
     """Copy a stream while enforcing a hard expanded-byte limit."""
     copied = 0
+    if hasattr(source, "readinto"):
+        buf = bytearray(min(1024 * 1024, max(1, limit + 1)))
+        view = memoryview(buf)
+        while True:
+            want = min(len(buf), limit - copied + 1)
+            n = source.readinto(view[:want])
+            if not n:
+                return copied
+            copied += n
+            if copied > limit:
+                raise ValueError("archive expansion limit exceeded")
+            output.write(view[:n])
     while True:
         chunk = source.read(min(1024 * 1024, limit - copied + 1))
         if not chunk:

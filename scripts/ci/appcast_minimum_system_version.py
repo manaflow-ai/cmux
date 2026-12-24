@@ -32,6 +32,7 @@ from __future__ import annotations
 import argparse
 import plistlib
 import re
+import struct
 import subprocess
 import sys
 import urllib.parse
@@ -58,8 +59,99 @@ def parse_version(text: str) -> tuple[int, int, int]:
     return numbers[0], numbers[1], numbers[2]
 
 
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
+_MAX_MACHO_LOAD_CMDS = 16 * 1024 * 1024
+
+
+def _format_macho_version(packed: int) -> str:
+    major = (packed >> 16) & 0xFFFF
+    minor = (packed >> 8) & 0xFF
+    patch = packed & 0xFF
+    return f"{major}.{minor}" if patch == 0 else f"{major}.{minor}.{patch}"
+
+
+def _macho_slice_minos(fh, offset: int) -> list[str] | None:
+    """Read all LC_BUILD_VERSION minos strings from one Mach-O slice at `offset`, or None on unknown format."""
+    fh.seek(offset)
+    hdr = fh.read(32)
+    if len(hdr) < 28:
+        return None
+    magic = hdr[:4]
+    if magic == b"\xcf\xfa\xed\xfe":
+        endian, hdr_size = "<", 32
+    elif magic == b"\xfe\xed\xfa\xcf":
+        endian, hdr_size = ">", 32
+    elif magic == b"\xce\xfa\xed\xfe":
+        endian, hdr_size = "<", 28
+    elif magic == b"\xfe\xed\xfa\xce":
+        endian, hdr_size = ">", 28
+    else:
+        return None
+    if len(hdr) < hdr_size:
+        return None
+    _cputype, _cpusubtype, _filetype, ncmds, sizeofcmds = struct.unpack_from(endian + "IIIII", hdr, 4)
+    if sizeofcmds > _MAX_MACHO_LOAD_CMDS:
+        return None
+    fh.seek(offset + hdr_size)
+    buf = fh.read(sizeofcmds)
+    if len(buf) < sizeofcmds:
+        return None
+    found: list[str] = []
+    pos = 0
+    for _ in range(ncmds):
+        if pos + 8 > sizeofcmds:
+            return None
+        cmd, cmdsize = struct.unpack_from(endian + "II", buf, pos)
+        if cmdsize < 8 or pos + cmdsize > sizeofcmds:
+            return None
+        if cmd == 0x32 and cmdsize >= 24:  # LC_BUILD_VERSION
+            _platform, minos = struct.unpack_from(endian + "II", buf, pos + 8)
+            found.append(_format_macho_version(minos))
+        pos += cmdsize
+    return found
+
+
+def _macho_minos_fast(executable: Path) -> list[str] | None:
+    """Parse LC_BUILD_VERSION minos directly from thin/fat Mach-O headers (0 forks), or None to fall back to otool."""
+    try:
+        with open(executable, "rb") as fh:
+            head = fh.read(8)
+            if len(head) < 8:
+                return None
+            magic_be = struct.unpack(">I", head[:4])[0]
+            if magic_be in (0xCAFEBABE, 0xCAFEBABF):
+                count = struct.unpack(">I", head[4:8])[0]
+                if count == 0 or count > 32:
+                    return None
+                stride = 32 if magic_be == 0xCAFEBABF else 20
+                fat_buf = fh.read(count * stride)
+                if len(fat_buf) < count * stride:
+                    return None
+                offsets = []
+                for i in range(count):
+                    if magic_be == 0xCAFEBABF:
+                        _ct, _cst, off, _sz, _al, _res = struct.unpack_from(">IIQQII", fat_buf, i * stride)
+                    else:
+                        _ct, _cst, off, _sz, _al = struct.unpack_from(">IIIII", fat_buf, i * stride)
+                    offsets.append(off)
+                found: list[str] = []
+                for off in offsets:
+                    slice_minos = _macho_slice_minos(fh, off)
+                    if slice_minos is None:
+                        return None
+                    found.extend(slice_minos)
+                return found
+            return _macho_slice_minos(fh, 0)
+    except OSError:
+        return None
+
+
 def executable_minos(executable: Path) -> list[str]:
     """Deployment targets of every slice (LC_BUILD_VERSION minos)."""
+    if subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        fast = _macho_minos_fast(executable)
+        if fast is not None:
+            return fast
     output = subprocess.run(["otool", "-l", str(executable)], check=True, capture_output=True, text=True).stdout
     found: list[str] = []
     in_build_version = False

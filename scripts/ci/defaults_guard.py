@@ -45,6 +45,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -164,6 +165,25 @@ class Tree:
                 listing[path] = oid
         return listing
 
+    def _scan_no_links(self, top: Path, rel_top: str, *, collect_files: bool) -> list[str]:
+        self.refuse_links(top)
+        found: list[str] = []
+        if not top.is_dir():
+            return found
+        stack: list[tuple[str, str]] = [(os.fspath(top), rel_top)]
+        while stack:
+            cur_dir, prefix = stack.pop()
+            with os.scandir(cur_dir) as it:
+                for entry in it:
+                    rel = f"{prefix}/{entry.name}" if prefix else entry.name
+                    if entry.is_symlink():
+                        raise SystemExit(f"DEFAULTS tree: {rel} is a symbolic link; this tool reads no links")
+                    if entry.is_dir(follow_symlinks=False):
+                        stack.append((entry.path, rel))
+                    elif collect_files and entry.is_file(follow_symlinks=False):
+                        found.append(rel)
+        return found
+
     def files(self, path: str) -> list[str]:
         """Repository-relative paths of the regular files under `path` (a link is refused)."""
         if self.ref is not None:
@@ -171,13 +191,8 @@ class Tree:
         top = self.root / path
         if not top.exists():
             return []
-        self.refuse_links(top)
-        found = []
-        for file in top.rglob("*"):
-            self.refuse_links(file)
-            if file.is_file():
-                found.append(file.relative_to(self.root).as_posix())
-        return found
+        rel_top = top.relative_to(self.root).as_posix()
+        return self._scan_no_links(top, "" if rel_top == "." else rel_top, collect_files=True)
 
     def refuse_links(self, file: Path) -> None:
         """A checked-out head is data: a link in it could read the runner's own files."""
@@ -190,11 +205,11 @@ class Tree:
     def grep(self, pattern: str, path: str) -> list[tuple[str, str]]:
         """(file, line) for every line under `path` matching the extended regex `pattern`."""
         if self.ref is None:
-            if not (self.root / path).exists():
+            top = self.root / path
+            if not top.exists():
                 return []
-            self.refuse_links(self.root / path)
-            for found in (self.root / path).rglob("*"):
-                self.refuse_links(found)
+            rel_top = top.relative_to(self.root).as_posix()
+            self._scan_no_links(top, "" if rel_top == "." else rel_top, collect_files=False)
             args = ["git", "-C", str(self.root), "grep", "--no-index", "-I", "-E", "-e", pattern, "--", path]
         else:
             args = ["git", "-C", str(self.root), "grep", "-I", "-E", "-e", pattern, self.ref, "--", path]
