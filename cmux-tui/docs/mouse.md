@@ -57,6 +57,8 @@ Menus draw bordered overlays. Divider rows collapse as needed to keep every acti
 
 ## Selection and Clipboard
 
+By default, programs inside a pane cannot replace the host clipboard. Set `{"pane":{"allow_clipboard_write":true}}` in `cmux-tui.json` to let a full-screen editor or another program copy text through OSC 52. The host terminal must also allow clipboard writes. Any program printing to the active pane, including one over SSH, can then replace the clipboard without prompting. Clipboard reads, clears, primary selections and writes larger than 1 MiB are not forwarded. This setting does not affect selections made by cmux itself.
+
 Clicks, releases, and motion inside a PTY pane are forwarded when the inner app enables terminal mouse tracking. cmux uses Ghostty's encoder so X10, UTF-8, SGR, URxvt, and SGR pixel modes follow the app's terminal state. Hold Shift to bypass mouse reporting and use cmux text selection.
 
 Drag inside a PTY pane to select text when mouse tracking is disabled or Shift is held. Releasing copies non-empty selected text to the host clipboard with OSC 52. The selection stores absolute scrollback rows, so it remains stable while the viewport scrolls.

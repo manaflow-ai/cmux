@@ -1610,6 +1610,9 @@ pub struct RemoteSession {
     tree_stale: AtomicBool,
     subscription_started: AtomicBool,
     event_surface_filter: AtomicU64,
+    allow_clipboard_write: AtomicBool,
+    // Keep at most one pending write. Never put clipboard contents on the event bus.
+    clipboard: Mutex<Option<(SurfaceId, String)>>,
     subscription_recovery: Mutex<SubscriptionRecoveryState>,
     subscribers: MuxEventBroadcaster,
     primed_subscription: Mutex<Option<MuxEventReceiver>>,
@@ -1980,6 +1983,8 @@ impl RemoteSession {
             tree_stale: AtomicBool::new(true),
             subscription_started: AtomicBool::new(false),
             event_surface_filter: AtomicU64::new(0),
+            allow_clipboard_write: AtomicBool::new(false),
+            clipboard: Mutex::new(None),
             subscription_recovery: Mutex::new(SubscriptionRecoveryState::default()),
             subscribers: MuxEventBroadcaster::default(),
             primed_subscription: Mutex::new(None),
@@ -2283,6 +2288,17 @@ impl RemoteSession {
         }
     }
 
+    pub(crate) fn set_clipboard_write_enabled(&self, enabled: bool) {
+        self.allow_clipboard_write.store(enabled, Ordering::Relaxed);
+        if !enabled {
+            self.clipboard.lock().unwrap().take();
+        }
+    }
+
+    pub(crate) fn take_clipboard_write(&self, id: SurfaceId) -> Option<String> {
+        self.clipboard.lock().unwrap().take_if(|(source, _)| *source == id).map(|(_, text)| text)
+    }
+
     fn handle_line(self: &Arc<Self>, value: Value) {
         let surface_id = || value.get("surface").and_then(|v| v.as_u64());
         let event = value.get("event").and_then(Value::as_str);
@@ -2381,14 +2397,27 @@ impl RemoteSession {
                 if let Some(surface) = self.surfaces.lock().unwrap().get(&id).cloned() {
                     surface.scan_cursor_provenance(&bytes);
                     let mut term = surface.term.lock().unwrap();
-                    term.vt_write(&bytes);
+                    let clipboard = if self.allow_clipboard_write.load(Ordering::Relaxed) {
+                        term.write_live_output(&bytes)
+                    } else {
+                        term.vt_write(&bytes);
+                        None
+                    };
                     if let Some(colors) = colors.as_ref() {
                         apply_terminal_colors(&mut term, colors);
                     }
                     surface.sync_mouse_encoders(&term);
                     surface.content_generation.fetch_add(1, Ordering::AcqRel);
                     drop(term);
-                    if !surface.dirty.swap(true, Ordering::AcqRel) {
+                    let mut wake = !surface.dirty.swap(true, Ordering::AcqRel);
+                    if let Some(text) = clipboard {
+                        let mut pending = self.clipboard.lock().unwrap();
+                        if self.allow_clipboard_write.load(Ordering::Relaxed) {
+                            *pending = Some((id, text));
+                            wake = true;
+                        }
+                    }
+                    if wake {
                         self.emit(MuxEvent::SurfaceOutput(id));
                     }
                 }
@@ -4105,6 +4134,8 @@ fn test_session_with_writer(
         tree_stale: AtomicBool::new(true),
         subscription_started: AtomicBool::new(false),
         event_surface_filter: AtomicU64::new(0),
+        allow_clipboard_write: AtomicBool::new(false),
+        clipboard: Mutex::new(None),
         subscription_recovery: Mutex::new(SubscriptionRecoveryState::default()),
         subscribers: MuxEventBroadcaster::default(),
         primed_subscription: Mutex::new(None),
@@ -4861,6 +4892,31 @@ mod tests {
     }
 
     #[test]
+    fn clipboard_write_is_scoped_to_live_output_and_revoked_on_reload() {
+        let (session, surface) = test_unleased_view_surface(7);
+        let copy = b"\x1b]52;c;YWJj\x07";
+        let output = || {
+            session.handle_line(json!({
+                "event": "output", "surface": 7,
+                "data": base64::engine::general_purpose::STANDARD.encode(copy),
+            }));
+        };
+        output();
+        assert_eq!(session.take_clipboard_write(7), None);
+        session.set_clipboard_write_enabled(true);
+        surface.apply_stream_resize(80, 24, Some(copy), &[]).unwrap();
+        assert_eq!(session.take_clipboard_write(7), None);
+        output();
+        assert_eq!(session.take_clipboard_write(8), None);
+        assert_eq!(session.take_clipboard_write(7).as_deref(), Some("abc"));
+        assert_eq!(session.take_clipboard_write(7), None);
+        output();
+        session.set_clipboard_write_enabled(false);
+        session.set_clipboard_write_enabled(true);
+        assert_eq!(session.take_clipboard_write(7), None);
+    }
+
+    #[test]
     fn raw_output_decscusr_authors_cursor_and_daemon_replay_resets_provenance() {
         let (session, surface) = test_unleased_view_surface(7);
         assert!(!surface.cursor_style_authored(), "defaults are never authored");
@@ -5484,6 +5540,8 @@ mod tests {
             tree_stale: AtomicBool::new(true),
             subscription_started: AtomicBool::new(false),
             event_surface_filter: AtomicU64::new(0),
+            allow_clipboard_write: AtomicBool::new(false),
+            clipboard: Mutex::new(None),
             subscription_recovery: Mutex::new(SubscriptionRecoveryState::default()),
             subscribers: MuxEventBroadcaster::default(),
             primed_subscription: Mutex::new(None),

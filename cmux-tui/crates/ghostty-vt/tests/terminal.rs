@@ -5,6 +5,17 @@ use ghostty_vt::{
     TerminalColorOverrides,
 };
 
+#[test]
+fn clipboard_write_accepts_split_text_but_not_reads_or_nonstandard_data() {
+    let mut term = Terminal::new(20, 4, 1000, Callbacks::default()).unwrap();
+    assert_eq!(term.write_live_output(b"\x1b]52;c;YW"), None);
+    assert_eq!(term.write_live_output(b"Jj\x1b\\").as_deref(), Some("abc"));
+    for payload in ["c;?", "c;", "c;!!!", "c;/w==", "p;YWJj", "s;YWJj"] {
+        assert_eq!(term.write_live_output(format!("\x1b]52;{payload}\x07").as_bytes()), None);
+    }
+    term.vt_write(b"\x1b]52;c;YWJj\x07");
+    assert_eq!(term.write_live_output(b"next frame"), None);
+}
 fn snapshot_cells(term: &mut Terminal) -> Vec<Vec<Cell>> {
     let mut rs = RenderState::new().unwrap();
     rs.update(term).unwrap();

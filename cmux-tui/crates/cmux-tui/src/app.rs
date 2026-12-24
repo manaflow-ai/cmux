@@ -9453,6 +9453,9 @@ fn run_with_machine_updates_inner(request: RunRequest) -> anyhow::Result<RunOutc
         install_mux_diagnostic_logger(mux);
     }
     let mut config = startup_config.into_config();
+    if let Session::Remote(remote) = &session {
+        remote.set_clipboard_write_enabled(config.pane.allow_clipboard_write);
+    }
     let chrome = ChromeTheme::for_defaults(config.chrome, default_colors);
     config.apply_chrome_defaults(chrome);
     let session_available = machine_ui.as_ref().is_none_or(|machine| machine.session_available);
@@ -15834,6 +15837,15 @@ impl App {
                 Ok(RenderAction::Draw)
             }
             AppEvent::Mux(MuxEvent::SurfaceOutput(id)) => {
+                // Consume before checking focus so a background copy is never replayed on focus.
+                if self.config.pane.allow_clipboard_write
+                    && let Session::Remote(remote) = &self.session.inner
+                    && let Some(text) = remote.take_clipboard_write(id)
+                    && self.host_focused
+                    && self.active_surface() == Some(id)
+                {
+                    self.copy_text_to_clipboard(&text);
+                }
                 self.graphics_dirty_surfaces.insert(id);
                 if self.sidebar_plugin_surface == Some(id) {
                     return Ok(RenderAction::Paint);

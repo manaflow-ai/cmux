@@ -854,12 +854,17 @@ pub struct Terminal {
     prompt_semantic: PromptSemanticTracker,
     // Heap-pinned so the userdata pointer stays valid for the terminal's
     // lifetime.
-    callbacks: Box<Callbacks>,
+    callbacks: Box<CallbackState>,
     cursor_override: CursorOverrideTracker,
     palette_override: Box<PaletteOverrideTracker>,
     color_overrides: ColorOverrideTracker,
     c1_normalizer: C1Normalizer,
     empty_kitty_probe_filter: EmptyKittyProbeFilter,
+}
+
+struct CallbackState {
+    handlers: Callbacks,
+    clipboard: Option<String>,
 }
 
 enum PendingSequenceReplay<'a> {
@@ -2019,7 +2024,7 @@ unsafe extern "C" fn write_pty_trampoline(
     data: *const u8,
     len: usize,
 ) {
-    let callbacks = unsafe { &mut *(userdata as *mut Callbacks) };
+    let callbacks = unsafe { &mut (*(userdata as *mut CallbackState)).handlers };
     if let Some(f) = callbacks.on_pty_write.as_mut() {
         let bytes = if len == 0 { &[] } else { unsafe { std::slice::from_raw_parts(data, len) } };
         f(bytes);
@@ -2030,17 +2035,47 @@ unsafe extern "C" fn title_changed_trampoline(
     _terminal: sys::GhosttyTerminal,
     userdata: *mut c_void,
 ) {
-    let callbacks = unsafe { &mut *(userdata as *mut Callbacks) };
+    let callbacks = unsafe { &mut (*(userdata as *mut CallbackState)).handlers };
     if let Some(f) = callbacks.on_title_changed.as_mut() {
         f();
     }
 }
 
 unsafe extern "C" fn bell_trampoline(_terminal: sys::GhosttyTerminal, userdata: *mut c_void) {
-    let callbacks = unsafe { &mut *(userdata as *mut Callbacks) };
+    let callbacks = unsafe { &mut (*(userdata as *mut CallbackState)).handlers };
     if let Some(f) = callbacks.on_bell.as_mut() {
         f();
     }
+}
+
+// Ghostty handles split sequences, decodes base64 and never forwards reads.
+// The borrowed representation is only valid during this synchronous call.
+unsafe extern "C" fn clipboard_write_trampoline(
+    _terminal: sys::GhosttyTerminal,
+    userdata: *mut c_void,
+    write: *const sys::GhosttyClipboardWrite,
+) -> sys::GhosttyClipboardWriteResult {
+    let write = unsafe { &*write };
+    if write.location != sys::GHOSTTY_CLIPBOARD_LOCATION_STANDARD || write.contents_len != 1 {
+        return sys::GHOSTTY_CLIPBOARD_WRITE_RESULT_DENIED;
+    }
+    let content = unsafe { &*write.contents };
+    if content.mime.len != b"text/plain".len()
+        || content.data.len == 0
+        || content.data.len > 1024 * 1024
+    {
+        return sys::GHOSTTY_CLIPBOARD_WRITE_RESULT_DENIED;
+    }
+    let mime = unsafe { std::slice::from_raw_parts(content.mime.ptr, content.mime.len) };
+    if mime != b"text/plain" {
+        return sys::GHOSTTY_CLIPBOARD_WRITE_RESULT_UNSUPPORTED;
+    }
+    let data = unsafe { std::slice::from_raw_parts(content.data.ptr, content.data.len) };
+    let Ok(text) = std::str::from_utf8(data) else {
+        return sys::GHOSTTY_CLIPBOARD_WRITE_RESULT_INVALID_DATA;
+    };
+    unsafe { (*userdata.cast::<CallbackState>()).clipboard = Some(text.to_owned()) };
+    sys::GHOSTTY_CLIPBOARD_WRITE_RESULT_SUCCESS
 }
 
 impl Terminal {
@@ -2071,14 +2106,14 @@ impl Terminal {
             mouse_mode_change_detector: MouseModeChangeDetector::default(),
             vt_boundary: VtBoundaryTracker::default(),
             prompt_semantic: PromptSemanticTracker::default(),
-            callbacks: Box::new(callbacks),
+            callbacks: Box::new(CallbackState { handlers: callbacks, clipboard: None }),
             cursor_override: CursorOverrideTracker::default(),
             palette_override: Box::default(),
             color_overrides: ColorOverrideTracker::default(),
             c1_normalizer: C1Normalizer::default(),
             empty_kitty_probe_filter: EmptyKittyProbeFilter,
         };
-        let userdata = &mut *term.callbacks as *mut Callbacks as *mut c_void;
+        let userdata = &mut *term.callbacks as *mut CallbackState as *mut c_void;
         unsafe {
             sys::ghostty_terminal_set(raw, sys::GHOSTTY_TERMINAL_OPT_USERDATA, userdata);
             sys::ghostty_terminal_set(
@@ -2147,6 +2182,28 @@ impl Terminal {
         unsafe { sys::ghostty_tracked_grid_ref_free(self.history_anchor) };
         self.history_anchor = ptr::null_mut();
         self.ensure_history_anchor();
+    }
+
+    /// Only the client parsing live output opts in, after snapshot replay.
+    pub fn write_live_output(&mut self, data: &[u8]) -> Option<String> {
+        // Scope the callback to this feed. Replays and subsequent writes after
+        // a configuration reload must not inherit permission to write.
+        unsafe {
+            sys::ghostty_terminal_set(
+                self.raw,
+                sys::GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE,
+                clipboard_write_trampoline as *const c_void,
+            );
+        }
+        self.vt_write(data);
+        unsafe {
+            sys::ghostty_terminal_set(
+                self.raw,
+                sys::GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE,
+                ptr::null(),
+            );
+        }
+        self.callbacks.clipboard.take()
     }
 
     /// Feed VT-encoded bytes (pty output) into the terminal.
@@ -4793,6 +4850,11 @@ impl Drop for Terminal {
                 ptr::null(),
             );
             sys::ghostty_terminal_set(self.raw, sys::GHOSTTY_TERMINAL_OPT_BELL, ptr::null());
+            sys::ghostty_terminal_set(
+                self.raw,
+                sys::GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE,
+                ptr::null(),
+            );
             sys::ghostty_terminal_free(self.raw);
         }
     }

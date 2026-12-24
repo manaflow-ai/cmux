@@ -334,6 +334,7 @@ The compatibility keys `browser.chrome_binary`, `browser.mode`, `browser.discove
 | Key | Type | Default | Effect |
 | --- | --- | --- | --- |
 | `pane.padding` | integer | `0` | Blank cells between the pane border and the terminal content, on every side, clamped to 0 through 4 |
+| `pane.allow_clipboard_write` | boolean | `false` | Allow programs in the active pane of a focused client to replace the host clipboard with text. Enable only for trusted sessions. |
 
 Padding shrinks the PTY size accordingly and never pads a pane below one content cell. Border geometry, the tab bar, and the scrollbar keep their positions, so `{"theme":{"border_style":"none"},"pane":{"padding":1}}` renders borderless panes separated by whitespace.
 
