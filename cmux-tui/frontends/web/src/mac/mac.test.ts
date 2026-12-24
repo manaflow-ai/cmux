@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { paneAddress, phaseOf } from "./chatFrame";
 import { foldChat, mergeRecords, type ChatRecord } from "./chatLog";
+import { countClicks, type Clicks } from "./clicks";
 import { controlByte, macKeyBytes } from "./keys";
 import { paneTheme } from "./paneTheme";
 import type { MacRow, MacWorkspace } from "./session";
@@ -99,6 +100,15 @@ describe("chat log", () => {
   });
   it("merges an earlier page once and in order", () => {
     expect(mergeRecords(log.slice(2), log.slice(0, 3)).map(({ seq }) => seq)).toEqual([1, 2, 3, 4, 5]);
+  });
+});
+
+describe("clicks", () => {
+  it("counts quick presses on one place, and starts again after three", () => {
+    let last: Clicks | null = null;
+    const press = (at: number, column = 4) => (last = countClicks(last, { at, column, row: 2 })).count;
+    expect([press(0), press(200), press(400), press(600)]).toEqual([1, 2, 3, 1]);
+    expect([press(2000), press(2700), press(2800, 9)]).toEqual([1, 1, 1]);
   });
 });
 

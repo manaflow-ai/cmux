@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { debounce } from "../lib/debounce";
 import { GhosttyTerminal, MOUSE, WHEEL } from "../lib/ghosttyRenderer";
+import { CLICK_UNITS, countClicks, type Clicks } from "./clicks";
 import { Icon } from "./icons";
 import { controlByte, macKeyBytes } from "./keys";
 import type { MacSession } from "./session";
@@ -370,7 +371,8 @@ function PointerLayer({ live, onPress }: { live: React.RefObject<Live | null>; o
     const node = layer.current;
     if (!node) return;
     let anchor: { column: number; row: number } | null = null;
-    let unit: "cell" | "word" | "line" = "cell";
+    let unit: (typeof CLICK_UNITS)[number] = "cell";
+    let clicks: Clicks | null = null;
     let button = -1;
     let rest = 0;
     let last = "";
@@ -408,7 +410,8 @@ function PointerLayer({ live, onPress }: { live: React.RefObject<Live | null>; o
       }
       if (event.button !== 0) return;
       anchor = { column: at.column, row: terminal.top + at.row };
-      unit = event.detail >= 3 ? "line" : event.detail === 2 ? "word" : "cell";
+      clicks = countClicks(clicks, { at: event.timeStamp, ...anchor });
+      unit = CLICK_UNITS[clicks.count - 1];
       if (unit === "cell") terminal.clearSelection();
       else terminal.select(unit, anchor, anchor);
     };
