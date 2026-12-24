@@ -45,6 +45,8 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
     /// UICollectionView list is reachable. VoiceOver asks on the main thread.
     var pendingSpoken: (@MainActor (String) -> WorkspacesMetalContent?)?
     static var spinnerTag: ListTag { "spinner" }
+    /// The lifted row's corner, the UIKit list's drag preview's (`UIBezierPath(roundedRect:cornerRadius: 12)`).
+    static let liftCorner: CGFloat = 12
     static var shimmerName: String { "shimmer" }
 
     @MainActor init() {
@@ -355,7 +357,10 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
         let baseline = contentTop + type.bodySemibold.ascender + overhang.above
 
         // The cell's background, then the press or selection fill over the whole cell (`RowPressStyle`).
-        builder.rect(CGRect(x: 0, y: top, width: width, height: height), fill: palette.bg)
+        // Lifted, the cell as the UIKit list's drag preview shows it: on the page's colour, its corners rounded 12
+        // (`dragPreviewParametersForItemAt`). In its slot the corners meet the page and do not show.
+        builder.rect(CGRect(x: 0, y: top, width: width, height: height), fill: palette.bg,
+                     radius: context.state.contains(.lifted) ? Self.liftCorner : 0, curve: .continuous)
         if context.state.contains(.pressed) || context.state.contains(.selected) {
             builder.rect(CGRect(x: 0, y: top, width: width, height: height), fill: palette.fillSelected, opacity: alpha)
         }

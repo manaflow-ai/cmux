@@ -202,6 +202,8 @@ final class WorkspacesMetalController: NSObject {
         motion.selection = .none
         // A scroll to a row: `theme.motion.smooth`'s animator, as the UIKit list's `scrollTo` and `reveal`.
         motion.scroll = ListSpring(response: 0.35, dampingFraction: 1)
+        // The lift's shadow follows the lifted row's rounded corners (the system preview's).
+        motion.liftShadow.radius = WorkspacesMetalPresenter.liftCorner
         return motion
     }
 

@@ -39,6 +39,28 @@ struct WorkspacesMetalPresenterTests {
             == Self.height(title: "pins context release", category: .large))
     }
 
+    /// Lifted, the row is the UIKit list's drag preview: its cell on the page's colour with corners rounded 12
+    /// (`dragPreviewParametersForItemAt`). The Metal list lifted a square row (the into-group drag's clip at f27b5caf).
+    @Test func aLiftedRowHasThePreviewsRoundedCorners() throws {
+        var ws = Workspace(id: "a", macID: "mac-1", title: "release 0.64", directory: "~/a", branch: "main", tabs: [],
+                           lastActivityAt: Self.now.addingTimeInterval(-360))
+        ws.icon = nil
+        let model = WorkspaceRowModel(workspace: ws, status: .idle, isStale: false, tracksMacData: false, canManage: true,
+                                      canArrange: true, canDuplicate: true, canMoveUp: false, canMoveDown: false)
+        let content = WorkspacesMetalSnapshotBuilder.rowContent(model, spacing: 0, now: Self.now)
+        func background(_ state: ListRowState) throws -> ListDrawItem {
+            let context = ListLayoutContext(width: 402, scale: 3,
+                                            appearance: ListAppearance(contentSizeCategory: UIContentSizeCategory.large.rawValue),
+                                            state: state, fonts: ListFontRegistry())
+            let display = ListLayoutEngine.layout(ListRow(id: "ws.a", content: content), presenter: WorkspacesMetalPresenter(),
+                                                  context: context)
+            return try #require(display.items.first { $0.kind == .rect && $0.frame.minX == 0 && $0.frame.width == 402 })
+        }
+        #expect(try background([]).radius == 0)
+        #expect(try background(.lifted).radius == 12)
+        #expect(WorkspacesMetalController.motion.liftShadow.radius == 12)
+    }
+
     /// SwiftUI sizes a `Text` to whole pixels (17 pt body: 20.29 → 20.33 at 3x), so a row is a whole number of pixels.
     @Test(arguments: [CGFloat(2), 3])
     func aRowIsAWholeNumberOfPixels(scale: CGFloat) {
