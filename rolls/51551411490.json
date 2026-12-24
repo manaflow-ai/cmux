@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51551411490",
+  "recorded_at": "2026-12-24T09:17:11Z",
+  "reason": "cmux-tui 767f03e2abee changes the image's cmux-tui (pinned 275e3c9dfbbf)",
+  "dry_run": false,
+  "cmux_tui": "767f03e2abee9e410cb4f47c4aa9e323e812f426",
+  "fixes": [
+    {
+      "sha": "83e92b333326dde062d065e790d55f342f7a92ce",
+      "mergedAt": "2026-12-24T00:27:08-08:00",
+      "subject": "acpmux: authorize keys_mint before parsing and avoid UTF-8 panic on ttl (#88320)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-24T09:17:11Z",
+    "snapshot_id": "sh-524dbfa75f4b4a98965ca298693a4ce3",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51551411490): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "42864349baac76b171793d32219d17eae4ecc721",
+    "image": "cloud-native-auto-767f03e2-51551411490-1",
+    "revision": "ci-51551411490-1",
+    "at": "2026-12-24T09:17:11Z"
+  },
+  "rolled_back": false
+}
