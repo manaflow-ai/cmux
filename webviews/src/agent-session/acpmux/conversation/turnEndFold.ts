@@ -40,7 +40,21 @@ import {
 import { LIVE_THINKING, WORKED, NEXT_STEP, WORKING } from "./turns";
 import { isLineRow, type AcpmuxRow, type AcpmuxSnapshot } from "../model";
 import { experimentArm } from "../../../experiments/experiment";
-import { retainedFoldCover, type RetainedFoldPath } from "./retainedFoldCover";
+import { retainedFoldCover, type RetainedFoldEnvelope, type RetainedFoldPath } from "./retainedFoldCover";
+
+function sameFoldCover(a: RetainedFoldEnvelope, b: RetainedFoldEnvelope): boolean {
+  if (a === b) return true;
+  if (a.duration !== b.duration || a.easing !== b.easing || a.delay !== b.delay) return false;
+  const fa = a.frames;
+  const fb = b.frames;
+  if (fa.length !== fb.length) return false;
+  for (let i = 0; i < fa.length; i += 1) {
+    const ka = fa[i]!;
+    const kb = fb[i]!;
+    if (ka.offset !== kb.offset || ka.clipPath !== kb.clipPath) return false;
+  }
+  return true;
+}
 import { turnEndFoldLook, turnEndRecapLook, turnEndSubagentLook, turnEndCrossLook } from "./turnEndFoldLook.experiment";
 
 /// How the rows the fold removes go. `fade` (shipped): copies fade out in place while kept rows slide
@@ -1253,7 +1267,7 @@ export function playTurnEnd(
   let easing = settleEasing;
   let grew = false;
   const fold: TurnEndFold = { animations: new Set(), copies: new Set() };
-  const retainedCovers = new Map<HTMLElement, { key: string; animation: Animation }>();
+  const retainedCovers = new Map<HTMLElement, { cover: RetainedFoldEnvelope; animation: Animation }>();
   const retainedPaths = new Map<HTMLElement, RetainedFoldPath>();
   // What the fold moves, declared while it plays (contract `turn-end`, motionContract.ts): every box it animates, filled in as passes find them, with `strict`, so a box the fold doesn't play is a shift even if pushed -- "No row above it moves, no row below it is pushed or pulled". The judge reads boxes after transforms, so these moves need declaring; a box moved by layout change is not here and is flagged.
   const played: Element[] = [];
@@ -2087,9 +2101,15 @@ export function playTurnEnd(
       retainedCovers.delete(node);
     }
     for (const [node, cover] of clearance) {
-      const key = JSON.stringify(cover);
       const prior = retainedCovers.get(node);
-      if (!grew && !restarted.has(node) && prior?.key === key && prior.animation.playState !== "idle") continue;
+      if (
+        !grew &&
+        !restarted.has(node) &&
+        prior !== undefined &&
+        prior.animation.playState !== "idle" &&
+        sameFoldCover(prior.cover, cover)
+      )
+        continue;
       if (prior) {
         prior.animation.cancel();
         fold.animations.delete(prior.animation);
@@ -2100,7 +2120,7 @@ export function playTurnEnd(
         delay: cover.delay ?? 0,
         fill: "backwards",
       });
-      retainedCovers.set(node, { key, animation });
+      retainedCovers.set(node, { cover, animation });
     }
     for (const [snapshot, offset] of snapshotPlaces) snapshot.style.translate = `0 ${offset}px`;
     const placedById = new Map(nodes.map((node, index) => [node.dataset.rowId!, { node, index }]));
