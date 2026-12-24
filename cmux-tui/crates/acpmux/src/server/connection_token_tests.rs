@@ -32,6 +32,8 @@ fn hub_with_config(mut config: Config) -> Arc<Hub> {
 enum Who {
     ProvenCaller,
     UnprovenCaller,
+    DeclaredAgent,
+    OwnerTerminal,
     Bare,
     Person,
 }
@@ -40,19 +42,39 @@ struct Rpc(mpsc::Sender<String>, mpsc::Receiver<String>, i64);
 
 impl Rpc {
     async fn connect(hub: &Arc<Hub>, who: &Who) -> Self {
+        Self::connect_origin(hub, Origin::Local, who).await
+    }
+
+    async fn connect_origin(hub: &Arc<Hub>, origin: Origin, who: &Who) -> Self {
         let (input, incoming) = mpsc::channel(64);
         let (output, outgoing) = mpsc::channel(64);
-        tokio::spawn(serve_connection_with(hub.clone(), incoming, output, Origin::Local));
+        tokio::spawn(serve_connection_with(hub.clone(), incoming, output, origin));
         let mut client = Self(input, outgoing, 0);
         let mut hello = json!({"protocolVersion": 1, "clientCapabilities": {}});
-        let token = match who {
-            Who::ProvenCaller => Some(crate::hub::person::caller_token(SESSION)),
-            Who::UnprovenCaller => Some("not-this-sessions-token".to_owned()),
-            Who::Bare | Who::Person => None,
-        };
-        if let Some(token) = token {
-            hello["_meta"] =
-                json!({"acpmux": {"callerSession": {"sessionId": SESSION, "token": token}}});
+        match who {
+            Who::ProvenCaller => {
+                let token = crate::hub::person::caller_token(SESSION);
+                hello["_meta"] =
+                    json!({"acpmux": {"callerSession": {"sessionId": SESSION, "token": token}}});
+            }
+            Who::UnprovenCaller => {
+                hello["_meta"] = json!({
+                    "acpmux": {"callerSession": {"sessionId": SESSION, "token": "not-this-sessions-token"}}
+                });
+            }
+            Who::DeclaredAgent => {
+                let mut mux = serde_json::Map::new();
+                crate::cli_caller::declare(&mut mux, |k| {
+                    (k == "ACPMUX_SESSION_ID").then(|| SESSION.to_owned())
+                });
+                hello["_meta"] = json!({"acpmux": mux});
+            }
+            Who::OwnerTerminal => {
+                let mut mux = serde_json::Map::new();
+                crate::cli_caller::declare(&mut mux, |_| None);
+                hello["_meta"] = json!({"acpmux": mux});
+            }
+            Who::Bare | Who::Person => {}
         }
         let reply = client.call(method::INITIALIZE, hello).await;
         assert!(reply.get("error").is_none(), "{reply}");
@@ -608,4 +630,112 @@ async fn a_credential_read_that_fails_again_on_the_same_state_announces_once() {
     rpc.call(method::MUX_CONNECTIONS_CREDENTIAL, json!({"id": id})).await;
     settled().await;
     assert_eq!(notes(&mut changes), 1);
+}
+
+#[tokio::test]
+async fn claude_token_capture_methods_require_person_proof() {
+    let hub = hub();
+    for m in [
+        method::MUX_CONNECTIONS_CLAUDE_TOKEN_BEGIN,
+        method::MUX_CONNECTIONS_CLAUDE_TOKEN_WAIT,
+        method::MUX_CONNECTIONS_CLAUDE_TOKEN_CODE,
+        method::MUX_CONNECTIONS_CLAUDE_TOKEN_CANCEL,
+    ] {
+        assert!(super::connections::reads_token(m), "{m} must be gated by reads_token");
+        for who in [Who::ProvenCaller, Who::UnprovenCaller, Who::DeclaredAgent, Who::Bare] {
+            let mut rpc = Rpc::connect(&hub, &who).await;
+            let reply = rpc.call(m, json!({})).await;
+            assert_eq!(
+                reply["error"]["data"]["reason"],
+                crate::hub::person::REASON,
+                "{m}: {reply}"
+            );
+        }
+    }
+    let mut person = Rpc::connect(&hub, &Who::Person).await;
+    for (m, params) in [
+        (method::MUX_CONNECTIONS_CLAUDE_TOKEN_WAIT, json!({"attempt": "no-such-attempt"})),
+        (
+            method::MUX_CONNECTIONS_CLAUDE_TOKEN_CODE,
+            json!({"attempt": "no-such-attempt", "code": "000000"}),
+        ),
+        (method::MUX_CONNECTIONS_CLAUDE_TOKEN_CANCEL, json!({"attempt": "no-such-attempt"})),
+    ] {
+        let reply = person.call(m, params).await;
+        assert_eq!(
+            reply["error"]["data"]["reason"], "claude_token.unknown_attempt",
+            "{m}: {reply}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn chatgpt_browser_and_claude_token_add_refuse_agent_side() {
+    let hub = hub();
+    for m in [
+        method::MUX_CONNECTIONS_CHATGPT_BEGIN,
+        method::MUX_CONNECTIONS_CHATGPT_WAIT,
+        method::MUX_CONNECTIONS_CHATGPT_CANCEL,
+        method::MUX_CONNECTIONS_CLAUDE_TOKEN_ADD,
+        method::MUX_CONNECTIONS_CHATGPT_IMPORT,
+    ] {
+        assert!(
+            !super::connections::reads_token(m),
+            "{m} should not require person proof directly"
+        );
+    }
+    assert!(!super::connections::blocks_agent(method::MUX_CONNECTIONS_CHATGPT_IMPORT));
+
+    for m in [
+        method::MUX_CONNECTIONS_CHATGPT_BEGIN,
+        method::MUX_CONNECTIONS_CHATGPT_WAIT,
+        method::MUX_CONNECTIONS_CHATGPT_CANCEL,
+        method::MUX_CONNECTIONS_CLAUDE_TOKEN_ADD,
+    ] {
+        assert!(super::connections::blocks_agent(m), "{m} must be gated by blocks_agent");
+        for who in [Who::ProvenCaller, Who::UnprovenCaller, Who::DeclaredAgent] {
+            let mut rpc = Rpc::connect(&hub, &who).await;
+            let reply = rpc.call(m, json!({})).await;
+            assert_eq!(
+                reply["error"]["data"]["reason"],
+                crate::hub::person::REASON,
+                "{m}: {reply}"
+            );
+        }
+        for origin in [Origin::LocalApp, Origin::Web, Origin::Peer] {
+            let mut remote = Rpc::connect_origin(&hub, origin, &Who::Bare).await;
+            let reply = remote.call(m, json!({})).await;
+            assert_eq!(
+                reply["error"]["data"]["reason"],
+                crate::hub::person::REASON,
+                "{m} on {origin:?}: {reply}"
+            );
+        }
+    }
+
+    // The proved person, a declared owner-terminal CLI, and a bare local client pass the gate.
+    for who in [Who::Person, Who::OwnerTerminal, Who::Bare] {
+        let mut rpc = Rpc::connect(&hub, &who).await;
+        let begin =
+            rpc.call(method::MUX_CONNECTIONS_CHATGPT_BEGIN, json!({"id": "no-such-route"})).await;
+        assert_ne!(
+            begin["error"]["data"]["reason"],
+            crate::hub::person::REASON,
+            "chatgpt.begin: {begin}"
+        );
+        for m in [method::MUX_CONNECTIONS_CHATGPT_WAIT, method::MUX_CONNECTIONS_CHATGPT_CANCEL] {
+            let reply = rpc.call(m, json!({"attempt": "no-such-attempt"})).await;
+            assert_eq!(reply["error"]["data"]["reason"], "chatgpt.unknown_attempt", "{m}: {reply}");
+        }
+        let add = rpc
+            .call(
+                method::MUX_CONNECTIONS_CLAUDE_TOKEN_ADD,
+                json!({"secret": "sk-ant-oat01-inline"}),
+            )
+            .await;
+        assert_eq!(
+            add["error"]["data"]["reason"], "route.secret_inline",
+            "claude_token.add: {add}"
+        );
+    }
 }
