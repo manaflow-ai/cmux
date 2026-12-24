@@ -4,6 +4,7 @@
 // single-step toJSON(key), and BigInt rejection without allocating serialized strings.
 
 const hasOwn = Object.prototype.hasOwnProperty;
+const propIsEnum = Object.prototype.propertyIsEnumerable;
 
 function isOmittedJsonProp(value: unknown): boolean {
   return value === undefined || typeof value === "function" || typeof value === "symbol";
@@ -69,7 +70,7 @@ function sameNormalizedObject(
   for (const key in left) {
     if (key === skipKey || !hasOwn.call(left, key)) continue;
     const rawL = left[key];
-    if (hasOwn.call(right, key)) {
+    if (propIsEnum.call(right, key)) {
       const rawR = right[key];
       if (rawL === rawR && typeof rawL !== "bigint") continue;
       const lv = normalizeJsonValue(rawL, key);
@@ -91,9 +92,10 @@ function sameNormalizedObject(
     }
   }
   for (const key in right) {
-    // Every key present on left was already validated (both defined and omitted cases),
-    // so toJSON() is never invoked twice on the same property.
-    if (key === skipKey || !hasOwn.call(right, key) || hasOwn.call(left, key)) continue;
+    // Every own enumerable key on left was already validated (both defined and omitted cases),
+    // so toJSON() is never invoked twice on the same property; non-enumerable own keys on left
+    // were skipped by for..in above and must not hide enumerable keys on right.
+    if (key === skipKey || !hasOwn.call(right, key) || propIsEnum.call(left, key)) continue;
     const rv = normalizeJsonValue(right[key], key);
     if (typeof rv === "bigint") {
       throw new TypeError("Do not know how to serialize a BigInt");

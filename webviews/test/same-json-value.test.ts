@@ -47,6 +47,20 @@ describe("sameJsonValue", () => {
     expect(sameJsonValue(nullProtoA, { a: 1 })).toBe(true);
   });
 
+  test("ignores non-enumerable own properties like JSON.stringify", () => {
+    const nonEnumLeft = Object.defineProperty({}, "x", { value: 1 });
+    const nonEnumNullProto = Object.defineProperty(Object.create(null), "x", { value: 1 });
+    expect(sameJsonValue(nonEnumLeft, { x: 2 })).toBe(false);
+    expect(sameJsonValue(nonEnumLeft, { x: 1 })).toBe(false);
+    expect(sameJsonValue({ x: 1 }, nonEnumLeft)).toBe(false);
+    expect(sameJsonValue({ x: 2 }, nonEnumLeft)).toBe(false);
+    expect(sameJsonValue(nonEnumLeft, {})).toBe(true);
+    expect(sameJsonValue({}, nonEnumLeft)).toBe(true);
+    expect(sameJsonValue(nonEnumLeft, { x: undefined })).toBe(true);
+    expect(sameJsonValue(nonEnumNullProto, { x: 2 })).toBe(false);
+    expect(sameJsonValue({ x: 1 }, nonEnumNullProto)).toBe(false);
+  });
+
   test("coerces sparse/undefined/omitted/non-finite array slots to null and enforces order and length", () => {
     const sparse: unknown[] = [];
     sparse[0] = 1;
@@ -194,6 +208,12 @@ describe("sameJsonObjectExcept", () => {
     ).toBe(true);
     expect(sameJsonObjectExcept(null, null, "updatedAt")).toBe(false);
     expect(sameJsonObjectExcept({ id: "s1" }, null, "updatedAt")).toBe(false);
+    expect(
+      sameJsonObjectExcept(Object.defineProperty({ id: "s1" }, "x", { value: 1 }), { id: "s1", x: 2 }, "updatedAt"),
+    ).toBe(false);
+    expect(
+      sameJsonObjectExcept({ id: "s1", x: 1 }, Object.defineProperty({ id: "s1" }, "x", { value: 1 }), "updatedAt"),
+    ).toBe(false);
   });
 });
 
