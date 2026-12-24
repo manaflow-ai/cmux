@@ -29,7 +29,7 @@ public final class HomeChatColorStore {
     ///   - conversation: the conversation id.
     public func set(_ colors: HomeBubbleColors, for conversation: String) {
         guard self.colors(for: conversation) != colors else { return }
-        if colors.isEmpty { chats[conversation] = nil } else { chats[conversation] = colors }
+        if colors.isEmpty { if chats[conversation] != nil { chats[conversation] = nil } } else { chats[conversation] = colors }
         if let data = try? JSONEncoder().encode(chats) { defaults.set(data, forKey: Self.key) }
     }
 

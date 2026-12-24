@@ -176,7 +176,7 @@ public final class JoinedMachineStore {
         busy.insert(id)
         // Busy until the read after it lands, so a second click cannot start another meanwhile.
         defer { busy.remove(id) }
-        failed[id] = nil
+        if failed[id] != nil { failed[id] = nil }
         let ok = switch change {
         case .revoke: await service.revoke(id)
         case .rotate: await service.rotate(id)

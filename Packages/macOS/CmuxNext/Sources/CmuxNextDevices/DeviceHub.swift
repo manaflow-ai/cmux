@@ -395,7 +395,7 @@ public final class DeviceHub {
             onSessionPush?(push)
         case let .sessionDenied(id), let .sessionRevoked(id, _), let .sessionEnded(id, _, _):
             pendingRequests.removeAll { $0.id == id }
-            tickets[id] = nil
+            if tickets[id] != nil { tickets[id] = nil }
             onSessionPush?(push)
         case .pong, .unknown:
             break
@@ -607,7 +607,7 @@ public final class DeviceHub {
 
     public func endSession(_ id: String, reason: String) async throws {
         try await perform { try await $0.endSession(id, reason: reason) }
-        tickets[id] = nil
+        if tickets[id] != nil { tickets[id] = nil }
     }
 
     /// Fresh cmux relay credentials for a session (paid plan; else empty).
@@ -659,7 +659,7 @@ public final class DeviceHub {
         try await perform { try await $0.deleteRelay(id) }
         guard run == generation else { throw DeviceHubError.transport("device hub stopped") }
         savedNotListed.remove(id)
-        openedSecrets[id] = nil
+        if openedSecrets[id] != nil { openedSecrets[id] = nil }
         relays.removeAll { $0.id == id }
         await vault.remove(relayID: id)
         guard run == generation else { throw DeviceHubError.transport("device hub stopped") }
