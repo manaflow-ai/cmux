@@ -143,6 +143,7 @@ import UIKit
         #expect(lift.target.container === list)
         #expect(lift.target.center == CGPoint(x: row.frame.midX, y: row.frame.midY), "lifted from its slot")
         #expect(lift.parameters.visiblePath?.bounds == CGRect(origin: .zero, size: row.frame.size))
+        #expect(list.dragInteraction(drag, prefersFullSizePreviewsFor: session), "full size the whole drag, as a collection view's")
         list.dragInteraction(drag, willAnimateLiftWith: FakeDragAnimator(), session: session)
         #expect(list.engine.draggedRowID == id)
         #expect(!list.engine.frame(at: CACurrentMediaTime()).rows.contains { $0.isLifted }, "no lifted row of the engine's")

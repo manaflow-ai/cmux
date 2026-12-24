@@ -134,6 +134,12 @@ extension MetalListView: UIDragInteractionDelegate, UIDropInteractionDelegate {
     public func dragInteraction(_ interaction: UIDragInteraction, sessionIsRestrictedToDraggingApplication
                                 session: UIDragSession) -> Bool { true }
 
+    /// The lifted row stays its own size for the whole drag, as a collection view's reorder preview. Otherwise the
+    /// system shrinks a preview this wide once the drag moves: at c1820c53 the row went to a third of its width as the
+    /// drag began, and a group header's into tint showed round it.
+    public func dragInteraction(_ interaction: UIDragInteraction, prefersFullSizePreviewsFor session: UIDragSession)
+        -> Bool { true }
+
     public func dragInteraction(_ interaction: UIDragInteraction, session: UIDragSession,
                                 didEndWith operation: UIDropOperation) {
         // A drop elsewhere, or none: the row goes back.
