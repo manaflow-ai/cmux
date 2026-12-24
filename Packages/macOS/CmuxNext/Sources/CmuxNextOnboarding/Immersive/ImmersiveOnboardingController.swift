@@ -2537,7 +2537,7 @@ private final class KeystrokeHUDNSView: NSView {
         let contentH = max(keysLabel.frame.height, hasLabel ? descLabel.frame.height : 0)
         let pillW = contentW + padX * 2
         let pillH = contentH + padY * 2
-        pill.frame = NSRect(x: (bounds.width - pillW) * 0.5, y: (bounds.height - pillH) * 0.5, width: pillW, height: pillH); let pr = min(15, min(pillW, pillH) * 0.5); pill.layer?.shadowPath = pillW > 0 && pillH > 0 ? CGPath(roundedRect: CGRect(origin: .zero, size: CGSize(width: pillW, height: pillH)), cornerWidth: pr, cornerHeight: pr, transform: nil) : nil
+        pill.frame = NSRect(x: (bounds.width - pillW) * 0.5, y: (bounds.height - pillH) * 0.5, width: pillW, height: pillH)
 
         var x = padX
         keysLabel.frame = NSRect(x: x, y: (pillH - keysLabel.frame.height) * 0.5, width: keysLabel.frame.width, height: keysLabel.frame.height)
@@ -2671,7 +2671,7 @@ private final class SidebarClickPointerNSView: NSView {
         let pillH = max(textLabel.frame.height, capH) + padY * 2
         let pillX = 8 + ringW + 12
         pillView.frame = NSRect(x: pillX, y: (bounds.height - pillH) * 0.5, width: pillW, height: pillH)
-        pillView.layer?.cornerRadius = pillH * 0.5; pillView.layer?.shadowPath = pillW > 0 && pillH > 0 ? CGPath(roundedRect: CGRect(origin: .zero, size: CGSize(width: pillW, height: pillH)), cornerWidth: pillH * 0.5, cornerHeight: pillH * 0.5, transform: nil) : nil
+        pillView.layer?.cornerRadius = pillH * 0.5
 
         var x = padX
         arrowView.frame = NSRect(x: x, y: (pillH - arrowSide) * 0.5, width: arrowSide, height: arrowSide)
@@ -2814,7 +2814,7 @@ private final class OmnibarCoachmarkCardNSView: NSView {
         let cardY: CGFloat = 12
         let cardRect = CGRect(x: cardX, y: cardY, width: cardW, height: cardH)
         bubbleLayer.frame = bounds
-        let bubblePath = Self.bubblePath(in: cardRect, cornerRadius: 13, caretWidth: 14, caretHeight: 7); bubbleLayer.path = bubblePath; bubbleLayer.shadowPath = bubblePath
+        bubbleLayer.path = Self.bubblePath(in: cardRect, cornerRadius: 13, caretWidth: 14, caretHeight: 7)
 
         titleLabel.sizeToFit()
         subtitleLabel.sizeToFit()
