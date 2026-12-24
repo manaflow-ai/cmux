@@ -63,7 +63,7 @@ jobs:
           echo "$dir/linux-amd64" >> "$GITHUB_PATH"
 
       - name: Save helm archive cache
-        if: steps.helm_cache.outputs.cache-hit != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && steps.helm_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: ${{ runner.temp }}/helm-archive

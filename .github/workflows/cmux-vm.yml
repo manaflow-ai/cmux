@@ -2035,7 +2035,7 @@ jobs:
           "$dir/pscale" version
           echo "PSCALE_BIN=$dir/pscale" >> "$GITHUB_ENV"
       - name: Save pscale 0.349.0 archive cache
-        if: steps.pscale_cache.outputs.cache-hit != 'true'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && steps.pscale_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: ${{ runner.temp }}/pscale-archive
@@ -2348,7 +2348,7 @@ jobs:
           "$dir/pscale" version
           echo "PSCALE_BIN=$dir/pscale" >> "$GITHUB_ENV"
       - name: Save pscale 0.349.0 archive cache
-        if: steps.pscale_cache.outputs.cache-hit != 'true'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && steps.pscale_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: ${{ runner.temp }}/pscale-archive

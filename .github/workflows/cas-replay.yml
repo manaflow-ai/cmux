@@ -560,7 +560,7 @@ jobs:
           echo "$RUNNER_TEMP/7zip" >> "$GITHUB_PATH"
 
       - name: Save 7-Zip archive cache
-        if: steps.seen.outputs.cache-hit != 'true' && steps.sevenzip_cache.outputs.cache-hit != 'true'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && steps.seen.outputs.cache-hit != 'true' && steps.sevenzip_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: ${{ runner.temp }}/7zip-archive
