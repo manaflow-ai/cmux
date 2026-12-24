@@ -170,8 +170,11 @@ struct RemoteLayerAXElement {
         ((methods.accessibilityParent?() ?? nil) as? NSObject) ?? older(#selector(NSAccessibilityProtocol.accessibilityParent), "AXParent")
     }
     /// A table's are its header and the rows on show: reading a row makes its views, and a table may have thousands.
+    /// Asked through the protocol, whose rows are `[Any]`: `NSTableView`'s own Swift name types them
+    /// `[NSAccessibilityRow]`, and its `NSTableRow`s are not, so reading that array traps.
     var children: [NSObject]? {
-        if let table = object as? NSTableView, let rows = table.accessibilityVisibleRows() as? [NSObject] {
+        if object is NSTableView, let table = object as? any NSAccessibilityProtocol,
+           let rows = table.accessibilityVisibleRows() as? [NSObject] {
             return [table.accessibilityHeader() as? NSObject].compactMap(\.self) + rows
         }
         return ((methods.accessibilityChildren?() ?? nil) as? [NSObject])
