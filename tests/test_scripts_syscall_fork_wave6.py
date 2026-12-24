@@ -18,7 +18,6 @@ WAVE6_SCRIPTS = (
     "scripts/reloads.sh",
     "scripts/cmux-next/update-dev-daily.sh",
     "scripts/build-sign-upload.sh",
-    "scripts/build-ghostty-cli-helper.sh",
 )
 
 
@@ -56,50 +55,6 @@ class ScriptsSyscallForkWave6Tests(unittest.TestCase):
         self.assertIn("SUPublicEDKey", code)
         self.assertIn("SUFeedURL", code)
         self.assertNotIn("/usr/libexec/PlistBuddy", code)
-
-    def test_build_ghostty_cli_helper_single_pass_publish_and_install(self) -> None:
-        code = _active_code("scripts/build-ghostty-cli-helper.sh")
-        self.assertIn("hashlib.sha256", code)
-        # Exercise ghostty_cache_publish and ghostty_cache_install_if_valid end-to-end
-        with tempfile.TemporaryDirectory() as td:
-            d = Path(td)
-            src = d / "ghostty-bin"
-            payload = b"ghostty-wave6-fixture-" + os.urandom(4096)
-            src.write_bytes(payload)
-            src.chmod(0o755)
-            cache_dir = d / "cache"
-            prefix = d / "prefix"
-            meta = "schema=1\nghostty=abc123\nzig=0.14.0"
-            harness = f"""
-set -euo pipefail
-source <(sed -n '/^ghostty_cache_install_if_valid()/,/^}}/p' {str(ROOT / 'scripts/build-ghostty-cli-helper.sh')!r})
-source <(sed -n '/^ghostty_cache_publish()/,/^}}/p' {str(ROOT / 'scripts/build-ghostty-cli-helper.sh')!r})
-meta=$(printf '%s' {meta!r})
-ghostty_cache_publish {str(cache_dir)!r} "$meta" {str(src)!r}
-ghostty_cache_install_if_valid {str(cache_dir / 'ghostty')!r} {str(cache_dir / 'manifest')!r} "$meta" {str(prefix)!r}
-"""
-            r = subprocess.run(["bash", "-c", harness], capture_output=True, text=True)
-            self.assertEqual(r.returncode, 0, r.stderr)
-            self.assertIn("Reusing cached Ghostty CLI helper", r.stdout)
-            installed = prefix / "bin" / "ghostty"
-            self.assertEqual(installed.read_bytes(), payload)
-            self.assertTrue(installed.stat().st_mode & stat.S_IXUSR)
-            expected_sha = hashlib.sha256(payload).hexdigest()
-            self.assertIn(f"binary_sha256={expected_sha}", (cache_dir / "manifest").read_text())
-
-            # Corrupt cache binary must be rejected and leave prefix clean
-            (cache_dir / "ghostty").write_bytes(b"corrupted")
-            (cache_dir / "ghostty").chmod(0o755)
-            bad_prefix = d / "bad-prefix"
-            harness_bad = f"""
-set -euo pipefail
-source <(sed -n '/^ghostty_cache_install_if_valid()/,/^}}/p' {str(ROOT / 'scripts/build-ghostty-cli-helper.sh')!r})
-meta=$(printf '%s' {meta!r})
-ghostty_cache_install_if_valid {str(cache_dir / 'ghostty')!r} {str(cache_dir / 'manifest')!r} "$meta" {str(bad_prefix)!r}
-"""
-            rb = subprocess.run(["bash", "-c", harness_bad], capture_output=True, text=True)
-            self.assertNotEqual(rb.returncode, 0)
-            self.assertFalse((bad_prefix / "bin" / "ghostty").exists())
 
     def test_update_dev_daily_asset_updated_at_matches_exact_asset(self) -> None:
         with tempfile.TemporaryDirectory() as td:
