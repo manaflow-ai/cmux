@@ -207,11 +207,15 @@ impl BackedUpCookie {
             expires: (self.expires > 0.0).then_some(self.expires),
             secure: self.secure,
             http_only: self.http_only,
-            same_site_policy: match self.same_site.as_deref().map(str::to_lowercase).as_deref() {
-                Some("lax") => Some("lax"),
-                Some("strict") => Some("strict"),
-                _ => None,
-            },
+            same_site_policy: self.same_site.as_deref().and_then(|policy| {
+                if policy.eq_ignore_ascii_case("lax") {
+                    Some("lax")
+                } else if policy.eq_ignore_ascii_case("strict") {
+                    Some("strict")
+                } else {
+                    None
+                }
+            }),
         }
     }
 }
