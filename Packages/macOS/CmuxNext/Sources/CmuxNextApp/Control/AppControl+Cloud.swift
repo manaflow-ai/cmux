@@ -38,7 +38,6 @@ extension AppControl {
             .cloudRelay("cloud.automation", seconds: 30, disabledFeatures: { services.registry.disabledFeatures }, relay: CloudCLICall(cli: services.bundledCLI).automationRelay(signedIn: services.cloud.auth)),
             .cloudRelay("cloud.apps", seconds: 35, disabledFeatures: { services.registry.disabledFeatures }, relay: CloudCLICall(cli: services.bundledCLI).appsRelay(signedIn: services.cloud.auth)),
         ])
-        CaptureAuthControl().register(on: service?.router, remote: services.cmuxRemote.capture) { [weak services] prepare, leaseID, bundleID in if let leaseID, let bundleID, let auth = services?.cloud.auth { return await auth.captureAuthCleanup(phase: prepare ? .prepare : .cleanup, leaseID: leaseID, requestedBundleIdentifier: bundleID) }; return CaptureAuthCleanupResult.failure(.invalidLease) }
         registerCloudEnvironmentMethods(services)
         registerVMAgentKeyMethods(services)
         // `cmux auth token` (cmux-platform#111) and `cmux auth handoff`: methods in CmuxNextControl, Cloud calls in CmuxNextCloud and cmux-tui.
@@ -55,6 +54,7 @@ extension AppControl {
         // Tagged DEV builds only (debug.* methods; a release build registers
         // none, and ControlRouter drops them too).
         #if DEBUG || CMUX_BENCH_HOOKS
+        CaptureAuthControl().register(on: service?.router, remote: services.cmuxRemote.capture) { [weak services] prepare, leaseID, bundleID in if let leaseID, let bundleID, let auth = services?.cloud.auth { return await auth.captureAuthCleanup(phase: prepare ? .prepare : .cleanup, leaseID: leaseID, requestedBundleIdentifier: bundleID) }; return CaptureAuthCleanupResult.failure(.invalidLease) }
         service?.router.register([
             // Ends the Cloud session here without the app's sign-out (as an
             // expired or remote sign-out does), for the link's GUI proof.
