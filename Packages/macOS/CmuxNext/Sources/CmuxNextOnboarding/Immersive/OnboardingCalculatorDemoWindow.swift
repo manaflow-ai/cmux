@@ -6,7 +6,7 @@ import QuartzCore
 /// Pixel-faithful macOS Tahoe Dark Calculator floating demo window for Beat 3 (`@computer-use`),
 /// driven by the shared `AgentCursorKite` (`CmuxAgentCursorKit`) pointer used by Browser Use and
 /// desktop Computer Use, with critically damped CoreAnimation motion, click ripples,
-/// tactile key presses, live readout updates, and synced `mouse-click.wav` SFX. Completely
+/// tactile key presses, live readout updates, and synced `mouse-click.m4a` SFX. Completely
 /// self-contained (zero real OS permissions or real Calculator.app side effects).
 @MainActor
 final class OnboardingCalculatorDemoController {
