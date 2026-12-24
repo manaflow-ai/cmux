@@ -59,9 +59,26 @@ elif [[ "$SPARKLE_VERSION" == "2.8.1" ]]; then
   # path (hq#13299). A missing, unwritable or mismatched cache just downloads again.
   cache_dir="${SPARKLE_TOOLS_CACHE_DIR:-${HOME:-/nonexistent}/Library/Caches/cmux-ci/sparkle}"
   cached="$cache_dir/Sparkle-${SPARKLE_VERSION}-${SPARKLE_281_TARBALL_SHA256:0:16}.tar.xz"
+  sparkle_sha256() {
+    python3 -I - "$1" <<'PY'
+import hashlib, sys
+h = hashlib.sha256()
+with open(sys.argv[1], "rb") as f:
+    for chunk in iter(lambda: f.read(1048576), b""):
+        h.update(chunk)
+print(h.hexdigest())
+PY
+  }
+  sparkle_cow_cp() {
+    if [[ "${OSTYPE:-}" == darwin* ]]; then
+      /bin/cp -c "$1" "$2" 2>/dev/null || cp "$1" "$2"
+    else
+      cp "$1" "$2"
+    fi
+  }
   # Verify the exact private snapshot that tar will extract.
-  if [[ -f "$cached" ]] && cp "$cached" "$tarball" &&
-    [[ "$(shasum -a 256 "$tarball" | awk '{print $1}')" == "$SPARKLE_281_TARBALL_SHA256" ]]; then
+  if [[ -f "$cached" ]] && sparkle_cow_cp "$cached" "$tarball" &&
+    [[ "$(sparkle_sha256 "$tarball")" == "$SPARKLE_281_TARBALL_SHA256" ]]; then
     echo "Using cached Sparkle ${SPARKLE_VERSION} tools ($cached)"
   else
     echo "Downloading Sparkle ${SPARKLE_VERSION} tools..."
@@ -79,12 +96,12 @@ elif [[ "$SPARKLE_VERSION" == "2.8.1" ]]; then
       sparkle_download -H "Accept: application/octet-stream" \
         "https://api.github.com/repos/sparkle-project/Sparkle/releases/assets/${SPARKLE_281_ASSET_ID}"
     fi
-    actual_sha="$(shasum -a 256 "$tarball" | awk '{print $1}')"
+    actual_sha="$(sparkle_sha256 "$tarball")"
     if [[ "$actual_sha" != "$SPARKLE_281_TARBALL_SHA256" ]]; then
       echo "Sparkle ${SPARKLE_VERSION} tarball checksum mismatch: $actual_sha" >&2
       exit 1
     fi
-    if mkdir -p "$cache_dir" 2>/dev/null && cp "$tarball" "$cached.partial.$$" 2>/dev/null; then
+    if mkdir -p "$cache_dir" 2>/dev/null && sparkle_cow_cp "$tarball" "$cached.partial.$$" 2>/dev/null; then
       mv -f "$cached.partial.$$" "$cached" 2>/dev/null || rm -f "$cached.partial.$$"
     fi
   fi
@@ -131,7 +148,12 @@ mkdir -p "$archives_dir"
 if [[ -n "$PREBUILD_ONLY_DIR" && -n "${SPARKLE_NEW_APP_DIR:-}" && -d "$SPARKLE_NEW_APP_DIR" && -f "$SPARKLE_NEW_APP_DIR/Contents/Info.plist" ]]; then
   : # prebuild_sparkle_deltas.sh clones SPARKLE_NEW_APP_DIR directly; DMG_PATH need not exist yet.
 else
-  cp "$DMG_PATH" "$archives_dir/$(basename "$DMG_PATH")"
+  new_dmg_dest="$archives_dir/${DMG_PATH##*/}"
+  if [[ "${OSTYPE:-}" == darwin* ]] && /bin/cp -c "$DMG_PATH" "$new_dmg_dest" 2>/dev/null; then
+    touch "$new_dmg_dest"
+  else
+    cp "$DMG_PATH" "$new_dmg_dest"
+  fi
 fi
 
 if [[ -n "$PREBUILD_ONLY_DIR" ]]; then
@@ -143,7 +165,7 @@ if [[ -n "$PREBUILD_ONLY_DIR" ]]; then
   previous_count=0
   for previous in "${SPARKLE_PREVIOUS_ARCHIVES_DIR:-/nonexistent}"/*.dmg; do
     [[ -f "$previous" ]] || continue
-    "${copy_previous_archive[@]}" "$previous" "$archives_dir/$(basename "$previous")"
+    "${copy_previous_archive[@]}" "$previous" "$archives_dir/${previous##*/}"
     previous_count=$((previous_count + 1))
   done
   if [[ "$previous_count" -gt 0 ]]; then
@@ -214,7 +236,7 @@ if [[ -n "${SPARKLE_PREVIOUS_ARCHIVES_DIR:-}" ]]; then
   previous_count=0
   for previous in "$SPARKLE_PREVIOUS_ARCHIVES_DIR"/*.dmg; do
     [[ -f "$previous" ]] || continue
-    "${copy_previous_archive[@]}" "$previous" "$archives_dir/$(basename "$previous")"
+    "${copy_previous_archive[@]}" "$previous" "$archives_dir/${previous##*/}"
     previous_count=$((previous_count + 1))
   done
   echo "Previous archives available for deltas: $previous_count"
