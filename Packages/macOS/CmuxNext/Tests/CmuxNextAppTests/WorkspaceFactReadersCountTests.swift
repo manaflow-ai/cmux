@@ -149,29 +149,30 @@ struct WorkspaceFactReadersCountTests {
     /// The totals over workspaces' items: an agent at work in any workspace holds, until the last one stops; a pass
     /// over the items (a workspace came or went) starts from them again.
     @Test func theKeepAwakeTotalsFollowEachWorkspacesChange() {
-        typealias Work = KeepAwakeService.WorkspaceWork
+        typealias Work = KeepAwakeWorkspaceWork
         typealias Change = ObservedItems<WorkspaceModel, Work>.Change
+        typealias Update = ObservedItemsFeed<WorkspaceModel, Work>.Update
         let command = KeepAwakeCommands.Command(sinceMs: 5, outputMs: nil, agent: false, terminal: true)
         let later = KeepAwakeCommands.Command(sinceMs: 9, outputMs: 12, agent: true, terminal: true)
         let idle = Work(agentsWorking: false, commands: [])
         let totals = KeepAwakeWorkTotals()
-        totals.apply(.items([idle, Work(agentsWorking: true, commands: []), Work(agentsWorking: false, commands: [later])]))
+        totals.apply(Update.items([idle, Work(agentsWorking: true, commands: []), Work(agentsWorking: false, commands: [later])]))
         #expect(totals.agentsWorking)
         #expect(totals.commands.commands == [later])
 
         // A second workspace works, and gets a command before the third's in the order.
-        totals.apply(.item(Change(position: 0, old: idle, new: Work(agentsWorking: true, commands: [command]))))
+        totals.apply(Update.item(Change(position: 0, old: idle, new: Work(agentsWorking: true, commands: [command]))))
         #expect(totals.commands.commands == [command, later])
         // The first of the two stops: one still works.
-        totals.apply(.item(Change(position: 1, old: Work(agentsWorking: true, commands: []), new: idle)))
+        totals.apply(Update.item(Change(position: 1, old: Work(agentsWorking: true, commands: []), new: idle)))
         #expect(totals.agentsWorking)
         // The last one stops, its command still runs.
         let revision = totals.commandsRevision
-        totals.apply(.item(Change(position: 0, old: Work(agentsWorking: true, commands: [command]), new: Work(agentsWorking: false, commands: [command]))))
+        totals.apply(Update.item(Change(position: 0, old: Work(agentsWorking: true, commands: [command]), new: Work(agentsWorking: false, commands: [command]))))
         #expect(!totals.agentsWorking)
         #expect(totals.commandsRevision == revision, "a change of the agents alone moved the commands")
         // A pass over the items: what they say now.
-        totals.apply(.items([Work(agentsWorking: true, commands: [])]))
+        totals.apply(Update.items([Work(agentsWorking: true, commands: [])]))
         #expect(totals.agentsWorking)
         #expect(totals.commands.commands.isEmpty)
         #expect(totals.commandsRevision != revision)
