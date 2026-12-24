@@ -74,6 +74,18 @@ class Qcow2ExportTest(unittest.TestCase):
         out = self.tmp / "cmux-vm-rootfs.qcow2"
         run("bash", str(SCRIPT), "--rootfs-tar", str(zst), "--out", str(out), "--size-mib", "16")
         self.check_sha256(out)
+
+        streamed = self.tmp / "cmux-vm-streamed.qcow2"
+        subprocess.run(
+            ["bash", str(SCRIPT), "--rootfs-tar", "-", "--decompress", "zst",
+             "--out", str(streamed), "--size-mib", "16"],
+            input=zst.read_bytes(), check=True, capture_output=True,
+        )
+        self.check_sha256(streamed)
+        streamed_raw = self.tmp / "streamed.raw"
+        run("qemu-img", "convert", "-f", "qcow2", "-O", "raw", str(streamed), str(streamed_raw))
+        self.assertEqual(run("debugfs", "-R", "cat /etc/hostname", str(streamed_raw)).stdout, "cmux-vm\n")
+
         raw = self.tmp / "back.raw"
         run("qemu-img", "convert", "-f", "qcow2", "-O", "raw", str(out), str(raw))
         self.assertEqual(run("debugfs", "-R", "cat /etc/hostname", str(raw)).stdout, "cmux-vm\n")
