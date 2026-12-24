@@ -18,12 +18,13 @@ public final class FileIconProvider {
     private static let maxPackageIcons = 128
 
     private var typeIcons: [String: NSImage] = [:]
-    private var packageIcons: [String: NSImage] = [:]
+    private let packageIcons = NSCache<NSString, NSImage>()
     private let thumbnails = NSCache<NSString, NSImage>()
     private var pending: [NSString: Task<(image: NSImage, cost: Int)?, Never>] = [:]
 
     /// Makes a provider. One per app is enough; panes share it.
     public init() {
+        packageIcons.countLimit = Self.maxPackageIcons
         thumbnails.countLimit = 2_000
         thumbnails.totalCostLimit = Self.maxThumbnailBytes
     }
@@ -87,11 +88,10 @@ public final class FileIconProvider {
 
     private func packageIcon(_ entry: FileEntry) -> NSImage {
         // Apps carry their own icons, so packages are looked up per item (rare in a folder).
-        let key = entry.url.path
-        if let cached = packageIcons[key] { return cached }
-        let image = NSWorkspace.shared.icon(forFile: key)
-        if packageIcons.count >= Self.maxPackageIcons { packageIcons.removeAll(keepingCapacity: true) }
-        packageIcons[key] = image
+        let key = entry.url.path as NSString
+        if let cached = packageIcons.object(forKey: key) { return cached }
+        let image = NSWorkspace.shared.icon(forFile: entry.url.path)
+        packageIcons.setObject(image, forKey: key)
         return image
     }
 

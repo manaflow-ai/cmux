@@ -1,4 +1,4 @@
-import CmuxNextFileGrid
+@testable import CmuxNextFileGrid
 import CoreGraphics
 import Foundation
 import Testing
@@ -78,7 +78,7 @@ nonisolated final class CountingGenerator: ThumbnailGenerating, @unchecked Senda
         let cache = ThumbnailCache(capacity: 100, maxBytes: 8_192, generator: CountingGenerator(pixelSide: 32))
         for index in 0..<10 { _ = await cache.thumbnail(for: Self.item("big-\(index).png"), side: 100, scale: 2) }
         #expect(await cache.count <= 2)
-        #expect(await cache.totalBytes <= 8_192)
+        #expect(await cache.bytes <= 8_192)
         #expect(await cache.cachedThumbnail(for: Self.item("big-9.png"), side: 100, scale: 2) != nil)
         #expect(await cache.cachedThumbnail(for: Self.item("big-0.png"), side: 100, scale: 2) == nil)
     }

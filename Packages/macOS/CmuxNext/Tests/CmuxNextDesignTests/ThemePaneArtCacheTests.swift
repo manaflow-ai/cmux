@@ -91,7 +91,7 @@ import Testing
         // Touch index 0 so index 1 becomes least recently used.
         #expect(store.cached(items[0]) != nil)
         #expect(await store.image(items[3]) != nil)
-        #expect(store.cachedImageCount == 3)
+        #expect(store.images.count == 3)
         #expect(store.cached(items[0]) != nil, "recently touched entry survives LRU eviction")
         #expect(store.cached(items[1]) == nil, "least recently used entry is evicted")
         #expect(store.cached(items[3]) != nil, "newly decoded entry stays cached")
@@ -101,8 +101,8 @@ import Testing
         for item in items {
             #expect(await tight.image(item) != nil)
         }
-        #expect(tight.cachedImageCount == 1)
-        #expect(tight.cachedImageBytes <= 16 * 1024)
+        #expect(tight.images.count == 1)
+        #expect(tight.totalImageBytes <= 16 * 1024)
         #expect(tight.cached(items[4]) != nil, "newest backdrop stays cached under byte ceiling")
     }
 }

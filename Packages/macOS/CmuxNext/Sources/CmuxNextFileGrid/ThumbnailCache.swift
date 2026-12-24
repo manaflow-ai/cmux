@@ -32,7 +32,7 @@ public actor ThumbnailCache {
     private let capacity: Int
     private let maxBytes: Int
     private var images: [Key: Entry] = [:]
-    private var bytes = 0
+    private(set) var bytes = 0
     private var renders: [Key: Task<CGImage?, Never>] = [:]
     private var durations: [String: TimeInterval?] = [:]
     private var clock: UInt64 = 0
@@ -116,9 +116,6 @@ public actor ThumbnailCache {
     /// The number of thumbnails held.
     public var count: Int { images.count }
 
-    /// Total pixel bytes of the thumbnails held.
-    public var totalBytes: Int { bytes }
-
     private func evictIfNeeded(keeping newest: Key) {
         guard images.count > capacity || (bytes > maxBytes && images.count > 1) else { return }
         let ordered = images.filter { $0.key != newest }.sorted { $0.value.used < $1.value.used }.map(\.key)
@@ -130,9 +127,11 @@ public actor ThumbnailCache {
             }
         }
         if bytes > maxBytes && images.count > 1 {
+            // Evict down to 7/8 of maxBytes so subsequent scrolling tiles do not re-sort on every miss.
+            let targetBytes = maxBytes - maxBytes / 8
             for key in ordered where images[key] != nil {
                 if let removed = images.removeValue(forKey: key) { bytes -= removed.bytes }
-                if bytes <= maxBytes || images.count <= 1 { break }
+                if bytes <= targetBytes || images.count <= 1 { break }
             }
         }
     }

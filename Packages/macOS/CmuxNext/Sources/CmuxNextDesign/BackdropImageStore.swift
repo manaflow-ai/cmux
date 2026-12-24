@@ -56,9 +56,9 @@ public final class BackdropImageStore {
     private let downloads: BackdropArtDownloads
     private let maxCachedImages: Int
     private let maxCachedBytes: Int
-    private var images: [Key: NSImage] = [:]
+    private(set) var images: [Key: NSImage] = [:]
     private var imageBytes: [Key: Int] = [:]
-    private var totalImageBytes = 0
+    private(set) var totalImageBytes = 0
     /// Least recently used cached backdrop keys first.
     private var recentKeys: [Key] = []
     /// The light field of each decoded image, read in its decode.
@@ -138,10 +138,6 @@ public final class BackdropImageStore {
         touch(key)
         return image
     }
-
-    /// Number of decoded backdrops and their total pixel bytes currently held (tests).
-    var cachedImageCount: Int { images.count }
-    var cachedImageBytes: Int { totalImageBytes }
 
     private func touch(_ key: Key) {
         if let index = recentKeys.firstIndex(of: key) { recentKeys.remove(at: index) }
