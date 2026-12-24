@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxMobileModel
 import SwiftUI
 import UIKit
 
@@ -71,6 +72,7 @@ struct TabBarProbe: View {
         /// "gone …": `press`, a finger is down on the bar; `held`, the bar is held
         /// (``TabBarHold/holds``); `lift`, how the last press ended; `lag` and `waited`, the last
         /// hide (``TabBarProbe/lastHide``).
+        /// Last, `listclock`: the Workspaces list holds its minute clock (``SurfaceMinuteClock``).
         private var state: String {
             guard let tabs, let window else { return "no-tab-bar" }
             let bar = tabs.tabBar
@@ -89,6 +91,7 @@ struct TabBarProbe: View {
                 + "frame=(\(Int(frame.minX)),\(Int(frame.minY)),\(Int(frame.width)),\(Int(frame.height))) "
                 + "press=\(watch?.hold.isPressed == true ? 1 : 0) held=\(watch?.hold.holds == true ? 1 : 0) lift=\(watch?.lastEnd ?? "-") "
                 + "lag=\(Self.lagText) waited=\(TabBarProbe.lastHide.map { $0.waited ? "1" : "0" } ?? "-")"
+                + " listclock=\(SurfaceMinuteClock.workspaces.isShowing ? 1 : 0)"
         }
 
         private static var lagText: String {

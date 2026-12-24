@@ -9,12 +9,16 @@
     "CmuxMobileWorkspacesTests/WorkspacesMinuteTickTests",
     "CmuxMobileWorkspacesTests/MacFolderPromptsTests"
   ],
-  "ui": [],
+  "ui": [
+    "WorkspacesListClockUITests"
+  ],
   "swift": [],
   "paths": [
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/MinuteClock.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesList.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesCollection.swift",
-    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/MacFolderBrowser.swift"
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/MacFolderBrowser.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ShellTabs.swift",
+    "cmux-next-ios/UITests/WorkspacesListClockUITests.swift"
   ]
 }
