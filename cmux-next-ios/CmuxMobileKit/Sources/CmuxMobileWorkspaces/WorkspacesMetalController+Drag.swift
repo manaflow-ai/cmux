@@ -51,8 +51,10 @@ extension WorkspacesMetalController: @preconcurrency ListDragDelegate {
             return nil
         }
         let finger = list?.engine.dragPointer?.y
-        var accepted = Self.resolve(proposal, over: over, drag: drag, list: rows, items: items,
-                                    sections: shownSections.map(\.id), finger: finger) { [weak self] id in self?.cellFrame(of: id) }
+        var accepted = holdSpan("resolve") {
+            Self.resolve(proposal, over: over, drag: drag, list: rows, items: items,
+                         sections: shownSections.map(\.id), finger: finger) { [weak self] id in self?.cellFrame(of: id) }
+        }
         // A place the Mac does not take (over a pinned group's header, Pinned's top level): no line, no highlight, and
         // letting go there puts the row back, as the UIKit list does (#87103 at c1275f71) and as on the Mac.
         if let gap = accepted?.gap, refuses(gap, &drag) { accepted = nil }
@@ -67,9 +69,11 @@ extension WorkspacesMetalController: @preconcurrency ListDragDelegate {
         let joins = accepted.flatMap { accepted in
             accepted.into ?? (drag.moves ? WorkspaceDropGapNaming.joinedHeader(accepted.gap, sections: shownSections, items: items) : nil)
         }
-        showJoined(joins)
+        holdSpan("showJoined") { showJoined(joins) }
         if let accepted, accepted.into == nil, drag.moves, let slot = accepted.slot {
-            showDropLine(rows: rows, at: slot, inner: accepted.gap.inner, own: ownIndex(of: drag) == slot ? drag.id : nil)
+            holdSpan("showDropLine") {
+                showDropLine(rows: rows, at: slot, inner: accepted.gap.inner, own: ownIndex(of: drag) == slot ? drag.id : nil)
+            }
         } else {
             clearDropLine()
         }
@@ -81,7 +85,7 @@ extension WorkspacesMetalController: @preconcurrency ListDragDelegate {
     private func refuses(_ gap: WorkspaceDropGap, _ drag: inout RowDrag) -> Bool {
         if drag.checked != gap {
             drag.checked = gap
-            drag.refused = actions?.refusesDrop?(drag.item, gap) == true
+            drag.refused = holdSpan("refusesDrop") { actions?.refusesDrop?(drag.item, gap) == true }
             if drag.refused { dragLog.debug("gap refused by the Mac's rules: \(String(describing: gap), privacy: .public)") }
         }
         return drag.refused
@@ -169,7 +173,12 @@ extension WorkspacesMetalController: @preconcurrency ListDragDelegate {
         if UIAccessibility.isReduceMotionEnabled {
             send()
         } else {
-            DispatchQueue.main.asyncAfter(deadline: .now() + Self.dropSendDelay) { send() }
+            // A run loop timer in the common modes: it fires while the list scrolls, and in a run loop spun from a
+            // main queue block (a test's turn), where a main queue block queued after the drop would not run.
+            let box = DropSend(send)
+            RunLoop.main.add(Timer(timeInterval: Self.dropSendDelay, repeats: false) { _ in
+                MainActor.assumeIsolated { box.send() }
+            }, forMode: .common)
         }
     }
 
@@ -309,4 +318,10 @@ extension WorkspacesMetalController: @preconcurrency ListDragDelegate {
 
 #if os(iOS)
 extension WorkspacesMetalController: WorkspacesRowDropHolding {}
+
+/// A drop's send, carried into the timer's closure.
+private final class DropSend: @unchecked Sendable {
+    let send: () -> Void
+    init(_ send: @escaping () -> Void) { self.send = send }
+}
 #endif

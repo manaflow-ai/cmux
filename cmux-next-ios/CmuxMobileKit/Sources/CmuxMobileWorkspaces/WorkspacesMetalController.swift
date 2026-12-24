@@ -297,6 +297,7 @@ final class WorkspacesMetalController: NSObject {
         observeClock()
         #if DEBUG
         WorkspacesMetalBenchSurface.register(self)
+        WorkspacesMetalDragHoldProbe.shared.install()
         #endif
         return container
     }
@@ -711,13 +712,20 @@ final class WorkspacesMetalController: NSObject {
         }
         frameWhy.drawn(frame)
         openTrace.drawn(frame)
+        if let list {
+            let stats = list.surface.stats
+            WorkspacesMetalDragHoldProbe.shared.drawn(steps: stats.lastSteps, cpuMs: stats.lastCpuMs,
+                                                      dragging: list.engine.isDragging)
+        }
         #endif
         releaseTapPress()
-        realizeNearRows()
+        holdSpan("realizeNearRows") { realizeNearRows() }
         if let list {
-            animations.place(frame, lineFont: presenter.type(list.engine.appearance.contentSizeCategory).subheadline)
+            holdSpan("animations.place") {
+                animations.place(frame, lineFont: presenter.type(list.engine.appearance.contentSizeCategory).subheadline)
+            }
         }
-        positionHosted(frame)
+        holdSpan("positionHosted") { positionHosted(frame) }
         swipeFrameDrawn(frame)
         runScrollCompletions()
     }
