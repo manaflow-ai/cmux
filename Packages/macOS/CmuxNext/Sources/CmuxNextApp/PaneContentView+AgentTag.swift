@@ -13,7 +13,7 @@ extension PaneContentView {
     func observeAgentTag(_ model: TabStripModel) -> Task<Void, Never> {
         addSubview(agentTag) // the corner controls (layoutAgentTag); the zoom indicator joins above it at the first zoom
         return Task { [weak self] in
-            for await presence in ObservationStream({ model.tabs.first { $0.id == model.selectedID }?.presence }) {
+            for await presence in ObservationStream({ model.selectedPresence }) {
                 self?.agentTag.configure(presence)
                 self?.needsLayout = true
             }
