@@ -685,4 +685,50 @@ mod tests {
         drop(held);
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// A symlink alias to a live daemon's socket (for example `/tmp/...` vs `/private/tmp/...` on
+    /// macOS) must still be recognized as held by that daemon's lock so another process cannot
+    /// unlink it from under the holder.
+    #[test]
+    fn socket_held_by_other_recognizes_symlinked_socket_alias() {
+        use std::os::unix::io::AsRawFd;
+
+        let root = std::env::temp_dir().join(format!(
+            "acpmux-lock-alias-{}-{}",
+            std::process::id(),
+            uuid::Uuid::now_v7()
+        ));
+        let real_dir = root.join("real");
+        let alias_dir = root.join("alias");
+        let other_dir = root.join("other");
+        std::fs::create_dir_all(&real_dir).unwrap();
+        std::fs::create_dir_all(&other_dir).unwrap();
+        std::os::unix::fs::symlink(&real_dir, &alias_dir).unwrap();
+
+        let canonical_real_dir = std::fs::canonicalize(&real_dir).unwrap();
+        let real_socket = canonical_real_dir.join("acpmux.sock");
+        let alias_socket = alias_dir.join("acpmux.sock");
+        let cross_dir_alias = other_dir.join("alias.sock");
+        std::fs::write(&real_socket, b"").unwrap();
+        std::os::unix::fs::symlink(&real_socket, &cross_dir_alias).unwrap();
+
+        let lock = real_dir.join("daemon.lock");
+        let holder = crate::config::private_state_rw(&lock).unwrap();
+        // SAFETY: exclusive flock on a descriptor this test owns and drops below.
+        assert_eq!(unsafe { libc::flock(holder.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) }, 0);
+        let other_pid = std::process::id().wrapping_add(1).max(1);
+        std::fs::write(&lock, format!("{other_pid}\n{}\n", real_socket.display())).unwrap();
+
+        let via_alias_dir = socket_held_by_other(&alias_socket);
+        let via_cross_dir = socket_held_by_other(&cross_dir_alias);
+        // SAFETY: releases the test's exclusive flock before cleanup.
+        unsafe { libc::flock(holder.as_raw_fd(), libc::LOCK_UN) };
+        drop(holder);
+        let after_unlock = socket_held_by_other(&alias_socket);
+        let _ = std::fs::remove_dir_all(&root);
+
+        assert_eq!(via_alias_dir, Some(other_pid));
+        assert_eq!(via_cross_dir, Some(other_pid));
+        assert_eq!(after_unlock, None);
+    }
 }
