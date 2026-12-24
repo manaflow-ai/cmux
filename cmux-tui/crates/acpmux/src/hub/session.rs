@@ -123,7 +123,7 @@ pub struct Session {
     /// Records kept while a restore owned this chat that the store refused when it ended: they
     /// go in first, in order, at the next append (`restore_writer.rs`). Taken under
     /// `append_lock`.
-    pub(super) unparked: StdMutex<Vec<super::restore_writer::Parked>>,
+    pub(super) unparked: StdMutex<std::collections::VecDeque<super::restore_writer::Parked>>,
     /// Records kept here that a drain stored in the journal before a flush of it succeeded:
     /// every write of the kept list on disk holds them until one does, or a crash could lose a
     /// record from both (review of #37284 at 23e76b07, F1). Taken under `append_lock`.

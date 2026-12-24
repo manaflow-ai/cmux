@@ -45,8 +45,10 @@ nonisolated enum AgentPaneImageCopies {
 
     /// `name` as one plain file name without its extension (no folders, no leading dot, no control
     /// or format characters, at most ``maximumNameBytes``); `fallback` when nothing readable is left.
+    static let extensionRegex = try? NSRegularExpression(pattern: "\\.[A-Za-z0-9]{1,5}$")
+
     static func baseName(_ name: String, fallback: String = "Image") -> String {
-        var base = name.replacingOccurrences(of: "\\.[A-Za-z0-9]{1,5}$", with: "", options: .regularExpression)
+        var base = extensionRegex?.stringByReplacingMatches(in: name, range: NSRange(name.startIndex..., in: name), withTemplate: "") ?? name
         var scalars = String.UnicodeScalarView()
         for scalar in base.unicodeScalars where scalar.properties.generalCategory != .format {
             scalars.append(CharacterSet.controlCharacters.contains(scalar) || "/:\\".unicodeScalars.contains(scalar) ? "-" : scalar)

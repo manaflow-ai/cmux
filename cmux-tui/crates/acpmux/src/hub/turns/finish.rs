@@ -688,6 +688,7 @@ impl Hub {
         // Where the next daemon's adoption of its host reads the log from (`hosts/checkpoint.rs`).
         self.checkpoint_at_turn_end(session, child);
         self.advance_restore_point_at_turn_end(session);
+        self.check_antigravity_rss_recycle(session, child);
         self.send_offer_result(session);
         self.lane_turn_ended(session, true, turn);
         self.inbox_turn_ended(session, true);

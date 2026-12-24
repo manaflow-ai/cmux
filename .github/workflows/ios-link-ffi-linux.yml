@@ -59,6 +59,11 @@ jobs:
       # Fixed checkout-independent CARGO_HOME so R2 Cargo dependency caches hit across all elastic slots (w1..w32)
       # and container runners without PathToSourceChanged invalidations.
       IOS_FFI_CARGO_HOME: /var/tmp/cmux-ios-ffi-cargo-home
+      # Pass safe.directory via env instead of `git config --global` to avoid
+      # /home/runner/.gitconfig.lock contention across packed elastic workers.
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: safe.directory
+      GIT_CONFIG_VALUE_0: "*"
     steps:
       # The input key below reads the commit through git; without git in the container, checkout downloads a tarball.
       - name: Install git (the input key reads the commit)
@@ -72,7 +77,6 @@ jobs:
             # the step's 4 minutes (tests/test_ci_workflow_apt_mirror_sync.py); apt-retry.sh finishes dpkg first too.
             for try in 1 2; do timeout 40 sudo -n apt-get update -qq -o Acquire::Retries=3 -o Acquire::http::Timeout=20 && timeout 40 sudo -n apt-get install -y -qq --no-install-recommends -o Acquire::Retries=3 -o Acquire::http::Timeout=20 git ca-certificates && break; [ "$try" = 2 ] || { timeout 60 sudo -n dpkg --configure -a || true; sleep 10; }; done >/dev/null 2>&1 || true
           fi
-          git config --global --add safe.directory '*' 2>/dev/null || true
 
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -283,6 +287,11 @@ jobs:
       CARGO_INCREMENTAL: "0"
       CI_CACHE_R2_BUCKET: cmux-ci-cache-next
       IOS_FFI_CARGO_HOME: /var/tmp/cmux-ios-ffi-cargo-home
+      # Pass safe.directory via env instead of `git config --global` to avoid
+      # /home/runner/.gitconfig.lock contention across packed elastic workers.
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: safe.directory
+      GIT_CONFIG_VALUE_0: "*"
     steps:
       # The input key below reads the commit through git; without git in the container, checkout downloads a tarball.
       - name: Install git (the input key reads the commit)
@@ -296,7 +305,6 @@ jobs:
             # the step's 4 minutes (tests/test_ci_workflow_apt_mirror_sync.py); apt-retry.sh finishes dpkg first too.
             for try in 1 2; do timeout 40 sudo -n apt-get update -qq -o Acquire::Retries=3 -o Acquire::http::Timeout=20 && timeout 40 sudo -n apt-get install -y -qq --no-install-recommends -o Acquire::Retries=3 -o Acquire::http::Timeout=20 git ca-certificates && break; [ "$try" = 2 ] || { timeout 60 sudo -n dpkg --configure -a || true; sleep 10; }; done >/dev/null 2>&1 || true
           fi
-          git config --global --add safe.directory '*' 2>/dev/null || true
 
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -424,7 +432,6 @@ jobs:
           SKEW_LOG_DIR: ${{ runner.temp }}/pair-skew-logs
           CARGO_TARGET_DIR: ${{ github.workspace }}/cmux-next-ios/rust/target-pair-skew
         run: |
-          git config --global --add safe.directory '*'
           scripts/ci/mobile-pair-skew.sh .nightly-tree .
 
       - name: Strip workspace crates before R2 target save

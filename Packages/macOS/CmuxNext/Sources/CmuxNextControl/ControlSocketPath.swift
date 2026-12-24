@@ -124,10 +124,12 @@ public struct ControlSocketPath: Sendable {
         return nil
     }
 
+    private static let nonSlugRegex = try? NSRegularExpression(pattern: "[^a-z0-9]+")
+
     public func sanitize(_ raw: String) -> String? {
-        let slug = raw.lowercased()
-            .replacingOccurrences(of: "[^a-z0-9]+", with: "-", options: .regularExpression)
-            .trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+        let lowered = raw.lowercased()
+        let replaced = Self.nonSlugRegex?.stringByReplacingMatches(in: lowered, range: NSRange(lowered.startIndex..., in: lowered), withTemplate: "-") ?? lowered
+        let slug = replaced.trimmingCharacters(in: CharacterSet(charactersIn: "-"))
         return slug.isEmpty ? nil : slug
     }
 

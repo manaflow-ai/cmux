@@ -97,7 +97,7 @@ flate2 = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 sha2 = { workspace = true, optional = true }
-tar = { workspace = true, optional = true }
+tar = { version = "0.4", default-features = false, optional = true }
 zstd = { workspace = true, optional = true }
 
 [dev-dependencies]
@@ -106,7 +106,7 @@ blake3 = "1"
 ring.workspace = true
 tempfile = "3"
 sha2.workspace = true
-tar.workspace = true
+tar = { version = "0.4", default-features = false }
 flate2.workspace = true
 
 [target.'cfg(unix)'.dev-dependencies]

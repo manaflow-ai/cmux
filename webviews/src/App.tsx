@@ -1,3 +1,4 @@
+import { observeElementResize } from "./ui/sharedResizeObserver";
 import { CodeView, WorkerPoolContextProvider, type CodeViewHandle } from "@pierre/diffs/react";
 import type { SelectedLineRange } from "@pierre/diffs";
 import {
@@ -189,12 +190,10 @@ export function App({ config, initialStatus }: ConfigProps) {
   // The viewer's width, which decides whether a split diff fits.
   useEffect(() => {
     const viewer = viewerRef.current;
-    if (!viewer || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(([entry]) =>
+    if (!viewer) return;
+    return observeElementResize(viewer, (entry) =>
       dispatch({ type: "set-viewer-width", width: Math.round(entry?.contentRect.width ?? 0) }),
     );
-    observer.observe(viewer);
-    return () => observer.disconnect();
   }, []);
   useDiffLanguageChanges(dispatch);
   const workerPoolOptions = createDiffWorkerPoolOptions();

@@ -80,80 +80,48 @@ final class RemoteLayerAccessibility {
     /// (VoiceOver sets it on the app it reads). Without it an `NSHostingView` has no accessibility children in its own
     /// process: the tree cmux mirrors, and `cmux helper tree` prints, was one empty group for every SwiftUI helper.
     static func enableClientAccessibility(_ app: NSApplication) {
-        // crash-allow: NSApplication implements accessibilitySetValue:forAttribute: (AppKit's NSAccessibility methods);
-        // asked through the runtime because the Swift name is deprecated. Skipped if it ever goes.
-        let setter = NSSelectorFromString("accessibilitySetValue:forAttribute:")
+        // AppKit's NSAccessibility method, by a name of ours because the Swift one is deprecated. Skipped if it ever goes.
+        let setter = #selector(RemoteLayerAccessibilityMethods.setAccessibility(_:attribute:))
         guard app.responds(to: setter) else { return }
         _ = app.perform(setter, with: NSNumber(value: true), with: "AXEnhancedUserInterface")
     }
 }
 
+/// The accessibility method ``RemoteLayerAccessibility/enableClientAccessibility(_:)`` asks for, declared so its
+/// selector is taken with `#selector`. Nothing conforms: the app is asked `responds(to:)` first.
+@objc protocol RemoteLayerAccessibilityMethods {
+    @objc(accessibilitySetValue:forAttribute:) func setAccessibility(_ value: Any?, attribute: String)
+}
+
 /// An accessibility element read by its methods. AppKit's views and cells declare `NSAccessibilityProtocol`;
 /// SwiftUI's nodes (`SwiftUI.AccessibilityNode`, every SwiftUI control but a text field) implement the same methods
-/// without declaring it, so a cast to the protocol missed them all. Those are read by key-value coding of the same
-/// methods, each only when the object implements it.
+/// without declaring it, so a cast to the protocol missed them all. `methods` calls each with the type AppKit declares
+/// for it, and only when the object implements it.
 @MainActor
 struct RemoteLayerAXElement {
     let object: NSObject
-    private let typed: (any NSAccessibilityProtocol)?
+    private var methods: AnyObject { object }
 
     init?(_ object: NSObject) {
-        typed = object as? any NSAccessibilityProtocol
-        guard typed != nil || object.responds(to: #selector(NSAccessibilityProtocol.accessibilityRole)) else { return nil }
+        guard object.responds(to: #selector(NSAccessibilityProtocol.accessibilityRole)) else { return nil }
         self.object = object
     }
 
-    /// The method's result, boxed as key-value coding boxes it, or nil when the object does not implement it.
-    private func read(_ selector: Selector) -> Any? {
-        guard object.responds(to: selector) else { return nil }
-        // crash-allow: key-value coding of a getter the object implements (checked just above) does not raise
-        return object.value(forKey: NSStringFromSelector(selector))
-    }
-
-    var isElement: Bool {
-        if let typed { return typed.isAccessibilityElement() }
-        return read(#selector(NSAccessibilityProtocol.isAccessibilityElement)) as? Bool ?? false
-    }
-    var role: String? {
-        if let typed { return typed.accessibilityRole()?.rawValue }
-        return read(#selector(NSAccessibilityProtocol.accessibilityRole)) as? String
-    }
-    var subrole: String? {
-        if let typed { return typed.accessibilitySubrole()?.rawValue }
-        return read(#selector(NSAccessibilityProtocol.accessibilitySubrole)) as? String
-    }
-    var help: String? {
-        if let typed { return typed.accessibilityHelp() }
-        return read(#selector(NSAccessibilityProtocol.accessibilityHelp)) as? String
-    }
-    var frame: NSRect {
-        if let typed { return typed.accessibilityFrame() }
-        return (read(#selector(NSAccessibilityElementProtocol.accessibilityFrame)) as? NSValue)?.rectValue ?? .zero
-    }
-    var isEnabled: Bool {
-        if let typed { return typed.isAccessibilityEnabled() }
-        return read(#selector(NSAccessibilityProtocol.isAccessibilityEnabled)) as? Bool ?? true
-    }
-    var isFocused: Bool {
-        if let typed { return typed.isAccessibilityFocused() }
-        return read(#selector(NSAccessibilityProtocol.isAccessibilityFocused)) as? Bool ?? false
-    }
-    var children: [NSObject]? {
-        if let typed { return typed.accessibilityChildren() as? [NSObject] }
-        return read(#selector(NSAccessibilityProtocol.accessibilityChildren)) as? [NSObject]
-    }
+    var isElement: Bool { methods.isAccessibilityElement?() ?? false }
+    var role: String? { (methods.accessibilityRole?() ?? nil)?.rawValue }
+    var subrole: String? { (methods.accessibilitySubrole?() ?? nil)?.rawValue }
+    var help: String? { methods.accessibilityHelp?() ?? nil }
+    var frame: NSRect { methods.accessibilityFrame?() ?? .zero }
+    var isEnabled: Bool { methods.isAccessibilityEnabled?() ?? true }
+    var isFocused: Bool { methods.isAccessibilityFocused?() ?? false }
+    var children: [NSObject]? { (methods.accessibilityChildren?() ?? nil) as? [NSObject] }
 
     /// Its label, else its title, else its placeholder. A button that shows a title beside an image is named by the
     /// title when its label only describes the image: AppKit labels `NSButton(title: "Add Circle", image: circle)` with
     /// the symbol's description ("Circle"), so the words a person sees were missing from the tree (the pane app
     /// campaign's 10-appkit-port).
     var label: String {
-        let candidates: [String?] = if let typed {
-            [typed.accessibilityLabel(), typed.accessibilityTitle(), typed.accessibilityPlaceholderValue()]
-        } else {
-            [read(#selector(NSAccessibilityProtocol.accessibilityLabel)) as? String, read(#selector(NSAccessibilityProtocol.accessibilityTitle)) as? String,
-             read(#selector(NSAccessibilityProtocol.accessibilityPlaceholderValue)) as? String]
-        }
+        let candidates = [methods.accessibilityLabel?() ?? nil, methods.accessibilityTitle?() ?? nil, methods.accessibilityPlaceholderValue?() ?? nil]
         let label = candidates.compactMap { $0 }.first { !$0.isEmpty } ?? ""
         return Self.shownTitle(of: object, labelled: label) ?? label
     }
@@ -177,7 +145,7 @@ struct RemoteLayerAXElement {
     }
 
     var value: String {
-        let raw: Any? = if let typed { typed.accessibilityValue() } else { read(#selector(NSAccessibilityProtocol.accessibilityValue)) }
+        let raw: Any? = methods.accessibilityValue?() ?? nil
         return switch raw {
         case let string as String: string
         case let number as NSNumber: number.stringValue
@@ -192,14 +160,7 @@ struct RemoteLayerAXElement {
         _ = object.perform(selector)
     }
 
-    func focus() {
-        if let typed {
-            typed.setAccessibilityFocused(true)
-        } else if object.responds(to: #selector(NSAccessibilityProtocol.setAccessibilityFocused(_:))) {
-            // crash-allow: key-value coding of a setter the object implements (checked just above) does not raise
-            object.setValue(true, forKey: "accessibilityFocused")
-        }
-    }
+    func focus() { methods.setAccessibilityFocused?(true) }
 }
 
 /// A drag cmux forwards: the helper's view under the point gets `draggingEntered`, `draggingUpdated`, `draggingExited`
