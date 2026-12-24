@@ -8,6 +8,7 @@ import CmuxNextIcons
 /// thread.
 @MainActor
 final class ExtensionIconCache {
+    private static let maxImages = 128
     private var images: [String: NSImage] = [:]
     private let side: CGFloat
     /// Files read (a test seam: a second open reads none).
@@ -29,7 +30,10 @@ final class ExtensionIconCache {
             return png.flatMap(NSImage.init(data:))
         }()
         let image = decoded.map(downsampled) ?? fallback(name: info.name)
-        if let path = info.iconPath, decoded != nil { images[path] = image }
+        if let path = info.iconPath, decoded != nil {
+            if images.count >= Self.maxImages { images.removeAll(keepingCapacity: true) }
+            images[path] = image
+        }
         return image
     }
 

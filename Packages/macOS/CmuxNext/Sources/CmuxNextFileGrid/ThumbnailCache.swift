@@ -25,11 +25,14 @@ public actor ThumbnailCache {
     private struct Entry {
         var image: CGImage?
         var used: UInt64
+        var bytes: Int
     }
 
     private let generator: any ThumbnailGenerating
     private let capacity: Int
+    private let maxBytes: Int
     private var images: [Key: Entry] = [:]
+    private var bytes = 0
     private var renders: [Key: Task<CGImage?, Never>] = [:]
     private var durations: [String: TimeInterval?] = [:]
     private var clock: UInt64 = 0
@@ -40,9 +43,11 @@ public actor ThumbnailCache {
     ///
     /// - Parameters:
     ///   - capacity: thumbnails kept (default 600, about four screens of large tiles).
+    ///   - maxBytes: pixel-byte ceiling for cached thumbnails (default 128 MiB).
     ///   - generator: what draws them (default Quick Look).
-    public init(capacity: Int = 600, generator: any ThumbnailGenerating = QuickLookThumbnailGenerator()) {
+    public init(capacity: Int = 600, maxBytes: Int = 128 * 1024 * 1024, generator: any ThumbnailGenerating = QuickLookThumbnailGenerator()) {
         self.capacity = max(1, capacity)
+        self.maxBytes = max(1, maxBytes)
         self.generator = generator
     }
 
@@ -69,8 +74,11 @@ public actor ThumbnailCache {
         let image = await render.value
         renders[key] = nil
         clock += 1
-        images[key] = Entry(image: image, used: clock)
-        evictIfNeeded()
+        let entryBytes = image.map { $0.bytesPerRow * $0.height } ?? 0
+        if let existing = images[key] { bytes -= existing.bytes }
+        images[key] = Entry(image: image, used: clock, bytes: entryBytes)
+        bytes += entryBytes
+        evictIfNeeded(keeping: key)
         return image
     }
 
@@ -101,17 +109,31 @@ public actor ThumbnailCache {
     /// Drops every cached thumbnail (memory pressure).
     public func removeAll() {
         images.removeAll()
+        bytes = 0
         durations.removeAll()
     }
 
     /// The number of thumbnails held.
     public var count: Int { images.count }
 
-    private func evictIfNeeded() {
-        guard images.count > capacity else { return }
-        // Drop the oldest eighth at once so a scroll does not evict one per render.
-        let drop = max(1, images.count - capacity + capacity / 8)
-        let oldest = images.sorted { $0.value.used < $1.value.used }.prefix(drop).map(\.key)
-        for key in oldest { images[key] = nil }
+    /// Total pixel bytes of the thumbnails held.
+    public var totalBytes: Int { bytes }
+
+    private func evictIfNeeded(keeping newest: Key) {
+        guard images.count > capacity || (bytes > maxBytes && images.count > 1) else { return }
+        let ordered = images.filter { $0.key != newest }.sorted { $0.value.used < $1.value.used }.map(\.key)
+        if images.count > capacity {
+            // Drop the oldest eighth at once so a scroll does not evict one per render.
+            let drop = max(1, images.count - capacity + capacity / 8)
+            for key in ordered.prefix(drop) {
+                if let removed = images.removeValue(forKey: key) { bytes -= removed.bytes }
+            }
+        }
+        if bytes > maxBytes && images.count > 1 {
+            for key in ordered where images[key] != nil {
+                if let removed = images.removeValue(forKey: key) { bytes -= removed.bytes }
+                if bytes <= maxBytes || images.count <= 1 { break }
+            }
+        }
     }
 }

@@ -47,9 +47,20 @@ public final class BackdropImageStore {
     /// Texture passes run (tests).
     private(set) var renderCount = 0
 
+    /// Default cap on decoded backdrops kept in RAM simultaneously.
+    public nonisolated static let defaultMaxCachedImages = 16
+    /// Default pixel-byte ceiling on decoded backdrops kept in RAM simultaneously (256 MiB).
+    public nonisolated static let defaultMaxCachedBytes = 256 * 1024 * 1024
+
     /// Fetches the full image of art that does not ship in the app.
     private let downloads: BackdropArtDownloads
+    private let maxCachedImages: Int
+    private let maxCachedBytes: Int
     private var images: [Key: NSImage] = [:]
+    private var imageBytes: [Key: Int] = [:]
+    private var totalImageBytes = 0
+    /// Least recently used cached backdrop keys first.
+    private var recentKeys: [Key] = []
     /// The light field of each decoded image, read in its decode.
     private var lightFields: [Key: WallpaperLightField] = [:]
     private var loads: [Key: Task<Decoded?, Never>] = [:]
@@ -101,10 +112,13 @@ public final class BackdropImageStore {
     ///   - desktop: The desktop picture the Desktop Wallpaper art and the tint follow; by default
     ///     one that keeps no color between launches and stays inert until started.
     public init(maxPixelSize: Int? = nil, snapshots: URL? = nil, downloads: BackdropArtDownloads = .shared,
-                desktop: DesktopWallpaperWatch? = nil) {
+                desktop: DesktopWallpaperWatch? = nil, maxCachedImages: Int = defaultMaxCachedImages,
+                maxCachedBytes: Int = defaultMaxCachedBytes) {
         self.maxPixelSize = max(maxPixelSize ?? Self.screenPixelSize(), 64)
         self.snapshots = snapshots
         self.downloads = downloads
+        self.maxCachedImages = max(1, maxCachedImages)
+        self.maxCachedBytes = max(1, maxCachedBytes)
         self.desktop = desktop ?? .live(defaults: nil)
         self.desktop.light = light
     }
@@ -119,7 +133,35 @@ public final class BackdropImageStore {
     /// appearance), or nil until it has loaded.
     /// - Parameter desktop: Whether it is drawn for the Desktop Wallpaper (its own entry).
     func cached(_ selection: BackdropSelection, texture: BackdropTexture = .default, dark: Bool = false, desktop: Bool = false) -> NSImage? {
-        images[Key(id: selection.variantID(dark: dark), texture: texture, desktop: desktop)]
+        let key = Key(id: selection.variantID(dark: dark), texture: texture, desktop: desktop)
+        guard let image = images[key] else { return nil }
+        touch(key)
+        return image
+    }
+
+    /// Number of decoded backdrops and their total pixel bytes currently held (tests).
+    var cachedImageCount: Int { images.count }
+    var cachedImageBytes: Int { totalImageBytes }
+
+    private func touch(_ key: Key) {
+        if let index = recentKeys.firstIndex(of: key) { recentKeys.remove(at: index) }
+        recentKeys.append(key)
+    }
+
+    private func store(_ image: NSImage, bytes: Int, light: WallpaperLightField?, for key: Key) {
+        if images[key] != nil { totalImageBytes -= imageBytes[key] ?? 0 }
+        images[key] = image
+        imageBytes[key] = bytes
+        totalImageBytes += bytes
+        lightFields[key] = light
+        touch(key)
+        while (images.count > maxCachedImages || totalImageBytes > maxCachedBytes) && images.count > 1,
+              let oldestIndex = recentKeys.firstIndex(where: { $0 != key }) {
+            let oldest = recentKeys.remove(at: oldestIndex)
+            images.removeValue(forKey: oldest)
+            lightFields.removeValue(forKey: oldest)
+            totalImageBytes -= imageBytes.removeValue(forKey: oldest) ?? 0
+        }
     }
 
     /// The light field of `image`, one this store decoded (nil for a preview, which has none).
@@ -148,8 +190,12 @@ public final class BackdropImageStore {
     func forgetDesktopPicture(olderThan generation: Int) {
         guard generation > desktopGeneration else { return }
         desktopGeneration = generation
-        images = images.filter { !$0.key.isDesktop }
-        lightFields = lightFields.filter { !$0.key.isDesktop }
+        for key in images.keys where key.isDesktop {
+            images.removeValue(forKey: key)
+            lightFields.removeValue(forKey: key)
+            totalImageBytes -= imageBytes.removeValue(forKey: key) ?? 0
+        }
+        recentKeys.removeAll(where: \.isDesktop)
         let retired = loads.filter { $0.key.isDesktop }.map(\.value)
         loads = loads.filter { !$0.key.isDesktop }
         guard !retired.isEmpty else { return }
@@ -188,18 +234,18 @@ public final class BackdropImageStore {
         // Light and Dark loads the side the appearance shows, under that side's own key.
         let selection = selection.resolved(dark: dark)
         let key = Key(id: selection.variantID(dark: dark), texture: texture, desktop: desktop)
-        if let image = images[key] { return image }
+        if let image = images[key] { touch(key); return image }
         if case .art(let art) = selection, art.imageURL == nil {
             // Not bundled and not downloaded yet: fetch it once, then decode as usual.
             guard await downloads.file(for: art) != nil else { return nil }
-            if let image = images[key] { return image }
+            if let image = images[key] { touch(key); return image }
         }
         // Every caller waits on the newest chain until none is newer (the desktop can move on
         // again while it waits); the first to resume starts the decode, the rest join it below.
         while key.isDesktop, loads[key] == nil, let retired = retiredDesktopLoads {
             await retired.value
             guard !Task.isCancelled else { return nil }
-            if let image = images[key] { return image }
+            if let image = images[key] { touch(key); return image }
             if retiredDesktopLoads == retired { retiredDesktopLoads = nil }
         }
         let load: Task<Decoded?, Never>
@@ -222,12 +268,11 @@ public final class BackdropImageStore {
             guard !Task.isCancelled else { return nil }
             return await image(selection, texture: texture, dark: dark, desktop: desktop)
         }
-        if let image = images[key] { return image }
+        if let image = images[key] { touch(key); return image }
         guard let decoded else { return nil }
         if decoded.rendered { renderCount += 1 }
         let image = NSImage(cgImage: decoded.image, size: NSSize(width: decoded.image.width, height: decoded.image.height))
-        images[key] = image
-        lightFields[key] = decoded.light
+        store(image, bytes: decoded.image.bytesPerRow * decoded.image.height, light: decoded.light, for: key)
         return image
     }
 
