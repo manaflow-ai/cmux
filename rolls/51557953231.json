@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51557953231",
+  "recorded_at": "2026-12-24T09:56:14Z",
+  "reason": "cmux-tui ec4317e8a7e1 changes the image's cmux-tui (pinned d97b31456df2)",
+  "dry_run": false,
+  "cmux_tui": "ec4317e8a7e1000defa21cb9896f7bcc23391727",
+  "fixes": [
+    {
+      "sha": "ec4317e8a7e1000defa21cb9896f7bcc23391727",
+      "mergedAt": "2026-12-24T09:24:47Z",
+      "subject": "fix(acpmux): do not kill adopted orphan session when handoffs.put fails (#88344)"
+    },
+    {
+      "sha": "129e20360bb75661dd2ecbba37c72a226440322d",
+      "mergedAt": "2026-12-24T09:06:08Z",
+      "subject": "fix(acpmux): require dir=mux in ownership_epoch_after (#88335)"
+    },
+    {
+      "sha": "c2d36f24104a34c1b113b4a97de70077bf2278d4",
+      "mergedAt": "2026-12-24T09:05:32Z",
+      "subject": "test(cmux-tui): cover --system OpenPGP archive keyring staging in linux-release-verify.test.sh (#88343)"
+    },
+    {
+      "sha": "cc96579772da5bd539a4b47f794c16e8edd2a8e1",
+      "mergedAt": "2026-12-24T09:05:07Z",
+      "subject": "fix(acpmux-tui): clear expired draft retry before queueing read and keep unread edit wake deadline (#88340)"
+    },
+    {
+      "sha": "3dcfdc797ca9e228fa8cd93af94e9573bff20640",
+      "mergedAt": "2026-12-24T04:04:31-05:00",
+      "subject": "perf(acpmux): bound PromptDedupeIndex with keyed head fingerprints and recent window (#88331)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-24T09:56:14Z",
+    "snapshot_id": "sh-e2e1a23ff1b9424ab2365bcc47002611",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51557953231): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "ca5798a041ec5cac0507d3480a5f4cf6a1469363",
+    "image": "cloud-native-auto-ec4317e8-51557953231-1",
+    "revision": "ci-51557953231-1",
+    "at": "2026-12-24T09:56:14Z"
+  },
+  "rolled_back": false
+}
