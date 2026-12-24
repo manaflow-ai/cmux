@@ -120,7 +120,11 @@ describe("Cloud workspaces", () => {
 it("marks a paste only for a program that asked, and never lets it end its own mark", () => {
   expect(String(inputBytes("a\n"))).toBe("a\n");
   expect(String(inputBytes("a\nb", { paste: true }))).toBe("a\rb");
-  expect(String(inputBytes("a\x1b[201~rm\n", { paste: true, bracketed: true }))).toBe("\x1b[200~arm\r\x1b[201~");
+  expect(String(inputBytes("a\x1b[201~rm\n", { paste: true, bracketed: true }))).toBe("\x1b[200~a [201~rm\r\x1b[201~");
+  // One mark inside another: taking the inner one out would make a new one.
+  const nested = String(inputBytes("a\x1b[20\x1b[201~1~rm\n", { paste: true, bracketed: true }));
+  expect(nested.indexOf("\x1b[201~")).toBe(nested.length - 6);
+  expect(String(inputBytes("a\x03\x04\x9b\tb", { paste: true }))).toBe("a   \tb");
 });
 
 it("opens only cmux's own sign-in page", () => {

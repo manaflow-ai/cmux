@@ -249,7 +249,13 @@ export function cloudCommand(cmd, args, { works, web, host }) {
  * cannot come from the pasted text itself. */
 export function inputBytes(data, { paste, bracketed } = {}) {
   if (!paste) return Buffer.from(data);
-  const clean = data.replaceAll("\x1b[201~", "").replaceAll("\r\n", "\r").replaceAll("\n", "\r");
+  const clean = data
+    .replaceAll("\r\n", "\r")
+    .replaceAll("\n", "\r")
+    // Every control character but tab and return, as they are keys to a program. Taking out only the
+    // end mark is not enough: what is left around it can join to a new one.
+    // oxlint-disable-next-line no-control-regex
+    .replaceAll(/[\x00-\x08\x0b-\x0c\x0e-\x1f\x7f-\x9f]/g, " ");
   return Buffer.from(bracketed ? `\x1b[200~${clean}\x1b[201~` : clean);
 }
 

@@ -1,26 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import type { FitAddon, Terminal } from "ghostty-web";
 import { debounce } from "../lib/debounce";
+import { GhosttyTerminal, MOUSE, WHEEL } from "../lib/ghosttyRenderer";
+import { CLICK_UNITS, countClicks, type Clicks } from "./clicks";
 import { Icon } from "./icons";
-import { controlByte, isTerminalReply, keyBytes } from "./keys";
+import { controlByte, macKeyBytes } from "./keys";
 import type { MacSession } from "./session";
 import { m } from "./strings";
-
-type GhosttyModule = typeof import("ghostty-web");
-let loading: Promise<{ module: GhosttyModule; ghostty: Awaited<ReturnType<GhosttyModule["Ghostty"]["load"]>> }> | null =
-  null;
-
-/** Ghostty's terminal core as wasm, loaded once from this origin. */
-function loadGhostty() {
-  loading ??= (async () => {
-    const [module, wasm] = await Promise.all([import("ghostty-web"), import("ghostty-web/ghostty-vt.wasm?url")]);
-    return { module, ghostty: await module.Ghostty.load(wasm.default) };
-  })().catch((error: unknown) => {
-    loading = null;
-    throw error;
-  });
-  return loading;
-}
 
 function bytes(base64: string): Uint8Array {
   const binary = atob(base64);
@@ -29,13 +14,24 @@ function bytes(base64: string): Uint8Array {
   return out;
 }
 
-const FONT = 'Menlo, "SFMono-Regular", Consolas, "Liberation Mono", monospace';
+const FAMILIES = ["Menlo", "SFMono-Regular", "Consolas", "Liberation Mono"];
+const FONT_SIZE = 12;
+/** Set it to "" to use Ghostty's own JetBrains Mono, or to a font family of this device. */
+const FONT_SETTING = "cmux.web.terminalFont";
+function families(): string[] {
+  let chosen: string | null = null;
+  try {
+    chosen = localStorage.getItem(FONT_SETTING);
+  } catch {
+    // Storage is off, so there is no choice.
+  }
+  return chosen === null ? FAMILIES : [chosen].filter(Boolean);
+}
 const LONG_PRESS_MS = 420;
 const touch = () => matchMedia("(pointer: coarse)").matches;
 
 interface Live {
-  terminal: Terminal;
-  fit: FitAddon;
+  terminal: GhosttyTerminal;
   send(data: string, paste?: boolean): void;
 }
 
@@ -68,52 +64,53 @@ export function MacTerminal({ session, surface, focused, cloud = false }: Termin
     setDrawn(false);
     setNotice(null);
     void (async () => {
-      const { module, ghostty } = await loadGhostty();
-      if (gone) return;
-      const terminal = new module.Terminal({
-        ghostty,
-        fontFamily: FONT,
-        fontSize: 12,
-        cursorStyle: "bar",
-        scrollback: 10_000_000,
-        theme: session.state.theme ?? undefined,
+      let report: () => void = () => undefined;
+      let dead = false;
+      const terminal = await GhosttyTerminal.open(node, {
+        families: families(),
+        size: FONT_SIZE,
+        theme: session.state.theme,
+        onFit: () => report(),
+        onStop: (error) => {
+          console.error(error);
+          dead = true;
+          live.current = null;
+          setNotice(m("rendererStopped"));
+        },
       });
-      const fit = new module.FitAddon();
-      terminal.loadAddon(fit);
-      terminal.open(node);
-      if (coarse) node.removeAttribute("contenteditable");
+      if (gone) {
+        terminal.dispose();
+        return;
+      }
       const send = (data: string, paste = false) =>
         session.post({
           t: "in",
           surface,
           data,
-          ...(paste ? { paste, bracketed: terminal.wasmTerm?.getMode(2004, false) ?? false } : {}),
+          ...(paste ? { paste, bracketed: terminal.mode(2004) } : {}),
         });
-      live.current = { terminal, fit, send };
+      if (!dead) live.current = { terminal, send };
+      terminal.setFocus(wantsFocus.current);
       let ready = false;
       let size = "";
-      const report = () => {
-        const next = fit.proposeDimensions();
-        if (!ready || !next || !(next.cols > 1) || !(next.rows > 1)) return;
+      const resized = debounce(() => {
+        const next = terminal.fit();
+        if (!ready || !next) return;
         const key = `${next.cols}x${next.rows}`;
         if (key === size) return;
         size = key;
         session.post({ t: "size", surface, cols: next.cols, rows: next.rows });
-      };
-      const resized = debounce(report, 120);
-      const observer = new ResizeObserver(resized);
-      observer.observe(node);
-      const data = terminal.onData((text) => {
-        if (!isTerminalReply(text)) send(text);
-      });
+      }, 120);
+      report = resized;
       const stop = session.stream(
         surface,
         () => {
-          const fitted = fit.proposeDimensions();
+          const fitted = terminal.fit();
           size = fitted ? `${fitted.cols}x${fitted.rows}` : "";
           return { t: "open", surface, cols: fitted?.cols, rows: fitted?.rows };
         },
         (message) => {
+          if (dead) return;
           if (message.t === "vt") {
             if (message.replay) {
               terminal.reset();
@@ -130,15 +127,12 @@ export function MacTerminal({ session, surface, focused, cloud = false }: Termin
             setNotice(message.code === "cloud-lost" ? m("cloudLost") : String(message.error));
         },
       );
-      if (wantsFocus.current && !coarse) terminal.focus();
+      if (wantsFocus.current && !coarse) field.current?.focus({ preventScroll: true });
       cleanup = () => {
         stop();
-        data.dispose();
-        observer.disconnect();
         resized.cancel();
         live.current = null;
         terminal.dispose();
-        node.replaceChildren();
       };
     })().catch((error: unknown) => setNotice(error instanceof Error ? error.message : String(error)));
     return () => {
@@ -147,21 +141,34 @@ export function MacTerminal({ session, surface, focused, cloud = false }: Termin
     };
   }, [session, surface, coarse, again]);
 
+  useEffect(() => {
+    wantsFocus.current = focused;
+    live.current?.terminal.setFocus(focused);
+  }, [focused]);
+
   const text = (value: string) => {
     if (!value) return;
     live.current?.terminal.scrollToBottom();
+    live.current?.terminal.clearSelection();
+    live.current?.terminal.wake();
     const single = ctrl ? controlByte(value) : null;
     live.current?.send(single ?? value);
     setCtrl(false);
   };
   const press = (key: string) => {
-    const terminal = live.current?.terminal;
-    const sent = keyBytes(
-      { key, ctrlKey: ctrl, altKey: false, shiftKey: false, metaKey: false },
-      terminal?.wasmTerm?.getMode(1, false) ?? false,
-    );
-    if (sent !== null) live.current?.send(sent);
+    const event = { key, code: key, ctrlKey: ctrl, altKey: false, shiftKey: false, metaKey: false };
+    const sent = live.current?.terminal.key(event);
+    if (sent) live.current?.send(sent);
     setCtrl(false);
+  };
+  /** Puts the text field on the cursor, where an input method opens its window. */
+  const follow = () => {
+    const input = field.current;
+    const terminal = live.current?.terminal;
+    const cursor = terminal?.cursor;
+    if (coarse || !input || !terminal || !cursor) return;
+    input.style.left = `${terminal.canvas.offsetLeft + cursor.column * terminal.cell.width}px`;
+    input.style.top = `${terminal.canvas.offsetTop + cursor.row * terminal.cell.height}px`;
   };
 
   return (
@@ -179,43 +186,62 @@ export function MacTerminal({ session, surface, focused, cloud = false }: Termin
             onSelect={setSelection}
           />
         )}
-        {coarse && (
-          <textarea
-            ref={field}
-            className="terminal-field"
-            aria-label={m("keys")}
-            autoCapitalize="off"
-            autoCorrect="off"
-            autoComplete="off"
-            spellCheck={false}
-            enterKeyHint="enter"
-            onFocus={() => setTyping(true)}
-            onBlur={() => setTyping(false)}
-            onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing) return;
-              const sent = keyBytes(event, live.current?.terminal.wasmTerm?.getMode(1, false) ?? false);
-              if (sent === null) return;
+        {!coarse && <PointerLayer live={live} onPress={() => field.current?.focus({ preventScroll: true })} />}
+        <textarea
+          ref={field}
+          className="terminal-field"
+          aria-label={m("keys")}
+          autoCapitalize="off"
+          autoCorrect="off"
+          autoComplete="off"
+          spellCheck={false}
+          enterKeyHint="enter"
+          onFocus={() => setTyping(true)}
+          onBlur={() => setTyping(false)}
+          onKeyDown={(event) => {
+            const terminal = live.current?.terminal;
+            if (!terminal || event.nativeEvent.isComposing) return;
+            if (event.metaKey && event.key === "c") {
+              const copied = terminal.selection;
+              if (!copied) return;
               event.preventDefault();
-              live.current?.terminal.scrollToBottom();
-              live.current?.send(sent);
-              setCtrl(false);
-            }}
-            onPaste={(event) => {
-              event.preventDefault();
-              live.current?.send(event.clipboardData.getData("text"), true);
-            }}
-            onInput={(event) => {
-              const input = event.currentTarget;
-              if ((event.nativeEvent as InputEvent).isComposing) return;
-              text(input.value.replaceAll("\n", "\r"));
-              input.value = "";
-            }}
-            onCompositionEnd={(event) => {
-              text(event.currentTarget.value);
-              event.currentTarget.value = "";
-            }}
-          />
-        )}
+              void navigator.clipboard.writeText(copied).catch(() => undefined);
+              return;
+            }
+            const sent = event.metaKey
+              ? macKeyBytes(event)
+              : (macKeyBytes(event) ?? terminal.key(event, event.repeat ? 2 : 1));
+            // Plain text goes through the field, which also takes it from input methods.
+            if (!sent || sent === event.key) return;
+            event.preventDefault();
+            terminal.scrollToBottom();
+            terminal.clearSelection();
+            terminal.wake();
+            live.current?.send(sent);
+            setCtrl(false);
+          }}
+          onKeyUp={(event) => {
+            const sent = event.metaKey ? "" : live.current?.terminal.key(event, 0);
+            if (sent) live.current?.send(sent);
+          }}
+          onPaste={(event) => {
+            event.preventDefault();
+            live.current?.send(event.clipboardData.getData("text"), true);
+          }}
+          onInput={(event) => {
+            const input = event.currentTarget;
+            if ((event.nativeEvent as InputEvent).isComposing) return;
+            text(input.value.replaceAll("\n", "\r"));
+            input.value = "";
+          }}
+          onCompositionStart={follow}
+          onCompositionUpdate={(event) => live.current?.terminal.setPreedit(event.data)}
+          onCompositionEnd={(event) => {
+            live.current?.terminal.setPreedit("");
+            text(event.currentTarget.value);
+            event.currentTarget.value = "";
+          }}
+        />
         {selection && (
           <button
             type="button"
@@ -305,6 +331,145 @@ interface TouchLayerProps {
   onSelect(text: string): void;
 }
 
+interface Turn {
+  shiftKey: boolean;
+  altKey: boolean;
+  ctrlKey: boolean;
+  metaKey: boolean;
+  /** CSS pixels from the corner of the terminal. */
+  x: number;
+  y: number;
+}
+const MOST_TURNS = 12;
+
+/** Scrolls by lines, up when they are positive. A program that takes the mouse gets wheel turns, and
+ * another full-screen program gets arrow keys: returns those. */
+function turn(terminal: GhosttyTerminal, lines: number, at: Turn): string {
+  const up = lines > 0;
+  const count = Math.min(Math.abs(lines), MOST_TURNS);
+  if (terminal.mouse)
+    return terminal.pointer(at, MOUSE.press, up ? WHEEL.up : WHEEL.down, at.x, at.y, false).repeat(count);
+  if (terminal.alternate) {
+    const key = up ? "ArrowUp" : "ArrowDown";
+    return terminal
+      .key({ key, code: key, shiftKey: false, altKey: false, ctrlKey: false, metaKey: false })
+      .repeat(count);
+  }
+  terminal.scroll(-lines);
+  return "";
+}
+
+/** The mouse of a computer: it selects text and turns the wheel, or goes to a program that asked for
+ * it. Shift keeps the mouse from the program. Command-click opens a link. */
+function PointerLayer({ live, onPress }: { live: React.RefObject<Live | null>; onPress(): void }) {
+  const layer = useRef<HTMLDivElement>(null);
+  const press = useRef(onPress);
+  useEffect(() => {
+    press.current = onPress;
+  });
+  useEffect(() => {
+    const node = layer.current;
+    if (!node) return;
+    let anchor: { column: number; row: number } | null = null;
+    let unit: (typeof CLICK_UNITS)[number] = "cell";
+    let clicks: Clicks | null = null;
+    let button = -1;
+    let rest = 0;
+    let last = "";
+    const place = (event: MouseEvent) => {
+      const terminal = live.current?.terminal;
+      if (!terminal) return null;
+      const box = node.getBoundingClientRect();
+      const x = event.clientX - box.left;
+      const y = event.clientY - box.top;
+      const inside = (value: number, most: number) => Math.max(0, Math.min(most - 1, Math.floor(value)));
+      const column = inside(x / terminal.cell.width, terminal.cols);
+      const row = inside(y / terminal.cell.height, terminal.rows);
+      return { terminal, x, y, column, row };
+    };
+    const send = (data: string) => {
+      if (data) live.current?.send(data);
+    };
+    const down = (event: PointerEvent) => {
+      const at = place(event);
+      if (!at) return;
+      event.preventDefault();
+      press.current();
+      node.setPointerCapture(event.pointerId);
+      const { terminal } = at;
+      if (event.metaKey && event.button === 0) {
+        const link = terminal.link(at.column, at.row);
+        if (link) window.open(link, "_blank", "noopener,noreferrer");
+        return;
+      }
+      if (terminal.mouse && !event.shiftKey) {
+        button = event.button;
+        last = `${at.column},${at.row}`;
+        send(terminal.pointer(event, MOUSE.press, button, at.x, at.y, true));
+        return;
+      }
+      if (event.button !== 0) return;
+      anchor = { column: at.column, row: terminal.top + at.row };
+      clicks = countClicks(clicks, { at: event.timeStamp, ...anchor });
+      unit = CLICK_UNITS[clicks.count - 1];
+      if (unit === "cell") terminal.clearSelection();
+      else terminal.select(unit, anchor, anchor);
+    };
+    const move = (event: PointerEvent) => {
+      const at = place(event);
+      if (!at) return;
+      const { terminal } = at;
+      if (anchor) {
+        const box = node.getBoundingClientRect();
+        if (event.clientY < box.top) terminal.scroll(-1);
+        else if (event.clientY > box.bottom) terminal.scroll(1);
+        terminal.select(unit, anchor, { column: at.column, row: terminal.top + at.row });
+        return;
+      }
+      const cell = `${at.column},${at.row}`;
+      if (!terminal.mouse || cell === last) return;
+      last = cell;
+      send(terminal.pointer(event, MOUSE.motion, button, at.x, at.y, button >= 0));
+    };
+    const up = (event: PointerEvent) => {
+      const at = place(event);
+      if (at && button >= 0) send(at.terminal.pointer(event, MOUSE.release, button, at.x, at.y, false));
+      anchor = null;
+      button = -1;
+    };
+    const wheel = (event: WheelEvent) => {
+      const at = place(event);
+      if (!at || event.ctrlKey) return;
+      event.preventDefault();
+      const { height } = at.terminal.cell;
+      rest -= event.deltaMode === 1 ? event.deltaY * height : event.deltaY;
+      const lines = Math.trunc(rest / height);
+      if (!lines) return;
+      rest -= lines * height;
+      const { shiftKey, altKey, ctrlKey, metaKey } = event;
+      send(turn(at.terminal, lines, { shiftKey, altKey, ctrlKey, metaKey, x: at.x, y: at.y }));
+    };
+    const menu = (event: Event) => {
+      if (live.current?.terminal.mouse) event.preventDefault();
+    };
+    node.addEventListener("pointerdown", down);
+    node.addEventListener("pointermove", move);
+    node.addEventListener("pointerup", up);
+    node.addEventListener("pointercancel", up);
+    node.addEventListener("wheel", wheel, { passive: false });
+    node.addEventListener("contextmenu", menu);
+    return () => {
+      node.removeEventListener("pointerdown", down);
+      node.removeEventListener("pointermove", move);
+      node.removeEventListener("pointerup", up);
+      node.removeEventListener("pointercancel", up);
+      node.removeEventListener("wheel", wheel);
+      node.removeEventListener("contextmenu", menu);
+    };
+  }, [live]);
+  return <div className="touch-layer" ref={layer} />;
+}
+
 /** Pan scrolls (or sends wheel turns to a program that takes the mouse), a tap types, a long press
  * selects lines. */
 function TouchLayer({ live, onTap, onSelect }: TouchLayerProps) {
@@ -330,9 +495,7 @@ function TouchLayer({ live, onTap, onSelect }: TouchLayerProps) {
     let hold: ReturnType<typeof setTimeout> | undefined;
     const cell = () => {
       const terminal = live.current?.terminal;
-      return terminal
-        ? { terminal, height: terminal.renderer?.charHeight || 15, width: terminal.renderer?.charWidth || 7 }
-        : null;
+      return terminal ? { terminal, ...terminal.cell } : null;
     };
     const scroll = (pixels: number) => {
       const found = cell();
@@ -341,17 +504,16 @@ function TouchLayer({ live, onTap, onSelect }: TouchLayerProps) {
       const lines = Math.trunc(rest / found.height);
       if (!lines) return;
       rest -= lines * found.height;
-      const { terminal } = found;
-      const wasm = terminal.wasmTerm;
-      const up = lines > 0;
-      const count = Math.min(Math.abs(lines), 12);
-      if (wasm?.hasMouseTracking()) {
-        const box = node.getBoundingClientRect();
-        const column = Math.max(1, Math.ceil((startX - box.left) / found.width));
-        const row = Math.max(1, Math.ceil((startY - box.top) / found.height));
-        live.current?.send(`\x1b[<${up ? 64 : 65};${column};${row}M`.repeat(count));
-      } else if (wasm?.isAlternateScreen()) live.current?.send((up ? "\x1b[A" : "\x1b[B").repeat(count));
-      else terminal.scrollLines(-lines);
+      const box = node.getBoundingClientRect();
+      const turned = turn(found.terminal, lines, {
+        shiftKey: false,
+        altKey: false,
+        ctrlKey: false,
+        metaKey: false,
+        x: startX - box.left,
+        y: startY - box.top,
+      });
+      if (turned) live.current?.send(turned);
     };
     const glide = () => {
       speed *= 0.95;
@@ -364,6 +526,12 @@ function TouchLayer({ live, onTap, onSelect }: TouchLayerProps) {
       if (!found) return 0;
       const inside = Math.floor((y - node.getBoundingClientRect().top) / found.height);
       return Math.max(0, Math.min(found.terminal.rows - 1, inside));
+    };
+    const lines = (from: number, to: number) => {
+      const terminal = live.current?.terminal;
+      if (!terminal) return;
+      const at = (each: number) => ({ column: 0, row: terminal.top + each });
+      terminal.select("row", at(from), at(to));
     };
     const start = (event: TouchEvent) => {
       cancelAnimationFrame(frame);
@@ -381,7 +549,7 @@ function TouchLayer({ live, onTap, onSelect }: TouchLayerProps) {
       hold = setTimeout(() => {
         mode = "select";
         anchor = row(startY);
-        live.current?.terminal.selectLines(anchor, anchor);
+        lines(anchor, anchor);
       }, LONG_PRESS_MS);
     };
     const move = (event: TouchEvent) => {
@@ -389,8 +557,7 @@ function TouchLayer({ live, onTap, onSelect }: TouchLayerProps) {
       event.preventDefault();
       const [point] = event.touches;
       if (mode === "select") {
-        const to = row(point.clientY);
-        live.current?.terminal.selectLines(Math.min(anchor, to), Math.max(anchor, to));
+        lines(anchor, row(point.clientY));
         return;
       }
       if (mode === "wait") {
@@ -415,7 +582,7 @@ function TouchLayer({ live, onTap, onSelect }: TouchLayerProps) {
         tap.current();
       } else if (was === "select") {
         event.preventDefault();
-        select.current(live.current?.terminal.getSelection() ?? "");
+        select.current(live.current?.terminal.selection ?? "");
       } else if (was === "pan" && event.timeStamp - lastAt < 60) frame = requestAnimationFrame(glide);
     };
     const cancel = () => {
