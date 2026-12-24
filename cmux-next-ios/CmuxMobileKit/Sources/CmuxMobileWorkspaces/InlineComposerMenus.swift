@@ -286,7 +286,7 @@ enum TaskMacStateText {
     }
 }
 
-/// The device picker and the folder chip, above the card.
+/// The folder chip and then the device picker, above the card.
 struct InlineComposerPlaceMenus: View, Equatable {
     let model: InlineComposerPlaceModel
     /// A start is on its way: neither menu opens. Set on each menu, never around this view, where it
@@ -311,9 +311,6 @@ struct InlineComposerPlaceMenus: View, Equatable {
         #endif
         // A plain row, not a horizontal scroll view: chips truncate their names instead.
         HStack(spacing: 8) {
-            if !model.macs.isEmpty {
-                macMenu
-            }
             if let mac = model.mac, mac.unavailable == nil {
                 let name = model.folder.map(WorkspaceComposeButton.folderName)
                 // The Mac's recent folders, and Browse Folders… for any other one: its Use This
@@ -341,6 +338,10 @@ struct InlineComposerPlaceMenus: View, Equatable {
                 .disabled(sending || (model.folders.isEmpty && !model.browses))
                 .accessibilityLabel("Folder, \(name ?? "none")")
                 .accessibilityIdentifier("workspaces.inlineComposer.folder")
+            }
+            // After the folder (Aziz, 2026-12-24).
+            if !model.macs.isEmpty {
+                macMenu
             }
         }
         .padding(.horizontal, 4)

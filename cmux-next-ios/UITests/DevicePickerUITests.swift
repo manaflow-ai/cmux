@@ -1,7 +1,7 @@
 import XCTest
 
 /// The Workspaces composer's device picker (Aziz, 2026-12-22: "Bring back the device picker"): a chip
-/// beside the folder's that is there with one Mac, with several and with the others offline. An offline
+/// after the folder's that is there with one Mac, with several and with the others offline. An offline
 /// Mac is listed as offline and can't be picked; the task goes to the picked Mac or, while that one is
 /// away, to none. Every state is saved in light and dark, on whichever device the run picks.
 final class DevicePickerUITests: XCTestCase {
@@ -130,8 +130,10 @@ final class DevicePickerUITests: XCTestCase {
             .coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         let picker = app.buttons.matching(identifier: "workspaces.inlineComposer.mac").firstMatch
         XCTAssertTrue(picker.waitForExistence(timeout: 5), "the device picker\n\(app.debugDescription)")
-        XCTAssertTrue(app.buttons.matching(identifier: "workspaces.inlineComposer.folder").firstMatch.exists, "the folder beside it")
+        let folder = app.buttons.matching(identifier: "workspaces.inlineComposer.folder").firstMatch
+        XCTAssertTrue(folder.exists, "the folder beside it")
         settle()
+        XCTAssertLessThanOrEqual(folder.frame.maxX, picker.frame.minX, "the device picker comes after the folder")
         return picker
     }
 
