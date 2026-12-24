@@ -63,7 +63,7 @@ public final class AgentIncognitoSessions {
     /// The daemon made `workspace` for session `id`.
     public func attach(workspace: String, to id: String) {
         guard let session = sessions[id] else { return }
-        if let old = session.workspace, old != workspace { sessionByWorkspace[old] = nil }
+        if let old = session.workspace, old != workspace, sessionByWorkspace[old] != nil { sessionByWorkspace[old] = nil }
         sessions[id]?.workspace = workspace
         sessionByWorkspace[workspace] = id
         profiles[workspace] = session.profile
@@ -88,7 +88,7 @@ public final class AgentIncognitoSessions {
     public func session(ofWindow windowID: String) -> String? { sessions.first { $0.value.window == windowID }?.key }
 
     public func beginCreating(_ id: String) { creating.insert(id) }
-    public func endCreating(_ id: String) { creating.remove(id) }
+    public func endCreating(_ id: String) { if creating.contains(id) { creating.remove(id) } }
 
     /// Whether moving content of workspace `source` into workspace `target` (nil: a new workspace, or unknown) takes
     /// it into or out of a session's workspace; nil when neither is a session's (the caller's own rules decide).
@@ -109,10 +109,10 @@ public final class AgentIncognitoSessions {
 
     /// Ends session `id`: its workspace closes, then its profile ends (every engine drops its data). Once.
     public func end(_ id: String) async {
-        guard let session = sessions.removeValue(forKey: id) else { return }
-        creating.remove(id)
+        guard let session = sessions[id] else { return }; sessions.removeValue(forKey: id)
+        if creating.contains(id) { creating.remove(id) }
         if let workspace = session.workspace {
-            sessionByWorkspace[workspace] = nil
+            if sessionByWorkspace[workspace] != nil { sessionByWorkspace[workspace] = nil }
             await closeWorkspace(workspace)
         }
         offTheRecord.end(session.profile)

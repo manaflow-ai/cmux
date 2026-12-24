@@ -331,6 +331,6 @@ public final class MacScreenDeviceSetup {
     /// Hides device `id`'s finished run (Done), or stops watching one in flight.
     public func dismiss(id: String) {
         tasks.removeValue(forKey: id)?.cancel()
-        runs[id] = nil
+        if runs[id] != nil { runs[id] = nil }
     }
 }
