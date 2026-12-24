@@ -21,6 +21,7 @@ import hashlib
 import io
 import json
 import math
+import multiprocessing
 import os
 import platform
 import re
@@ -29,6 +30,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
 import time
 import unittest
 import zipfile
@@ -51,6 +53,22 @@ sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 sys.path.insert(0, str(ROOT / "tests"))
 import gh_expressions  # noqa: E402
 import ci_steps  # noqa: E402
+
+_ORIG_CI_STEPS_LOAD = ci_steps.load
+_DEFAULT_TABLE_CACHE: ci_steps.Table | None = None
+
+
+def _cached_ci_steps_load(path: Path = ci_steps.TABLE) -> ci_steps.Table:
+    global _DEFAULT_TABLE_CACHE
+    if path == ci_steps.TABLE:
+        if _DEFAULT_TABLE_CACHE is None:
+            _DEFAULT_TABLE_CACHE = _ORIG_CI_STEPS_LOAD(path)
+        c = _DEFAULT_TABLE_CACHE
+        return ci_steps.Table(jobs=dict(c.jobs), steps=dict(c.steps), setup=dict(c.setup), tools=dict(c.tools))
+    return _ORIG_CI_STEPS_LOAD(path)
+
+
+ci_steps.load = _cached_ci_steps_load
 import crate_results  # noqa: E402
 from test_ci_post_merge_checks import BASE, branch_matches, load_workflows, triggers  # noqa: E402
 
@@ -116,7 +134,7 @@ class UiShellsScenesAndScaleFixtureHarnessStepMigrationTest(unittest.TestCase):
                 self.assertIn(step_name, ci_steps.route(table, [probe_path], pr_scope=True).get("linux", []))
                 self.assertIn(step_name, ci_steps.controller_land_gates(table, [probe_path]))
                 self.assertNotIn(step_name, ci_steps.route(table, ["docs/unrelated.md"], pr_scope=True).get("linux", []))
-                wf = yaml.safe_load((ROOT / ".github" / "workflows" / wf_name).read_text(encoding="utf-8"))
+                wf = _safe_load_yaml((ROOT / ".github" / "workflows" / wf_name).read_text(encoding="utf-8"))
                 self.assertIn("github.base_ref != 'feat-cmux-next'", str(wf["jobs"][job_name].get("if", "")))
 
 
@@ -574,12 +592,15 @@ class NightlyGateTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
+        if getattr(cls, "_setup_done", False):
+            return
         sys.path.insert(0, str(ROOT / "scripts" / "ci"))
         import head_tier
         import pr_router
         cls.router = pr_router
         cls.callees = pr_router.load_manifest()
         cls.affected = ("cheap", head_tier.LAND_AFFECTED_REASON + ": the full tier runs once an hour")
+        cls._setup_done = True
 
     @staticmethod
     def reading_parts(paths):
@@ -1990,7 +2011,7 @@ class ChatIndexAndRelayBenchStepMigrationTest(unittest.TestCase):
                 self.assertIn("rust", step.needs)
                 self.assertIn(step_name, ci_steps.route(table, [hit_path], pr_scope=True).get("linux", []))
                 self.assertNotIn(step_name, ci_steps.route(table, [miss_path], pr_scope=True).get("linux", []))
-                wf = yaml.safe_load((ROOT / ".github" / "workflows" / wf_name).read_text(encoding="utf-8"))
+                wf = _safe_load_yaml((ROOT / ".github" / "workflows" / wf_name).read_text(encoding="utf-8"))
                 self.assertIn("github.base_ref != 'feat-cmux-next'", str(wf["jobs"]["bench"].get("if", "")))
 
 
@@ -4872,7 +4893,7 @@ class CasReplayAndRequiredChecksDriftStepMigrationTest(unittest.TestCase):
                 self.assertFalse(step.pr_scope)
                 self.assertIn(step_name, ci_steps.nightly_gate_steps(table, [hit], ["linux"]))
                 self.assertNotIn(step_name, ci_steps.nightly_gate_steps(table, [miss], ["linux"]))
-                wf = yaml.safe_load((ROOT / ".github/workflows" / wf_name).read_text(encoding="utf-8"))
+                wf = _safe_load_yaml((ROOT / ".github/workflows" / wf_name).read_text(encoding="utf-8"))
                 on = wf.get("on", wf.get(True))
                 self.assertEqual(on["pull_request"].get("branches-ignore"), ["feat-cmux-next"])
 
@@ -5186,5 +5207,138 @@ class IOSWorkflowPathOverroutingTest(unittest.TestCase):
         ):
             self.assertTrue(self._matches_paths([hit], e2e_paths), f"ios-e2e.yml missed {hit}")
 
+
+def _available_cpus_step_table():
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    try:
+        raw = Path("/sys/fs/cgroup/cpu.max").read_text(encoding="utf-8").strip().split()
+        if len(raw) == 2 and raw[0] != "max":
+            quota, period = int(raw[0]), int(raw[1])
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+    except (OSError, ValueError):
+        try:
+            quota = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read_text(encoding="utf-8").strip())
+            period = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read_text(encoding="utf-8").strip())
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+        except (OSError, ValueError):
+            pass
+    return max(1, cpus)
+
+
+@contextlib.contextmanager
+def _managed_fork_pool_step_table(workers):
+    pool = multiprocessing.get_context("fork").Pool(processes=workers)
+    try:
+        yield pool
+    except BaseException:
+        pool.terminate()
+        pool.join()  # bounded: pool workers terminated above
+        raise
+    else:
+        pool.close()
+        pool.join()  # bounded: pool closed after all tests finished
+
+
+def _run_one_step_table_test(item):
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    suite = unittest.TestSuite([cls(method_name)])
+    result = unittest.TextTestRunner(stream=io.StringIO(), verbosity=0).run(suite)
+    return (
+        result.testsRun,
+        [(str(t), err) for t, err in result.failures],
+        [(str(t), err) for t, err in result.errors],
+        len(result.skipped),
+        len(result.expectedFailures),
+        len(result.unexpectedSuccesses),
+    )
+
+
+def _run_parallel_step_table():
+    t0 = time.perf_counter()
+    loader = unittest.defaultTestLoader
+    work = []
+    for obj in list(globals().values()):
+        if isinstance(obj, type) and issubclass(obj, unittest.TestCase) and obj is not unittest.TestCase:
+            for method in loader.getTestCaseNames(obj):
+                work.append((obj.__name__, method))
+    work.sort()
+    if not work:
+        return 0
+    # Pre-warm immutable caches before fork() so workers share them copy-on-write.
+    ci_steps.load()
+    NightlyGateTest.setUpClass()
+
+    workers = min(len(work), min(_available_cpus_step_table(), 8))
+    total_run = 0
+    all_failures = []
+    all_errors = []
+    total_skipped = 0
+    total_xfail = 0
+    total_xpass = 0
+    with _managed_fork_pool_step_table(workers) as pool:
+        for ran, fails, errs, sk, xf, xp in pool.imap_unordered(_run_one_step_table_test, work, chunksize=1):
+            total_run += ran
+            all_failures.extend(fails)
+            all_errors.extend(errs)
+            total_skipped += sk
+            total_xfail += xf
+            total_xpass += xp
+
+    elapsed = time.perf_counter() - t0
+    out = sys.stderr
+    for desc, err in sorted(all_errors, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"ERROR: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    for desc, err in sorted(all_failures, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"FAIL: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    out.write("-" * 70 + "\n")
+    out.write(f"Ran {total_run} test{'' if total_run == 1 else 's'} in {elapsed:.3f}s\n\n")
+    infos = []
+    ok = not all_failures and not all_errors and not total_xpass
+    if not ok:
+        out.write("FAILED")
+        if all_failures:
+            infos.append(f"failures={len(all_failures)}")
+        if all_errors:
+            infos.append(f"errors={len(all_errors)}")
+    else:
+        out.write("OK")
+    if total_skipped:
+        infos.append(f"skipped={total_skipped}")
+    if total_xfail:
+        infos.append(f"expected failures={total_xfail}")
+    if total_xpass:
+        infos.append(f"unexpected successes={total_xpass}")
+    if infos:
+        out.write(f" ({', '.join(infos)})")
+    out.write("\n")
+    out.flush()
+    return 0 if ok else 1
+
+
 if __name__ == "__main__":
+    if (
+        len(sys.argv) == 1
+        and os.environ.get("TEST_CI_STEP_TABLE_SERIAL") != "1"
+        and _available_cpus_step_table() > 1
+        and threading.active_count() == 1
+        and not multiprocessing.current_process().daemon
+        and hasattr(os, "fork")
+    ):
+        sys.exit(_run_parallel_step_table())
     unittest.main()
