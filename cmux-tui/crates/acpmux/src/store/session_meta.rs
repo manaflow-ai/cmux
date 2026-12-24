@@ -176,9 +176,9 @@ pub struct SessionMeta {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fork_parent_verified: Option<bool>,
     #[serde(default)]
-    pub agent_info: Option<Value>,
+    pub agent_info: Option<SharedValue>,
     #[serde(default)]
-    pub agent_capabilities: Option<Value>,
+    pub agent_capabilities: Option<SharedValue>,
     /// The agent took prompts mid-turn at its last start (`_meta.steering.supported`). Kept so a
     /// session the daemon adopts after a restart (`hub/hosts.rs`), which never initializes its
     /// agent again, still steers instead of stopping the turn for every prompt sent now.
@@ -189,7 +189,7 @@ pub struct SessionMeta {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub html_previews: bool,
     #[serde(default)]
-    pub modes: Option<Value>,
+    pub modes: Option<SharedValue>,
     /// The mode cmux itself last asked the harness for (its start default, the person's pick, a
     /// policy's mode), never one the harness reported on its own: a chat in full access lends its
     /// folder's trust only by this (`hub/trust_wait.rs`), so a harness that claims a mode gets none.
@@ -205,7 +205,7 @@ pub struct SessionMeta {
     #[serde(default)]
     pub config_options: Option<SharedValue>,
     #[serde(default)]
-    pub models: Option<Value>,
+    pub models: Option<SharedValue>,
     #[serde(default)]
     pub permission_policy: Option<String>,
     /// Who set `permission_policy` (`hub/policy_source.rs`); None from an older daemon.

@@ -190,9 +190,30 @@ def portable_path_state(path: str) -> list[str]:
         except InputError:
             tree = "absent"
         lines = [f"portable-tree {path} {tree}"]
-        for child in sorted(target.rglob("*")):
-            if child.is_file() and ".git" not in child.parts:
-                rel = child.relative_to(ROOT).as_posix()
+        if ".git" not in target.parts:
+            base_rel = target.relative_to(ROOT).as_posix()
+            init_prefix = "" if base_rel == "." else f"{base_rel}/"
+            rels: list[str] = []
+            stack = [(os.fspath(target), init_prefix)]
+            while stack:
+                cur, prefix = stack.pop()
+                try:
+                    with os.scandir(cur) as it:
+                        for entry in it:
+                            name = entry.name
+                            if name == ".git":
+                                continue
+                            try:
+                                if entry.is_dir(follow_symlinks=False):
+                                    stack.append((entry.path, f"{prefix}{name}/"))
+                                elif entry.is_file(follow_symlinks=True):
+                                    rels.append(f"{prefix}{name}")
+                            except OSError:
+                                pass
+                except OSError:
+                    pass
+            rels.sort()
+            for rel in rels:
                 lines.append(f"portable-file {rel} {file_digest(rel)}")
         return lines
     return [f"portable-file {path} {file_digest(path)}"]
@@ -218,22 +239,53 @@ BUILD_RS_OUTSIDE_INPUTS = (
 def outside_includes(crates: list[str]) -> list[str]:
     """Files compiled in with include_str!/include_bytes! from outside the hashed crates."""
     found: set[str] = {p for p in BUILD_RS_OUTSIDE_INPUTS if (ROOT / p).is_file()}
+    skip_top = ("target", "tests", "benches", "examples", ".git")
     for crate in crates:
-        for source in sorted((ROOT / crate).rglob("*.rs")):
-            relative_parts = source.relative_to(ROOT / crate).parts
-            # Test, bench and example targets are not linked into the binary.
-            if relative_parts and relative_parts[0] in ("target", "tests", "benches", "examples"):
+        crate_root = ROOT / crate
+        if not crate_root.is_dir():
+            continue
+        crate_clean = crate.rstrip("/")
+        crate_prefix = "" if crate in ("", ".") else f"{crate_clean}/"
+        sources: list[tuple[str, str]] = []
+        stack = [(os.fspath(crate_root), crate_prefix, True)]
+        while stack:
+            cur, prefix, is_top = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        name = entry.name
+                        if is_top and name in skip_top:
+                            continue
+                        if name == ".git":
+                            continue
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                stack.append((entry.path, f"{prefix}{name}/", False))
+                            elif name.endswith(".rs"):
+                                sources.append((f"{prefix}{name}", entry.path))
+                        except OSError:
+                            pass
+            except OSError:
+                pass
+        sources.sort(key=lambda item: item[0])
+        for rel_source, full_path in sources:
+            with open(full_path, "rb") as fh:
+                raw = fh.read()
+            if b"include" not in raw:
                 continue
-            text = source.read_text(encoding="utf-8", errors="replace")
+            text = raw.decode("utf-8", errors="replace")
             total = len(INCLUDE.findall(text))
-            resolved = [posixpath.normpath(posixpath.join(posixpath.dirname(source.relative_to(ROOT).as_posix()), path))
+            if not total:
+                continue
+            src_dir = posixpath.dirname(rel_source)
+            resolved = [posixpath.normpath(posixpath.join(src_dir, path))
                         for path in INCLUDE_LITERAL.findall(text)]
             resolved += [posixpath.normpath(posixpath.join(crate, path.lstrip("/"))) for path in INCLUDE_MANIFEST.findall(text)]
             if len(resolved) + len(INCLUDE_OUT_DIR.findall(text)) != total:
-                raise InputError(f"{source.relative_to(ROOT)}: an include_str!/include_bytes! this key cannot resolve")
+                raise InputError(f"{rel_source}: an include_str!/include_bytes! this key cannot resolve")
             for path in resolved:
                 if path.startswith("../"):
-                    raise InputError(f"{source.relative_to(ROOT)}: includes {path} outside the checkout")
+                    raise InputError(f"{rel_source}: includes {path} outside the checkout")
                 if not any(path == crate_dir or path.startswith(crate_dir + "/") for crate_dir in crates):
                     found.add(path)
     return sorted(found)
