@@ -6,28 +6,25 @@ import { spawn } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { CloudChat, worthKeeping } from "./cloudChat.mjs";
 import {
-  askOf,
-  chatRecords,
   cloudCommand,
   emptyWeb,
   handle,
   inputBytes,
   mergeWorks,
   newKey,
-  openAsks,
   projectCloud,
   readMac,
   readWeb,
   signInUrl,
-  typedAsk,
 } from "./cloudState.mjs";
 
 const REQUEST_MS = 90_000;
 const SIGN_IN_MS = 10 * 60_000;
 const INPUT_BYTES = 32_768;
 const HELD_BYTES = 1 << 20;
-const PAGE = 160;
+const KEEP_MS = 400;
 const between = (low, value, high) => Math.min(high, Math.max(low, Math.trunc(value) || 0));
 
 export class CloudLink {
@@ -46,10 +43,9 @@ export class CloudLink {
   #waiting = new Map();
   /** Open terminals: key to who watches it and what was typed before its shell answered. */
   #shells = new Map();
-  /** Watched chats: key to the pages that show it. */
+  /** Chats a page showed, or whose message is on its way (cloudChat.mjs). */
   #chats = new Map();
-  /** Chats that wait for a typed answer: key to the question's id. */
-  #questions = new Map();
+  #keepSoon = null;
   #login = null;
 
   /** `helper` is the program, `stateDir` this service's own folder, `macDir` where the Mac app keeps
@@ -95,6 +91,7 @@ export class CloudLink {
     this.#wanted = false;
     clearTimeout(this.#retry);
     this.link = { state: "connecting" };
+    if (this.#keepSoon) this.#keep(this.#web);
     // A sign-in goes on: confirming it in another tab is what hid the page.
     this.#child?.kill();
   }
@@ -108,6 +105,7 @@ export class CloudLink {
 
   #say(link) {
     this.link = link;
+    for (const chat of this.#chats.values()) chat.linked();
     this.changed();
   }
 
@@ -140,6 +138,8 @@ export class CloudLink {
 
   #keep(web) {
     this.#web = web;
+    clearTimeout(this.#keepSoon);
+    this.#keepSoon = null;
     if (!this.#team) return;
     mkdirSync(this.stateDir, { recursive: true, mode: 0o700 });
     writeFileSync(`${this.#file()}.new`, JSON.stringify(web), { mode: 0o600 });
@@ -191,7 +191,8 @@ export class CloudLink {
     if (cmd !== "first-message" && plan.surface !== undefined && this.link.state !== "up")
       throw new Error("cmux Cloud is not connected");
     if (plan.send) await this.#ask(plan.send);
-    if (plan.web) this.#keep(plan.web);
+    // A chat may have kept something while the host answered.
+    if (plan.web) this.#keep({ ...plan.web, chats: this.#web.chats });
     this.changed();
     return { surface: plan.surface };
   }
@@ -230,7 +231,8 @@ export class CloudLink {
   #find(surface) {
     for (const work of this.#works)
       for (const pane of work.panes)
-        for (const tab of pane.tabs) if (handle(tab.id) === surface) return { work: work.id, tab: tab.id };
+        for (const tab of pane.tabs)
+          if (handle(tab.id) === surface) return { work: work.id, tab: tab.id, kind: tab.kind, set: tab };
     return null;
   }
 
@@ -240,41 +242,65 @@ export class CloudLink {
     const place = this.#find(surface);
     if (!place) return watcher.push({ t: "fail", surface, code: "cloud-lost" });
     const { tab } = place;
-    const failed = (error) =>
-      watcher.push({ t: "fail", surface, error: error.message, ...(t === "say" ? { text: message.text } : {}) });
     try {
       if (t === "open") return this.#open(watcher, place, message);
-      if (t === "chat") return await this.#chat(watcher, place, message);
       if (t === "shut") return this.#shut(watcher, place);
-      if (t === "say") {
-        const { agent, state } = this.#host.threads.get(tab) ?? {};
-        const question = state === "waiting" ? this.#questions.get(tab) : null;
-        if (question)
-          return this.#send({ op: "answer", ...place, id: question, text: message.text, request: newKey() });
-        return void (await this.#ask({ op: "send", ...place, id: newKey(), agent, text: message.text }));
+      if (t === "studio" && place.kind === "chat")
+        return this.#chat(place).open(watcher, (state) => watcher.push({ t: "studio", surface, state }));
+      if (t === "studio-op") {
+        const chat = this.#chats.get(tab);
+        return chat?.shows(watcher) ? chat.perform(message.op, message.params) : undefined;
       }
-      if (t === "stop")
-        return this.#send({ op: "cancel", ...place, id: this.#host.threads.get(tab)?.turn, request: newKey() });
-      if (t === "answer")
-        return this.#send({ op: "answer", ...place, id: message.permission, text: message.option, request: newKey() });
       const shell = this.#shells.get(tab);
       if (shell?.watcher !== watcher) return;
       if (t === "size") {
         Object.assign(shell, { cols: between(2, message.cols, 500), rows: between(2, message.rows, 250) });
-        if (shell.live) this.#send({ op: "resize", ...place, cols: shell.cols, rows: shell.rows });
+        if (shell.live)
+          this.#send({ op: "resize", work: place.work, tab: place.tab, cols: shell.cols, rows: shell.rows });
       } else if (t === "in" && typeof message.data === "string") {
         const bytes = inputBytes(message.data, message);
         if (shell.live) this.#type(place, bytes);
         else if (shell.held.length + bytes.length <= HELD_BYTES) shell.held = Buffer.concat([shell.held, bytes]);
       }
     } catch (error) {
-      failed(error);
+      watcher.push({ t: "fail", surface, error: error.message });
     }
+  }
+
+  /** The chat of one tab, made when a page first shows it. */
+  #chat({ work, tab, set }) {
+    const known = this.#chats.get(tab);
+    if (known) return known;
+    const chat = new CloudChat({
+      saved: this.#web.chats[tab] ?? set,
+      request: (op, fields) => this.#request({ op, work, tab, ...fields }),
+      now: () => ({
+        link: this.link.state,
+        notice: "",
+        thread: this.#host.threads.get(tab),
+        name: this.workspaces.find(({ key }) => key === `cloud:${work}`)?.name ?? "",
+      }),
+      keep: (saved) => {
+        const { [tab]: _, ...chats } = this.#web.chats;
+        this.#web = { ...this.#web, chats: worthKeeping(saved) ? { ...chats, [tab]: saved } : chats };
+        this.#keepSoon ??= setTimeout(() => this.#keep(this.#web), KEEP_MS);
+      },
+      defer: (then) => setTimeout(() => then(), 25),
+    });
+    this.#chats.set(tab, chat);
+    const thread = this.#host.threads.get(tab);
+    if (thread) chat.thread(thread);
+    return chat;
   }
 
   #type(place, bytes) {
     for (let at = 0; at < bytes.length; at += INPUT_BYTES)
-      this.#send({ op: "input", ...place, data: bytes.subarray(at, at + INPUT_BYTES).toString("base64") });
+      this.#send({
+        op: "input",
+        work: place.work,
+        tab: place.tab,
+        data: bytes.subarray(at, at + INPUT_BYTES).toString("base64"),
+      });
   }
 
   #open(watcher, place, { surface, cols, rows }) {
@@ -292,33 +318,11 @@ export class CloudLink {
       ...size,
     });
     try {
-      this.#send({ op: "terminal", ...place, request, ...size });
+      this.#send({ op: "terminal", work: place.work, tab: place.tab, request, ...size });
     } catch {
       this.#shells.delete(place.tab);
       watcher.push({ t: "fail", surface, code: "cloud-lost" });
     }
-  }
-
-  async #chat(watcher, place, { surface, before }) {
-    const watchers = this.#chats.get(place.tab) ?? new Set();
-    this.#chats.set(place.tab, watchers.add(watcher));
-    const page = await this.#ask({
-      op: before ? "history" : "watch",
-      ...place,
-      limit: PAGE,
-      ...(before ? { before: Math.trunc(before / 2) } : {}),
-    });
-    const entries = page.entries ?? [];
-    const asks = openAsks(entries, page.thread);
-    if (!before) this.#questions.set(place.tab, typedAsk(asks));
-    watcher.push({
-      t: "page",
-      surface,
-      older: Boolean(before),
-      events: chatRecords(entries),
-      more: page.more === true,
-      session: { title: page.thread?.title, pendingPermissions: asks },
-    });
   }
 
   #shut(watcher, place) {
@@ -326,20 +330,25 @@ export class CloudLink {
     if (this.#shells.get(tab)?.watcher === watcher) {
       const { live, request } = this.#shells.get(tab);
       this.#shells.delete(tab);
-      if (this.#child) this.#send(live ? { op: "detach", ...place } : { op: "cancelClaim", ...place, id: request });
+      if (this.#child)
+        this.#send(
+          live
+            ? { op: "detach", work: place.work, tab: place.tab }
+            : { op: "cancelClaim", work: place.work, tab: place.tab, id: request },
+        );
     }
-    const watchers = this.#chats.get(tab);
-    if (watchers?.delete(watcher) && !watchers.size) {
-      this.#chats.delete(tab);
-      if (this.#child) this.#send({ op: "unwatch", ...place });
-    }
+    const chat = this.#chats.get(tab);
+    if (!chat?.leave(watcher)) return;
+    if (this.#child && this.#host.threads.has(tab)) this.#send({ op: "unwatch", work: place.work, tab });
+    // A message on its way is still followed; all else is kept in the file.
+    if (!chat.saved.pending) this.#chats.delete(tab);
   }
 
   /** A page closed: its shells and agents keep running. */
   leave(watcher) {
     const mine = [
       ...[...this.#shells].filter(([, shell]) => shell.watcher === watcher),
-      ...[...this.#chats].filter(([, watchers]) => watchers.has(watcher)),
+      ...[...this.#chats].filter(([, chat]) => chat.shows(watcher)),
     ];
     for (const [tab] of mine) {
       const place = this.#find(handle(tab));
@@ -357,6 +366,7 @@ export class CloudLink {
       this.#delay = 1000;
       if (this.#team !== event.stats.team && /^[\w.-]{1,100}$/.test(event.stats.team)) {
         this.#team = event.stats.team;
+        this.#chats.clear();
         try {
           this.#web = readWeb(readFileSync(this.#file(), "utf8"));
         } catch {
@@ -378,18 +388,12 @@ export class CloudLink {
       const old = this.#host.threads.get(thread.tab);
       if (old && old.seq > thread.seq) continue;
       this.#host.threads.set(thread.tab, thread);
+      this.#chats.get(thread.tab)?.thread(thread);
       if (old?.state !== thread.state || old?.title !== thread.title) this.changed();
     }
     const shell = this.#shells.get(tab);
     if (shell) this.#shellEvent(event, shell);
-    if (type === "event" && event.entry)
-      for (const watcher of this.#chats.get(tab) ?? []) {
-        for (const record of chatRecords([event.entry])) watcher.push({ t: "record", surface: handle(tab), record });
-        if (event.entry.kind !== "approval" && event.entry.kind !== "question") continue;
-        const request = askOf(event.entry);
-        this.#questions.set(tab, typedAsk([request]));
-        watcher.push({ t: "ask", surface: handle(tab), request });
-      }
+    if (type === "event" && event.entry) this.#chats.get(tab)?.entry(event.entry);
     this.#waiting.get(request)?.resolve(event);
   }
 
@@ -426,17 +430,12 @@ export class CloudLink {
     this.changed();
   }
 
-  /** What the host has, then the chats on screen from where they are. */
+  /** What the host has; each chat then reads on from where it is (`linked`). */
   async #list() {
     this.#host.works.clear();
     this.#host.threads.clear();
     await this.#ask({ op: "list", limit: 500 });
     this.refresh();
     this.#say({ state: "up" });
-    for (const [tab, watchers] of this.#chats) {
-      const surface = handle(tab);
-      const place = this.#find(surface);
-      if (place) for (const watcher of watchers) await this.#chat(watcher, place, { surface });
-    }
   }
 }

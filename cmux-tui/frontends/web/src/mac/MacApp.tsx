@@ -2,8 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { useVisualViewport } from "../hooks/useVisualViewport";
 import { Icon, type IconName } from "./icons";
 import { MacPanes, tabTitle } from "./MacPanes";
-import { ChatFrame } from "./chatFrame";
-import { setSimpleChat, simpleChat } from "./MacAgentPane";
 import { MacSidebar } from "./MacSidebar";
 import { MacSession, type MacTab } from "./session";
 import { m } from "./strings";
@@ -38,8 +36,6 @@ type Menu = { title: string; items: MenuItem[] };
 export function MacApp() {
   useVisualViewport();
   const session = useMemo(() => new MacSession(), []);
-  const frame = useMemo(() => new ChatFrame(), []);
-  useEffect(() => () => frame.reset(), [frame]);
   useEffect(() => session.start(), [session]);
   const state = useSyncExternalStore(session.subscribe, session.snapshot);
   const narrow = useNarrow();
@@ -66,12 +62,11 @@ export function MacApp() {
   useEffect(() => {
     const theme = state.theme;
     if (!theme) return;
-    frame.setTheme(theme);
     const root = document.documentElement.style;
     if (theme.background) root.setProperty("--ground", theme.background);
     if (theme.foreground) root.setProperty("--ink", theme.foreground);
     document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme.background ?? "#272822");
-  }, [frame, state.theme]);
+  }, [state.theme]);
   useEffect(() => {
     if (workspace) session.post({ t: "look", key: workspace.key });
   }, [session, workspace?.key, state.link]);
@@ -143,7 +138,9 @@ export function MacApp() {
     setMenu({
       title: m("newWorkspace"),
       items: [
-        ...(onMac ? [{ label: m("onThisMac"), icon: "terminal" as const, run: () => void run("new-workspace") }] : []),
+        ...(onMac && state.mac
+          ? [{ label: m("onThisMac"), icon: "terminal" as const, run: () => void run("new-workspace") }]
+          : []),
         make(m("cloudTerminal"), "cloud", "terminal", m("cloudTerminalBody")),
         make(m("cloudChat"), "chat", "chat", m("cloudChatBody")),
         make(m("cloudBoth"), "splitRight", "both"),
@@ -185,24 +182,6 @@ export function MacApp() {
       items: [
         { label: m("newTab"), run: () => void run("new-tab", { pane: inPane }) },
         { label: m("newChat"), run: () => void run("new-chat", { pane: inPane }) },
-        ...(target.kind === "chat" && target.here && !target.cloud
-          ? [
-              {
-                label: m("reloadChat"),
-                run: () => {
-                  frame.reset();
-                  session.askPane(true);
-                },
-              },
-              {
-                label: m(simpleChat() ? "fullChat" : "simpleChat"),
-                run: () => {
-                  setSimpleChat(!simpleChat());
-                  setPicks((current) => ({ ...current }));
-                },
-              },
-            ]
-          : []),
         { label: m("splitRight"), run: () => void run("split", { pane: inPane, dir: "right" }) },
         { label: m("splitDown"), run: () => void run("split", { pane: inPane, dir: "down" }) },
         {
@@ -288,7 +267,6 @@ export function MacApp() {
               <MacPanes
                 key={screen.id}
                 session={session}
-                frame={frame}
                 screen={screen}
                 picks={picks}
                 narrow={narrow}
@@ -304,6 +282,8 @@ export function MacApp() {
                 }
                 onNewTab={(id) => void run("new-tab", { pane: id })}
                 onSplit={(id, dir) => void run("split", { pane: id, dir })}
+                onConnect={cloudLink}
+                onNote={setToast}
                 onTabMenu={(target) => {
                   const inPane = locate(state.workspaces, target.surface)?.pane;
                   if (inPane !== undefined) tabMenu(target, inPane);

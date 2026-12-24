@@ -1,7 +1,7 @@
 import { locale } from "../i18n";
 
 const en = {
-  connecting: "Connecting to your Mac…",
+  connecting: "Connecting…",
   lost: "Connection lost. Reconnecting…",
   search: "Search workspaces",
   noMatch: "No workspace matches",
@@ -14,9 +14,6 @@ const en = {
   newChatAsk: "What should the agent do?",
   startingChat: "Starting the chat…",
   trustAsk: "Let agents read and change files in “{folder}”?",
-  reloadChat: "Reload Chat",
-  simpleChat: "Use Simple Chat",
-  fullChat: "Use Full Chat",
   splitRight: "Split Right",
   splitDown: "Split Down",
   closeTab: "Close Tab",
@@ -53,7 +50,6 @@ const en = {
   exited: "This terminal ended.",
   retry: "Try Again",
   dismiss: "Close Menu",
-  agent: "Agent",
   onThisMac: "On This Mac",
   newCloudWorkspace: "New Cloud Workspace",
   cloudTerminal: "Cloud Terminal",
@@ -70,12 +66,20 @@ const en = {
   cloudSignIn: "Sign In",
   cloudSignInBody: "Confirm this Mac's Cloud sign-in on cmux.com",
   cloudSignInOpen: "Open cmux.com",
+  cloudModelAsk: "Model for this agent. Leave it empty for the agent's default.",
+  cloudBadModel: "Enter a model name with no spaces.",
+  cloudTooLong: "Keep the message under 256 KiB.",
+  cloudSendFailed: "Cloud did not take the message.",
+  cloudWaiting: "Waiting for a delivery receipt.",
+  cloudNoReceipt: "No receipt yet. Retry cannot send it twice.",
+  cloudNoCheck: "Cannot check the delivery now.",
+  cloudAnswerFailed: "The answer could not be delivered.",
 } as const;
 
 export type MacText = keyof typeof en;
 
 const ja: Record<MacText, string> = {
-  connecting: "Mac に接続中…",
+  connecting: "接続中…",
   lost: "接続が切れました。再接続中…",
   search: "ワークスペースを検索",
   noMatch: "一致するワークスペースはありません",
@@ -88,9 +92,6 @@ const ja: Record<MacText, string> = {
   newChatAsk: "エージェントに何を頼みますか？",
   startingChat: "チャットを開始中…",
   trustAsk: "“{folder}” のファイルの読み取りと変更をエージェントに許可しますか？",
-  reloadChat: "チャットを再読み込み",
-  simpleChat: "簡易チャットを使う",
-  fullChat: "通常のチャットを使う",
   splitRight: "右に分割",
   splitDown: "下に分割",
   closeTab: "タブを閉じる",
@@ -127,7 +128,6 @@ const ja: Record<MacText, string> = {
   exited: "このターミナルは終了しました。",
   retry: "再試行",
   dismiss: "メニューを閉じる",
-  agent: "エージェント",
   onThisMac: "この Mac",
   newCloudWorkspace: "新規クラウドワークスペース",
   cloudTerminal: "クラウドターミナル",
@@ -144,6 +144,14 @@ const ja: Record<MacText, string> = {
   cloudSignIn: "サインイン",
   cloudSignInBody: "この Mac のクラウドサインインを cmux.com で確認してください",
   cloudSignInOpen: "cmux.com を開く",
+  cloudModelAsk: "このエージェントのモデル。空欄にするとエージェントの既定を使います。",
+  cloudBadModel: "空白のないモデル名を入力してください。",
+  cloudTooLong: "メッセージは 256 KiB 未満にしてください。",
+  cloudSendFailed: "クラウドがメッセージを受け取りませんでした。",
+  cloudWaiting: "配信の確認を待っています。",
+  cloudNoReceipt: "まだ確認が届きません。再試行しても二重には送信されません。",
+  cloudNoCheck: "現在、配信を確認できません。",
+  cloudAnswerFailed: "回答を送信できませんでした。",
 };
 
 export function m(key: MacText, params: Record<string, string | number> = {}): string {

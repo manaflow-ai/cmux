@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  chatRecords,
   cloudCommand,
   emptyWeb,
   handle,
@@ -8,12 +7,10 @@ import {
   isCloud,
   mergeWorks,
   newKey,
-  openAsks,
   projectCloud,
   readMac,
   readWeb,
   signInUrl,
-  typedAsk,
   withCloud,
 } from "./cloudState.mjs";
 
@@ -117,47 +114,6 @@ describe("Cloud workspaces", () => {
     for (const bad of ["", "null", "[]", '{"version":1}', '{"version":9,"works":[]}'])
       expect(readWeb(bad)).toEqual(emptyWeb());
     expect(readMac("{")).toEqual({ works: [], closed: [] });
-  });
-});
-
-describe("Cloud chats", () => {
-  it("sends the first message once under the page's own id", () => {
-    const made = run("cloud-workspace", { mode: "chat" }, emptyWeb());
-    const prompt = "01234567-89ab-cdef-0123-456789abcdef";
-    const args = { surface: made.surface, text: "Hi", prompt, agent: "claude" };
-    expect(run("first-message", args, made.web).send).toMatchObject({
-      op: "send",
-      id: "0123456789abcdef0123456789abcdef",
-      agent: "claude",
-      text: "Hi",
-    });
-    expect(run("first-message", { ...args, agent: "sh" }, made.web).send.agent).toBe("codex");
-    expect(run("first-message", { ...args, text: " " }, made.web)).toBeNull();
-  });
-  it("maps log rows to the page's records, and shows why a turn stopped", () => {
-    const records = chatRecords([
-      { seq: 1, kind: "user", text: "Hi" },
-      { seq: 2, kind: "session" },
-      { seq: 3, kind: "tool", label: "bash", text: "ls" },
-      { seq: 4, kind: "failed", text: "No key" },
-    ]);
-    expect(records.map(({ seq, kind }) => [seq, kind])).toEqual([
-      [2, "user_message"],
-      [6, "tool_call"],
-      [8, "agent_message_chunk"],
-      [9, "turn_end"],
-    ]);
-  });
-  it("asks only what is still open in this turn", () => {
-    const ask = (seq, id, turn) => ({ seq, id, turn, kind: "approval", label: "Run?", text: "rm x", choices: ["yes"] });
-    const log = [ask(1, "old", "t0"), ask(2, "a", "t1"), { seq: 3, id: "a", kind: "answer" }, ask(4, "b", "t1")];
-    expect(openAsks(log, { state: "waiting", turn: "t1" })).toEqual([
-      { permissionId: "b", title: "Run?\nrm x", options: [{ optionId: "yes", name: "yes" }] },
-    ]);
-    expect(openAsks(log, { state: "running", turn: "t1" })).toEqual([]);
-    expect(typedAsk(openAsks(log, { state: "waiting", turn: "t1" }))).toBeNull();
-    const open = [{ seq: 5, id: "c", turn: "t1", kind: "question", text: "Which port?" }];
-    expect(typedAsk(openAsks(open, { state: "waiting", turn: "t1" }))).toBe("c");
   });
 });
 

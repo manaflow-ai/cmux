@@ -233,13 +233,6 @@ export function allowedCommand(cmd, args, host = null) {
   return params ? { cmd, ...params } : null;
 }
 
-/** Who may use the page. `tailscale serve` sets the login header and strips a caller's own copy;
- * a tagged node or a Funnel visitor has none. A WebSocket must also come from this very page. */
-export function admits({ login, origin, upgrade }, { logins, origins }) {
-  if (!login || !logins.includes(login.toLowerCase())) return false;
-  return upgrade ? origins.includes(origin) : true;
-}
-
 const PALETTE = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"];
 
 /** A Ghostty theme file as the terminal's theme object. */

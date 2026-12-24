@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { paneAddress, phaseOf } from "./chatFrame";
 import { foldChat, mergeRecords, type ChatRecord } from "./chatLog";
+import { cloudTheme } from "./cloudTheme";
 import { controlByte, isTerminalReply, keyBytes } from "./keys";
-import { paneTheme } from "./paneTheme";
 import type { MacRow, MacWorkspace } from "./session";
 import { goTo, locate, pickPane, pickScreen, pickTab, visibleRows, type Picks } from "./view";
 
@@ -111,25 +110,9 @@ describe("chat log", () => {
   });
 });
 
-describe("agent pane", () => {
-  const page = (...classes: string[]) => ({
-    querySelector: (selector: string) => (classes.includes(selector.slice(1)) ? ({} as Element) : null),
-  });
-
-  it("reads the pane's phase, and keeps a written message through a reconnect", () => {
-    expect(phaseOf(null, "loading")).toBe("loading");
-    expect(phaseOf(page("acpmux-browser-sign-in"), "ready")).toBe("signin");
-    expect(phaseOf(page("acpmux-browser-sidebar"), "signin")).toBe("ready");
-    expect(phaseOf(page(), "ready")).toBe("ready");
-    expect(phaseOf(page(), "signin")).toBe("loading");
-  });
-  it("addresses one chat, or none", () => {
-    expect(paneAddress("a:b&c")).toBe("/app/?session=a%3Ab%26c");
-    expect(paneAddress(null)).toBe("/app/");
-  });
-  it("puts the pane on the terminal's background", () => {
-    const theme = paneTheme({ background: "#272822", foreground: "#fdfff1", red: "#f92672" });
-    expect(theme).toMatchObject({ isDark: true, pageBackground: "#272822", accent: "#fdfff1", danger: "#f92672" });
-    expect(paneTheme({ background: "#ffffff", foreground: "#000000" })).toMatchObject({ isDark: false });
-  });
+it("puts the Mac's chat page on the terminal's own colors", () => {
+  const theme = cloudTheme({ background: "#272822", foreground: "#fdfff1", red: "#f92672", brightBlue: "#0000ff" });
+  expect(theme).toMatchObject({ colorScheme: "dark", terminal: { palette: { 1: "#f92672", 12: "#0000ff" } } });
+  expect(theme.variables).toMatchObject({ "--cmux-surface-background": "#272822", "--cmux-accent": "#fdfff1" });
+  expect(cloudTheme({ background: "#ffffff", foreground: "#000000" }).colorScheme).toBe("light");
 });

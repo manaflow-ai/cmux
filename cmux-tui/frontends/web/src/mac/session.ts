@@ -70,16 +70,16 @@ export interface MacState {
   workspaces: ReadonlyMap<string, MacWorkspace>;
   rows: MacRow[];
   elsewhere: number;
+  /** Whether the bridge serves this Mac's own workspaces too; by default it serves only Cloud. */
+  mac?: boolean;
   /** Absent when this Mac's bridge serves no Cloud. */
   cloud?: CloudState;
   theme: ITheme | null;
-  /** The agent pane's link token: undefined until asked for, null when this Mac serves no pane. */
-  paneToken?: string | null;
 }
 
 /** Everything the bridge sends about one surface. */
 export interface StreamMessage {
-  t: "vt" | "fail" | "ended" | "page" | "record" | "ask" | "changed";
+  t: "vt" | "fail" | "ended" | "page" | "record" | "ask" | "changed" | "studio";
   surface: number;
   [key: string]: unknown;
 }
@@ -117,7 +117,6 @@ export class MacSession {
   private waiting = new Map<number, { resolve(data: Answer): void; reject(error: Error): void }>();
   private next = 1;
   private attempt = 0;
-  private wantsPane = false;
   private retry: ReturnType<typeof setTimeout> | undefined;
   private hide: ReturnType<typeof setTimeout> | undefined;
 
@@ -165,7 +164,6 @@ export class MacSession {
     let first = true;
     socket.onopen = () => {
       for (const { open } of this.streams.values()) this.post(open());
-      if (this.wantsPane && !this.state.paneToken) this.post({ t: "pane" });
     };
     socket.onmessage = (event: MessageEvent<string>) => {
       const message = JSON.parse(event.data) as { t: string; [key: string]: unknown };
@@ -174,7 +172,6 @@ export class MacSession {
         this.apply(message, first);
         first = false;
       } else if (message.t === "theme") this.set({ theme: message.theme as ITheme });
-      else if (message.t === "pane") this.set({ paneToken: message.token as string | null });
       else if (message.t === "link") {
         if (!message.up) this.set({ link: "down" });
         else if (this.state.workspaces.size) this.set({ link: "up" });
@@ -200,7 +197,7 @@ export class MacSession {
     const workspaces = new Map(whole ? [] : this.state.workspaces);
     for (const workspace of message.changed as MacWorkspace[]) workspaces.set(workspace.key, workspace);
     for (const key of message.removed as string[]) workspaces.delete(key);
-    const sidebar = message.sidebar as Pick<MacState, "rows" | "elsewhere" | "cloud"> | undefined;
+    const sidebar = message.sidebar as Pick<MacState, "rows" | "elsewhere" | "mac" | "cloud"> | undefined;
     const back = sidebar?.cloud?.state === "up" && this.state.cloud?.state !== "up";
     this.set({ link: "up", workspaces, ...sidebar });
     // What was open on Cloud when its link went, or before it came, opens now.
@@ -209,14 +206,6 @@ export class MacSession {
 
   post(message: object) {
     if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(message));
-  }
-
-  /** Asks for the agent pane's link; again after a restart of its daemon gave it a new one. */
-  askPane(again = false) {
-    if (this.wantsPane && !again) return;
-    this.wantsPane = true;
-    if (again) this.set({ paneToken: undefined });
-    this.post({ t: "pane" });
   }
 
   command(cmd: string, args: object = {}): Promise<Answer> {

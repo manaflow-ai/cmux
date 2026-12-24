@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   CHAT_KINDS,
-  admits,
   allowedCommand,
   chatHost,
   diffState,
@@ -123,15 +122,6 @@ describe("diffState", () => {
 
 describe("access", () => {
   const access = { logins: ["me@example.com"], origins: ["https://mac.ts.net:8450"] };
-  it("admits only this person's login, and sockets only from this page", () => {
-    const login = "Me@Example.com";
-    expect(admits({ login, origin: null, upgrade: false }, access)).toBe(true);
-    expect(admits({ login: null, origin: access.origins[0], upgrade: true }, access)).toBe(false);
-    expect(admits({ login: "teammate@example.com", origin: access.origins[0], upgrade: true }, access)).toBe(false);
-    expect(admits({ login, origin: "https://evil.example", upgrade: true }, access)).toBe(false);
-    expect(admits({ login, origin: null, upgrade: true }, access)).toBe(false);
-    expect(admits({ login, origin: access.origins[0], upgrade: true }, access)).toBe(true);
-  });
   it("refuses commands outside the list and drops extra fields", () => {
     expect(allowedCommand("shutdown-daemon", { force: true })).toBeNull();
     expect(allowedCommand("constructor", {})).toBeNull();

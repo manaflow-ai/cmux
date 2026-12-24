@@ -1,6 +1,6 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import { Icon, type IconName } from "./icons";
-import type { ChatFrame } from "./chatFrame";
+import { CloudChat, type CloudChatActions } from "./CloudChat";
 import { MacAgentPane } from "./MacAgentPane";
 import { MarkView } from "./MacSidebar";
 import { MacTerminal } from "./MacTerminal";
@@ -45,18 +45,29 @@ function Placeholder({ tab, text, url }: { tab: MacTab; text: string; url?: stri
 
 interface BodyProps {
   session: MacSession;
-  frame: ChatFrame;
   tab: MacTab;
   focused: boolean;
+  chat: CloudChatActions;
 }
 
-function TabBody({ session, frame, tab, focused }: BodyProps) {
+function TabBody({ session, tab, focused, chat }: BodyProps) {
+  const { theme } = useSyncExternalStore(session.subscribe, session.snapshot);
   if (tab.kind === "terminal")
     return (
       <MacTerminal key={tab.surface} session={session} surface={tab.surface} focused={focused} cloud={tab.cloud} />
     );
-  if (tab.kind === "chat" && tab.here)
-    return <MacAgentPane key={tab.surface} session={session} frame={frame} tab={tab} focused={focused} />;
+  if (tab.kind === "chat" && tab.cloud)
+    return (
+      <CloudChat
+        key={tab.surface}
+        session={session}
+        surface={tab.surface}
+        title={tabTitle(tab)}
+        theme={theme}
+        {...chat}
+      />
+    );
+  if (tab.kind === "chat" && tab.here) return <MacAgentPane key={tab.surface} session={session} tab={tab} />;
   if (tab.cloud) return <Placeholder tab={tab} text={m("cloudBrowser")} />;
   if (tab.kind === "browser") return <Placeholder tab={tab} text={m("browserBody")} url={tab.url} />;
   return <Placeholder tab={tab} text={tab.kind === "chat" ? m("chatElsewhere") : m("pageBody")} url={tab.route} />;
@@ -68,18 +79,19 @@ export interface PaneActions {
   onNewTab(pane: number): void;
   onSplit(pane: number, dir: "right" | "down"): void;
   onTabMenu(tab: MacTab): void;
+  onConnect(): void;
+  onNote(text: string): void;
 }
 
 interface PaneProps extends PaneActions {
   session: MacSession;
-  frame: ChatFrame;
   screen: MacScreen;
   pane: MacPane;
   picks: Picks;
   narrow: boolean;
 }
 
-function Pane({ session, frame, screen, pane, picks, narrow, ...actions }: PaneProps) {
+function Pane({ session, screen, pane, picks, narrow, ...actions }: PaneProps) {
   const tab = pickTab(pane, picks);
   const active = pickPane(screen, picks)?.id === pane.id;
   const strip = useRef<HTMLDivElement>(null);
@@ -156,7 +168,17 @@ function Pane({ session, frame, screen, pane, picks, narrow, ...actions }: PaneP
       </div>
       <div className="pane-body">
         {tab ? (
-          <TabBody session={session} frame={frame} tab={tab} focused={active} />
+          <TabBody
+            session={session}
+            tab={tab}
+            focused={active}
+            chat={{
+              onTerminal: () => actions.onSplit(pane.id, "right"),
+              onOptions: () => actions.onTabMenu(tab),
+              onConnect: actions.onConnect,
+              onNote: actions.onNote,
+            }}
+          />
         ) : (
           <p className="note">{m("empty")}</p>
         )}

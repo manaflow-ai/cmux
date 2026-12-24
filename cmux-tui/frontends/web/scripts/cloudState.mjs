@@ -19,7 +19,7 @@ export const AGENTS = ["codex", "claude", "opencode", "pi", "agy"];
 const agentOf = (value) => (AGENTS.includes(value) ? value : AGENTS[0]);
 const BUSY = new Set(["starting", "running", "stopping"]);
 
-export const emptyWeb = () => ({ version: 1, works: [], tabs: [], closed: [], titles: {}, labels: {} });
+export const emptyWeb = () => ({ version: 1, works: [], tabs: [], closed: [], titles: {}, labels: {}, chats: {} });
 const record = (value) => (value && typeof value === "object" && !Array.isArray(value) ? value : {});
 
 /** The web's saved layout; anything unreadable in it is left out. */
@@ -34,6 +34,8 @@ export function readWeb(text) {
       closed: saved.closed.filter((ids) => Array.isArray(ids) && ids.length && ids.every(isKey)),
       titles: record(saved.titles),
       labels: record(saved.labels),
+      // What cloudChat.mjs keeps; it reads each one with care itself.
+      chats: Object.fromEntries(Object.entries(record(saved.chats)).filter(([id]) => isKey(id))),
     };
   } catch {
     return emptyWeb();
@@ -78,7 +80,15 @@ export function mergeWorks(mac, web, host) {
           place(
             open(work.id),
             id,
-            { id: tab.id, kind: tab.kind, agent: tab.agent, label: tab.label },
+            {
+              id: tab.id,
+              kind: tab.kind,
+              agent: tab.agent,
+              label: tab.label,
+              model: tab.model,
+              effort: tab.effort,
+              mode: tab.mode,
+            },
             { down, fraction },
           );
   }
@@ -230,73 +240,10 @@ export function cloudCommand(cmd, args, { works, web, host }) {
       next.labels[bySurface.tab.id] = args.name.trim();
       return { web: next };
     }
-    case "start-chat":
-      return bySurface?.tab.kind === "chat" ? {} : null;
-    case "first-message": {
-      const id = String(args?.prompt ?? "").replaceAll("-", "");
-      if (bySurface?.tab.kind !== "chat" || !isKey(id) || !text(args.text, 1 << 18) || !args.text.trim()) return null;
-      const agent = agentOf(args.agent ?? bySurface.tab.agent);
-      return {
-        send: { op: "send", work: bySurface.work.id, tab: bySurface.tab.id, id, agent, text: args.text },
-        surface: args.surface,
-      };
-    }
     default:
       return null;
   }
 }
-
-/** Host log rows as the chat records the page folds (chatLog.ts). A row that both says something and
- * ends the turn needs two, so each row owns two numbers. */
-export function chatRecords(entries) {
-  return entries.flatMap(({ seq, kind, text: body = "", label = "", id }) => {
-    const update = (as, fields) => ({ seq: seq * 2, kind: as, msg: { params: { update: fields } } });
-    const say = (words) => update("agent_message_chunk", { content: { type: "text", text: words } });
-    const tool = (status) =>
-      update("tool_call", { toolCallId: `cloud-${seq}`, title: label || body.split("\n", 1)[0], status });
-    switch (kind) {
-      case "user":
-        return [{ seq: seq * 2, kind: "user_message", msg: { text: body } }];
-      case "started":
-        return [{ seq: seq * 2, kind: "turn_started" }];
-      case "text":
-        return [say(body)];
-      case "tool":
-      case "diff":
-      case "plan":
-      case "notice":
-        return label || body ? [tool("completed")] : [];
-      case "question":
-      case "approval":
-        return [update("tool_call", { toolCallId: `ask-${id}`, title: label || body, status: "pending" })];
-      case "completed":
-      case "cancelled":
-      case "failed":
-      case "interrupted":
-        return [...(body ? [say(`\n\n${body}`)] : []), { seq: seq * 2 + 1, kind: "turn_end" }];
-      default:
-        return [];
-    }
-  });
-}
-
-/** Questions of the running turn that no answer followed. */
-export function openAsks(entries, thread) {
-  if (thread?.state !== "waiting") return [];
-  const answered = new Set(entries.filter(({ kind }) => kind === "answer").map(({ id }) => id));
-  return entries
-    .filter(
-      ({ kind, id, turn }) => ["question", "approval"].includes(kind) && turn === thread.turn && !answered.has(id),
-    )
-    .map(askOf);
-}
-export function askOf({ id, label, text: body, choices }) {
-  const title = [label, body].filter(Boolean).join("\n");
-  return { permissionId: id, title, options: (choices ?? []).map((choice) => ({ optionId: choice, name: choice })) };
-}
-
-/** The open question that has no choices: the next typed message is its answer. */
-export const typedAsk = (asks) => asks.find(({ options }) => !options.length)?.permissionId ?? null;
 
 /** Text for a shell's input. A program that asked for it gets a paste marked as one; the marks
  * cannot come from the pasted text itself. */

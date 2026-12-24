@@ -1,31 +1,30 @@
 #!/usr/bin/env bun
-// Serves the Mac web client (mac.html) to this person's own tailnet devices and joins it to one
-// running cmux session over its Unix socket.
+// Serves the web client (mac.html) to this person's own phone: cmux Cloud, and nothing of this Mac.
 //
-//   bun scripts/mac-bridge.mjs --socket PATH --dist DIR --login you@example.com \
-//     --origin https://NAME.ts.net:8450 [--port 8450] [--theme GHOSTTY_THEME_FILE] [--acpmux PATH] \
-//     [--cloud HELPER --cloud-state DIR --cloud-layout DIR]
+//   bun scripts/mac-bridge.mjs --dist DIR --login you@example.com --device NODE_ID \
+//     --origin https://NAME.ts.net:8450 --gate FILE [--port 8450] [--theme GHOSTTY_THEME_FILE] \
+//     --cloud HELPER --cloud-state DIR --cloud-layout DIR --cloud-page DIR [--mac-socket PATH]
 //
-// It listens on loopback only; `tailscale serve --https=8450 http://127.0.0.1:8450` puts HTTPS and
-// the caller's identity in front. Terminals are full shell access, so a request without an allowed
-// login is refused, and the page can send only the commands in macState.mjs.
+// It listens on loopback only, and `tailscale serve --https=8450 http://127.0.0.1:8450/SECRET` puts
+// HTTPS and the caller's identity in front. FILE holds SECRET. access.mjs says who gets in.
 //
-// With --acpmux, `/app/` is that acpmux daemon's own browser agent pane, passed through unchanged:
-// its token, Host and Origin rules (`websocket.allowedHosts`, `allowedOrigins`) and its email
-// sign-in all still hold.
+// Cloud comes through that helper (cloudLink.mjs). --cloud-state keeps the web's own Cloud layout;
+// --cloud-layout is where the Mac app keeps its own, only read. --cloud-page holds the app's built web
+// pages (scripts/cmux-next/build-pages-web.sh), for the Cloud chat's.
 //
-// With --cloud, the sidebar gets a Cloud section through that helper (cloudLink.mjs). --cloud-state
-// keeps the web's own Cloud layout; --cloud-layout is where the Mac app keeps its own, only read.
-import { execFile } from "node:child_process";
-import { readFileSync } from "node:fs";
+// --mac-socket joins the page to a running cmux session too. That is a shell on this Mac for whoever
+// holds an allowed device, so it is off unless given here; no page can turn it on. Even then the page
+// can send only the commands in macState.mjs.
+import { readFileSync, statSync } from "node:fs";
 import { connect } from "node:net";
 import { join, normalize } from "node:path";
 import { parseArgs } from "node:util";
+import { Devices, refusal, throughGate } from "./access.mjs";
 import { CloudLink } from "./cloudLink.mjs";
+import { CLOUD_PAGE, CloudPage } from "./cloudPage.mjs";
 import { isCloud, withCloud } from "./cloudState.mjs";
 import {
   CHAT_KINDS,
-  admits,
   allowedCommand,
   chatHost,
   diffState,
@@ -37,27 +36,40 @@ import {
 
 const { values: opts } = parseArgs({
   options: {
-    socket: { type: "string" },
+    "mac-socket": { type: "string" },
     dist: { type: "string" },
     port: { type: "string", default: "8450" },
     login: { type: "string", multiple: true },
+    device: { type: "string", multiple: true },
+    gate: { type: "string" },
+    tailscale: { type: "string", default: "tailscale" },
     origin: { type: "string", multiple: true },
     theme: { type: "string" },
-    acpmux: { type: "string" },
     cloud: { type: "string" },
     "cloud-state": { type: "string" },
     "cloud-layout": { type: "string" },
+    "cloud-page": { type: "string" },
   },
 });
-if (!opts.socket || !opts.dist || !opts.login?.length || !opts.origin?.length) {
-  console.error("mac-bridge: --socket, --dist, --login and --origin are required");
+const stop = (reason) => {
+  console.error(`mac-bridge: ${reason}`);
   process.exit(2);
-}
-if (opts.cloud && !(opts["cloud-state"] && opts["cloud-layout"])) {
-  console.error("mac-bridge: --cloud needs --cloud-state and --cloud-layout");
-  process.exit(2);
-}
-const access = { logins: opts.login.map((login) => login.toLowerCase()), origins: opts.origin };
+};
+if (!opts.dist || !opts.login?.length || !opts.device?.length || !opts.origin?.length || !opts.gate)
+  stop("--dist, --login, --device, --origin and --gate are required");
+if (!opts.cloud && !opts["mac-socket"]) stop("give --cloud, --mac-socket or both");
+if (opts.cloud && !(opts["cloud-state"] && opts["cloud-layout"] && opts["cloud-page"]))
+  stop("--cloud needs --cloud-state, --cloud-layout and --cloud-page");
+if (statSync(opts.gate).mode & 0o077) stop("the --gate file must be readable by its owner only");
+const gate = readFileSync(opts.gate, "utf8").trim();
+if (!/^[\w-]{32,}$/.test(gate)) stop("the --gate secret must be 32 or more letters and digits");
+const access = {
+  logins: opts.login.map((login) => login.toLowerCase()),
+  devices: opts.device,
+  origins: opts.origin,
+};
+const devices = new Devices({ tailscale: opts.tailscale, access });
+const macSocket = opts["mac-socket"] ?? null;
 const CAPABILITIES = ["conversation-tabs-v1", "agent-session-tabs-v1", "page-tabs-v1", "page-tab-route-v1"];
 const REFRESH_MS = 700;
 const theme = opts.theme ? parseTheme(readFileSync(opts.theme, "utf8")) : null;
@@ -67,7 +79,7 @@ class Session {
   #next = 1;
   #pending = new Map();
   constructor(onEvent, onClose) {
-    this.socket = connect(opts.socket);
+    this.socket = connect(macSocket);
     let chunks = [];
     this.socket.on("data", (data) => {
       let start = 0;
@@ -134,102 +146,6 @@ class Session {
   }
 }
 
-/** The daemon's browser-pane link, asked each time: a restart moves its port, a rotation its token. */
-function paneLink() {
-  return new Promise((resolve) => {
-    if (!opts.acpmux) return resolve(null);
-    execFile(opts.acpmux, ["web", "--app", "--no-open", "--json"], { timeout: 10_000 }, (error, stdout) => {
-      try {
-        const url = new URL(JSON.parse(stdout).url);
-        resolve({ base: url.host, token: new URLSearchParams(url.hash.slice(1)).get("token") });
-      } catch {
-        console.error("mac-bridge: no acpmux pane link", error?.code ?? "");
-        resolve(null);
-      }
-    });
-  });
-}
-let paneBase = null;
-async function paneHost(fresh = false) {
-  if (fresh || !paneBase) paneBase = (await paneLink())?.base ?? null;
-  return paneBase;
-}
-
-/** The pane's big scripts, compressed once: acpmux serves them bare, to its own machine. */
-const packed = new Map();
-function pack(key, bytes) {
-  let small = packed.get(key);
-  if (!small) {
-    small = Bun.gzipSync(bytes);
-    // A new acpmux build names its files anew; only the newest few stay.
-    if (packed.size >= 40) packed.delete(packed.keys().next().value);
-    packed.set(key, small);
-  }
-  return small;
-}
-
-async function paneFile(request, url) {
-  for (const fresh of [false, true]) {
-    const base = await paneHost(fresh);
-    if (!base) break;
-    const answer = await fetch(`http://${base}${url.pathname}${url.search}`, {
-      headers: { host: request.headers.get("host") ?? "" },
-      redirect: "manual",
-    }).catch(() => null);
-    if (!answer) continue;
-    const headers = new Headers({ "Content-Security-Policy": "frame-ancestors 'self'" });
-    for (const name of ["content-type", "cache-control", "referrer-policy", "x-content-type-options"])
-      if (answer.headers.has(name)) headers.set(name, answer.headers.get(name));
-    // `?h=` is the file's own content hash, so that address never changes what it holds.
-    const hashed = answer.ok && url.searchParams.has("h");
-    if (hashed) headers.set("cache-control", "private, max-age=31536000, immutable");
-    if (!hashed || !request.headers.get("accept-encoding")?.includes("gzip"))
-      return new Response(answer.body, { status: answer.status, headers });
-    headers.set("content-encoding", "gzip");
-    headers.set("vary", "Accept-Encoding");
-    return new Response(pack(`${url.pathname}${url.search}`, new Uint8Array(await answer.arrayBuffer())), { headers });
-  }
-  return new Response("The agent pane is not available.\n", { status: 502 });
-}
-
-/** The pane's socket: opened to the daemon first, so its refusal is the browser's refusal. */
-async function paneSocket(request, self) {
-  const protocols = (request.headers.get("sec-websocket-protocol") ?? "").split(",").map((p) => p.trim());
-  const headers = { Host: request.headers.get("host") ?? "", Origin: request.headers.get("origin") ?? "" };
-  for (const fresh of [false, true]) {
-    const base = await paneHost(fresh);
-    if (!base) break;
-    const early = [];
-    const upstream = new WebSocket(`ws://${base}/app/ws`, { protocols: protocols.filter(Boolean), headers });
-    upstream.binaryType = "nodebuffer";
-    upstream.onmessage = ({ data }) => early.push(data);
-    const opened = await new Promise((resolve) => {
-      upstream.onopen = () => resolve(true);
-      upstream.onerror = upstream.onclose = () => resolve(false);
-    });
-    if (!opened) continue;
-    const answered = upstream.protocol ? { "Sec-WebSocket-Protocol": upstream.protocol } : {};
-    if (self.upgrade(request, { data: { upstream, early }, headers: answered })) return undefined;
-    upstream.close();
-    return new Response("upgrade failed", { status: 400 });
-  }
-  return new Response("The agent pane refused this connection.\n", { status: 502 });
-}
-
-/** Joins the two ends. A phone too slow for the pane's stream is closed, never given a gap: the
- * pane reconnects and reads what it missed. */
-function joinPane(ws) {
-  const { upstream, early } = ws.data;
-  const down = (data) => {
-    if (ws.send(data, true) === 0) ws.close(1013, "too slow");
-  };
-  for (const data of early.splice(0)) down(data);
-  upstream.onmessage = ({ data }) => down(data);
-  // 1005, 1006 and 1015 are never sent on the wire.
-  upstream.onclose = ({ code }) => ws.close([1005, 1006, 1015].includes(code) || !code ? 1011 : code, "pane closed");
-  if (upstream.readyState !== WebSocket.OPEN) ws.close(1011, "pane closed");
-}
-
 const viewers = new Set();
 let cloudTimer = null;
 const cloud = opts.cloud
@@ -252,7 +168,8 @@ const forCloud = (cmd, args) =>
 const titles = new Map();
 const asked = new Map();
 let shared = null;
-let mac = null;
+/** This Mac's own workspaces; none without --mac-socket. */
+let mac = macSocket ? null : { workspaces: [], sidebar: { rows: [], elsewhere: 0 } };
 let state = null;
 let newChatHost = null;
 let refreshTimer = null;
@@ -261,7 +178,8 @@ let again = false;
 
 /** One watcher for every page; it runs only while a page is open. */
 async function watch() {
-  if (shared) return;
+  // Without the Mac's socket there is nothing here to watch: Cloud tells of its own changes.
+  if (!macSocket || shared) return;
   const session = new Session(
     (event) => {
       if (event.event && event.event !== "output") queueRefresh();
@@ -295,6 +213,7 @@ function show() {
         sidebar: withCloud(mac.sidebar, cloud.workspaces, { ...cloud.link, closed: cloud.closed }),
       }
     : mac;
+  state = { ...state, sidebar: { ...state.sidebar, mac: Boolean(macSocket) } };
   for (const viewer of viewers) viewer.sync();
 }
 
@@ -363,6 +282,7 @@ class Viewer {
   constructor(ws, device) {
     this.ws = ws;
     this.device = device;
+    if (!macSocket) return;
     this.control = new Session(null, () => ws.close(1011, "session closed"));
     this.ready = this.control.hello(device);
     this.ready.catch(() => undefined);
@@ -379,13 +299,11 @@ class Viewer {
     const { t, surface } = message;
     if (t === "cmd") return forCloud(message.cmd, message.args) ? this.#cloud(message) : this.#command(message);
     if (forCloud(null, { surface })) return cloud.receive(this, message);
+    // Everything below is this Mac.
+    if (!macSocket) return;
     if (t === "look") return void learnTitles(message.key);
     if (t === "open") return this.#openTerminal(message);
     if (t === "chat") return this.#openChat(message);
-    if (t === "pane") {
-      const link = await paneLink();
-      return void this.push({ t: "pane", token: link?.token ?? null });
-    }
     const session = this.open.get(surface);
     if (!session) return;
     const failed = (error) => this.push({ t: "fail", surface, error: error.message });
@@ -426,6 +344,7 @@ class Viewer {
   }
   async #command({ id, cmd, args }) {
     try {
+      if (!macSocket) throw new Error("this command is not available on the web");
       await this.ready;
       const body = allowedCommand(cmd, args, newChatHost);
       if (!body) throw new Error("this command is not available on the web");
@@ -501,7 +420,7 @@ class Viewer {
     cloud?.leave(this);
     for (const session of this.open.values()) session.close();
     this.open.clear();
-    this.control.close();
+    this.control?.close();
   }
 }
 
@@ -510,7 +429,23 @@ const HEADERS = {
     "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'",
   "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "no-referrer",
+  "Cross-Origin-Opener-Policy": "same-origin",
+  "Cross-Origin-Resource-Policy": "same-origin",
+  "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
 };
+
+const cloudPage = opts["cloud-page"] ? new CloudPage(opts["cloud-page"]) : null;
+async function cloudFile(request, pathname) {
+  const found = await cloudPage?.file(pathname);
+  if (!found) return null;
+  const headers = { ...HEADERS, ...found.headers };
+  if (request.headers.get("if-none-match") === found.tag) return new Response(null, { status: 304, headers });
+  if (!request.headers.get("accept-encoding")?.includes("gzip")) return new Response(found.body, { headers });
+  found.held.small ??= Bun.gzipSync(found.body);
+  return new Response(found.held.small, {
+    headers: { ...headers, "Content-Encoding": "gzip", Vary: "Accept-Encoding" },
+  });
+}
 
 async function file(pathname) {
   const relative = normalize(decodeURIComponent(pathname === "/" ? "/mac.html" : pathname));
@@ -523,49 +458,62 @@ async function file(pathname) {
   });
 }
 
+/** Who came and who was refused, for the person to read later. A flood of refusals is one line a second. */
+let noted = "";
+function note(what) {
+  const line = `${new Date().toISOString().slice(0, 19)}Z ${what}`;
+  if (line !== noted) console.log(`mac-bridge: ${line}`);
+  noted = line;
+}
+
 const server = Bun.serve({
   hostname: "127.0.0.1",
   port: Number(opts.port),
   async fetch(request, self) {
-    const upgrade = request.headers.get("upgrade")?.toLowerCase() === "websocket";
-    const login = request.headers.get("tailscale-user-login");
-    if (!admits({ login, origin: request.headers.get("origin"), upgrade }, access))
-      return new Response("This cmux belongs to another Tailscale account.\n", { status: 403 });
-    const url = new URL(request.url);
-    const { pathname } = url;
-    if (upgrade && pathname === "/app/ws") return paneSocket(request, self);
+    const { headers } = request;
+    const upgrade = headers.get("upgrade")?.toLowerCase() === "websocket";
+    const pathname = throughGate(new URL(request.url).pathname, gate);
+    const asked = {
+      host: headers.get("host"),
+      login: headers.get("tailscale-user-login"),
+      origin: headers.get("origin"),
+      upgrade,
+    };
+    const refused = pathname === null ? "gate" : refusal(asked, access);
+    const from = refused ? null : await devices.find(headers.get("x-forwarded-for"));
+    if (!from) {
+      note(`refused ${refused ?? `device ${headers.get("x-forwarded-for")}`}`);
+      return new Response("This device may not use this cmux.\n", { status: 403 });
+    }
     if (upgrade && pathname === "/session") {
-      const device = /iPhone/.test(request.headers.get("user-agent") ?? "") ? "iphone" : "browser";
-      return self.upgrade(request, { data: { device } }) ? undefined : new Response("upgrade failed", { status: 400 });
+      const device = /iPhone/.test(headers.get("user-agent") ?? "") ? "iphone" : "browser";
+      const joined = self.upgrade(request, { data: { device, from: from.name } });
+      return joined ? undefined : new Response("upgrade failed", { status: 400 });
     }
     if (request.method !== "GET") return new Response("not allowed", { status: 405 });
-    if (pathname.startsWith("/app/")) return paneFile(request, url);
+    if (pathname.startsWith(CLOUD_PAGE))
+      return (await cloudFile(request, pathname)) ?? new Response("not found", { status: 404 });
     return (await file(pathname).catch(() => null)) ?? new Response("not found", { status: 404 });
   },
   websocket: {
     perMessageDeflate: true,
     idleTimeout: 120,
-    // The agent pane sends a prompt with its images in one frame (acpmux `WS_MAX_MESSAGE_BYTES`).
-    maxPayloadLength: 64 << 20,
+    maxPayloadLength: 1 << 20,
     backpressureLimit: 64 << 20,
     open(ws) {
-      if (ws.data.upstream) return joinPane(ws);
+      note(`opened by ${ws.data.from}`);
       const viewer = new Viewer(ws, ws.data.device);
       ws.data.viewer = viewer;
       viewers.add(viewer);
       if (theme) viewer.push({ t: "theme", theme });
       if (shared?.info) viewer.push({ t: "link", up: true, machine: shared.info.machine_name });
-      viewer.sync();
+      if (macSocket) viewer.sync();
+      else show();
       void watch();
       cloud?.start();
       queueRefresh();
     },
     message(ws, raw) {
-      if (ws.data.upstream) {
-        if (ws.data.upstream.readyState === WebSocket.OPEN) ws.data.upstream.send(raw);
-        return;
-      }
-      if (raw.length > 1 << 20) return ws.close(1009, "too big");
       try {
         void ws.data.viewer
           .receive(JSON.parse(raw))
@@ -575,7 +523,7 @@ const server = Bun.serve({
       }
     },
     close(ws) {
-      if (ws.data.upstream) return ws.data.upstream.close();
+      note(`closed by ${ws.data.from}`);
       viewers.delete(ws.data.viewer);
       ws.data.viewer.close();
       if (!viewers.size) {

@@ -758,34 +758,12 @@ main {
   background: currentColor;
 }
 
-/* The Mac's agent pane lies over its slot (chatFrame.ts), under menus and notices. */
-.chat-frame {
-  position: absolute;
-  z-index: 1;
-  border: 0;
-  background: var(--ground);
-}
-.agent-pane {
+/* The Mac app's Cloud chat page (CloudChat.tsx). */
+.cloud-chat {
   flex: 1;
   min-width: 0;
-  display: flex;
-  flex-direction: column;
-}
-.chat-slot {
-  flex: 1;
-  min-height: 0;
-}
-.chat.bar {
-  flex: none;
-}
-.chat-asks {
-  max-height: 40vh;
-  padding: 0 10px;
-  overflow-y: auto;
-}
-.chat-asks > * {
-  margin: 0 auto 8px;
-  max-width: 800px;
+  border: 0;
+  background: var(--ground);
 }
 .new-chat {
   flex: 1;
@@ -803,24 +781,6 @@ main {
 }
 .new-chat .chat-note {
   text-align: center;
-}
-.agent-pick {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  color: var(--quiet);
-}
-.agent-pick select {
-  height: 44px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: 10px;
-  background: var(--lift);
-  color: var(--title);
-  font: inherit;
-  /* iOS zooms the page into a smaller field. */
-  font-size: 16px;
 }
 
 /* Over everything */
