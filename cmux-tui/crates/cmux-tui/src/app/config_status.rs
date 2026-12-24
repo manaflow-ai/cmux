@@ -101,10 +101,11 @@ impl App {
         // worker generations; a join past the bound is bounded by that same
         // poll tick.
         const MAX_RETIRING_STATUS_WORKERS: usize = 32;
-        self.retiring_status_workers.append(&mut self.status_command_workers);
+        self.retiring_status_workers.extend(self.status_command_workers.drain(..));
         self.retiring_status_workers.retain(|handle| !handle.is_finished());
-        while self.retiring_status_workers.len() > MAX_RETIRING_STATUS_WORKERS {
-            let handle = self.retiring_status_workers.remove(0);
+        while self.retiring_status_workers.len() > MAX_RETIRING_STATUS_WORKERS
+            && let Some(handle) = self.retiring_status_workers.pop_front()
+        {
             let _ = handle.join();
         }
         // A fresh map per generation: a stopped worker mid-command can only

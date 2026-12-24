@@ -955,6 +955,7 @@
 				"$(SRCROOT)/Packages/Shared/CmuxRemoteLayerKit/Sources/CmuxRemoteLayerKit/RemoteLayerInput.swift",
 				"$(SRCROOT)/Packages/Shared/CmuxRemoteLayerKit/Sources/CmuxRemoteLayerKit/RemoteLayerInputPacing.swift",
 				"$(SRCROOT)/Packages/Shared/CmuxRemoteLayerKit/Sources/CmuxRemoteLayerKit/RemoteLayerListener.swift",
+				"$(SRCROOT)/Packages/Shared/CmuxRemoteLayerKit/Sources/CmuxRemoteLayerKit/RemoteLayerObservedApplication.swift",
 				"$(SRCROOT)/Packages/Shared/CmuxRemoteLayerKit/Sources/CmuxRemoteLayerKit/RemoteLayerScrolling.swift",
 				"$(SRCROOT)/Packages/Shared/CmuxRemoteLayerKit/Sources/CmuxRemoteLayerKit/RemoteLayerSurface+Drawing.swift",
 				"$(SRCROOT)/Packages/Shared/CmuxRemoteLayerKit/Sources/CmuxRemoteLayerKit/RemoteLayerSurface.swift",
