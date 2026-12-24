@@ -300,7 +300,7 @@ zstd.workspace = true
 # A moved chat's history follows it as a session pack (`hub/transfer_history.rs`).
 cmux-session-pack = { path = "../cmux-session-pack" }
 tokio-util = { version = "0.7", features = ["codec"] }
-tracing = "0.1"
+tracing = { version = "0.1", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1.20", features = ["v7"] }
 x25519-dalek.workspace = true
@@ -385,7 +385,7 @@ windows-sys = { workspace = true, features = [
 
 [dev-dependencies]
 cmux-redact = { path = "../cmux-redact", features = ["test-support"] }
-futures = { version = "0.3", features = ["executor", "async-await"] }
+futures-util = { version = "0.3", default-features = false, features = ["async-await", "sink", "std"] }
 # The wire lockstep: the manifest snapshot and the old-against-new runs (tests/wire_lockstep.rs).
 cmux-wire-lockstep.workspace = true
 cmux-build-space = { workspace = true, features = ["testing"] }
