@@ -12,6 +12,7 @@ pub static DEBUG_BUILD_ONLY_ACTIONS: &[&str] = &[
     "home.mcpConnectPlayground",
     "home.compareTablePlayground",
     "home.chiefTeleportPlayground",
+    "home.chiefWidgetsPlayground",
     "debug.envSecretsPlayground",
 ];
 

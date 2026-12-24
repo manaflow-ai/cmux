@@ -1,6 +1,7 @@
 import CmuxConversationUI
 #if DEBUG
 import CmuxMobileAgentChat
+import CmuxMobileChief
 #endif
 import CmuxMobileAuth
 import CmuxMobileDesign
@@ -150,6 +151,8 @@ struct CmuxMobileApp: App {
                 RecoveryGalleryRoot()
             } else if AgentChatGalleryRoot.isRequested {
                 AgentChatGalleryRoot(records: { AcpmuxGalleryRecords.events($0) })
+            } else if ChiefWidgetsGalleryRoot.isRequested {
+                ChiefWidgetsGalleryRoot()
             } else if PagedScreensGalleryRoot.isRequested {
                 PagedScreensGalleryRoot()
             } else if PagedListLabRoot.isRequested {

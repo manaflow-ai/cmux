@@ -1,0 +1,485 @@
+{
+ "title": "Chief Widgets Gallery: 57 ranked use cases of Chief cards, every variant, light and dark (DEV only; plans/cmux-next/chief-widgets-DESIGN.md) (part 5)",
+ "steps": [
+  {
+   "title": "Launch",
+   "wait": 3,
+   "shot": false
+  },
+  {
+   "title": "45. Connect a tool, variant 1, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 45,
+      "variant": 1,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r45-connect-v1-dark"
+   }
+  },
+  {
+   "title": "46. Mac under load, variant 1, light",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 46,
+      "variant": 1,
+      "dark": false
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r46-cpu-hog-v1-light"
+   }
+  },
+  {
+   "title": "46. Mac under load, variant 1, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 46,
+      "variant": 1,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r46-cpu-hog-v1-dark"
+   }
+  },
+  {
+   "title": "47. Sign-in found elsewhere, variant 1, light",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 47,
+      "variant": 1,
+      "dark": false
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r47-cookie-import-v1-light"
+   }
+  },
+  {
+   "title": "47. Sign-in found elsewhere, variant 1, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 47,
+      "variant": 1,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r47-cookie-import-v1-dark"
+   }
+  },
+  {
+   "title": "48. Move Chief to Cloud, variant 1, light",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 48,
+      "variant": 1,
+      "dark": false
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r48-move-chat-v1-light"
+   }
+  },
+  {
+   "title": "48. Move Chief to Cloud, variant 1, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 48,
+      "variant": 1,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r48-move-chat-v1-dark"
+   }
+  },
+  {
+   "title": "49. Issues, variant 1, light",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 49,
+      "variant": 1,
+      "dark": false
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r49-issues-v1-light"
+   }
+  },
+  {
+   "title": "49. Issues, variant 1, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 49,
+      "variant": 1,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r49-issues-v1-dark"
+   }
+  },
+  {
+   "title": "50. Security advisory, variant 1, light",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 50,
+      "variant": 1,
+      "dark": false
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r50-security-advisory-v1-light"
+   }
+  },
+  {
+   "title": "50. Security advisory, variant 1, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 50,
+      "variant": 1,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r50-security-advisory-v1-dark"
+   }
+  },
+  {
+   "title": "51. Upgrade, variant 1, light",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 51,
+      "variant": 1,
+      "dark": false
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r51-dep-upgrade-v1-light"
+   }
+  },
+  {
+   "title": "51. Upgrade, variant 1, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 51,
+      "variant": 1,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r51-dep-upgrade-v1-dark"
+   }
+  },
+  {
+   "title": "52. Combined dev build, variant 1, light",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 52,
+      "variant": 1,
+      "dark": false
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r52-combined-build-v1-light"
+   }
+  },
+  {
+   "title": "52. Combined dev build, variant 1, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 52,
+      "variant": 1,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r52-combined-build-v1-dark"
+   }
+  },
+  {
+   "title": "53. Phone beta build, variant 1, light",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 53,
+      "variant": 1,
+      "dark": false
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r53-phone-beta-v1-light"
+   }
+  },
+  {
+   "title": "53. Phone beta build, variant 1, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 53,
+      "variant": 1,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r53-phone-beta-v1-dark"
+   }
+  },
+  {
+   "title": "54. Web preview, variant 1, light",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 54,
+      "variant": 1,
+      "dark": false
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r54-preview-link-v1-light"
+   }
+  },
+  {
+   "title": "54. Web preview, variant 1, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 54,
+      "variant": 1,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r54-preview-link-v1-dark"
+   }
+  },
+  {
+   "title": "55. Invite someone, variant 1, light",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 55,
+      "variant": 1,
+      "dark": false
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r55-invite-v1-light"
+   }
+  },
+  {
+   "title": "55. Invite someone, variant 1, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 55,
+      "variant": 1,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r55-invite-v1-dark"
+   }
+  },
+  {
+   "title": "56. Reply to a review comment, variant 1, light",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 56,
+      "variant": 1,
+      "dark": false
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r56-pr-comment-v1-light"
+   }
+  },
+  {
+   "title": "56. Reply to a review comment, variant 1, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 56,
+      "variant": 1,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r56-pr-comment-v1-dark"
+   }
+  },
+  {
+   "title": "57. Workspace done, variant 1, light",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 57,
+      "variant": 1,
+      "dark": false
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r57-workspace-v1-light"
+   }
+  },
+  {
+   "title": "57. Workspace done, variant 1, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 57,
+      "variant": 1,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r57-workspace-v1-dark"
+   }
+  }
+ ]
+}

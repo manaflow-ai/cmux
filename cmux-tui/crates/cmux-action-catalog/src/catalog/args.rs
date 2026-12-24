@@ -287,6 +287,8 @@ pub const VARIANT: Argument = Argument { name: "variant", title: t("HomeActions"
 #[rustfmt::skip]
 pub const ROW: Argument = Argument { name: "row", title: t("HomeActions", "argument.home.comparePlaygroundRow", "Picture Set"), kind: ArgKind::Int(Some((0, 1))), required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
+pub const WIDGET: Argument = Argument { name: "widget", title: t("HomeActions", "argument.home.widgetsPlaygroundWidget", "Use Case"), kind: ArgKind::Int(Some((1, 57))), required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
+#[rustfmt::skip]
 pub const STATE: Argument = Argument { name: "state", title: t("HomeActions", "argument.home.teleportPlaygroundState", "Menu State"), kind: ArgKind::Int(Some((0, 9))), required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
 pub const TO_2: Argument = Argument { name: "to", title: t("HomeActions", "argument.home.messageTo.to", "To"), kind: ArgKind::String, required: true, suggestions: Some(Suggestions { source: "homeRecipients", pinned: &[], other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
