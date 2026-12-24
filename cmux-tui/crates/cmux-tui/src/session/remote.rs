@@ -4949,6 +4949,37 @@ mod tests {
     }
 
     #[test]
+    fn clipboard_write_must_start_after_the_replay_boundary() {
+        let (session, surface) = test_unleased_view_surface(7);
+        session.set_clipboard_surface(Some(7));
+        let output = |bytes: &[u8]| {
+            session.handle_line(json!({
+                "event": "output", "surface": 7,
+                "data": base64::engine::general_purpose::STANDARD.encode(bytes),
+            }));
+        };
+        let prefix = b"\x1b]52;c;YW";
+        let replay = || {
+            surface
+                .apply_stream_resize_with_colors(80, 24, Some(b""), &[], None, None, prefix)
+                .unwrap();
+        };
+        replay();
+        output(b"Jj");
+        output(b"\x07");
+        assert_eq!(session.take_clipboard_write(7), None);
+
+        // A live write in the same frame as the replay terminator still counts.
+        replay();
+        output(b"Jj\x1b\\\x1b]52;c;bmV3\x07");
+        assert_eq!(session.take_clipboard_write(7).as_deref(), Some("new"));
+
+        output(prefix);
+        output(b"Jj\x07");
+        assert_eq!(session.take_clipboard_write(7).as_deref(), Some("abc"));
+    }
+
+    #[test]
     fn clipboard_write_is_scoped_to_live_output_and_revoked_on_reload() {
         let (session, surface) = test_unleased_view_surface(7);
         let copy = b"\x1b]52;c;YWJj\x07";
