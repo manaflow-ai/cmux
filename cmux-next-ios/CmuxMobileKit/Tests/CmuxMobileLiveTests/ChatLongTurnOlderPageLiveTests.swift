@@ -214,7 +214,9 @@ import Testing
 
         // Then, with nobody asking, the long turn's middle: on disk before any fold opens on it.
         let ahead = try #require(source.keptAhead)
-        await ChatLongTurnMiddleLiveTests.until(seconds: 30) { ahead.state == .whole }
+        // A wait, not a time held: beside the kit's other suites the read-ahead's turns on the main
+        // actor come late (the whole test took 3 s on one Mac and 27 s on another).
+        await ChatLongTurnMiddleLiveTests.until(seconds: 75) { ahead.state == .whole }
         #expect(ahead.state == .whole)
         #expect(!reads.middleReads.isEmpty, "the read-ahead read the long turn's middle")
         let turn = try #require(ahead.longTurns[6])

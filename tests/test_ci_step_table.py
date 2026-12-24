@@ -1453,6 +1453,46 @@ class FakeStore:
             self.passes.pop(key, None)
 
 
+@contextlib.contextmanager
+def dropping_listener():
+    """A local port that reads each request line, notes its method and closes the connection unanswered."""
+    import socket
+    import threading
+
+    methods: list[str] = []
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.bind(("127.0.0.1", 0))
+    sock.listen(16)
+    sock.settimeout(0.2)
+    done = threading.Event()
+
+    def serve() -> None:
+        while not done.is_set():
+            try:
+                conn, _addr = sock.accept()
+            except (TimeoutError, socket.timeout):
+                continue
+            except OSError:
+                return
+            with conn:
+                conn.settimeout(2)
+                try:
+                    line = conn.makefile("rb").readline()
+                except OSError:
+                    line = b""
+                if line:
+                    methods.append(line.split(b" ", 1)[0].decode("ascii", "replace"))
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    try:
+        yield sock.getsockname()[1], methods
+    finally:
+        done.set()
+        thread.join(5)
+        sock.close()
+
+
 class StepResultsTest(unittest.TestCase):
     """Step results by input hash: a step whose inputs passed before is reused, not run again."""
 
@@ -1568,30 +1608,29 @@ class StepResultsTest(unittest.TestCase):
 
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         threading.Thread(target=server.serve_forever, daemon=True).start()
+        # The log line names the phase and the status. Its wording is the transport's: urlopen's HTTPError reads
+        # "lookup HTTP 401: <reason>", the keep-alive pool (cmux-infra#10277) "lookup failed: HTTP 401".
+        refused = r"{} (?:failed: )?HTTP {}"
         store = ci_steps.StepResults(f"http://127.0.0.1:{server.server_port}", True, {})
         code, out, _ran = self.run_job(store)
         self.assertEqual(code, 0, out)
-        self.assertIn("lookup HTTP 401", out)
+        self.assertRegex(out, refused.format("lookup", 401))
         self.assertIn("nothing reused or stored", out)
         Handler.status = 404
         store = ci_steps.StepResults(f"http://127.0.0.1:{server.server_port}", True, {})
         code, out, _ran = self.run_job(store)
         self.assertEqual(code, 0, out)
-        self.assertIn("write HTTP 404", out, "a 404 lookup is a miss; the refused write still shows")
-        self.assertNotIn("lookup HTTP", out)
+        self.assertRegex(out, refused.format("write", 404), "a 404 lookup is a miss; the refused write still shows")
+        self.assertNotRegex(out, refused.format("lookup", r"\d"))
         server.shutdown()
         server.server_close()
-        store = ci_steps.StepResults(f"http://127.0.0.1:{server.server_port}", True, {})
-        calls = []
-        real = ci_steps.urllib.request.urlopen
-
-        def counted(*args, **kwargs):
-            calls.append(args)
-            return real(*args, **kwargs)
-        with mock.patch.object(ci_steps.urllib.request, "urlopen", counted):
+        # An unreachable store: every connection is dropped once its request line is read. The calls are counted
+        # where they arrive, not by patching a client function, so the count holds whichever transport ci_steps
+        # uses (it moved from urlopen to a keep-alive pool in cmux-infra#10277 and this test stopped seeing calls).
+        with dropping_listener() as (port, methods):
+            store = ci_steps.StepResults(f"http://127.0.0.1:{port}", True, {})
             code, out, _ran = self.run_job(store)
         self.assertEqual(code, 0, out)
-        methods = [getattr(a[0], "method", None) or a[0].get_method() for a in calls]
         self.assertEqual(methods.count("GET"), ci_steps.RETRY_CALLS,
                          "an unreachable store is asked once more, then left alone for lookups")
         self.assertLessEqual(methods.count("POST"), ci_steps.RETRY_CALLS, "writes try again on their own, once")
@@ -1645,15 +1684,34 @@ class StepResultsTest(unittest.TestCase):
         self.assertNotIn("nothing reused or stored", out)
 
     def test_a_gateway_5xx_is_asked_once_more(self) -> None:
-        store = ci_steps.StepResults("http://127.0.0.1:9", True, {})
-        answers = [ci_steps.urllib.error.HTTPError("u", 530, "origin unreachable", {}, None),
-                   ci_steps.urllib.error.HTTPError("u", 404, "miss", {}, None)]
+        # A real server answers, so the retry is seen whichever transport ci_steps uses: patching urlopen stopped
+        # reaching the store when cmux-infra#10277 moved its calls to a keep-alive pool.
+        import http.server
+        import threading
 
-        def gateway(*args, **kwargs):
-            raise answers.pop(0)
-        with mock.patch.object(ci_steps.urllib.request, "urlopen", gateway):
+        answers = [530, 404]
+        asked = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                asked.append(self.command)
+                self.send_response(answers.pop(0) if answers else 500)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, *args) -> None:
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            store = ci_steps.StepResults(f"http://127.0.0.1:{server.server_port}", True, {})
             self.assertIsNone(store.lookup("0" * 64, "a"))
+        finally:
+            server.shutdown()
+            server.server_close()
         self.assertEqual(answers, [], "the 530 was asked again")
+        self.assertEqual(asked, ["GET", "GET"])
         self.assertEqual(store.error, "", "a 404 after a retried 530 is a plain miss")
 
     def test_a_pass_is_stored_then_reused_and_the_setup_skipped(self) -> None:

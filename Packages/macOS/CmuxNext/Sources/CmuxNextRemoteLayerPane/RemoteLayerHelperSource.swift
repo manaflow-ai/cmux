@@ -8,19 +8,33 @@ public nonisolated enum RemoteLayerHelperSource: Equatable, Sendable {
     /// A helper that is already running listens on this Unix socket; cmux connects to it.
     case attach(socket: String)
 
-    /// `launch:<path>` (arguments after NUL-free tab separators) or `attach:<socket>`.
+    /// `launch:<path>`, `launch-args:<path>&<argument>&...` (each percent-encoded) or `attach:<socket>`. The daemon keeps a
+    /// tab's route only without control characters; a tab whose route it refuses has no lasting id and is not restored.
     public var route: String {
         switch self {
-        case .launch(let path, let arguments): "launch:" + ([path] + arguments).joined(separator: "\t")
-        case .attach(let socket): "attach:" + socket
+        case .launch(let path, let arguments):
+            if arguments.isEmpty, path.rangeOfCharacter(from: .controlCharacters) == nil { return "launch:" + path }
+            return Self.withArguments + ([path] + arguments).map(Self.encoded).joined(separator: "&")
+        case .attach(let socket): return "attach:" + socket
         }
     }
 
+    private static let withArguments = "launch-args:"
+
+    private static func encoded(_ part: String) -> String {
+        part.addingPercentEncoding(withAllowedCharacters: CharacterSet.controlCharacters.union(["%", "&"]).inverted) ?? part
+    }
+
     public init?(route: String) {
-        if route.hasPrefix("launch:") {
-            let parts = route.dropFirst("launch:".count).split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
-            guard let path = parts.first, !path.isEmpty else { return nil }
+        if route.hasPrefix(Self.withArguments) {
+            let encoded = route.dropFirst(Self.withArguments.count).split(separator: "&", omittingEmptySubsequences: false)
+            let parts = encoded.compactMap { String($0).removingPercentEncoding }
+            guard parts.count == encoded.count, let path = parts.first, !path.isEmpty else { return nil }
             self = .launch(path: path, arguments: Array(parts.dropFirst()))
+        } else if route.hasPrefix("launch:") {
+            let path = String(route.dropFirst("launch:".count))
+            guard !path.isEmpty else { return nil }
+            self = .launch(path: path, arguments: [])
         } else if route.hasPrefix("attach:") {
             let socket = String(route.dropFirst("attach:".count))
             guard !socket.isEmpty else { return nil }
