@@ -194,8 +194,8 @@ final class WorkspacesListBench: NSObject {
     /// `ListUpdateScript` at 30 ticks a second for 10 s (8 rows a tick, across the whole list), scrolled to the
     /// middle: each tick is one row publication of the Mac (`updateWorkspaces`), as `WorkspaceSync.onRows` lands it.
     private func stream() async {
-        guard let scroll = await waitForSurface()?.benchScrollView else { return fail("stream", "no scroll view") }
-        place(scroll, fraction: 0.5)
+        guard let surface = await waitForSurface(), let scroll = surface.benchScrollView else { return fail("stream", "no scroll view") }
+        _ = await placeByHops(surface, scroll, hops: 4)
         try? await Task.sleep(for: .seconds(1))
         var script = ListUpdateScript(fixture: fixture)
         let store = shell.store
@@ -242,8 +242,7 @@ final class WorkspacesListBench: NSObject {
         guard let surface = await waitForSurface(), let scroll = surface.benchScrollView else { return fail("collapse", "no scroll view") }
         // A quarter of the way down the first page, in both lists (a quarter of the content was row 25 of the UIKit
         // list's window and row 1250 of the Metal list's 5000: two groups folded there against ten).
-        let rowCount = current(excluding: []).count
-        if await placeRow(surface, near: min(rowCount / 4, WorkspacesListPages.size / 4)) == nil { place(scroll, fraction: 0.25) }
+        _ = await placeByHops(surface, scroll, hops: 2)
         try? await Task.sleep(for: .milliseconds(800))
         let store = shell.store
         var seen: Set<String> = []
@@ -375,6 +374,27 @@ final class WorkspacesListBench: NSObject {
         let rows = current(excluding: [])
         guard let id = await placeRow(surface, near: rows.count / 2) else { return place(scroll, fraction: 0.5) }
         mark("LISTBENCH-STILL-ROW \(id)")
+    }
+
+    /// From the top, `hops` times: the middle row in view scrolled to the top; the last such row's id. Both lists show
+    /// the same first screen (one model, one layout), so each hop takes them to the same rows. A row index of the
+    /// Mac's order (`placeRow`) or a fraction of the content is another row in each: the UIKit list holds a window of
+    /// pages, and the first rows it tried were not in it. At c761c8b7 the collapse phase folded other groups in each
+    /// list (n500: the UIKit list's headers on screen, animated; the Metal list's above the screen, at once by the
+    /// same rule) and the stream phase changed other rows.
+    private func placeByHops(_ surface: ListBenchSurface, _ scroll: UIScrollView, hops: Int) async -> String? {
+        place(scroll, fraction: 0)
+        try? await Task.sleep(for: .milliseconds(300))
+        var last: String?
+        for _ in 0..<hops {
+            let ids = surface.benchVisibleRowIDs()
+            guard !ids.isEmpty, surface.benchScrollToRow(ids[ids.count / 2]) else { break }
+            try? await Task.sleep(for: .milliseconds(300))
+            _ = surface.benchScrollToRow(ids[ids.count / 2])
+            last = ids[ids.count / 2]
+        }
+        mark("LISTBENCH-PLACE \(last ?? "top")")
+        return last
     }
 
     /// The workspace `index` rows down the Mac's order (or the nearest one the list can scroll to) at the top of the

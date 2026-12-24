@@ -51,12 +51,34 @@ extension MetalListView: UIDragInteractionDelegate, UIDropInteractionDelegate {
                                      target: UIDragPreviewTarget(container: self, center: center))
     }
 
+    /// The system lifts the row (its preview is empty): the engine's lifted row takes over from the menu's preview
+    /// in this turn. Begun at `sessionWillBegin`, after the lift, nothing stood under the finger between the menu
+    /// preview going and the session beginning (the autoscroll clip at c761c8b7: the card gone about 100 ms, then
+    /// shown a finger's move away; the UIKit list's cell went on at once).
+    public func dragInteraction(_ interaction: UIDragInteraction, willAnimateLiftWith animator: any UIDragAnimating,
+                                session: UIDragSession) {
+        beginSystemDrag(at: session.location(in: self))
+        animator.addCompletion { [weak self] position in
+            // A lift let go before any move: no session began, and the row goes back.
+            guard let self, position == .start, self.engine.isDragging, self.systemDragStart != nil else { return }
+            self.engine.endDrag(drop: false)
+            self.finishSystemDrag()
+        }
+    }
+
     public func dragInteraction(_ interaction: UIDragInteraction, sessionWillBegin session: UIDragSession) {
+        beginSystemDrag(at: session.location(in: self))
+    }
+
+    /// The engine's lift of the system drag's row, once (the lift or the session, whichever comes first).
+    func beginSystemDrag(at point: CGPoint) {
         touch()
         guard let start = systemDragStart else { return }
-        // The menu's preview lifted the row in place before the move began the session: it shows lifted at once.
-        if engine.beginDrag(rowID: start.rowID, at: start.point, alreadyLifted: true) {
-            engine.moveDrag(to: session.location(in: self))
+        if engine.isDragging {
+            engine.moveDrag(to: point)
+        } else if engine.beginDrag(rowID: start.rowID, at: start.point, alreadyLifted: true) {
+            // The menu's preview lifted the row in place before the move began the session: it shows lifted at once.
+            engine.moveDrag(to: point)
             liftFeedback?()
         }
         startLink()
@@ -125,5 +147,8 @@ extension MetalListView: UIDragInteractionDelegate, UIDropInteractionDelegate {
         syncScrollView()
         startLink()
     }
+
+    /// Tests: a system drag the test ended itself, cleared as the system's end clears it.
+    public func finishSystemDragForTests() { finishSystemDrag() }
 }
 #endif

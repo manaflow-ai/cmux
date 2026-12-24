@@ -72,6 +72,49 @@ import UIKit
         #expect(list.engine.beginDrag(rowID: row.id, at: point), "the lift after the ask")
         #expect(list.engine.draggedRowID == row.id)
         list.engine.endDrag(drop: false)
+
+        // The engine's lifted row takes over as the system's lift starts, not when the session begins after it: in
+        // between nothing stood under the finger (the autoscroll clip at c761c8b7: the card gone about 100 ms).
+        let session = FakeDragSession(at: list, point: point)
+        let items = list.dragInteraction(drag, itemsForBeginning: session)
+        #expect(items.count == 1)
+        #expect(!list.engine.isDragging, "asking for items lifts nothing")
+        let lift = FakeDragAnimator()
+        list.dragInteraction(drag, willAnimateLiftWith: lift, session: session)
+        #expect(list.engine.draggedRowID == row.id, "lifted as the system's lift starts")
+        list.dragInteraction(drag, sessionWillBegin: session)
+        #expect(list.engine.draggedRowID == row.id, "the session goes on with the same lift")
+        list.engine.endDrag(drop: false)
+        list.finishSystemDragForTests()
+        // A lift let go before any move ends with the animator at its start: the row goes back.
+        _ = list.dragInteraction(drag, itemsForBeginning: session)
+        let cancelled = FakeDragAnimator()
+        list.dragInteraction(drag, willAnimateLiftWith: cancelled, session: session)
+        #expect(list.engine.isDragging)
+        cancelled.finish(at: .start)
+        #expect(!list.engine.isDragging, "a cancelled lift puts the row back")
     }
+}
+
+/// A drag session at one point of `view`.
+@MainActor private final class FakeDragSession: NSObject, UIDragSession {
+    let view: UIView
+    let point: CGPoint
+    init(at view: UIView, point: CGPoint) { self.view = view; self.point = point }
+    var localContext: Any?
+    var items: [UIDragItem] = []
+    var allowsMoveOperation: Bool { true }
+    var isRestrictedToDraggingApplication: Bool { true }
+    func location(in view: UIView) -> CGPoint { self.view.convert(point, to: view) }
+    func hasItemsConforming(toTypeIdentifiers typeIdentifiers: [String]) -> Bool { false }
+    func canLoadObjects(ofClass aClass: any NSItemProviderReading.Type) -> Bool { false }
+}
+
+/// The lift's animator: its completions run when the test says where it ended.
+@MainActor private final class FakeDragAnimator: NSObject, UIDragAnimating {
+    private var completions: [(UIViewAnimatingPosition) -> Void] = []
+    func addAnimations(_ animations: @escaping () -> Void) {}
+    func addCompletion(_ completion: @escaping (UIViewAnimatingPosition) -> Void) { completions.append(completion) }
+    func finish(at position: UIViewAnimatingPosition) { completions.forEach { $0(position) } }
 }
 #endif

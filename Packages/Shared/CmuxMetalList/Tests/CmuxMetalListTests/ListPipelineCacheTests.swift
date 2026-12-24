@@ -27,6 +27,18 @@ import Testing
         #expect(renderer.pipeline === warmed)
     }
 
+    /// The prewarm also makes the continuous corner field: the first frame drawing such a corner made it on the main
+    /// thread, about 70 ms of the phone list's first frame (c761c8b7's open).
+    @Test func aPrewarmMakesTheCornerFieldOffTheMainThread() async throws {
+        let cache = ListPipelineCache()
+        #expect(!cache.cornersWarmed)
+        cache.prewarm()
+        let deadline = Date().addingTimeInterval(20)
+        while !cache.cornersWarmed, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(cache.cornersWarmed, "the prewarm made the corner field")
+        #expect(ListContinuousCorner.field.count == ListContinuousCorner.side * ListContinuousCorner.side * ListContinuousCorner.slices)
+    }
+
     @Test func listsWithoutACacheEachCompileTheirOwn() throws {
         let device = try #require(MTLCreateSystemDefaultDevice())
         let one = ListPipelineCache(), two = ListPipelineCache()

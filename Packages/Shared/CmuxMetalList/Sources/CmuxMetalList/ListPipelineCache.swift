@@ -14,6 +14,7 @@ public final class ListPipelineCache: Sendable {
         var built: [(device: any MTLDevice, state: any MTLRenderPipelineState)] = []
         var warming = false
         var compiles = 0
+        var cornersWarmed = false
     }
 
     // Held across a compile, so a renderer made while the prewarm compiles waits for it instead of compiling again.
@@ -23,6 +24,9 @@ public final class ListPipelineCache: Sendable {
 
     /// Compiles done (tests: two lists given one cache compile once).
     public var compiles: Int { lock.withLock { $0.compiles } }
+
+    /// Whether the prewarm has made the continuous corner field (`ListContinuousCorner.field`).
+    public var cornersWarmed: Bool { lock.withLock { $0.cornersWarmed } }
 
     /// Starts the compile on a background queue for the system device. Cheap to call again.
     public func prewarm() {
@@ -35,6 +39,12 @@ public final class ListPipelineCache: Sendable {
         DispatchQueue.global(qos: .userInitiated).async { [self] in
             guard let device = MTLCreateSystemDefaultDevice() else { return }
             _ = try? state(for: device)
+            // The continuous corner field, made once per process on first use: the first frame that drew a continuous
+            // corner made it on the main thread, about 70 ms of that frame's encode (the phone's open at c761c8b7:
+            // the first frame's encode 69 to 75 ms, the open's longest frame 410 to 623 ms against the UIKit list's
+            // 352 to 430).
+            _ = ListContinuousCorner.field.count
+            lock.withLock { $0.cornersWarmed = true }
         }
     }
 
