@@ -11,6 +11,7 @@
 // each mounted row's content and attributes itself and a row compares what they draw, not the
 // callbacks' identity: a caller's inline renderItem re-renders no row, and one whose drawn output
 // changed (data its closure reads) re-renders that row.
+import { observeElementResize } from "./sharedResizeObserver";
 import {
   memo,
   useCallback,
@@ -210,10 +211,8 @@ export function Listbox<T>({
     if (!ownWindow) return;
     readView();
     const node = scroller.current;
-    if (!node || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(readView);
-    observer.observe(node);
-    return () => observer.disconnect();
+    if (!node) return;
+    return observeElementResize(node, readView);
   }, [ownWindow, readView]);
   // A mounted row that changes height on its own (an interface scale or text size change, a line
   // added to it) reads the heights again: one observer for the list, each row observed once.
