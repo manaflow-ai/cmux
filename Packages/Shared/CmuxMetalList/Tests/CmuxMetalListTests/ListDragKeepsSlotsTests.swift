@@ -10,8 +10,11 @@ import Testing
         weak var engine: ListLayoutEngine?
         var after: ListSnapshot?
         var dropped: ListDropTarget?
+        /// Set: the drop lands the row inside this row (a drop into a folded group), before the apply.
+        var landsInto: (id: String, insetX: Double, insetY: Double)?
         func listPerformDrop(_ row: ListRow, at target: ListDropTarget) {
             dropped = target
+            if let landsInto { engine?.landDroppedRow(into: landsInto.id, insetX: landsInto.insetX, insetY: landsInto.insetY) }
             if let after { engine?.apply(after, animated: false) }
         }
     }
@@ -56,6 +59,35 @@ import Testing
         #expect(!still.contains { $0.origin.y == 40 })
         #expect(frame.rows.first { $0.isLifted }?.id == "a0")
         engine.endDrag(drop: false)
+    }
+
+    /// A drop into a folded group: the snapshot no longer has the row, and it shrinks into the header's middle third
+    /// and fades, as a collection view's `drop(_:intoItemAt:rect:)` lands its preview (it was gone in the drop's
+    /// frame before `landDroppedRow`).
+    @MainActor @Test func aRowDroppedIntoAFoldedGroupShrinksIntoItsHeaderAndGoes() {
+        let delegate = DropsWithoutAnimation()
+        let engine = engine(delegate, motion: .default)
+        #expect(engine.beginDrag(rowID: "a0", at: CGPoint(x: 50, y: 60)))
+        // Over hB's middle (160 to 200): into it.
+        #expect(engine.moveDrag(to: CGPoint(x: 50, y: 180))?.intoRowID == "hB")
+        let held = engine.frame(at: 3)
+        let lifted = held.rows.first { $0.isLifted }
+        #expect(lifted != nil)
+        let startY = Double(lifted?.origin.y ?? 0)
+        delegate.after = snapshot(["a1", "a2"], ["b0", "b1"])
+        delegate.landsInto = ("hB", 200.0 / 3, 4)
+        engine.endDrag(drop: true)
+        // After the apply hB sits at 120 (40 tall): its middle third is 66.7 to 133.3 by 124 to 156, centre y 140;
+        // the 200 by 40 row fits at a third.
+        let first = engine.frame(at: 3.001).rows.first { $0.id == "a0" }
+        #expect(first != nil, "the dropped row is still drawn in the drop's frame")
+        #expect(first.map { abs(Double($0.origin.y) - startY) < 2 } == true, "from where it was held")
+        let mid = engine.frame(at: 3.15).rows.first { $0.id == "a0" }
+        let midCentre = mid.map { Double($0.origin.y) + 20 } ?? -1
+        #expect(mid.map { $0.scale < 0.95 && $0.scale > 1.0 / 3 } == true, "shrinking: \(String(describing: mid?.scale))")
+        #expect(midCentre < startY + 20 && midCentre > 140, "on its way to the header's middle: \(midCentre)")
+        #expect(mid.map { $0.opacity < 1 && $0.opacity > 0 } == true, "fading")
+        #expect(!engine.frame(at: 6).rows.contains { $0.id == "a0" }, "gone once landed")
     }
 
     /// `dragSourceOpacity`: the lifted row's own slot shows the row dimmed, as the phone's UIKit list keeps its drag

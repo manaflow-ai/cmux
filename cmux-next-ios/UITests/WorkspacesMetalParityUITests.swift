@@ -63,6 +63,24 @@ final class WorkspacesMetalParityUITests: XCTestCase {
         drag("into-group", from: "ws-release", to: { app in self.element(app, Self.ship) }, dy: 0.5)
     }
 
+    /// Into a folded group: the row goes into the group and out of sight. The UIKit list's preview shrinks into the
+    /// header's middle third (`drop(_:intoItemAt:rect:)`); the clip compares the Metal list's landing with it.
+    @MainActor func testDragIntoAFoldedGroup() {
+        drag("into-folded", from: "ws-release", to: { app in self.element(app, Self.ship) }, dy: 0.5,
+             prepare: { app in self.setShip(app, expanded: false) }, cleanup: { app in self.setShip(app, expanded: true) })
+    }
+
+    /// Folds or opens the Ship group by its header, if it is not that way already (its value says "Expanded").
+    @MainActor private func setShip(_ app: XCUIApplication, expanded: Bool) {
+        let header = element(app, Self.ship)
+        guard header.waitForExistence(timeout: 10) else { return }
+        let isExpanded = (header.value as? String)?.localizedCaseInsensitiveContains("expanded") == true
+        if isExpanded != expanded {
+            header.tap()
+            pause(1.5)
+        }
+    }
+
     @MainActor func testDragWithinPinned() {
         drag("pinned", from: "ws-release", to: { app in self.row(app, "ws-design") }, dy: 0.8,
              env: ["CMUX_MOBILE_MOCK_PINNED_PARITY": "1"])
@@ -143,13 +161,15 @@ final class WorkspacesMetalParityUITests: XCTestCase {
     /// in the same order, and not the order they started in.
     @MainActor
     private func drag(_ name: String, from: String, to target: @escaping (XCUIApplication) -> XCUIElement, dy: CGFloat,
-                      env: [String: String] = [:]) {
+                      env: [String: String] = [:], prepare: (@MainActor (XCUIApplication) -> Void)? = nil,
+                      cleanup: (@MainActor (XCUIApplication) -> Void)? = nil) {
         var ends: [String: [String]] = [:]
         for list in Self.lists {
             let app = launch(list, env: env)
             defer { app.terminate() }
             let source = row(app, from)
             XCTAssertTrue(source.waitForExistence(timeout: 30), "\(list): \(from)\n\(app.debugDescription)")
+            prepare?(app)
             let goal = target(app)
             XCTAssertTrue(goal.waitForExistence(timeout: 10), "\(list): the drop target\n\(app.debugDescription)")
             pause(1.5)
@@ -188,6 +208,7 @@ final class WorkspacesMetalParityUITests: XCTestCase {
             note("CMUX_UI_ORDER \(name) \(list) before=\(before) after=\(after)")
             XCTAssertNotEqual(before, after, "\(list): the drop moved \(from)")
             ends[list] = after
+            cleanup?(app)
         }
         XCTAssertEqual(ends["metal"], ends["old"], "\(name): the Metal list ends as the UIKit list does")
         XCTAssertEqual(Self.found["metal"]?.description, Self.found["old"]?.description,

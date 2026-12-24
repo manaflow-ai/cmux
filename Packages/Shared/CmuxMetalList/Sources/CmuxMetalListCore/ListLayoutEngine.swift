@@ -198,6 +198,10 @@ public final class ListLayoutEngine {
     // Drag.
     private(set) var drag: DragState?
     private var settle: (id: String, viewportY: Double, scale: Double)?
+    /// The settling row's x as it was dropped (it can be held off to the side).
+    private var settleX: Double = 0
+    /// Set inside `listPerformDrop`: a dropped row that leaves the list lands inside this row's box.
+    private var settleInto: (id: String, insetX: Double, insetY: Double)?
 
     private let queue = DispatchQueue(label: "cmux.metal-list.layout", qos: .userInitiated)
     private var inFlight: Set<String> = []
@@ -476,12 +480,22 @@ public final class ListLayoutEngine {
         let newOffset = scroller.offset
         let settling = settle
         settle = nil
+        // A dropped row the snapshot no longer has, which the host asked to land inside another row: its display,
+        // taken before the cache lets it go.
+        var landing: (into: (id: String, insetX: Double, insetY: Double), display: ListRowDisplay)?
+        if let settling, let into = settleInto, newIndex[settling.id] == nil, let display = cache[settling.id] {
+            landing = (into, display)
+        }
+        settleInto = nil
 
         if !animated || motion.reducedOrNone {
             rowMotion.removeAll()
             ghosts.removeAll()
             rowTracks.removeAll()
             bands.removeAll()
+            if let settling, let landing, !motion.reducedOrNone {
+                land(settling, display: landing.display, into: landing.into, newIndex: newIndex, offset: newOffset)
+            }
             dropRemovedFromCache(newIndex)
             if let settling { stateChanged(settling.id) }
             // A drop on a still layout: the rows take their places at once and the dropped row flies from the finger
@@ -540,6 +554,10 @@ public final class ListLayoutEngine {
             if motion.removeOffset != 0 { ghost.dy.animate(to: Double(motion.removeOffset), curve: motion.remove, now: now) }
             ghosts.append(ghost)
             rowMotion[id] = nil
+        }
+        if let settling, let landing {
+            ghosts.removeAll { $0.id == settling.id }
+            land(settling, display: landing.display, into: landing.into, newIndex: newIndex, offset: newOffset)
         }
         dropRemovedFromCache(newIndex)
         if let settling, let index = newIndex[settling.id] {
@@ -803,7 +821,8 @@ public final class ListLayoutEngine {
             // An additive ghost (`ListLayoutEngine+Additive`) lives as long as its terms or its fold band.
             if ghost.track != nil { return pruneGhost(ghost, at: now) }
             ghost.dy.step(to: now)
-            return ghost.opacity.step(to: now) ? ghost : nil
+            let moving = [ghost.dx.step(to: now), ghost.scale.step(to: now)].contains(true)
+            return ghost.opacity.step(to: now) || moving ? ghost : nil
         }
         pruneTracks(at: now)
         for (id, var fade) in hoverFade {
@@ -909,8 +928,8 @@ public final class ListLayoutEngine {
             let y = ghost.contentY + ghost.dy.value - offset
             guard y + Double(ghost.display.height) > 0, y < viewportHeight else { continue }
             frame.rows.append(ListVisibleRow(
-                id: ghost.id, index: nil, row: nil, display: ghost.display, origin: CGPoint(x: 0, y: y),
-                opacity: CGFloat(ghost.opacity.value), scale: 1, overrides: [:], fadingOut: [], hidden: [],
+                id: ghost.id, index: nil, row: nil, display: ghost.display, origin: CGPoint(x: ghost.dx.value, y: y),
+                opacity: CGFloat(ghost.opacity.value), scale: CGFloat(ghost.scale.value), overrides: [:], fadingOut: [], hidden: [],
                 isLifted: false, under: []))
         }
         var drawn: [String: Double] = [:]
@@ -1354,12 +1373,43 @@ public final class ListLayoutEngine {
         flip(from: captured)
     }
 
+    /// Called inside `listPerformDrop`, before the host applies a snapshot without the dropped row (a drop into a
+    /// folded group): the row flies from the finger into the box inside row `rowID` (its slot inset by `insetX` at
+    /// each side and `insetY` at top and bottom, after the apply), shrinking to fit it and fading, as a collection
+    /// view's `drop(_:intoItemAt:rect:)` lands its preview. Without it such a row was gone in the drop's frame.
+    public func landDroppedRow(into rowID: String, insetX: Double, insetY: Double) {
+        guard settle != nil else { return }
+        settleInto = (rowID, insetX, insetY)
+    }
+
+    private func land(_ settling: (id: String, viewportY: Double, scale: Double), display: ListRowDisplay,
+                      into: (id: String, insetX: Double, insetY: Double), newIndex: [String: Int], offset: Double) {
+        guard let index = newIndex[into.id] else { return }
+        let top = geometry.top(index), height = geometry.heights.height(index)
+        let box = CGRect(x: into.insetX, y: top + into.insetY, width: max(1, Double(width) - 2 * into.insetX),
+                         height: max(1, height - 2 * into.insetY))
+        let w = Double(display.key.width), h = Double(display.height)
+        guard w > 0, h > 0 else { return }
+        let fit = min(Double(box.width) / w, Double(box.height) / h, 1)
+        var ghost = Ghost(id: settling.id, display: display, contentY: settling.viewportY + offset)
+        ghost.dx.set(settleX)
+        ghost.scale.set(settling.scale)
+        ghost.dy.animate(to: Double(box.midY) - (ghost.contentY + h / 2), curve: motion.settle, now: now)
+        ghost.dx.animate(to: Double(box.midX) - w / 2, curve: motion.settle, now: now)
+        ghost.scale.animate(to: fit, curve: motion.settle, now: now)
+        ghost.opacity.animate(to: 0, curve: motion.settle, now: now)
+        ghosts.append(ghost)
+        rowMotion[settling.id] = nil
+    }
+
     /// Ends the drag. With `drop` and an accepted target the host's `listPerformDrop` runs (and is expected to
     /// apply the moved snapshot, during which the row settles into its new slot); otherwise the row settles back.
     public func endDrag(drop: Bool) {
         guard let state = drag else { return }
         let row = items[state.index].row
         settle = (state.id, Double(state.pointer.y - state.grab.y), state.scale.value)
+        settleX = Double(state.pointer.x - state.grab.x)
+        settleInto = nil
         if drop, let target = state.target {
             dragDelegate?.listPerformDrop(row, at: target)
         } else {
@@ -1368,6 +1418,7 @@ public final class ListLayoutEngine {
         // No snapshot came (cancelled, refused, or the host applies one later): the row settles back now.
         guard let pending = settle else { return }
         settle = nil
+        settleInto = nil
         let captured = capturePositions()
         drag = nil
         geometry.drag = nil

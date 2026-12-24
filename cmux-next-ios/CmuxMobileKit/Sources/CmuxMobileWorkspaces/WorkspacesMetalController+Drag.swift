@@ -130,7 +130,15 @@ extension WorkspacesMetalController: @preconcurrency ListDragDelegate {
         let moved = reordered || (drag.intoHeader == nil && drag.moves)
         if reordered {
             // The row lands in its slot in this frame (the renderer flies it there from the finger).
-            if hidden { items[drag.id] = nil }
+            if hidden {
+                items[drag.id] = nil
+                // Into a folded group the row shrinks into the header's middle third and goes, as the UIKit list's
+                // preview does (`coordinator.drop(_:intoItemAt:rect:)` with the cell's bounds inset by a third of its
+                // width and 4 pt); it was gone in the drop's frame.
+                if let into = drag.intoHeader, let list {
+                    list.engine.landDroppedRow(into: into, insetX: Double(list.bounds.width) / 3, insetY: 4)
+                }
+            }
             showDropped(sections)
         }
         guard moved, !gap.isOwnPlace(of: Self.workspaceID(drag)) else {

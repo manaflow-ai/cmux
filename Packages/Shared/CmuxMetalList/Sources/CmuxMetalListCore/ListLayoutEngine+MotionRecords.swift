@@ -71,6 +71,10 @@ struct Ghost {
     var contentY: Double
     var opacity = ListAnimatedValue(1)
     var dy = ListAnimatedValue(0)
+    /// A dropped row landing inside another (`ListLayoutEngine.landDroppedRow(into:insetX:insetY:)`): its x and its
+    /// scale about its centre. Other ghosts keep 0 and 1.
+    var dx = ListAnimatedValue(0)
+    var scale = ListAnimatedValue(1)
     /// Additive motion (`ListMotion.additive`): its offset from `contentY`, opacity, open height and fold band.
     var track: RowTrack?
 }
