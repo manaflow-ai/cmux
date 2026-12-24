@@ -532,6 +532,21 @@ public final class ChiefSources {
         return CloudIDs.team(project: stackProjectID, stackTeam: stackTeamID)
     }
 
+    #if DEBUG
+    /// A signed-in device can read this identity without a paired Mac.
+    /// It confers no terminal, machine or conversation attachment.
+    package struct DevelopmentHome: Equatable, Sendable {
+        let homeID: String
+        let epoch: Int
+    }
+
+    /// An explicit lookup for the selected shared team. Do not acquire consent,
+    /// start a machine, or fall through to another account when it fails.
+    package func discoverDevelopmentHome(stackTeamID: String) async throws -> DevelopmentHome? {
+        nil
+    }
+    #endif
+
     /// A Cloud conversation other than the open Cloud Chief's (a teammate DM or
     /// group New Message made, another Cloud Chief's main conversation), with
     /// this account's token. One session per conversation while signed in to
