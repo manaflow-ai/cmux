@@ -1,0 +1,167 @@
+{
+  "version": 1,
+  "build": "5153738055101",
+  "notes": "notes/5153738055101.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 88251,
+      "title": "perf(swift): decouple ChromiumWarmup, Keys, Notifications, AgentList (wave 6)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88250,
+      "title": "ci: cache pinned nushell, 7-Zip, helm, and pscale downloads across workflows",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88271,
+      "title": "perf(acpmux): delay and pace startup cold-archive, stream previews, and drop cold caches",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88106,
+      "title": "perf(cmux-next): cache per-call Swift formatters/regexes and add missing CALayer shadowPaths",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88106/hv-51bf395225e1-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 88278,
+      "title": "fix(tests): add future annotations to test_cmux_next_prepush_gate.py for Python 3.9",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88249,
+      "title": "perf(pre-push): skip JS module closure for Swift-only Python pieces and batch web_lint_prepush git reads",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88275,
+      "title": "Layout grid: the generator writes the composer corner under its one name",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88242,
+      "title": "perf(webviews): bound 8 remaining module-level session/media/icon caches with owner-safe LRU",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88242/hv-ff20c65b6a4e-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 88264,
+      "title": "fix(acpmux): prevent null _meta.acpmux.route from masking top-level route",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88274,
+      "title": "UI text budget: drop the row of a string that is gone",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88261,
+      "title": "perf(scripts): eliminate fork+exec loops & double disk reads across 5 hot scripts (wave 4)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88259,
+      "title": "ci(steps): migrate 6 pure-tree Linux unit suites to ci/steps.d (Slice 29)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88262,
+      "title": "perf(ci): accelerate test_cmux_next_prepush_gate and test_cmux_next_checks_workflow via hook-fixture caching and parallel fork runners",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88243,
+      "title": "build(bundle): pack cold embedded text assets with cmux_embed::packed_str! (-1.30 MiB)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87874,
+      "title": "build(rust): gate unused features and drop proc-macro deps across 13 crates (wave 40)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87874/hv-2e43f049bf6d-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 87984,
+      "title": "build(rust): trim proc-macro, ring, ws, and reqwest/json features across 6 crates (wave 41)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87984/hv-2ad61e3b372b-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 88239,
+      "title": "perf(settings): eliminate remaining whole-store subscriptions and narrow over-broad selectors",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88239/hv-c65962831dd5-flow-after.mp4",
+      "source": "manual",
+      "note": "9 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 88260,
+      "title": "test(signing): the signing argument tests do not depend on the Mac's timestamp relay",
+      "author": "cmux-app[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88254,
+      "title": "fix(cmux-vm): close fenced and legacyDone 409 oracles and fail-close DO rule",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88113,
+      "title": "perf(swift): decouple History, RemoteFetch, ProcessEnvironment, RemoteLocalhostService (wave 5)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88244,
+      "title": "fix(cmux-vm): enforce reachesCloudResource on snapshot capture proofs and key fence",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88234,
+      "title": "ci(steps): Wave 18 — close intro-walk-check external gallery input closure",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88241,
+      "title": "cmux-vm: fence ledger abandon, renew, and advance by claim holder token",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88098,
+      "title": "perf(acpmux): bound TRANSCRIPT_INDEX and static lifetime caches and release lock during read_dir",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88098/hv-afdd585ec078-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    }
+  ]
+}
