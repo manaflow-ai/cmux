@@ -89,6 +89,7 @@ pub(crate) struct BrowserProviderSnapshot {
 struct BrowserProviderState {
     registrations: BTreeMap<u64, BrowserProviderRegistration>,
     revision: u64,
+    wake_epoch: u64,
 }
 
 /// Connection-scoped CDP leases published by the native cmux-browser process.
@@ -158,10 +159,11 @@ impl BrowserProviderRegistry {
     }
 
     /// Wakes every thread parked in `wait_for_target` or `wait_for_revision_change`.
-    /// Acquires `self.state` first so a waiter that evaluated `canceled()` right before
-    /// entering `Condvar::wait` cannot miss the wakeup.
+    /// Bumps `wake_epoch` under `self.state` so waiters evaluating `canceled()` outside
+    /// the mutex re-check before parking on `self.changed` and cannot miss a wakeup.
     pub(crate) fn wake_waiters(&self) {
-        let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.wake_epoch = state.wake_epoch.wrapping_add(1);
         drop(state);
         self.changed.notify_all();
     }
@@ -176,8 +178,16 @@ impl BrowserProviderRegistry {
             if let Some(lease) = Self::target_locked(&state, tab_id) {
                 return Some(lease);
             }
+            let seen_epoch = state.wake_epoch;
+            drop(state);
+            // Evaluate `canceled()` outside `self.state`: callers may upgrade and drop
+            // `Arc<Mux>`, whose `Drop` calls `wake_waiters()` and acquires `self.state`.
             if canceled() {
                 return None;
+            }
+            state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if Self::target_locked(&state, tab_id).is_some() || state.wake_epoch != seen_epoch {
+                continue;
             }
             state = self.changed.wait(state).unwrap_or_else(std::sync::PoisonError::into_inner);
         }
@@ -190,11 +200,13 @@ impl BrowserProviderRegistry {
         timeout: Duration,
     ) -> bool {
         let deadline = Instant::now() + timeout;
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         loop {
             if state.revision != revision {
                 return true;
             }
+            let seen_epoch = state.wake_epoch;
+            drop(state);
             if canceled() {
                 return false;
             }
@@ -202,7 +214,17 @@ impl BrowserProviderRegistry {
             if remaining.is_zero() {
                 return true;
             }
-            let (next, wait) = self.changed.wait_timeout(state, remaining).unwrap();
+            state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if state.revision != revision {
+                return true;
+            }
+            if state.wake_epoch != seen_epoch {
+                continue;
+            }
+            let (next, wait) = self
+                .changed
+                .wait_timeout(state, remaining)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             state = next;
             if wait.timed_out() {
                 return true;
@@ -260,9 +282,9 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     #[test]
-    fn wait_for_target_wakes_immediately_on_wake_waiters_without_polling() {
+    fn wait_for_target_wakes_immediately_on_wake_waiters_without_polling() -> anyhow::Result<()> {
         let registry = Arc::new(BrowserProviderRegistry::default());
-        let tab = TabPublicId::new("tab_wake_test");
+        let tab = TabPublicId::random()?;
         let canceled = Arc::new(AtomicBool::new(false));
         let (started_tx, started_rx) = std::sync::mpsc::channel();
         let (done_tx, done_rx) = std::sync::mpsc::channel();
@@ -287,5 +309,31 @@ mod tests {
         assert_eq!(done_rx.recv_timeout(Duration::from_secs(2)), Ok(false));
         assert!(started.elapsed() < Duration::from_secs(1));
         let _ = waiter.join();
+        Ok(())
+    }
+
+    #[test]
+    fn wait_methods_do_not_deadlock_when_canceled_reenters_wake_waiters() -> anyhow::Result<()> {
+        let registry = Arc::new(BrowserProviderRegistry::default());
+        let tab = TabPublicId::random()?;
+
+        let reg_for_target = Arc::clone(&registry);
+        let lease = registry.wait_for_target(&tab, || {
+            reg_for_target.wake_waiters();
+            true
+        });
+        assert!(lease.is_none());
+
+        let reg_for_rev = Arc::clone(&registry);
+        let changed = registry.wait_for_revision_change(
+            0,
+            || {
+                reg_for_rev.wake_waiters();
+                true
+            },
+            Duration::from_secs(5),
+        );
+        assert!(!changed);
+        Ok(())
     }
 }
