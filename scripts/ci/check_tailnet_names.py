@@ -26,7 +26,9 @@ and is never written into this repository.
 from __future__ import annotations
 
 import json
+import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -66,31 +68,110 @@ def is_private(match: str) -> bool:
     return not (PLACEHOLDER_ADDRESS.match(match) or is_reserved(match))
 
 
+_RG_SUPERSET = r"\.ts\.net|100\.(?:6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\."
+_GIT_GREP_CHUNK = 400
+
+
 def changed(root: Path = ROOT) -> list[str] | None:
     """The files HEAD changed against its first parent, or None when the checkout has no parent."""
     parent = subprocess.run(["git", "-C", str(root), "rev-parse", "-q", "--verify", "HEAD^"],
-                            capture_output=True, text=True, check=False)
+                            capture_output=True, text=True, check=False, timeout=30)
     if parent.returncode:
         return None
     diff = subprocess.run(["git", "-C", str(root), "-c", "core.quotePath=false", "diff", "--name-only",
-                           "--diff-filter=d", "-z", "HEAD^", "HEAD"], capture_output=True, text=True, check=False)
+                           "--no-renames", "--diff-filter=d", "-z", "HEAD^", "HEAD"],
+                          capture_output=True, text=True, check=False, timeout=30)
     return None if diff.returncode else [p for p in diff.stdout.split("\0") if p]
+
+
+def _rg_candidate_paths(root: Path) -> list[str] | None:
+    """Tracked files under `root` that can possibly match `GREP`, using `rg` as a SIMD superset filter."""
+    if shutil.which("rg") is None:
+        return None
+    try:
+        ls = subprocess.run(
+            ["git", "-C", str(root), "-c", "core.quotePath=false", "ls-files", "-s", "-z"],
+            capture_output=True,
+            check=False,
+            timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if ls.returncode != 0:
+        return None
+    tracked_regular: set[str] = set()
+    tracked_special: set[str] = set()
+    for entry in ls.stdout.decode("utf-8", errors="surrogateescape").split("\0"):
+        if not entry:
+            continue
+        meta, sep, rel = entry.partition("\t")
+        if not sep or not rel or rel in SELF:
+            continue
+        mode = meta.split(" ", 1)[0]
+        if mode == "120000":
+            tracked_special.add(rel)
+        elif mode in ("100644", "100755"):
+            tracked_regular.add(rel)
+    if not tracked_regular and not tracked_special:
+        return []
+    cmd = [
+        "rg", "--no-config", "--no-ignore", "--hidden", "--case-sensitive",
+        "-a", "-l", "-0", "-e", _RG_SUPERSET, "--", ".",
+    ]
+    try:
+        res = subprocess.run(
+            cmd,
+            cwd=str(root),
+            capture_output=True,
+            timeout=60,
+            env=dict(os.environ, LC_ALL="C"),
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if res.returncode not in (0, 1):
+        return None
+    candidates: set[str] = set(tracked_special)
+    for raw_rel in res.stdout.decode("utf-8", errors="surrogateescape").split("\0"):
+        if not raw_rel:
+            continue
+        rel = raw_rel[2:] if raw_rel.startswith("./") else raw_rel
+        if rel in tracked_regular:
+            candidates.add(rel)
+    return sorted(candidates)
+
+
+def _git_grep_counts(root: Path, paths: list[str] | None) -> dict[str, int]:
+    found: dict[str, int] = {}
+    if paths is None:
+        batches: list[list[str] | None] = [None]
+    else:
+        batches = [paths[i : i + _GIT_GREP_CHUNK] for i in range(0, len(paths), _GIT_GREP_CHUNK)]
+    for batch in batches:
+        spec = ["--", *(f":(literal){p}" for p in batch)] if batch is not None else []
+        done = subprocess.run(
+            ["git", "-C", str(root), "-c", "core.quotePath=false", "grep", "-I", "-o", "-P", GREP, *spec],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120,
+        )
+        if done.returncode not in (0, 1):
+            raise SystemExit(f"check_tailnet_names: git grep failed: {done.stderr.strip()[:300]}")
+        for row in done.stdout.splitlines():
+            rel, _, match = row.rpartition(":")
+            if rel and rel not in SELF and is_private(match):
+                found[rel] = found.get(rel, 0) + 1
+    return found
 
 
 def counts(root: Path = ROOT, paths: list[str] | None = None) -> dict[str, int]:
     if paths == []:
         return {}
-    spec = ["--", *(f":(literal){p}" for p in paths)] if paths else []
-    done = subprocess.run(["git", "-C", str(root), "-c", "core.quotePath=false", "grep", "-I", "-o", "-P", GREP, *spec],
-                          capture_output=True, text=True, check=False)
-    if done.returncode not in (0, 1):
-        raise SystemExit(f"check_tailnet_names: git grep failed: {done.stderr.strip()[:300]}")
-    found: dict[str, int] = {}
-    for row in done.stdout.splitlines():
-        rel, _, match = row.rpartition(":")
-        if rel and rel not in SELF and is_private(match):
-            found[rel] = found.get(rel, 0) + 1
-    return found
+    if paths is None:
+        candidates = _rg_candidate_paths(root)
+        if candidates is not None:
+            return {} if not candidates else _git_grep_counts(root, candidates)
+    return _git_grep_counts(root, paths)
 
 
 def problems(found: dict[str, int], baseline: dict[str, int]) -> list[str]:

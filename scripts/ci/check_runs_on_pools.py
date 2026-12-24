@@ -23,8 +23,12 @@ Usage: check_runs_on_pools.py [WORKFLOW_DIR_OR_FILE ...]   (default: .github/wor
 
 from __future__ import annotations
 
+import contextlib
+import multiprocessing
+import os
 import re
 import sys
+import threading
 from collections import Counter
 from pathlib import Path
 
@@ -204,27 +208,102 @@ def workflow_files(args: list[str]) -> list[Path]:
     return files
 
 
-def hits(files: list[Path]) -> list[tuple[str, str, list[str]]]:
+@contextlib.contextmanager
+def _managed_fork_pool(workers: int):
+    pool = multiprocessing.get_context("fork").Pool(processes=workers)
+    try:
+        yield pool
+    except BaseException:
+        pool.terminate()
+        pool.join()  # bounded: pool workers terminated above
+        raise
+    else:
+        pool.close()
+        pool.join()  # bounded: pool closed after all slices finished
+
+
+_POOL_FILES: list[Path] = []
+
+
+def _hits_one_file(path: Path, yaml_mod, loader) -> list[tuple[str, str, list[str]]]:
+    text = path.read_text(encoding="utf-8")
+    doc = yaml_mod.load(text, Loader=loader) or {}
+    jobs = doc.get("jobs") if isinstance(doc, dict) else None
+    if not jobs:
+        return []
+    found: list[tuple[str, str, list[str]]] = []
+    hosted_marked: set[str] | None = None
+    marked: set[str] | None = None
+    one_job: set[str] | None = None
+    for job_id, job in jobs.items():
+        if not isinstance(job, dict) or (path.name, job_id) in EXCEPTIONS:
+            continue
+        raw_labels = job_hits(job)
+        if not raw_labels:
+            continue
+        if hosted_marked is None:
+            hosted_marked = marked_jobs(text, HOSTED_MARK)
+            marked = marked_jobs(text, EPHEMERAL_MARK) | hosted_marked
+            one_job = marked_jobs(text, ONE_JOB_MARK)
+        assert marked is not None and one_job is not None
+        labels = [label for label in raw_labels
+                  if not (job_id in marked and (label.startswith("blacksmith-") or job_id in hosted_marked))
+                  and not (job_id in one_job and HOSTED_ONE_JOB.match(label))]
+        if labels:
+            found.append((path.name, job_id, labels))
+    return found
+
+
+def _hits_slice(bounds: tuple[int, int]) -> list[tuple[str, str, list[str]]]:
     import yaml  # noqa: PLC0415
 
     loader = getattr(yaml, "CBaseLoader", yaml.BaseLoader)
-    found = []
-    for path in files:
-        text = path.read_text(encoding="utf-8")
-        doc = yaml.load(text, Loader=loader) or {}
-        jobs = doc.get("jobs") if isinstance(doc, dict) else None
-        hosted_marked = marked_jobs(text, HOSTED_MARK)
-        marked = marked_jobs(text, EPHEMERAL_MARK) | hosted_marked
-        one_job = marked_jobs(text, ONE_JOB_MARK)
-        for job_id, job in (jobs or {}).items():
-            if not isinstance(job, dict) or (path.name, job_id) in EXCEPTIONS:
-                continue
-            labels = [label for label in job_hits(job)
-                      if not (job_id in marked and (label.startswith("blacksmith-") or job_id in hosted_marked))
-                      and not (job_id in one_job and HOSTED_ONE_JOB.match(label))]
-            if labels:
-                found.append((path.name, job_id, labels))
-    return found
+    start, end = bounds
+    files = _POOL_FILES
+    out: list[tuple[str, str, list[str]]] = []
+    for i in range(start, end):
+        out.extend(_hits_one_file(files[i], yaml, loader))
+    return out
+
+
+def hits(files: list[Path]) -> list[tuple[str, str, list[str]]]:
+    if not files:
+        return []
+    # Pre-import yaml & workflow_jobs once before fork so workers share them via COW.
+    import yaml  # noqa: PLC0415
+    import workflow_jobs  # noqa: F401, PLC0415
+
+    global _POOL_FILES
+    prev_files = _POOL_FILES
+    _POOL_FILES = list(files)
+    try:
+        n_items = len(_POOL_FILES)
+        workers = min(os.cpu_count() or 1, 8)
+        if (
+            n_items >= 24
+            and workers >= 2
+            and sys.platform != "win32"
+            and threading.active_count() == 1
+            and not multiprocessing.current_process().daemon
+            and getattr(sys.modules.get(__name__), "_hits_slice", None) is _hits_slice
+        ):
+            chunk = max(4, (n_items + workers * 2 - 1) // (workers * 2))
+            slices = [(i, min(i + chunk, n_items)) for i in range(0, n_items, chunk)]
+            try:
+                found: list[tuple[str, str, list[str]]] = []
+                with _managed_fork_pool(workers) as pool:
+                    for part in pool.map(_hits_slice, slices):
+                        found.extend(part)
+                return found
+            except (OSError, ValueError):
+                pass
+        loader = getattr(yaml, "CBaseLoader", yaml.BaseLoader)
+        found = []
+        for path in _POOL_FILES:
+            found.extend(_hits_one_file(path, yaml, loader))
+        return found
+    finally:
+        _POOL_FILES = prev_files
 
 
 def main(argv: list[str]) -> int:
