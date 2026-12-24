@@ -394,3 +394,12 @@ Order from here: step 4's second round on the stand-ins (running), then its othe
 - By the rule, four cells are worse on the final head (cua-driver x3, Peekaboo resize) and are held against it; the base is worse in one (plain client move, with a wrong control).
 
 **Result of `bg`, the own window** (written 2026-12-23 16:54 PST). The helper app in its own window, built from efh (788ecc05833a), 60 valid trials, 0 invalid. Presses 30/30. Texts 0/30: the plain client, cua-driver and Peekaboo all said they succeeded each time, but the field did not change. Nothing came forward and no key went astray in any trial. So the final head's 30/30 texts in a pane are not something the tools do by themselves in the background: the own window fails them the way the base does.
+
+**Rerun of the clicks on the fix for slow reads** (written 2026-12-23 18:03 PST). Build p19: 7679acf4b7cd (12470d588f02 plus one SDK commit: the helper's window sets autorecalculatesKeyViewLoop), with the same eval helper as efh (eval commit d8c8d229ccbc, fleet job ed10dd5844205c7dfa8fb5cd). Step `p19`: p19, then a second base block (`mh-base2`), back to back, the same rule; 90 valid trials each, 0 invalid. Rows from line      180 of movehit.jsonl on.
+- Right control (move / resize / resize from the left). p19: plain client 10/10/10, cua-driver 10/10/10, Peekaboo 10/6/10 (4 refused, window still changing, nothing pressed). Second base: plain client 8/10/10 (2 moves pressed nothing, no error), cua-driver 10/10/10, Peekaboo 10/10/10. No wrong control, double or leak on p19.
+- Medians: cua-driver walk 378 ms on p19 (max 486, none cut off), 136 ms on the base, 831 ms on efh; Peekaboo look-up 585 ms, 265 ms and 1159 ms.
+- By the rule one cell is still worse on p19 than on the base: Peekaboo at the lower right resize (6 against 10 here, 9 in the first base block).
+
+**Focus checks on p19** (same counts as efh's `fh`): edited first 40/40, first 12/12, focus requests 44/44, as on efh.
+
+**Tab and Shift-Tab in the reminders app** (`tab`, tabcheck.py, 3 trials a cell; a click in the first field, then 6 Tabs and 6 Shift-Tabs; focus read by accessibility). Tab went through all seven stops in every trial on p19 and efh, pane and own window. Shift-Tab: in the pane on efh it went back one stop to extra-field-1 and then stayed there for the next 5 presses (3/3 trials); on p19 in the pane, and in the own window on both builds, it went all the way back to new-title (3/3 each). No key reached the terminal. The base's copy has no identifiers, so its 3 trials are invalid.
