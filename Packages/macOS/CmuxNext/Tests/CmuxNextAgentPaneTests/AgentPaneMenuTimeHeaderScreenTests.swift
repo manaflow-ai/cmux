@@ -91,8 +91,11 @@ struct AgentPaneMenuTimeHeaderScreenTests {
             defer { menu.cancelTrackingWithoutAnimation() }
             let windows = NSApp.windows.filter { !before.contains(ObjectIdentifier($0)) && $0.isVisible }
             shot.report = "windows: " + windows.map { String(describing: type(of: $0)) }.joined(separator: ",")
-            guard let window = windows.max(by: { $0.frame.height < $1.frame.height }),
-                  let root = window.contentView?.superview ?? window.contentView else { return }
+            // The window that holds the rows: the menu's glass is a window of its own, taller and with no text.
+            let roots = windows.compactMap { $0.contentView?.superview ?? $0.contentView }
+            guard let root = roots.first(where: { root in
+                AgentPaneMenuTimeHeaderScreenTests.fields(root).contains { $0.stringValue == rowTitle }
+            }) else { return }
             root.layoutSubtreeIfNeeded()
             guard let rep = root.bitmapImageRepForCachingDisplay(in: root.bounds) else { return }
             root.cacheDisplay(in: root.bounds, to: rep)
