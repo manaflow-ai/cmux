@@ -54,6 +54,8 @@ public final class RemoteLayerPaneView: NSView {
         didSet { placePicture() }
     }
     let status = RemoteLayerStatusView()
+    /// Shown above the pane while its helper may take cmux's shortcuts (``topBar``).
+    let shortcutsBar = RemoteLayerShortcutsBar()
     /// The geometry the helper was last sent, and the newest one the view had (newer while the pacer holds one).
     private var lastGeometry: RemoteLayerMessage.Geometry?
     private var seenGeometry: RemoteLayerMessage.Geometry?
@@ -76,6 +78,8 @@ public final class RemoteLayerPaneView: NSView {
         status.onAdd = { [weak self] in self?.session?.askAboutBlockedHelper() }
         status.onUseBuild = { [weak self] event in self?.session?.useBuildPressed(event) }
         status.onChoose = { [weak self] url in self?.session?.start(.launch(path: url.path, arguments: [])) }
+        shortcutsBar.onResume = { [weak self] in self?.session?.resumeShortcuts() }
+        shortcutsBar.onStop = { [weak self] in self?.session?.stopShortcuts() }
         addSubview(status)
         registerForDraggedTypes([.string, .fileURL, .URL, .png, .tiff, .pdf, .rtf, .html])
         setAccessibilityElement(true)
@@ -182,20 +186,9 @@ public final class RemoteLayerPaneView: NSView {
 
     func showPhase(_ phase: RemoteLayerPaneSession.Phase, name: String) {
         status.show(phase, name: name)
+        session?.showShortcuts()  // only a running helper takes cmux's shortcuts
         // A picture that is still there (a hang) stays under the dimmed status; a gone helper's goes.
         if case .ended = phase { show(contextID: 0) }
-    }
-
-    /// The status card's state (`remoteLayer.state`).
-    public var statusState: String { status.shownState }
-
-    func showError(_ message: String) {
-        status.showError(message)
-    }
-
-    /// The Preview strip over a build the person has not chosen to use, or none.
-    func showPreview(_ shown: Bool, notSealed: Bool = false) {
-        status.showPreview(shown, notSealed: notSealed)
     }
 
     // MARK: Geometry, look and window state
@@ -338,6 +331,7 @@ public final class RemoteLayerPaneView: NSView {
 
     public override func becomeFirstResponder() -> Bool {
         session?.sendState(.focus(.init(focused: true)))
+        session?.resumeShortcuts()  // taken back in this pane until the keyboard next came to it
         return true
     }
 

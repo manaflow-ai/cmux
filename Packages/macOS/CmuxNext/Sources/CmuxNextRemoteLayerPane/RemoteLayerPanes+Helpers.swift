@@ -95,7 +95,8 @@ extension RemoteLayerHelperApprovals {
     /// One added helper as `remoteLayer.helpers.list` gives it.
     public nonisolated static func json(_ entry: RemoteLayerAddedHelper) -> [String: Any] {
         ["id": entry.id, "name": entry.name, "path": entry.path, "identifier": entry.identifier, "team_id": entry.teamID ?? NSNull(),
-         "open_at_launch": entry.openAtLaunch ?? NSNull(), "built_here": entry.teamID == nil, "added_at": entry.addedAt.formatted(.iso8601), "access": entry.access?.rawValue ?? "none"]
+         "open_at_launch": entry.openAtLaunch ?? NSNull(), "built_here": entry.teamID == nil, "added_at": entry.addedAt.formatted(.iso8601), "access": entry.access?.rawValue ?? "none",
+         "takes_shortcuts": entry.takesShortcuts == true]
     }
 }
 
@@ -109,7 +110,7 @@ extension RemoteLayerPanes {
         let access = await grantable(signer)
         let answer = await prompt.ask(RemoteLayerApprovalRequest(signer: signer, name: look.name, changed: changed, requester: requester,
                                                                  icon: look.iconPNG, access: access), owner: owner)
-        if answer == .added { await approvals.add(signer, name: look.name, access: access) }
+        if answer == .added { await approvals.add(signer, name: look.name, access: access); shortcutsChanged() }
         return answer
     }
 
@@ -278,7 +279,9 @@ extension RemoteLayerPanes {
               event.timestamp - session.previewShownAt >= NSEvent.doubleClickInterval else { return }
         // task-owner: one write of the person's choice; the strip goes once it is kept.
         Task { [weak self, weak session] in
-            guard let self, let entry = await approvals.retrust(build), let session, session.preview == build else { return }
+            guard let self, let entry = await approvals.retrust(build) else { return }
+            shortcutsChanged()
+            guard let session, session.preview == build else { return }
             if let runtime = session.runtime {
                 runtime.handle?.preview = nil
                 adopt(runtime, helperID: entry.id)

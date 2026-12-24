@@ -58,6 +58,8 @@ public final class RemoteLayerPanes {
     /// Each tab's helper icon and the app it is of, read off the main thread once its app is known (one image per tab:
     /// the strip compares icons by identity).
     private(set) var icons: [String: (app: String, image: CGImage)] = [:]
+    /// What starts each new session's helper in place of the real launcher (tests' stand-in).
+    var standInLauncher: (any RemoteLayerHelperLaunching)?
 
     public init(approvals: RemoteLayerHelperApprovals = RemoteLayerHelperApprovals(storage: .memory()), ownCode: RemoteLayerOwnCode = .none,
                 sourcePolicy: RemoteLayerHelperSourcePolicy = .init()) {
@@ -142,7 +144,7 @@ public final class RemoteLayerPanes {
         let start = pending.removeValue(forKey: key)
         let launcher = RemoteLayerHelperLauncher(running: helpers, approvals: approvals, ownCode: ownCode, sourcePolicy: sourcePolicy)
         let session = RemoteLayerPaneSession(source: start?.source, restored: start?.restored ?? false,
-                                             launcher: launcher, once: start?.once, owner: self)
+                                             launcher: standInLauncher ?? launcher, once: start?.once, owner: self)
         session.onTitle = { [weak self] _ in self?.onTabChange?(key) }
         session.onBadge = { [weak self] _ in
             self?.countBadges()
@@ -166,6 +168,7 @@ public final class RemoteLayerPanes {
             guard let self, let session else { return }
             useBuild(build, event: event, session: session)
         }
+        bindShortcuts(session)
         sessions[key] = session
         return session
     }

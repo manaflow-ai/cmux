@@ -28,8 +28,8 @@ public nonisolated enum RemoteLayerApprovalAnswer: String, Sendable {
     public var code: String { self == .declinedRecently ? Self.declined.rawValue : rawValue }
 }
 
-/// One question for the approval card: add this code, show this changed code of a helper already added, or show a
-/// helper already added whose code is not sealed this one time.
+/// One question for the approval card: add this code, show this changed code of a helper already added, show a
+/// helper already added whose code is not sealed this one time, or let a helper already added take cmux's shortcuts.
 public nonisolated struct RemoteLayerApprovalRequest: Equatable, Sendable {
     public var signer: RemoteLayerHelperSigner
     public var name: String
@@ -38,6 +38,9 @@ public nonisolated struct RemoteLayerApprovalRequest: Equatable, Sendable {
     /// A helper the person added, whose code is not sealed (``RemoteLayerCode/sealed``): the answer holds for one start
     /// and adds nothing.
     public var once: Bool
+    /// A helper the person added: whether it may take cmux's shortcuts while its pane has the keyboard
+    /// (``RemoteLayerApprovalPrompt/shortcutsSpec(_:)``). The answer adds no helper.
+    public var shortcuts = false
     public var requester: RemoteLayerApprovalRequester
     /// The app's icon as PNG, nil for a bare executable.
     public var icon: Data?
@@ -45,6 +48,10 @@ public nonisolated struct RemoteLayerApprovalRequest: Equatable, Sendable {
     public var access: ControlHelperAccess?
     /// A helper already added asks for `access`: the answer changes its level and nothing else.
     public var widening: Bool
+
+    /// What a program's repeat of a declined question is told by (``RemoteLayerApprovalPrompt/declineMemory``): the code,
+    /// and for the shortcuts question that it was that one.
+    var declineKey: String { shortcuts ? signer.cdhash + "/shortcuts" : signer.cdhash }
 
     public init(signer: RemoteLayerHelperSigner, name: String, changed: Bool, once: Bool = false, requester: RemoteLayerApprovalRequester,
                 icon: Data?, access: ControlHelperAccess? = nil, widening: Bool = false) {

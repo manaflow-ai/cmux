@@ -63,12 +63,17 @@ struct RemoteLayerPaneSessionTests {
         /// The app each start reports its code is (nil: a bare executable).
         let app: String?
 
+        /// The added helper each start reports its sealed code is (nil: code the person's word on shortcuts cannot reach).
+        let sealed: RemoteLayerAddedHelper?
+
         /// `pid` 0 is an attached helper (no process); another pid is only reported, never signalled by the test.
-        init(pid: pid_t = 0, preview: RemoteLayerHelperSigner? = nil, previewNotSealed: Bool = false, app: String? = nil) {
+        init(pid: pid_t = 0, preview: RemoteLayerHelperSigner? = nil, previewNotSealed: Bool = false, app: String? = nil,
+             sealed: RemoteLayerAddedHelper? = nil) {
             self.pid = pid
             self.preview = preview
             self.previewNotSealed = previewNotSealed
             self.app = app
+            self.sealed = sealed
         }
 
         /// Every start from now on throws `error`, as the real launcher refuses code the person has not added.
@@ -91,7 +96,8 @@ struct RemoteLayerPaneSessionTests {
             let helper = StandInHelper(fd: pair[1])
             helper.open()
             state.withLock { $0.helpers.append(helper) }
-            return RemoteLayerHelperHandle(fd: pair[0], pid: pid, preview: preview, previewNotSealed: previewNotSealed, app: app)
+            return RemoteLayerHelperHandle(fd: pair[0], pid: pid, preview: preview, previewNotSealed: previewNotSealed, app: app,
+                                           sealedHelper: sealed)
         }
 
         func watchExit(of pid: pid_t, ended: @escaping @Sendable (RemoteLayerHelperExit) -> Void) {

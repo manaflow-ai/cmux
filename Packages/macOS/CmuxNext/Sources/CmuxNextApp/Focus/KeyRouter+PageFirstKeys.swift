@@ -4,6 +4,7 @@ import CmuxNextBrowser
 import CmuxNextFocus
 import CmuxNextFocusUI
 import CmuxNextPages
+import CmuxNextRemoteLayerPane
 
 // cmux shortcuts win over a web page unless browser focus mode is on (Lawrence 2026-11-11: "we should only
 // direct keyboard shortcuts into the website itself if focus mode for website is on, else all keyboard shortcuts
@@ -62,9 +63,46 @@ extension KeyRouter {
 enum HelperPaneKeys {
     /// One of ``KeyRouter/pageOwnableActions`` (Find and its neighbors), as a web page may own them. cmux's Find has nothing
     /// to search in a helper's pane (it refused, "not a terminal"), and an app's own search takes Cmd-F as in any Mac app.
+    /// An app the person lets take cmux's shortcuts (``KeyFacts/helperTakesShortcuts``): all but ``keptActions``.
     nonisolated static func takes(_ candidate: KeyRouter.Candidate, focus: FocusState, facts: KeyRouter.Facts) -> Bool {
+        if facts.helperTakesShortcuts { return !keptActions.contains(candidate.id) }
         guard case .page(_, let tab) = focus.resolved, case .registry = candidate.source,
               KeyRouter.internalPageKind(tab, page: facts.internalPage) == InternalPageID.remoteLayer.rawValue else { return false }
         return candidate.tier != .system && KeyRouter.pageOwnableActions.contains(candidate.id)
     }
+
+    /// The actions no helper app takes: Quit, and the window's own state (full screen, show or hide every window),
+    /// which no app in a pane can stand in for. The way back to cmux is no action at all
+    /// (``returnsShortcuts(_:in:)``), so no binding moves or removes it.
+    nonisolated static let keptActions: Set<ActionID> = ["quit", "toggleFullScreen", "showHideAllWindows"]
+
+    /// The any-content pane that has `window`'s keyboard and whose helper app takes cmux's shortcuts now.
+    static func taking(in window: NSWindow?) -> (any ShortcutsTakingPane)? {
+        guard let pane = window?.firstResponder as? any ShortcutsTakingPane, pane.takesShortcuts else { return nil }
+        return pane
+    }
+
+    /// Option-Command-Return (`RemoteLayerShortcutsReturnKey`) while a helper app has cmux's shortcuts: cmux has them
+    /// again in that pane, and the router consumes the key. It runs before the chord, the binding table and the pane's
+    /// view, so the helper never sees the key and nothing it does keeps the shortcuts. Elsewhere the key routes as always.
+    static func returnsShortcuts(_ event: NSEvent, in window: NSWindow?) -> Bool {
+        guard RemoteLayerShortcutsReturnKey.matches(keyCode: event.keyCode, modifiers: event.modifierFlags),
+              let pane = window?.firstResponder as? any ShortcutsTakingPane else { return false }
+        return pane.returnShortcuts()
+    }
 }
+
+// A helper app in an any-content pane takes cmux's shortcuts only when the person said so for that app, on cmux's card
+// (RemoteLayerPanes+Shortcuts, off by default), and only while its pane's view has the keyboard, as browser focus mode's
+// web page does, with its own way back. The pane decides (`takesShortcuts`, at each key); the router only asks it.
+/// A pane whose app may take cmux's shortcuts (an any-content pane's view): the router asks it at each key.
+// app-type-allow: the router's seam, kept in the App so CmuxNextAppTests (no pane module) test it with a stand-in pane.
+@MainActor protocol ShortcutsTakingPane: NSView {
+    /// Whether a key bound to a cmux action goes to the pane's app now instead of running.
+    var takesShortcuts: Bool { get }
+    /// cmux has its shortcuts again in this pane; whether the key that says so was the pane's to take (its app had
+    /// them, or just gave them back).
+    func returnShortcuts() -> Bool
+}
+
+extension RemoteLayerPaneView: ShortcutsTakingPane {}

@@ -82,6 +82,8 @@ public final class RemoteLayerPaneSession {
     var agentDriving = false
     /// Use This Build on the Preview strip, with the event that pressed it: the app checks it is the person's click.
     public var onUseBuild: ((RemoteLayerHelperSigner, NSEvent?) -> Void)?
+    /// Whether this pane's helper takes cmux's shortcuts (``RemoteLayerPaneShortcuts``): off unless the person said so.
+    @ObservationIgnored let shortcuts = RemoteLayerPaneShortcuts()
 
     let launcher: any RemoteLayerHelperLaunching
     /// When present, this session is one surface of a shared helper runtime.
@@ -182,7 +184,7 @@ public final class RemoteLayerPaneSession {
             return
         }
         pid = handle.pid
-        setPreview(handle.preview, notSealed: handle.previewNotSealed)
+        admitted(handle)
         access.set(handle.standing, facts: handle.facts)
         if let app = handle.app { onApp?(app) }
         let peek = resizing.started()

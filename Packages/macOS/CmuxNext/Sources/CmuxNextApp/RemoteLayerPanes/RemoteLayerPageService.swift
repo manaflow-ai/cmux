@@ -51,6 +51,8 @@ final class RemoteLayerPageService: InternalPageProvider {
     func badgeCount(for key: String) -> Int? { panes.badge(for: key) }
     func tabImage(for key: String) -> TabImage? { tabImages.image(key, panes.icon(for: key)) }
 
+    func makeTopBar(for key: String) -> NSView? { panes.session(for: key).view.topBar } // who has cmux's shortcuts, beside the helper's picture
+
     /// The pane `remoteLayer.open`'s `pane` names (its id or its resource id), where a window shows it now. One of a workspace no window shows
     /// (`workspace create` makes one in the background) has none: the one daemon that holds it has its model (``DaemonService/uniquePane(_:)``).
     private func mounted(_ key: String, _ services: AppServices) -> PaneController? {

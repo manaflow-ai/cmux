@@ -21,6 +21,9 @@ public nonisolated struct RemoteLayerAddedHelper: Codable, Sendable, Equatable, 
     /// What the person let it use of cmux itself (``ControlHelperAccess``); nil for nothing, as every helper added
     /// before levels existed. Only their click on cmux's card sets or raises it; lowering it asks nothing.
     public var access: ControlHelperAccess?
+    /// The person let it take cmux's shortcuts while its pane has the keyboard (``RemoteLayerPaneShortcuts``): only their
+    /// click on the card sets it, and a new entry for the helper (other code they add or use) starts without it. Nil: no.
+    public var takesShortcuts: Bool?
     /// nil follows the helper's signed Info.plist, including pre-v2 entries.
     public var openAtLaunch: Bool?
 
@@ -145,6 +148,7 @@ public nonisolated final class RemoteLayerHelperApprovals: Sendable {
         else { return nil }
         entry.cdhash = signer.cdhash
         entry.cdhashes = signer.cdhashes
+        entry.takesShortcuts = nil  // the person's word was for the build they had then
         change { list in list = list.map { $0.id == entry.id ? entry : $0 } }
         return entry
     }
@@ -157,6 +161,30 @@ public nonisolated final class RemoteLayerHelperApprovals: Sendable {
         entry.access = access
         change { list in list = list.map { $0.id == entry.id ? entry : $0 } }
         return entry
+    }
+
+    /// Keeps the person's word on whether the added helper with `id` takes cmux's shortcuts (their click on the card, or
+    /// its taking back); the entry as kept, nil when none has that id. `asked`: the entry the card was about; their
+    /// Allow counts only while the entry is still that code (not removed, or moved to another build, since).
+    @concurrent @discardableResult
+    public func setTakesShortcuts(_ takes: Bool, id: String, asked: RemoteLayerAddedHelper? = nil) async -> RemoteLayerAddedHelper? {
+        var kept: RemoteLayerAddedHelper?
+        change { list in
+            guard let index = list.firstIndex(where: { $0.id == id }) else { return }
+            if let asked, list[index].teamID != asked.teamID || list[index].builds != asked.builds { return }
+            list[index].takesShortcuts = takes ? true : nil
+            kept = list[index]
+        }
+        return kept
+    }
+
+    /// Whether the person's word lets `helper`, as a pane's launch read it, take cmux's shortcuts now: the list as it is
+    /// in memory (a launch has read it), never the Keychain, so the key router asks on each key. The entry must still be
+    /// that code's: one removed, or added again in other code, lets nothing through.
+    public func letsTakeShortcuts(_ helper: RemoteLayerAddedHelper) -> Bool {
+        entries.withLock { list in
+            list?.contains { $0.id == helper.id && $0.teamID == helper.teamID && $0.builds == helper.builds && $0.takesShortcuts == true } ?? false
+        }
     }
 
     @concurrent func setOpenAtLaunch(_ id: String, to enabled: Bool) async {
