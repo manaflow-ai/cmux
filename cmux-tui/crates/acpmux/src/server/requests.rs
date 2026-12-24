@@ -3053,6 +3053,12 @@ async fn dispatch_method(
             if super::connections::reads_token(name) && !conn.is_person() {
                 return Err(conn.person_only("reading a connection's token"));
             }
+            if super::connections::blocks_agent(name)
+                && !conn.is_person()
+                && (conn.origin != Origin::Local || conn.agent_side())
+            {
+                return Err(conn.person_only("connecting a model account"));
+            }
             heap(|| super::connections::handle(hub, conn.origin, name, &params)).await
         }
         method::ACP_TRUST_GET | method::ACP_TRUST_SET => {
