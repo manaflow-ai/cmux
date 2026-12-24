@@ -1,5 +1,5 @@
-import Foundation
-import Observation
+public import Foundation
+public import Observation
 
 /// Runs one Chief call or voice note from request to delivery.
 ///

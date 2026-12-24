@@ -11,14 +11,14 @@ package nonisolated struct GlobalSearchCorpus: Sendable {
         package let tabID: String
         /// The tab's title, its workspace's name and a browser's address.
         package let title: String
-        package let terminal: TerminalTextSearch.Target?
+        package let terminal: (@Sendable () async -> [String]?)?
         package let agent: AgentTranscriptText.Session?
         /// A terminal whose daemon is not connected: searched by title, counted as not read.
         package var disconnected = false
         /// Read from this Mac (its daemon or transcript file): read before other machines' terminals.
         package var local = true
 
-        package init(tabID: String, title: String, terminal: TerminalTextSearch.Target?, agent: AgentTranscriptText.Session?,
+        package init(tabID: String, title: String, terminal: (@Sendable () async -> [String]?)?, agent: AgentTranscriptText.Session?,
                      disconnected: Bool = false, local: Bool = true) {
             self.tabID = tabID
             self.title = title
@@ -124,25 +124,26 @@ package nonisolated struct GlobalSearchCorpus: Sendable {
         if read.unreadable { unreadable += 1 }
     }
 
-    /// Reads every source: terminals `TerminalTextSearch.concurrentReads` at
+    /// Terminals read at once, so a search does not flood daemon connections.
+    package static let concurrentTerminalReads = 8
+
+    /// Reads every source: terminals `concurrentTerminalReads` at
     /// a time, transcripts alongside. A cancelled task stops queueing reads.
     @concurrent package static func load(
         _ sources: [Source],
-        read: @escaping @Sendable (TerminalTextSearch.Target) async -> [String]? = TerminalTextSearch.lines(of:),
         transcript: @escaping @Sendable (AgentTranscriptText.Session) async -> [String]? = transcriptLines(of:)
     ) async -> GlobalSearchCorpus {
         var corpus = GlobalSearchCorpus(titles: sources)
-        for await done in reads(sources, read: read, transcript: transcript) { corpus.apply(done) }
+        for await done in reads(sources, transcript: transcript) { corpus.apply(done) }
         return corpus
     }
 
     /// Each source's text as soon as it is read, in the order the reads end: terminals
-    /// `TerminalTextSearch.concurrentReads` at a time, transcripts alongside, sources on this
+    /// `concurrentTerminalReads` at a time, transcripts alongside, sources on this
     /// Mac first (a slow machine's daemon never holds up the others). Sources with nothing to
     /// read yield nothing. Ending the stream (its consumer cancelled) stops queueing reads.
     package static func reads(
         _ sources: [Source],
-        read: @escaping @Sendable (TerminalTextSearch.Target) async -> [String]? = TerminalTextSearch.lines(of:),
         transcript: @escaping @Sendable (AgentTranscriptText.Session) async -> [String]? = transcriptLines(of:)
     ) -> AsyncStream<Read> {
         // One read per source at most: the buffer never drops one.
@@ -163,7 +164,7 @@ package nonisolated struct GlobalSearchCorpus: Sendable {
                         }
                         var unreadable = false
                         if let terminal = source.terminal {
-                            if let lines = await read(terminal) {
+                            if let lines = await terminal() {
                                 found.append(Content(origin: .terminal, lines: lines))
                             } else {
                                 unreadable = true
@@ -173,7 +174,7 @@ package nonisolated struct GlobalSearchCorpus: Sendable {
                     }
                     return true
                 }
-                for _ in 0..<TerminalTextSearch.concurrentReads {
+                for _ in 0..<concurrentTerminalReads {
                     guard next() else { break }
                 }
                 for await done in group {
