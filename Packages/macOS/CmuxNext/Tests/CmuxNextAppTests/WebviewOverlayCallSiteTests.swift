@@ -27,6 +27,8 @@ struct WebviewOverlayCallSiteTests {
             "PORT OWED: the pricing sheet renders the Studio Cards page shared with the chat upgrade dialog",
         "CmuxNextOnboarding/Immersive/ImmersiveOnboardingController.swift":
             "STAYS: the immersive tour renders into its own transparent stage windows around the live app",
+        "CmuxNextOnboarding/SetupModal/SetupModalController.swift":
+            "PORT OWED: the first run's setup page over the first workspace, covering its whole window (#86725)",
         "CmuxNextOnboarding/Page/SetupCardPage.swift":
             "PORT OWED: Home's Set Up cmux card",
         "CmuxNextServer/AddDevice/AddDeviceSheet.swift":
