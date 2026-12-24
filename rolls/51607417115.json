@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51607417115",
+  "recorded_at": "2026-12-24T14:57:23Z",
+  "reason": "cmux-tui 56b9c08ca333 changes the image's cmux-tui (pinned 9667fed7012f)",
+  "dry_run": false,
+  "cmux_tui": "56b9c08ca333641a5a6abc5bcad8163422023627",
+  "fixes": [
+    {
+      "sha": "56b9c08ca333641a5a6abc5bcad8163422023627",
+      "mergedAt": "2026-12-24T06:28:29-08:00",
+      "subject": "fix(acpmux): block ClaudeToken route downgrade and require person proof for route mutations and test (#88372)"
+    },
+    {
+      "sha": "5f4c7a9806b93731222ac00eb678e6fb35ec3ca1",
+      "mergedAt": "2026-12-24T06:22:37-08:00",
+      "subject": "fix(acpmux): fence Inbound::Exited teardown against replacement child (#88308)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-24T14:57:23Z",
+    "snapshot_id": "sh-b3438eab8f0c424db349e0dedf27d654",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51607417115): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "8206f58c67088cda23c235eb52f7500fad55bdef",
+    "image": "cloud-native-auto-56b9c08c-51607417115-1",
+    "revision": "ci-51607417115-1",
+    "at": "2026-12-24T14:57:23Z"
+  },
+  "rolled_back": false
+}
