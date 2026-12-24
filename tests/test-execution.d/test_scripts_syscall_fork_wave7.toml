@@ -1,12 +1,4 @@
-# Test execution metadata for Wave 7 scripts syscall/fork+exec/CoW tests.
-[tests."tests/test_scripts_syscall_fork_wave7.py"]
-runner = "python3 -m unittest"
-platforms = ["linux", "macos"]
-inputs = [
-  "scripts/cmux-next/embed-cef.sh",
-  "scripts/cmux-next/cef-locale-allowlist.sh",
-  "scripts/cmux-next/merge-cef-universal.sh",
-  "scripts/cmux-next/build-cef-shim.sh",
-  "scripts/cmux-next/classic-handoff-rc.sh",
-  "tests/test_scripts_syscall_fork_wave7.py",
-]
+[[test]]
+path = "tests/test_scripts_syscall_fork_wave7.py"
+lane = "manual"
+reason = "Regression, syntax, and functional parity guards for scripts syscall and fork+exec wave 7."

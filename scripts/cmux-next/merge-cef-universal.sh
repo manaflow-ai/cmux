@@ -43,16 +43,10 @@ done
 # Compute cache key, check/touch/prune on hit, or perform APFS-CoW + lipo merge
 # on miss in one python3 -I process (1 execve vs 9+ incl. 2 Perl shasum on hit).
 exec /usr/bin/python3 -I - "$arm" "$x86" "$root" "$FW" "$ALLOWED_DIFFERENT" "${BASH_SOURCE[0]}" "${CMUX_CEF_UNIVERSAL_KEEP:-3}" <<'PY'
-import ctypes
-import ctypes.util
-import filecmp
 import hashlib
 import os
-import plistlib
 import shutil
-import subprocess
 import sys
-import tempfile
 import time
 
 arm, x86, root, fw_name, allowed_str, script_path, keep_str = sys.argv[1:8]
@@ -159,6 +153,13 @@ if os.path.isfile(merged_marker):
     prune()
     print(final)
     sys.exit(0)
+
+import ctypes
+import ctypes.util
+import filecmp
+import plistlib
+import subprocess
+import tempfile
 
 os.makedirs(root, exist_ok=True)
 tmp = tempfile.mkdtemp(prefix=".merging.", dir=root)
