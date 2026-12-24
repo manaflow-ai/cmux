@@ -415,10 +415,13 @@ impl ProbeState {
             })
             .map(|h| {
                 let streak = self.consecutive_stands.get(h).copied().unwrap_or(1);
-                let idx = usize::try_from(streak.saturating_sub(1))
-                    .unwrap_or(usize::MAX)
-                    .min(FAILED_REPROBE_BACKOFF.len() - 1);
-                (h.clone(), FAILED_REPROBE_BACKOFF[idx])
+                let idx = usize::try_from(streak.saturating_sub(1)).unwrap_or(usize::MAX);
+                let age = FAILED_REPROBE_BACKOFF
+                    .get(idx)
+                    .or_else(|| FAILED_REPROBE_BACKOFF.last())
+                    .copied()
+                    .unwrap_or(FAILED_REPROBE_AGE);
+                (h.clone(), age)
             })
             .collect()
     }
@@ -612,7 +615,8 @@ impl Hub {
                 }
             }
             AfterFailure::Retry { n, token, announce } => {
-                let wait = delays[n];
+                let wait =
+                    delays.get(n).or_else(|| delays.last()).copied().unwrap_or(Duration::ZERO);
                 tracing::info!(agent = %harness, error = %reason, ?wait, "model probe failed; trying again");
                 // Unconfirmed, the harness reads as checking now: open pickers re-read and stop
                 // showing any older reason for it. A confirmed refusal stays unavailable.
