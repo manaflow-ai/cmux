@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51530928667",
+  "recorded_at": "2026-12-24T07:05:52Z",
+  "reason": "cmux-tui e6d60b25092a changes the image's cmux-tui (pinned 1f5dceca9c8d)",
+  "dry_run": false,
+  "cmux_tui": "e6d60b25092a2755f69c2f1d10e18be4599170e1",
+  "fixes": [
+    {
+      "sha": "e136907e446481f7877ef07d2ef1033f8e8b42d7",
+      "mergedAt": "2026-12-23T22:20:14-08:00",
+      "subject": "perf(acpmux): bound TRANSCRIPT_INDEX and static lifetime caches and release lock during read_dir (#88098)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-24T07:05:52Z",
+    "snapshot_id": "sh-ed4c9e975df546379acf1494a60268b1",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51530928667): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "9cdb68e1599d4878e61646df1bb1a96b13b848d8",
+    "image": "cloud-native-auto-e6d60b25-51530928667-1",
+    "revision": "ci-51530928667-1",
+    "at": "2026-12-24T07:05:52Z"
+  },
+  "rolled_back": false
+}
