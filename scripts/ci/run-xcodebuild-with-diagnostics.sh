@@ -49,7 +49,11 @@ stalled_status=124
 # Before ending a stalled build, the wrapper samples its build service's stacks
 # into this directory: run 43673773157's deadlock was diagnosed only from a
 # `sample` someone took by hand on the runner. The error names the file.
-stall_dir="${CMUX_XCODEBUILD_STALL_DIR:-${RUNNER_TEMP:-${TMPDIR:-/tmp}}/xcodebuild-stall}"
+# RUNNER_TEMP can name a directory that is gone. The evidence goes elsewhere then: with no output directory the FIFO
+# below was made at / and every build failed before xcodebuild ran.
+temp_root="${RUNNER_TEMP:-}"
+[[ -n "$temp_root" && -d "$temp_root" && -w "$temp_root" ]] || temp_root="${TMPDIR:-/tmp}"
+stall_dir="${CMUX_XCODEBUILD_STALL_DIR:-$temp_root/xcodebuild-stall}"
 script_dir="$(cd "$(dirname "$0")" && pwd)"
 
 # The package graph xcodebuild resolves first clones from github.com with
@@ -177,7 +181,10 @@ sample_stalled_build() {
 # thousands of lines before "** BUILD FAILED **", and `gh run view
 # --log-failed` cuts long logs, so without this an exit 65 looks silent. A FIFO
 # (not process substitution) lets bash 3.2 wait for tee to drain.
-output_dir="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/xcodebuild-output.XXXXXX")"
+output_dir="$(mktemp -d "$temp_root/xcodebuild-output.XXXXXX")" || {
+  echo "::error::no directory for the build output under $temp_root; xcodebuild did not run" >&2
+  exit 1
+}
 output_log="${CMUX_XCODEBUILD_OUTPUT_LOG:-$output_dir/xcodebuild.log}"
 output_fifo="$output_dir/xcodebuild.fifo"
 mkfifo "$output_fifo"
