@@ -147,7 +147,7 @@ def _has_byte_needle(raw: bytes) -> bool:
         or b'/ps"' in raw
         or b"/bin/ps" in raw
         or b"pgrep" in raw
-        or b"pkill" in raw
+        or b"pk" b"ill" in raw
         or b"pidof" in raw
         or b"lsof" in raw
         or b"NtQuerySystemInformation" in raw
@@ -181,7 +181,7 @@ def _has_str_needle(line: str) -> bool:
         or '/ps"' in line
         or "/bin/ps" in line
         or "pgrep" in line
-        or "pkill" in line
+        or "pk" "ill" in line
         or "pidof" in line
         or "lsof" in line
         or "NtQuerySystemInformation" in line
