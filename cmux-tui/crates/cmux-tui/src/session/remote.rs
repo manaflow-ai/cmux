@@ -482,28 +482,55 @@ impl RemoteSurface {
         self.cursor_provenance.lock().unwrap().authored()
     }
 
-    fn update_colors(&self, term: &mut Terminal, colors: Option<&RemoteTerminalColors>) {
-        // DECSCUSR and palette updates inject ESC into the parser. Never let
-        // them terminate an OSC or split another in-progress PTY sequence.
-        let mut deferred = self.deferred_colors.lock().unwrap();
-        if colors.is_none() && deferred.is_none() {
-            return;
-        }
-        if !term.vt_stream_is_ground() {
-            if let Some(colors) = colors {
-                if let Some(slot) = deferred.as_deref_mut() {
-                    *slot = *colors;
-                } else {
-                    *deferred = Some(Box::new(*colors));
-                }
+    fn update_colors(&self, term: &mut Terminal, colors: &RemoteTerminalColors) {
+        // Default setters do not touch the VT parser. They must work even if
+        // the application never finishes the current control string.
+        apply_color_defaults(term, colors);
+        if term.vt_stream_is_ground() {
+            apply_color_sequences(term, colors);
+        } else {
+            let mut deferred = self.deferred_colors.lock().unwrap();
+            if let Some(slot) = deferred.as_deref_mut() {
+                *slot = *colors;
+            } else {
+                *deferred = Some(Box::new(*colors));
             }
-            return;
         }
-        let previous = deferred.take();
+    }
+
+    fn write_output(
+        &self,
+        term: &mut Terminal,
+        mut bytes: &[u8],
+        generation: Option<u64>,
+    ) -> Option<(u64, String)> {
+        let mut clipboard = None;
+        let mut feed = |term: &mut Terminal, chunk: &[u8]| {
+            if let Some(generation) = generation {
+                if let Some(text) = term.write_live_output(chunk, generation) {
+                    clipboard = Some((generation, text));
+                }
+            } else {
+                term.vt_write(chunk);
+            }
+        };
+        let mut deferred = self.deferred_colors.lock().unwrap();
+        if let Some(colors) = deferred.as_deref() {
+            // Apply the older snapshot before any later raw DECSCUSR or OSC 4
+            // in this frame, without terminating the interrupted PTY sequence.
+            let (prefix, rest) = bytes.split_at(term.vt_prefix_to_ground(bytes));
+            feed(term, prefix);
+            if term.vt_stream_is_ground() {
+                apply_color_sequences(term, colors);
+                deferred.take();
+            }
+            bytes = rest;
+        }
         drop(deferred);
-        if let Some(latest) = colors.or(previous.as_deref()) {
-            apply_terminal_colors(term, latest);
+        if !bytes.is_empty() {
+            feed(term, bytes);
         }
+        clipboard
     }
 
     fn scan_cursor_provenance(&self, bytes: &[u8]) {
@@ -2477,13 +2504,10 @@ impl RemoteSession {
                 if let Some(surface) = self.surfaces.lock().unwrap().get(&id).cloned() {
                     surface.scan_cursor_provenance(&bytes);
                     let mut term = surface.term.lock().unwrap();
-                    let clipboard = if let Some(generation) = generation {
-                        term.write_live_output(&bytes, generation).map(|text| (generation, text))
-                    } else {
-                        term.vt_write(&bytes);
-                        None
-                    };
-                    surface.update_colors(&mut term, colors.as_ref());
+                    let clipboard = surface.write_output(&mut term, &bytes, generation);
+                    if let Some(colors) = colors.as_ref() {
+                        surface.update_colors(&mut term, colors);
+                    }
                     surface.sync_mouse_encoders(&term);
                     surface.content_generation.fetch_add(1, Ordering::AcqRel);
                     drop(term);
@@ -2565,7 +2589,7 @@ impl RemoteSession {
                 let Some(colors) = parse_terminal_colors(&value) else { return };
                 if let Some(surface) = self.surfaces.lock().unwrap().get(&id).cloned() {
                     let mut term = surface.term.lock().unwrap();
-                    surface.update_colors(&mut term, Some(&colors));
+                    surface.update_colors(&mut term, &colors);
                     surface.sync_mouse_encoders(&term);
                     surface.content_generation.fetch_add(1, Ordering::AcqRel);
                     drop(term);
@@ -4076,11 +4100,19 @@ fn parse_terminal_colors(value: &Value) -> Option<RemoteTerminalColors> {
 }
 
 fn apply_terminal_colors(terminal: &mut Terminal, colors: &RemoteTerminalColors) {
+    apply_color_defaults(terminal, colors);
+    apply_color_sequences(terminal, colors);
+}
+
+fn apply_color_defaults(terminal: &mut Terminal, colors: &RemoteTerminalColors) {
     // Colors and vt-state carry the complete resolved special-color tuple.
     // Replace (rather than sparsely merge) it so a later null clears an
     // earlier frontend default just as it does on the authoritative surface.
     terminal.replace_default_colors(colors.fg, colors.bg, colors.cursor);
     terminal.set_default_cursor(colors.cursor_style, colors.cursor_blink);
+}
+
+fn apply_color_sequences(terminal: &mut Terminal, colors: &RemoteTerminalColors) {
     if let (Some(style), Some(blink)) = (colors.cursor_style, colors.cursor_blink) {
         // Resolved v2 cursor metadata is authoritative for the active screen.
         // Reset an application-authored DECSCUSR first, then apply the exact
@@ -5077,6 +5109,29 @@ mod tests {
             assert_eq!(palette[196], parse_color("#aabbcc"));
             assert_eq!(palette[197], parse_color("#112233"));
         }
+    }
+
+    #[test]
+    fn deferred_colors_do_not_split_utf8_or_wait_for_a_second_open_sequence() {
+        let (session, surface) = test_unleased_view_surface(7);
+        let output = |bytes: &[u8]| {
+            session.handle_line(json!({
+                "event": "output", "surface": 7,
+                "data": base64::engine::general_purpose::STANDARD.encode(bytes),
+            }))
+        };
+        output(b"\x1b]0;\xe4");
+        session.handle_line(json!({
+            "event": "colors-changed", "surface": 7,
+            "palette": {"196": "#112233"},
+        }));
+        // U+471C has a continuation byte equal to C1 ST, not a terminator.
+        output(b"\x9c\x9c");
+        assert_eq!(surface.term.lock().unwrap().color_overrides().palette[196], None);
+        output(b"\x07\x1b]0;unfinished");
+        let term = surface.term.lock().unwrap();
+        assert_eq!(term.color_overrides().palette[196], parse_color("#112233"));
+        assert!(!term.vt_stream_is_ground());
     }
 
     #[test]

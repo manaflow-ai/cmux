@@ -2276,6 +2276,29 @@ impl Terminal {
         normalized
     }
 
+    /// Length of the prefix that finishes the current sequence, or the whole
+    /// slice if more input is needed. Check `vt_stream_is_ground` after feeding
+    /// the prefix before inserting emulator-owned bytes.
+    pub fn vt_prefix_to_ground(&self, bytes: &[u8]) -> usize {
+        if self.vt_stream_is_ground() {
+            return 0;
+        }
+        // Advance only a copy of the parser state, not the pending replay buffer.
+        let mut probe = VtBoundaryTracker {
+            state: self.vt_boundary.state,
+            utf8_remaining: self.vt_boundary.utf8_remaining,
+            utf8_next: self.vt_boundary.utf8_next,
+            ..Default::default()
+        };
+        for (index, &byte) in bytes.iter().enumerate() {
+            probe.feed_byte(byte);
+            if probe.is_safe() {
+                return index + 1;
+            }
+        }
+        bytes.len()
+    }
+
     /// Whether the persistent VT stream has no incomplete control sequence or
     /// UTF-8 codepoint. A formatter replay is safe to hand to a fresh parser
     /// only while this is true, serialized with [`Self::vt_write`].
