@@ -2359,7 +2359,7 @@ class Worker:
     def note_queued(self, req: dict, received: float) -> None:
         if req.get("branch"):
             with self.newest_lock:
-                if received >= self.newest.get(req["branch"], (0.0, ""))[0]:
+                if received >= self.newest.get(req["branch"], (float("-inf"), ""))[0]:
                     self.newest[req["branch"]] = (received, req["head_sha"])
 
     def superseded_by(self, req: dict, received: float, now: float | None = None) -> str | None:
@@ -2369,7 +2369,7 @@ class Worker:
         if not req.get("branch") or now - received <= SUPERSEDE_AGE_S:
             return None
         with self.newest_lock:
-            at, head = self.newest.get(req["branch"], (0.0, ""))
+            at, head = self.newest.get(req["branch"], (float("-inf"), ""))  # monotonic() starts near 0 at boot
         return head if at > received and head != req["head_sha"] else None
 
     def look(self, req: dict, received: float | None = None) -> dict:
