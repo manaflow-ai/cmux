@@ -66,13 +66,50 @@ fn turn_events(prompt_id: &str) -> Vec<Value> {
         .collect()
 }
 
-/// A fake `_acpmux/models` row: harness, model id, effort levels.
-type FakeModel = (&'static str, &'static str, &'static [&'static str]);
+/// One fake model: the reasoning levels its session offers and what
+/// `_acpmux/models` has learned so far.
+#[derive(Clone, Copy)]
+struct FakeModel {
+    harness: &'static str,
+    id: &'static str,
+    /// Levels the model's session `configOptions` offers (empty: none).
+    choices: &'static [&'static str],
+    /// False: a bundled or pre-probe catalog row with no `efforts` yet.
+    catalog_efforts: bool,
+}
+
+impl FakeModel {
+    const fn new(
+        harness: &'static str,
+        id: &'static str,
+        choices: &'static [&'static str],
+    ) -> Self {
+        Self {
+            harness,
+            id,
+            choices,
+            catalog_efforts: true,
+        }
+    }
+
+    const fn unprobed(
+        harness: &'static str,
+        id: &'static str,
+        choices: &'static [&'static str],
+    ) -> Self {
+        Self {
+            harness,
+            id,
+            choices,
+            catalog_efforts: false,
+        }
+    }
+}
 
 /// OpenCode's picker: `big-pickle` declares no efforts, Claude models do.
 const OPENCODE_MODELS: &[FakeModel] = &[
-    ("opencode", "opencode/big-pickle", &[]),
-    (
+    FakeModel::new("opencode", "opencode/big-pickle", &[]),
+    FakeModel::new(
         "opencode",
         "opencode/claude-sonnet-5-5",
         &["low", "medium", "high"],
@@ -80,7 +117,38 @@ const OPENCODE_MODELS: &[FakeModel] = &[
 ];
 
 /// A model that takes only some levels (no `medium`).
-const LIMITED_EFFORT_MODELS: &[FakeModel] = &[("opencode", "opencode/limited", &["low", "high"])];
+const LIMITED_EFFORT_MODELS: &[FakeModel] = &[FakeModel::new(
+    "opencode",
+    "opencode/limited",
+    &["low", "high"],
+)];
+
+/// A model whose bundled/pre-probe catalog row omits `efforts` even though
+/// its session does offer them.
+const UNPROBED_CATALOG_MODELS: &[FakeModel] = &[FakeModel::unprobed(
+    "opencode",
+    "opencode/claude-opus-5-5",
+    &["low", "high"],
+)];
+
+/// The fake harness's model row for a session (None: its first model is the
+/// default), matching an exact id, a `<head>/<model>` id, or a bare alias.
+fn fake_model<'a>(
+    models: &'a [FakeModel],
+    harness: Option<&str>,
+    requested: Option<&str>,
+) -> Option<&'a FakeModel> {
+    let harness = harness?;
+    match requested {
+        None => models.iter().find(|m| m.harness == harness),
+        Some(asked) => models.iter().find(|m| {
+            m.harness == harness
+                && (m.id == asked
+                    || m.id.ends_with(&format!("/{asked}"))
+                    || asked.ends_with(&format!("/{}", m.id)))
+        }),
+    }
+}
 
 fn serve(listener: UnixListener, requests: Arc<Mutex<Vec<Value>>>, fail_presets: bool) {
     serve_with(listener, requests, fail_presets, &[], &[]);
@@ -137,45 +205,63 @@ fn serve_with(
                         )),
                         "_acpmux/models" => {
                             let mut harnesses: Vec<Value> = Vec::new();
-                            for (harness, model, choices) in models {
-                                let mut row = json!({"id": model, "name": model});
-                                if !choices.is_empty() {
-                                    row["efforts"] = json!(choices);
+                            for fake in models {
+                                let mut row = json!({"id": fake.id, "name": fake.id});
+                                if fake.catalog_efforts && !fake.choices.is_empty() {
+                                    row["efforts"] = json!(fake.choices);
+                                }
+                                if !fake.catalog_efforts {
+                                    row["curated"] = json!(true);
                                 }
                                 match harnesses
                                     .iter_mut()
-                                    .find(|h| h["harness"].as_str() == Some(*harness))
+                                    .find(|h| h["harness"].as_str() == Some(fake.harness))
                                 {
                                     Some(h) => h["models"].as_array_mut().unwrap().push(row),
-                                    None => {
-                                        harnesses.push(json!({"harness": harness, "models": [row]}))
-                                    }
+                                    None => harnesses
+                                        .push(json!({"harness": fake.harness, "models": [row]})),
                                 }
                             }
                             send(reply(json!({"harnesses": harnesses})));
                         }
                         "session/new" => {
                             let meta = &req["params"]["_meta"]["acpmux"];
+                            let harness = meta["harness"].as_str();
+                            let requested = meta["model"].as_str();
+                            let fake = fake_model(models, harness, requested);
                             let effort = meta.get("effort").and_then(Value::as_str);
-                            let choices = models
-                                .iter()
-                                .find(|(h, m, _)| {
-                                    meta["harness"].as_str() == Some(*h)
-                                        && meta["model"].as_str() == Some(*m)
-                                })
-                                .map(|(_, _, choices)| *choices);
-                            if let (Some(effort), Some(choices)) = (effort, choices)
+                            if let (Some(effort), Some(choices)) = (effort, fake.map(|m| m.choices))
                                 && !choices.contains(&effort)
                             {
                                 // acpmux's wrapper for a model that takes no
                                 // effort or refuses this level.
                                 send(
-                                    json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32602, "message": format!("effort {effort:?} for {}: Invalid params", meta["harness"].as_str().unwrap_or(""))}}),
+                                    json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32602, "message": format!("effort {effort:?} for {}: Invalid params", harness.unwrap_or(""))}}),
                                 );
                             } else {
                                 let mut answer = json!({"sessionId": "s-1"});
-                                let harness = &meta["harness"];
-                                let speed = match harness.as_str() {
+                                let mut options: Vec<Value> = Vec::new();
+                                let model = fake.map(|m| m.id).or(requested);
+                                if let Some(model) = model {
+                                    options.push(json!({
+                                        "id": "model", "name": "Model",
+                                        "category": "model", "type": "select",
+                                        "currentValue": model,
+                                        "options": [{"value": model, "name": model}],
+                                    }));
+                                }
+                                if let Some(choices) = fake.map(|m| m.choices)
+                                    && !choices.is_empty()
+                                {
+                                    options.push(json!({
+                                        "id": "effort", "name": "Effort",
+                                        "category": "thought_level", "type": "select",
+                                        "currentValue": choices[0],
+                                        "options": choices.iter().map(|c| json!({"value": c, "name": c})).collect::<Vec<_>>(),
+                                    }));
+                                }
+                                let harness = meta["harness"].as_str();
+                                let speed = match harness {
                                     Some("codex" | "codex-sr2")
                                         if meta["model"] == "gpt-6-astra" =>
                                     {
@@ -188,9 +274,12 @@ fn serve_with(
                                     _ => "",
                                 };
                                 if !speed.is_empty() {
-                                    answer["configOptions"] = json!([{"id":if speed == "true" {"fast"} else {"fast-mode"},"options":[
+                                    options.push(json!({"id":if speed == "true" {"fast"} else {"fast-mode"},"options":[
                                         {"value":"off"}, {"value":speed}, {"value":"ultrafast"}
-                                    ]}]);
+                                    ]}));
+                                }
+                                if !options.is_empty() {
+                                    answer["configOptions"] = json!(options);
                                 }
                                 send(reply(answer));
                             }
@@ -701,6 +790,133 @@ fn an_unsupported_effort_level_is_not_remembered_for_the_model() {
         sent[2]["params"]["_meta"]["acpmux"]["effort"],
         json!("low"),
         "an unsupported level must not disable a level the model supports"
+    );
+}
+
+// A bundled or pre-probe catalog row may omit `efforts` before acpmux has
+// learned the model's levels. The session's own options still show them, so
+// an unsupported level must not cache the model as taking no effort.
+#[test]
+fn a_pre_probe_catalog_row_without_efforts_keeps_a_supported_level() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("acpmux.sock");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    serve_with(
+        UnixListener::bind(&socket).unwrap(),
+        requests.clone(),
+        false,
+        &[],
+        UNPROBED_CATALOG_MODELS,
+    );
+    let acpmux = Acpmux::new(socket, None, Vec::new());
+    connect(&acpmux);
+    let mut spec = compactor_session(dir.path());
+    spec.name = "optchat-1a2b3c4d-0".into();
+    spec.harness = "opencode".into();
+    spec.model = Some("opencode/claude-opus-5-5".into());
+    spec.preset = None;
+    spec.effort = Some("medium".into());
+    assert_eq!(acpmux.new_session(&spec), Ok("s-1".into()));
+    spec.effort = Some("low".into());
+    assert_eq!(acpmux.new_session(&spec), Ok("s-1".into()));
+    let requests = requests.lock().unwrap();
+    let sent: Vec<&Value> = requests
+        .iter()
+        .filter(|r| r["method"] == "session/new")
+        .collect();
+    assert_eq!(sent.len(), 3);
+    assert_eq!(sent[0]["params"]["_meta"]["acpmux"]["effort"], "medium");
+    assert!(sent[1]["params"]["_meta"]["acpmux"].get("effort").is_none());
+    assert_eq!(
+        sent[2]["params"]["_meta"]["acpmux"]["effort"],
+        json!("low"),
+        "a pre-probe catalog row without efforts proves nothing about the session's levels"
+    );
+}
+
+// A model named by its bare alias still resolves to the full id the session
+// reports; caching that alias never suppresses a different model's effort.
+#[test]
+fn a_model_alias_caches_only_that_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("acpmux.sock");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    serve_with(
+        UnixListener::bind(&socket).unwrap(),
+        requests.clone(),
+        false,
+        &[],
+        OPENCODE_MODELS,
+    );
+    let acpmux = Acpmux::new(socket, None, Vec::new());
+    connect(&acpmux);
+    let mut spec = compactor_session(dir.path());
+    spec.name = "optchat-1a2b3c4d-0".into();
+    spec.harness = "opencode".into();
+    spec.model = Some("big-pickle".into());
+    spec.preset = None;
+    spec.effort = Some("medium".into());
+    assert_eq!(acpmux.new_session(&spec), Ok("s-1".into()));
+    assert_eq!(acpmux.new_session(&spec), Ok("s-1".into()));
+    spec.model = Some("opencode/claude-sonnet-5-5".into());
+    assert_eq!(acpmux.new_session(&spec), Ok("s-1".into()));
+    let requests = requests.lock().unwrap();
+    let sent: Vec<&Value> = requests
+        .iter()
+        .filter(|r| r["method"] == "session/new")
+        .collect();
+    assert_eq!(sent.len(), 4);
+    assert!(sent[0]["params"]["_meta"]["acpmux"].get("effort").is_some());
+    assert!(sent[1]["params"]["_meta"]["acpmux"].get("effort").is_none());
+    assert!(sent[2]["params"]["_meta"]["acpmux"].get("effort").is_none());
+    assert_eq!(
+        sent[3]["params"]["_meta"]["acpmux"]["effort"],
+        json!("medium"),
+        "the alias's refusal must not strip the supported model's effort"
+    );
+}
+
+// A session naming no model uses the harness default: never cache that
+// decision under the harness or an empty model, so a later named model keeps
+// its supported effort.
+#[test]
+fn an_unnamed_default_model_does_not_cache_effort_for_another_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("acpmux.sock");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    serve_with(
+        UnixListener::bind(&socket).unwrap(),
+        requests.clone(),
+        false,
+        &[],
+        OPENCODE_MODELS,
+    );
+    let acpmux = Acpmux::new(socket, None, Vec::new());
+    connect(&acpmux);
+    let mut spec = compactor_session(dir.path());
+    spec.name = "optchat-1a2b3c4d-0".into();
+    spec.harness = "opencode".into();
+    spec.model = None;
+    spec.preset = None;
+    spec.effort = Some("medium".into());
+    assert_eq!(acpmux.new_session(&spec), Ok("s-1".into()));
+    assert_eq!(acpmux.new_session(&spec), Ok("s-1".into()));
+    spec.model = Some("opencode/claude-sonnet-5-5".into());
+    assert_eq!(acpmux.new_session(&spec), Ok("s-1".into()));
+    let requests = requests.lock().unwrap();
+    let sent: Vec<&Value> = requests
+        .iter()
+        .filter(|r| r["method"] == "session/new")
+        .collect();
+    assert_eq!(sent.len(), 5);
+    assert!(sent[0]["params"]["_meta"]["acpmux"].get("effort").is_some());
+    assert!(sent[1]["params"]["_meta"]["acpmux"].get("effort").is_none());
+    assert!(sent[2]["params"]["_meta"]["acpmux"].get("effort").is_some());
+    assert!(sent[3]["params"]["_meta"]["acpmux"].get("effort").is_none());
+    assert_eq!(
+        sent[4]["params"]["_meta"]["acpmux"]["effort"],
+        json!("medium"),
+        "the unnamed default's refusal must not strip a named model's effort"
     );
 }
 
