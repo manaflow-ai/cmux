@@ -95,3 +95,62 @@ fn a_reply_carries_the_key_and_never_anything_else_the_cli_printed() {
     );
     assert!(super::reply(&json!({"values": {}})).is_none());
 }
+
+#[test]
+fn parse_rejects_non_ascii_and_malformed_ttl_without_panicking() {
+    for ttl in
+        [json!("1é"), json!("90€"), json!("é"), json!("é1d"), json!(""), json!("d"), json!(123)]
+    {
+        let err = parse(&ask(json!({"ttl": ttl}))).unwrap_err();
+        assert_eq!(
+            err.data.as_ref().and_then(|d| d.get("code")).and_then(Value::as_str),
+            Some("invalid_arguments"),
+            "ttl={ttl}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn mint_refuses_unauthorized_callers_before_parsing_params() {
+    use super::super::conn_auth::ConnAuth;
+    use super::super::{Origin, serve_connection_authed};
+    use crate::config::{Config, StoreMode};
+    use crate::rpc::Message;
+    use tokio::sync::mpsc;
+
+    let mut config = Config::default();
+    config.store.mode = StoreMode::Memory;
+    let store = crate::store::open(&config.store, std::path::Path::new("/nonexistent")).unwrap();
+    let hub = Hub::new(config, store);
+
+    for (origin, auth) in [
+        (Origin::Web, ConnAuth::ListenerToken),
+        (Origin::LocalApp, ConnAuth::LocalApp),
+        (Origin::Peer, ConnAuth::ReadOnlyDevice),
+    ] {
+        for params in [json!({}), ask(json!({"ttl": "1é"}))] {
+            let (input, incoming) = mpsc::channel(16);
+            let (output, mut outgoing) = mpsc::channel(16);
+            tokio::spawn(serve_connection_authed(hub.clone(), incoming, output, origin, auth));
+            let hello = json!({"protocolVersion": 1, "clientCapabilities": {}});
+            input.send(Message::request(1, method::INITIALIZE, hello).to_line()).await.unwrap();
+            let req = Message::request(2, method::MUX_KEYS_MINT, params.clone());
+            input.send(req.to_line()).await.unwrap();
+            let reply = tokio::time::timeout(Duration::from_secs(10), async {
+                loop {
+                    let msg: Value = serde_json::from_str(&outgoing.recv().await.unwrap()).unwrap();
+                    if msg["id"] == 2 {
+                        return msg;
+                    }
+                }
+            })
+            .await
+            .expect("RPC answered");
+            assert_eq!(
+                reply["error"]["data"]["code"],
+                json!("keys_remote_denied"),
+                "origin={origin:?} auth={auth:?} params={params} reply={reply}"
+            );
+        }
+    }
+}
