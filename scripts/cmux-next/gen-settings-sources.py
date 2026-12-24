@@ -698,15 +698,33 @@ def owner_is_public(owner):
     if not _TYPE_ACCESS:
         decl = re.compile(r"^\s*((?:public|package|internal|fileprivate|private|open)\s+)?"
                           r"(?:(?:nonisolated|final|indirect)\s+)*(?:enum|struct|class|actor)\s+([A-Za-z_][A-Za-z0-9_]*)\b")
-        for base, _, files in os.walk(os.path.join(ROOT, SETTINGS_SWIFT_DIR)):
-            for name in sorted(files):
-                if not name.endswith(".swift") or name.endswith(".generated.swift"):
-                    continue
-                with open(os.path.join(base, name)) as handle:
+        stack = [os.path.join(ROOT, SETTINGS_SWIFT_DIR)]
+        while stack:
+            cur = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    entries = list(it)
+            except OSError:
+                continue
+            subdirs, files = [], []
+            for entry in entries:
+                try:
+                    if entry.is_dir(follow_symlinks=False):
+                        subdirs.append(entry)
+                    elif entry.name.endswith(".swift") and not entry.name.endswith(".generated.swift"):
+                        files.append(entry)
+                except OSError:
+                    pass
+            files.sort(key=lambda e: e.name)
+            for entry in files:
+                with open(entry.path) as handle:
                     for line in handle:
                         match = decl.match(line)
                         if match:
                             _TYPE_ACCESS.setdefault(match.group(2), (match.group(1) or "").strip() in ("public", "open"))
+            subdirs.sort(key=lambda e: e.name, reverse=True)
+            for entry in subdirs:
+                stack.append(entry.path)
         _TYPE_ACCESS.setdefault("", True)
     return _TYPE_ACCESS.get(owner.split(".")[-1], True)
 
@@ -1642,28 +1660,73 @@ def _settings_input_fingerprint(swift_out):
         return None
     if not track(RETIRED_SOURCE, os.path.join(ROOT, RETIRED_SOURCE)):
         return None
+    def track_entry(label, entry):
+        try:
+            st = entry.stat(follow_symlinks=True)
+        except OSError:
+            return False
+        ts = max(st.st_mtime_ns, st.st_ctime_ns)
+        if ts > max_input_ns[0]:
+            max_input_ns[0] = ts
+        lines.append("%s|%d|%d|%d|%d" % (label, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns))
+        return True
+
     for rel_dir in (GENERATOR_DIR, "schemas/settings/source"):
         root_dir = os.path.join(ROOT, rel_dir)
         if not os.path.isdir(root_dir):
             return None
-        for dirpath, dirnames, filenames in os.walk(root_dir):
-            dirnames.sort()
-            rel_base = os.path.relpath(dirpath, ROOT)
-            for name in sorted(filenames):
-                full = os.path.join(dirpath, name)
-                if not track(os.path.join(rel_base, name), full):
+        stack = [(root_dir, rel_dir.replace("/", os.sep) + os.sep)]
+        while stack:
+            cur, rel_prefix = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    entries = list(it)
+            except OSError:
+                return None
+            subdirs, files = [], []
+            for entry in entries:
+                try:
+                    if entry.is_dir(follow_symlinks=False):
+                        subdirs.append(entry)
+                    else:
+                        files.append(entry)
+                except OSError:
                     return None
+            files.sort(key=lambda e: e.name)
+            for entry in files:
+                if not track_entry(f"{rel_prefix}{entry.name}", entry):
+                    return None
+            subdirs.sort(key=lambda e: e.name, reverse=True)
+            for entry in subdirs:
+                stack.append((entry.path, f"{rel_prefix}{entry.name}{os.sep}"))
     swift_root = os.path.join(ROOT, SETTINGS_SWIFT_DIR)
     if os.path.isdir(swift_root):
-        for dirpath, dirnames, filenames in os.walk(swift_root):
-            dirnames[:] = sorted(d for d in dirnames if not d.endswith(".xcstrings.d"))
-            rel_base = os.path.relpath(dirpath, ROOT)
-            for name in sorted(filenames):
-                if not name.endswith(".swift") or name.endswith(".generated.swift"):
-                    continue
-                full = os.path.join(dirpath, name)
-                if not track(os.path.join(rel_base, name), full):
+        stack = [(swift_root, SETTINGS_SWIFT_DIR.replace("/", os.sep) + os.sep)]
+        while stack:
+            cur, rel_prefix = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    entries = list(it)
+            except OSError:
+                return None
+            subdirs, files = [], []
+            for entry in entries:
+                name = entry.name
+                try:
+                    if entry.is_dir(follow_symlinks=False):
+                        if not name.endswith(".xcstrings.d"):
+                            subdirs.append(entry)
+                    elif name.endswith(".swift") and not name.endswith(".generated.swift"):
+                        files.append(entry)
+                except OSError:
                     return None
+            files.sort(key=lambda e: e.name)
+            for entry in files:
+                if not track_entry(f"{rel_prefix}{entry.name}", entry):
+                    return None
+            subdirs.sort(key=lambda e: e.name, reverse=True)
+            for entry in subdirs:
+                stack.append((entry.path, f"{rel_prefix}{entry.name}{os.sep}"))
     return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest(), max_input_ns[0]
 
 
