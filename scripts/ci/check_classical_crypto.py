@@ -21,11 +21,13 @@ reason "hybrid". Tests, fixtures, docs, vendored and generated code are exempt.
 """
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import json
 import multiprocessing
 import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -95,8 +97,80 @@ def _usable_cpus() -> int:
         return os.cpu_count() or 1
 
 
+@contextlib.contextmanager
+def _managed_fork_pool(workers: int):
+    pool = multiprocessing.get_context("fork").Pool(processes=workers)
+    try:
+        yield pool
+    except BaseException:
+        pool.terminate()
+        pool.join()  # bounded: pool workers terminated above
+        raise
+    else:
+        pool.close()
+        pool.join()  # bounded: pool closed after all chunks finished
+
+
+def _rg_candidate_files(root_str: str) -> list[str] | None:
+    if shutil.which("rg") is None:
+        return None
+    try:
+        ls = subprocess.run(
+            ["git", "-C", root_str, "-c", "core.quotePath=false", "ls-files", "-s", "-z", "--", *_SOURCE_PATHSPECS],
+            check=False,
+            capture_output=True,
+            timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if ls.returncode != 0:
+        return None
+    tracked_regular: set[str] = set()
+    for entry in ls.stdout.decode("utf-8", errors="surrogateescape").split("\0"):
+        if not entry:
+            continue
+        meta, sep, rel = entry.partition("\t")
+        if not sep or not rel:
+            continue
+        if meta.split(" ", 1)[0] in ("100644", "100755"):
+            tracked_regular.add(rel)
+    if not tracked_regular:
+        return []
+    cmd = ["rg", "--no-config", "--no-ignore", "--hidden", "--case-sensitive", "-a", "-l", "-F", "-0", "-g", "!.git/**"]
+    for spec in _SOURCE_PATHSPECS:
+        cmd.extend(["-g", spec])
+    for tok in FAST_TOKENS:
+        cmd.extend(["-e", tok])
+    cmd.extend(["--", "."])
+    try:
+        res = subprocess.run(
+            cmd,
+            cwd=root_str,
+            check=False,
+            capture_output=True,
+            timeout=60,
+            env=dict(os.environ, LC_ALL="C"),
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if res.returncode not in (0, 1):
+        return None
+    hits: list[str] = []
+    for raw_rel in res.stdout.decode("utf-8", errors="surrogateescape").split("\0"):
+        if not raw_rel:
+            continue
+        rel = raw_rel[2:] if raw_rel.startswith("./") else raw_rel
+        if rel in tracked_regular:
+            hits.append(rel)
+    hits.sort()
+    return hits
+
+
 def _candidate_files(root_str: str) -> tuple[list[str], bool]:
-    """Return tracked candidate paths and whether git-grep already prefiltered them by FAST_TOKENS."""
+    """Return tracked candidate paths and whether prefiltering by FAST_TOKENS already ran."""
+    rg_hits = _rg_candidate_files(root_str)
+    if rg_hits is not None:
+        return rg_hits, True
     cmd = ["git", "-C", root_str, "grep", "-a", "-l", "-z", "-F", "--no-textconv"]
     for tok in FAST_TOKENS:
         cmd.extend(["-e", tok])
@@ -168,21 +242,14 @@ def counts(root: Path = ROOT) -> dict[str, int]:
             and workers >= 2
             and sys.platform != "win32"
             and threading.active_count() == 1
+            and not multiprocessing.current_process().daemon
             and getattr(sys.modules.get(__name__), "_count_chunk", None) is _count_chunk
         ):
             # Round-robin striping balances large generated files evenly across workers.
             chunks = [filtered[i::workers] for i in range(workers)]
             try:
-                ctx = multiprocessing.get_context("fork")
-                pool = ctx.Pool(processes=workers)
-                try:
+                with _managed_fork_pool(workers) as pool:
                     batches = pool.map(_count_chunk, chunks)
-                    pool.close()
-                    pool.join()
-                except BaseException:
-                    pool.terminate()
-                    pool.join()
-                    raise
                 pairs = [pair for batch in batches for pair in batch]
             except (OSError, ValueError):
                 pairs = _count_chunk(filtered)

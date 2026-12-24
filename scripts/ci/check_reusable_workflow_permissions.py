@@ -31,8 +31,12 @@ keys, comments). Sequences stay opaque because nothing under ``steps`` matters t
 from __future__ import annotations
 
 import argparse
+import contextlib
+import multiprocessing
+import os
 import re
 import sys
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional, Union
@@ -111,6 +115,8 @@ def _is_sequence_item(text: str) -> bool:
 
 
 def _strip_inline_comment(value: str) -> str:
+    if "#" not in value:
+        return value.rstrip()
     quote: Optional[str] = None
     for index, char in enumerate(value):
         if quote:
@@ -470,6 +476,71 @@ def job_grant(
     )
 
 
+
+@contextlib.contextmanager
+def _managed_fork_pool(workers: int):
+    pool = multiprocessing.get_context("fork").Pool(processes=workers)
+    try:
+        yield pool
+    except BaseException:
+        pool.terminate()
+        pool.join()  # bounded: pool workers terminated above
+        raise
+    else:
+        pool.close()
+        pool.join()  # bounded: pool closed after all slices finished
+
+
+_POOL_WORKFLOWS: list[Path] = []
+
+
+def _parse_workflow_slice(bounds: tuple[int, int]) -> list[tuple[int, Optional[dict], Optional[str]]]:
+    start, end = bounds
+    workflows = _POOL_WORKFLOWS
+    out: list[tuple[int, Optional[dict], Optional[str]]] = []
+    for i in range(start, end):
+        try:
+            out.append((i, parse_workflow(workflows[i]), None))
+        except WorkflowSyntaxError as exc:
+            out.append((i, None, str(exc)))
+    return out
+
+
+def _parse_workflows_batch(workflows: list[Path]) -> dict[Path, dict]:
+    n_items = len(workflows)
+    if n_items < 24:
+        return {}
+    workers = min(os.cpu_count() or 1, 8)
+    if not (
+        workers >= 2
+        and sys.platform != "win32"
+        and threading.active_count() == 1
+        and not multiprocessing.current_process().daemon
+        and getattr(sys.modules.get(__name__), "_parse_workflow_slice", None) is _parse_workflow_slice
+    ):
+        return {}
+    global _POOL_WORKFLOWS
+    prev_wfs = _POOL_WORKFLOWS
+    _POOL_WORKFLOWS = workflows
+    try:
+        chunk = max(4, (n_items + workers * 2 - 1) // (workers * 2))
+        slices = [(i, min(i + chunk, n_items)) for i in range(0, n_items, chunk)]
+        try:
+            with _managed_fork_pool(workers) as pool:
+                batches = pool.map(_parse_workflow_slice, slices)
+        except (OSError, ValueError):
+            return {}
+        parsed: dict[Path, dict] = {}
+        for part in batches:
+            for idx, doc, err in part:
+                if err is not None:
+                    raise WorkflowSyntaxError(err)
+                assert doc is not None
+                parsed[workflows[idx]] = doc
+        return parsed
+    finally:
+        _POOL_WORKFLOWS = prev_wfs
+
 def check_workflows_dir(workflows_dir: Path, default_workflow_permissions: str) -> tuple[list[Edge], list[str]]:
     """Return every checked local call and the failures GitHub would raise at startup.
 
@@ -481,7 +552,7 @@ def check_workflows_dir(workflows_dir: Path, default_workflow_permissions: str) 
     failures: list[str] = []
     seen: set[tuple[tuple[str, ...], str, str]] = set()
     workflows = sorted(path for path in workflows_dir.iterdir() if path.suffix in {".yml", ".yaml"} and path.is_file())
-    parsed: dict[Path, dict] = {}
+    parsed: dict[Path, dict] = _parse_workflows_batch(workflows)
     called: set[Path] = set()
 
     def load(path: Path) -> dict:

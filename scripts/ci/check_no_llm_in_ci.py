@@ -34,6 +34,8 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -91,12 +93,25 @@ _R1_NEEDLES_L = (
     "anthropics/", "openai/codex-action", "actions/ai-inference",
     "google-github-actions/run-gemini-cli", "github/ai-", "coderabbitai/ai-pr-reviewer",
 )
+_R2_CMD_NEEDLES = ("claude", "codex", "gemini", "cursor-agent", "opencode", "droid", "aider", "amp", "pi")
 _R2_NEEDLES = ("-p", "--print", "exec", "--prompt", "cursor-agent", "opencode", "--message", "-x", "--execute")
+_R3_PROVIDERS_L = (
+    "anthropic", "claude", "openai", "codex_auth", "gemini", "google_ai",
+    "openrouter", "xai_api", "grok", "groq", "mistral", "deepseek",
+    "fireworks", "together_api", "cohere", "perplexity", "bedrock",
+)
 _R4_NEEDLES_L = (
     "api.anthropic.com", "api.openai.com", "generativelanguage.googleapis.com",
     "openrouter.ai", "api.x.ai", "models.github.ai", "models.inference.ai.azure.com",
     "bedrock-runtime", "anthropic_base_url", "openai_base_url",
     ":31415", ":4016", "sr.cmux.com",
+)
+# Exact mathematical superset of RULES[0..3] for ripgrep candidate prefiltering.
+_RG_CI_REGEX = (
+    r"(?:claude|codex|gemini|cursor-agent|opencode|droid|aider|amp|pi\s+(?:-p|--print))"
+    r"|(?i:"
+    + "|".join(re.escape(tok) for tok in (*_R1_NEEDLES_L, *_R3_PROVIDERS_L, *_R4_NEEDLES_L))
+    + r")"
 )
 
 
@@ -163,6 +178,43 @@ def candidate_files(root: Path) -> list[Path]:
     )
 
 
+def _rg_narrow_candidates(root: Path, candidates: list[Path]) -> list[Path]:
+    if not candidates or shutil.which("rg") is None:
+        return candidates
+    dirs = [d for d in (".github/workflows", ".github/actions", "scripts/ci", ".github/scripts") if (root / d).is_dir()]
+    if not dirs:
+        return candidates
+    cmd = [
+        "rg", "--no-config", "--no-ignore", "--hidden", "-a", "-l", "-0",
+        "-g", "!.git/**", "-g", "!**/tests/**", "-g", "!**/test_*", "-g", "!**/__pycache__/**",
+        "-e", _RG_CI_REGEX, "--", *dirs,
+    ]
+    try:
+        res = subprocess.run(
+            cmd,
+            cwd=str(root),
+            capture_output=True,
+            check=False,
+            timeout=30,
+            env=dict(os.environ, LC_ALL="C"),
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return candidates
+    if res.returncode not in (0, 1):
+        return candidates
+    matched: set[Path] = set()
+    for raw_rel in res.stdout.decode("utf-8", errors="surrogateescape").split("\0"):
+        if not raw_rel:
+            continue
+        rel = raw_rel[2:] if raw_rel.startswith("./") else raw_rel
+        matched.add(root / rel)
+    out: list[Path] = []
+    for p in candidates:
+        if p in matched or p.is_symlink():
+            out.append(p)
+    return out
+
+
 def scan(root: Path) -> list[str]:
     findings: list[str] = []
     root_str = str(root).rstrip(os.sep) + os.sep
@@ -171,15 +223,15 @@ def scan(root: Path) -> list[str]:
     r2_name, r2_pat = RULES[1]
     r3_name, r3_pat = RULES[2]
     r4_name, r4_pat = RULES[3]
-    for path in candidate_files(root):
+    for path in _rg_narrow_candidates(root, candidate_files(root)):
         try:
             text = path.read_text(encoding="utf-8")
         except (UnicodeDecodeError, OSError):
             continue
         low = text.lower()
         check_r1 = "uses:" in low and any(n in low for n in _R1_NEEDLES_L)
-        check_r2 = any(n in text for n in _R2_NEEDLES)
-        check_r3 = "secrets." in low
+        check_r2 = any(c in text for c in _R2_CMD_NEEDLES) and any(n in text for n in _R2_NEEDLES)
+        check_r3 = "secrets." in low and any(p in low for p in _R3_PROVIDERS_L)
         check_r4 = any(n in low for n in _R4_NEEDLES_L)
         if not (check_r1 or check_r2 or check_r3 or check_r4):
             continue
