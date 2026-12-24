@@ -281,6 +281,13 @@ PYINSTALL
   return 1
 }
 
+go_has_module_defaults() {
+  local defaults="$1/go.env"
+  [[ -f "$defaults" ]] &&
+    grep -Eq '^GOPROXY=[^[:space:]]' "$defaults" &&
+    grep -Eq '^GOSUMDB=[^[:space:]]' "$defaults"
+}
+
 restore_go() {
   local ver="$version" name tool stage work cand store_entry expected
   # Allow passing a go.mod path directly (reads exact `toolchain goX.Y.Z` or `go X.Y.Z`).
@@ -292,13 +299,25 @@ restore_go() {
   go_modcache_env
   [[ -n "${RUNNER_TOOL_CACHE:-}" ]] || { say "no RUNNER_TOOL_CACHE"; return 0; }
   tool="$RUNNER_TOOL_CACHE/go/$ver/$node_arch"
-  if [[ -f "$tool.complete" ]]; then say "Go $ver is in the tool cache"; return 0; fi
+  if [[ -f "$tool.complete" ]]; then
+    if go_has_module_defaults "$tool"; then
+      say "Go $ver is in the tool cache"
+    else
+      say "Go $ver tool cache lacks module defaults in go.env; refresh this entry through the fleet tool cache"
+    fi
+    return 0
+  fi
   if [[ -e "$tool" || -L "$tool" ]]; then say "Go $ver has an incomplete cache entry; leaving it to setup-go"; return 0; fi
   expected="go version go$ver $plat/$go_arch"
   # Fast path: reuse a verified resident or persistent host-local Go store via APFS clonefile (0 network I/O).
   store_entry="$go_store_dir/$ver/$node_arch"
   for cand in "$store_entry" "$go_resident_dir/go-$ver"; do
     [[ -x "$cand/bin/go" ]] || continue
+    # The version probe succeeds even if go.env was lost from the local copy.
+    if ! go_has_module_defaults "$cand"; then
+      say "skipping local Go $ver at $cand: go.env lacks module defaults"
+      continue
+    fi
     if [[ "$(GOTOOLCHAIN=local GOROOT="$cand" "$cand/bin/go" version 2>/dev/null)" == "$expected" ]]; then
       mkdir -p "$(dirname "$tool")" || return 0
       stage="$tool.local.$$"
@@ -321,6 +340,7 @@ restore_go() {
   mkdir -p "$(dirname "$tool")" || return 0
   stage="$(mktemp -d "$tool.XXXXXX")"; scratch+=("$stage")
   if tar -xzf "$work/$name" -C "$stage" --strip-components=1 &&
+      go_has_module_defaults "$stage" &&
       [[ "$(GOTOOLCHAIN=local GOROOT="$stage" "$stage/bin/go" version 2>/dev/null)" == "$expected" ]]; then
     # Each runner's tool cache is local to that runner. If an installer filled the path meanwhile,
     # leave it in place; a checked archive should never overwrite the other install.

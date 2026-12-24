@@ -43,6 +43,7 @@ SCRIPT = ROOT / "scripts" / "ci" / "toolchain-r2.sh"
 PINS = ROOT / "scripts" / "ci" / "toolchain-archives.sha256"
 NIGHTLY = ROOT / ".github" / "workflows" / "nightly.yml"
 RESTORE = re.compile(r"toolchain-r2\.sh\"? restore (node|bun) (\S+) \|\| true")
+GO_DEFAULTS = "GOPROXY=https://proxy.golang.org,direct\nGOSUMDB=sum.golang.org\n"
 
 # Upstream sha256 of the Bun 1.4.4 macOS archives (github.com/oven-sh/bun bun-v1.4.4 SHASUMS256.txt, and the zips
 # themselves, downloaded and hashed 2026-11-26).
@@ -90,6 +91,7 @@ class DarwinRestore(unittest.TestCase):
             go = go_dir / "go"
             go.write_text(f"#!/bin/sh\necho go version go7.6.5 darwin/{arch}\n")
             go.chmod(0o755)
+            (go_dir.parent / "go.env").write_text(GO_DEFAULTS)
             name = f"go7.6.5.darwin-{arch}.tar.gz"
             cls.go_names[arch] = name
             with tarfile.open(t / name, "w:gz") as tf:
@@ -180,6 +182,25 @@ class DarwinRestore(unittest.TestCase):
                                  f"go version go7.6.5 darwin/{arch}")
                 self.assertIn("sha256 matches the pin", out.stdout)
 
+    def test_go_incomplete_local_store_falls_back_to_the_pinned_archive(self):
+        for defaults in (None, "GOPROXY=\nGOSUMDB=\n"):
+            def prepare(home):
+                store = home / ".cache/cmux-toolchains/go/7.6.5/arm64"
+                (store / "bin").mkdir(parents=True)
+                binary = store / "bin/go"
+                binary.write_text("#!/bin/sh\necho go version go7.6.5 darwin/arm64\n")
+                binary.chmod(0o755)
+                if defaults is not None:
+                    (store / "go.env").write_text(defaults)
+
+            with self.subTest(defaults=defaults):
+                out = self.run_script("restore", "go", "7.6.5", TOOLCHAIN_R2_ALL="1", prepare=prepare)
+                self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+                self.assertIn("sha256 matches the pin", out.stdout)
+                tool = self.home / "tool/go/7.6.5/arm64"
+                self.assertEqual((tool / "go.env").read_text(), GO_DEFAULTS)
+                self.assertTrue(tool.with_suffix(".complete").exists())
+
     def test_go_warm_cache_and_partial_cache_are_left_alone(self):
         def prepare(home):
             tool = home / "tool" / "go" / "7.6.5"
@@ -198,6 +219,8 @@ class DarwinRestore(unittest.TestCase):
                 self.assertEqual((tool / "arm64" / "owner").read_text(), "keep")
                 self.assertEqual((tool / "arm64.complete").exists(), complete)
                 self.assertNotIn("fetched", out.stdout)
+                if complete:
+                    self.assertIn("tool cache lacks module defaults", out.stdout)
 
     def test_go_rejects_bad_bytes_and_unpinned_versions(self):
         bad = self.tmp / "bad-go"
@@ -300,6 +323,7 @@ class DarwinRestore(unittest.TestCase):
             go_bin = resident / "go"
             go_bin.write_text("#!/bin/sh\necho 'go version go1.26.10 darwin/arm64'\n")
             go_bin.chmod(0o755)
+            (resident.parent / "go.env").write_text(GO_DEFAULTS)
             env = {
                 **os.environ,
                 "PATH": f"{self.tmp / 'fakebin'}:{os.environ.get('PATH', '')}",
