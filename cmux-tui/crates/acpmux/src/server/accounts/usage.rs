@@ -1,9 +1,5 @@
-//! `_acpmux/account/usage {id}`: an account's plan usage limits at rest, the 5-hour and weekly
-//! windows Settings > Agents > Harnesses shows under each account (Leo, 2026-11-05: "i meant can
-//! you do all of htem", the accounts list's "show 5-hour and weekly usage per account at rest").
-//! A chat gets them from Codex's `account/rateLimits/updated` during a turn; here one short-lived
-//! `codex app-server` in the account's `CODEX_HOME` answers `account/rateLimits/read`, mapped as
-//! the chat's (`codex_app_server::read_usage_limits`), and is stopped.
+//! `_acpmux/account/usage {id}`: the login's plan windows when Settings refreshes.
+//! Codex runs one short-lived app-server in its own CODEX_HOME to read account/rateLimits/read.
 //!
 //! Only on a caller's ask (Settings asks when its page refreshes), never on a timer of its own.
 //! It never asks the login keychain (cx-hh0vu): a login Codex may keep there, a model provider
@@ -14,7 +10,7 @@
 //! returned or kept. Antigravity's login asks `agy` (`antigravity_usage.rs`).
 //!
 //! Each answer is kept, in memory and on disk (`account-usage.json`, usage numbers and plan only),
-//! so a page that opens shows the last numbers at once (`keptOnly`), and a read that fails answers
+//! so callers can ask for a preview (`keptOnly`), and a read that fails answers
 //! them marked `stale` instead of nothing.
 
 use std::collections::{BTreeMap, HashMap};
@@ -47,6 +43,7 @@ static LAST: LazyLock<Mutex<HashMap<PathBuf, Read>>> = LazyLock::new(Default::de
 
 #[derive(Clone)]
 struct Read {
+    claude_login: Option<u64>,
     at: Instant,
     at_ms: i64,
     limits: Value,
@@ -118,20 +115,22 @@ fn last(key: &Path) -> Option<Read> {
 async fn cached<F>(
     id: &str,
     key: PathBuf,
+    claude_login: Option<u64>,
     read: F,
     fallback: Option<Value>,
 ) -> Result<Value, RpcError>
 where
     F: std::future::Future<Output = Result<Value, String>>,
 {
-    if let Some(kept) = last(&key).filter(|kept| kept.at.elapsed() < FRESH) {
+    let previous = || last(&key).filter(|kept| kept.claude_login == claude_login);
+    if let Some(kept) = previous().filter(|kept| kept.at.elapsed() < FRESH) {
         return Ok(json!({"id": id, "usageLimits": kept.limits, "updatedAt": kept.at_ms}));
     }
     match read.await {
         Ok(limits) => {
             let at_ms = now_ms();
             if let Ok(mut last) = LAST.lock() {
-                let read = Read { at: Instant::now(), at_ms, limits: limits.clone() };
+                let read = Read { claude_login, at: Instant::now(), at_ms, limits: limits.clone() };
                 last.insert(key, read);
             }
             if !limits.is_null() {
@@ -143,7 +142,7 @@ where
         // answers the newest numbers it has: this run's, else the ones kept on disk, else what the
         // chats saved, each marked stale with its time.
         Err(error) => {
-            if let Some(kept) = last(&key) {
+            if let Some(kept) = previous() {
                 return Ok(json!({"id": id, "usageLimits": kept.limits,
                     "updatedAt": kept.at_ms, "error": error, "stale": true}));
             }
@@ -210,7 +209,7 @@ pub(super) async fn handle(
         Target::Read(home) => home,
     };
     let read = async { read(configured, &home).await.map_err(|e| e.message) };
-    cached(&id, home.clone(), read, None).await
+    cached(&id, home.clone(), None, read, None).await
 }
 
 /// A Claude login's usage: Anthropic's own read with the login's credentials
@@ -237,10 +236,12 @@ async fn claude(
     let saved = hub.claude_account_usage(home.as_deref(), now_ms() / 1000).await;
     let key = home.unwrap_or_else(|| PathBuf::from("claude-login"));
     let Some(credentials) = credentials else {
-        // No credentials here (the picker asks without them): this run's last read, else the one
-        // kept on disk, else what the chats saved.
+        // The picker can ask without credentials. Even a recent answer cannot be attributed
+        // to this login, so mark it as a saved preview just like the disk copy.
         if let Some(kept) = last(&key) {
-            return Ok(json!({"id": id, "usageLimits": kept.limits, "updatedAt": kept.at_ms}));
+            return Ok(
+                json!({"id": id, "usageLimits": kept.limits, "updatedAt": kept.at_ms, "kept": true}),
+            );
         }
         let kept = kept_only(&id).await;
         if kept.get("usageLimits").is_some_and(|limits| !limits.is_null()) {
@@ -249,7 +250,8 @@ async fn claude(
         return Ok(json!({"id": id, "usageLimits": saved}));
     };
     let read = claude_usage::read(&credentials, now_ms());
-    cached(&id, key, read, Some(saved.unwrap_or(Value::Null))).await
+    let login = Some(credentials.cache_identity());
+    cached(&id, key, login, read, Some(saved.unwrap_or(Value::Null))).await
 }
 
 /// Antigravity's own login's usage: agy's answer, read again only after [`FRESH`]. agy not
@@ -288,7 +290,7 @@ async fn antigravity(
         let home = dirs::home_dir().unwrap_or_else(|| store.clone());
         antigravity_usage::read(&cli, &home, account_home.as_deref()).await.map_err(|e| e.message)
     };
-    cached(&id, store.clone(), read, None).await
+    cached(&id, store.clone(), None, read, None).await
 }
 
 /// The login folder of account `id`, or why its usage is not read.

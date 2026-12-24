@@ -3,6 +3,9 @@ import {
   backAt,
   barTone,
   headroom,
+  OLD_READING_MS,
+  readAt,
+  readingTime,
   rowWindows,
   switchTarget,
   timeLeft,
@@ -131,5 +134,17 @@ describe("usageOut", () => {
       { id: "claude-gpt", usedPercent: 100, group: "Claude and GPT models" },
     ];
     expect(usageOut({ windows }, nowMs)).toBe(false);
+  });
+});
+
+describe("reading time", () => {
+  test("a reading's time: only a real one, the time of day today, the day too before today", () => {
+    expect(readAt(undefined)).toBeUndefined();
+    expect(readAt({ readAt: 0 })).toBeUndefined();
+    expect(readAt({ readAt: "10:42" })).toBeUndefined();
+    expect(readAt({ readAt: 1_797_000_000_000 })).toBe(1_797_000_000_000);
+    const at = new Date(2026, 11, 21, 10, 42).getTime();
+    expect(readingTime(at, at + OLD_READING_MS, "en-US")).toMatch(/^10:42\sAM$/);
+    expect(readingTime(at, at + 3 * 86_400_000, "en-US")).toMatch(/^Dec 21, 10:42\sAM$/);
   });
 });
