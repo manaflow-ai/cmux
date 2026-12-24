@@ -158,6 +158,8 @@ class RootfsExportTest(unittest.TestCase):
         for option in ("--connect-timeout", "--max-time", "--speed-limit", "--speed-time", "--retry-max-time"):
             self.assertIn(option, helper)
         self.assertIn('QCOW2_CURL_RETRY_MAX_TIME_S:-1200', helper)
+        self.assertIn('QCOW2_CURL_TOTAL_TIMEOUT_S:-1200', helper)
+        self.assertIn('timeout --signal=TERM --kill-after=5s', helper)
         self.assertEqual(text.count("curl_r2 "), 4)
         self.assertNotIn("curl -fsS --retry 5", text)
 
