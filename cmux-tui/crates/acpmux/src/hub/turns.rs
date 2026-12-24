@@ -339,10 +339,8 @@ impl Hub {
         )?;
         // Opportunistic updates can use a quiet gap before the next prompt.
         // A required change is handled under the turn claim, including for the restored queue.
-        if fired.is_none()
-            && running.is_none()
-            && session.respawn_when_quiet.load(Ordering::SeqCst)
-            && !session.respawn_required.load(Ordering::SeqCst)
+        if let Some(restart_cause) =
+            self.quiet_prompt_restart_cause(session, fired.is_none() && running.is_none()).await
         {
             // Own the quiet check in a detached task. Once the census commits hibernation,
             // `hibernate_held` takes the child slot and its kill may outlive this admission's
@@ -356,7 +354,7 @@ impl Hub {
                 let hub = Arc::clone(self);
                 let session = Arc::clone(session);
                 self.scope.spawn_named("quiet-restart-teardown", async move {
-                    hub.end_quiet_stale(&session, "prompt-restart", None).await
+                    hub.end_quiet_stale(&session, restart_cause, None).await
                 })
             };
             // Acceptance callers defer through the enclosing admission deadline. Restored
