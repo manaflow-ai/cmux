@@ -661,8 +661,11 @@ final class ListRowAccessibilityElement: UIAccessibilityElement {
 
     override var accessibilityFrameInContainerSpace: CGRect {
         get {
-            guard let host, let index = host.engine.index(of: rowID) else { return .zero }
-            return host.engine.slotFrame(index) ?? .zero
+            guard let host, let index = host.engine.index(of: rowID), let slot = host.engine.slotFrame(index) else { return .zero }
+            guard let info, info.frameInsetTop > 0 || info.frameInsetTrailing > 0 else { return slot }
+            let top = CGFloat(info.frameInsetTop), trailing = CGFloat(info.frameInsetTrailing)
+            return CGRect(x: slot.minX, y: slot.minY + top, width: max(0, slot.width - trailing),
+                          height: max(0, slot.height - top))
         }
         set {}
     }

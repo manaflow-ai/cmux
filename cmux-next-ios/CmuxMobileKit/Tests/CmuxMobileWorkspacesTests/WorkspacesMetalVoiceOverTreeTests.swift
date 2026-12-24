@@ -1,5 +1,6 @@
 #if os(iOS)
 @preconcurrency import CmuxMetalList
+@preconcurrency import CmuxMetalListCore
 import CmuxMobileModel
 import Foundation
 import SwiftUI
@@ -81,6 +82,22 @@ import UIKit
                 "the state is said once: \(value)")
         let row = try #require(all.first { $0.accessibilityLabel?.hasPrefix("agent 0") == true })
         #expect(row.accessibilityTraits.contains(.button) && !row.accessibilityTraits.contains(.header))
+    }
+
+    /// A group header's element is its button, not its row: the UIKit list's read {{0, 713.7}, {382, 29.7}} where
+    /// the Metal row's read {{0, 709.7}, {402, 33.7}} (5965d27a), so VoiceOver's outline sat 10 pt off its centre.
+    @Test func aGroupHeadersElementIsItsButtonsBox() throws {
+        let (_, list, window) = try host(rows: 3)
+        defer { window.isHidden = true }
+        let all = elements(list)
+        let group = try #require(all.first { $0.accessibilityLabel?.hasPrefix("Ship") == true })
+        let index = try #require(list.engine.index(of: "group.g"))
+        let slot = try #require(list.engine.slotFrame(index))
+        let frame = group.accessibilityFrameInContainerSpace
+        #expect(abs(frame.minY - (slot.minY + 4)) < 0.01 && abs(frame.height - (slot.height - 4)) < 0.01, "\(frame) in \(slot)")
+        #expect(frame.minX == slot.minX && abs(frame.width - (slot.width - 20)) < 0.01, "\(frame) in \(slot)")
+        let row = try #require(all.first { $0.accessibilityLabel?.hasPrefix("agent 0") == true })
+        #expect(row.accessibilityFrameInContainerSpace.width == slot.width, "a row's element is its whole slot")
     }
 
     @Test func everyRowIsReachableAndFocusScrollsItIn() throws {

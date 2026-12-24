@@ -191,6 +191,10 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
         return rowHeight(type, showsLine: showsLine, scale: scale)
     }
 
+    /// A group header's button inside its row: its top below the row's, its trailing edge short of the row's.
+    nonisolated static let groupButtonInsetTop: Double = 4
+    nonisolated static let groupButtonInsetTrailing: Double = 20
+
     func accessibility(for row: ListRow) -> ListRowAccessibility {
         guard var content = row.content(as: WorkspacesMetalContent.self) else { return ListRowAccessibility(label: row.id) }
         if case .pending = content.body, Thread.isMainThread, let spoken = pendingSpoken,
@@ -205,7 +209,13 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
         // and a folder's header are only headers.
         switch content.body {
         case .title, .folder: info.isButton = false
-        case .row, .group, .hosted, .pending: break
+        case .group:
+            // The header's element is its button, the press fill's box (`layoutGroup`): 4 pt below the row's top and
+            // 20 pt short of its trailing edge. The UIKit list's read {{0, 713.7}, {382, 29.7}} where the Metal row's
+            // read {{0, 709.7}, {402, 33.7}} in the parity run at 5965d27a.
+            info.frameInsetTop = Self.groupButtonInsetTop
+            info.frameInsetTrailing = Self.groupButtonInsetTrailing
+        case .row, .hosted, .pending: break
         }
         return info
     }
@@ -574,13 +584,14 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
     private func layoutGroup(_ group: WorkspacesMetalGroup, id: String, top: CGFloat, type: Typography, palette: Palette,
                              builder: inout ListDisplayBuilder) -> CGFloat {
         let context = builder.context
-        let trailing = context.width - 20
+        let trailing = context.width - CGFloat(Self.groupButtonInsetTrailing)
         let line = Self.textHeight(type.footnote, scale: context.scale)
         let height = 4 + 10 + line + 4
         let alpha: CGFloat = group.isArchived ? CGFloat(WorkspaceRow.archivedOpacity) : 1
         // The button's press fill (`cmuxPressFill`: rounded 8 under the label with its padding).
         if context.state.contains(.pressed) {
-            builder.rect(CGRect(x: 0, y: top + 4, width: trailing, height: height - 4), fill: palette.buttonPressed, radius: 8,
+            let inset = CGFloat(Self.groupButtonInsetTop)
+            builder.rect(CGRect(x: 0, y: top + inset, width: trailing, height: height - inset), fill: palette.buttonPressed, radius: 8,
                          tag: WorkspacesMetalController.pressFillTag)
         }
         if isEmphasized(id) {

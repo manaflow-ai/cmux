@@ -132,6 +132,10 @@ public struct ListRowAccessibility: Sendable {
     public var isButton = true
     /// The element's accessibility identifier (UI tests find rows by it); nil: none.
     public var identifier: String?
+    /// Points the element's frame stops short of the row's slot at its top and trailing edge (a header whose button
+    /// is narrower than its row: the phone's group header, 4 and 20); zero: the whole slot.
+    public var frameInsetTop: Double = 0
+    public var frameInsetTrailing: Double = 0
 
     public init(label: String, value: String? = nil, hint: String? = nil, actions: [String] = [],
                 rotors: [String] = [], isExpandable: Bool = false, isExpanded: Bool = false, isHeading: Bool = false) {
