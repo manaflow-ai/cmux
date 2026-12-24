@@ -358,3 +358,35 @@ fn rollover_rebuilds_old_or_damaged_copies() {
     }
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// Streaming text entries for cold-archive previews matches `text_entries` across segment
+/// boundaries (including an open reply spanning segments) without writing `search-index/` files.
+#[test]
+fn stream_text_entries_matches_text_entries_across_segments_without_writing_search_index() {
+    let root = root();
+    let store = LocalStore::new(root.clone(), 64 * 1024).unwrap();
+    let mut seq = 1;
+    store.append("c", &prompt(seq, "first question")).unwrap();
+    seq += 1;
+    store.append("c", &chunk(seq, "m1", "alpha ")).unwrap();
+    rollover(&store, &mut seq);
+    seq += 1;
+    store.append("c", &chunk(seq, "m1", "beta")).unwrap();
+    seq += 1;
+    store.append("c", &prompt(seq, "second question")).unwrap();
+    seq += 1;
+    store.append("c", &chunk(seq, "m2", "final reply")).unwrap();
+    store.flush().unwrap();
+
+    let mut streamed = Vec::new();
+    store.stream_text_entries("c", &mut |e| streamed.push(e)).unwrap();
+    assert!(
+        !store.dir("c").join(DIR).exists(),
+        "stream_text_entries must not write throwaway search-index/ files"
+    );
+
+    let indexed = entries(&store);
+    assert_eq!(streamed, indexed);
+    assert!(store.dir("c").join(DIR).exists(), "text_entries still builds search-index/");
+    let _ = std::fs::remove_dir_all(&root);
+}
