@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51662223248",
+  "recorded_at": "2026-12-24T20:40:23Z",
+  "reason": "cmux-tui d1f24e749266 changes the image's cmux-tui (pinned 304640b8f650)",
+  "dry_run": false,
+  "cmux_tui": "d1f24e749266a7db85943eb6dbfae5b940d23679",
+  "fixes": [
+    {
+      "sha": "d1f24e749266a7db85943eb6dbfae5b940d23679",
+      "mergedAt": "2026-12-24T20:12:20Z",
+      "subject": "perf(acpmux): replace Session StdMutex fields with inline parking_lot FastMutex (#88534)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-24T20:40:23Z",
+    "snapshot_id": "sh-b8607229f68948e3a665b55b9f26c6fa",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51662223248): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "700fd1709478325bd298a7c0f18909e768efa836",
+    "image": "cloud-native-auto-d1f24e74-51662223248-1",
+    "revision": "ci-51662223248-1",
+    "at": "2026-12-24T20:40:23Z"
+  },
+  "rolled_back": false
+}
