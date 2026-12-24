@@ -366,6 +366,61 @@ test("a fork answered after the page reselected opens its own tab, or is taken b
   }
 });
 
+// An account with its own home continues in a fork: the chat left behind stops its turn only once the
+// fork exists, so a refused fork never leaves a dead turn on the account the person is still on.
+test("a confirmed switch into a fork stops the old turn after the fork is made, never when it is refused", async () => {
+  const { client, answers } = await forkingClient();
+  const order: string[] = [];
+  const internals = client as unknown as {
+    turnRunning(): boolean;
+    cancel(): Promise<void>;
+    select(id: string): Promise<string>;
+    selectedSessionId?: string;
+  };
+  internals.turnRunning = () => true;
+  internals.cancel = async () => void order.push(`stop ${internals.selectedSessionId}`);
+  internals.select = async (id) => {
+    order.push(`open ${id}`);
+    internals.selectedSessionId = id;
+    return id;
+  };
+  try {
+    const refused = client.forkToAccount("chat-1", "work", true).catch((error: Error) => error.message);
+    await Promise.resolve();
+    answers[0]!.reject(new Error("refused"));
+    expect(await refused).toBe("refused");
+    expect(order).toEqual([]);
+
+    const forked = client.forkToAccount("chat-1", "work", true);
+    await Promise.resolve();
+    answers[1]!.resolve({ sessionId: "fork-1" });
+    expect(await forked).toBe("fork-1");
+    expect(order).toEqual(["stop chat-1", "open fork-1"]);
+  } finally {
+    client.close();
+  }
+});
+
+test("a confirmed account switch stops the turn and the work below; an idle one waits for both", async () => {
+  const { client, sent } = await forkingClient();
+  try {
+    await client.setChatRoute("chat-1", "work");
+    await client.setChatRoute("chat-1", null, true);
+    expect(sent).toEqual([
+      {
+        method: "_acpmux/chat/route.set",
+        params: { sessionId: "chat-1", routeId: "work", when: "after-turn" },
+      },
+      {
+        method: "_acpmux/chat/route.set",
+        params: { sessionId: "chat-1", routeId: null, when: "now", stopWork: true },
+      },
+    ]);
+  } finally {
+    client.close();
+  }
+});
+
 test("forkToAccount forks live onto an isolated routeId (or null for built-in login) and opens it here", async () => {
   const { client, shown, answers, sent } = await forkingClient();
   const opened: string[] = [];

@@ -863,6 +863,10 @@ enum AgentChatGalleryFixtures {
         let g = "Composer, header and chrome"
         let finished = turn("t1", "Run the link tests.", [call(exec("x1", "cargo test -p cmux-mobile-link", output: MockScript.cargoOutput)),
                                                           say("All 31 tests pass.", "t1-m")])
+        let accountPair: [AgentSessionEvent] = [.accountsAvailable([
+            .init(id: "personal", name: "Personal", email: "me@example.test", active: true),
+            .init(id: "work", name: "Work", email: "work@example.test"),
+        ])]
         var long: [AgentSessionEvent] = []
         for n in 0..<6 {
             long += turn("l\(n)", "Step \(n + 1): \(["read the dialer", "measure", "change the backoff", "test", "measure again", "write it up"][n]).", at: Double(n) * 3,
@@ -890,6 +894,29 @@ enum AgentChatGalleryFixtures {
             ], draft: "Plan the relay change."),
             .init(id: "composer-codex", group: g, title: "Codex composer (model pill, full access mode)", harness: .codex,
                   events: finished + [.update(.currentMode("full-access"))], draft: "Push it."),
+            .init(id: "provider-routing", group: g, title: "Account selection",
+                  events: finished + [.accountsAvailable([
+                      .init(id: "personal", name: "Personal", email: "me@example.test", active: true),
+                      .init(id: "work", name: "Work", email: "work@example.test"),
+                      .init(id: "expired", name: "Archive", signedIn: false),
+                      .init(id: nil, name: "Mac default"),
+                  ])], draft: "Check the results."),
+            .init(id: "provider-routing-new", group: g, title: "Account selection before the first message",
+                  events: accountPair),
+            .init(id: "provider-routing-ask", group: g, title: "Account switch alert: idle chat",
+                  events: finished + accountPair, after: { $0.setAccount("work") }),
+            .init(id: "provider-routing-ask-running", group: g, title: "Account switch alert: turn and subagents running", status: .running,
+                  events: prompt("t1", "Fix the reconnect delay.") + accountPair + [
+                      .subagent(.init(id: "sub-1", name: "Explore", task: "Read the dialer", state: .running, at: at(0.1))),
+                      .subagent(.init(id: "sub-2", name: "Tests", task: "Run the link tests", state: .running, at: at(0.2))),
+                  ], after: { $0.setAccount("work") }),
+            .init(id: "provider-routing-refused", group: g, title: "Account change refused",
+                  events: finished + [.accountsAvailable([
+                      .init(id: "old", name: "Personal", enabled: false, active: true),
+                      .init(id: "work", name: "Work", email: "work@example.test"),
+                      .init(id: nil, name: "Mac default"),
+                  ])], draft: "Check the results.",
+                  after: { store in store.clientError = "The Mac did not confirm the account change." }),
             .init(id: "context-full", group: g, title: "Context nearly full (ring at 96%)", events: finished, usage: 192_000, draft: "Keep going."),
             .init(id: "working", group: g, title: "Agent working: Working label and Stop in the capsule", status: .running,
                   events: prompt("t1", "Fix the reconnect delay.") + [think("Reading the dialer first."), call(read("r1", MockScript.dialerPath)),

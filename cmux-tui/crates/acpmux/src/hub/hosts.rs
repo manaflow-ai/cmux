@@ -1137,7 +1137,7 @@ impl Hub {
                             && !s.read_meta(super::credentials::claude_login_needs_restart)
                             && hub.route_child_is_idle(&s)
                             && !hub.restart_waits_for_work_below(&s)
-                            && s.route_switch.swap(false, Ordering::SeqCst)
+                            && Self::take_route_switch(&s)
                         {
                             hub.detach_child(&s).await;
                         }

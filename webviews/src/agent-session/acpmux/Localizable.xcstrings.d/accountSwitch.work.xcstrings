@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "accountSwitch.work" : {
+      "comment" : "Agent pane: account switch alert, nothing is known to run in the background",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "قد يتوقف أي وكلاء فرعيين أو أوامر في الخلفية لا تزال قيد التشغيل."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Podagenti ili pozadinske naredbe koje još rade mogu se zaustaviti."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Underagenter eller baggrundskommandoer, der stadig kører, kan stoppe."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Noch laufende Subagenten oder Hintergrundbefehle werden möglicherweise gestoppt."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Any subagents or background commands still running may stop."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los subagentes o comandos en segundo plano que sigan en curso pueden detenerse."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les sous-agents ou commandes en arrière-plan encore en cours peuvent s’arrêter."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eventuali subagenti o comandi in background ancora in esecuzione potrebbero interrompersi."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "実行中のサブエージェントやバックグラウンドコマンドは停止することがあります。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ភ្នាក់ងាររង ឬពាក្យបញ្ជាផ្ទៃខាងក្រោយដែលនៅដំណើរការអាចនឹងឈប់។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "아직 실행 중인 하위 에이전트나 백그라운드 명령이 중단될 수 있습니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Underagenter eller bakgrunnskommandoer som fortsatt kjører, kan stoppe."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Działające jeszcze podagenty lub polecenia w tle mogą zostać zatrzymane."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Subagentes ou comandos em segundo plano ainda em execução podem parar."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Работающие субагенты и фоновые команды могут остановиться."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ซับเอเจนต์หรือคำสั่งเบื้องหลังที่ยังทำงานอยู่อาจหยุด"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hâlâ çalışan alt ajanlar veya arka plan komutları durabilir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Субагенти або фонові команди, що ще працюють, можуть зупинитися."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Các tác tử con hoặc lệnh nền còn đang chạy có thể dừng."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仍在运行的子智能体或后台命令可能会停止。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仍在執行的子代理或背景指令可能會停止。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

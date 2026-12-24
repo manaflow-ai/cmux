@@ -275,8 +275,7 @@ impl Hub {
         if turn.is_none() {
             session.route_switch.store(true, std::sync::atomic::Ordering::SeqCst);
             // The turn may have ended before the flag was seen: then now.
-            turn = idle()
-                .filter(|_| session.route_switch.swap(false, std::sync::atomic::Ordering::SeqCst));
+            turn = idle().filter(|_| Self::take_route_switch(session));
         }
         if let Some(_turn) = turn {
             self.detach_child(session).await;

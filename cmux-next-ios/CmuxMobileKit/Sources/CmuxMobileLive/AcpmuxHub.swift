@@ -257,6 +257,8 @@ public final class AcpmuxHub {
     /// The protocol surfaces the Mac's acpmux serves (`initialize` `_meta.acpmux.capabilities`,
     /// acpmux `capabilities.rs`); empty until this connection initializes.
     @ObservationIgnored private(set) var capabilities: Set<String> = []
+    /// Only the local app lane may read routes. The daemon rechecks access for each request.
+    @ObservationIgnored private(set) var canListAccounts = false
     /// This connection's compact chunks and row patches, read back into whole records and rows
     /// (``AcpmuxDeltas``); a new one per connection, as the Mac keeps its side per connection.
     @ObservationIgnored var deltas = AcpmuxDeltas()
@@ -443,6 +445,7 @@ public final class AcpmuxHub {
             await connection.admit()
             let initialized = try await Self.reply(connection, initializeID, "initialize", timeout: requestTimeout)
             personInstance = initialized["_meta"]?["acpmux"]?["personInstance"]?.stringValue
+            canListAccounts = initialized["_meta"]?["acpmux"]?["origin"] == .string("local")
             capabilities = Set((initialized["_meta"]?["acpmux"]?["capabilities"]?.arrayValue ?? []).compactMap(\.stringValue))
             reasons = Set((initialized["_meta"]?["acpmux"]?["reasons"]?.arrayValue ?? []).compactMap(\.stringValue))
             var page = try await Self.reply(connection, pageID, "_acpmux/watch", timeout: requestTimeout)
@@ -1327,6 +1330,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             first = .historyLoading(false)
         }
         var start: [AgentSessionEvent] = []
+        if !accountChoices.isEmpty { continuation.yield(.accountsAvailable(accountChoices)) }
         if let first {
             if holdingFirst { start = [first] } else { continuation.yield(first) }
         }
@@ -1338,6 +1342,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         if readers == 1 {
             hub?.openChatsChanged()
             pagesAhead?.readerCame()
+            if attached { refreshAccounts() }
         }
         continuation.onTermination = { [weak self] _ in
             Task { @MainActor [weak self] in
@@ -1359,9 +1364,84 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         readers -= 1
         guard readers <= 0 else { return }
         readers = 0
+        accountRefreshTask?.cancel()
         stopEarlier()
         pagesAhead?.readersLeft()
         hub?.openChatsChanged()
+    }
+
+    /// Keep route changes ordered with messages, including when an attachment is uploading.
+    /// A send made during a failed change gets its draft back instead of using the old account.
+    private func queueAccountSwitch(_ id: String?, stopWork: Bool, hub: AcpmuxHub) {
+        let previous = promptChain
+        let pending = accountSwitch
+        let request = Task<AccountSwitchOutcome, Never> { [weak self] in
+            await previous?.value
+            _ = await pending?.value
+            guard let self, !Task.isCancelled, hub.isReady, hub.canListAccounts else {
+                return .refused(String(localized: "The account could not be changed while the Mac was unavailable."))
+            }
+            return await self.switchAccount(id, stopWork: stopWork, hub: hub)
+        }
+        accountSwitch = request
+        Task { [weak self] in
+            let outcome = await request.value
+            guard let self else { return }
+            // A fork was made whatever was picked since: it is always shown.
+            if case .forked(let fork) = outcome { self.emitLocal(.continuedInFork(fork)) }
+            guard self.accountSwitch == request else { return }
+            self.accountSwitch = nil
+            if case .refused(let reason) = outcome { self.emitLocal(.clientError(reason)) }
+            self.refreshAccounts()
+        }
+    }
+
+    enum AccountSwitchOutcome: Sendable {
+        case switched
+        /// The chat goes on in this fork (``AgentSessionEvent/continuedInFork(_:)``).
+        case forked(String)
+        case refused(String)
+
+        /// Why a message sent after the pick comes back to the composer.
+        var heldPromptReason: String? {
+            switch self {
+            case .switched: nil
+            case .forked: AccountSwitchCopy.continued
+            case .refused(let reason): reason
+            }
+        }
+    }
+
+    private func switchAccount(_ id: String?, stopWork: Bool, hub: AcpmuxHub) async -> AccountSwitchOutcome {
+        let session = JSONValue.string(sessionID)
+        let route = id.map(JSONValue.string) ?? .null
+        do {
+            var params: [String: JSONValue] = ["sessionId": session, "routeId": route,
+                                               "when": .string(stopWork ? "now" : "after-turn")]
+            if stopWork { params["stopWork"] = .bool(true) }
+            let reply = try await hub.request("_acpmux/chat/route.set", .object(params))
+            guard reply["routeId"] == route else {
+                return .refused(String(localized: "The Mac did not confirm the account change."))
+            }
+            return .switched
+        } catch let error as AcpmuxConnection.RPCError where error.reason == "route.account_home_mismatch" {
+            // The accounts keep their sessions in separate folders: the chat goes on in a fork, as
+            // on the Mac's pane. Its own turn would keep running behind the fork, so it stops once
+            // the fork exists: a refused fork stops nothing.
+            do {
+                let reply = try await hub.request("acp.session.fork", .object(["sessionId": session, "live": .bool(true), "routeId": route]),
+                                                  timeout: .seconds(60))
+                guard let fork = reply["sessionId"]?.stringValue, !fork.isEmpty else {
+                    return .refused(String(localized: "The Mac did not confirm the account change."))
+                }
+                if stopWork { try? await hub.notify("session/cancel", .object(["sessionId": session])) }
+                return .forked(fork)
+            } catch {
+                return .refused(Self.message(error, macName: summary.macName))
+            }
+        } catch {
+            return .refused(Self.message(error, macName: summary.macName))
+        }
     }
 
     public func send(_ intent: AgentClientIntent) {
@@ -1380,9 +1460,15 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             // it to be written (or held) before its own goes (an upload can take a while).
             let sentAt = now()
             let previous = promptChain
+            let routeSwitch = accountSwitch
             promptChain = Task { [weak self] in
                 await previous?.value
+                let refusal = await routeSwitch?.value.heldPromptReason
                 guard let self else { return }
+                if let refusal {
+                    self.giveBack(text: text, attachments: attachments, promptID: promptID, reason: refusal)
+                    return
+                }
                 let blocks: [JSONValue]
                 do {
                     blocks = try await self.promptBlocks(text: text, attachments: attachments, hub: hub)
@@ -1412,6 +1498,12 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             }
             return
         }
+        // Enqueue this synchronously before the next prompt can capture the chain. The request
+        // itself still runs asynchronously, but a tap followed immediately by Send observes it.
+        if case .setAccount(let id, let stopWork) = intent {
+            queueAccountSwitch(id, stopWork: stopWork, hub: hub)
+            return
+        }
         Task {
             do {
                 switch intent {
@@ -1435,6 +1527,9 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                     _ = try await hub.request("session/set_model", .object(["sessionId": session, "modelId": .string(id)]))
                     // The menu's check follows the pick (no record carries the model change).
                     if !self.knownModels.isEmpty { self.emitLocal(.modelsAvailable(self.knownModels, current: id)) }
+                case .setAccount:
+                    // Account picks are queued synchronously above.
+                    break
                 case .setHarness, .setFolder:
                     // A started chat keeps its agent and its folder: the composer opens a new chat
                     // on another agent, and shows no folder chip once the chat started.
@@ -2509,6 +2604,8 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     }
 
     func linkDown() {
+        accountRefreshTask?.cancel()
+        if !accountChoices.isEmpty { emit(.accountsAvailable([])) }
         // An attach still waiting on the old connection ends without touching this chat.
         generation += 1
         attachTask?.cancel()
@@ -2626,6 +2723,8 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         gapTask?.cancel()
         earlierTask?.cancel()
         earlierRetryTask?.cancel()
+        accountRefreshTask?.cancel()
+        accountSwitch?.cancel()
         pagesAhead?.forget()
     }
 
@@ -3003,9 +3102,24 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         startGapFill()
         emit(.historyLoading(false))
         saveKept()
+        refreshAccounts()
         // A read made while the link was down is told now, with the link back.
         if seenOwed { markSeen() }
         return false
+    }
+
+    /// Read only for an open chat, after its transcript is ready. A refused/unsupported
+    /// list leaves the normal composer intact. Never replay an old link's account metadata.
+    private func refreshAccounts() {
+        accountRefreshTask?.cancel()
+        guard hasReaders, let hub, hub.isReady, hub.canListAccounts else { return }
+        let session = sessionID
+        accountRefreshTask = Task { [weak self] in
+            let reply = try? await hub.request("_acpmux/route/list", .object(["sessionId": .string(session)]))
+            guard !Task.isCancelled, let self else { return }
+            let choices = reply.map(Self.parseAccounts) ?? []
+            if self.accountChoices != choices { self.emitLocal(.accountsAvailable(choices)) }
+        }
     }
 
     // MARK: Reconnect gap (tail-first)
@@ -3246,6 +3360,11 @@ public final class AcpmuxSessionSource: AgentSessionSource {
 
     /// The session's models (from attach), for the menu after a pick.
     private var knownModels: [ACPModelInfo] = []
+    private var accountChoices: [AgentAccountChoice] = []
+    private var accountRefreshTask: Task<Void, Never>?
+    /// Route picks are ordered. A prompt waits for the latest pick so it cannot start on the
+    /// previous account while the Mac is still restarting the chat.
+    private var accountSwitch: Task<AccountSwitchOutcome, Never>?
 
     /// `_acpmux/attach`'s session detail as chat events: `models` ({currentModelId,
     /// availableModels}), else a config option of category `model`; `modes` ({currentModeId,
@@ -3969,6 +4088,11 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             return
         }
         lastLiveAt = ContinuousClock.now
+        // Another client or the Mac's automatic fallback can change this chat too.
+        // Our own pending request already refreshes the binding on completion.
+        if record["kind"] == .string("route_changed"), accountSwitch == nil {
+            refreshAccounts()
+        }
         if let kind = record["kind"]?.stringValue, let step = TabLaunchTrace.step(ofRecord: kind) {
             TabLaunchTrace.shared.mark(sessionID, step)
         }
@@ -4099,7 +4223,9 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         default: break
         }
         switch event {
-        case .clientError, .promptNotSent, .historyLoading, .loadFailed:
+        case .accountsAvailable(let choices):
+            accountChoices = choices
+        case .clientError, .promptNotSent, .historyLoading, .loadFailed, .continuedInFork:
             // Not history: a later reader learns the load state from `events()` itself.
             break
         default:

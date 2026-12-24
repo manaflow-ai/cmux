@@ -4,6 +4,9 @@ use crate::hub::NewRequest;
 use crate::{chatgpt, routes};
 use std::collections::BTreeMap;
 
+#[path = "spawn_route_stop_tests.rs"]
+mod stop_tests;
+
 const ROUTE: &str = "chatgpt-test";
 
 fn fixture(root: &Path) -> (Arc<Hub>, HarnessProfile) {

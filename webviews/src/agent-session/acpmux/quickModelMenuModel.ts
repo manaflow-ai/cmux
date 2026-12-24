@@ -9,6 +9,7 @@ import type { ChatAccountList, ChatAccounts } from "./chatAccounts";
 import { type Choice } from "./composerPickerModel";
 import { type ReasoningSliderStyle, type HarnessPlacement } from "./composerSettings";
 import { harnessIcon } from "../shared/harnessIcons";
+import { translate } from "./i18n";
 import { newestFirst } from "./modelRank";
 import type { ClaudeConnectRowProps } from "./claudeConnect";
 
@@ -577,9 +578,10 @@ export async function applySessionAccountPick(
   sessionId: string,
   routeId: string | null,
   targetFamily: string | undefined,
+  stopWork = false,
 ): Promise<boolean> {
   try {
-    await accounts.set(sessionId, routeId);
+    await (stopWork ? accounts.set(sessionId, routeId, true) : accounts.set(sessionId, routeId));
     if (targetFamily && accounts.setDefault) {
       await accounts.setDefault(targetFamily, routeId).catch(() => undefined);
     }
@@ -659,10 +661,34 @@ export function useAccountList(open: boolean, account: QuickMenu["account"], req
     setSwitchFailed(false);
     setPicked(false);
   }, [scopeKey]);
-  const pick = async (routeId: string | null): Promise<boolean> => {
+  /// `onAsk` runs when the mid-session alert opens, for the menu to close under it. A cancelled
+  /// switch changes nothing and is not a failure.
+  const pick = async (routeId: string | null, name?: string, onAsk?: () => void): Promise<boolean> => {
     if (!accounts) return false;
     const forScope = scopeKey;
     if (sessionId) {
+      let stopWork = false;
+      if (list === undefined || (list.active ?? null) !== routeId) {
+        const nameIn = (rows: ChatAccountList | undefined, id: string | null | undefined) => {
+          const row = id ? rows?.accounts.find((choice) => choice.id === id) : undefined;
+          return row?.email ?? row?.name;
+        };
+        const from = nameIn(list, list?.active);
+        let to = name ?? nameIn(list, routeId);
+        // An account added a moment ago is not in the list the menu read when it opened.
+        if (!to && routeId) to = nameIn(await accounts.list(sessionId).catch(() => undefined), routeId) ?? routeId;
+        const asked = accounts.confirmSwitch?.(sessionId, {
+          ...(from ? { from } : {}),
+          to: to ?? translate("picker.harnessLogin"),
+        });
+        if (asked) {
+          onAsk?.();
+          if (!(await asked)) return true;
+          // Another chat was shown meanwhile: the answer was for this one, and it is no longer here.
+          if (pickFor.current !== forScope) return true;
+          stopWork = true;
+        }
+      }
       setPicked(true);
       setList((old) =>
         old
@@ -677,7 +703,7 @@ export function useAccountList(open: boolean, account: QuickMenu["account"], req
       // chat moved. Returning to built-in (`null`) also clears the family binding so it does not
       // override the built-in CLI login.
       const targetFamily = list?.family ?? requestedFamily ?? account?.family;
-      const ok = await applySessionAccountPick(accounts, sessionId, routeId, targetFamily);
+      const ok = await applySessionAccountPick(accounts, sessionId, routeId, targetFamily, stopWork);
       if (pickFor.current === forScope) {
         if (ok) {
           setSwitchFailed(false);

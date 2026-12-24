@@ -886,7 +886,8 @@
     "live": true,
     "cancelToken": "t-1",
     "harness": "codex",
-    "model": "gpt-5"
+    "model": "gpt-5",
+    "routeId": "work"
    }
   },
   "mode_fields": null,
@@ -1640,7 +1641,8 @@
    "params": {
     "sessionId": "a",
     "routeId": "r",
-    "when": "after-turn"
+    "when": "now",
+    "stopWork": true
    }
   },
   "mode_fields": null,

@@ -1,6 +1,606 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "mobile.agentChat.accountSwitch.cache": {
+      "comment": "Agent chat: account switch alert, the prompt cache does not move between accounts",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The prompt cache is lost, so the next turn is slower and costs more."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Prompt-Cache geht verloren, daher ist der nächste Durchgang langsamer und teurer."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Le cache de prompts est perdu : le prochain tour sera plus lent et coûtera plus cher."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تُفقد ذاكرة التخزين المؤقت للموجّهات، لذا يكون الدور التالي أبطأ وأعلى تكلفة."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Se pierde la caché de prompts, así que el próximo turno será más lento y costará más."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "提示詞快取會遺失，因此下一回合會較慢、費用較高。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "提示词缓存会丢失，因此下一轮会更慢、费用更高。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "프롬프트 캐시가 사라져 다음 턴이 더 느리고 비용이 더 듭니다."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "プロンプトキャッシュが失われるため、次のターンは遅くなり、コストも上がります。"
+          }
+        }
+      }
+    },
+    "mobile.agentChat.accountSwitch.cancel": {
+      "comment": "Agent chat: account switch alert, the button that keeps the account",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancel"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abbrechen"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Annuler"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إلغاء"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancelar"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "취소"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "キャンセル"
+          }
+        }
+      }
+    },
+    "mobile.agentChat.accountSwitch.confirm": {
+      "comment": "Agent chat: account switch alert, the button that switches",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switch Account"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Konto wechseln"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Changer de compte"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تبديل الحساب"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cambiar cuenta"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切換帳號"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切换账户"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "계정 전환"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アカウントを切り替え"
+          }
+        }
+      }
+    },
+    "mobile.agentChat.accountSwitch.continued": {
+      "comment": "Agent chat: the account switch made a copy of the chat on the new account, which this screen does not open",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This chat continues in a copy on the new account. Open it from Chats."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieser Chat wird in einer Kopie mit dem neuen Konto fortgesetzt. Öffne sie unter „Chats“."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ce chat se poursuit dans une copie sur le nouveau compte. Ouvrez-la depuis Chats."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تستمر هذه المحادثة في نسخة على الحساب الجديد. افتحها من المحادثات."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este chat continúa en una copia con la cuenta nueva. Ábrela desde Chats."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此聊天會在新帳號的副本中繼續。請從「聊天」開啟。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此聊天会在新账户的副本中继续。请从“聊天”中打开。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 채팅은 새 계정의 사본에서 계속됩니다. 채팅 목록에서 여세요."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このチャットは新しいアカウントのコピーで続きます。チャット一覧から開いてください。"
+          }
+        }
+      }
+    },
+    "mobile.agentChat.accountSwitch.keeps": {
+      "comment": "Agent chat: account switch alert, what the chat keeps",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This chat keeps its history, model and effort. Your next message runs on the new account."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieser Chat behält Verlauf, Modell und Aufwand. Deine nächste Nachricht läuft über das neue Konto."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ce chat garde son historique, son modèle et son effort. Votre prochain message utilisera le nouveau compte."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تحتفظ هذه المحادثة بسجلها ونموذجها ومستوى جهدها. تعمل رسالتك التالية على الحساب الجديد."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este chat conserva su historial, modelo y esfuerzo. Tu próximo mensaje usará la cuenta nueva."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此聊天會保留歷史記錄、模型和推理強度。你的下一則訊息將使用新帳號執行。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此聊天会保留历史记录、模型和推理强度。你的下一条消息将使用新账户运行。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 채팅의 기록, 모델, 추론 수준은 그대로 유지됩니다. 다음 메시지부터 새 계정으로 실행됩니다."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このチャットの履歴、モデル、推論レベルはそのままです。次のメッセージから新しいアカウントで実行されます。"
+          }
+        }
+      }
+    },
+    "mobile.agentChat.accountSwitch.limits": {
+      "comment": "Agent chat: account switch alert, limits and billing belong to each account",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usage limits and billing are the new account’s own."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nutzungslimits und Abrechnung gelten für das neue Konto."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Les limites d’utilisation et la facturation sont celles du nouveau compte."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "حدود الاستخدام والفوترة خاصة بالحساب الجديد."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Los límites de uso y la facturación son los de la cuenta nueva."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用量限制和計費以新帳號為準。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用量限制和计费以新账户为准。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "사용 한도와 결제는 새 계정을 따릅니다."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用量の上限と請求は新しいアカウントのものになります。"
+          }
+        }
+      }
+    },
+    "mobile.agentChat.accountSwitch.title": {
+      "comment": "Agent chat: title of the alert before a started chat moves to another account; %@ is an email or account name",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switch to %@?"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zu %@ wechseln?"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Passer à %@ ?"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "التبديل إلى %@؟"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "¿Cambiar a %@?"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切換到 %@？"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切换到 %@？"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@(으)로 전환할까요?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@に切り替えますか？"
+          }
+        }
+      }
+    },
+    "mobile.agentChat.accountSwitch.turn": {
+      "comment": "Agent chat: account switch alert, a turn is running and the switch interrupts it",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The current turn stops now."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der laufende Durchgang wird jetzt gestoppt."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Le tour en cours s’arrête maintenant."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يتوقف الدور الحالي الآن."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "El turno actual se detiene ahora."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目前的回合會立即停止。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前轮次会立即停止。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "진행 중인 턴이 지금 중단됩니다."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "実行中のターンはすぐに停止します。"
+          }
+        }
+      }
+    },
+    "mobile.agentChat.accountSwitch.work": {
+      "comment": "Agent chat: account switch alert, nothing is known to run in the background",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Any subagents or background commands still running may stop."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Noch laufende Subagenten oder Hintergrundbefehle werden möglicherweise gestoppt."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Les sous-agents ou commandes en arrière-plan encore en cours peuvent s’arrêter."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "قد يتوقف أي وكلاء فرعيين أو أوامر في الخلفية لا تزال قيد التشغيل."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Los subagentes o comandos en segundo plano que sigan en curso pueden detenerse."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仍在執行的子代理或背景指令可能會停止。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仍在运行的子智能体或后台命令可能会停止。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "아직 실행 중인 하위 에이전트나 백그라운드 명령이 중단될 수 있습니다."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "実行中のサブエージェントやバックグラウンドコマンドは停止することがあります。"
+          }
+        }
+      }
+    },
+    "mobile.agentChat.accountSwitch.workRunning": {
+      "comment": "Agent chat: account switch alert, subagents run now; %lld is how many",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Subagents and background commands may stop. Subagents running now: %lld."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Subagenten und Hintergrundbefehle werden möglicherweise gestoppt. Laufende Subagenten: %lld."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Les sous-agents et commandes en arrière-plan peuvent s’arrêter. Sous-agents en cours : %lld."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "قد يتوقف الوكلاء الفرعيون وأوامر الخلفية. الوكلاء الفرعيون قيد التشغيل الآن: %lld."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Los subagentes y comandos en segundo plano pueden detenerse. Subagentes en curso ahora: %lld."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "子代理和背景指令可能會停止。正在執行的子代理：%lld。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "子智能体和后台命令可能会停止。正在运行的子智能体：%lld。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "하위 에이전트와 백그라운드 명령이 중단될 수 있습니다. 현재 실행 중인 하위 에이전트: %lld."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サブエージェントとバックグラウンドコマンドは停止することがあります。実行中のサブエージェント: %lld。"
+          }
+        }
+      }
+    },
     "mobile.agentChat.missingSteps.loading": {
       "extractionState": "manual",
       "localizations": {

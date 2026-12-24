@@ -233,7 +233,7 @@ keyed! {
     /// `_acpmux/btw`.
     BtwParams: ["sessionId", "question", "model", "inline", "targetHarness"];
     /// `_acpmux/chat/route.set`.
-    ChatRouteSetParams: ["sessionId", "routeId", "when"];
+    ChatRouteSetParams: ["sessionId", "routeId", "when", "stopWork"];
     /// `_acpmux/draft_get`.
     DraftGetParams: ["sessionId", "attachments"];
     /// `_acpmux/draft_set`.

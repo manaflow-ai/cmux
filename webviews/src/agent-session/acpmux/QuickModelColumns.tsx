@@ -1895,11 +1895,21 @@ function Columns({
   // leaves that tab alone.
   const shownOwner = useRef(owner?.id);
   shownOwner.current = owner?.id;
-  const pickAccount = async (routeId: string | null) => {
+  const pickAccount = async (routeId: string | null, name?: string) => {
     const pickedOn = owner?.id;
     returnToModels();
-    const ok = await accounts.pick(routeId);
-    if (!ok && shownOwner.current === pickedOn) setAccountView("accounts");
+    // A started chat asks first (accountSwitch.ts): the menu closes under the alert, and opens
+    // again only to show a switch that failed.
+    let asked = false;
+    const ok = await accounts.pick(routeId, name, () => {
+      asked = true;
+      onOpenChange(false);
+    });
+    if (ok || shownOwner.current !== pickedOn) return;
+    if (asked) {
+      pendingOpenAccounts.current = true;
+      onOpenChange(true);
+    } else setAccountView("accounts");
   };
   // The inline account panel keeps two levels apart: the harnesses of this tab (its routes: transports,
   // launch setups such as `claude-sr2`), then the accounts of the selected harness.
@@ -1952,14 +1962,18 @@ function Columns({
                 : group.primary;
             const disabled = workspaceOrGlobal && pickMember.routeId === null;
             const key = groupKey(group);
+            // Said only where acpmux read that login (`signedIn` false, not absent): the row still
+            // picks it, and the chat's sign-in card takes it from there.
+            const loggedOut = pickMember.kind === "route" && pickMember.account.signedIn === false;
+            const detail = loggedOut ? t("harnesses.signedOut") : info.detail;
             return {
               key,
               face: info.face,
               name: info.name,
-              ...(info.detail ? { detail: info.detail } : {}),
+              ...(detail ? { detail } : {}),
               ...(info.apiKey ? { apiKey: true } : {}),
               ...(disabled ? { disabled: true } : {}),
-              pick: () => void pickAccount(pickMember.routeId),
+              pick: () => void pickAccount(pickMember.routeId, info.name),
             };
           })
       : [];

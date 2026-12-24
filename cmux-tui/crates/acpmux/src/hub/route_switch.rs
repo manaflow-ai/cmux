@@ -6,6 +6,9 @@
 
 use super::*;
 
+#[path = "route_restart.rs"]
+mod restart;
+
 use crate::{route_account, routes, subscriptions::LOCAL_SUBSCRIPTION_ROUTE};
 use cmux_json::JsonSet as _;
 
@@ -357,15 +360,6 @@ impl Hub {
         }
     }
 
-    pub(super) fn route_child_is_idle(&self, session: &Session) -> bool {
-        session.turn().is_none()
-            && !session.harness_turn.load(Ordering::SeqCst)
-            && !session.compacting.load(Ordering::SeqCst)
-            && session.asks_in_flight.load(Ordering::SeqCst) == 0
-            && session.pending_permissions().is_empty()
-            && !self.holds_work_below(session)
-    }
-
     pub(super) async fn uses_local_chatgpt_plan(&self, session: &Session) -> bool {
         let launch = session
             .launch_env
@@ -452,6 +446,28 @@ impl Hub {
         route: Option<String>,
         now: bool,
     ) -> Result<Value, RpcError> {
+        self.switch_chat_route(session, route, now, false).await
+    }
+
+    /// [`Self::set_chat_route`] now, ending the work below the chat too (background subagents and
+    /// shells), so the next turn always runs on the new route. Without it a chat with a background
+    /// shell keeps answering on the old account until that shell ends. The person confirms it
+    /// first: the pane's account switch alert names what stops.
+    pub async fn set_chat_route_stopping_work(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        route: Option<String>,
+    ) -> Result<Value, RpcError> {
+        self.switch_chat_route(session, route, true, true).await
+    }
+
+    async fn switch_chat_route(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        route: Option<String>,
+        now: bool,
+        stop_work: bool,
+    ) -> Result<Value, RpcError> {
         let meta = session.meta();
         let (dir, state, profile) = {
             let config = self.config.read().await;
@@ -503,7 +519,9 @@ impl Hub {
             }
         }
         let turn = session.turn_lock.try_lock().ok();
-        let running = {
+        // A prompt or a turn's end holds the turn lock with no turn published. A confirmed switch
+        // stops that prompt as it stops a turn: it passed the restart check on the old account.
+        let (running, starting) = {
             let _spawn = self.spawn_lease(session).await;
             let claude = profile
                 .as_ref()
@@ -519,7 +537,9 @@ impl Hub {
                     .map_err(|e| route_error(&e))?;
                 return Err(error);
             }
-            let running = session.turn().is_some();
+            let starting = stop_work && turn.is_none() && session.turn().is_none();
+            let running = starting || session.turn().is_some();
+            session.route_switch_stops_work.store(stop_work, Ordering::SeqCst);
             let wait = turn.is_none() || !self.route_child_is_idle(session);
             session.route_switch.store(true, Ordering::SeqCst);
             self.append(
@@ -528,12 +548,18 @@ impl Hub {
                 "route_changed",
                 json!({"from": from, "to": route, "when": if wait && !(running && now) { "after-turn" } else { "now" }}),
             );
-            running
+            (running, starting)
         };
         if running {
             if now {
                 drop(turn);
-                self.cancel(session).await?;
+                match self.cancel(session).await {
+                    // No agent yet: the cancel is recorded, and the prompt that starts sees it.
+                    Err(e) if starting => {
+                        tracing::debug!(session = %session.id, error = %e.message, "switch found no agent to stop");
+                    }
+                    stopped => stopped?,
+                }
             }
             return Ok(
                 json!({"routeId": route, "applied": if now { "after-cancel" } else { "after-turn" }}),
@@ -567,53 +593,6 @@ impl Hub {
             self.save_meta(session);
         }
         child
-    }
-
-    /// Restart the harness on its current binding and resume the same agent
-    /// session; the new process starts now (prewarm), so the next prompt does
-    /// not wait for it.
-    pub(super) async fn restart_on_route(
-        self: &Arc<Self>,
-        session: &Arc<Session>,
-    ) -> Result<(), RpcError> {
-        // A shutdown began: no agent starts here any more, and the one it left running is the
-        // next daemon's to adopt (`shutdown.rs`). The binding is written; nothing moved yet.
-        if self.shutting_down() {
-            return Err(super::shutdown::shutting_down_error());
-        }
-        {
-            let _spawn = self.spawn_lease(session).await;
-            if session.read_meta(super::credentials::claude_login_needs_restart) {
-                if !self.end_previous_claude_host(session).await? {
-                    return Ok(());
-                }
-            } else {
-                if session.route_switch.load(Ordering::SeqCst) && !self.route_child_is_idle(session)
-                {
-                    return Ok(());
-                }
-                session.route_switch.store(false, Ordering::SeqCst);
-                if session.child.lock().await.is_none() {
-                    return Ok(());
-                }
-                self.detach_child(session).await;
-            }
-        }
-        self.child_for(session).await.map(|_| ())
-    }
-
-    /// Defer a route switch or harness update at turn end while its child still hosts work.
-    /// The quiet reaper can take over once the work ends, or a later turn can finish the switch.
-    pub(super) fn restart_waits_for_work_below(self: &Arc<Self>, session: &Session) -> bool {
-        if !self.holds_work_below(session) {
-            return false;
-        }
-        tracing::info!(
-            session = %session.id,
-            "a restart left for the turn's end waits: work runs below it; it restarts once quiet"
-        );
-        self.respawn_when_quiet(session);
-        true
     }
 
     /// `_acpmux/sessions/restart_harness {harnesses?, sessions?}` (Update
