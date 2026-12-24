@@ -317,6 +317,7 @@ pub mod github_session_env {
         false
     }
 }
+pub(crate) mod antigravity_memory;
 pub mod github_status;
 pub mod goal;
 pub mod hand;

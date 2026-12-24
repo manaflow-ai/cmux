@@ -68,7 +68,7 @@ zeroize = { version = "1", default-features = false, features = ["alloc"] }
 # `reqwest/blocking`, `tokio-tungstenite`, `tar`, `flate2`, or `cmux-signed-envelope`.
 cmux-server = { path = "../cmux-server", default-features = false, features = ["host-support"] }
 # The signed envelope of the update channels (`updater/channel.rs`).
-cmux-signed-envelope = { workspace = true, optional = true }
+cmux-signed-envelope = { path = "../cmux-signed-envelope", default-features = false, optional = true }
 # The channel's staged rollout share (`rollout.pct`, RFD 0224).
 cmux-rollout = { workspace = true, optional = true }
 cmux-server-core = { path = "../cmux-server-core", optional = true }
