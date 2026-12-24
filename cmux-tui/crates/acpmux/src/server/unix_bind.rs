@@ -29,6 +29,11 @@ async fn bind_unix_with(
     // A configured path longer than sun_path fails here with the path and
     // the limit, never as a bare bind error.
     cmux_unix_socket::check_path(path)?;
+    anyhow::ensure!(
+        !path.components().any(|c| matches!(c, std::path::Component::ParentDir)),
+        "refusing socket path {}: parent directory traversal (..) is not allowed",
+        path.display()
+    );
     if let Some(parent) = path.parent() {
         // Owner-only when created here, like the /tmp fallback directory; acpmux's own directory
         // that already exists wider is narrowed to it too ([`tighten_socket_dir`]).
@@ -168,23 +173,79 @@ fn stage(path: &std::path::Path, replacing: Option<(u64, u64)>) -> Result<Option
 
 /// Narrows `dir`, the daemon socket's directory, to 0700 when it is acpmux's own (its home, or a
 /// directory named `acpmux...` such as the `/tmp/acpmux-UID` fallback) and this user owns it:
-/// `create_dir_all` leaves a directory that already exists as it was. A directory the person named
-/// with `ACPMUX_SOCKET` (their home, a project) is never changed; the socket's own mode and the
-/// peer check at accept ([`peer_uid_allowed`]) hold there.
+/// `create_dir_all` leaves a directory that already exists as it was. Fails closed when `dir` is
+/// a symlink, non-directory, or owned by another user so [`bind_unix_with`] never stages or binds
+/// a socket inside an untrusted directory. A directory the person named with `ACPMUX_SOCKET`
+/// (their home, a project) is never changed; the socket's own mode and the peer check at accept
+/// ([`peer_uid_allowed`]) hold there.
 #[cfg(unix)]
 pub(super) fn tighten_socket_dir(dir: &std::path::Path) -> Result<()> {
+    // SAFETY: geteuid has no preconditions and cannot fail.
+    let own = unsafe { libc::geteuid() };
+    tighten_socket_dir_for_uid(dir, own)
+}
+
+#[cfg(unix)]
+fn normalize_socket_dir(path: &std::path::Path) -> PathBuf {
+    let abs = if path.is_relative() {
+        std::env::current_dir().map(|cwd| cwd.join(path)).unwrap_or_else(|_| path.to_path_buf())
+    } else {
+        path.to_path_buf()
+    };
+    abs.components().collect()
+}
+
+#[cfg(unix)]
+pub(super) fn tighten_socket_dir_for_uid(dir: &std::path::Path, own: u32) -> Result<()> {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
-    let ours = dir == crate::config::home().as_path()
+    anyhow::ensure!(
+        !dir.components().any(|c| matches!(c, std::path::Component::ParentDir)),
+        "refusing socket directory {}: parent directory traversal (..) is not allowed",
+        dir.display()
+    );
+    if dir.as_os_str().is_empty() {
+        return Ok(());
+    }
+    let dir = normalize_socket_dir(dir);
+    let home = normalize_socket_dir(&crate::config::home());
+    let ours = dir == home
         || dir.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("acpmux"));
     if !ours {
         return Ok(());
     }
-    let Ok(meta) = std::fs::symlink_metadata(dir) else { return Ok(()) };
-    // SAFETY: geteuid has no preconditions and cannot fail.
-    let own = unsafe { libc::geteuid() };
-    if meta.is_dir() && meta.uid() == own && meta.mode() & 0o077 != 0 {
+    let opened = crate::home_fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(&dir)
+        .map_err(|err| {
+            if matches!(err.raw_os_error(), Some(libc::ELOOP | libc::ENOTDIR)) {
+                anyhow::anyhow!(
+                    "refusing socket directory {}: expected a real directory, not a symlink or non-directory ({err})",
+                    dir.display()
+                )
+            } else {
+                anyhow::Error::new(err)
+                    .context(format!("open socket directory {}", dir.display()))
+            }
+        })?;
+    let meta =
+        opened.metadata().with_context(|| format!("inspect socket directory {}", dir.display()))?;
+    anyhow::ensure!(
+        meta.is_dir(),
+        "refusing socket directory {}: expected a real directory, not a symlink or non-directory",
+        dir.display()
+    );
+    anyhow::ensure!(
+        meta.uid() == own,
+        "refusing socket directory {}: owned by uid {}, expected {}",
+        dir.display(),
+        meta.uid(),
+        own
+    );
+    if meta.mode() & 0o077 != 0 {
         let mode = meta.mode() & 0o700;
-        crate::home_fs::set_permissions(dir, std::fs::Permissions::from_mode(mode))
+        opened
+            .set_permissions(std::fs::Permissions::from_mode(mode))
             .with_context(|| format!("narrow {} to owner-only", dir.display()))?;
     }
     Ok(())

@@ -24,12 +24,14 @@ nonisolated struct ClassicTestHome: Sendable {
         support.appendingPathComponent("cmux-next/\(bundleID)/classic-migration", isDirectory: true)
     }
 
-    /// Classic of `bundle` launches (writes its sentinel) or quits cleanly (removes it).
+    /// Classic of `bundle` launches (writes its sentinel) or quits cleanly (removes it). The sentinel names this test
+    /// process: the daemon takes classic for open only while the sentinel's pid is a live process of this user that
+    /// started before the sentinel was written, and for crashed when the pid is gone (`RunningProbe::is_running`, #86353).
     func classicRunning(_ running: Bool, bundle: String = "com.cmuxterm.app") throws {
         let sentinel = state.appendingPathComponent("lifecycle/\(bundle)/running.sentinel")
         if running {
             try FileManager.default.createDirectory(at: sentinel.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try Data("pid=4242\n".utf8).write(to: sentinel)
+            try Data("pid=\(ProcessInfo.processInfo.processIdentifier)\n".utf8).write(to: sentinel)
         } else {
             try? FileManager.default.removeItem(at: sentinel)
         }
