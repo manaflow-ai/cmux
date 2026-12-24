@@ -17,7 +17,7 @@ class StalledMacSteps(unittest.TestCase):
                 continue
             for step in job["steps"]:
                 if "run" in step and "shell" not in step and "!cancelled()" in str(step.get("if")):
-                    self.assertIn("env.CMUX_MACHINE_STALLED != '1'", step["if"], step.get("name"))
+                    self.assertIn("!env.CMUX_MACHINE_STALLED", step["if"], step.get("name"))
                     checked += 1
         self.assertGreaterEqual(checked, 6)
 
