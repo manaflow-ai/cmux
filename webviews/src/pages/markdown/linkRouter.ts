@@ -51,9 +51,9 @@ export class LinkRouter {
   private async followFile(from: string, href: string, link: ReturnType<typeof parseLink>): Promise<void> {
     const { store, client } = this.deps;
     const resolved = this.deps.resolver.get(link.path) ?? (await this.resolve(from, link.path));
-    if (!resolved?.exists || !resolved.path) return;
+    if ((!resolved?.exists && !resolved?.outside) || !resolved?.path) return;
     if (!client) return;
-    if (link.kind === "file" || resolved.kind !== "markdown") {
+    if (link.kind === "file" || resolved.outside || resolved.kind !== "markdown") {
       store.endNavigation?.(false);
       await client
         .call(MARKDOWN_OPEN_LINK_OP, { path: from, href, kind: "file", target: resolved.path })

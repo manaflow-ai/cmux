@@ -155,6 +155,7 @@ export function linkState(doc: ProseNode, href: string, host: LinkHost): LinkSta
   if (link.kind === "unsafe") return "broken";
   const resolved = host.resolved(link.path);
   if (!resolved) return "checking";
+  if (resolved.outside) return "external";
   return resolved.exists ? "ok" : "broken";
 }
 
@@ -180,10 +181,14 @@ export function linkCard(
   if (link.kind === "app") return { target: href, detail: `${host.linkLabel("opensInCmux")} · ${hint}`, state };
   if (link.kind === "mail") return { target: href, detail: `${host.linkLabel("opensMail")} · ${hint}`, state };
   const resolved = host.resolved(link.path);
-  const target = (resolved?.path ?? link.path) + (link.anchor ? `#${link.anchor}` : "");
+  const target = (resolved?.path ?? (link.path || href)) + (link.anchor ? `#${link.anchor}` : "");
   if (state === "broken") return { target, detail: host.linkLabel("broken"), state };
   if (state === "checking") return { target, detail: host.linkLabel("checking"), state };
-  return { target, detail: link.kind === "file" ? `${host.linkLabel("opensFile")} · ${hint}` : hint, state };
+  return {
+    target,
+    detail: link.kind === "file" || resolved?.outside ? `${host.linkLabel("opensFile")} · ${hint}` : hint,
+    state,
+  };
 }
 
 /** How a link is spelled in the file when it is an autolink: a bare URL (GFM) or `<url>`. */
@@ -296,8 +301,8 @@ export class LinkBubble {
   private opened = 0;
   /** The link the view bubble shows (start and href): one opening while the caret moves or types in it. */
   private shown: string | null = null;
-  /** What the shown bubble was drawn from, to redraw it in place when the link's text or element changes. */
-  private drawn: { to: number; anchor: Element | null } | null = null;
+  /** What the shown bubble was drawn from, to redraw it in place when the link's text, element or resolved state changes. */
+  private drawn: { to: number; anchor: Element | null; state: LinkState; target: string; detail: string } | null = null;
   /** The link Escape hid the bubble for, until the caret leaves it. */
   private dismissed: string | null = null;
   private editing = false;
@@ -326,10 +331,20 @@ export class LinkBubble {
       this.hide();
       return;
     }
+    const href = String(range.mark.attrs.href ?? "");
+    const card = linkCard(this.view.state.doc, href, this.options.host, this.options.readOnly());
     const same = key === this.shown;
-    if (same && this.drawn?.to === range.to && this.drawn.anchor?.isConnected) return;
+    if (
+      same &&
+      this.drawn?.to === range.to &&
+      this.drawn.anchor?.isConnected &&
+      this.drawn.state === card.state &&
+      this.drawn.target === card.target &&
+      this.drawn.detail === card.detail
+    )
+      return;
     this.shown = key;
-    this.showView(range, same);
+    this.showView(range, same, card);
   }
 
   private anchorElement(range: LinkRange): Element | null {
@@ -394,12 +409,18 @@ export class LinkBubble {
   }
 
   /** Shows the view bubble; `inPlace` keeps its id (the same link changed), so it redraws without a new fade. */
-  private showView(range: LinkRange & { mark: Mark }, inPlace = false): void {
+  private showView(
+    range: LinkRange & { mark: Mark },
+    inPlace = false,
+    card?: { target: string; detail: string; state: LinkState },
+  ): void {
     const href = String(range.mark.attrs.href ?? "");
     const element = this.anchorElement(range);
-    this.drawn = { to: range.to, anchor: element };
+    const info = card ?? linkCard(this.view.state.doc, href, this.options.host, this.options.readOnly());
+    this.drawn = { to: range.to, anchor: element, state: info.state, target: info.target, detail: info.detail };
     this.options.overlays.setBubble({
       ...this.base(range, href, inPlace),
+      info,
       mode: "view",
       anchor: element ?? this.rangeAnchor(range),
       inserting: false,

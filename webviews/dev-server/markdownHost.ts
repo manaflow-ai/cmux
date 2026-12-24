@@ -59,8 +59,11 @@ export type MarkdownFiles = {
   link(from: string, raw: string | null | undefined): string | undefined;
   /** Whether the editor may save `file`: below the root (a read-only root's files are not). */
   writable(file: string): boolean;
-  /** `cmux.markdown.resolveLinks` for one relative path of `from`: any file or folder below a root. */
-  target(from: string, relative: string): { exists: boolean; path?: string; kind?: "markdown" | "file" | "directory" };
+  /** `cmux.markdown.resolveLinks` for one relative or absolute path of `from`: any file or folder below a root. */
+  target(
+    from: string,
+    relative: string,
+  ): { exists: boolean; path?: string; kind?: "markdown" | "file" | "directory"; outside?: boolean };
   /** `cmux.markdown.listFiles`: relative paths in `from`'s folder (and below) starting with `prefix`. */
   list(from: string, prefix: string, limit?: number): string[];
 };
@@ -106,15 +109,21 @@ export function markdownFiles(root: string, defaultFile: string, readOnlyRoots: 
     writable: (file) => below(file, realRoot),
     target(from, relative) {
       const base = file(from);
-      if (!base || !relative || relative.startsWith("/")) return { exists: false };
-      const candidate = path.resolve(path.dirname(base), relative);
+      if (!base || !relative || relative.includes("\0")) return { exists: false };
+      const isAbsolute = relative.startsWith("/");
+      const candidate = isAbsolute ? path.resolve(relative) : path.resolve(path.dirname(base), relative);
+      const inAllowed = (resolved: string) =>
+        below(resolved, path.dirname(base)) ||
+        below(resolved, realRoot) ||
+        realReadOnly.some((r) => below(resolved, r));
       let real: string;
       try {
         real = fs.realpathSync(candidate);
       } catch {
-        return { exists: false, path: candidate };
+        if (isAbsolute && !inAllowed(candidate)) return { exists: false, outside: true, path: candidate };
+        return inAllowed(candidate) ? { exists: false, path: candidate } : { exists: false };
       }
-      if (!(below(real, realRoot) || realReadOnly.some((root) => below(real, root)))) return { exists: false };
+      if (!inAllowed(real)) return isAbsolute ? { exists: false, outside: true, path: candidate } : { exists: false };
       const stat = fs.statSync(real);
       const kind = stat.isDirectory() ? "directory" : isMarkdownPath(real) ? "markdown" : "file";
       return { exists: true, path: real, kind };
@@ -207,6 +216,7 @@ export function markdownAsset(
   markdownFile: string,
   relative: string,
 ): { file: string; contentType: string } | undefined {
+  if (!relative || relative.includes("\0")) return undefined;
   const folder = path.dirname(markdownFile);
   let real: string;
   try {

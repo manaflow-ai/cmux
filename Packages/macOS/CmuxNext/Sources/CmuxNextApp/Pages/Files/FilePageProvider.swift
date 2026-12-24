@@ -94,7 +94,7 @@ final class FilePageProvider: PageProvider, PageDynamicResourceSource {
     private(set) var readOnlyDocuments: Set<String> = []
     /// Markdown files `resolveLinks` found inside a granted document's folder: the page may open
     /// them in place (following a link it showed).
-    private var linked: Set<String> = []
+    var linked: Set<String> = []
     /// A recovered crash draft of the tab's file: the next config carries it once (the markdown and
     /// editor pages load it as an unsaved edit).
     var recoveredText: String?
@@ -281,7 +281,7 @@ final class FilePageProvider: PageProvider, PageDynamicResourceSource {
     }
 
     /// Whether `url` (canonical) is inside the folder of one of the tab's documents.
-    private func inGrantedFolder(_ url: URL) -> Bool {
+    func inGrantedFolder(_ url: URL) -> Bool {
         documents.contains { document in
             let folder = URL(fileURLWithPath: document).deletingLastPathComponent().path
             return url.path.hasPrefix(folder == "/" ? "/" : folder + "/")
@@ -492,53 +492,6 @@ final class FilePageProvider: PageProvider, PageDynamicResourceSource {
         guard value.compactText.utf8.count <= Self.preferenceValueLimit else { throw PageError.invalidParams("value is too large") }
         // The user's own write only for a call backed by a real gesture; else the page's.
         try await host.setPreference(key: key, value: value, by: userGesture ? .user : .caller("page"))
-    }
-
-    // MARK: Links
-
-    /// Whether `url` exists, off the main actor.
-    @concurrent nonisolated private static func exists(_ url: URL) async -> Bool {
-        FileManager.default.fileExists(atPath: url.path)
-    }
-
-    private func openLink(_ params: JSONValue, host: any FilePageHosting, userGesture: Bool) async throws {
-        guard let href = params["href"]?.stringValue else { throw PageError.invalidParams("href is required") }
-        if kind == .markdown, params["kind"]?.stringValue == "file" {
-            // A file link names a path on the file's machine; only this Mac's open from here.
-            guard files.isLocal else { throw PageError(code: kind.op("forbidden"), message: try path(params["target"]).path) }
-            let target = canonical(try path(params["target"]))
-            // A stat can hang on a network or sleeping volume: never on the main actor.
-            guard await Self.exists(target) else { throw PageError(code: kind.op("not_found"), message: target.path) }
-            // Inside a granted document's folder (links resolved): opens. Anything else asks,
-            // naming the resolved path; a refused or unshown sheet refuses the link.
-            if !inGrantedFolder(target) {
-                guard await host.confirmOpen(target, userGesture: userGesture) else { throw PageError.cancelled }
-                userChose(target)
-            }
-            return host.openFile(target)
-        }
-        if params["kind"]?.stringValue == "app" {
-            // A cmux deep link opens inside the app or not at all; it never reaches the system.
-            guard let url = URL(string: href), host.openAppLink(url) else {
-                throw PageError.invalidParams("not a cmux link this app opens")
-            }
-            return
-        }
-        guard let url = URL(string: href), let scheme = url.scheme?.lowercased(),
-              ["http", "https", "mailto", "tel"].contains(scheme) else {
-            throw PageError.invalidParams("links open only http(s), mailto: and tel:")
-        }
-        host.openExternal(url)
-    }
-
-    private func resolveLinks(_ params: JSONValue, host: any FilePageHosting) async throws -> JSONValue {
-        let from = try path(params["from"])
-        var relatives: [String] = []
-        for case .string(let relative) in (params["paths"]?.arrayValue ?? []).prefix(500) { relatives.append(relative) }
-        // The symlink resolution and existence checks run off the main actor; the grants stay here.
-        let found = try await Self.resolve(relatives, from: from, file: file, roots: host.roots)
-        for path in found.markdown where inGrantedFolder(URL(fileURLWithPath: path)) { linked.insert(path) }
-        return ["links": .object(found.links)]
     }
 
     // MARK: Teardown
