@@ -116,7 +116,7 @@ fn a_wrapped_agent_resumes_through_its_launcher_and_runs() {
     let prefill = agent_prefill(&record, true).expect("a known agent resumes");
     assert!(prefill.run, "it runs, with no Return to type");
     assert_eq!(
-        prefill.input(&mut screen(PROMPT), true).as_deref(),
+        prefill.input(&mut screen(PROMPT), true, false).as_deref(),
         Some("sr2 claude --resume abc-123 --dangerously-skip-permissions\r")
     );
     assert_eq!(agent_prefill(&record, false), None, "Resume Agents After Restart off");
@@ -140,19 +140,22 @@ fn a_resume_runs_only_at_an_empty_marked_prompt_of_the_shell_itself() {
         note: None,
     };
     // The shell's own prompt, marked by shell integration, nothing typed on it.
-    assert_eq!(prefill.input(&mut screen(PROMPT), true).as_deref(), Some("claude --resume a\r"));
+    assert_eq!(
+        prefill.input(&mut screen(PROMPT), true, false).as_deref(),
+        Some("claude --resume a\r")
+    );
     // Else nothing is written; the marker line shows the command.
     // A program the shell's startup files started holds the terminal (tmux, ssh, a question).
-    assert_eq!(prefill.input(&mut screen(PROMPT), false), None);
+    assert_eq!(prefill.input(&mut screen(PROMPT), false, false), None);
     // No mark: a startup question, or a shell without integration.
     let question: &[u8] = b"Update oh-my-zsh now? [Y/n] ";
-    assert_eq!(prefill.input(&mut screen(question), true), None);
+    assert_eq!(prefill.input(&mut screen(question), true, false), None);
     // The person typed on the new prompt before it was written: never touch their line.
     let typed = [PROMPT, b"git sta".as_slice()].concat();
-    assert_eq!(prefill.input(&mut screen(&typed), true), None);
+    assert_eq!(prefill.input(&mut screen(&typed), true, false), None);
     // The prompt went back to output (a command runs).
     let running = [PROMPT, b"make\r\n\x1b]133;C\x07building".as_slice()].concat();
-    assert_eq!(prefill.input(&mut screen(&running), true), None);
+    assert_eq!(prefill.input(&mut screen(&running), true, false), None);
 }
 
 #[test]
@@ -160,22 +163,22 @@ fn what_does_not_run_by_itself_is_typed_without_return() {
     let resume =
         Prefill { kind: Prefilled::Resume, text: "npm run dev".into(), run: false, note: None };
     assert_eq!(
-        resume.input(&mut screen(PROMPT), true).as_deref(),
+        resume.input(&mut screen(PROMPT), true, false).as_deref(),
         Some("npm run dev"),
         "a person's resume command waits for Return"
     );
     let typed = [PROMPT, b"git sta".as_slice()].concat();
-    assert_eq!(resume.input(&mut screen(&typed), true), None);
+    assert_eq!(resume.input(&mut screen(&typed), true, false), None);
 }
 
 #[test]
 fn a_freed_shells_last_command_is_typed_without_return() {
     let last = last_command_prefill("  cargo test -p core  ").expect("one line is typed");
     assert_eq!(last.kind, Prefilled::LastCommand);
-    assert_eq!(last.input(&mut screen(PROMPT), true).as_deref(), Some("cargo test -p core"));
-    assert_eq!(last.input(&mut screen(PROMPT), false), None, "not over a foreground job");
+    assert_eq!(last.input(&mut screen(PROMPT), true, false).as_deref(), Some("cargo test -p core"));
+    assert_eq!(last.input(&mut screen(PROMPT), false, false), None, "not over a foreground job");
     let typed = [PROMPT, b"git sta".as_slice()].concat();
-    assert_eq!(last.input(&mut screen(&typed), true), None);
+    assert_eq!(last.input(&mut screen(&typed), true, false), None);
     assert_eq!(last_command_prefill("cat <<EOF\nhi\nEOF"), None, "never a multi-line one");
     assert_eq!(last_command_prefill("   "), None);
 }
@@ -198,6 +201,29 @@ fn argv_is_quoted_for_one_shell_line() {
     assert_eq!(shell_quoted(&[]), None);
 }
 
+/// powerlevel10k's prompt after a resize, as zsh 5.9 with Ghostty's integration wrote it: the
+/// input mark comes once, after the prompt, so the redraw's own `❯` reads as typed input
+/// (2026-12-24: four freed agent tabs came back as bare shells, `input_on_prompt`).
+const REDRAWN_PROMPT: &str = "~/dev\r\n❯ \x1b]133;P;k=i\x07\x1b]133;B\x07\r\x1b[A\x1b[J~/dev\r\n❯ ";
+
+#[test]
+fn a_prompt_redrawn_after_its_input_mark_still_gets_the_resume_when_nobody_typed() {
+    let prefill = Prefill {
+        kind: Prefilled::Program,
+        text: "claude --resume a".into(),
+        run: true,
+        note: None,
+    };
+    let mut term = screen(REDRAWN_PROMPT.as_bytes());
+    assert_eq!(term.latest_input_text(0).as_deref().map(str::trim), Some("❯"), "the repro");
+    assert_eq!(prefill.input(&mut term, true, true).as_deref(), Some("claude --resume a\r"));
+    // Something was written to the shell: the cells decide, and a doubt keeps the prompt alone.
+    assert_eq!(prefill.input(&mut term, true, false), None);
+    // Never without the shell's own marked prompt, touched or not.
+    assert_eq!(prefill.input(&mut term, false, true), None);
+    assert_eq!(prefill.input(&mut screen(b"question? "), true, true), None);
+}
+
 /// Replays carry the prompt phase but lose input marks. A line editor can
 /// have a draft on both sides of its cursor even when input looks absent.
 #[test]
@@ -212,19 +238,19 @@ fn prefill_leaves_restored_prompts_alone_until_a_live_mark() {
     let mut rebuilt = screen(&source.vt_replay().unwrap().into_self_contained_bytes());
     rebuilt.restore_prompt_phase(true);
     assert!(rebuilt.prompt_is_marked());
-    assert_eq!(prefill.input(&mut rebuilt, true), None);
+    assert_eq!(prefill.input(&mut rebuilt, true, false), None);
     rebuilt.vt_write(b"draft\x1b[2D");
     assert_eq!(rebuilt.latest_input_text(0), None);
-    assert_eq!(prefill.input(&mut rebuilt, true), None);
+    assert_eq!(prefill.input(&mut rebuilt, true, false), None);
     assert_eq!(skipped(&mut rebuilt, true), "no_marked_prompt");
     let last = last_command_prefill("cargo test").unwrap();
-    assert_eq!(last.input(&mut rebuilt, true), None);
+    assert_eq!(last.input(&mut rebuilt, true, false), None);
 
     rebuilt.vt_write(b"\r\n\x1b]133;A\x07$ \x1b]133;B\x07");
-    assert_eq!(prefill.input(&mut rebuilt, true).as_deref(), Some("claude --resume a\r"));
-    assert_eq!(last.input(&mut rebuilt, true).as_deref(), Some("cargo test"));
+    assert_eq!(prefill.input(&mut rebuilt, true, false).as_deref(), Some("claude --resume a\r"));
+    assert_eq!(last.input(&mut rebuilt, true, false).as_deref(), Some("cargo test"));
     rebuilt.vt_write(b"new draft");
-    assert_eq!(prefill.input(&mut rebuilt, true), None);
+    assert_eq!(prefill.input(&mut rebuilt, true, false), None);
 }
 
 #[test]
@@ -237,8 +263,8 @@ fn prefill_preserves_a_draft_carried_across_a_resize() {
     assert!(rebuilt.prompt_phase_is_restored());
     let resume =
         Prefill { kind: Prefilled::Resume, text: "npm run dev".into(), run: false, note: None };
-    assert_eq!(resume.input(&mut rebuilt, true), None);
-    assert_eq!(Prefill { run: true, ..resume }.input(&mut rebuilt, true), None);
+    assert_eq!(resume.input(&mut rebuilt, true, false), None);
+    assert_eq!(Prefill { run: true, ..resume }.input(&mut rebuilt, true, false), None);
 }
 
 /// agy resumes as `agy --conversation <id>` with its flags; a conversation
@@ -313,17 +339,20 @@ fn classic_resume_runs_imported_sessions_when_global_resume_is_enabled() {
     };
     let text = "CODEX_HOME='/account one' codex resume abc-123";
     let running = classic_prefill(&agent, true).unwrap();
-    assert_eq!(running.input(&mut screen(PROMPT), true), Some(format!("{text}\r")));
-    assert_eq!(running.input(&mut screen(PROMPT), false), None);
-    assert_eq!(running.input(&mut screen(b"question"), true), None);
+    assert_eq!(running.input(&mut screen(PROMPT), true, false), Some(format!("{text}\r")));
+    assert_eq!(running.input(&mut screen(PROMPT), false, false), None);
+    assert_eq!(running.input(&mut screen(b"question"), true, false), None);
     assert!(!classic_prefill(&agent, false).unwrap().run);
     agent.auto_resume = false;
     let imported = classic_prefill(&agent, true).unwrap();
     assert_eq!(
-        imported.input(&mut screen(PROMPT), true).as_deref(),
+        imported.input(&mut screen(PROMPT), true, false).as_deref(),
         Some(format!("{text}\r")).as_deref()
     );
-    assert_eq!(classic_prefill(&agent, false).unwrap().input(&mut screen(PROMPT), true), None);
+    assert_eq!(
+        classic_prefill(&agent, false).unwrap().input(&mut screen(PROMPT), true, false),
+        None
+    );
     agent.session_id = "bad\ncommand".into();
     assert!(classic_prefill(&agent, true).is_none());
     agent.session_id = "--last".into();
@@ -341,10 +370,10 @@ fn classic_agy_uses_its_conversation_without_an_account_override() {
     };
     let text = format!("agy --conversation {}", agent.session_id);
     let running = classic_prefill(&agent, true).unwrap();
-    assert_eq!(running.input(&mut screen(PROMPT), true), Some(format!("{text}\r")));
+    assert_eq!(running.input(&mut screen(PROMPT), true, false), Some(format!("{text}\r")));
     agent.auto_resume = false;
     assert_eq!(
-        classic_prefill(&agent, true).unwrap().input(&mut screen(PROMPT), true),
+        classic_prefill(&agent, true).unwrap().input(&mut screen(PROMPT), true, false),
         Some(format!("{text}\r"))
     );
     agent.account_directory = Some("/ignored".into());
@@ -384,11 +413,11 @@ fn classic_builtins_resume_only_the_saved_id_at_a_shell_prompt() {
         };
         let running = classic_prefill(&agent, true).unwrap();
         let text = format!("{command} saved-123");
-        assert_eq!(running.input(&mut screen(PROMPT), true), Some(format!("{text}\r")));
+        assert_eq!(running.input(&mut screen(PROMPT), true, false), Some(format!("{text}\r")));
         assert!(!classic_prefill(&agent, false).unwrap().run);
         agent.auto_resume = false;
         let imported = classic_prefill(&agent, true).unwrap();
-        assert_eq!(imported.input(&mut screen(PROMPT), true), Some(format!("{text}\r")));
+        assert_eq!(imported.input(&mut screen(PROMPT), true, false), Some(format!("{text}\r")));
         agent.auto_resume = true;
         for invalid in ["--last", "..", "a;b", "a\nb", "/tmp/session", "$(id)"] {
             agent.session_id = invalid.into();
@@ -403,26 +432,18 @@ fn classic_builtins_resume_only_the_saved_id_at_a_shell_prompt() {
     }
 }
 
-/// The classic import case end to end, with a real zsh and cmux's shell
-/// integration: the shell prints a line, its startup files then run silently
-/// for 2 s, then it draws its prompt. The resume is typed on that prompt and
-/// runs.
+/// A real zsh with cmux's shell integration and `zshrc`, in a home of its own.
 #[cfg(unix)]
-#[test]
-fn a_new_zsh_that_starts_slowly_still_gets_its_resume() {
-    let Some(zsh) = ["/bin/zsh", "/usr/bin/zsh"].into_iter().find(|p| Path::new(p).is_file())
-    else {
-        return;
-    };
+fn zsh_with(name: &str, zshrc: &str) -> Option<(PathBuf, Arc<Mux>, Arc<Surface>)> {
+    let zsh = ["/bin/zsh", "/usr/bin/zsh"].into_iter().find(|p| Path::new(p).is_file())?;
     let home = std::env::temp_dir().join(format!(
-        "cmux-tui-slow-zsh-{}-{}",
+        "cmux-tui-{name}-{}-{}",
         std::process::id(),
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
     ));
     std::fs::create_dir_all(&home).unwrap();
     std::fs::write(home.join(".zshenv"), "setopt NO_GLOBAL_RCS\n").unwrap();
-    std::fs::write(home.join(".zshrc"), "print 'Last login: test'\nsleep 2\nPS1='prompt> '\n")
-        .unwrap();
+    std::fs::write(home.join(".zshrc"), zshrc).unwrap();
     let launch = crate::shell_integration::integrate_default_shell(
         vec![zsh.to_string()],
         vec![
@@ -431,7 +452,7 @@ fn a_new_zsh_that_starts_slowly_still_gets_its_resume() {
             ("HISTFILE".into(), home.join("history").to_string_lossy().into_owned()),
         ],
     );
-    let mux = Mux::new_for_test("prefill-slow-zsh", SurfaceOptions::default());
+    let mux = Mux::new_for_test(name, SurfaceOptions::default());
     let surface = Surface::spawn(
         1,
         SurfaceOptions {
@@ -444,6 +465,18 @@ fn a_new_zsh_that_starts_slowly_still_gets_its_resume() {
         Arc::downgrade(&mux),
     )
     .unwrap();
+    Some((home, mux, surface))
+}
+
+/// The classic import case end to end, with a real zsh and cmux's shell
+/// integration: the shell prints a line, its startup files then run silently
+/// for 2 s, then it draws its prompt. The resume is typed on that prompt and
+/// runs.
+#[cfg(unix)]
+#[test]
+fn a_new_zsh_that_starts_slowly_still_gets_its_resume() {
+    let zshrc = "print 'Last login: test'\nsleep 2\nPS1='prompt> '\n";
+    let Some((home, _mux, surface)) = zsh_with("prefill-slow-zsh", zshrc) else { return };
     let prefill = Prefill {
         kind: Prefilled::Harness,
         text: "echo resumed-$((40+2))".into(),
@@ -459,6 +492,50 @@ fn a_new_zsh_that_starts_slowly_still_gets_its_resume() {
         }
         std::thread::sleep(Duration::from_millis(50));
     };
+    drop(surface);
+    let _ = std::fs::remove_dir_all(&home);
+    assert_eq!(typed, Ok(()), "{text:?}");
+    assert!(text.contains("resumed-42"), "the resume did not run: {text:?}");
+}
+
+/// 2026-12-24, end to end: a theme that rebuilds PS1 after the integration (powerlevel10k) gets
+/// its input mark once, after the prompt. Showing the freed tab resizes the new shell, zsh draws
+/// the prompt again, and the prompt's own `❯` reads as typed input. The resume must still run.
+#[cfg(unix)]
+#[test]
+fn a_resize_before_the_resume_does_not_read_a_theme_prompt_as_typed_input() {
+    let zshrc = "_theme() { PS1=$'folder\\n❯ ' }\nprecmd_functions+=(_theme)\n";
+    let Some((home, _mux, surface)) = zsh_with("prefill-theme-zsh", zshrc) else { return };
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !surface.try_with_terminal(|term| live_prompt(term)).unwrap() {
+        assert!(Instant::now() < deadline, "no prompt");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(surface.resize(50, 20).unwrap());
+    let input = loop {
+        let input = surface.try_with_terminal(|term| term.latest_input_text(0)).unwrap();
+        if input.is_some() || Instant::now() >= deadline {
+            break input;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(input.as_deref().map(str::trim), Some("❯"), "the repro: the prompt as input");
+    assert!(!surface.input_was_written(), "nobody typed");
+    let prefill = Prefill {
+        kind: Prefilled::Program,
+        text: "echo resumed-$((40+2))".into(),
+        run: true,
+        note: None,
+    };
+    let typed = prefill.type_on_prompt(&surface, PromptWait::NewShell, || {});
+    let text = loop {
+        let text = surface.try_with_terminal(|term| term.viewport_text()).unwrap().unwrap();
+        if text.contains("resumed-42") || Instant::now() >= deadline {
+            break text;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert!(surface.input_was_written(), "the resume itself is input: it is never typed twice");
     drop(surface);
     let _ = std::fs::remove_dir_all(&home);
     assert_eq!(typed, Ok(()), "{text:?}");

@@ -41,6 +41,29 @@ impl Surface {
         bytes: &[u8],
         reply: InputReply,
     ) -> std::io::Result<()> {
+        self.mark_input_written();
+        self.write_unmarked(bytes, reply)
+    }
+
+    /// The terminal's answers to its program's queries: bytes nobody typed.
+    pub(super) fn write_query_answers(&self, bytes: &[u8]) -> std::io::Result<()> {
+        self.write_unmarked(bytes, InputReply::Written)
+    }
+
+    /// Whether a client (a person's keys or paste, the API, a script) ever wrote input to this
+    /// runtime. False means nothing can be typed on its shell's prompt, whatever its cells say.
+    /// Only a runtime this daemon started knows it: an adopted one starts at false again.
+    pub(crate) fn input_was_written(&self) -> bool {
+        self.as_pty().is_some_and(|pty| pty.input_port.input_written.load(Ordering::Acquire))
+    }
+
+    fn mark_input_written(&self) {
+        if let Some(pty) = self.as_pty() {
+            pty.input_port.input_written.store(true, Ordering::Release);
+        }
+    }
+
+    fn write_unmarked(&self, bytes: &[u8], reply: InputReply) -> std::io::Result<()> {
         let Some(pty) = self.as_pty() else {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::Unsupported,
@@ -241,6 +264,7 @@ impl Surface {
                 "browser surface does not accept PTY bytes",
             )));
         };
+        self.mark_input_written();
         let mut runtime = pty.runtime.lock().unwrap();
         match &mut *runtime {
             PtyRuntime::Local { writer, .. } => writer
@@ -306,6 +330,7 @@ impl Surface {
         if bytes.is_empty() {
             return Ok(());
         }
+        self.mark_input_written();
         // Keep-on-exit terminals accept and drop paste input the same way
         // as keystrokes: the final screen is read-only, not broken.
         #[cfg(any(unix, windows))]

@@ -334,6 +334,9 @@ pub(crate) struct InputPort {
     shared: Arc<PortShared>,
     /// Recent identified sends for this terminal, shared by every surface placement.
     pub(crate) input_ids: crate::input_ids::InputIds,
+    /// Whether anything but the terminal's own query answers was ever written to its child
+    /// ([`Surface::input_was_written`]). Set before the write and never cleared.
+    pub(super) input_written: std::sync::atomic::AtomicBool,
 }
 
 impl Drop for InputPort {

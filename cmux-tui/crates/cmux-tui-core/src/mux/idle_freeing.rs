@@ -48,7 +48,8 @@ impl Default for FreeingSettings {
         Self {
             enabled: true,
             idle: Duration::from_secs(1440 * 60),
-            agents: true,
+            // Ending an agent the person started is theirs to choose.
+            agents: false,
             relaunch_running_commands: false,
         }
     }

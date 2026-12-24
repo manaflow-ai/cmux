@@ -2480,7 +2480,7 @@
           "title": "Free Idle Agents",
           "help": "Also ends idle Claude Code and Codex sessions; opening the tab resumes them.",
           "kind": "toggle",
-          "default": true,
+          "default": false,
           "group": "Hibernation"
         },
         {

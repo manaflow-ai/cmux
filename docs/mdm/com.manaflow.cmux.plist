@@ -3095,7 +3095,7 @@
 		</dict>
 		<dict>
 			<key>pfm_default</key>
-			<true/>
+			<false/>
 			<key>pfm_description</key>
 			<string>Also ends idle Claude Code and Codex sessions; opening the tab resumes them.</string>
 			<key>pfm_name</key>

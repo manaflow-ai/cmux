@@ -26,7 +26,9 @@ fn freeing_is_on_by_default_after_a_day() {
     let settings = freeing_settings(store.state());
     assert!(settings.enabled);
     assert_eq!(settings.idle, std::time::Duration::from_secs(1440 * 60));
-    assert!(settings.agents);
+    // 2026-12-24: the timer ended 17 idle Claude Code and Codex sessions of one person at once,
+    // a day after the daemon started. Leo's yes covers idle shells; ending agents is opt-in.
+    assert!(!settings.agents);
     assert!(!settings.relaunch_running_commands);
     assert_eq!(settings, super::super::idle_freeing::FreeingSettings::default());
 }
@@ -35,4 +37,10 @@ fn freeing_is_on_by_default_after_a_day() {
 fn freeing_off_in_the_file_keeps_it_off() {
     let store = store_with(r#"{"workspaces":{"freeing":{"enabled":false}}}"#);
     assert!(!freeing_settings(store.state()).enabled);
+}
+
+#[test]
+fn freeing_agents_is_on_only_when_the_file_says_so() {
+    let store = store_with(r#"{"workspaces":{"freeing":{"agents":true}}}"#);
+    assert!(freeing_settings(store.state()).agents);
 }

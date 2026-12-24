@@ -293,13 +293,28 @@ impl Mux {
     /// Every terminal's last harness session id and harness, keyed by terminal id, for the
     /// terminal value's `extra`. Read before a registry projection lock is taken, as
     /// [`Mux::agent_last_replies`] is.
-    pub(crate) fn agent_last_sessions(&self) -> HashMap<String, (String, Option<String>)> {
+    pub(crate) fn agent_last_sessions(&self) -> HashMap<String, LastSession> {
+        // The terminals `agent.list` names: an ended hook session left it.
+        let live: HashSet<String> = {
+            let roster = self.agent_roster.lock().unwrap_or_else(PoisonError::into_inner);
+            let entries = roster.roster.entries.iter();
+            entries
+                .filter(|(_, entry)| entry.source != "hook" || entry.state != "done")
+                .map(|(terminal, _)| terminal.to_string())
+                .collect()
+        };
         let texts = self.agent_prompts.lock().unwrap_or_else(PoisonError::into_inner);
         texts
             .last_sessions
             .iter()
             .map(|(terminal, (session, harness))| {
-                (terminal.to_string(), (session.to_string(), harness.as_deref().map(str::to_owned)))
+                let terminal = terminal.to_string();
+                let last = LastSession {
+                    session: session.to_string(),
+                    harness: harness.as_deref().map(str::to_owned),
+                    listed: live.contains(&terminal),
+                };
+                (terminal, last)
             })
             .collect()
     }
@@ -509,10 +524,10 @@ pub(crate) fn with_agent_list_replies(agent: Value, replies: &AgentListReplies) 
 /// its own id keeps it.
 pub(crate) fn with_kept_session(
     mut agent: Value,
-    sessions: &HashMap<String, (String, Option<String>)>,
+    sessions: &HashMap<String, LastSession>,
 ) -> Value {
     let kept = agent.get("terminal_id").and_then(Value::as_str).and_then(|id| sessions.get(id));
-    if let (Some((session, _)), Some(extra)) =
+    if let (Some(LastSession { session, .. }), Some(extra)) =
         (kept, agent.get_mut("extra").and_then(Value::as_object_mut))
         && extra.get("agent_session_id").is_none_or(|value| value.as_str().is_none())
     {
@@ -521,17 +536,33 @@ pub(crate) fn with_kept_session(
     agent
 }
 
+/// The last harness session of a terminal ([`Mux::agent_last_sessions`]), kept after its agent ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LastSession {
+    session: String,
+    harness: Option<String>,
+    /// The roster still lists an agent on the terminal.
+    listed: bool,
+}
+
 /// Adds `extra.agent_session_id` (and `extra.agent`, the harness) to a public terminal value
-/// whose terminal has a kept harness session in `sessions` ([`Mux::agent_last_sessions`]).
+/// whose terminal has a kept harness session in `sessions` ([`Mux::agent_last_sessions`]), and
+/// `extra.agent_running`: whether that agent still runs there. The kept session outlives its
+/// agent so it can be resumed, and without the flag a script read it as a running one
+/// (2026-12-24). It runs when the terminal does, the roster lists it, and the shell is not back
+/// at its prompt: an agent that was killed never reports its end, its shell's prompt does.
 pub(crate) fn with_agent_session(
     mut terminal: Value,
-    sessions: &HashMap<String, (String, Option<String>)>,
+    sessions: &HashMap<String, LastSession>,
 ) -> Value {
-    let Some((session, harness)) =
+    let Some(LastSession { session, harness, listed }) =
         terminal.get("id").and_then(Value::as_str).and_then(|id| sessions.get(id))
     else {
         return terminal;
     };
+    let shell_waits = terminal.pointer("/extra/prompt").is_some();
+    let runs = terminal.get("running").and_then(Value::as_bool) == Some(true);
+    let agent_running = *listed && runs && !shell_waits;
     let Some(object) = terminal.as_object_mut() else { return terminal };
     let extra = object.entry("extra").or_insert_with(|| Value::Object(Map::new()));
     if let Some(extra) = extra.as_object_mut() {
@@ -539,9 +570,14 @@ pub(crate) fn with_agent_session(
         if let Some(harness) = harness {
             extra.insert("agent".into(), Value::String(harness.clone()));
         }
+        extra.insert("agent_running".into(), Value::Bool(agent_running));
     }
     terminal
 }
+
+#[cfg(test)]
+#[path = "agent_prompts_running_tests.rs"]
+mod running_tests;
 
 #[cfg(test)]
 #[path = "agent_prompts_w3h_last_reply_tests.rs"]

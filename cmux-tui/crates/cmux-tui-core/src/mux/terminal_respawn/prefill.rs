@@ -204,8 +204,11 @@ impl Prefill {
                     || crate::platform::foreground_process_name(pid)
                         .is_some_and(|name| posix_shell(&name)))
         });
+        // A new shell nobody wrote to has nothing typed on its prompt, whatever the cells say.
+        let untouched = wait == PromptWait::NewShell && !surface.input_was_written();
         let typed = surface.try_with_terminal(|term| {
-            self.input(term, shell_foreground).ok_or_else(|| skipped(term, shell_foreground))
+            self.input(term, shell_foreground, untouched)
+                .ok_or_else(|| skipped(term, shell_foreground))
         });
         let text = match typed {
             Ok(Ok(text)) => text,
@@ -231,12 +234,22 @@ impl Prefill {
     /// prompt: marked by shell integration, the shell in the foreground
     /// (`shell_foreground`), and no input on it (the person typed during the
     /// shell's startup). The text, and Return when it runs. Else none.
-    fn input(&self, term: &mut ghostty_vt::Terminal, shell_foreground: bool) -> Option<String> {
+    ///
+    /// `untouched`: no client wrote to the shell since it started, so the prompt is empty and the
+    /// cells are not asked. They can be wrong: for a prompt its theme rebuilds (powerlevel10k)
+    /// the integration marks the input's start (OSC 133 B) once, after the prompt, and the
+    /// redraw of a resize then draws the prompt's own `❯` as input. Showing a freed tab resizes
+    /// it, so its agent was never resumed and the tab stayed a bare shell (2026-12-24).
+    fn input(
+        &self,
+        term: &mut ghostty_vt::Terminal,
+        shell_foreground: bool,
+        untouched: bool,
+    ) -> Option<String> {
         if !shell_foreground || !live_prompt(term) {
             return None;
         }
-        term.latest_input_text(0)
-            .is_none_or(|input| input.trim().is_empty())
+        (untouched || term.latest_input_text(0).is_none_or(|input| input.trim().is_empty()))
             .then(|| if self.run { format!("{}\r", self.text) } else { self.text.clone() })
     }
 }

@@ -19,7 +19,7 @@
 //! Three waivers, each only where a caller's rules allow it ([`ParkRules`]):
 //! - an idle Claude Code or Codex TUI whose session a respawn resumes (the agent roster: idle or
 //!   done, with a harness session id) parks with its shell's children
-//!   (`workspaces.freeing.agents`, on by default), only while the command that runs is that agent
+//!   (`workspaces.freeing.agents`, off by default), only while the command that runs is that agent
 //!   ([`command_is_agent`]): a row whose agent exited without `SessionEnd` stays in the roster, and
 //!   a vim run after it must not be ended for a resume of the agent;
 //! - a quiet running command parks with its shell when the person chose

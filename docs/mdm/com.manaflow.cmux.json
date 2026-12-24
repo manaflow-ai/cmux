@@ -8777,7 +8777,7 @@
       "type" : "boolean"
     },
     "workspaces.freeing.agents" : {
-      "default" : true,
+      "default" : false,
       "description" : "Also ends idle Claude Code and Codex sessions; opening the tab resumes them.",
       "title" : "Free Idle Agents",
       "type" : "boolean"

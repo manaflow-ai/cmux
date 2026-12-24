@@ -336,7 +336,7 @@ impl OutputPublisher {
                     .unwrap_or_else(std::sync::PoisonError::into_inner),
             );
             if !responses.is_empty() {
-                let _ = surface.write_bytes(&responses);
+                let _ = surface.write_query_answers(&responses);
             }
         }
     }

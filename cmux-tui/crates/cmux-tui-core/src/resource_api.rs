@@ -844,7 +844,7 @@ fn public_terminal_values(
     terminal_resource_ids: Vec<(String, TerminalPublicId)>,
     tabs: &[RegistryTab],
     live_of: impl Fn(&TerminalPublicId) -> Option<LiveTerminal>,
-    last_sessions: &HashMap<String, (String, Option<String>)>,
+    last_sessions: &HashMap<String, crate::mux::LastSession>,
 ) -> anyhow::Result<Vec<Value>> {
     let terminals_by_id = durable_terminals
         .iter()
