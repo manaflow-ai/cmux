@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { SessionInfoCloudControl } from "../hybrid/SessionInfoCloud";
 import { createPortal, flushSync } from "react-dom";
 import { usePresence } from "../../../ui/presence";
@@ -206,6 +206,7 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
   onOpenDocument,
   onShowCall,
   onShowTurn,
+  modelControls,
   scope,
 }: {
   /// Chat whose width and folds it draws (sessionInfoState.ts `useSessionInfoState`).
@@ -283,6 +284,8 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
   onOpenDocument?: (artifact: Artifact) => void;
   onShowCall?: (toolCallId: string) => boolean;
   onShowTurn?: (turnId: string) => void;
+  /// The model, mode and effort controls that belong with this chat's Session Info.
+  modelControls?: ReactNode;
   /// The subagent it lists, while the pane shows one's own view.
   scope?: SubagentScope;
 }) {
@@ -744,6 +747,7 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
       onDismiss={popover ? onSuppress : undefined}
       presence={presence}
     >
+      {modelControls && <div className="acpmux-session-info-controls">{modelControls}</div>}
       {/* Another chat's sections start drawn with what that chat has: none of its rows drops in. */}
       <MemoSessionInfoSections
         key={scope ? `${snapshot.sessionId}:subagent:${scope.agent.id}` : snapshot.sessionId}

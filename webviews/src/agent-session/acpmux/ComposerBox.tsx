@@ -198,7 +198,6 @@ export function ComposerBox({
   topBanner,
   onCardPress,
   leading,
-  chips,
   ring,
   footCenter,
   actionsLead,
@@ -344,11 +343,9 @@ export function ComposerBox({
     if (onCardPress) onCardPress();
     else prompt.current?.focus();
   };
-  const shownChips = chips;
   const quietRow = (
     <ChromeArea className="acpmux-chrome-area" items={chromeItems}>
       <ComposerFoot ref={bar} plain={plainFooter}>
-        {shownChips}
         {ring}
         {footCenter}
       </ComposerFoot>

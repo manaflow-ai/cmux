@@ -7014,8 +7014,13 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         : undefined,
     [restartChat, compactOffered],
   );
+  const registryChips = (window.cmuxAcpmuxRegistry as unknown as Record<string, unknown> | undefined)?.composerChips as
+    | React.ComponentType<{ snapshot: AcpmuxSnapshot }>
+    | undefined;
+  const ComposerChips = registryChips ?? DefaultComposerChips;
   const sessionInfo = useSessionInfo({
     snapshot: sessionInfoSnapshot,
+    modelControls: sessionInfoSubagent ? undefined : <ComposerChips snapshot={sessionInfoSnapshot} />,
     split: sessionInfoSplit,
     machineName,
     repository: githubRepository,
@@ -9965,10 +9970,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     pendingPaneDraw,
     chrome,
   ]);
-  const registryChips = (window.cmuxAcpmuxRegistry as unknown as Record<string, unknown> | undefined)?.composerChips as
-    | React.ComponentType<{ snapshot: AcpmuxSnapshot }>
-    | undefined;
-  const ComposerChips = registryChips ?? DefaultComposerChips;
   // The catalog comes through the query cache, which composerSnapshot carries.
   // A socket the pane is already retrying, or a failure it clears by itself (a rebooting machine),
   // is quiet in the header; the line above the composer says Reconnecting… (HostError.tsx).
