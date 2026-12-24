@@ -237,8 +237,8 @@ export function MacTerminal({ session, surface, focused, cloud = false }: Termin
           </div>
         )}
         {notice && (
-          // Keeping focus keeps the key bar, so the button stays under the finger.
-          <div className="terminal-notice" role="status" onPointerDown={(event) => event.preventDefault()}>
+          // Focus moves on mousedown. Keeping it keeps the key bar, so the button stays under the finger.
+          <div className="terminal-notice" role="status" onMouseDown={(event) => event.preventDefault()}>
             <span>{notice}</span>
             <button type="button" onClick={() => setAgain((count) => count + 1)}>
               {m("retry")}
