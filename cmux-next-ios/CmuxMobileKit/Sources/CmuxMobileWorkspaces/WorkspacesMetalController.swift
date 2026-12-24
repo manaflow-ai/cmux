@@ -380,6 +380,7 @@ final class WorkspacesMetalController: NSObject {
         applyCount += 1
         let changed = pendingItems
         let moved = !pendingMoves.isEmpty
+        let movedIDs = pendingMoves
         pendingItems = nil
         pendingMoves = []
         items = next.items
@@ -406,8 +407,14 @@ final class WorkspacesMetalController: NSObject {
             rules.unanimatedAboveReader += 1
         }
         if animated { animatedApplyCount += 1 }
+        // Shown at once: the row being read, or the next row of the screen still listed, stays where it is, as the
+        // UIKit list's `readingAnchor` and `restore`. The engine keeps the first row under the bars, and with that row
+        // gone keeps the offset: every row on screen moved up by the rows that went, and the folds after it showed at
+        // once where the UIKit list's animate (the list bench's n50 collapse at 8df3ff14).
+        let reading = animated ? [] : readingAnchor()
         shownSections = next.sections
         show(animated: animated, changed: held ? nil : changed, moved: held || moved)
+        restore(reading, excluding: movedIDs)
         shownVersion = next.version
     }
 

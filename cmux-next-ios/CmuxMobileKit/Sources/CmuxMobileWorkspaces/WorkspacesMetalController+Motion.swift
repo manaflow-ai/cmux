@@ -24,6 +24,8 @@ struct WorkspacesMetalMotionRules {
     var deferredReorders = 0
     var restedApplies = 0
     var fastScrollHolds = 0
+    /// Changes shown at once that moved the offset to keep the row being read in place (`restore`).
+    var keptReader = 0
 }
 
 extension WorkspacesMetalController {
@@ -68,6 +70,40 @@ extension WorkspacesMetalController {
         }
         guard let before = above(shownSections), let after = above(sections) else { return true }
         return before != after
+    }
+
+    // MARK: The row being read, kept in place
+
+    /// The rows on screen a change shown at once keeps in place, best first, each with its top in the viewport: the
+    /// rows whose middle is below the bars, top first, then the ones the bars cut (`WorkspacesListController
+    /// .readingAnchor`). Empty at the list's top, where the list stays at its top.
+    func readingAnchor() -> [(id: String, y: CGFloat)] {
+        guard let list, list.window != nil, !shownSections.isEmpty, list.engine.offset > 0.5 else { return [] }
+        let engine = list.engine
+        let clearTop = CGFloat(engine.contentInsetTop)
+        var reading: [(id: String, y: CGFloat)] = []
+        var peeking: [(id: String, y: CGFloat)] = []
+        for index in engine.indices(above: 0, below: 0) {
+            guard let slot = engine.slotFrame(index), slot.maxY > clearTop, slot.minY < list.bounds.height else { continue }
+            let id = engine.items[index].row.id
+            if slot.midY > clearTop { reading.append((id, slot.minY)) } else { peeking.append((id, slot.minY)) }
+        }
+        return reading + peeking
+    }
+
+    /// The first row of `anchor` still listed and not in `moved` back where it was on screen, within the scroll range
+    /// (`WorkspacesListController.restore`).
+    func restore(_ anchor: [(id: String, y: CGFloat)], excluding moved: Set<String>) {
+        guard let list, let kept = anchor.first(where: { !moved.contains($0.id) && list.engine.index(of: $0.id) != nil }),
+              let index = list.engine.index(of: kept.id), let slot = list.engine.slotFrame(index) else { return }
+        let shift = slot.minY - kept.y
+        guard abs(shift) > 0.5 else { return }
+        let scroll = list.scrollView
+        let minY = -scroll.adjustedContentInset.top
+        let maxY = max(minY, scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom)
+        // The scroll view tells the engine (`scrollViewDidScroll`).
+        scroll.contentOffset.y = min(max(scroll.contentOffset.y + shift, minY), maxY)
+        rules.keptReader += 1
     }
 
     // MARK: A reorder held for rest

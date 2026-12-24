@@ -139,6 +139,37 @@ import UIKit
         #expect(host.controller.rules.unanimatedAboveReader == 1)
     }
 
+    /// A change shown at once that takes the row being read keeps the next row of the screen where it was, as the UIKit
+    /// list's `restore`: at 8df3ff14 the engine kept the offset and every row on screen moved up by the rows that went
+    /// (the list bench's n50 collapse, after which each fold showed at once).
+    @Test func aChangeThatTakesTheRowBeingReadKeepsTheNextRowInPlace() throws {
+        let host = try host(rows: 200)
+        defer { host.window.isHidden = true }
+        host.controller.fingerMoves = { _ in false }
+        host.list.engine.setOffset(2_000)
+        host.list.setNeedsRedraw()
+        for _ in 0..<5 { turn() }
+        let clearTop = CGFloat(host.list.engine.contentInsetTop)
+        let ids = WorkspacesApplyPerFrameTests.model(200, version: 2).sections[0].items
+        let reader = try #require(host.list.engine.lastFrame.rows
+            .filter { $0.index != nil && ids.contains($0.id) && $0.frame.midY > clearTop }
+            .min { $0.frame.minY < $1.frame.minY }?.id)
+        let at = try #require(ids.firstIndex(of: reader))
+        let next = ids[at + 1]
+        let before = try #require(host.controller.rowFrame(next, in: host.list))
+        // The row being read and the three above it go (a group folded there, the Mac closing them).
+        let gone = Set(ids[(at - 3)...at])
+        var model = WorkspacesApplyPerFrameTests.model(200, version: 2)
+        model.sections = [ListSectionIDs(id: "recent", items: ids.filter { !gone.contains($0) })]
+        host.controller.update(model: model, actions: host.actions, animated: true, membershipKey: 1)
+        host.list.setNeedsRedraw()
+        for _ in 0..<4 { turn() }
+        #expect(host.controller.rules.unanimatedAboveReader == 1)
+        #expect(host.controller.rules.keptReader == 1)
+        let after = try #require(host.controller.rowFrame(next, in: host.list))
+        #expect(abs(after.minY - before.minY) < 0.5, "\(next) stays: \(before.minY) -> \(after.minY)")
+    }
+
     @Test func scrollToCompletesWhenTheScrollEnds() throws {
         let host = try host(rows: 200)
         defer { host.window.isHidden = true }
