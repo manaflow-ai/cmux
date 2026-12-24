@@ -470,7 +470,7 @@ fn diff_comment_locks() -> &'static Mutex<HashMap<PathBuf, std::sync::Weak<Mutex
     LOCKS.get_or_init(Mutex::default)
 }
 
-fn diff_comment_lock(path: &Path) -> Arc<Mutex<()>> {
+fn diff_comment_lock(path: &std::path::Path) -> Arc<Mutex<()>> {
     let mut locks = diff_comment_locks().lock().unwrap_or_else(PoisonError::into_inner);
     locks.retain(|_, weak| weak.strong_count() > 0);
     if let Some(existing) = locks.get(path).and_then(std::sync::Weak::upgrade) {
