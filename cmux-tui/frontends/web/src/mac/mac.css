@@ -535,10 +535,11 @@ main {
   color: var(--ground);
   font-weight: 600;
 }
+/* At the top: a tap closes the key bar before the finger lifts, which moves anything held at the bottom. */
 .terminal-notice {
   position: absolute;
   left: 50%;
-  bottom: 14px;
+  top: 14px;
   transform: translateX(-50%);
   max-width: 92%;
   display: flex;
