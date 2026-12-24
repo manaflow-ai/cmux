@@ -49,6 +49,8 @@ import UIKit
         let interactions = list.scrollView.interactions
         let drag = try #require(interactions.compactMap { $0 as? UIDragInteraction }.first)
         #expect(drag.isEnabled, "a drag interaction is off on iPhone unless enabled")
+        // The UIKit list's lift plays the system's tap alone: no second one of the list's own.
+        #expect(list.liftFeedback == nil, "a lift plays no tap beyond the system's, as the UIKit list's")
         #expect(interactions.contains { $0 is UIContextMenuInteraction }, "the menu beside it")
         // No gesture of the list's own lifts a row any more.
         #expect(!(list.scrollView.gestureRecognizers ?? []).contains { $0 is UILongPressGestureRecognizer && $0.delegate === list })

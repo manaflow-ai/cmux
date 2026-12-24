@@ -56,6 +56,10 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
     /// Whether a long press then a move lifts a draggable row, through the system's drag (`+SystemDrag`): the context
     /// menu shows for a still press.
     public var dragEnabled = true
+    /// A tap the owner plays as the system's drag lifts a row, over the system's own (none by default). The list
+    /// played a selection tick here, which the UICollectionView list's lift has no counterpart for: every lift
+    /// gave a second tap in the hand.
+    public var liftFeedback: (() -> Void)?
     /// What VoiceOver calls the list.
     public var accessibilityListLabel = "List"
     /// Draws each scroll step's frame in the step's own turn, presented with its commit (`drawWithCommit`), rather

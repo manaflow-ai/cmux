@@ -57,7 +57,7 @@ extension MetalListView: UIDragInteractionDelegate, UIDropInteractionDelegate {
         // The menu's preview lifted the row in place before the move began the session: it shows lifted at once.
         if engine.beginDrag(rowID: start.rowID, at: start.point, alreadyLifted: true) {
             engine.moveDrag(to: session.location(in: self))
-            UISelectionFeedbackGenerator().selectionChanged()
+            liftFeedback?()
         }
         startLink()
     }
