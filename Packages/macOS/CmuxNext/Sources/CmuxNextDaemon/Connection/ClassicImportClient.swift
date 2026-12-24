@@ -286,15 +286,13 @@ public struct ClassicSessionGroup: Decodable, Sendable, Equatable {
 /// One classic workspace.
 public struct ClassicSessionWorkspace: Decodable, Sendable, Equatable {
     public var name: String
-    /// Whether the person gave it that name; nil from an older daemon.
-    public var named: Bool?
+    public var named: Bool? // the person gave it that name; nil from an older daemon
     public var workingDirectory: String
     public var layout: ClassicSessionLayout
     /// The SSH host its terminals ran on; nil for a local workspace.
     public var remote: ClassicSessionRemote?
     public var cloudVM: String?
-    /// Whether it had panels that do not come over (markdown, file preview).
-    public var leftOutPanels: Bool
+    public var leftOutPanels: Bool // it had panels that do not come over (markdown, file preview)
     /// Classic's identity across saves; the ledger keys on it.
     public var key: String
     public var color: String?
