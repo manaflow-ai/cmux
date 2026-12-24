@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxAgentBrands
 import SwiftUI
 import UIKit
 
@@ -15,6 +16,17 @@ enum StripEntry: Hashable, Identifiable {
     }
 
     var isNewTab: Bool { if case .newTab = self { true } else { false } }
+
+    /// The strip's row while `activeID` is on screen: the tabs `stripTabs` lists (just the active
+    /// tab when it isn't among them), then New Tab, always: (+) never leaves the row for want of
+    /// something to make (a tap then says why, `TabsDataSource.newTabUnavailable`).
+    static func row(_ stripTabs: [TabsKitTab], activeID: TabsKitTab.ID?, activeTab: TabsKitTab?) -> [StripEntry] {
+        guard let activeID else { return [] }
+        var entries = stripTabs.map(StripEntry.tab)
+        if !entries.contains(where: { $0.id == activeID }), let activeTab { entries = [.tab(activeTab)] }
+        entries.append(.newTab)
+        return entries
+    }
 
     /// The chip's view identity (`TabsKitTab.viewID`): a tab that took over another's views keeps
     /// its chip, and its place.
@@ -87,6 +99,9 @@ struct PagedTabStrip: View {
     var onNewTabPick: (TabsKitNewTabOption) -> Void = { _ in }
     /// The menu went away without a pick (a tap outside it).
     var onNewTabMenuDismiss: () -> Void = {}
+    /// Asked on a tap on the New Tab chip: true when no tab can be made now and the source said why
+    /// (`TabsDataSource.newTabUnavailable`); the chip stays where it is and the row does not roll.
+    var onNewTabUnavailable: () -> Bool = { false }
     /// The quick slide that jumps many tabs at once (`TabsKitQuickSlide`); nil: off.
     var quick: QuickSlideContext? = nil
     /// A swipe on the page itself is moving it (`ContentPaging`): the fractional page the row
@@ -95,6 +110,8 @@ struct PagedTabStrip: View {
     var follow: CGFloat? = nil
 
     @Environment(\.tabsKitTheme) private var theme
+    /// The line under the middle chip's title (`tabsKitStripSubtitle`); nil: titles alone.
+    @Environment(\.tabsKitStripSubtitle) private var subtitle
     /// The entries on screen: `entries`, taken over on the swipe spring when the Mac's list
     /// changes, so a chip slides into its place instead of jumping.
     @State private var shown: [StripEntry]
@@ -149,7 +166,7 @@ struct PagedTabStrip: View {
          onMove: @escaping (CGFloat) -> Void, onRelease: @escaping (Int) -> Void, onActiveTap: @escaping (CGRect) -> Void,
          hidesActive: Bool = false, newTabIsPage: Bool = false, newTabMenu: [TabsKitNewTabOption]? = nil,
          onNewTabPick: @escaping (TabsKitNewTabOption) -> Void = { _ in }, onNewTabMenuDismiss: @escaping () -> Void = {},
-         quick: QuickSlideContext? = nil, follow: CGFloat? = nil) {
+         onNewTabUnavailable: @escaping () -> Bool = { false }, quick: QuickSlideContext? = nil, follow: CGFloat? = nil) {
         self.entries = entries
         self.activeID = activeID
         self.restToken = restToken
@@ -164,6 +181,7 @@ struct PagedTabStrip: View {
         self.newTabMenu = newTabMenu
         self.onNewTabPick = onNewTabPick
         self.onNewTabMenuDismiss = onNewTabMenuDismiss
+        self.onNewTabUnavailable = onNewTabUnavailable
         self.quick = quick
         self.follow = follow
         _shown = State(initialValue: entries)
@@ -277,7 +295,7 @@ struct PagedTabStrip: View {
             Capsule()
                 .fill(.clear)
                 .frame(width: p.highlightWidth(position: at), height: theme.metrics.stripChipHeight)
-                .glassEffect(.regular, in: .capsule)
+                .cmuxTabsGlassEffect(.regular, in: .capsule)
                 .offset(x: p.anchor - p.highlightWidth(position: at) / 2)
                 .opacity(hidesActive ? 0 : 1)
                 .allowsHitTesting(false)
@@ -299,6 +317,16 @@ struct PagedTabStrip: View {
         }
         #endif
         .onChange(of: scrubLive) { _, live in
+            // A hold on the strip has begun and the dock opens at its end: its stills are brought up to
+            // date while the screen is still under the finger (`QuickSlidePreviewStore.warmForDock`).
+            if live, let q = quick, q.mode == .dock, q.state.phase == .idle {
+                Task { @MainActor in
+                    // The hold's own clock (the dock opens at `holdOpensAfter`), not synchronization.
+                    try? await Task.sleep(for: Self.dockWarmAfter)
+                    guard scrubLive, q.state.phase == .idle else { return }
+                    q.state.previews?.warmForDock()
+                }
+            }
             guard !live, let q = quick, q.state.phase == .scrubbing || q.state.phase == .docking else { return }
             DispatchQueue.main.async {
                 // The system took the touch: close with no jump.
@@ -508,6 +536,8 @@ struct PagedTabStrip: View {
     static let tapSlop: CGFloat = 10
     /// The hold's `minimumDuration`: a touch held this long opened the quick slide, not a chip.
     static let holdOpensAfter: TimeInterval = 0.3
+    /// How far into a hold the dock's stills are brought up to date: after any tap, before the dock opens.
+    static let dockWarmAfter: Duration = .milliseconds(180)
     /// The longest touch that is still a tap when no hold opens anything.
     static let tapLongest: TimeInterval = 0.6
 
@@ -530,6 +560,10 @@ struct PagedTabStrip: View {
         guard dragBase == nil, Date().timeIntervalSince(dragEnded) > 0.25,
               Date().timeIntervalSince(lastChipTap) > Self.tapDebounce else { return }
         lastChipTap = Date()
+        if entry.isNewTab, onNewTabUnavailable() {
+            trace = "new tab unavailable"
+            return
+        }
         if wasActive ?? (entry.id == activeID) {
             if entry.isNewTab { go(to: index) } else { trace = "menu drawer"; onActiveTap(activeCapsule) }
         } else {
@@ -677,7 +711,7 @@ struct PagedTabStrip: View {
             q.state.landingTarget = nil
             q.state.landFrom = nil
         }
-        withAnimation(UIAccessibility.isReduceMotionEnabled ? .easeOut(duration: 0.15) : .spring(response: 0.32, dampingFraction: 0.78)) {
+        q.state.moveCard(UIAccessibility.isReduceMotionEnabled ? .easeOut(duration: 0.15) : .spring(response: 0.32, dampingFraction: 0.78)) {
             q.state.dockOpen = 1
             if interrupting { q.state.landProgress = 0 }
             if let finger { q.state.dockFocus = fisheye.focus(forFinger: finger.x + scroll) - scroll }
@@ -753,6 +787,9 @@ struct PagedTabStrip: View {
         }
         let natural = 2 * m.stripChipPadding + ChipMetrics.symbolWidth(symbol, size: symbolSize, weight: weight)
             + m.stripChipIconGap + ChipMetrics.textWidth(title, size: m.stripChipFont) + ChipMetrics.slack
+        // A subtitle never widens a chip: the subtitle truncates in the chip's own width. On a phone in
+        // portrait (a 258 pt strip) a middle chip wide enough for a name (150 pt) put the next tab wholly
+        // under the held New Tab chip, where no tap could reach it.
         return min(chipMaxWidth, natural.rounded(.up))
     }
 
@@ -764,13 +801,41 @@ struct PagedTabStrip: View {
                                    titleFade: NewTabTitleFade = .shown) -> some View {
         let m = theme.metrics
         let isActive = entry.id == activeID
+        // The subtitle is the button's sibling, not part of its label: the chip's accessibility label
+        // stays the tab's title, the line keeps an element of its own, and it takes no touch.
+        ZStack(alignment: .bottom) {
+            chipButton(entry, index: index, width: width, emphasis: emphasis, isActive: isActive, titleFade: titleFade)
+            if subtitleShown(entry), let subtitle {
+                subtitle
+                    .font(.system(size: m.stripChipFont - 4))
+                    .lineLimit(1)
+                    .padding(.horizontal, Self.subtitleInset)
+                    .padding(.bottom, Self.subtitleBottom)
+                    .frame(width: width)
+                    .opacity(Double(emphasis * emphasis))
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(!isActive)
+            }
+        }
+        .frame(width: width, height: m.stripChipHeight)
+        // No glass of its own: the strip's one highlight sits under the chip in the middle. A chip's
+        // title brightens as it nears the middle and dims as it leaves, active or not. The New Tab
+        // chip always shows at the trailing edge, held there until the row brings it in (Aziz,
+        // 2026-12-04: "the new tab chip is pretty unobvious to the user unless they scroll here"),
+        // and never dimmed like a neighbor: a faint "+" read as a disabled control (2026-12-03).
+        .opacity(isActive && hidesActive ? 0 : entry.isNewTab ? 0.85 + 0.15 * Double(emphasis) : 0.38 + 0.62 * Double(emphasis))
+    }
+
+    @ViewBuilder private func chipButton(_ entry: StripEntry, index: Int, width: CGFloat, emphasis: CGFloat, isActive: Bool,
+                                         titleFade: NewTabTitleFade) -> some View {
+        let m = theme.metrics
         Button {
             tapChip(entry, index: index)
         } label: {
             HStack(spacing: m.stripChipIconGap) {
                 switch entry {
                 case .tab(let tab):
-                    Image(systemName: tab.systemImage)
+                    Image(tabsSymbol: tab.systemImage)
                         .font(.system(size: m.stripChipFont - 1, weight: .medium))
                         .opacity(0.75)
                     Text(tab.title.isEmpty ? "Untitled" : tab.title)
@@ -788,16 +853,13 @@ struct PagedTabStrip: View {
             }
             .foregroundStyle(theme.colors.label)
             .padding(.horizontal, m.stripChipPadding)
+            // With a subtitle the title rises as the chip nears the middle, making room for the
+            // line under it; a neighbor's title stays centered in its capsule.
+            .offset(y: subtitleShown(entry) ? -Self.subtitleLift * emphasis : 0)
             .frame(width: width, height: m.stripChipHeight)
             .contentShape(.capsule)
         }
         .buttonStyle(GlassContentButtonStyle())
-        // No glass of its own: the strip's one highlight sits under the chip in the middle. A chip's
-        // title brightens as it nears the middle and dims as it leaves, active or not. The New Tab
-        // chip always shows at the trailing edge, held there until the row brings it in (Aziz,
-        // 2026-12-04: "the new tab chip is pretty unobvious to the user unless they scroll here"),
-        // and never dimmed like a neighbor: a faint "+" read as a disabled control (2026-12-03).
-        .opacity(isActive && hidesActive ? 0 : entry.isNewTab ? 0.85 + 0.15 * Double(emphasis) : 0.38 + 0.62 * Double(emphasis))
         .frame(width: width)
         .accessibilityIdentifier(entry.id == Self.newTabID ? Self.newTabID : "tabs.strip.chip.\(entry.id)")
         .accessibilityLabel(label(entry))
@@ -808,6 +870,16 @@ struct PagedTabStrip: View {
         .accessibilityAddTraits(isActive ? .isSelected : [])
         .modifier(NewTabChipMenu(isNewTab: entry.isNewTab, options: entry.isNewTab && isActive ? newTabMenu : nil,
                                  onPick: onNewTabPick, onDismiss: onNewTabMenuDismiss))
+    }
+
+    /// How far the middle chip's title rises over its subtitle, and the subtitle's room in the chip.
+    static let subtitleLift: CGFloat = 7
+    static let subtitleInset: CGFloat = 8
+    static let subtitleBottom: CGFloat = 4
+
+    /// A tab's chip draws the subtitle (`tabsKitStripSubtitle`); the New Tab chip never does.
+    private func subtitleShown(_ entry: StripEntry) -> Bool {
+        subtitle != nil && !entry.isNewTab
     }
 
     private func label(_ entry: StripEntry) -> String {
@@ -865,7 +937,7 @@ enum ChipMetrics {
         let key = "\(size)|\(weight.rawValue)|\(name)"
         if let width = symbols[key] { return width }
         let symbolWeight: UIImage.SymbolWeight = weight == .regular ? .regular : .medium
-        let image = UIImage(systemName: name, withConfiguration: UIImage.SymbolConfiguration(pointSize: size, weight: symbolWeight))
+        let image = TabsKitSymbol.image(name, configuration: UIImage.SymbolConfiguration(pointSize: size, weight: symbolWeight))
         let width = image?.size.width ?? size * 1.2
         symbols[key] = width
         return width
@@ -876,7 +948,7 @@ enum ChipMetrics {
 /// the New Tab page offered before it). Picking a row closes it and makes that tab; a tap outside closes it.
 ///
 /// Rows follow the system menu: the body text style at the person's text size, a title that wraps
-/// instead of being cut ("New Agent Chat With…" lost "With…" to an ellipsis; Aziz, 2026-12-03), an
+/// instead of being cut (a long row lost its last word to an ellipsis; Aziz, 2026-12-03), an
 /// icon column that scales with the text, and a wider menu at the accessibility sizes. Too many rows
 /// for the screen scroll.
 struct NewTabChipMenu: ViewModifier {
@@ -928,9 +1000,16 @@ struct NewTabChipMenu: ViewModifier {
                 if index > 0 { Divider().padding(.leading, 16 + iconColumn + 14) }
                 Button { onPick(option) } label: {
                     HStack(spacing: 14) {
-                        Image(systemName: option.systemImage)
-                            .font(.body)
-                            .frame(width: iconColumn)
+                        Group {
+                            if option.agents.isEmpty {
+                                Image(tabsSymbol: option.systemImage).font(.body)
+                            } else {
+                                // Wider than the column: it overhangs it evenly into the row's
+                                // margins, so the titles stay aligned with the other rows'.
+                                AgentTrioMark(agents: option.agents, size: (iconColumn * 0.55).rounded())
+                            }
+                        }
+                        .frame(width: iconColumn)
                         Text(option.title)
                             .font(.body)
                             .multilineTextAlignment(.leading)

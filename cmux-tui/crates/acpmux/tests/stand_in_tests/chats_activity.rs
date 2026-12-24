@@ -4,7 +4,6 @@
 //! of either as `_acpmux/chat_changed {kind: "activity"}`. Synthetic temp
 //! homes only.
 
-use crate::daemon_env;
 // This process runs stand-in agents (the fake agents under tests/).
 
 use acpmux::adopt::HarnessHomes;
@@ -135,6 +134,7 @@ async fn a_chat_carries_its_live_sessions_attention_and_latest_reply() {
         claude: h.0.join(".claude"),
         codex: h.0.join(".codex"),
         antigravity: h.0.join("antigravity"),
+        antigravity_desktop: h.0.join("antigravity-desktop"),
     });
     let mut sources = ChatSources {
         home: h.0.clone(),

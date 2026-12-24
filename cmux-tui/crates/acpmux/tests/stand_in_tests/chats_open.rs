@@ -12,7 +12,6 @@
 //! - An OpenCode chat resumes through adopt too (ACP `session/load`), from
 //!   its `opencode.db`, not as a fresh chat in its folder (cx-6edj).
 
-use crate::daemon_env;
 // This process runs stand-in agents (the fake agents under tests/).
 
 use acpmux::adopt::HarnessHomes;
@@ -60,7 +59,8 @@ fn homes(h: &Path) -> HarnessHomes {
     HarnessHomes {
         claude: h.join(".claude"),
         codex: h.join(".codex"),
-        antigravity: h.join("antigravity"),
+        antigravity: h.join(".gemini/antigravity-cli"),
+        antigravity_desktop: h.join(".gemini/antigravity"),
     }
 }
 
@@ -427,4 +427,189 @@ async fn a_muse_chat_lists_and_opens_muse_resume_in_its_folder() {
     assert_eq!(plan["kind"], "terminal", "{plan}");
     assert_eq!(plan["terminal"]["argv"], json!(["muse", "resume", MUSE_ID]), "{plan}");
     assert_eq!(plan["cwd"], json!(project), "{plan}");
+}
+
+const ANTIGRAVITY_ID: &str = "019a5b7e-1c2d-7e3f-8a9b-0c1d2e3f4a5c";
+
+/// An Antigravity Desktop chat in `~/.gemini/antigravity` lists as adoptable, clones its WAL-mode
+/// SQLite conversation database and `brain/<id>` folder into `~/.gemini/antigravity-cli` on adopt,
+/// and leaves the Desktop store completely unmodified.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn antigravity_desktop_chat_clones_on_adopt_and_leaves_desktop_untouched() {
+    let h = home("antigravity-desktop");
+    let project = mkdir(&h.0.join("work/desktop-chat"));
+    let desktop = h.0.join(".gemini/antigravity");
+    let cli = h.0.join(".gemini/antigravity-cli");
+    std::fs::create_dir_all(desktop.join("conversations")).unwrap();
+    std::fs::create_dir_all(desktop.join("brain").join(ANTIGRAVITY_ID)).unwrap();
+    std::fs::write(
+        desktop.join("brain").join(ANTIGRAVITY_ID).join("plan.md"),
+        "desktop artifact v1",
+    )
+    .unwrap();
+
+    // Populate `conversation_summaries.db` as Antigravity Desktop writes it.
+    let workspace_uris = json!([format!("file://{}", project.display())]).to_string();
+    {
+        let conn = rusqlite::Connection::open(desktop.join("conversation_summaries.db")).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE conversation_summaries (
+                conversation_id TEXT PRIMARY KEY,
+                title TEXT NOT NULL DEFAULT '',
+                preview TEXT NOT NULL DEFAULT '',
+                step_count INTEGER NOT NULL DEFAULT 0,
+                last_modified_time DATETIME NOT NULL,
+                workspace_uris TEXT NOT NULL,
+                nesting_depth INTEGER NOT NULL DEFAULT 0
+            );",
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO conversation_summaries
+             (conversation_id, title, preview, step_count, last_modified_time, workspace_uris, nesting_depth)
+             VALUES (?1, 'Desktop refactor', 'Refactor parser', 42, '2026-10-02 10:00:00+00:00', ?2, 0)",
+            [ANTIGRAVITY_ID, workspace_uris.as_str()],
+        )
+        .unwrap();
+    }
+
+    // Create a live WAL-mode conversation DB and keep the Desktop connection open with an
+    // uncheckpointed row in `-wal`.
+    let desktop_db = desktop.join("conversations").join(format!("{ANTIGRAVITY_ID}.db"));
+    let desktop_conn = rusqlite::Connection::open(&desktop_db).unwrap();
+    desktop_conn
+        .execute_batch(
+            "PRAGMA journal_mode=WAL;
+             PRAGMA wal_autocheckpoint=0;
+             CREATE TABLE steps (step_index INTEGER PRIMARY KEY, payload TEXT NOT NULL);
+             INSERT INTO steps VALUES (1, 'initial-step');
+             PRAGMA wal_checkpoint(FULL);
+             INSERT INTO steps VALUES (2, 'live-wal-step');",
+        )
+        .unwrap();
+
+    let mut cfg = config(json!({
+        "antigravity": {"argv": ["python3", FAKE], "family": "antigravity"},
+    }));
+    cfg.default_harness = Some("antigravity".into());
+    cfg.store.mode = StoreMode::Memory;
+    let store = acpmux::store::open(&cfg.store, Path::new("/nonexistent")).unwrap();
+    let hub = Hub::new(cfg, store);
+    hub.set_harness_homes(homes(&h.0));
+    let sources = ChatSources {
+        home: h.0.clone(),
+        acpmux_home: h.0.join(".acpmux"),
+        env: Arc::new(|_| None),
+        launch_roots: Vec::new(),
+        user_roots: Vec::new(),
+    };
+    hub.start_chats(sources).await.unwrap();
+
+    let (tx, in_rx) = mpsc::channel(64);
+    let (out_tx, mut rx) = mpsc::channel(4096);
+    tokio::spawn(serve_connection_with(hub.clone(), in_rx, out_tx, Origin::Local));
+    let init = json!({"protocolVersion": 1, "clientInfo": {"name": "t"}});
+    call(&tx, &mut rx, 1, method::INITIALIZE, init).await;
+
+    let key = format!("antigravity:{ANTIGRAVITY_ID}");
+    let plan = call(&tx, &mut rx, 2, "_acpmux/chat_open", json!({"key": key})).await;
+    let plan = &plan["result"];
+    assert_eq!(plan["kind"], "adopt", "{plan}");
+    assert_eq!(plan["family"], "antigravity", "{plan}");
+    assert_eq!(plan["adopt"]["harness"], "antigravity", "{plan}");
+    assert_eq!(plan["cwd"], json!(project), "{plan}");
+
+    // Before `session/new`, the CLI store does not yet have the cloned DB.
+    let cli_db = cli.join("conversations").join(format!("{ANTIGRAVITY_ID}.db"));
+    assert!(!cli_db.exists());
+
+    let created = call(&tx, &mut rx, 3, method::SESSION_NEW, plan["sessionNew"].clone()).await;
+    assert!(created.get("error").is_none(), "{created}");
+    let session = hub.resolve(created["result"]["sessionId"].as_str().unwrap()).unwrap();
+    assert_eq!(session.meta().agent_session_id.as_deref(), Some(ANTIGRAVITY_ID));
+    assert_eq!(session.meta().cwd, project);
+    assert_eq!(
+        session.meta().chat_store,
+        None,
+        "adopted Antigravity Desktop session must run against CLI store, not Desktop"
+    );
+
+    // Cloned CLI DB has both the main-DB and WAL-only rows, and `brain/<id>` is isolated.
+    assert!(cli_db.is_file());
+    {
+        let cli_conn = rusqlite::Connection::open(&cli_db).unwrap();
+        let mut stmt = cli_conn.prepare("SELECT payload FROM steps ORDER BY step_index").unwrap();
+        let rows: Vec<String> =
+            stmt.query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect();
+        assert_eq!(rows, vec!["initial-step", "live-wal-step"]);
+    }
+    let cli_plan = cli.join("brain").join(ANTIGRAVITY_ID).join("plan.md");
+    assert_eq!(std::fs::read_to_string(&cli_plan).unwrap(), "desktop artifact v1");
+    std::fs::write(&cli_plan, "cli modified v2").unwrap();
+    assert_eq!(
+        std::fs::read_to_string(desktop.join("brain").join(ANTIGRAVITY_ID).join("plan.md"))
+            .unwrap(),
+        "desktop artifact v1",
+        "Desktop brain file must remain untouched"
+    );
+    drop(desktop_conn);
+}
+
+/// Without a configured Antigravity profile, `_acpmux/chat_open` falls back to `readOnly`
+/// instead of emitting a `claude --resume` terminal plan.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn antigravity_chat_falls_back_to_read_only_without_antigravity_profile() {
+    let h = home("antigravity-no-profile");
+    let project = mkdir(&h.0.join("work/no-profile"));
+    let desktop = h.0.join(".gemini/antigravity");
+    std::fs::create_dir_all(&desktop).unwrap();
+    let workspace_uris = json!([format!("file://{}", project.display())]).to_string();
+    {
+        let conn = rusqlite::Connection::open(desktop.join("conversation_summaries.db")).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE conversation_summaries (
+                conversation_id TEXT PRIMARY KEY,
+                title TEXT NOT NULL DEFAULT '',
+                preview TEXT NOT NULL DEFAULT '',
+                step_count INTEGER NOT NULL DEFAULT 0,
+                last_modified_time DATETIME NOT NULL,
+                workspace_uris TEXT NOT NULL,
+                nesting_depth INTEGER NOT NULL DEFAULT 0
+            );",
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO conversation_summaries
+             (conversation_id, title, preview, step_count, last_modified_time, workspace_uris, nesting_depth)
+             VALUES (?1, 'Desktop only', '', 3, '2026-10-02 10:00:00+00:00', ?2, 0)",
+            [ANTIGRAVITY_ID, workspace_uris.as_str()],
+        )
+        .unwrap();
+    }
+
+    let mut cfg = config(json!({"fake": {"argv": ["python3", FAKE]}}));
+    cfg.default_harness = Some("fake".into());
+    cfg.store.mode = StoreMode::Memory;
+    let store = acpmux::store::open(&cfg.store, Path::new("/nonexistent")).unwrap();
+    let hub = Hub::new(cfg, store);
+    hub.set_harness_homes(homes(&h.0));
+    let sources = ChatSources {
+        home: h.0.clone(),
+        acpmux_home: h.0.join(".acpmux"),
+        env: Arc::new(|_| None),
+        launch_roots: Vec::new(),
+        user_roots: Vec::new(),
+    };
+    hub.start_chats(sources).await.unwrap();
+
+    let (tx, in_rx) = mpsc::channel(64);
+    let (out_tx, mut rx) = mpsc::channel(4096);
+    tokio::spawn(serve_connection_with(hub.clone(), in_rx, out_tx, Origin::Local));
+    let init = json!({"protocolVersion": 1, "clientInfo": {"name": "t"}});
+    call(&tx, &mut rx, 1, method::INITIALIZE, init).await;
+
+    let key = format!("antigravity:{ANTIGRAVITY_ID}");
+    let plan = call(&tx, &mut rx, 2, "_acpmux/chat_open", json!({"key": key})).await;
+    let plan = &plan["result"];
+    assert_eq!(plan["kind"], "readOnly", "{plan}");
 }

@@ -1,4 +1,5 @@
 // The Chief editor's Backend (ChiefPage.tsx): the acpmux harness the Chief thinks with, its model
+import { observeRootAttributes } from "../../ui/rootAttributeObserver";
 // and effort ("Default (Chief's usual)": the owner's default), or one the person brings: an ACP
 // agent command, or an Anthropic- or OpenAI-compatible endpoint with its key. The key goes to the
 // host in the one add call (the Keychain from there) and leaves the page's state as the form is
@@ -57,7 +58,6 @@ export function ChiefBackendPicker({
   engine,
   disabled,
   check,
-  setupHarnesses,
   onConnectModels,
   onChange,
   onRecheck,
@@ -68,8 +68,6 @@ export function ChiefBackendPicker({
   engine: HomeChiefEngine;
   disabled: boolean;
   check: BackendCheck;
-  /** When non-empty, restricts Backend options to providers the user has set up (plus current). */
-  setupHarnesses?: ReadonlySet<string>;
   /** When provided (Settings > Chief), the trailing option opens Settings > Models to connect more. */
   onConnectModels?: () => void;
   onChange(engine: HomeChiefEngine, commit?: boolean): void;
@@ -103,11 +101,10 @@ export function ChiefBackendPicker({
   const list = backends ?? [];
   const activeId = engine.harness && engine.harness !== "default" ? engine.harness : "";
   const availableList = list.filter((backend) => !backend.unavailable || backend.id === activeId);
-  const filteredList =
-    setupHarnesses && setupHarnesses.size > 0
-      ? availableList.filter((backend) => setupHarnesses.has(backend.id) || backend.id === activeId)
-      : availableList;
-  const baseList = filteredList.length > 0 ? filteredList : availableList.length > 0 ? availableList : list;
+  // Every harness acpmux lists that the model picker would offer (`parseBackends`), as the model
+  // picker shows it: no filter by Settings > Models connections, which hid the person's own
+  // harnesses (claude-sr2, Muse, UniiChat; #79893).
+  const baseList = availableList.length > 0 ? availableList : list;
   const matchedActive = activeId ? baseList.find((backend) => backend.id === activeId) : undefined;
   // The record's harness stays a choice even if acpmux does not currently list it.
   const options: HomeChiefBackend[] =
@@ -685,14 +682,11 @@ function useIsDarkSurface(): boolean {
         ? window.matchMedia("(prefers-color-scheme: dark)")
         : null;
     media?.addEventListener?.("change", update);
-    const observer =
-      typeof MutationObserver === "function" && typeof document !== "undefined" ? new MutationObserver(update) : null;
-    if (observer && typeof document !== "undefined") {
-      observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "style"] });
-    }
+    const stopRoot =
+      typeof document !== "undefined" ? observeRootAttributes(document, ["data-theme", "style"], update) : undefined;
     return () => {
       media?.removeEventListener?.("change", update);
-      observer?.disconnect();
+      stopRoot?.();
     };
   }, []);
   return dark;

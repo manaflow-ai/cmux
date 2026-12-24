@@ -61,12 +61,12 @@ concurrency:
 permissions: {}
 
 env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux's ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   request:
-    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
+    environment: ${{ !contains(fromJSON('["pull_request"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: request the cmux-tui tree publish
     if: ${{ github.event_name == 'workflow_dispatch' && github.repository_owner == 'manaflow-ai' && github.ref == 'refs/heads/feat-cmux-next' && inputs.pr == '' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-xl' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
@@ -103,11 +103,12 @@ jobs:
         uses: ./.github/actions/mirror-checkout
         with:
           ref: ${{ github.ref }}
-          sparse: scripts/ci
+          sparse: "scripts/ci\n.github/actions/ci-infra-lay"
           # The steps below run git (cat-file, merge-base, checkout, fetch): without a .git every request
           # failed "not on feat-cmux-next; nothing is published" (job 142050009756, 2026-11-30).
           keep-git: true
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 45
         if: steps.mirror-1.outputs.served != 'true'
         with:
           persist-credentials: false
@@ -116,7 +117,7 @@ jobs:
           # spending the installation API quota on compare.
           fetch-depth: 0
           filter: blob:none
-          sparse-checkout: scripts/ci
+          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
 
       # The owned GCP build lanes reuse the workspace: reset the sparse checkout
       # after an earlier job left tracked files missing (run 44398113924).
@@ -156,6 +157,10 @@ jobs:
           echo "$COMMIT is on feat-cmux-next ($TIP)."
           git checkout --quiet --detach "$COMMIT"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       # Every workflow shares the installation's hourly API limit. A request that meets it waits for the reset and
       # tries again rather than failing: run 46170141626 (2026-11-28 17:24Z), dispatched to publish the tree the NEXT
       # nightly's signing step needs, got HTTP 403 on its first runs listing (core 0 left) and requested nothing.
@@ -392,6 +397,8 @@ jobs:
           # failed jobs, so the legs that passed are not built again; at 3 failed attempts it stops
           # (scripts/ci/cmux_tui_tree_request_rerun.py).
           # A run whose build leg failed on a Rust compile error is not re-run: the same source fails the same way.
+          # A stopped run whose build leg never got a runner re-runs in full: a failed-jobs re-run keeps the select
+          # jobs' runner label, and release run 48411368153 waited 45 min while its legs queued on it again.
           # PUBLISHED_AFTER_WAIT: the check above ran before the first gh call, and gh_budget_wait.sh can hold that
           # call up to an hour (every request queued in one API hour fires at its reset, about :56). On 2026-11-30
           # run 46525583135 checked at 22:21Z, waited 2,075 s, and requests of that burst re-ran runs whose tree
@@ -441,6 +448,8 @@ jobs:
   # pr=N: build the PR head on its own branch (see the header). It checks out nothing: one PR read, one live-file
   # read, at most one dispatch. The dispatched run is the branch's own push-equivalent run: pin refs are refused there.
   request-pr:
+    # The CI pool's secrets (below) live in this environment, as for the request job.
+    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: request the pull request head's tree and Mac live update
     if: ${{ github.event_name == 'workflow_dispatch' && github.repository_owner == 'manaflow-ai' && github.ref == 'refs/heads/feat-cmux-next' && inputs.pr != '' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-xl' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
@@ -448,15 +457,81 @@ jobs:
     timeout-minutes: 70
     permissions:
       actions: write
+      # contents: read checks out scripts/ci (the CI pool's scripts).
+      contents: read
       pull-requests: read
     steps:
       - name: Record the job's deadline for rate-limit waits
         # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now; no wait sleeps past it.
         run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 70 * 60 ))" >> "$GITHUB_ENV"'
 
+      # The CI pool, as the request job has had since 2026-11-30: on github.token alone every pr=N request that met the
+      # installation's spent hour slept on its runner until the reset. Run 48261383166 (#78323, 2026-12-09 08:30Z) waited
+      # 1918 s before its one dispatch, and Rust per-PR try builds went 1 of 27 ready in 2 h, p50 54.8 min (Leo: "this
+      # aint it"). Only scripts/ci is checked out; a failed checkout, mint or install leaves github.token, as before.
+      - name: Bring the mirror-checkout action from the host's git mirror
+        id: mirror-action
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            [ -d "$c" ] || continue
+            mkdir -p .github/actions/mirror-checkout
+            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done
+      - name: Check out scripts/ci (host git mirror)
+        id: mirror-1
+        if: steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
+        with:
+          ref: ${{ github.ref }}
+          sparse: |
+            scripts/ci
+            .github/actions/ci-infra-lay
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        if: steps.mirror-1.outputs.served != 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        with:
+          persist-credentials: false
+          ref: ${{ github.ref }}
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout: |
+            scripts/ci
+            .github/actions/ci-infra-lay
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
+      - name: Mint the CI pool's tokens
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          CI_POOL_APPS: ${{ vars.CMUX_CI_POOL_APPS }}
+          CI_POOL_KEYS: ${{ secrets.CMUX_CI_POOL_KEYS }}
+          CI_POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          CI_POOL_PERMISSIONS: '{"actions":"write","contents":"read"}'
+        run: python3 scripts/ci/ci_pool_tokens.py
+      - name: Move a rate-limited gh call to the next pool
+        continue-on-error: true
+        run: bash scripts/ci/gh_budget_wait.sh --install --job-minutes 70
+
       - name: Dispatch cmux-tui artifacts on the pull request's branch
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_BUDGET_WAIT_MAX_SECONDS: 3600
+          GH_TOKEN: ${{ env.CI_POOL_GH_TOKEN || github.token }}
+          GH_TOKEN_SPARES: ${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ github.token }}
           PR: ${{ inputs.pr }}
           REPO: ${{ github.repository }}
         run: |
@@ -511,5 +586,13 @@ jobs:
             exit 0
           fi
           # The tree only: the PR's own run tests the daemon (daemon_tests=false, as the hot verify look asks).
-          past_limit gh workflow run cmux-tui-artifacts.yml --repo "$REPO" --ref "$branch" -f daemon_tests=false
+          # MAC_LIVE_ONLY: darwin leg only. A branch older than the input refuses it (HTTP 422 "Unexpected inputs
+          # provided"), and that branch takes the full build; any other refusal fails the request, as before #78473.
+          dispatch_err="$(mktemp)"; dispatched=0
+          past_limit gh workflow run cmux-tui-artifacts.yml --repo "$REPO" --ref "$branch" -f daemon_tests=false -f mac_live_only=true 2> "$dispatch_err" || dispatched=$?
+          cat "$dispatch_err" >&2
+          if (( dispatched != 0 )); then
+            grep -q 'Unexpected inputs.*mac_live_only' "$dispatch_err" || exit 1
+            past_limit gh workflow run cmux-tui-artifacts.yml --repo "$REPO" --ref "$branch" -f daemon_tests=false
+          fi
           echo "requested the cmux-tui tree and Mac live update of #$PR head ${sha:0:12} on $branch: files.cmux.com/cmux-tui/$sha/mac-live.json once it publishes, then \`cmux app try $PR\`" >> "$GITHUB_STEP_SUMMARY"

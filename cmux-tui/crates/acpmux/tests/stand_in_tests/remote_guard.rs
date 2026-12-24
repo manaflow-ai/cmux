@@ -6,7 +6,6 @@
 // Unix only until the Windows port runs the daemon (cmux::local_socket).
 #![cfg(unix)]
 
-use crate::daemon_env;
 // This process runs stand-in agents (the fake agents under tests/).
 
 use acpmux::config::{Config, StoreMode};
@@ -483,14 +482,22 @@ async fn fast_mode_is_never_web_changeable() {
         .unwrap()
         .to_owned();
     let mut web = Client::new(&hub, Origin::Web);
-    for value in ["on", "off"] {
-        let p = json!({"sessionId": id, "configId": "fast-mode", "value": value});
+    let r = web.call("session/new", new_session(&cwd, json!({"serviceTier":"fast"}))).await;
+    assert!(r.get("error").is_some(), "Web start with an explicit tier: {r}");
+    for (option, value) in [
+        ("fast-mode", "on"),
+        ("fast-mode", "off"),
+        ("service_tier", "fast"),
+        ("fast", "true"),
+        ("fast_mode", "on"),
+    ] {
+        let p = json!({"sessionId": id, "configId": option, "value": value});
         let r = web.call("session/set_config_option", p.clone()).await;
-        assert!(refused_for_web(&r), "Web fast-mode={value}: {r}");
+        assert!(refused_for_web(&r), "Web {option}={value}: {r}");
         for origin in [Origin::LocalApp, Origin::Local] {
             let mut c = Client::new(&hub, origin);
             let r = c.call("session/set_config_option", p.clone()).await;
-            assert!(!err(&r).contains(WEB_ONLY), "{origin:?} fast-mode={value}: {r}");
+            assert!(!err(&r).contains(WEB_ONLY), "{origin:?} {option}={value}: {r}");
         }
     }
     let _ = std::fs::remove_dir_all(&d.base);

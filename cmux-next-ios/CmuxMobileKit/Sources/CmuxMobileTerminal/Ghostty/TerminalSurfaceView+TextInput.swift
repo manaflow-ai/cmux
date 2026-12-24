@@ -33,7 +33,9 @@ extension TerminalSurfaceView: UITextInput {
         } else {
             withTextChange { perform(input.insertText(text)) }
         }
-        keyboardContextStale = false
+        // Keys held behind this text went out with it (Return after a typed burst): the
+        // keyboard did not type those.
+        keyboardContextStale = input.releasedHeldKeys
     }
 
     public func deleteBackward() {
@@ -154,7 +156,10 @@ extension TerminalSurfaceView: UITextInput {
     public var smartDashesType: UITextSmartDashesType { get { .no } set { _ = newValue } }
     public var smartInsertDeleteType: UITextSmartInsertDeleteType { get { .no } set { _ = newValue } }
     public var inlinePredictionType: UITextInlinePredictionType { get { .no } set { _ = newValue } }
-    public var keyboardType: UIKeyboardType { get { keyboardKind } set { _ = newValue } }
+    /// `.default`, the composer's type, so the person's own keyboard comes up. `.asciiCapable` makes iOS
+    /// swap a third-party keyboard that does not declare `IsASCIICapable` (its Info.plist default is
+    /// NO), and every non-Latin keyboard, for Apple's.
+    public var keyboardType: UIKeyboardType { get { .default } set { _ = newValue } }
     public var keyboardAppearance: UIKeyboardAppearance { get { .dark } set { _ = newValue } }
     public var returnKeyType: UIReturnKeyType { get { .default } set { _ = newValue } }
 }

@@ -1662,11 +1662,15 @@ body[data-status-only="true"] #status-text {
   position: absolute;
   top: 0;
   right: 0;
+  left: 0;
+  display: flex;
+  justify-content: flex-end;
   z-index: 60;
   pointer-events: none;
 }
 #diff-find-bar {
   margin: var(--find-pill-inset, 10px) var(--find-pill-inset, 10px) 0 0;
+  max-width: calc(100% - 2 * var(--find-pill-inset, 10px));
 }
 
 /* The find match ::highlight() rules live in src/find/highlight.ts: they
@@ -2236,6 +2240,21 @@ svg[data-icon-fill] {
 }
 .toolbar-submenu-anchor {
   position: relative;
+}
+/* Invisible hover bridge across the 4px gap between the trigger item and its flyout submenu
+   (on the unclipped anchor rather than the scrolling submenu) so crossing horizontally never
+   fires mouseleave in dead space. */
+.toolbar-submenu-anchor[data-submenu-open]::after {
+  content: "";
+  position: absolute;
+  top: -8px;
+  bottom: -8px;
+  left: 100%;
+  width: 8px;
+}
+.toolbar-submenu-anchor[data-submenu-open][data-submenu-side="left"]::after {
+  left: auto;
+  right: 100%;
 }
 .toolbar-submenu {
   position: absolute;

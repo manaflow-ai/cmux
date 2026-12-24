@@ -372,7 +372,12 @@ impl Hub {
     pub(crate) fn set_fleet_hold(&self, params: &Value) -> Result<Value, RpcError> {
         let mut cache = self.fleet_hold.lock().unwrap_or_else(|e| e.into_inner());
         let Some(on) = params.get("on").and_then(Value::as_bool) else {
-            return Ok(json!({"fleetHold": cache.get()}));
+            // A read says what holds now: a hold past its `until` reads `on: false`, as `--status` prints
+            // "fleet hold off". 2026-12-09: `--json` kept `on: true` and lane-place refused Claude starts on
+            // a host for a hold that had lapsed.
+            let mut hold = cache.get();
+            hold.on = hold.active(now_ms());
+            return Ok(json!({"fleetHold": hold}));
         };
         let allow = params
             .get("allow")
@@ -572,6 +577,9 @@ impl Hub {
     ) -> Result<Option<Value>, RpcError> {
         if opts.human_authenticated || !self.session_held(session) {
             return Ok(None);
+        }
+        if opts.steer_only && opts.interrupt_turn.is_some() {
+            return Err(super::turn_cap::steer_unavailable(false));
         }
         if opts.after_turn.is_some() {
             return Err(RpcError::invalid_params(

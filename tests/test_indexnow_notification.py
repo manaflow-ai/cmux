@@ -73,20 +73,30 @@ class IndexNowTests(unittest.TestCase):
                 notify.run(CONFIG)
         self.assertEqual(request.call_count, 1)
 
+    def _patch_http_transport(self, side_effect):
+        # ci-infra/stable's scripts/ci/notify-indexnow.py routes requests through
+        # deadline_http.ConnectionPool (_HTTP_POOL.request); keep urllib fallback for un-overlaid trees.
+        if hasattr(notify, "_HTTP_POOL"):
+            return patch.object(notify._HTTP_POOL, "request", side_effect=side_effect)
+        return patch.object(notify.urllib.request, "urlopen", side_effect=side_effect)
+
     def test_permanent_http_errors_are_not_retried(self):
         error = urllib.error.HTTPError("https://example.test", 401, "Unauthorized", {}, io.BytesIO())
-        with patch.object(notify.urllib.request, "urlopen", side_effect=error) as request:
+        with self._patch_http_transport(error) as request:
             with self.assertRaises(urllib.error.HTTPError):
                 notify.request("https://example.test")
         self.assertEqual(request.call_count, 1)
 
     def test_transient_http_errors_are_bounded(self):
         error = urllib.error.HTTPError("https://example.test", 503, "Unavailable", {}, io.BytesIO())
-        with patch.object(notify.urllib.request, "urlopen", side_effect=error) as request, patch.object(notify.time, "sleep"):
+        with self._patch_http_transport(error) as request, patch.object(notify.time, "sleep"):
             with self.assertRaises(urllib.error.HTTPError):
                 notify.request("https://example.test")
         self.assertEqual(request.call_count, 3)
-        self.assertEqual(request.call_args.kwargs["timeout"], 30)
+        if hasattr(notify, "_HTTP_POOL"):
+            self.assertEqual(request.call_args.args[1], 30.0)
+        else:
+            self.assertEqual(request.call_args.kwargs["timeout"], 30)
 
     def test_empty_sitemap_does_not_post(self):
         with patch.object(notify, "request", side_effect=[(200, KEY.encode()), (200, b'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"/>')]) as request:
@@ -95,8 +105,9 @@ class IndexNowTests(unittest.TestCase):
 
     def test_workflow_uses_public_shared_configuration_and_no_private_secret(self):
         workflow = (ROOT / ".github/workflows/indexnow.yml").read_text()
-        self.assertEqual(workflow_jobs.secret_names(workflow), set())
-        for name, job in workflow_jobs.jobs(workflow).items():
+        own = workflow_jobs.document(workflow)
+        self.assertEqual(workflow_jobs.secret_names(own), set())
+        for name, job in workflow_jobs.jobs(own).items():
             self.assertEqual(workflow_jobs.secret_names(job), set(), name)
         self.assertNotIn("api/cron/indexnow", workflow)
         self.assertIn("web/app/lib/indexnow.ts", workflow)

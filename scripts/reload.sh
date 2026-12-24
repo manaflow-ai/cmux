@@ -880,19 +880,43 @@ choose_cmux_dev_port_end() {
   echo "$end"
 }
 
-set_plist_env() {
-  local plist="$1"
-  local key="$2"
-  local value="$3"
-  /usr/libexec/PlistBuddy -c "Set :LSEnvironment:${key} \"${value}\"" "$plist" 2>/dev/null \
-    || /usr/libexec/PlistBuddy -c "Add :LSEnvironment:${key} string \"${value}\"" "$plist"
+# The tagged app's Info.plist edits are queued (plist_edit) and written by one process (plist_edits_apply,
+# scripts/lib/plist-edit.py), not one PlistBuddy run per key: about 50 of them ran after every tagged build
+# (cmux#77567 measured ~15 s of post-build work). Each op is the PlistBuddy command it replaces.
+PLIST_EDITS=()
+plist_edit() {
+  PLIST_EDITS+=("$@")
 }
 
-set_plist_url_scheme() {
+plist_edits_apply() {
   local plist="$1"
-  local scheme="$2"
-  /usr/libexec/PlistBuddy -c "Set :CFBundleURLTypes:1:CFBundleURLSchemes:0 \"${scheme}\"" "$plist" 2>/dev/null \
-    || true
+  (( ${#PLIST_EDITS[@]} > 0 )) || return 0
+  python3 -I "$SCRIPT_DIR/lib/plist-edit.py" "$plist" "${PLIST_EDITS[@]}" || return 1
+  PLIST_EDITS=()
+}
+
+# Set :LSEnvironment:KEY, else Add it as a string (queued; the plist argument is the one plist_edits_apply writes).
+set_plist_env() {
+  plist_edit set-string "LSEnvironment:$2" "$3"
+}
+
+# Set the tag's auth callback scheme when the second URL type has one (queued).
+set_plist_url_scheme() {
+  plist_edit set-if-present "CFBundleURLTypes:1:CFBundleURLSchemes:0" "$2"
+}
+
+# Seconds since the epoch with a fraction, for the post-build timing line.
+reload_clock() {
+  if [[ -n "${EPOCHREALTIME:-}" ]]; then
+    printf '%s\n' "${EPOCHREALTIME/,/.}"
+  else
+    /usr/bin/perl -MTime::HiRes=time -e 'printf "%.3f\n", time'
+  fi
+}
+
+# "LABEL S.S s" since START, for the post-build timing line.
+reload_since() {
+  /usr/bin/awk -v a="$2" -v b="$(reload_clock)" -v l="$1" 'BEGIN { printf "%s %.1f s", l, b - a }'
 }
 
 # Prints the selected Xcode's version ("26.3"), or nothing when xcodebuild cannot say.
@@ -901,13 +925,14 @@ selected_xcode_version() {
 }
 
 # Whether this reload skips the app's separate Swift module emission, given the
-# selected Xcode's version. CMUX_RELOAD_APP_EMIT_MODULE decides when it is set: 1
-# emits the module, 0 skips it. Unset, the module is skipped except on Xcode 26.2
-# and 26.3, where the build without it stops at the module merge with "type
-# mismatch of function ... but used in a swift module as ..." on SwiftUI views
-# whose body goes through an opaque return type.
+# selected Xcode's version. Live code keeps the integrated driver so Xcode logs
+# the frontend commands the patch compiler reuses. For other reloads,
+# CMUX_RELOAD_APP_EMIT_MODULE=1 emits the module and 0 skips it. Unset, the module
+# is skipped except on Xcode 26.2 and 26.3, where the module merge fails on
+# SwiftUI views with opaque return types.
 reload_skips_app_module_emission() {
   local xcode_version="${1:-}"
+  [[ "${CMUX_LIVE_CODE_BUILD:-0}" != "1" ]] || return 1
   case "${CMUX_RELOAD_APP_EMIT_MODULE:-}" in
     1) return 1 ;;
     0) return 0 ;;
@@ -956,14 +981,25 @@ measurement_derived_data_path() {
 # can hold a module of the app FFI that is older than its header, and that build fails with exit 65 ("has been
 # modified since the module file ... was built"), so its xcodebuild runs through stale-module-second-build.sh:
 # after that failure it clears the folder's build state and builds one more time. The helper runs inside the
-# xcodebuild lock and wraps the diagnostics command, so either retry still owns the same slot.
+# xcodebuild lock and wraps the diagnostics command, so either retry still owns the same slot. A warm DEV slot
+# (scripts/cmux-next/loop.py) keeps its DerivedData too, ~/Library/Caches/cmux-warm/slot-S/dd-live or dd-debug, and
+# its build takes the same retry: without it a stale module left the slot unhealthy until a person cleared it
+# (two warm slots, 2026-12-16).
+reload_derived_data_is_warm_slot() {
+  [[ -n "$DERIVED_DATA" && -n "${HOME:-}" ]] || return 1
+  local slot_dir="${DERIVED_DATA%/*}"
+  [[ "${slot_dir%/*}" == "$HOME/Library/Caches/cmux-warm" && "${slot_dir##*/}" == slot-?* ]] || return 1
+  [[ "${DERIVED_DATA##*/}" == dd-live || "${DERIVED_DATA##*/}" == dd-debug ]]
+}
+
 set_xcodebuild_command() {
   local build_command=(xcodebuild)
   if [[ -n "${CI:-}${GITHUB_ACTIONS:-}" ]]; then
     build_command=("$SCRIPT_DIR/ci/run-xcodebuild-with-diagnostics.sh" -- xcodebuild)
   fi
   XCODEBUILD_COMMAND=("${build_command[@]}")
-  if reload_is_measurement_step && [[ "$DERIVED_DATA" == "$(measurement_derived_data_path)" ]]; then
+  if { reload_is_measurement_step && [[ "$DERIVED_DATA" == "$(measurement_derived_data_path)" ]]; } \
+      || reload_derived_data_is_warm_slot; then
     XCODEBUILD_COMMAND=("$SCRIPT_DIR/cmux-next/stale-module-second-build.sh" "$DERIVED_DATA" "$RELOAD_LOG" "${build_command[@]}")
   fi
 }
@@ -1050,26 +1086,44 @@ validate_app_bundle() {
     echo "error: app executable not found after xcodebuild: $executable_path" >&2
     return 1
   fi
+  # The three checks read the bundle and change nothing, so they run side by side; each one's output is
+  # printed whole, in this order, once all are done.
+  local out_dir bundle_pid="" bench_pid="" version_pid="" bundle_rc=0 bench_rc=0 version_rc=0
+  out_dir="$(mktemp -d "${TMPDIR:-/tmp}/cmux-app-checks.XXXXXX")" || return 1
   # Every BUNDLED first-party app package (and its native server binary)
   # must be where the daemon loads it (cx-t2rz, cx-0uo1).
   if [[ -x "$SCRIPT_DIR/cmux-next/check-app-bundle.sh" ]]; then
-    "$SCRIPT_DIR/cmux-next/check-app-bundle.sh" "$app_path" || return 1
+    "$SCRIPT_DIR/cmux-next/check-app-bundle.sh" "$app_path" >"$out_dir/bundle" 2>&1 &
+    bundle_pid=$!
   fi
   # A bench build must carry the bench marker (the flags reached the app's modules); any other build
   # must not (scripts/cmux-next/check-no-bench-hooks.sh, also run by the release and nightly pipelines).
   if [[ -x "$SCRIPT_DIR/cmux-next/check-no-bench-hooks.sh" ]]; then
     if [[ "$BENCH_HOOKS" -eq 1 ]]; then
-      "$SCRIPT_DIR/cmux-next/check-no-bench-hooks.sh" --expect "$app_path" || return 1
+      "$SCRIPT_DIR/cmux-next/check-no-bench-hooks.sh" --expect "$app_path" >"$out_dir/bench" 2>&1 &
     else
-      "$SCRIPT_DIR/cmux-next/check-no-bench-hooks.sh" "$app_path" || return 1
+      "$SCRIPT_DIR/cmux-next/check-no-bench-hooks.sh" "$app_path" >"$out_dir/bench" 2>&1 &
     fi
+    bench_pid=$!
   fi
   # Every version surface (app, bundled CLIs) says the cmux-next version. A dev
   # build warns only: a branch may bundle its base tree's cmux-tui (tree
   # fallback) until its own tree publishes. nightly.yml fails on it.
   if [[ -x "$SCRIPT_DIR/cmux-next/check-version-surfaces.sh" ]]; then
-    "$SCRIPT_DIR/cmux-next/check-version-surfaces.sh" "$app_path" \
-      || echo "warning: the built app's version surfaces disagree (see above)" >&2
+    "$SCRIPT_DIR/cmux-next/check-version-surfaces.sh" "$app_path" >"$out_dir/version" 2>&1 &
+    version_pid=$!
+  fi
+  [[ -z "$bundle_pid" ]] || wait "$bundle_pid" || bundle_rc=$?
+  [[ -z "$bench_pid" ]] || wait "$bench_pid" || bench_rc=$?
+  [[ -z "$version_pid" ]] || wait "$version_pid" || version_rc=$?
+  local name
+  for name in bundle bench version; do
+    [[ -f "$out_dir/$name" ]] && cat "$out_dir/$name" >&2
+  done
+  rm -rf "$out_dir"
+  (( bundle_rc == 0 && bench_rc == 0 )) || return 1
+  if (( version_rc != 0 )); then
+    echo "warning: the built app's version surfaces disagree (see above)" >&2
   fi
 }
 
@@ -1400,6 +1454,20 @@ reload_fast_path() {
   return 1
 }
 reload_fast_path || true
+
+# The patch path (Leo, 2026-12-08: "what even causes us to need to rebuild the whole app JUST for swift/its ui
+# anyways"): when this tag's DEV live code build runs and every change since its build is CmuxNext Swift that
+# patches in, the reload is that patch (about a second), not a rebuild and relaunch. live-mode.py reload-patch
+# decides and says why it builds otherwise; --raw, --build-only, --no-live-code or CMUX_RELOAD_PATCH=0 build.
+reload_live_patch_path() {
+  [[ "$RAW" -ne 1 && "${CMUX_RAW:-}" != 1 && "${CMUX_RELOAD_PATCH:-1}" != 0 && "$BUILD_ONLY" -ne 1 && -z "$KEEP_APP" ]] || return 1
+  [[ "$BUILD_CONFIGURATION" == Debug && "${BENCH_HOOKS:-0}" == 0 && "$NO_LIVE_CODE" -ne 1 && -z "${CMUX_LIVE_CODE_BUILD+set}" ]] || return 1
+  [[ -z "${CMUX_LIVE_CODE_DEV_RELINK:-}" && -f "$SCRIPT_DIR/live-code/live-mode.py" ]] || return 1
+  local repo
+  repo="$(cd "$SCRIPT_DIR/.." && pwd -P)"
+  python3 "$SCRIPT_DIR/live-code/live-mode.py" reload-patch --tag "$TAG" --tree "$repo" && exit 0
+  return 1
+}
 # The build below is the routed path: its own xcodebuild and cargo calls run as typed (the fast-path shim on PATH
 # passes every call through while this is set).
 export CMUX_FAST_PATH_DEPTH=1
@@ -1525,6 +1593,9 @@ if [[ -n "$TAG" ]]; then
   fi
 fi
 
+# After the tag is validated: a tag reload.sh refuses never reaches the patch path.
+reload_live_patch_path || true
+
 # feat-cmux-next: the cmux scheme builds cmux-next.app, whose "Bundle cmux-tui"
 # phase (scripts/cmux-next/bundle-cmux-tui.sh) bundles the hosted cmux-tui
 # built from this checkout's own cmux-tui tree (pin-cmux-tui.sh --help). It
@@ -1634,67 +1705,126 @@ if [[ -n "${CMUX_NEXT_ACPMUX_BIN:-}" ]]; then
   echo "==> cmux-next: acpmux provenance from CMUX_NEXT_ACPMUX_BIN=$CMUX_NEXT_ACPMUX_BIN (bin/acpmux is the link to bin/cmux)"
 fi
 
-# The Home Chief's brain host (Native/OptChat/optchat-chief, see
-# HomeBrainHost.swift). Fleet and CI builds compile it and require it in the
-# bundle; a local reload bundles a cached build when one exists and otherwise
-# builds an app whose Chief does not answer (never Cargo on the developer Mac).
-if [[ -z "${CMUX_NEXT_OPTCHAT_CHIEF_BIN:-}" && -x "$PWD/scripts/cmux-next/build-optchat-chief.sh" ]]; then
-  if optchat_cached="$("$PWD/scripts/cmux-next/build-optchat-chief.sh" --cached-only --print-path 2>/dev/null)"; then
-    export CMUX_NEXT_OPTCHAT_CHIEF_BIN="$optchat_cached"
-  elif "$PWD/scripts/cmux-next/build-optchat-chief.sh" --check-build-allowed; then
-    "$PWD/scripts/cmux-next/build-optchat-chief.sh" || exit 1
-    export CMUX_NEXT_OPTCHAT_CHIEF_BIN="$("$PWD/scripts/cmux-next/build-optchat-chief.sh" --cached-only --print-path)"
-    export CMUX_NEXT_REQUIRE_OPTCHAT_CHIEF=1
-  fi
-fi
-[[ -n "${CMUX_NEXT_OPTCHAT_CHIEF_BIN:-}" ]] && echo "==> cmux-next: bundling optchat-chief from $CMUX_NEXT_OPTCHAT_CHIEF_BIN"
-
-# The cmux mobile iPhone host (cmux-next-ios/rust/crates/cmux-mobile-host), which Settings >
-# Mobile runs. Same rule as optchat-chief: fleet and CI builds
-# compile it on a miss and require it; a local reload bundles a cached build
-# when one exists and otherwise builds an app whose iPhone section says it is
-# unavailable (never Cargo on the developer Mac).
+# Prepare the three independent Rust helpers (optchat-chief, cmux-mobile-host,
+# cmux-screen-sharing-helper) and the web bundles concurrently before xcodebuild.
+# Each helper uses its own CARGO_TARGET_DIR and cache; web bundles write only to
+# their generated JS/resource outputs. Local reloads bundle cached helper builds
+# when present without running Cargo; fleet/CI builds compile misses in parallel
+# and fail closed if any task exits non-zero.
 if [[ "$BUILD_CONFIGURATION" == "Release" || "$NATIVE_ARCH" -eq 1 ]]; then
   export CMUX_NEXT_MOBILE_HOST_ARCHS="${CMUX_NEXT_MOBILE_HOST_ARCHS:-$RELOAD_HELPER_ARCHS}"
-fi
-if [[ -z "${CMUX_NEXT_MOBILE_HOST_BIN:-}" && -x "$PWD/scripts/cmux-next/build-mobile-host.sh" ]]; then
-  if cmux_mobile_host_cached="$("$PWD/scripts/cmux-next/build-mobile-host.sh" --cached-only --print-path 2>/dev/null)"; then
-    export CMUX_NEXT_MOBILE_HOST_BIN="$cmux_mobile_host_cached"
-  elif "$PWD/scripts/cmux-next/build-mobile-host.sh" --check-build-allowed; then
-    "$PWD/scripts/cmux-next/build-mobile-host.sh" || exit 1
-    export CMUX_NEXT_MOBILE_HOST_BIN="$("$PWD/scripts/cmux-next/build-mobile-host.sh" --cached-only --print-path)"
-    export CMUX_NEXT_REQUIRE_MOBILE_HOST=1
-  fi
-fi
-[[ -n "${CMUX_NEXT_MOBILE_HOST_BIN:-}" ]] && echo "==> cmux-next: bundling cmux-mobile-host from $CMUX_NEXT_MOBILE_HOST_BIN"
-
-# The Screen Sharing helper (plans/cmux-next/screen-sharing-helper.md): the cmux.rd/1 host in
-# its own signed app, which holds the Screen Recording and Accessibility grants so a grant
-# never relaunches cmux. Same rule as cmux-mobile-host: fleet and CI builds compile it on a
-# miss and require it; a local reload bundles a cached build when one exists and otherwise
-# builds an app that shares its screen from its own process (never Cargo on the developer Mac).
-if [[ "$BUILD_CONFIGURATION" == "Release" || "$NATIVE_ARCH" -eq 1 ]]; then
   export CMUX_NEXT_SCREEN_HELPER_ARCHS="${CMUX_NEXT_SCREEN_HELPER_ARCHS:-$RELOAD_HELPER_ARCHS}"
 fi
-if [[ -z "${CMUX_NEXT_SCREEN_HELPER_BIN:-}" && -x "$PWD/scripts/cmux-next/build-screen-sharing-helper.sh" ]]; then
-  if cmux_screen_helper_cached="$("$PWD/scripts/cmux-next/build-screen-sharing-helper.sh" --cached-only --print-path 2>/dev/null)"; then
-    export CMUX_NEXT_SCREEN_HELPER_BIN="$cmux_screen_helper_cached"
-  elif "$PWD/scripts/cmux-next/build-screen-sharing-helper.sh" --check-build-allowed; then
-    "$PWD/scripts/cmux-next/build-screen-sharing-helper.sh" || exit 1
-    export CMUX_NEXT_SCREEN_HELPER_BIN="$("$PWD/scripts/cmux-next/build-screen-sharing-helper.sh" --cached-only --print-path)"
-    export CMUX_NEXT_REQUIRE_SCREEN_HELPER=1
-  fi
+_cmux_helper_caches="${SCRIPT_DIR:-$PWD/scripts}/lib/helper-caches.sh"
+if [[ -f "$_cmux_helper_caches" ]]; then
+  # shellcheck source=scripts/lib/helper-caches.sh
+  source "$_cmux_helper_caches"
+  cmux_export_shared_helper_caches
 fi
-[[ -n "${CMUX_NEXT_SCREEN_HELPER_BIN:-}" ]] && echo "==> cmux-next: bundling the Screen Sharing helper from $CMUX_NEXT_SCREEN_HELPER_BIN"
 
-# The web bundles (agent pane, pages, Agent Activity, webviews
-# app) are build output, not committed: they are built from the sources before
-# the compile, so the app never ships a stale or missing copy (cx-vn5). A warm
-# tree skips the build in about a second. The Xcode "Verify web bundles" phase
-# refuses an app build that skipped this.
-if [[ -x "$PWD/scripts/cmux-next/build-web-bundles.sh" ]]; then
+prepare_reload_helper() {
+  local script="$1" out_bin="$2" out_req="$3" out_log="$4" cached=""
+  if cached="$("$script" --cached-only --print-path 2>/dev/null)" && [[ -n "$cached" ]]; then
+    printf '%s' "$cached" > "$out_bin"
+    printf '0' > "$out_req"
+    return 0
+  fi
+  if "$script" --check-build-allowed >/dev/null 2>&1; then
+    "$script" >"$out_log" 2>&1 || return $?
+    cached="$("$script" --cached-only --print-path)" || return $?
+    printf '%s' "$cached" > "$out_bin"
+    printf '1' > "$out_req"
+  fi
+  return 0
+}
+
+reload_need_chief=0; reload_need_mobile=0; reload_need_screen=0; reload_need_web=0
+[[ -z "${CMUX_NEXT_OPTCHAT_CHIEF_BIN:-}" && -x "$PWD/scripts/cmux-next/build-optchat-chief.sh" ]] && reload_need_chief=1
+[[ -z "${CMUX_NEXT_MOBILE_HOST_BIN:-}" && -x "$PWD/scripts/cmux-next/build-mobile-host.sh" ]] && reload_need_mobile=1
+[[ -z "${CMUX_NEXT_SCREEN_HELPER_BIN:-}" && -x "$PWD/scripts/cmux-next/build-screen-sharing-helper.sh" ]] && reload_need_screen=1
+[[ -x "$PWD/scripts/cmux-next/build-web-bundles.sh" ]] && reload_need_web=1
+reload_prep_count=$(( reload_need_chief + reload_need_mobile + reload_need_screen + reload_need_web ))
+
+if (( reload_prep_count == 1 && reload_need_web == 1 )); then
+  [[ -n "${CMUX_NEXT_OPTCHAT_CHIEF_BIN:-}" ]] && echo "==> cmux-next: bundling optchat-chief from $CMUX_NEXT_OPTCHAT_CHIEF_BIN"
+  [[ -n "${CMUX_NEXT_MOBILE_HOST_BIN:-}" ]] && echo "==> cmux-next: bundling cmux-mobile-host from $CMUX_NEXT_MOBILE_HOST_BIN"
+  [[ -n "${CMUX_NEXT_SCREEN_HELPER_BIN:-}" ]] && echo "==> cmux-next: bundling the Screen Sharing helper from $CMUX_NEXT_SCREEN_HELPER_BIN"
   echo "==> cmux-next: web bundles"
   "$PWD/scripts/cmux-next/build-web-bundles.sh" || exit 1
+elif (( reload_prep_count > 0 )); then
+  reload_prep_dir="$(mktemp -d "${TMPDIR:-/tmp}/cmux-reload-prep.XXXXXX")"
+  trap 'rm -rf "${reload_prep_dir:-}"' EXIT
+  pid_chief=""; pid_mobile=""; pid_screen=""; pid_web=""
+  if (( reload_need_chief )); then
+    prepare_reload_helper "$PWD/scripts/cmux-next/build-optchat-chief.sh" \
+      "$reload_prep_dir/chief.bin" "$reload_prep_dir/chief.req" "$reload_prep_dir/chief.log" &
+    pid_chief=$!
+  fi
+  if (( reload_need_mobile )); then
+    prepare_reload_helper "$PWD/scripts/cmux-next/build-mobile-host.sh" \
+      "$reload_prep_dir/mobile.bin" "$reload_prep_dir/mobile.req" "$reload_prep_dir/mobile.log" &
+    pid_mobile=$!
+  fi
+  if (( reload_need_screen )); then
+    prepare_reload_helper "$PWD/scripts/cmux-next/build-screen-sharing-helper.sh" \
+      "$reload_prep_dir/screen.bin" "$reload_prep_dir/screen.req" "$reload_prep_dir/screen.log" &
+    pid_screen=$!
+  fi
+  if (( reload_need_web )); then
+    "$PWD/scripts/cmux-next/build-web-bundles.sh" >"$reload_prep_dir/web.log" 2>&1 &
+    pid_web=$!
+  fi
+  rc_chief=0; rc_mobile=0; rc_screen=0; rc_web=0
+  [[ -n "$pid_chief" ]] && { wait "$pid_chief" || rc_chief=$?; }
+  [[ -n "$pid_mobile" ]] && { wait "$pid_mobile" || rc_mobile=$?; }
+  [[ -n "$pid_screen" ]] && { wait "$pid_screen" || rc_screen=$?; }
+  [[ -n "$pid_web" ]] && { wait "$pid_web" || rc_web=$?; }
+
+  [[ -s "$reload_prep_dir/chief.log" ]] && cat "$reload_prep_dir/chief.log"
+  if (( rc_chief == 0 )) && [[ -s "$reload_prep_dir/chief.bin" ]]; then
+    CMUX_NEXT_OPTCHAT_CHIEF_BIN="$(cat "$reload_prep_dir/chief.bin")"
+    export CMUX_NEXT_OPTCHAT_CHIEF_BIN
+    if [[ "$(cat "$reload_prep_dir/chief.req" 2>/dev/null || true)" == "1" ]]; then
+      export CMUX_NEXT_REQUIRE_OPTCHAT_CHIEF=1
+    fi
+  fi
+  [[ -n "${CMUX_NEXT_OPTCHAT_CHIEF_BIN:-}" ]] && echo "==> cmux-next: bundling optchat-chief from $CMUX_NEXT_OPTCHAT_CHIEF_BIN"
+
+  [[ -s "$reload_prep_dir/mobile.log" ]] && cat "$reload_prep_dir/mobile.log"
+  if (( rc_mobile == 0 )) && [[ -s "$reload_prep_dir/mobile.bin" ]]; then
+    CMUX_NEXT_MOBILE_HOST_BIN="$(cat "$reload_prep_dir/mobile.bin")"
+    export CMUX_NEXT_MOBILE_HOST_BIN
+    if [[ "$(cat "$reload_prep_dir/mobile.req" 2>/dev/null || true)" == "1" ]]; then
+      export CMUX_NEXT_REQUIRE_MOBILE_HOST=1
+    fi
+  fi
+  [[ -n "${CMUX_NEXT_MOBILE_HOST_BIN:-}" ]] && echo "==> cmux-next: bundling cmux-mobile-host from $CMUX_NEXT_MOBILE_HOST_BIN"
+
+  [[ -s "$reload_prep_dir/screen.log" ]] && cat "$reload_prep_dir/screen.log"
+  if (( rc_screen == 0 )) && [[ -s "$reload_prep_dir/screen.bin" ]]; then
+    CMUX_NEXT_SCREEN_HELPER_BIN="$(cat "$reload_prep_dir/screen.bin")"
+    export CMUX_NEXT_SCREEN_HELPER_BIN
+    if [[ "$(cat "$reload_prep_dir/screen.req" 2>/dev/null || true)" == "1" ]]; then
+      export CMUX_NEXT_REQUIRE_SCREEN_HELPER=1
+    fi
+  fi
+  [[ -n "${CMUX_NEXT_SCREEN_HELPER_BIN:-}" ]] && echo "==> cmux-next: bundling the Screen Sharing helper from $CMUX_NEXT_SCREEN_HELPER_BIN"
+
+  if (( reload_need_web )); then
+    echo "==> cmux-next: web bundles"
+    [[ -s "$reload_prep_dir/web.log" ]] && cat "$reload_prep_dir/web.log"
+  fi
+
+  rm -rf "$reload_prep_dir"
+  reload_prep_dir=""
+  trap - EXIT
+  if (( rc_chief != 0 || rc_mobile != 0 || rc_screen != 0 || rc_web != 0 )); then
+    exit 1
+  fi
+else
+  [[ -n "${CMUX_NEXT_OPTCHAT_CHIEF_BIN:-}" ]] && echo "==> cmux-next: bundling optchat-chief from $CMUX_NEXT_OPTCHAT_CHIEF_BIN"
+  [[ -n "${CMUX_NEXT_MOBILE_HOST_BIN:-}" ]] && echo "==> cmux-next: bundling cmux-mobile-host from $CMUX_NEXT_MOBILE_HOST_BIN"
+  [[ -n "${CMUX_NEXT_SCREEN_HELPER_BIN:-}" ]] && echo "==> cmux-next: bundling the Screen Sharing helper from $CMUX_NEXT_SCREEN_HELPER_BIN"
 fi
 
 # The live web UI of a tagged Debug launch (--no-live-web turns it off): this checkout's webviews
@@ -1705,10 +1835,13 @@ if [[ "$LIVE_WEB" == 1 && "$LAUNCH" -eq 1 && -n "${TAG_SLUG:-}" && "$BUILD_CONFI
       && -z "${CMUX_NEXT_PAGES_DEV_URL:-}" && -z "${CMUX_CI_STEP_CLASS:-}" && -z "${CI:-}" && -z "${NX_REMOTE:-}" \
       && -x "$PWD/scripts/cmux-next/dev-live-web.sh" ]] && command -v bun >/dev/null 2>&1; then
   if LIVE_WEB_PORT="$("$PWD/scripts/cmux-next/dev-live-web.sh" port 2>/dev/null)"; then
-    LIVE_WEB_URL="http://127.0.0.1:${LIVE_WEB_PORT}/"
-    LIVE_WEB_LOG="${TMPDIR:-/tmp}/cmux-dev-live-web-${TAG_SLUG}.log"
-    echo "==> cmux-next: live web UI from $LIVE_WEB_URL (starting in the background; log $LIVE_WEB_LOG)"
-    nohup "$PWD/scripts/cmux-next/dev-live-web.sh" start --port "$LIVE_WEB_PORT" </dev/null >"$LIVE_WEB_LOG" 2>&1 &
+    if LIVE_WEB_LOG="$(cmux_reload_log_open "$TAG_SLUG" live-web)"; then
+      LIVE_WEB_URL="http://127.0.0.1:${LIVE_WEB_PORT}/"
+      echo "==> cmux-next: live web UI from $LIVE_WEB_URL (starting in the background; log $LIVE_WEB_LOG)"
+      nohup "$PWD/scripts/cmux-next/dev-live-web.sh" start --port "$LIVE_WEB_PORT" </dev/null >"$LIVE_WEB_LOG" 2>&1 &
+    else
+      echo "warning: cmux-next: using the bundled web UI because the live web log could not be opened" >&2
+    fi
   fi
 fi
 
@@ -1743,7 +1876,10 @@ fi
 # (scripts/lib/reload-log-path.sh, which readers ask for the path): another account's log at a shared name used to end
 # the reload here, before it built.
 RELOAD_LOG="$(cmux_reload_log_open "$TAG_SLUG")" || { echo "error: reload.sh could not open a log for tag $TAG_SLUG" >&2; exit 1; }
-RELOAD_START_TIME="$(date +%s)"
+# A relink pass (CMUX_LIVE_CODE_DEV_RELINK below) keeps the first pass's start, so "reload succeeded in" counts both.
+# Unset at once: an exported variable that changes every reload reaches SwiftPM's manifest cache key (see above).
+RELOAD_START_TIME="${CMUX_RELOAD_STARTED_AT:-$(date +%s)}"
+unset CMUX_RELOAD_STARTED_AT
 
 BUILD_PRODUCTS_DEBUG_DIR=""
 XCODEBUILD_SOURCE_APP_NAME="$APP_NAME"
@@ -1767,10 +1903,27 @@ fi
 exec 3>&1 4>&2
 exec >>"$RELOAD_LOG" 2>&1
 
+# Bound the log. A failed Swift build on a fleet Mac wrote one 21.8 GB log here (2026-12-09) and filled the disk. The next
+# reload truncates it, but nothing stopped one run's growth, so a watcher empties it past CMUX_RELOAD_LOG_CAP_MB (default
+# 1024) and says so; the writers hold it open for append, so they carry on at the start. reload_finalize stops the watcher.
+RELOAD_LOG_CAP_BYTES=$(( ${CMUX_RELOAD_LOG_CAP_MB:-1024} * 1048576 ))
+RELOAD_LOG_WATCHER_PID=
+(
+  while kill -0 "$$" 2>/dev/null; do
+    sleep 5
+    size=$(stat -f %z "$RELOAD_LOG" 2>/dev/null || stat -c %s "$RELOAD_LOG" 2>/dev/null || echo 0)
+    if [[ "$size" =~ ^[0-9]+$ ]] && (( size > RELOAD_LOG_CAP_BYTES )); then
+      echo "==> reload log passed $(( RELOAD_LOG_CAP_BYTES / 1048576 )) MB and was emptied; earlier output is gone" > "$RELOAD_LOG"
+    fi
+  done
+) </dev/null &
+RELOAD_LOG_WATCHER_PID=$!
+
 reload_finalize() {
   local rc=$?
   trap - EXIT
   exec 1>&3 2>&4
+  [[ -n "${RELOAD_LOG_WATCHER_PID:-}" ]] && kill "$RELOAD_LOG_WATCHER_PID" 2>/dev/null
   local elapsed=$(( $(date +%s) - RELOAD_START_TIME ))
   if [[ "$rc" -ne 0 ]]; then
     if [[ "$XCODEBUILD_STARTED" -eq 1 && "$XCODEBUILD_OUTPUT_VALID" -ne 1 ]]; then
@@ -1781,7 +1934,7 @@ reload_finalize() {
       echo "==> removed incomplete staged tagged app" >&2
     fi
     if [[ -s "$RELOAD_LOG" ]]; then
-      cat "$RELOAD_LOG" >&2
+      tail -c 67108864 "$RELOAD_LOG" >&2  # the last 64 MB: a whole 21 GB log once went to the terminal and a file
     fi
     echo "" >&2
     echo "==> reload FAILED (exit $rc) after ${elapsed}s" >&2
@@ -2076,6 +2229,42 @@ else
   SWIFT_INCREMENTAL_DIAGNOSTICS_EFFECTIVE=0
 fi
 [[ "${CMUX_BUILD_TIMING_SUMMARY:-0}" == 1 ]] && XCODEBUILD_ARGS+=(-showBuildTimingSummary)
+# Release and bench reloads use Xcode's unified CompilationCache settings
+# (prefix mapping, disk-aware CAS limit, Xcode 27.2 batch-mode guard, and the
+# host fleet-cas plugin when live) so Release reloads feed into and reuse the
+# same CAS keys as Nightly, RC, DEV Release, PR Release Compile, and swap-binary.
+# Debug reloads keep implicit modules by default (faster incremental local edits)
+# and opt in via CMUX_RELOAD_COMPILATION_CACHE=1 (which also keeps explicit modules on).
+reload_uses_compilation_cache() {
+  local cfg="$1"
+  [[ "${CMUX_CI_DISABLE_COMPILATION_CACHE:-0}" != 1 ]] || return 1
+  [[ "${CMUX_LIVE_CODE_BUILD:-0}" != 1 && "${CMUX_LINK_ORDER_PROBE:-0}" != 1 && "${SWIFT_FRONTEND_WORKAROUND_EFFECTIVE:-0}" != 1 ]] || return 1
+  case "${CMUX_RELOAD_COMPILATION_CACHE:-auto}" in
+    0|no|off) return 1 ;;
+    1|yes|on) return 0 ;;
+    *) [[ "$cfg" == Release ]] ;;
+  esac
+}
+if reload_uses_compilation_cache "$BUILD_CONFIGURATION" && [[ -f "$SCRIPT_DIR/cmux-next/lib/compilation-cache.sh" ]]; then
+  # shellcheck source=scripts/cmux-next/lib/compilation-cache.sh
+  source "$SCRIPT_DIR/cmux-next/lib/compilation-cache.sh"
+  while IFS= read -r _cas_arg; do
+    [[ -n "$_cas_arg" ]] && XCODEBUILD_ARGS+=("$_cas_arg")
+  done < <(cmux_next_cas_settings "${DERIVED_DATA:-}" "$PWD")
+  while IFS= read -r _cas_arg; do
+    [[ -n "$_cas_arg" ]] && XCODEBUILD_ARGS+=("$_cas_arg")
+  done < <(cmux_next_fleet_cas_plugin_settings)
+fi
+# Explicit module builds make every Debug edit re-plan and re-scan the module graph; on the
+# same Mac and DerivedData, turning them off cut a one-file edit's rebuild p50 from 278 s
+# to 212 s (scripts/measure/dev-loop/debug_link.sh, arm noexplicitall). Release keeps them.
+# CMUX_RELOAD_EXPLICIT_MODULES=1 or CMUX_RELOAD_COMPILATION_CACHE=1 keeps them on for Debug.
+reload_disables_explicit_modules() {
+  [[ "$1" == Debug && "${CMUX_RELOAD_EXPLICIT_MODULES:-0}" != 1 && "${CMUX_RELOAD_COMPILATION_CACHE:-0}" != 1 ]]
+}
+if reload_disables_explicit_modules "$BUILD_CONFIGURATION"; then
+  XCODEBUILD_ARGS+=(SWIFT_ENABLE_EXPLICIT_MODULES=NO CLANG_ENABLE_EXPLICIT_MODULES=NO)
+fi
 if reload_skips_app_module_emission "$(selected_xcode_version)"; then
   # A dev build runs the app; nothing imports its Swift module (only cmuxTests,
   # which reload never builds) and no Objective-C includes its generated header.
@@ -2110,6 +2299,12 @@ if reload_skips_app_module_emission "$(selected_xcode_version)"; then
     CMUX_RELOAD_SWIFT_FLAGS_CmuxNextApp=-no-emit-module-separately
   )
 fi
+# Extra Swift compiler flags for this one build, space-separated (OTHER_SWIFT_FLAGS, every Swift target):
+# scripts/measure/dev-loop/debug_link.sh A/Bs driver flags such as -enable-incremental-file-hashing through it.
+if [[ -n "${CMUX_RELOAD_SWIFT_FLAGS:-}" ]]; then
+  SWIFT_OTHER_FLAGS+=" $CMUX_RELOAD_SWIFT_FLAGS"
+  echo "==> extra Swift flags: $CMUX_RELOAD_SWIFT_FLAGS"
+fi
 if [[ "$SWIFT_OTHER_FLAGS" != '$(inherited)' ]]; then
   XCODEBUILD_ARGS+=("OTHER_SWIFT_FLAGS=$SWIFT_OTHER_FLAGS")
 fi
@@ -2125,6 +2320,19 @@ if [[ -n "${CMUX_RELOAD_XCODEBUILD_SETTINGS:-}" ]]; then
     XCODEBUILD_ARGS+=("$_setting")
   done
   echo "==> extra build settings: $CMUX_RELOAD_XCODEBUILD_SETTINGS"
+fi
+# Extra xcodebuild options for this one build, space-separated words that each start with '-' (no values that
+# need a space): debug_link.sh's arms A/B options such as -onlyUsePackageVersionsFromResolvedFile through it.
+if [[ -n "${CMUX_RELOAD_XCODEBUILD_FLAGS:-}" ]]; then
+  read -ra _reload_extra_flags < <(printf '%s\n' "$CMUX_RELOAD_XCODEBUILD_FLAGS")
+  for _flag in "${_reload_extra_flags[@]}"; do
+    if [[ "$_flag" != -* ]]; then
+      echo "error: CMUX_RELOAD_XCODEBUILD_FLAGS: '$_flag' does not start with '-'" >&2
+      exit 1
+    fi
+    XCODEBUILD_ARGS+=("$_flag")
+  done
+  echo "==> extra xcodebuild options: $CMUX_RELOAD_XCODEBUILD_FLAGS"
 fi
 XCODEBUILD_ARGS+=(build)
 
@@ -2206,7 +2414,8 @@ import sys
 lock_dir = sys.argv[1]
 concurrency = int(sys.argv[2])
 wait_seconds = int(sys.argv[3])
-command = sys.argv[4:]
+lib_dir = sys.argv[4]
+command = sys.argv[5:]
 
 try:
     os.makedirs(lock_dir, mode=0o700, exist_ok=True)
@@ -2359,16 +2568,23 @@ if fd is None:
             except OSError:
                 pass
 
+sys.path.insert(0, lib_dir)
+import xcodebuild_env
+clean_env = xcodebuild_env.scrub_xcodebuild_env(os.environ)
+
 try:
-    os.execvp(command[0], command)
+    os.execvpe(command[0], command, clean_env)
 except OSError as exc:
     raise SystemExit(f"error: exec: {exc}")
-' "$XCODEBUILD_LOCK_DIR" "$XCODEBUILD_LOCK_CONCURRENCY" "$XCODEBUILD_LOCK_WAIT_SECONDS" "${XCODEBUILD_COMMAND[@]}" "${XCODEBUILD_ARGS[@]}"
+' "$XCODEBUILD_LOCK_DIR" "$XCODEBUILD_LOCK_CONCURRENCY" "$XCODEBUILD_LOCK_WAIT_SECONDS" "$SCRIPT_DIR/lib" "${XCODEBUILD_COMMAND[@]}" "${XCODEBUILD_ARGS[@]}"
 sleep 0.2
 if LC_ALL=C grep -q 'BUILD INTERRUPTED' "$RELOAD_LOG"; then
   echo "error: xcodebuild reported ** BUILD INTERRUPTED **; refusing to reuse DerivedData app artifacts" >&2
   exit 65
 fi
+# What runs after xcodebuild, timed (one "==> post-build timing:" line before the app is published).
+POST_BUILD_START="$(reload_clock)"
+POST_BUILD_TIMES=()
 # The finished build's commit beside a measurement step's DerivedData (measurement_derived_data_path).
 if reload_is_measurement_step && [[ "$DERIVED_DATA" == "$(measurement_derived_data_path)" ]]; then
   git -C "$SCRIPT_DIR/.." rev-parse HEAD > "$(dirname "$(dirname "$DERIVED_DATA")")/.cmux-ci-built-ref" 2>/dev/null || true
@@ -2388,26 +2604,54 @@ if [[ -n "$DERIVED_DATA" ]]; then
     APP_EXECUTABLE_NAME="$FALLBACK_APP_NAME"
   fi
 else
-  APP_BINARY="$(
-    find "$HOME/Library/Developer/Xcode/DerivedData" -path "*/Build/Products/${BUILD_CONFIGURATION}/${SEARCH_APP_NAME}.app/Contents/MacOS/${SEARCH_APP_NAME}" -print0 \
-    | xargs -0 /usr/bin/stat -f "%m %N" 2>/dev/null \
-    | sort -nr \
-    | head -n 1 \
-    | cut -d' ' -f2-
-  )"
-  if [[ -n "${APP_BINARY}" ]]; then
-    APP_PATH="$(dirname "$(dirname "$(dirname "$APP_BINARY")")")"
-  fi
-  if [[ -z "${APP_PATH}" && "$SEARCH_APP_NAME" != "$FALLBACK_APP_NAME" ]]; then
-    APP_BINARY="$(
-      find "$HOME/Library/Developer/Xcode/DerivedData" -path "*/Build/Products/${BUILD_CONFIGURATION}/${FALLBACK_APP_NAME}.app/Contents/MacOS/${FALLBACK_APP_NAME}" -print0 \
-      | xargs -0 /usr/bin/stat -f "%m %N" 2>/dev/null \
-      | sort -nr \
-      | head -n 1 \
-      | cut -d' ' -f2-
-    )"
-    if [[ -n "${APP_BINARY}" ]]; then
-      APP_PATH="$(dirname "$(dirname "$(dirname "$APP_BINARY")")")"
+  # Probe only top-level DerivedData project directories via os.scandir (O(projects)
+  # instead of walking every build artifact under ~/Library/Developer/Xcode/DerivedData).
+  IFS=$'\t' read -r _found_app_path _found_app_exe < <(
+    /usr/bin/python3 -I - "$HOME/Library/Developer/Xcode/DerivedData" "$BUILD_CONFIGURATION" "$SEARCH_APP_NAME" "$FALLBACK_APP_NAME" <<'PY'
+import os, sys
+
+dd_root, cfg, search_name, fallback_name = sys.argv[1:5]
+
+
+def find_newest(app_name: str) -> str:
+    best_mtime = -1.0
+    best_app = ""
+    try:
+        it = os.scandir(dd_root)
+    except OSError:
+        return ""
+    with it:
+        for entry in it:
+            if not entry.is_dir(follow_symlinks=True):
+                continue
+            app_dir = os.path.join(entry.path, "Build", "Products", cfg, f"{app_name}.app")
+            bin_path = os.path.join(app_dir, "Contents", "MacOS", app_name)
+            try:
+                st = os.stat(bin_path)
+            except OSError:
+                continue
+            if st.st_mtime > best_mtime:
+                best_mtime = st.st_mtime
+                best_app = app_dir
+    return best_app
+
+
+found = find_newest(search_name)
+if found:
+    print(f"{found}\t{search_name}")
+elif search_name != fallback_name:
+    fb = find_newest(fallback_name)
+    if fb:
+        print(f"{fb}\t{fallback_name}")
+    else:
+        print("\t")
+else:
+    print("\t")
+PY
+  )
+  if [[ -n "${_found_app_path:-}" ]]; then
+    APP_PATH="$_found_app_path"
+    if [[ "$_found_app_exe" == "$FALLBACK_APP_NAME" && "$SEARCH_APP_NAME" != "$FALLBACK_APP_NAME" ]]; then
       APP_EXECUTABLE_NAME="$FALLBACK_APP_NAME"
     fi
   fi
@@ -2419,7 +2663,9 @@ fi
 if [[ "${CMUX_LIVE_CODE_BUILD:-0}" == "1" ]]; then
   live_code_copy_resource_bundles "$APP_PATH"
 fi
+POST_BUILD_MARK="$(reload_clock)"
 validate_app_bundle "$APP_PATH" "$APP_EXECUTABLE_NAME"
+POST_BUILD_TIMES+=("$(reload_since checks "$POST_BUILD_MARK")")
 XCODEBUILD_OUTPUT_VALID=1
 if [[ -n "$PACKAGE_RESOLUTION_STAMP" && -n "$PACKAGE_RESOLUTION_KEY" ]]; then
   printf '%s\n' "$PACKAGE_RESOLUTION_KEY" > "$PACKAGE_RESOLUTION_STAMP"
@@ -2432,7 +2678,10 @@ if [[ "$LIVE_CODE_DEV" -eq 1 ]]; then
   # shellcheck source=scripts/live-code/lib/two-pass.sh
   source "$SCRIPT_DIR/live-code/lib/two-pass.sh"
   if live_code_list "$APP_PATH/Contents/MacOS/$APP_EXECUTABLE_NAME" "$LIVE_CODE_DEV_DIR" >/dev/null 2>&1; then
-    live_code_list_sum="$(shasum "$LIVE_CODE_DEV_DIR/interposable.txt" | cut -c1-12)"
+    live_code_list_sum="$(/usr/bin/python3 -I -c 'import hashlib,sys; h=hashlib.sha1();
+with open(sys.argv[1],"rb") as f:
+    for c in iter(lambda: f.read(65536), b""): h.update(c)
+print(h.hexdigest()[:12])' "$LIVE_CODE_DEV_DIR/interposable.txt")"
     live_code_list_path="$LIVE_CODE_DEV_DIR/interposable-$live_code_list_sum.txt"
     mv -f "$LIVE_CODE_DEV_DIR/interposable.txt" "$live_code_list_path"
     if [[ "${CMUX_LIVE_CODE_INTERPOSABLE_LIST:-}" != "$live_code_list_path" && "${CMUX_LIVE_CODE_DEV_RELINK:-0}" != "1" ]]; then
@@ -2440,16 +2689,33 @@ if [[ "$LIVE_CODE_DEV" -eq 1 ]]; then
       # patch can repoint every function this build has. Its name carries its contents, so Xcode sees
       # a changed flag and relinks.
       echo "==> live code: the CmuxNext symbols changed; linking again so every one can be repointed"
-      # The exec keeps this pid, so the tag lock's supervisor is still the parent: tell the new run it holds the lock.
-      # Without it the run (CMUX_RELOAD_TAG_LOCK_OWNER was unset above) waited on its own supervisor's lock for good.
-      exec env ${TAG:+CMUX_RELOAD_TAG_LOCK_OWNER=$PPID} CMUX_LIVE_CODE_DEV_RELINK=1 \
-        CMUX_LIVE_CODE_INTERPOSABLE_LIST="$live_code_list_path" "$SCRIPT_DIR/reload.sh" "${RELOAD_ORIGINAL_ARGS[@]}"
+      # The logged link alone, with the new list (scripts/live-code/lib/relink.py): about a minute. A second
+      # reload pass re-ran every target's script phases, signing and the post-build steps, four to six minutes on a
+      # warm slot, and its timer and log started over, so the first pass's time showed nowhere. A log with
+      # no link for this executable, or a link that fails, still takes the second pass.
+      if python3 -I "$SCRIPT_DIR/live-code/lib/relink.py" "$RELOAD_LOG" "$APP_PATH/Contents/MacOS/$APP_EXECUTABLE_NAME" \
+          "$live_code_list_path" >>"$RELOAD_LOG" 2>&1; then
+        echo "==> live code: linked again in place"
+      else
+        ( trap '' PIPE; echo "==> live code: the link alone failed; building again" ) || true
+        # The exec keeps this pid, so the tag lock's supervisor is still the parent: tell the new run it holds the lock.
+        # Without it the run (CMUX_RELOAD_TAG_LOCK_OWNER was unset above) waited on its own supervisor's lock for good.
+        # This run's log watcher stops too: the new run starts its own, and the old one kept tailing the same log beside
+        # it (#79777). A watcher that already exited is fine; under set -e a bare failed kill would end this run here.
+        if [[ -n "${RELOAD_LOG_WATCHER_PID:-}" ]]; then kill "$RELOAD_LOG_WATCHER_PID" 2>/dev/null || true; fi
+        # Restore the caller's streams before the new run saves them, or its summary stays in this run's log.
+        exec 1>&3 2>&4 3>&- 4>&-
+        exec env ${TAG:+CMUX_RELOAD_TAG_LOCK_OWNER=$PPID} CMUX_LIVE_CODE_DEV_RELINK=1 \
+          CMUX_RELOAD_STARTED_AT="$RELOAD_START_TIME" CMUX_LIVE_CODE_INTERPOSABLE_LIST="$live_code_list_path" \
+          "$SCRIPT_DIR/reload.sh" "${RELOAD_ORIGINAL_ARGS[@]}"
+      fi
     fi
     printf '%s\n' "$live_code_list_path" > "$LIVE_CODE_DEV_DIR/interposable.path"
   else
     echo "warning: live code: the app exports no CmuxNext symbol; saves will not patch in (scripts/live-code/build.sh says why)" >&2
   fi
   [[ -f "$LIVE_CODE_DEV_DIR/sources.next.json" ]] && mv -f "$LIVE_CODE_DEV_DIR/sources.next.json" "$LIVE_CODE_DEV_DIR/sources.json"
+  [[ -f "$LIVE_CODE_DEV_DIR/inputs.next.json" ]] && mv -f "$LIVE_CODE_DEV_DIR/inputs.next.json" "$LIVE_CODE_DEV_DIR/inputs.json"
 fi
 
 if [[ "${SWIFT_INCREMENTAL_DIAGNOSTICS_EFFECTIVE:-0}" -eq 1 ]]; then
@@ -2474,26 +2740,30 @@ if [[ -n "$TAG" && "$APP_NAME" != "$SEARCH_APP_NAME" ]]; then
   TAG_APP_FINAL_PATH="$(dirname "$APP_PATH")/${APP_NAME}.app"
   TAG_APP_STAGING_PATH="$(dirname "$APP_PATH")/.${APP_NAME}.reload-$$.app"
   rm -rf "$TAG_APP_STAGING_PATH"
+  POST_BUILD_MARK="$(reload_clock)"
   /bin/cp -cR "$APP_PATH" "$TAG_APP_STAGING_PATH"
   INFO_PLIST="$TAG_APP_STAGING_PATH/Contents/Info.plist"
   if [[ -f "$INFO_PLIST" ]]; then
-    /usr/libexec/PlistBuddy -c "Set :CFBundleName $APP_NAME" "$INFO_PLIST" 2>/dev/null \
-      || /usr/libexec/PlistBuddy -c "Add :CFBundleName string $APP_NAME" "$INFO_PLIST"
-    /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName $APP_NAME" "$INFO_PLIST" 2>/dev/null \
-      || /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string $APP_NAME" "$INFO_PLIST"
-    /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $BUNDLE_ID" "$INFO_PLIST" 2>/dev/null \
-      || /usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string $BUNDLE_ID" "$INFO_PLIST"
-    /usr/libexec/PlistBuddy -c "Set :CrProductDirName ${BUNDLE_ID}/Chromium" "$INFO_PLIST" 2>/dev/null \
-      || /usr/libexec/PlistBuddy -c "Add :CrProductDirName string ${BUNDLE_ID}/Chromium" "$INFO_PLIST"
+    plist_edit set-string CFBundleName "$APP_NAME"
+    plist_edit set-string CFBundleDisplayName "$APP_NAME"
+    plist_edit set-string CFBundleIdentifier "$BUNDLE_ID"
+    plist_edit set-string CrProductDirName "${BUNDLE_ID}/Chromium"
     # The commit the build was made from, as the nightly stamps it, plus whether tracked files had
     # local changes then. try-pr sorts a PR against it (scripts/cmux-next/try-pr.sh), and crash
     # reports name it (CrashReportIdentity).
-    /usr/libexec/PlistBuddy -c 'Delete :CMUXCommit' "$INFO_PLIST" 2>/dev/null || true
-    /usr/libexec/PlistBuddy -c 'Delete :CMUXCommitDirty' "$INFO_PLIST" 2>/dev/null || true
+    plist_edit delete CMUXCommit
+    plist_edit delete CMUXCommitDirty
     if [[ -n "$build_commit" ]]; then
-      /usr/libexec/PlistBuddy -c "Add :CMUXCommit string $build_commit" "$INFO_PLIST"
-      /usr/libexec/PlistBuddy -c "Add :CMUXCommitDirty bool $build_dirty" "$INFO_PLIST"
+      plist_edit set-string CMUXCommit "$build_commit"
+      plist_edit set-bool CMUXCommitDirty "$build_dirty"
     fi
+    # Which branch or PR and when: a DEV build's window names its build (DevBuildMark). CMUX_BUILD_BRANCH names it
+    # where the checkout is detached (a warm slot builds a detached commit; loop.py passes the slot's branch).
+    plist_edit delete CMUXBranch
+    plist_edit delete CMUXBuildTime
+    build_branch="${CMUX_BUILD_BRANCH:-$(git symbolic-ref --short -q HEAD 2>/dev/null || true)}"
+    [[ -n "$build_branch" ]] && plist_edit set-string CMUXBranch "$build_branch"
+    plist_edit set-string CMUXBuildTime "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     if [[ -n "${TAG_SLUG:-}" ]]; then
       APP_SUPPORT_DIR="$HOME/Library/Application Support/cmux"
       CMUXD_SOCKET="${APP_SUPPORT_DIR}/cmuxd-dev-${TAG_SLUG}.sock"
@@ -2505,7 +2775,7 @@ if [[ -n "$TAG" && "$APP_NAME" != "$SEARCH_APP_NAME" ]]; then
         # is "Permission denied", which is not this build's failure.
         { echo "$CMUX_DEBUG_LOG" > /tmp/cmux-last-debug-log-path; } 2>/dev/null || true
       fi
-      /usr/libexec/PlistBuddy -c "Add :LSEnvironment dict" "$INFO_PLIST" 2>/dev/null || true
+      plist_edit ensure-dict LSEnvironment
       set_plist_url_scheme "$INFO_PLIST" "$CMUX_AUTH_CALLBACK_SCHEME_VALUE"
       set_plist_env "$INFO_PLIST" CMUX_BUNDLE_ID "$BUNDLE_ID"
       set_plist_env "$INFO_PLIST" CMUXD_UNIX_PATH "$CMUXD_SOCKET"
@@ -2519,12 +2789,11 @@ if [[ -n "$TAG" && "$APP_NAME" != "$SEARCH_APP_NAME" ]]; then
         0|1) ;;
         *) echo "error: CMUX_DEV_CLOUD_ENABLED must be 0 or 1" >&2; exit 1 ;;
       esac
-      /usr/libexec/PlistBuddy -c 'Delete :CMUXCloudDogfoodEnabled' "$INFO_PLIST" 2>/dev/null || true
-      /usr/libexec/PlistBuddy -c "Add :CMUXCloudDogfoodEnabled bool ${CMUX_DEV_CLOUD_ENABLED:-1}" "$INFO_PLIST"
+      plist_edit set-bool CMUXCloudDogfoodEnabled "${CMUX_DEV_CLOUD_ENABLED:-1}"
       # Swift live mode's mark (LiveCode.isLive): only a live code build (scripts/live-code/build.sh) has it.
-      /usr/libexec/PlistBuddy -c 'Delete :CMUXLiveCodeBuild' "$INFO_PLIST" 2>/dev/null || true
+      plist_edit delete CMUXLiveCodeBuild
       if [[ "${CMUX_LIVE_CODE_BUILD:-0}" == "1" ]]; then
-        /usr/libexec/PlistBuddy -c "Add :CMUXLiveCodeBuild bool true" "$INFO_PLIST"
+        plist_edit set-bool CMUXLiveCodeBuild true
       fi
       if [[ "${LIVE_CODE_DEV:-0}" -eq 1 ]]; then
         # The tag's own live folder: two tagged DEV apps never load each other's patches.
@@ -2580,8 +2849,10 @@ if [[ -n "$TAG" && "$APP_NAME" != "$SEARCH_APP_NAME" ]]; then
         rm -f "$CMUXD_SOCKET"
       fi
     fi
+    plist_edits_apply "$INFO_PLIST" || { echo "error: could not write the tagged app's Info.plist ($INFO_PLIST)" >&2; exit 1; }
   fi
   APP_PATH="$TAG_APP_STAGING_PATH"
+  POST_BUILD_TIMES+=("$(reload_since "tag copy+plist" "$POST_BUILD_MARK")")
 fi
 
 CLI_PATH="$(dirname "$APP_PATH")/cmux"
@@ -2626,6 +2897,27 @@ case "$cmux_next_tui_source" in
     exit 1
     ;;
 esac
+# Embed a self-describing local git build manifest (`Contents/Resources/cmux-build-manifest.json`)
+# and compact `CMUXIncludedPRs` Info.plist summary before codesign seals the bundle so every dev
+# build immediately reports its branch, commit, tree OID, base merge-base, included PRs, and
+# dedup/supersede keys without any network calls.
+if [[ -f "$SCRIPT_DIR/cmux-dev-manifest.py" && -d "$APP_PATH/Contents/Resources" ]]; then
+  _manifest_branch="${build_branch:-${CMUX_BUILD_BRANCH:-}}"
+  _manifest_prs="$(
+    python3 "$SCRIPT_DIR/cmux-dev-manifest.py" generate \
+      --repo "$PWD" \
+      --output "$APP_PATH/Contents/Resources/cmux-build-manifest.json" \
+      --configuration "${BUILD_CONFIGURATION:-Debug}" \
+      ${TAG_SLUG:+--tag "$TAG_SLUG"} \
+      ${_manifest_branch:+--branch "$_manifest_branch"} \
+      --print-prs 2>/dev/null || true
+  )"
+  if [[ -n "$_manifest_prs" && -f "$APP_PATH/Contents/Info.plist" ]]; then
+    /usr/libexec/PlistBuddy -c "Set :CMUXIncludedPRs $_manifest_prs" "$APP_PATH/Contents/Info.plist" 2>/dev/null \
+      || /usr/libexec/PlistBuddy -c "Add :CMUXIncludedPRs string $_manifest_prs" "$APP_PATH/Contents/Info.plist" 2>/dev/null || true
+  fi
+fi
+POST_BUILD_MARK="$(reload_clock)"
 if command -v xattr >/dev/null 2>&1; then
   xattr -cr "$APP_PATH" || true
 fi
@@ -2643,7 +2935,13 @@ if ! /usr/bin/codesign --force --sign "${CMUX_DEV_SIGN_IDENTITY:--}" --timestamp
 fi
 # The browser host the bundle phase placed beside bin/cmux (the daemon runs its
 # sibling): present, signed like the daemon, and `version` runs.
+POST_BUILD_TIMES+=("$(reload_since "xattr+codesign" "$POST_BUILD_MARK")")
+POST_BUILD_MARK="$(reload_clock)"
 "$PWD/scripts/cmux-next/check-bundled-browser-host.sh" "$APP_PATH" || exit 1
+POST_BUILD_TIMES+=("$(reload_since "browser-host check" "$POST_BUILD_MARK")")
+POST_BUILD_TIMES+=("$(reload_since total "$POST_BUILD_START")")
+POST_BUILD_TIMING_LINE="$(printf '%s, ' "${POST_BUILD_TIMES[@]}")"
+echo "==> post-build timing: ${POST_BUILD_TIMING_LINE%, }"
 
 TAG_LAUNCHD_LABEL=""
 TAG_LAUNCHD_DOMAIN=""
@@ -2895,39 +3193,59 @@ if [[ "$LAUNCH" -eq 1 ]]; then
       )
     fi
     TAG_LAUNCH_PLIST="$CMUX_TAG_LAUNCH_LOG_DIRECTORY/$TAG_LAUNCHD_LABEL.plist"
-    /usr/bin/plutil -create xml1 "$TAG_LAUNCH_PLIST"
-    /usr/bin/plutil -insert Label -string "$TAG_LAUNCHD_LABEL" "$TAG_LAUNCH_PLIST"
     # A launchd job inherits the GUI domain environment even when the plist has
     # its own EnvironmentVariables dictionary. That domain can contain stale
     # test/socket overrides from another dev session. Run through `env -i` so
     # the app receives only the ordinary user context and this tag's explicit
     # values; `env` execs the app in place, so launchd still tracks its lifetime.
-    TAG_LAUNCH_PROGRAM_ARGUMENTS=(
-      /usr/bin/env
-      -i
-      HOME="${HOME:-/Users/$(id -un)}"
-      USER="$(id -un)"
-      LOGNAME="$(id -un)"
-      SHELL="${SHELL:-/bin/zsh}"
-      PATH="/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-      TMPDIR="${TMPDIR:-/tmp}"
-    )
-    if [[ -n "${SSH_AUTH_SOCK:-}" ]]; then
-      TAG_LAUNCH_PROGRAM_ARGUMENTS+=(SSH_AUTH_SOCK="$SSH_AUTH_SOCK")
-    fi
-    TAG_LAUNCH_PROGRAM_ARGUMENTS+=("${TAG_LAUNCH_ENV[@]}" "$APP_EXECUTABLE")
-    /usr/bin/plutil -insert ProgramArguments -array "$TAG_LAUNCH_PLIST"
-    for TAG_LAUNCH_ARGUMENT_INDEX in "${!TAG_LAUNCH_PROGRAM_ARGUMENTS[@]}"; do
-      /usr/bin/plutil -insert "ProgramArguments.$TAG_LAUNCH_ARGUMENT_INDEX" \
-        -string "${TAG_LAUNCH_PROGRAM_ARGUMENTS[$TAG_LAUNCH_ARGUMENT_INDEX]}" \
-        "$TAG_LAUNCH_PLIST"
-    done
-    /usr/bin/plutil -insert RunAtLoad -bool true "$TAG_LAUNCH_PLIST"
-    /usr/bin/plutil -insert KeepAlive -bool false "$TAG_LAUNCH_PLIST"
-    /usr/bin/plutil -insert ProcessType -string Interactive "$TAG_LAUNCH_PLIST"
-    /usr/bin/plutil -insert StandardOutPath -string "$TAG_LAUNCH_LOG" "$TAG_LAUNCH_PLIST"
-    /usr/bin/plutil -insert StandardErrorPath -string "$TAG_LAUNCH_LOG" "$TAG_LAUNCH_PLIST"
-    chmod 0600 "$TAG_LAUNCH_PLIST"
+    # Write the full launchd plist in one python3 -I plistlib.dump call instead
+    # of 10-25 sequential /usr/bin/plutil spawns and 3 `id -un` subshells.
+    /usr/bin/python3 -I - \
+      "$TAG_LAUNCH_PLIST" "$TAG_LAUNCHD_LABEL" "$TAG_LAUNCH_LOG" \
+      "${HOME:-}" "${SHELL:-/bin/zsh}" "${TMPDIR:-/tmp}" "${SSH_AUTH_SOCK:-}" \
+      ${TAG_LAUNCH_ENV[@]+"${TAG_LAUNCH_ENV[@]}"} "$APP_EXECUTABLE" <<'PY'
+import os, plistlib, pwd, sys
+
+plist_path, label, log_path, home_val, shell_val, tmpdir_val, ssh_sock = sys.argv[1:8]
+tail_args = sys.argv[8:]
+user_name = pwd.getpwuid(os.getuid()).pw_name
+if not home_val:
+    home_val = f"/Users/{user_name}"
+prog_args = [
+    "/usr/bin/env",
+    "-i",
+    f"HOME={home_val}",
+    f"USER={user_name}",
+    f"LOGNAME={user_name}",
+    f"SHELL={shell_val}",
+    "PATH=/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+    f"TMPDIR={tmpdir_val}",
+]
+if ssh_sock:
+    prog_args.append(f"SSH_AUTH_SOCK={ssh_sock}")
+prog_args.extend(tail_args)
+
+payload = {
+    "Label": label,
+    "ProgramArguments": prog_args,
+    "RunAtLoad": True,
+    "KeepAlive": False,
+    "ProcessType": "Interactive",
+    "StandardOutPath": log_path,
+    "StandardErrorPath": log_path,
+}
+fd = os.open(plist_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+try:
+    with os.fdopen(fd, "wb") as f:
+        plistlib.dump(payload, f, fmt=plistlib.FMT_XML)
+    os.chmod(plist_path, 0o600)
+except Exception:
+    try:
+        os.unlink(plist_path)
+    except OSError:
+        pass
+    raise
+PY
     if ! /bin/launchctl bootstrap "$TAG_LAUNCHD_DOMAIN" "$TAG_LAUNCH_PLIST"; then
       echo "error: failed to bootstrap one-shot tagged launch job: $TAG_LAUNCHD_LABEL" >&2
       exit 1
@@ -3015,4 +3333,27 @@ fi
 
 if [[ -n "${TAG_SLUG:-}" ]]; then
   print_tag_cleanup_reminder "$TAG_SLUG" "$DERIVED_DATA"
+fi
+
+# Best-effort, detached post-build disk housekeeping on developer Macs:
+# prunes expired idle dev bundles/DerivedData older than CMUX_DEV_BUILD_TTL_HOURS
+# (default 72h, keeping CMUX_DEV_BUILD_KEEP_NEWEST newest, default 3) and
+# APFS clone-deduplicates remaining idle dev bundles against NIGHTLY and each
+# other. Never runs in CI or --build-only mode; set CMUX_DEV_BUILD_AUTO_CLEANUP=0
+# to disable.
+if [[ "$BUILD_ONLY" -ne 1 && -z "${CI:-}" && -z "${CI_SHARED_CACHE_DIR:-}" && "${CMUX_DEV_BUILD_AUTO_CLEANUP:-1}" != "0" ]]; then
+  if [[ -f "$SCRIPT_DIR/dev-build-dedup.py" ]]; then
+    _hk_args=(
+      housekeep --apply --detach
+      --ttl-hours "${CMUX_DEV_BUILD_TTL_HOURS:-72}"
+      --keep-newest "${CMUX_DEV_BUILD_KEEP_NEWEST:-3}"
+    )
+    if [[ -n "${TAG_SLUG:-}" ]]; then
+      _hk_args+=(--keep "$TAG_SLUG")
+    fi
+    if [[ -n "${CMUX_DEV_BUILD_COMPRESS_COLD_HOURS:-}" ]]; then
+      _hk_args+=(--compress-cold-hours "${CMUX_DEV_BUILD_COMPRESS_COLD_HOURS}")
+    fi
+    python3 "$SCRIPT_DIR/dev-build-dedup.py" "${_hk_args[@]}" </dev/null >/dev/null 2>&1 || true
+  fi
 fi

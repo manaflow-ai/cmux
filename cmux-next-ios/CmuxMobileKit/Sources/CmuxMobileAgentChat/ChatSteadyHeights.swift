@@ -14,11 +14,16 @@ import UIKit
 enum ChatListEngine {
     static let switchName = "chat.list"
 
+    /// A unit test that means to run the list the app runs says so for its own task
+    /// (`$steadyInThisTest.withValue(true)`), around the making of its transcript: the other
+    /// tests of the process keep `classic`.
+    @TaskLocal static var steadyInThisTest = false
+
     /// Every build runs `steady` (with the first-show check) unless the switch says `classic`; only
     /// developer builds (Debug, Demo) have the switch. Unit tests construct the transcript directly
     /// and keep `classic`.
     static var isSteady: Bool {
-        if NSClassFromString("XCTestCase") != nil { return false }
+        if NSClassFromString("XCTestCase") != nil { return steadyInThisTest }
         return UserDefaults.standard.string(forKey: DevSwitches.key(switchName)) != "classic"
     }
 
@@ -109,6 +114,7 @@ final class ChatSteadyHeights {
     func reset() {
         known = [:]
         queue = []
+        bodyWaits = [:]
         landedIDs = []
         stopLink()
     }
@@ -209,13 +215,35 @@ final class ChatSteadyHeights {
     private var lastFlush: CFTimeInterval = 0
     private var link: CADisplayLink?
 
+    /// Rows waiting for their long body's layout, and how many frames each has waited.
+    private var bodyWaits: [String: Int] = [:]
+    /// How many queued rows' long bodies are laid out ahead at once.
+    static let warmAhead = 16
+    /// Frames a row waits for its body's layout before it is measured anyway (about half a second).
+    /// A test that asserts the wait itself raises it, so a busy machine never ends the wait first.
+    var bodyWaitFrames = 30
+    /// Whether measuring `row` in a cell `width` wide lays out no long body on the main thread; when it
+    /// would, the body is laid out off it from now (`ChatNativeMarkdownBody.isReady`). At the text size
+    /// the off-screen cells measure at (the transcript's).
+    func bodyIsReady(_ row: ChatRow, width: CGFloat) -> Bool {
+        ChatNativeMarkdownBody.isReady(row, cellWidth: width, category: host.traitCollection.preferredContentSizeCategory)
+    }
+
     /// Milliseconds of each frame spent measuring: while the list rests, and while it scrolls.
     static let restBudget: Double = 0.006
     static let scrollBudget: Double = 0.0025
 
-    /// The SwiftUI rows to measure, nearest the reader first. Replaces what was waiting.
+    /// The SwiftUI rows to measure, nearest the reader first. Replaces what was waiting. The long bodies
+    /// of the nearest are laid out off the main thread from here on (`ChatNativeMarkdownBody.isReady`).
     func setQueue(_ ids: [String]) {
         queue = ids
+        bodyWaits = bodyWaits.filter { ids.contains($0.key) }
+        let width = width()
+        if width > 0 {
+            for id in ids.prefix(Self.warmAhead) {
+                if let job = pending(id) { _ = bodyIsReady(job.row, width: width) }
+            }
+        }
         if queue.isEmpty {
             if landedIDs.isEmpty { stopLink() }
             return
@@ -239,15 +267,30 @@ final class ChatSteadyHeights {
         let width = width()
         if width > 0, let context = context() {
             var index = 0
+            // Rows whose long body is still laid out off the main thread: measured in a later frame, so
+            // a measure here lays out no long body (one took 13 to 17 ms, many times this budget).
+            var later: [String] = []
             while index < queue.count {
                 let id = queue[index]
                 index += 1
                 guard let job = pending(id) else { continue }
+                if !bodyIsReady(job.row, width: width) {
+                    let waited = bodyWaits[id, default: 0] + 1
+                    bodyWaits[id] = waited
+                    // Not forever: a layout dropped from the cache before its row was measured.
+                    if waited <= bodyWaitFrames {
+                        later.append(id)
+                        if later.count >= Self.warmAhead { break }
+                        continue
+                    }
+                }
+                bodyWaits[id] = nil
                 note(id, job.state, height: measure(job.row, context: context, width: width))
                 landedIDs.append(id)
                 if CACurrentMediaTime() - start >= budget { break }
             }
             queue.removeFirst(index)
+            queue.insert(contentsOf: later, at: 0)
         }
         // The list takes rows in a few at a time: one change to it per batch, not per row.
         let now = CACurrentMediaTime()

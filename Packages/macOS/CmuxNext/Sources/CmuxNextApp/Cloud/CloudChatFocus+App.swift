@@ -107,7 +107,7 @@ extension CmuxNextCloud.CloudChatFocus {
             guard services.machines.daemon(forTab: tab).isLocal, let record = tab.agentSession, services.agentTabs.hostKind(record, listedHere: true) != .remote else { return nil }
             return (link, nil, chat.key)
         }
-        guard let daemon = try? services.machines.agentDaemon(forTab: tab) else { return nil }
+        guard let daemon = (try? services.machines.agentDaemon(forTab: tab)) ?? services.agentTabs.peerName(of: tab.id, machine: services.machines.daemon(forTab: tab).machineID).flatMap({ services.machines.peerDaemon(peer: $0) }) else { return nil }
         return (link, daemon, chat.key)
     }
 
@@ -179,9 +179,9 @@ extension CmuxNextCloud.CloudChatFocus {
 
     static func applyBrowserBadge(for tab: TabModel, daemon: DaemonService, workspace: String?, engine: BrowserEngineKind, to item: inout TabItem, services: AppServices) {
         let resolved = services.cache.existingBrowser(tab.id)?.tab.engineKind ?? engine
-        switch services.remoteLocalhost.tabStripBadge(for: tab, url: tab.url.flatMap(URL.init(string:)), engine: resolved, known: (daemon, workspace), isCloudMachine: { _ in false }) {
+        switch services.remoteLocalhost.tabStripBadge(for: tab, url: tab.url.flatMap(URL.init(string:)), engine: resolved, known: (daemon as any RemoteLocalhostDaemon, workspace), isCloudMachine: { _ in false }) {
         case .cloud(let id, let help): item.setCloudChatBadge(name: services.machines.machineName(id)); item.machineBadgeHelp = help
-        case .text(let text, let help): (item.machineBadge, item.machineBadgeHelp, item.machineName) = (text, help, services.machines.tabColorName(daemon.machineID, badge: text))
+        case .text(let text, let help): item.setBrowserMachineBadge(text, help: help, name: services.machines.tabColorName(daemon.machineID, badge: text), thisMac: RemoteLocalhostService.badgeIsThisMac(text))
         case .none: (item.machineBadge, item.machineBadgeHelp, item.machineName) = (nil, nil, services.machines.tabColorName(daemon.machineID, badge: nil))
         }
     }

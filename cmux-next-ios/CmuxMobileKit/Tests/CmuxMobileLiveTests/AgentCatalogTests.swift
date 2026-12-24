@@ -188,6 +188,52 @@ import Testing
         #expect(catalog.resolve(AgentChatStart(harness: "codex", model: "gpt-6-astra"))?.model == "gpt-6-astra")
     }
 
+    /// The Mac's last started folder and its mode per agent come with its last picks; a relative folder
+    /// is dropped.
+    @Test func theMacsLastFolderAndModesAreRead() throws {
+        let reply = try json(#"""
+        {"harnesses": {"claude": {"argv": ["claude"], "family": "claude"}},
+         "lastPicks": {"folders": [], "startedFolder": "/Users/p/web",
+                       "modes": [{"harness": "claude", "mode": "bypassPermissions"}, {"harness": "codex"}]}}
+        """#)
+        let picks = try #require(AgentCatalog(harnesses: reply).lastPicks)
+        #expect(picks.startedFolder == "/Users/p/web")
+        #expect(picks.modes == ["claude": "bypassPermissions"])
+        let relative = try json(#"{"harnesses": {}, "lastPicks": {"folders": [], "startedFolder": "web"}}"#)
+        #expect(AgentCatalog(harnesses: relative).lastPicks == nil)
+    }
+
+    /// A start fills only what nobody picked from the Mac's last picks: its agent (after the tab's own),
+    /// that agent's model, and its mode (handed back apart) when the agent still reports it.
+    @Test func aStartFillsOnlyWhatNobodyPickedFromTheMacsLastPicks() throws {
+        var catalog = AgentCatalog(harnesses: try json(#"""
+        {"defaultHarness": "claude",
+         "harnesses": {
+           "codex": {"argv": ["codex", "app-server"], "family": "codex",
+                     "reported": {"modes": [{"id": "ask", "name": "Ask"}, {"id": "agent", "name": "Agent"}]}},
+           "claude": {"argv": ["claude"], "family": "claude",
+                      "reported": {"modes": [{"id": "default", "name": "Manual"}]}}
+         },
+         "lastPicks": {"global": {"harness": "codex", "model": "gpt-5.5"}, "folders": [],
+                       "modes": [{"harness": "codex", "mode": "ask"}, {"harness": "claude", "mode": "no-such-mode"}]}}
+        """#))
+        let empty = AgentChatStart().fillingMacsLastPicks(catalog: catalog, folder: "/Users/p/other")
+        #expect(empty.start == AgentChatStart(harness: "codex", model: "gpt-5.5"))
+        #expect(empty.mode == "ask")
+        // A New Tab's own picks stand; only the mode nobody picked is filled.
+        let picked = AgentChatStart(harness: "codex", model: "gpt-6-astra").fillingMacsLastPicks(catalog: catalog, folder: nil)
+        #expect(picked.start == AgentChatStart(harness: "codex", model: "gpt-6-astra"))
+        #expect(picked.mode == "ask")
+        #expect(AgentChatStart(harness: "codex", mode: "agent").fillingMacsLastPicks(catalog: catalog, folder: nil).mode == nil)
+        // The tab's own agent before the Mac's last; a mode the agent does not report is not filled.
+        let tab = AgentChatStart().fillingMacsLastPicks(catalog: catalog, folder: nil, tabHarness: "claude")
+        #expect(tab.start.harness == "claude")
+        #expect(tab.mode == nil)
+        // No last picks: the start as it was.
+        catalog.lastPicks = nil
+        #expect(AgentChatStart().fillingMacsLastPicks(catalog: catalog, folder: nil).start == AgentChatStart())
+    }
+
     /// cmux#74125: an agent picked on the phone starts on the model last picked on it on the Mac, also
     /// after another agent was picked there since (the Mac's `lastPicks.harnesses`).
     @Test func aNamedAgentStartsOnTheModelLastPickedOnIt() throws {
@@ -213,6 +259,23 @@ import Testing
         #expect(unlisted.offeredDefaultModel == nil)
         // No list (Claude Code): the default stands.
         #expect(AgentHarnessChoice(id: "claude", name: "Claude", family: "claude", defaultModel: "opus").offeredDefaultModel == "opus")
+    }
+
+    /// Aziz, 2026-12-19: "is it possible to also show older models". The Mac's older releases
+    /// (out of `topModels`) are the Older Models submenu; current ones, the stand-in, an alias row
+    /// and one the account can't run are not.
+    @Test func olderReleasesAreTheOlderModels() {
+        let claude = AgentHarnessChoice(id: "claude", name: "Claude", family: "claude", models: [
+            AgentModelChoice(id: "default", name: "Default", isCurrent: false),
+            AgentModelChoice(id: "claude-opus-5-5", name: "Claude Opus 5.5", shortName: "Opus 5.5"),
+            AgentModelChoice(id: "claude-opus-4-8", name: "Claude Opus 4.8", shortName: "Opus 4.8", isCurrent: false),
+            AgentModelChoice(id: "claude-sonnet-4-5", name: "Claude Sonnet 4.5", unavailableReason: "not on this account", isCurrent: false),
+            AgentModelChoice(id: "opus-old", name: "opus-old", isCurrent: false),
+            AgentModelChoice(id: "claude-opus-4-7", name: "Claude Opus 4.7", aliases: ["opus-old"], isCurrent: false),
+        ])
+        #expect(AgentNewChatChoices.olderModels(of: claude).map(\.id) == ["claude-opus-4-8", "claude-opus-4-7"])
+        #expect(AgentNewChatChoices.olderModels(of: claude).first?.displayName == "Opus 4.8")
+        #expect(AgentNewChatChoices.models(of: claude).map(\.id) == ["claude-opus-5-5"])
     }
 
     /// T45: a new chat's Mode picker lists every mode the agent reports, Bypass permissions,
@@ -277,6 +340,8 @@ import Testing
         #expect(params["_meta"]?["acpmux"]?["policy"] == nil)
         #expect(params["policy"] == nil)
         #expect(params["cwd"]?.stringValue == "/Users/aziz/p")
+        // The person's chat, so it takes the Mac's warm agent instead of a cold start.
+        #expect(params["_meta"]?["acpmux"]?["openedForPerson"] == .bool(true))
     }
 }
 
@@ -416,14 +481,54 @@ import Testing
         #expect(calls[2].1["configId"]?.stringValue == "fast-mode" && calls[2].1["value"]?.stringValue == "on")
     }
 
+    /// Not sent, and not dropped without a word (T45 fix-forward): each comes back as a note the
+    /// chat shows, naming the pick.
     @Test func whatTheMacDoesNotOfferIsNeverSent() async {
         let sent = Sent()
         // Max is not Haiku's (it lists none: the effort option's Low only); a mode the agent does
         // not report and unknown options go.
         let start = AgentChatStart(harness: "claude", model: "haiku", effort: "max", mode: "yolo",
                                    options: ["fast-mode": "turbo", "sandbox": "off"])
-        await LiveWorkspaceCreationBackend.applyStartSettings(start, to: "s1", choice: claude) { try await sent.send($0, $1) }
+        let notes = await LiveWorkspaceCreationBackend.applyStartSettings(start, to: "s1", choice: claude) { try await sent.send($0, $1) }
         #expect(await sent.calls.isEmpty)
+        // Each by the name the person saw for it where the Mac lists one (T45 review of #75803: the
+        // notes showed raw ids), else as it was picked.
+        #expect(notes == ["effort Max", "mode yolo", "Fast mode turbo", "sandbox off"].map {
+            LiveWorkspaceCreationBackend.pickNotListed($0, agent: "Claude Code")
+        })
+        #expect(notes.first == "Couldn't apply effort Max: Claude Code on this Mac doesn't offer it now.")
+    }
+
+    /// Review of #75803 at bb223349: a note names a pick as the pickers showed it (the Mac's own
+    /// names: "Bypass permissions", "Fast mode: On"), also when the chat's agent doesn't list it but
+    /// another of the Mac's agents does; an id the Mac names nowhere stays as it was picked.
+    @Test func aNoteNamesThePickAsThePersonSawIt() async {
+        let named = AgentHarnessChoice(
+            id: "codex", name: "Codex", family: "codex",
+            models: [AgentModelChoice(id: "gpt", name: "GPT", efforts: ["low"])], defaultModel: "gpt",
+            reportedModes: [AgentSettingChoice(id: "bypassPermissions", name: "Bypass permissions")],
+            effortOption: AgentConfigChoice(id: "reasoning_effort", name: "Reasoning", choices: [AgentSettingChoice(id: "xhigh", name: "Extra high")]),
+            configOptions: [AgentConfigChoice(id: "fast-mode", name: "Fast mode", choices: [AgentSettingChoice(id: "turbo", name: "Turbo")])])
+        let haiku = AgentHarnessChoice(
+            id: "claude", name: "Claude Code", family: "claude", models: [AgentModelChoice(id: "haiku", name: "Haiku")],
+            defaultModel: "haiku", reportedModes: [AgentSettingChoice(id: "default", name: "Default")])
+        let catalog = AgentCatalog(harnesses: [haiku, named])
+        let start = AgentChatStart(harness: "claude", model: "haiku", effort: "xhigh", mode: "bypassPermissions",
+                                   options: ["fast-mode": "turbo", "sandbox": "off"])
+        let notes = await LiveWorkspaceCreationBackend.applyStartSettings(start, to: "s1", choice: haiku, catalog: catalog) { _, _ in }
+        #expect(notes == ["effort Extra high", "mode Bypass permissions", "Fast mode Turbo", "sandbox off"].map {
+            LiveWorkspaceCreationBackend.pickNotListed($0, agent: "Claude Code")
+        })
+        #expect(LiveWorkspaceCreationBackend.pickNames(start, names: .init(haiku, catalog: catalog))
+                == ["effort Extra high", "mode Bypass permissions", "Fast mode Turbo", "sandbox off"], "a new tab's picks the Mac didn't list")
+        #expect(!notes.contains { $0.contains("bypassPermissions") || $0.contains("xhigh") || $0.contains("fast-mode") })
+    }
+
+    /// Picks the agent lists leave nothing to say.
+    @Test func offeredPicksLeaveNoNote() async {
+        let start = AgentChatStart(harness: "claude", model: "opus", effort: "max", mode: "plan", options: ["fast-mode": "on"])
+        let notes = await LiveWorkspaceCreationBackend.applyStartSettings(start, to: "s1", choice: claude) { _, _ in }
+        #expect(notes.isEmpty)
     }
 
     /// T45: the mode the person picked goes to the new chat, Bypass permissions and Accept edits

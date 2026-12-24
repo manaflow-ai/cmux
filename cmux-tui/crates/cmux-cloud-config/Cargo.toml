@@ -8,6 +8,7 @@ publish.workspace = true
 description = "NEXT Cloud's configuration rules (pure; the macOS app asks them over the app FFI, the cmux vm CLI links them): the backend pick, the auth rules around the Keychain, and the VM agent-key mint"
 
 [dependencies]
+cmux-deadline.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 base64 = { workspace = true }
@@ -16,7 +17,7 @@ unicode-segmentation = { workspace = true }
 
 [dev-dependencies]
 # The selection a fresh build resolves, for the sign-in allowlist test (stack_redirects_tests.rs).
-cmux-cloud-environment = { workspace = true }
+cmux-cloud-environment = { path = "../cmux-cloud-environment", default-features = false }
 
 [lints]
 workspace = true

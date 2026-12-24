@@ -1,6 +1,7 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect } from "bun:test";
+import { concurrentTest as test } from "./helpers/concurrent-test";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, readdirSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -65,7 +66,9 @@ describe("images/cmux-vm/inputs.lock.json", () => {
     const lock = readInputsLock();
     expect(lock.programs.map((p) => p.name).sort()).toEqual([...KNOWN_PROGRAMS, "cmux-cua", "chrome-for-testing", "cmux-browser-host", "agent-desktop", "cmux-rd", "optchat-chief"].sort());
     expect(lock.apt.ubuntu.uri).toContain(lock.apt.ubuntu.snapshot);
-    expect(lock.apt.ubuntu.snapshot).toBe("20261122T000000Z");
+    // The lock is the one source of the snapshot: a literal here went red on every land-gates run when #77702
+    // moved the lock to 20261203 and left this test at 20261122. Check its shape; the uri check above ties it.
+    expect(lock.apt.ubuntu.snapshot).toMatch(/^\d{8}T\d{6}Z$/);
     // An alias link (acpmux is the cmux-tui binary); CodeRouter's `cr` left the image (Leo, 2026-11-25:
     // "For cmux next, just rip it out for now then").
     const commands = profileLinks(lock).map((l) => l.command);
@@ -84,6 +87,20 @@ describe("images/cmux-vm/inputs.lock.json", () => {
     expect(claude?.version).toBe(pin);
     expect(claude?.expect).toBe(pin);
     expect(claude?.url).toBe(`https://downloads.claude.ai/claude-code-releases/${pin}/linux-x64/claude`);
+  });
+
+  test("pi ships with its ACP adapter, so acpmux lists pi and a Cloud chat can start it (hq#11225)", () => {
+    // acpmux offers `pi` only when `pi-acp` is on PATH (cmux-tui/crates/acpmux/src/config/discover.rs).
+    // A lock without the adapter baked an image whose pi start was refused.
+    expect(KNOWN_PROGRAMS as readonly string[]).toContain("pi-acp");
+    const lock = readInputsLock();
+    const adapter = lock.programs.find((p) => p.name === "pi-acp");
+    expect(adapter?.format).toBe("npm");
+    expect(adapter?.url).toBe(`https://registry.npmjs.org/pi-acp/-/pi-acp-${adapter?.version}.tgz`);
+    expect(profileLinks(lock).map((l) => l.command)).toEqual(expect.arrayContaining(["pi", "pi-acp"]));
+    const raw = fresh();
+    raw.programs = raw.programs.filter((p: { name: string }) => p.name !== "pi-acp");
+    expect(problemsOf(raw)).toContain("programs: pi-acp is missing");
   });
 
   test("codex ships with the code-mode host it spawns next to itself, and the install refuses an entry without it", () => {
@@ -607,9 +624,9 @@ describe("cmux-rd (the cmux.rd/1 Linux host, role desktop; release cmux-rd-v<V> 
     }
   });
 
-  test("0.2.11 is pinned from release cmux-rd-v0.2.11 (#67155's merge commit) by URL, sha256, size and checksums.txt, baked in role desktop", () => {
+  test("0.2.12 is pinned from release cmux-rd-v0.2.12 (#82836's merge commit) by URL, sha256, size and checksums.txt, baked in role desktop", () => {
     const pinned = readInputsLock().programs.find((p) => p.name === "cmux-rd")!;
-    expect(pinned).toMatchObject({ ...cmuxRdReleaseShape("0.2.11"), sha256: "24fd7c260c0d4625d47a672b93f6b7230be5cf3b86e9aa617368126ce2946171", size: 13362670 });
+    expect(pinned).toMatchObject({ ...cmuxRdReleaseShape("0.2.12"), sha256: "4659c52da3e503980222c477a3cbbd3f13946a1c5e950baff35a1ea3e0e9b80a", size: 16202594 });
     expect(pinned.pendingRelease).toBeUndefined();
     expect(pinned.firstUse).toBeUndefined();
     expect(bakedPrograms(readInputsLock()).map((p) => p.name)).toContain("cmux-rd");

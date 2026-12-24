@@ -33,7 +33,35 @@ const HEAD_PREFIX =
 /// The message in `text` when the whole of it is one broker label, closed by its own nonce on the
 /// last line; undefined for anything else, which then reads as written. A closing line inside the
 /// text never ends it: only the last line does.
+const RELAY_PREFIX = "[message ";
+const WS_CHAR = /\s/;
+
+function firstNonWsIndex(text: string): number {
+  let i = 0;
+  const len = text.length;
+  while (i < len) {
+    const c = text.charCodeAt(i);
+    if (c <= 32) {
+      if (c === 32 || c === 9 || c === 10 || c === 13 || c === 11 || c === 12) {
+        i += 1;
+        continue;
+      }
+      return i;
+    }
+    if (c < 128) return i;
+    if (!WS_CHAR.test(text[i]!)) return i;
+    i += 1;
+  }
+  return len;
+}
+
+function startsWithRelayPrefixAfterWs(text: string): boolean {
+  const start = firstNonWsIndex(text);
+  return start < text.length && text.charCodeAt(start) === 91 && text.startsWith(RELAY_PREFIX, start);
+}
+
 export function relayEnvelope(text: string): RelayEnvelope | undefined {
+  if (!startsWithRelayPrefixAfterWs(text)) return undefined;
   const trimmed = text.trim();
   const headEnd = trimmed.indexOf("\n");
   if (headEnd < 0) return undefined;
@@ -66,6 +94,7 @@ const HEAD_START = /^\[message [A-Za-z0-9_-]{4,64} from /;
 /// `text` after a whole head, without its closing line when it ends with one; undefined when no
 /// whole head starts it.
 function afterHead(text: string): string | undefined {
+  if (text.charCodeAt(0) !== 91 || !text.startsWith(RELAY_PREFIX)) return undefined;
   const head = HEAD_PREFIX.exec(text);
   if (!head) return undefined;
   const rest = text.slice(head[0].length).trim();
@@ -81,6 +110,7 @@ function afterHead(text: string): string | undefined {
 /// Only a preview is read so: a whole message that starts like a head keeps its words
 /// (withoutRelayLabelOfMessage).
 export function withoutRelayHead(preview: string): string {
+  if (preview.charCodeAt(0) !== 91 || !preview.startsWith(RELAY_PREFIX)) return preview;
   return afterHead(preview) ?? (HEAD_START.test(preview) && !preview.includes('"]') ? "" : preview);
 }
 
@@ -88,6 +118,7 @@ export function withoutRelayHead(preview: string): string {
 /// message's or a chat's preview, which acpmux cuts to a line): the message alone, else nothing
 /// when the cut left none of it.
 export function withoutRelayLabel(text: string): string {
+  if (!startsWithRelayPrefixAfterWs(text)) return text;
   return relayEnvelope(text)?.body ?? withoutRelayHead(text);
 }
 
@@ -95,5 +126,6 @@ export function withoutRelayLabel(text: string): string {
 /// whole, or a whole head with no closing line (a record cut after it), is left out; anything else,
 /// a message whose own words start "[message 1234 from ", reads as written.
 export function withoutRelayLabelOfMessage(text: string): string {
+  if (!startsWithRelayPrefixAfterWs(text)) return text;
   return relayEnvelope(text)?.body ?? afterHead(text) ?? text;
 }

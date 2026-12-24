@@ -125,6 +125,12 @@ test("the dev server's save-time lint reads vp lint's JSON report", async () => 
   expect(findings.map((f) => f.rule)).toEqual(["cmux-perf/layout-thrash-in-loop"]);
   expect(findings[0]?.line).toBe(1);
   expect(perfLintFindings("not json")).toEqual([]);
+  // No filename (a file removed between save and lint) or no list: findings, never a throw that ends the server.
+  expect(perfLintFindings(JSON.stringify({ diagnostics: [{ message: "gone" }] }))).toEqual([
+    { file: "(no file)", line: 0, rule: "parse", message: "gone" },
+  ]);
+  expect(perfLintFindings(JSON.stringify({ diagnostics: null }))).toEqual([]);
+  expect(perfLintFindings("null")).toEqual([]);
 }, 30_000);
 
 test("save-time lint reports incomplete JSX without stopping the dev server", async () => {
@@ -170,4 +176,24 @@ test("building an Intl formatter points at the shared cache (src/ui/intl.ts)", (
   }
   const shared = lint([resolve(import.meta.dir, "../src/ui/intl.ts")]);
   expect(shared.filter((d) => d.code.includes("no-intl-construct"))).toHaveLength(0);
+}, 30_000);
+
+test("raw-source pre-filters still catch unicode-escaped identifiers and skip clean files", () => {
+  const escapedIntl = join(directory, "escaped-intl.ts");
+  writeFileSync(escapedIntl, "export const fmt = () => new \\u0049ntl.NumberFormat('en');\n");
+  const escapedLayout = join(directory, "escaped-layout.ts");
+  writeFileSync(
+    escapedLayout,
+    "export function thrash(rows: HTMLElement[]) { for (const row of rows) { const h = row.\\u006fffsetHeight; row.style.top = `${h}px`; } }\n",
+  );
+  const cleanFile = join(directory, "clean-fast-skip.ts");
+  writeFileSync(cleanFile, "export const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);\n");
+  const diagnostics = lint([escapedIntl, escapedLayout, cleanFile]);
+  expect(
+    diagnostics.filter((d) => d.filename.endsWith("/escaped-intl.ts") && d.code.includes("no-intl-construct")),
+  ).toHaveLength(1);
+  expect(
+    diagnostics.filter((d) => d.filename.endsWith("/escaped-layout.ts") && d.code.includes("layout-thrash-in-loop")),
+  ).toHaveLength(1);
+  expect(diagnostics.filter((d) => d.filename.endsWith("/clean-fast-skip.ts"))).toHaveLength(0);
 }, 30_000);

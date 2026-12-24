@@ -24,6 +24,13 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+
+def _safe_load_yaml(stream):
+    import yaml  # noqa: PLC0415
+
+    return yaml.load(stream, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
+
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/nightly.yml"
 LINT_LIKE = re.compile(r"\blint\b|\bfmt\b|\bformat\b|\bstyle\b|design-token|ratchet|ui-review|bun run check:", re.I)
@@ -31,6 +38,8 @@ ADVISORY = "--advisory-out"
 
 
 def load(name: str, path: Path):
+    if name in sys.modules:  # one module object per file, whichever loads it first (tests/test_script_module_loads.py)
+        return sys.modules[name]
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
@@ -244,9 +253,7 @@ class WorkflowTests(unittest.TestCase):
                                 f"{ADVISORY}) or carry `# blocks-nightly: <reason>` on the line above it")
 
     def test_every_webview_checks_run_passes_the_advisory_flag(self):
-        import yaml
-
-        doc = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        doc = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))
         runs = [(job_id, step.get("name", "")) for job_id, job in doc["jobs"].items()
                 for step in job.get("steps", []) or []
                 if "fast_gate_webviews_checks.py" in str(step.get("run", ""))
@@ -255,17 +262,15 @@ class WorkflowTests(unittest.TestCase):
                                    "hold the publish")
         sites = {job_id for job_id, job in doc["jobs"].items() for step in job.get("steps", []) or []
                  if "fast_gate_webviews_checks.py" in str(step.get("run", ""))}
-        self.assertEqual(sites, {"check-nightly-webviews", "early-nightly-webviews", "nightly-next-one"})
+        self.assertEqual(sites, {"check-nightly-webviews", "early-nightly-webviews", "nightly-next-one-presign"})
 
     def test_the_report_job_only_writes_issues(self):
-        import yaml
-
-        doc = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        doc = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))
         jobs = doc["jobs"]
         job = jobs["report-nightly-fix-forward"]
         self.assertEqual(job["permissions"], {"contents": "read", "issues": "write"})
         self.assertIn("!cancelled()", job["if"])  # past a red job, not after a cancel
-        for source in ("check-nightly-webviews", "nightly-next-one"):
+        for source in ("check-nightly-webviews", "nightly-next-one-presign"):
             self.assertIn(source, job["needs"])
             self.assertIn("lint_report", jobs[source]["outputs"])
             self.assertIn(f"needs.{source}.outputs.lint_report", job["if"])

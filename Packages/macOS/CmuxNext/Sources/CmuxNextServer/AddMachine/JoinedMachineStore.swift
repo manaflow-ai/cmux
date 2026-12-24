@@ -111,8 +111,7 @@ public final class JoinedMachineStore {
         ageTimer.schedule(after: .milliseconds(Int(delay * 1000))) { @MainActor [weak self] in await self?.ageFired() }
     }
 
-    /// A section's window came back into view (the hosts sidebar follows its window's
-    /// occlusion): aging restarts now. A row whose heartbeat passed the window while it was covered
+    /// A section's window came back into view (its occlusion is observed): aging restarts now. A row whose heartbeat passed the window while it was covered
     /// is read at once; otherwise the deadline is the next expiry again.
     /// A section's window was covered: with every section covered the deadline stops now, so a covered
     /// window costs no wakeups at all (``resumeAging()`` starts it again).
@@ -177,7 +176,7 @@ public final class JoinedMachineStore {
         busy.insert(id)
         // Busy until the read after it lands, so a second click cannot start another meanwhile.
         defer { busy.remove(id) }
-        failed[id] = nil
+        if failed[id] != nil { failed[id] = nil }
         let ok = switch change {
         case .revoke: await service.revoke(id)
         case .rotate: await service.rotate(id)

@@ -19,6 +19,8 @@ from unittest.mock import patch
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
 from os import path as _git_fixture_path  # noqa: E402
+import functools
+import multiprocessing
 _git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
     "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
 git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
@@ -52,7 +54,143 @@ def cli(repo, *args):
                           cwd=repo.parent, capture_output=True, text=True)
 
 
+
+
+_FORK_CLASSES = {}
+_FORK_METHODS = []
+_FORK_RESULTS = {}
+_FORK_STARTED = False
+
+
+def _usable_cpus():
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    try:
+        with open("/sys/fs/cgroup/cpu.max") as fh:
+            quota, period = fh.read().split()[:2]
+        if quota != "max":
+            cpus = min(cpus, max(1, int(quota) // max(1, int(period))))
+    except (OSError, ValueError):
+        pass
+    return max(1, cpus)
+
+
+def _fork_case(cls_name):
+    def decorator(fn):
+        _FORK_METHODS.append((cls_name, fn.__name__))
+
+        @functools.wraps(fn)
+        def wrapper(self):
+            if not getattr(self, "_running_in_pool", False):
+                key = (cls_name, fn.__name__)
+                if key in _FORK_RESULTS:
+                    outcome = _FORK_RESULTS[key]
+                    if outcome is None:
+                        return
+                    kind, detail = outcome
+                    if kind == "skip":
+                        self.skipTest(detail)
+                    self.fail(detail)
+            return fn(self)
+
+        return wrapper
+
+    return decorator
+
+
+def _replay_fork_result(self, result):
+    key = (type(self).__name__, self._testMethodName)
+    if getattr(self, "_running_in_pool", False) or key not in _FORK_RESULTS:
+        return None
+    orig_result = result
+    if result is None:
+        result = self.defaultTestResult()
+        start_run = getattr(result, "startTestRun", None)
+        if start_run is not None:
+            start_run()
+    result.startTest(self)
+    try:
+        outcome = _FORK_RESULTS[key]
+        if outcome is None:
+            result.addSuccess(self)
+        elif outcome[0] == "skip":
+            result.addSkip(self, outcome[1])
+        else:
+            try:
+                self.fail(outcome[1])
+            except self.failureException:
+                result.addFailure(self, sys.exc_info())
+    finally:
+        result.stopTest(self)
+        if orig_result is None:
+            stop_run = getattr(result, "stopTestRun", None)
+            if stop_run is not None:
+                stop_run()
+    return result
+
+
+def _run_fork_case(item):
+    cls_name, method_name = item
+    cls = _FORK_CLASSES[cls_name]
+    inst = cls(methodName=method_name)
+    inst._running_in_pool = True
+    res = unittest.TestResult()
+    inst.run(res)
+    problems = [f"{test}\n{tb}" for test, tb in (*res.failures, *res.errors)]
+    if res.unexpectedSuccesses:
+        problems.extend(f"unexpected success: {test}" for test in res.unexpectedSuccesses)
+    if problems:
+        return item, ("fail", "\n".join(problems))
+    if res.skipped:
+        return item, ("skip", res.skipped[0][1])
+    return item, None
+
+
+def _ensure_fork_pool():
+    global _FORK_STARTED
+    if _FORK_STARTED or not _FORK_METHODS or sys.platform == "win32" or threading.active_count() != 1:
+        return
+    if getattr(sys.modules.get(__name__), "_run_fork_case", None) is not _run_fork_case:
+        return
+    work = [item for item in _FORK_METHODS if not getattr(_FORK_CLASSES.get(item[0]), "__unittest_skip__", False)]
+    workers = min(len(work), _usable_cpus(), 8)
+    if workers <= 1:
+        return
+    _FORK_STARTED = True
+    try:
+        ctx = multiprocessing.get_context("fork")
+        pool = ctx.Pool(processes=workers)
+        try:
+            results = pool.map(_run_fork_case, work, chunksize=1)
+        except BaseException:
+            pool.terminate()
+            pool.join()
+            raise
+        else:
+            pool.close()
+            pool.join()
+    except (OSError, ValueError):
+        return
+    for key, outcome in results:
+        _FORK_RESULTS[key] = outcome
+
+
 class PreflightTests(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        if cls is PreflightTests:
+            _ensure_fork_pool()
+
+    def run(self, result=None):
+        replayed = _replay_fork_result(self, result)
+        if replayed is not None:
+            return replayed
+        return super().run(result)
+
+    @_fork_case("PreflightTests")
     def test_real_wiring_failure_then_repair_without_native_execution(self):
         with repo_fixture() as repo:
             lint = repo / "scripts/lint-pbxproj-test-wiring.sh"
@@ -80,6 +218,7 @@ class PreflightTests(unittest.TestCase):
                 self.assertFalse(result["assessment"]["exact_verification"])
                 self.assertIsNone(result["artifacts"]["produced"])
 
+    @_fork_case("PreflightTests")
     def test_zero_test_success_is_rejected(self):
         with repo_fixture() as repo:
             (repo / "tests/test_normalize_pbxproj.py").write_text('print("Ran 0 tests in 0.000s\\nOK")')
@@ -87,6 +226,7 @@ class PreflightTests(unittest.TestCase):
             self.assertEqual(result["outcome"]["status"], "failed")
             self.assertEqual(result["tests"]["executed"], 0)
 
+    @_fork_case("PreflightTests")
     def test_nonzero_test_count_and_skips_are_kept(self):
         with repo_fixture() as repo:
             (repo / "tests/test_normalize_pbxproj.py").write_text(
@@ -100,6 +240,7 @@ class PreflightTests(unittest.TestCase):
             self.assertEqual(result["tests"]["skipped"], 1)
             self.assertIsNone(result["tests"]["selected"])
 
+    @_fork_case("PreflightTests")
     def test_drift_rejects_an_otherwise_passing_preflight(self):
         with repo_fixture() as repo:
             (repo / "scripts/lint-xcstrings.py").write_text('from pathlib import Path\nPath("tracked").write_text("after")\n')
@@ -109,6 +250,22 @@ class PreflightTests(unittest.TestCase):
             self.assertIn("Source changed", output.getvalue())
             self.assertEqual(result["source"]["before"]["commit"], result["source"]["after"]["commit"])
 
+    @_fork_case("PreflightTests")
+    def test_source_observation_timeout_reports_recovery_without_claiming_drift(self):
+        with repo_fixture() as repo:
+            (repo / "scripts/lint-xcstrings.py").write_text('print("ok")\n')
+            before = verify.receipt.observe(repo)
+            unavailable = {"commit": None, "tree": None, "clean": None,
+                           "reason": "git_observation_timeout"}
+            output = io.StringIO()
+            with patch.object(verify.receipt, "observe", side_effect=[before, unavailable]):
+                result = verify.run(repo, ["xcstrings"], 5, output)
+            self.assertEqual(result["outcome"]["status"], "unsupported")
+            self.assertEqual(result["evidence"]["executions"][0]["status"], "passed")
+            self.assertIn("Git source observation exceeded", output.getvalue())
+            self.assertNotIn("Source changed during checks", output.getvalue())
+
+    @_fork_case("PreflightTests")
     def test_timeout_settles_process_and_reports_interrupted(self):
         with repo_fixture() as repo:
             (repo / "scripts/lint-xcstrings.py").write_text('import threading\nthreading.Event().wait()\n')
@@ -116,6 +273,7 @@ class PreflightTests(unittest.TestCase):
             self.assertEqual(result["outcome"]["status"], "interrupted")
             self.assertIsNotNone(result["evidence"]["executions"][0]["exit_code"])
 
+    @_fork_case("PreflightTests")
     def test_missing_executable_is_unsupported(self):
         with repo_fixture() as repo:
             with patch.object(verify.subprocess, "Popen", side_effect=FileNotFoundError("fixture executable unavailable")):
@@ -123,6 +281,7 @@ class PreflightTests(unittest.TestCase):
             self.assertEqual(execution["status"], "unsupported")
             self.assertFalse(execution["executed"])
 
+    @_fork_case("PreflightTests")
     def test_failure_output_is_bounded_and_not_copied_into_receipt(self):
         with repo_fixture() as repo:
             (repo / "scripts/lint-xcstrings.py").write_text('print("private-output-fixture" * 10000)\nraise SystemExit(1)\n')
@@ -133,6 +292,7 @@ class PreflightTests(unittest.TestCase):
             self.assertNotIn("private-output-fixture", json.dumps(result))
             self.assertEqual(result["outcome"]["status"], "failed")
 
+    @_fork_case("PreflightTests")
     def test_requested_subset_does_not_run_other_checks(self):
         with repo_fixture() as repo:
             (repo / "scripts/lint-xcstrings.py").write_text('print("ok")\n')
@@ -141,6 +301,7 @@ class PreflightTests(unittest.TestCase):
             self.assertEqual(result["outcome"]["status"], "passed")
             self.assertEqual(verify.receipt.check(result, "tests")["status"], "skipped")
 
+    @_fork_case("PreflightTests")
     def test_jobs_overlaps_independent_checks_and_keeps_receipt_order(self):
         with repo_fixture() as repo:
             active = 0
@@ -168,6 +329,68 @@ class PreflightTests(unittest.TestCase):
                              ["xcstrings", "localization"])
             self.assertEqual(result["recipe"]["argv"][-2:], ["--jobs", "2"])
 
+    @_fork_case("PreflightTests")
+    def test_parallel_failure_feedback_is_flushed_before_earlier_check_finishes(self):
+        with repo_fixture() as repo:
+            first_started = threading.Event()
+            feedback = threading.Event()
+            first_observed_feedback = []
+
+            class FeedbackStream(io.StringIO):
+                def flush(self):
+                    if ("fixture diagnostic" in self.getvalue() and
+                            "Rerun from this checkout:" in self.getvalue()):
+                        feedback.set()
+                    super().flush()
+
+            def fake_execute(_repo, item, _timeout):
+                first = item[0] == "xcstrings"
+                if first:
+                    first_started.set()
+                    first_observed_feedback.append(feedback.wait(timeout=5))
+                elif not first_started.wait(timeout=5):
+                    raise RuntimeError("first check did not start")
+                return ({"id": item[0], "phase": item[1], "argv": item[3],
+                         "status": "passed" if first else "failed", "executed": True,
+                         "exit_code": 0 if first else 1, "output_sha256": "fixture",
+                         "tests": None, "cancelled": False, "elapsed_seconds": 0},
+                        "" if first else "fixture diagnostic")
+
+            stream = FeedbackStream()
+            with patch.object(verify, "execute", side_effect=fake_execute):
+                result = verify.run(repo, ["xcstrings", "localization"], 5, stream, jobs=2)
+            self.assertEqual(first_observed_feedback, [True])
+            output = stream.getvalue()
+            self.assertLess(output.index("FAILED localization"), output.index("PASSED xcstrings"))
+            self.assertEqual(output.count("FAILED localization"), 1)
+            self.assertEqual(output.count("PASSED xcstrings"), 1)
+            self.assertEqual([e["id"] for e in result["evidence"]["executions"]],
+                             ["xcstrings", "localization"])
+            self.assertEqual(result["outcome"]["status"], "failed")
+
+    @_fork_case("PreflightTests")
+    def test_parallel_interrupt_does_not_report_completed_check_twice(self):
+        with repo_fixture() as repo:
+            def fake_execute(_repo, item, _timeout):
+                return ({"id": item[0], "phase": item[1], "argv": item[3],
+                         "status": "passed", "executed": True, "exit_code": 0,
+                         "output_sha256": "fixture", "tests": None, "cancelled": False,
+                         "elapsed_seconds": 0}, "")
+
+            def interrupt_after_first(futures):
+                yield next(iter(futures))
+                raise KeyboardInterrupt
+
+            stream = io.StringIO()
+            with patch.object(verify, "execute", side_effect=fake_execute), \
+                    patch.object(verify, "as_completed", side_effect=interrupt_after_first, create=True):
+                result = verify.run(repo, ["xcstrings", "localization"], 5, stream, jobs=2)
+            self.assertEqual(stream.getvalue().count("PASSED xcstrings"), 1)
+            self.assertEqual([e["id"] for e in result["evidence"]["executions"]],
+                             ["xcstrings", "localization"])
+            self.assertEqual(result["outcome"]["status"], "interrupted")
+
+    @_fork_case("PreflightTests")
     def test_parallel_interrupt_settles_all_child_checks(self):
         with repo_fixture() as repo:
             for name, marker in (("lint-xcstrings.py", "xcstrings.ready"),
@@ -203,6 +426,7 @@ class PreflightTests(unittest.TestCase):
             self.assertIn("INTERRUPTED xcstrings", combined)
             self.assertIn("INTERRUPTED localization", combined)
 
+    @_fork_case("PreflightTests")
     def test_submission_interrupt_keeps_submitted_and_unsent_receipts(self):
         with repo_fixture() as repo:
             class Future:
@@ -243,6 +467,7 @@ class PreflightTests(unittest.TestCase):
             self.assertEqual(result["evidence"]["executions"][0]["status"], "passed")
             self.assertEqual(result["evidence"]["executions"][1]["status"], "interrupted")
 
+    @_fork_case("PreflightTests")
     def test_ctrl_c_skips_remaining_checks(self):
         with repo_fixture() as repo:
             execution = {"id": "xcstrings", "phase": "static_analysis", "argv": [], "tests": None,
@@ -253,6 +478,16 @@ class PreflightTests(unittest.TestCase):
             self.assertEqual(result["evidence"]["executions"][1]["status"], "skipped")
             self.assertEqual(result["outcome"]["status"], "interrupted")
 
+    @_fork_case("PreflightTests")
+    def test_help_recommends_current_integration_branch_for_explicit_checks(self):
+        with repo_fixture() as repo:
+            result = cli(repo, "--help")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            base = f"origin/{verify.INTEGRATION_BRANCH}"
+            self.assertIn(f"--swift-changed {base}", result.stdout)
+            self.assertIn(f"--affected {base} --list", result.stdout)
+
+    @_fork_case("PreflightTests")
     def test_cli_rejects_unknown_selection_and_lists_without_repo(self):
         with repo_fixture() as repo:
             self.assertEqual(cli(repo, "--only", "typo").returncode, 2)
@@ -262,6 +497,19 @@ class PreflightTests(unittest.TestCase):
 
 
 class SwiftSyntaxTests(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        if cls is SwiftSyntaxTests:
+            _ensure_fork_pool()
+
+    def run(self, result=None):
+        replayed = _replay_fork_result(self, result)
+        if replayed is not None:
+            return replayed
+        return super().run(result)
+
+    @_fork_case("SwiftSyntaxTests")
     def test_swift_option_adds_parse_without_broadening_selected_static_checks(self):
         with repo_fixture() as repo:
             (repo / "Example.swift").write_text("let value = 1\n")
@@ -274,12 +522,14 @@ class SwiftSyntaxTests(unittest.TestCase):
             self.assertEqual(len(result["evidence"]["swift_inputs"]["before"]), 1)
             self.assertIn("--swift", result["recipe"]["argv"])
 
+    @_fork_case("SwiftSyntaxTests")
     def test_no_files_is_an_error_not_a_passing_parse(self):
         with repo_fixture() as repo:
             result = cli(repo, "--only", "swift-syntax")
             self.assertEqual(result.returncode, 2)
             self.assertIn("requires --swift", result.stderr)
 
+    @_fork_case("SwiftSyntaxTests")
     def test_rejects_missing_non_swift_and_outside_paths(self):
         with repo_fixture() as repo:
             for path in ("missing.swift", "tracked", "../outside.swift"):
@@ -288,6 +538,7 @@ class SwiftSyntaxTests(unittest.TestCase):
                     self.assertEqual(result.returncode, 2)
                     self.assertIn("existing .swift file inside", result.stderr)
 
+    @_fork_case("SwiftSyntaxTests")
     def test_missing_compiler_is_unsupported(self):
         with repo_fixture() as repo:
             (repo / "Example.swift").write_text("let value = 1\n")
@@ -298,6 +549,7 @@ class SwiftSyntaxTests(unittest.TestCase):
             self.assertEqual(verify.receipt.check(result, "parsing")["status"], "unsupported")
             self.assertFalse(result["evidence"]["executions"][0]["executed"])
 
+    @_fork_case("SwiftSyntaxTests")
     def test_changed_untracked_input_interrupts_even_with_same_git_status(self):
         with repo_fixture() as repo:
             source = repo / "Example.swift"
@@ -318,6 +570,7 @@ class SwiftSyntaxTests(unittest.TestCase):
             self.assertFalse(result["assessment"]["exact_verification"])
 
     @unittest.skipUnless(shutil.which("swiftc"), "Swift parser unavailable")
+    @_fork_case("SwiftSyntaxTests")
     def test_real_parser_catches_ci_raw_string_error_then_accepts_repair(self):
         with repo_fixture() as repo, tempfile.TemporaryDirectory() as output:
             source = repo / "Example with spaces.swift"
@@ -344,6 +597,18 @@ class SwiftSyntaxTests(unittest.TestCase):
 
 
 class SwiftSelectionTests(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        if cls is SwiftSelectionTests:
+            _ensure_fork_pool()
+
+    def run(self, result=None):
+        replayed = _replay_fork_result(self, result)
+        if replayed is not None:
+            return replayed
+        return super().run(result)
+
     def git(self, repo, *args):
         return subprocess.check_output(["git", "-C", str(repo), *args]).decode().strip()
 
@@ -352,6 +617,7 @@ class SwiftSelectionTests(unittest.TestCase):
         self.git(repo, "-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid",
                  "commit", "-qm", "baseline")
 
+    @_fork_case("SwiftSelectionTests")
     def test_changed_selection_includes_staged_unstaged_untracked_and_renames(self):
         with repo_fixture() as repo:
             for name in ("Staged.swift", "Unstaged.swift", "Old.swift", "Deleted.swift"):
@@ -373,6 +639,7 @@ class SwiftSelectionTests(unittest.TestCase):
                                           "New with spaces\nand newline.swift"})
             self.assertEqual(evidence["merge_base_sha"], self.git(repo, "rev-parse", "HEAD"))
 
+    @_fork_case("SwiftSelectionTests")
     def test_base_includes_committed_branch_changes_and_working_tree(self):
         with repo_fixture() as repo:
             (repo / "OnlyBaseEdits.swift").write_text("let value = 1\n")
@@ -394,12 +661,14 @@ class SwiftSelectionTests(unittest.TestCase):
             self.assertNotEqual(evidence["base_sha"], self.git(repo, "rev-parse", "HEAD"))
             self.assertEqual(verify.changed_swift_files(repo, "HEAD")[0], ["Dirty.swift"])
 
+    @_fork_case("SwiftSelectionTests")
     def test_missing_base_fails_closed(self):
         with repo_fixture() as repo:
             result = cli(repo, "--swift-changed", "missing-base")
             self.assertEqual(result.returncode, 2)
             self.assertIn("Cannot select changed Swift files", result.stderr)
 
+    @_fork_case("SwiftSelectionTests")
     def test_changed_empty_selection_is_a_json_noop_not_a_parse_pass(self):
         with repo_fixture() as repo:
             result = cli(repo, "--only", "swift-syntax", "--swift-changed", "--receipt", "-")
@@ -412,6 +681,7 @@ class SwiftSelectionTests(unittest.TestCase):
             self.assertIn("SKIPPED", result.stderr)
             self.assertFalse((repo.parent / "-").exists())
 
+    @_fork_case("SwiftSelectionTests")
     def test_stdin0_filters_non_swift_and_rejects_unterminated_input(self):
         with repo_fixture() as repo:
             argv = ["python3", str(repo / "scripts/verify-local.py"), "--only", "swift-syntax",
@@ -426,6 +696,7 @@ class SwiftSelectionTests(unittest.TestCase):
             self.assertEqual(missing.returncode, 2)
             self.assertIn(b"existing .swift file inside", missing.stderr)
 
+    @_fork_case("SwiftSelectionTests")
     def test_empty_swift_selection_does_not_skip_other_selected_checks(self):
         with repo_fixture() as repo:
             (repo / "scripts/lint-xcstrings.py").write_text('print("ok")\n')
@@ -436,6 +707,7 @@ class SwiftSelectionTests(unittest.TestCase):
             self.assertEqual(verify.receipt.check(evidence, "parsing")["status"], "skipped")
             self.assertEqual([e["status"] for e in evidence["evidence"]["executions"]], ["skipped", "passed"])
 
+    @_fork_case("SwiftSelectionTests")
     def test_json_stdout_preserves_failed_check_exit_and_stderr_diagnostic(self):
         with repo_fixture() as repo:
             (repo / "scripts/lint-xcstrings.py").write_text('print("fixture diagnostic"); raise SystemExit(1)\n')
@@ -446,6 +718,7 @@ class SwiftSelectionTests(unittest.TestCase):
             self.assertNotIn("fixture diagnostic", result.stdout)
 
     @unittest.skipUnless(shutil.which("swiftc"), "Swift parser unavailable")
+    @_fork_case("SwiftSelectionTests")
     def test_real_nul_pipeline_preserves_filename_and_json_stdout(self):
         with repo_fixture() as repo:
             name = 'Space and\nnewline "quoted".swift'
@@ -465,11 +738,24 @@ class SwiftSelectionTests(unittest.TestCase):
 
 
 class AffectedChecksTests(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        if cls is AffectedChecksTests:
+            _ensure_fork_pool()
+
+    def run(self, result=None):
+        replayed = _replay_fork_result(self, result)
+        if replayed is not None:
+            return replayed
+        return super().run(result)
+
     def commit(self, repo):
         subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
         subprocess.run(["git", "-C", str(repo), "-c", "user.name=fixture",
                         "-c", "user.email=fixture@example.invalid", "commit", "-qm", "inputs"], check=True)
 
+    @_fork_case("AffectedChecksTests")
     def test_catalog_selects_both_consumers_and_time_sensitive_check(self):
         with repo_fixture() as repo:
             (repo / "Resources").mkdir()
@@ -479,12 +765,14 @@ class AffectedChecksTests(unittest.TestCase):
             self.assertEqual(evidence["paths"], ["Resources/odd name\nstrings.xcstrings"])
             self.assertIn("time_sensitive", evidence["reasons"]["feature-flags"])
 
+    @_fork_case("AffectedChecksTests")
     def test_shared_normalizer_selects_tests_and_production_check(self):
         with repo_fixture() as repo:
             (repo / "scripts/normalize-pbxproj.py").write_text("# changed helper")
             selected, _ = verify.affected_checks(repo, "HEAD")
             self.assertEqual(selected, ["project-tests", "project", "feature-flags"])
 
+    @_fork_case("AffectedChecksTests")
     def test_current_ci_wiring_inputs_select_their_checks(self):
         for path, expected in (
             ("scripts/lint-pbxproj-test-wiring.sh", "test-wiring"),
@@ -498,6 +786,7 @@ class AffectedChecksTests(unittest.TestCase):
                 self.assertIn(path, evidence["reasons"][expected])
                 self.assertEqual(evidence["fallback_paths"], [])
 
+    @_fork_case("AffectedChecksTests")
     def test_configuration_and_generated_outputs_are_dependencies(self):
         with repo_fixture() as repo:
             (repo / "scripts/claude-launch-environment-policy.json").write_text("{}")
@@ -509,6 +798,7 @@ class AffectedChecksTests(unittest.TestCase):
             selected, _ = verify.affected_checks(repo, "HEAD")
             self.assertIn("launch-policy", selected)
 
+    @_fork_case("AffectedChecksTests")
     def test_deleted_input_and_rename_keep_old_and_new_dependencies(self):
         with repo_fixture() as repo:
             old = repo / "scripts/localization-plurals.json"
@@ -519,6 +809,7 @@ class AffectedChecksTests(unittest.TestCase):
             self.assertEqual(selected, ["localization", "launch-policy", "feature-flags"])
             self.assertIn("scripts/localization-plurals.json", evidence["paths"])
 
+    @_fork_case("AffectedChecksTests")
     def test_unknown_input_mixed_with_known_input_falls_back_to_full_recipe(self):
         with repo_fixture() as repo:
             (repo / "scripts/localization-plurals.json").write_text("{}")
@@ -527,6 +818,7 @@ class AffectedChecksTests(unittest.TestCase):
             self.assertEqual(selected, [c[0] for c in verify.CHECKS])
             self.assertEqual(evidence["fallback_paths"], ["unmodeled-input"])
 
+    @_fork_case("AffectedChecksTests")
     def test_unchanged_or_docs_only_still_runs_date_sensitive_policy(self):
         with repo_fixture() as repo:
             self.assertEqual(verify.affected_checks(repo, "HEAD")[0], ["feature-flags"])
@@ -535,6 +827,64 @@ class AffectedChecksTests(unittest.TestCase):
             self.assertEqual(selected, ["feature-flags"])
             self.assertIn("xcstrings", evidence["omitted"])
 
+    @_fork_case("AffectedChecksTests")
+    def test_same_base_static_and_swift_selection_share_one_git_discovery(self):
+        with repo_fixture() as repo:
+            (repo / "scripts/lint-feature-flags.py").write_text("print('ok')")
+            self.commit(repo)
+            (repo / "README.md").write_text("docs edit")
+            with patch.object(verify.subprocess, "run", wraps=subprocess.run) as git:
+                result = verify.run(repo, [], 5, stream=io.StringIO(),
+                                    affected="HEAD", swift_changed="HEAD")
+            commands = [call.args[0] for call in git.call_args_list]
+            self.assertEqual(sum(cmd[:2] == ["git", "-C"] and len(cmd) > 3
+                                 and cmd[3] == "ls-files" and Path(cmd[2]).resolve() == repo.resolve()
+                                 for cmd in commands), 1)
+            self.assertEqual(result["outcome"]["status"], "passed")
+            self.assertEqual(result["evidence"]["affected_selection"]["paths"], ["README.md"])
+            self.assertEqual(result["evidence"]["swift_selection"]["paths"], [])
+
+    @_fork_case("AffectedChecksTests")
+    def test_same_base_preview_shares_discovery_and_preserves_deleted_swift_semantics(self):
+        with repo_fixture() as repo:
+            (repo / "Deleted.swift").write_text("let old = 1")
+            self.commit(repo)
+            (repo / "Deleted.swift").unlink()
+            (repo / 'New "quoted"\nfile.swift').write_text("let new = 1")
+            output = io.StringIO()
+            argv = ["verify-local.py", "--repo", str(repo), "--affected", "HEAD",
+                    "--swift-changed", "HEAD", "--list"]
+            with patch.object(sys, "argv", argv), contextlib.redirect_stdout(output), \
+                    patch.object(verify.subprocess, "run", wraps=subprocess.run) as git:
+                self.assertEqual(verify.main(), 0)
+            commands = [call.args[0] for call in git.call_args_list]
+            self.assertEqual(sum(cmd[:2] == ["git", "-C"] and len(cmd) > 3
+                                 and cmd[3] == "ls-files" and Path(cmd[2]).resolve() == repo.resolve()
+                                 for cmd in commands), 1)
+            self.assertIn("Deleted.swift", output.getvalue())
+            self.assertIn("swift-syntax: Parse 1 selected Swift files", output.getvalue())
+            self.assertIn(repr('New "quoted"\nfile.swift'), output.getvalue())
+
+    @_fork_case("AffectedChecksTests")
+    def test_different_bases_keep_separate_git_discovery(self):
+        with repo_fixture() as repo:
+            subprocess.run(["git", "-C", str(repo), "branch", "base"], check=True)
+            (repo / "Changed.swift").write_text("let changed = 1")
+            self.commit(repo)
+            output = io.StringIO()
+            argv = ["verify-local.py", "--repo", str(repo), "--affected", "base",
+                    "--swift-changed", "HEAD", "--list"]
+            with patch.object(sys, "argv", argv), contextlib.redirect_stdout(output), \
+                    patch.object(verify.subprocess, "run", wraps=subprocess.run) as git:
+                self.assertEqual(verify.main(), 0)
+            commands = [call.args[0] for call in git.call_args_list]
+            self.assertEqual(sum(cmd[:2] == ["git", "-C"] and len(cmd) > 3
+                                 and cmd[3] == "ls-files" and Path(cmd[2]).resolve() == repo.resolve()
+                                 for cmd in commands), 2)
+            self.assertIn("Changed.swift", output.getvalue())
+            self.assertIn("swift-syntax: Parse 0 selected Swift files", output.getvalue())
+
+    @_fork_case("AffectedChecksTests")
     def test_base_includes_committed_changes_and_dirty_source(self):
         with repo_fixture() as repo:
             subprocess.run(["git", "-C", str(repo), "branch", "base"], check=True)
@@ -546,6 +896,7 @@ class AffectedChecksTests(unittest.TestCase):
             self.assertEqual(evidence["base_ref"], "base")
             self.assertEqual(len(evidence["merge_base_sha"]), 40)
 
+    @_fork_case("AffectedChecksTests")
     def test_plan_does_not_execute_scripts_and_missing_ref_fails(self):
         with repo_fixture() as repo:
             (repo / "README.md").write_text("docs")
@@ -556,6 +907,7 @@ class AffectedChecksTests(unittest.TestCase):
             self.assertEqual(cli(repo, "--affected", "missing-ref", "--list").returncode, 2)
             self.assertEqual(cli(repo, "--affected", "--only", "project").returncode, 2)
 
+    @_fork_case("AffectedChecksTests")
     def test_cli_executes_only_selected_checks_and_emits_selection_in_json(self):
         with repo_fixture() as repo:
             (repo / "scripts/lint-feature-flags.py").write_text("print('policy ok')")
@@ -569,6 +921,7 @@ class AffectedChecksTests(unittest.TestCase):
             self.assertFalse(data["assessment"]["exact_verification"])
             self.assertIsNone(data["tests"]["executed"])
 
+    @_fork_case("AffectedChecksTests")
     def test_untracked_input_drift_interrupts_selected_run(self):
         with repo_fixture() as repo:
             (repo / "scripts/lint-feature-flags.py").write_text("print('ok')")
@@ -586,12 +939,25 @@ class AffectedChecksTests(unittest.TestCase):
             self.assertIn("affected_input_drift_observed", data["assessment"]["qualifications"])
 
 class AutomaticSelectionTests(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        if cls is AutomaticSelectionTests:
+            _ensure_fork_pool()
+
+    def run(self, result=None):
+        replayed = _replay_fork_result(self, result)
+        if replayed is not None:
+            return replayed
+        return super().run(result)
+
     def remote_default(self, repo, remote="origin"):
         subprocess.run(["git", "-C", str(repo), "update-ref",
                         f"refs/remotes/{remote}/main", "HEAD"], check=True)
         subprocess.run(["git", "-C", str(repo), "symbolic-ref",
                         f"refs/remotes/{remote}/HEAD", f"refs/remotes/{remote}/main"], check=True)
 
+    @_fork_case("AutomaticSelectionTests")
     def test_prefers_upstream_default_and_falls_back_to_origin(self):
         with repo_fixture() as repo:
             self.remote_default(repo)
@@ -599,6 +965,7 @@ class AutomaticSelectionTests(unittest.TestCase):
             self.remote_default(repo, "upstream")
             self.assertEqual(verify.automatic_scope(repo, {})["base_ref"], "refs/remotes/upstream/main")
 
+    @_fork_case("AutomaticSelectionTests")
     def test_missing_base_and_ci_use_full_static_recipe(self):
         with repo_fixture() as repo:
             self.assertEqual(verify.automatic_scope(repo, {})["mode"], "full_fallback")
@@ -607,6 +974,7 @@ class AutomaticSelectionTests(unittest.TestCase):
                 self.assertEqual(verify.automatic_scope(repo, env)["mode"], "ci_full")
             self.assertEqual(verify.automatic_scope(repo, {"CI": "false"})["mode"], "affected")
 
+    @_fork_case("AutomaticSelectionTests")
     def test_a_feat_cmux_next_branch_diffs_against_feat_cmux_next(self):
         # feat-cmux-next split from main long ago: main's merge base with a feat-cmux-next branch is
         # that old split, so every check (and every unrelated base failure) ran on a one-file change.
@@ -635,12 +1003,14 @@ class AutomaticSelectionTests(unittest.TestCase):
             commit("main-change.txt")
             self.assertEqual(verify.automatic_scope(repo, {})["base_ref"], "refs/remotes/origin/main")
 
+    @_fork_case("AutomaticSelectionTests")
     def test_stale_remote_default_uses_full_recipe(self):
         with repo_fixture() as repo:
             subprocess.run(["git", "-C", str(repo), "symbolic-ref",
                             "refs/remotes/origin/HEAD", "refs/remotes/origin/missing"], check=True)
             self.assertEqual(verify.automatic_scope(repo, {})["mode"], "full_fallback")
 
+    @_fork_case("AutomaticSelectionTests")
     def test_plain_command_selects_branch_edits_and_reports_base(self):
         with repo_fixture() as repo:
             (repo / "scripts/lint-feature-flags.py").write_text("print('policy ok')")
@@ -658,6 +1028,7 @@ class AutomaticSelectionTests(unittest.TestCase):
             self.assertEqual(executions["feature-flags"]["status"], "passed")
             self.assertEqual(executions["swift-syntax"]["status"], "skipped")
 
+    @_fork_case("AutomaticSelectionTests")
     def test_plain_preview_selects_swift_without_running_compiler(self):
         with repo_fixture() as repo:
             self.remote_default(repo)
@@ -670,6 +1041,7 @@ class AutomaticSelectionTests(unittest.TestCase):
             self.assertIn("swift-syntax", result.stdout)
             self.assertNotIn("RUN ", result.stdout)
 
+    @_fork_case("AutomaticSelectionTests")
     def test_preview_respects_explicit_check_and_swift_file_selection(self):
         with repo_fixture() as repo:
             self.remote_default(repo)
@@ -680,6 +1052,7 @@ class AutomaticSelectionTests(unittest.TestCase):
             self.assertNotIn("xcstrings:", result.stdout)
             self.assertNotIn("RUN ", result.stdout)
 
+    @_fork_case("AutomaticSelectionTests")
     def test_all_and_ci_preserve_full_recipe_and_explicit_selection_wins(self):
         with repo_fixture() as repo:
             self.remote_default(repo)
@@ -694,6 +1067,9 @@ class AutomaticSelectionTests(unittest.TestCase):
             self.assertEqual(result.returncode, 2)
             result = cli(repo, "--only", "feature-flags", "--receipt", "-")
             self.assertNotIn("automatic_selection", json.loads(result.stdout)["evidence"])
+
+
+_FORK_CLASSES.update({"PreflightTests": PreflightTests, "SwiftSyntaxTests": SwiftSyntaxTests, "SwiftSelectionTests": SwiftSelectionTests, "AffectedChecksTests": AffectedChecksTests, "AutomaticSelectionTests": AutomaticSelectionTests})
 
 
 if __name__ == "__main__":

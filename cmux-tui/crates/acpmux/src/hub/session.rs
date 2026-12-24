@@ -7,33 +7,15 @@ mod meta_cell;
 pub(super) use meta_cell::MetaCell;
 #[path = "short_text.rs"]
 mod short_text;
+use super::steer_end::SteerNow;
 pub(crate) use short_text::short_text;
-
-/// The steers of a session's running turn that Send now can hurry (`Session::steer_now`).
-#[derive(Default)]
-pub(super) struct SteerNow {
-    /// Sent to the agent and not answered yet: it reads them when its current step ends. Each
-    /// with the person who sent it (`author.rs`), `None` for the owner.
-    pub(super) waiting: std::collections::HashMap<String, Option<String>>,
-    /// Queued prompts sent now: their steer stops the agent's current step.
-    pub(super) step: std::collections::HashSet<String>,
-    /// What each steer of `waiting` is, by prompt id: the turn it starts when its agent reads
-    /// it after the turn it was steered into ended (`carried_turn.rs`).
-    pub(super) sent: std::collections::HashMap<String, super::carried_turn::SteerSent>,
-    /// The turns the agent's latest carries started, newest last, by the carry's number: a
-    /// steer it reads in one names it (`carried_turn.rs`).
-    pub(super) carries: std::collections::VecDeque<(u64, String)>,
-    /// Each carried turn after the turn it took the place of (from, to), newest last: a Stop
-    /// that saw the turn before still stops the one its agent runs now (`cancel.rs`).
-    pub(super) successors: std::collections::VecDeque<(String, String)>,
-}
 
 pub struct Session {
     pub id: String,
+    pub(crate) id_shared: SharedSessionId,
     pub(super) meta: MetaCell,
     pub(super) child: Mutex<Option<Arc<ChildAgent>>>,
-    /// Held while a child is spawned and initialized, so concurrent
-    /// requests for a stopped session start one agent, not several.
+    /// Held while a child spawns/initializes so concurrent requests start one agent.
     pub(super) spawn_lock: Arc<Mutex<()>>,
     pub(super) fork_lock: Mutex<()>,
     /// Serializes close/purge with transfer retirement before an ID can be reused.
@@ -58,6 +40,9 @@ pub struct Session {
     /// message acceptance/recovery touches this, never streamed tokens.
     /// Dedupe key is message id plus the target session for sender copies.
     pub(super) message_ids: StdMutex<Option<std::collections::HashSet<String>>>,
+    /// Prompt and inbox records joined by their prompt, digest, and turn ids. Loaded once from
+    /// the journal so resend dedupe never rescans cold segments.
+    pub(super) prompt_index: StdMutex<Option<super::prompt_dedupe_index::PromptDedupeIndex>>,
     /// Tool output snapshots held back from the log while a newer one may replace them
     /// (`store/deferred.rs`); taken only under `append_lock`.
     pub(super) log_deferral: StdMutex<crate::store::Deferral>,
@@ -138,7 +123,7 @@ pub struct Session {
     /// Records kept while a restore owned this chat that the store refused when it ended: they
     /// go in first, in order, at the next append (`restore_writer.rs`). Taken under
     /// `append_lock`.
-    pub(super) unparked: StdMutex<Vec<super::restore_writer::Parked>>,
+    pub(super) unparked: StdMutex<std::collections::VecDeque<super::restore_writer::Parked>>,
     /// Records kept here that a drain stored in the journal before a flush of it succeeded:
     /// every write of the kept list on disk holds them until one does, or a crash could lose a
     /// record from both (review of #37284 at 23e76b07, F1). Taken under `append_lock`.
@@ -247,6 +232,10 @@ pub struct Session {
     /// onto another harness says it was forked from the chat (`fork.rs` `Retarget`). Taken with
     /// `rehydrate`.
     pub(super) rehydrate_note: StdMutex<Option<String>>,
+    /// The Claude store (CLAUDE_CONFIG_DIR) its running Claude keeps the
+    /// conversation in, from its start: each turn's end keeps the transcript
+    /// from there (`claude_keep.rs`). None while no Claude runs it.
+    pub(super) claude_store: StdMutex<Option<std::path::PathBuf>>,
     /// The agent's context was emptied (`/clear`, `/compact`): its next
     /// prompt is told every forum rule again (`hub/forum.rs`).
     pub(super) forum_retell: AtomicBool,
@@ -364,9 +353,9 @@ pub struct Session {
     /// How many times the chat was stopped (`kill`). A start reads it when its request came
     /// (`Hub::child_for_since`); a stop since then ends that start and keeps the chat closed.
     pub(super) stops: AtomicU64,
-    /// How many times its turn was stopped (`cancel.rs`): a prompt whose model-sized copies were
-    /// made meanwhile is not written (`turns.rs`).
+    /// The Stop count fences prompt writes. Scopes protect unrelated turns' delayed steers.
     pub(super) cancels: AtomicU64,
+    pub(super) cancel_scopes: super::cancel::CancelScopes,
     /// Woken by a Stop of its turn and a stop of the chat: a prompt whose agent start waits to be
     /// tried again (`start_retry.rs`) ends that wait at once.
     pub(super) start_retry_wake: Notify,
@@ -378,6 +367,11 @@ pub struct Session {
     /// The turn id whose forced cancellation was already published. A second
     /// Stop for the same turn must not publish another forced answer.
     pub(super) cancel_forced_turn: StdMutex<Option<String>>,
+    /// The turn a stall ends and how long its model was silent, recorded before its agent gets
+    /// the cancel (`stalled_turn.rs`): the agent's own `cancelled` answer to that cancel can end
+    /// the turn before the stall's forced answer does, and is then still the stall's end
+    /// (`turns/finish.rs`).
+    pub(super) stalled_cut: StdMutex<Option<(String, u64)>>,
     /// The turn whose own prompt is not handed to its agent yet, and whether a Stop fenced it
     /// meanwhile (`cancel.rs`). A fenced prompt is never written (`steer_end.rs`), so its Stop
     /// sends the agent no `session/cancel`: with no prompt of the turn to stop, a harness could
@@ -398,12 +392,17 @@ pub struct Session {
     /// separate from `cancel_forced_turn`: several prompt waiters can observe
     /// the same forced answer, but only one may append the result.
     pub(super) cancel_forced_result_turn: StdMutex<Option<String>>,
-    /// The turn a Stop is stopping and has not ended yet (`cancel.rs`): the row reads
-    /// `stopping` until it ends, never ended while its agent still works on it.
+    /// The turn a Stop is stopping (`cancel.rs`): reads `stopping` until it ends.
     pub(super) stopping: StdMutex<Option<String>>,
-    /// The turn whose agent acpmux ended because it went on working after Stop (`cancel.rs`):
-    /// that turn's prompt, failing as its process ends, answers as the forced cancel.
+    /// What the first Stop delivered for the stopping turn (`cancel.rs`).
+    pub(super) cancel_delivered: StdMutex<Option<super::cancel::CancelDelivered>>,
+    /// Turn whose agent acpmux restarted after Stop (`cancel.rs`): answers as forced cancel.
     pub(super) stop_restart: StdMutex<Option<String>>,
+    /// Who asked to stop the running turn, by its turn id (`stop_cause.rs`): its cancelled
+    /// `turn_result` names it as `stopCause`, so the chat says "You stopped" only for the person.
+    pub(super) stop_cause: StdMutex<Option<(String, super::stop_cause::StopCause)>>,
+    /// An accepted correction may still be copying files when finish takes the cause.
+    pub(super) last_text_yield: StdMutex<Option<String>>,
     /// The generation of the agent a Stop ended that way: what it still had in flight is
     /// not the next turn's (`permissions.rs` inbound loop). 0: none.
     pub(super) stopped_agent: AtomicU64,
@@ -502,6 +501,9 @@ pub struct Session {
     /// The seq of the last record that shows the agent doing work: a tool call that is not
     /// messaging, or a file write (`agent_pairs.rs` `progress_record`). 0: none since load.
     pub(super) last_progress: AtomicU64,
+    /// Unix milliseconds of the last record that shows the agent doing work. 0 means that this
+    /// session has not emitted a progress record since it was loaded.
+    pub(super) last_progress_at: AtomicU64,
     /// How many signs of its model at work the agent sent (what it says or does, its
     /// requests, its harness's model lines; not its own bookkeeping, `tap.rs`
     /// `from_the_model`); a turn that hears none is silent (`silent_turn.rs`).
@@ -526,11 +528,19 @@ pub struct Session {
     /// The running turn's tool calls that have not ended (`stalled_turn.rs`): a turn quiet
     /// inside one gets longer before it counts as stalled.
     pub(super) open_tools: StdMutex<std::collections::HashSet<String>>,
+    /// Live tool transitions between the adoption snapshot and activating
+    /// the ordinary stalled-turn and activity trackers.
+    pub(super) restoring_tools: StdMutex<Option<super::hosts::ToolGap>>,
     /// The session's own tool calls whose live updates logged no end, bounded (`hub/tap.rs`): a
     /// load's replay of one's end is the only replayed record kept of a tool call
     /// (`unread_records.rs`), as a cut turn's continuation counts it ended (`restart_resume.rs`).
     /// Unlike [`Self::open_tools`], a new agent for the turn keeps them.
-    pub(super) unclosed_tools: StdMutex<std::collections::HashSet<String>>,
+    /// The value is the sequence just before the latest live update. A text
+    /// interrupt waits for this turn's commands, not a prior cut turn's.
+    pub(super) unclosed_tools: StdMutex<std::collections::HashMap<String, u64>>,
+    /// A completed replay with a gap in the previous journal. Only a
+    /// new prompt on this child generation may yield after this revision.
+    pub(super) interrupt_after: StdMutex<Option<(u64, u64)>>,
     /// What the running load replayed of the conversation's past, while a load collects it
     /// (`load_history.rs` `collect`): the log keeps none of it (`unread_records.rs`). None when
     /// no load collects.
@@ -559,6 +569,9 @@ pub struct Session {
     /// The turn a forced retry end is scheduled for (`turn_retry.rs`: a refused sign-in, a route
     /// that never answered): its later retries schedule no second end.
     pub(super) sign_in_refused_turn: StdMutex<Option<String>>,
+    /// Why acpmux, not the person, ended the last turn, until the next prompt says it
+    /// (`cut_cause.rs`).
+    pub(super) cut_cause: StdMutex<Option<String>>,
     /// The running turn's prompt line until Claude Code starts it (`queued_turn.rs`).
     pub(super) queued_prompt: StdMutex<super::queued_turn::QueuedPrompt>,
     /// Unix ms of the agent's last sign of its model at work (as `heard`); 0: none since load.
@@ -796,10 +809,9 @@ impl Session {
         self.ownership_epoch_valid.store(false, Ordering::SeqCst);
     }
 
-    /// Transfer ownership to a new daemon incarnation. Epoch zero is the legacy value; every
-    /// move gets a strictly larger value, including a move retried after an abort.
+    /// Transfer ownership to a new daemon incarnation, serialized under `append_lock`.
     pub(super) fn bump_ownership_epoch(&self) -> u64 {
-        self.ownership_epoch.fetch_add(1, Ordering::SeqCst) + 1
+        super::migration_fence::bump_session_epoch_locked(self).unwrap_or(u64::MAX)
     }
 
     /// Restore an epoch observed in the durable transfer log without ever moving it backwards.
@@ -934,7 +946,7 @@ impl Session {
     pub(crate) fn has_pending_permissions(&self) -> bool {
         !self.permissions.lock().unwrap_or_else(|e| e.into_inner()).pending.is_empty()
     }
-    pub(super) fn status(&self) -> SessionStatus {
+    pub(crate) fn status(&self) -> SessionStatus {
         self.meta.lock().unwrap().status
     }
 }
@@ -991,106 +1003,9 @@ fn preview_head(s: &str, max: usize) -> &str {
     head
 }
 
-/// The person's text of a prompt: its text blocks, without the hidden context acpmux added
-/// (`prompt_context.rs`).
-pub(crate) fn prompt_text(blocks: &[Value]) -> String {
-    prompt_text_parts(blocks).0
-}
-
-/// The text `prompt_text` records of `blocks`, and the `{start, end}` range of each text
-/// block the composer marked pasted (`_meta.cmux.pasted`) in it, in UTF-16 code units so a
-/// client's `text.slice(start, end)` reads the paste. Both come from this one walk, so the
-/// ranges always match the text.
-pub(crate) fn prompt_text_parts(blocks: &[Value]) -> (String, Vec<Value>) {
-    let (mut text, mut units, mut pasted) = (String::new(), 0usize, Vec::new());
-    let parts = blocks
-        .iter()
-        .filter(|b| !crate::prompt_context::is_context(b))
-        .filter_map(|b| b.get("text").and_then(Value::as_str).map(|t| (b, t)));
-    for (i, (block, part)) in parts.enumerate() {
-        if i > 0 {
-            text.push('\n');
-            units += 1;
-        }
-        let start = units;
-        text.push_str(part);
-        units += part.encode_utf16().count();
-        if block.pointer("/_meta/cmux/pasted").and_then(Value::as_bool) == Some(true) {
-            let mut range = serde_json::Map::new();
-            range.insert("start".into(), json!(start));
-            range.insert("end".into(), json!(units));
-            // A paste that reads as another agent's output names it (`agent_text.rs`), so a
-            // client draws it as that agent's, never as the person's words.
-            let found = crate::agent_text::detect(part);
-            if found.agent() {
-                range.insert("agent".into(), agent_mark(&found));
-            }
-            pasted.push(Value::Object(range));
-        }
-    }
-    (text, pasted)
-}
-
-/// `{from?, signals}`: what [`crate::agent_text::detect`] found, as a record names it.
-fn agent_mark(found: &crate::agent_text::Detected) -> Value {
-    let mut mark = serde_json::Map::new();
-    mark.insert("signals".into(), json!(found.signals));
-    if let Some(from) = &found.from {
-        mark.insert("from".into(), json!(from));
-    }
-    Value::Object(mark)
-}
-
-/// `agentText` of a prompt record: what reads as another agent's output in the typed (unmarked)
-/// text of `blocks`, the first block that does; `None` when none does. The text itself is the
-/// person's to say: a client notes it beside their bubble, never as their words alone.
-fn typed_agent_text(blocks: &[Value]) -> Option<Value> {
-    blocks
-        .iter()
-        .filter(|b| !crate::prompt_context::is_context(b))
-        .filter(|b| b.pointer("/_meta/cmux/pasted").and_then(Value::as_bool) != Some(true))
-        .filter_map(|b| b.get("text").and_then(Value::as_str))
-        .map(crate::agent_text::detect)
-        .find(crate::agent_text::Detected::agent)
-        .map(|found| agent_mark(&found))
-}
-
-/// Adds `pasted` (the ranges of `blocks`' pasted text, `prompt_text_parts`) to the prompt
-/// record `msg`, whose `text` is `prompt_text(blocks)`, and `agentText` when its typed text
-/// reads as another agent's output (`typed_agent_text`); none when nothing was pasted, or
-/// when `msg` records some other text the ranges would not fit.
-pub(crate) fn mark_pasted(msg: &mut Value, blocks: &[Value]) {
-    let (text, pasted) = prompt_text_parts(blocks);
-    if msg.get("text").and_then(Value::as_str) != Some(text.as_str()) {
-        return;
-    }
-    if !pasted.is_empty() {
-        msg["pasted"] = Value::Array(pasted);
-    }
-    // Only the person's own prompt: another agent's carries its sender (an agent kind of
-    // `_meta.provenance`, `fromAgent`). A client draws `agentText` only on the person's bubble.
-    // A person's own prompt with provenance (`person_message`, multiplayer) is still theirs.
-    // A prompt the daemon made from no person (an unverified client's, a suggested task's
-    // result, a fan-in or inbox digest) already names where it came from: no note either.
-    let provenance = msg.pointer("/_meta/provenance");
-    let synthetic =
-        provenance.and_then(|p| p.get("kind")).and_then(Value::as_str).is_some_and(|kind| {
-            [
-                crate::prompt_provenance::UNVERIFIED_KIND,
-                "offer_result",
-                super::digest::DIGEST_KIND,
-                super::digest::inbox_digest::KIND,
-            ]
-            .contains(&kind)
-        });
-    let agents = synthetic || super::digest::agent_sender(provenance, None).is_some();
-    if !agents
-        && msg.get("fromAgent").is_none()
-        && let Some(agent) = typed_agent_text(blocks)
-    {
-        msg["agentText"] = agent;
-    }
-}
+#[path = "session_prompt.rs"]
+mod prompt;
+pub(crate) use prompt::{mark_pasted, prompt_text};
 
 /// What acpmux last set on a session (`Session::applied`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

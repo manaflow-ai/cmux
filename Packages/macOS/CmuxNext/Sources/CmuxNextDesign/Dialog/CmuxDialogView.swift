@@ -1,5 +1,5 @@
 public import AppKit
-public import CmuxNextDesignTokens
+import CmuxNextDesignTokens
 
 /// The one cmux dialog card, drawn by AppKit (dialogs are native chrome: plans/cmux-next/language-layers.md).
 /// The icon leads at the left (the spec's, else the app's for a cmux dialog; a web page's dialog, which names
@@ -44,7 +44,6 @@ public final class CmuxDialogView: NSView, CmuxDialogRendering {
         setAccessibilityModal(true)
         identifier = NSUserInterfaceItemIdentifier(spec.identifier ?? "cmux.dialog")
     }
-
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") } // crash-allow: never decoded from a nib
 
@@ -363,14 +362,16 @@ public final class CmuxDialogView: NSView, CmuxDialogRendering {
     /// The lines; a long message (an import preview) scrolls in a box of bounded height, so the buttons stay on screen.
     private func linesView(width: CGFloat) -> NSView {
         // A floating prompt's later lines (a note under the question) are quieter: caption, tertiary.
-        let lines = NSStackView(views: spec.lines.enumerated().map { index, line in
+        let labels = spec.lines.enumerated().map { index, line in
             overApps && index > 0
                 ? label(line, font: Typography.cardCaption, role: .tertiary, width: width)
                 : label(line, font: Typography.cardMessage, role: .secondary, width: width)
-        })
+        }
+        let lines = NSStackView(views: labels)
         lines.orientation = .vertical
         lines.alignment = .leading
-        lines.spacing = Metrics.space2
+        // Each line is its own paragraph: a gap of 8 pt reads as a break, 4 pt ran them into one block.
+        lines.spacing = Metrics.space4
         lines.translatesAutoresizingMaskIntoConstraints = false
         guard spec.lines.count > CmuxDialogMetrics.scrollingLineCount
             || spec.lines.reduce(0, { $0 + $1.count }) > CmuxDialogMetrics.scrollingCharacterCount else { return lines }
@@ -388,7 +389,7 @@ public final class CmuxDialogView: NSView, CmuxDialogRendering {
             lines.topAnchor.constraint(equalTo: clip.topAnchor),
             lines.widthAnchor.constraint(equalToConstant: width),
             scroll.widthAnchor.constraint(equalToConstant: width),
-            scroll.heightAnchor.constraint(lessThanOrEqualToConstant: Self.cutHeight(Typography.cardMessage, spacing: lines.spacing)),
+            scroll.heightAnchor.constraint(lessThanOrEqualToConstant: Self.cutHeight(labels, spacing: lines.spacing)),
             fit,
         ])
         return scroll

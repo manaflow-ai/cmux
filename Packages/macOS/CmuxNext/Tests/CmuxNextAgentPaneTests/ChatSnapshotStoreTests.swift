@@ -257,7 +257,7 @@ struct ChatSnapshotStoreTests {
             try await put(["v": .number(1), "html": .string("<main>a</main>"), "draft": .string("half a \"thought\"\n\nmore")])
             #expect(await Self.served(resources)?.hasSuffix(";self.__cmuxRestoredChat=\"s-9\"" + tail) == true)
             try await put(["miss": .string("too large"), "draft": .string("half a \"thought\"\n\nmore")])
-            #expect(await Self.served(resources) == "self.__cmuxChatSnapshot=null;self.__cmuxChatSnapshotWhy=\"none: too large\";self.__cmuxChatSnapshotTheme=\"\";self.__cmuxRestoredChat=\"s-9\"" + tail)
+            #expect(await Self.served(resources) == "self.__cmuxChatSnapshot=null;self.__cmuxChatSnapshotWhy=\"none: too large\";self.__cmuxChatSnapshotTheme=\"\";self.__cmuxChatSnapshotAgentTheme=null;self.__cmuxRestoredChat=\"s-9\"" + tail)
             #expect(try await Self.get("s-9") == .null)
             try await put(["miss": .string("too large"), "draft": .string(String(repeating: "x", count: AgentPaneChatSnapshots.draftMaxUnits + 1))])
             #expect(await Self.served(resources)?.contains("__cmuxRestoredDraft") == false)
@@ -305,5 +305,53 @@ struct ChatSnapshotStoreTests {
         #expect(AgentPageOps.method(for: "cmux.agent.chat.snapshot.put") == "chat.snapshot.put")
         #expect(AgentPageOps.method(for: "cmux.agent.chat.snapshot.get") == "chat.snapshot.get")
         #expect(PageDescriptor.agent.dynamicPrefixes.contains("__snapshot"))
+    }
+
+    /// A chat's retained tail is served inline inside `__snapshot/chat.js` alongside its HTML copy so
+    /// React hydrates on render 1 without a `chat.tail.get` IPC round trip, while incognito and signed-out
+    /// pages never receive any retained tail.
+    @Test func theDocumentIncludesTheRetainedTailInlineAndExcludesIncognitoAndSignOut() async throws {
+        try await Self.withDisk { disk in
+            let tail: JSONValue = .object([
+                "events": .array([.object(["seq": .number(1), "record": .object(["type": .string("user_message")])])]),
+                "summary": .object(["sessionId": .string("s-tail"), "status": .string("idle")]),
+            ])
+            AgentPaneTailCache.shared.remember(tail, for: "s-tail")
+            defer { AgentPaneTailCache.shared.remember(nil, for: "s-tail") }
+            try await Self.put("s-tail", html: "<main>with-tail</main>")
+            await disk.settled()
+
+            let url = URL(string: "cmux-page://cmux.agent/__snapshot/chat.js")!
+            let request = PageResourceRequest(prefix: "__snapshot", path: ["chat.js"], url: url)
+
+            // 1. Parallel read-ahead answers synchronously via readyResource with both copy and inline tail.
+            let readyResources = AgentPageResources(session: { "s-tail" }, allowed: { true })
+            await readyResources.readAhead()
+            let ready = try #require(readyResources.readyResource(for: request))
+            let readyScript = try #require(String(data: ready.data, encoding: .utf8))
+            #expect(readyScript.contains("<main>with-tail</main>"))
+            #expect(readyScript.contains(";self.__cmuxRestoredTail={"))
+            #expect(readyScript.contains("\"user_message\""))
+
+            // 2. Async rangedResource also serves the inline tail.
+            let asyncResources = AgentPageResources(session: { "s-tail" }, allowed: { true })
+            let asyncScript = try #require(await Self.served(asyncResources))
+            #expect(asyncScript.contains(";self.__cmuxRestoredTail={"))
+
+            // 3. Incognito pages never receive the inline tail.
+            let incognito = AgentPageResources(session: { "s-tail" }, allowed: { false })
+            let incognitoReady = try #require(incognito.readyResource(for: request))
+            let incognitoScript = try #require(String(data: incognitoReady.data, encoding: .utf8))
+            #expect(!incognitoScript.contains("__cmuxRestoredTail"))
+
+            // 4. Sign-out drops any prefetched inline tail.
+            let signedOut = AgentPageResources(session: { "s-tail" }, allowed: { true })
+            await signedOut.readAhead()
+            AgentPaneTailCache.shared.clear()
+            await disk.settled()
+            let clearedReady = try #require(signedOut.readyResource(for: request))
+            let clearedScript = try #require(String(data: clearedReady.data, encoding: .utf8))
+            #expect(!clearedScript.contains("__cmuxRestoredTail"))
+        }
     }
 }

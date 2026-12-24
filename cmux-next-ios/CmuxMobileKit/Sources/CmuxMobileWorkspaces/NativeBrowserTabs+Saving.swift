@@ -5,7 +5,7 @@ import Foundation
 /// rows that changed, off the main thread, no more often than the disk's pace.
 extension NativeBrowserTabs {
     private var hasUnsaved: Bool {
-        !entries.changed.isEmpty || !placed.changed.isEmpty || !unsavedMacs.isEmpty
+        !entries.changed.isEmpty || !placed.changed.isEmpty || !unsavedMacs.isEmpty || !chosen.changed.isEmpty || placedUnderUnsaved
     }
 
     /// Something kept between launches may have changed. With a pace, the first change is written
@@ -49,6 +49,11 @@ extension NativeBrowserTabs {
         }
         changes.macs = Array(unsavedMacs)
         unsavedMacs = []
+        for key in chosen.takeChanged() {
+            if let target = chosen[key] { changes.chosen.append((key, target)) } else { changes.chosenGone.append(key) }
+        }
+        if placedUnderUnsaved { changes.placedUnder = placedUnder }
+        placedUnderUnsaved = false
         return changes
     }
 
@@ -64,6 +69,8 @@ extension NativeBrowserTabs {
             entries.setChanged(changes.entries.map { $0.key } + changes.entriesGone)
             placed.setChanged(changes.placed.map { $0.key } + changes.placedGone)
             unsavedMacs.formUnion(changes.macs)
+            chosen.setChanged(changes.chosen.map { $0.key } + changes.chosenGone)
+            if changes.placedUnder != nil { placedUnderUnsaved = true }
         case .lost:
             setAllUnsaved()
         }
@@ -74,6 +81,8 @@ extension NativeBrowserTabs {
         entries.setAllChanged()
         placed.setAllChanged()
         unsavedMacs.formUnion(seededMacs)
+        chosen.setAllChanged()
+        placedUnderUnsaved = placedUnder != nil
     }
 
     /// The app goes to the background: what is not written yet is written now, not after the pace.

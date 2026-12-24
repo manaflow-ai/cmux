@@ -135,8 +135,8 @@ public final class SystemNowPlaying: NowPlayingSource {
             // A seek while a press waits shows where it went, still as pressed.
             if pending != nil { pending?.position = seconds; pending?.date = Date() }
             adapter.send(.seek(seconds))
-        // Another app's video floats in that app.
-        case .pictureInPicture: break
+        // Another app's video floats in that app and has no cmux tab to reveal.
+        case .pictureInPicture, .reveal: break
         }
     }
 
@@ -195,11 +195,11 @@ public final class SystemNowPlaying: NowPlayingSource {
         }
     }
 
-    /// The image drawn into a `side`-pixel square, as PNG. ImageIO and Core Graphics, so it runs
-    /// on any thread.
+    /// The image drawn into a `side`-pixel square, as PNG. Downsamples oversized artwork through
+    /// ImageIO before drawing so large album covers never allocate full-resolution bitmaps.
     nonisolated static func png(_ data: Data, side: Int) -> Data? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+        guard side > 0, let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = decodedArtwork(from: source, targetSide: side),
               let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
                                       space: CGColorSpaceCreateDeviceRGB(),
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
@@ -210,5 +210,23 @@ public final class SystemNowPlaying: NowPlayingSource {
         guard let destination = CGImageDestinationCreateWithData(out, UTType.png.identifier as CFString, 1, nil) else { return nil }
         CGImageDestinationAddImage(destination, scaled, nil)
         return CGImageDestinationFinalize(destination) ? out as Data : nil
+    }
+
+    private nonisolated static func decodedArtwork(from source: CGImageSource, targetSide: Int) -> CGImage? {
+        if let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+           let width = properties[kCGImagePropertyPixelWidth] as? Int,
+           let height = properties[kCGImagePropertyPixelHeight] as? Int,
+           width > targetSide, height > targetSide {
+            let maxSide = Int(ceil(Double(targetSide) * Double(max(width, height)) / Double(min(width, height))))
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: maxSide,
+            ]
+            if let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
+                return thumbnail
+            }
+        }
+        return CGImageSourceCreateImageAtIndex(source, 0, nil)
     }
 }

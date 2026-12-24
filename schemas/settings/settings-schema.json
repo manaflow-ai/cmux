@@ -10,6 +10,16 @@
         ],
         "groups" : [
           {
+            "key" : "general.0",
+            "rows" : [
+              "tabs.newTabTemplate"
+            ],
+            "title" : {
+              "key" : "settings.pageGroup.workflow",
+              "text" : "Workflow"
+            }
+          },
+          {
             "key" : "settings.group.language",
             "rows" : [
               "app.language"
@@ -125,7 +135,8 @@
           {
             "key" : "settings.group.announcements",
             "rows" : [
-              "announcements.enabled"
+              "announcements.enabled",
+              "updates.showFeatureTips"
             ],
             "title" : {
               "key" : "settings.group.announcements",
@@ -196,7 +207,6 @@
               "updates.daemon",
               "updates.liveWebReload",
               "updates.showWhatsNew",
-              "updates.showFeatureTips",
               "updates.checkExtensions"
             ],
             "title" : {
@@ -461,6 +471,7 @@
             "key" : "settings.group.appTheme",
             "rows" : [
               "appearance.mode",
+              "app.appIcon",
               "appearance.theme",
               "appearance.appTheme",
               "appearance.themeEdits",
@@ -1466,7 +1477,8 @@
               "agentPane.display.font.size",
               "agentPane.display.font.lineHeight",
               "agentPane.display.code.family",
-              "agentPane.display.code.scale"
+              "agentPane.display.code.scale",
+              "agentPane.display.code.harmonizedColor"
             ],
             "title" : {
               "key" : "settings.pageGroup.chatText",
@@ -1798,6 +1810,7 @@
             "key" : "settings.group.chiefChat",
             "rows" : [
               "home.chiefBubbleStyle",
+              "home.chiefZoom",
               "home.feedInChief",
               "home.bubbleColors.sent",
               "home.bubbleColors.sentText",
@@ -1950,7 +1963,7 @@
         "symbol" : "folder",
         "title" : {
           "key" : "settings.category.projects",
-          "text" : "Projects & Setup"
+          "text" : "Environments"
         },
         "trail" : [
 
@@ -2353,7 +2366,6 @@
           {
             "key" : "newTab.0",
             "rows" : [
-              "tabs.newTabTemplate",
               "tabs.newTabClock.show",
               "tabs.newTabClock.font",
               "tabs.newTabClock.weight",
@@ -2501,7 +2513,7 @@
           "text" : "Extensions"
         },
         "trail" : [
-
+          "helperApps"
         ]
       },
       {
@@ -2555,10 +2567,49 @@
 
         ],
         "aliases" : [
-
+          "development"
         ],
         "groups" : [
-
+          {
+            "key" : "settings.group.internalDeveloperMode",
+            "rows" : [
+              "app.internalDeveloperMode"
+            ],
+            "title" : {
+              "key" : "settings.group.internalDeveloperMode",
+              "text" : "Internal Developer Mode"
+            }
+          },
+          {
+            "key" : "settings.group.pointAtElement",
+            "rows" : [
+              "developerTools.pointAtElement"
+            ],
+            "title" : {
+              "key" : "settings.group.pointAtElement",
+              "text" : "UI Inspection"
+            }
+          },
+          {
+            "key" : "settings.group.macScreen",
+            "rows" : [
+              "macScreen.debug.relayOnly"
+            ],
+            "title" : {
+              "key" : "settings.group.macScreen",
+              "text" : "Mac Screen"
+            }
+          },
+          {
+            "key" : "settings.group.deviceHub",
+            "rows" : [
+              "deviceHub.url"
+            ],
+            "title" : {
+              "key" : "settings.group.deviceHub",
+              "text" : "Device Hub"
+            }
+          }
         ],
         "id" : "developer",
         "lead" : [
@@ -2659,6 +2710,16 @@
             }
           },
           {
+            "key" : "settings.group.helpers",
+            "rows" : [
+              "helpers.allowedSources"
+            ],
+            "title" : {
+              "key" : "settings.group.helpers",
+              "text" : "Helpers"
+            }
+          },
+          {
             "key" : "settings.group.sshLinks",
             "rows" : [
               "ssh.linkAllowedHosts"
@@ -2740,7 +2801,6 @@
               "labs.previousBuild",
               "labs.autoCloud",
               "labs.teamCompute",
-              "labs.hostsSidebar",
               "labs.connectionsUpcoming"
             ],
             "title" : {
@@ -2767,6 +2827,7 @@
             "rows" : [
               "experiments.lookDescriptions",
               "experiments.forumCallCard",
+              "experiments.jumpUp",
               "experiments.findGlass",
               "experiments.terminalHistoryFind",
               "experiments.cloudToggle",
@@ -2779,7 +2840,8 @@
               "experiments.feed",
               "experiments.cloudDiskBar",
               "experiments.browserProfileCard",
-              "experiments.appStoreFeatures"
+              "experiments.appStoreFeatures",
+              "experiments.fileLanguageIcons"
             ],
             "title" : {
               "key" : "settings.group.experiments",
@@ -2854,59 +2916,6 @@
         "title" : {
           "key" : "settings.category.experimental",
           "text" : "Experimental"
-        },
-        "trail" : [
-
-        ]
-      },
-      {
-        "actions" : [
-
-        ],
-        "aliases" : [
-          "development"
-        ],
-        "dev_only" : true,
-        "groups" : [
-          {
-            "key" : "settings.group.internalDeveloperMode",
-            "rows" : [
-              "app.internalDeveloperMode"
-            ],
-            "title" : {
-              "key" : "settings.group.internalDeveloperMode",
-              "text" : "Internal Developer Mode"
-            }
-          },
-          {
-            "key" : "settings.group.macScreen",
-            "rows" : [
-              "macScreen.debug.relayOnly"
-            ],
-            "title" : {
-              "key" : "settings.group.macScreen",
-              "text" : "Mac Screen"
-            }
-          },
-          {
-            "key" : "settings.group.deviceHub",
-            "rows" : [
-              "deviceHub.url"
-            ],
-            "title" : {
-              "key" : "settings.group.deviceHub",
-              "text" : "Device Hub"
-            }
-          }
-        ],
-        "id" : "development",
-        "lead" : [
-
-        ],
-        "symbol" : "hammer",
-        "title" : {
-          "key" : "settings.section.development",
-          "text" : "Development"
         },
         "trail" : [
 
@@ -3000,8 +3009,7 @@
           "import",
           "privacy",
           "advanced",
-          "experimental",
-          "development"
+          "experimental"
         ],
         "collapsed" : true,
         "id" : "more",
@@ -5345,7 +5353,6 @@
     {
       "accepts" : [
         "minimal",
-        "classic",
         "terminal"
       ],
       "agent_refusal" : null,
@@ -5353,22 +5360,15 @@
       "choices" : [
         {
           "title" : {
-            "key" : "settings.choice.newTabTemplateMinimal",
-            "text" : "Minimal"
+            "key" : "settings.choice.workStyleGUI",
+            "text" : "GUI"
           },
           "value" : "minimal"
         },
         {
           "title" : {
-            "key" : "settings.choice.newTabTemplateClassic",
-            "text" : "Classic"
-          },
-          "value" : "classic"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.newTabTemplateTerminal",
-            "text" : "Terminal"
+            "key" : "settings.choice.workStyleTerminals",
+            "text" : "Terminals"
           },
           "value" : "terminal"
         }
@@ -5383,22 +5383,27 @@
         "text" : "Tabs"
       },
       "help" : {
-        "key" : "settings.tabs.newTabTemplate.help",
-        "text" : "The layout of the New Tab page. Terminal opens a terminal instead."
+        "key" : "settings.tabs.workStyle.help",
+        "text" : "Choose whether ⌘N opens a New Tab page with a composer or a terminal."
       },
       "kept_on_reset_all" : false,
       "key" : "tabs.newTabTemplate",
       "keywords" : [
-        "new tab",
-        "template",
-        "layout",
-        "page",
-        "minimal",
-        "greeting",
+        "work style",
+        "workflow",
+        "gui",
+        "terminals",
+        "agents first",
+        "terminal first",
+        "agent",
         "terminal",
-        "classic",
-        "search",
-        "ask"
+        "new tab",
+        "cmd-n",
+        "new workspace",
+        "cmd-t",
+        "template",
+        "minimal",
+        "classic"
       ],
       "kind" : "choice",
       "page_hidden" : false,
@@ -5500,8 +5505,8 @@
         }
       },
       "title" : {
-        "key" : "settings.tabs.newTabTemplate",
-        "text" : "New Tab Template"
+        "key" : "settings.tabs.workStyle",
+        "text" : "Work Style"
       },
       "validation" : "portable"
     },
@@ -20326,7 +20331,7 @@
       "consumers" : [
         "cmux-next"
       ],
-      "default" : true,
+      "default" : false,
       "default_label" : null,
       "group" : {
         "key" : "settings.group.agentGuidance",
@@ -20460,7 +20465,7 @@
       "consumers" : [
         "cmux-next"
       ],
-      "default" : true,
+      "default" : false,
       "default_label" : null,
       "group" : {
         "key" : "settings.group.agentGuidance",
@@ -20594,7 +20599,7 @@
       "consumers" : [
         "cmux-next"
       ],
-      "default" : true,
+      "default" : false,
       "default_label" : null,
       "group" : {
         "key" : "settings.group.agentGuidance",
@@ -33863,6 +33868,212 @@
       "title" : {
         "key" : "settings.appearance.mode",
         "text" : "Appearance"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
+        "automatic",
+        "light",
+        "dark",
+        "mono",
+        "tinted",
+        "tintedDark",
+        "clear",
+        "clearDark"
+      ],
+      "agent_refusal" : null,
+      "agent_settable" : true,
+      "choices" : [
+        {
+          "title" : {
+            "key" : "settings.choice.appIcon.automatic",
+            "text" : "Automatic"
+          },
+          "value" : "automatic"
+        },
+        {
+          "title" : {
+            "key" : "settings.choice.appearanceMode.light",
+            "text" : "Light"
+          },
+          "value" : "light"
+        },
+        {
+          "title" : {
+            "key" : "settings.choice.appearanceMode.dark",
+            "text" : "Dark"
+          },
+          "value" : "dark"
+        },
+        {
+          "title" : {
+            "key" : "settings.choice.appIcon.mono",
+            "text" : "Mono"
+          },
+          "value" : "mono"
+        },
+        {
+          "title" : {
+            "key" : "settings.choice.appIcon.tinted",
+            "text" : "Tinted"
+          },
+          "value" : "tinted"
+        },
+        {
+          "title" : {
+            "key" : "settings.choice.appIcon.tintedDark",
+            "text" : "Tinted Dark"
+          },
+          "value" : "tintedDark"
+        },
+        {
+          "title" : {
+            "key" : "settings.choice.appIcon.clear",
+            "text" : "Clear"
+          },
+          "value" : "clear"
+        },
+        {
+          "title" : {
+            "key" : "settings.choice.appIcon.clearDark",
+            "text" : "Clear Dark"
+          },
+          "value" : "clearDark"
+        }
+      ],
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : "automatic",
+      "default_label" : null,
+      "group" : {
+        "key" : "settings.group.appTheme",
+        "text" : "App Theme"
+      },
+      "help" : {
+        "key" : "settings.app.appIcon.help",
+        "text" : "Follow macOS or choose a fixed Dock icon."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "app.appIcon",
+      "keywords" : [
+        "dock",
+        "icon",
+        "light",
+        "dark",
+        "mono",
+        "tinted",
+        "tinted dark",
+        "clear",
+        "clear dark",
+        "system"
+      ],
+      "kind" : "choice",
+      "page_hidden" : false,
+      "path" : [
+        "app",
+        "appIcon"
+      ],
+      "placeholder" : null,
+      "refuses" : [
+        "__not_a_choice__",
+        1,
+        true
+      ],
+      "section" : "appearance",
+      "summary" : {
+        "key" : "settings.app.appIcon.help",
+        "text" : "Follow macOS or choose a fixed Dock icon."
+      },
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "options",
+          "offered" : true,
+          "operations" : [
+
+          ],
+          "reason" : null,
+          "row" : "setting:app.appIcon"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.app.appIcon",
+        "text" : "App icon"
       },
       "validation" : "portable"
     },
@@ -73518,6 +73729,151 @@
     },
     {
       "accepts" : [
+        true,
+        false
+      ],
+      "agent_refusal" : null,
+      "agent_settable" : true,
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : false,
+      "default_label" : null,
+      "group" : {
+        "key" : "settings.group.agentChat",
+        "text" : "Agent Chat"
+      },
+      "help" : {
+        "key" : "settings.agentPane.display.codeHarmonizedColor.help",
+        "text" : "Tint inline code and prose hierarchy from the active theme's accent and terminal palette."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "agentPane.display.code.harmonizedColor",
+      "keywords" : [
+        "agent",
+        "chat",
+        "acp",
+        "display",
+        "reading",
+        "code",
+        "inline",
+        "color",
+        "colour",
+        "accent",
+        "harmonized",
+        "theme",
+        "palette",
+        "tint"
+      ],
+      "kind" : "toggle",
+      "page_hidden" : false,
+      "path" : [
+        "agentPane",
+        "display",
+        "code",
+        "harmonizedColor"
+      ],
+      "placeholder" : null,
+      "refuses" : [
+        "true",
+        1,
+        null
+      ],
+      "section" : "appearance",
+      "summary" : null,
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "toggle",
+          "offered" : true,
+          "operations" : [
+            "palette.toggleSetting"
+          ],
+          "reason" : null,
+          "row" : "setting:agentPane.display.code.harmonizedColor"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.agentPane.display.codeHarmonizedColor",
+        "text" : "Harmonized Code Color"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
         "push",
         "overlay",
         "inline"
@@ -92857,7 +93213,7 @@
       },
       "help" : {
         "key" : "settings.sidebar.profileMenu.style.help",
-        "text" : "What the profile button at the sidebar's foot opens: the app menu, or an account menu with your accounts and teams to switch between, then Settings, Usage, Help and Sign Out."
+        "text" : "What the profile button at the sidebar's foot opens: the app menu, or an account menu with your accounts and teams to switch between, then Settings, Help and Sign Out."
       },
       "kept_on_reset_all" : false,
       "key" : "sidebar.profileMenu.style",
@@ -92869,7 +93225,6 @@
         "switching",
         "sign out",
         "log out",
-        "usage",
         "menu",
         "claude",
         "codex"
@@ -113105,13 +113460,10 @@
 
         ],
         [
-          "devTools",
-          "theme",
           "profile",
-          "designMode",
+          "devTools",
           "downloads",
           "favorites",
-          "zoom",
           "media"
         ]
       ],
@@ -113124,13 +113476,6 @@
             "text" : "Media Controls"
           },
           "value" : "media"
-        },
-        {
-          "title" : {
-            "key" : "settings.browser.toolbarButtons.zoom",
-            "text" : "Zoom Level"
-          },
-          "value" : "zoom"
         },
         {
           "title" : {
@@ -113148,10 +113493,10 @@
         },
         {
           "title" : {
-            "key" : "settings.browser.toolbarButtons.designMode",
-            "text" : "Design Mode"
+            "key" : "settings.browser.toolbarButtons.devTools",
+            "text" : "Developer Tools"
           },
-          "value" : "designMode"
+          "value" : "devTools"
         },
         {
           "title" : {
@@ -113159,29 +113504,12 @@
             "text" : "Browser Profile"
           },
           "value" : "profile"
-        },
-        {
-          "title" : {
-            "key" : "settings.browser.toolbarButtons.theme",
-            "text" : "Browser Theme"
-          },
-          "value" : "theme"
-        },
-        {
-          "title" : {
-            "key" : "settings.browser.toolbarButtons.devTools",
-            "text" : "Developer Tools"
-          },
-          "value" : "devTools"
         }
       ],
       "consumers" : [
         "cmux-next"
       ],
       "default" : [
-        "media",
-        "zoom",
-        "downloads",
         "profile"
       ],
       "default_label" : null,
@@ -122164,6 +122492,148 @@
     },
     {
       "accepts" : [
+        0.5,
+        2,
+        1.25
+      ],
+      "agent_refusal" : null,
+      "agent_settable" : true,
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : 1,
+      "default_label" : null,
+      "group" : {
+        "key" : "settings.group.chiefChat",
+        "text" : "Chief Chat"
+      },
+      "help" : {
+        "key" : "settings.home.chiefZoom.help",
+        "text" : "The display size for the Chief chat. Cmd-0 resets it."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "home.chiefZoom",
+      "keywords" : [
+        "chief",
+        "chat",
+        "zoom",
+        "display",
+        "size"
+      ],
+      "kind" : "number",
+      "page_hidden" : false,
+      "path" : [
+        "home",
+        "chiefZoom"
+      ],
+      "placeholder" : null,
+      "range" : {
+        "max" : 2,
+        "min" : 0.5,
+        "placeholder" : 1,
+        "step" : 0.1,
+        "unit" : "fraction"
+      },
+      "refuses" : [
+        -1,
+        3.5,
+        "1"
+      ],
+      "section" : "home",
+      "summary" : null,
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "options",
+          "offered" : true,
+          "operations" : [
+
+          ],
+          "reason" : null,
+          "row" : "setting:home.chiefZoom"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.home.chiefZoom",
+        "text" : "Chief Chat Zoom"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
         true,
         false
       ],
@@ -122172,7 +122642,7 @@
       "consumers" : [
         "cmux-next"
       ],
-      "default" : true,
+      "default" : false,
       "default_label" : null,
       "group" : {
         "key" : "settings.group.chiefChat",
@@ -135419,140 +135889,6 @@
         "text" : "Labs"
       },
       "help" : {
-        "key" : "settings.labs.hostsSidebar.help",
-        "text" : "Shows your machines in the sidebar with Add Host and per-host terminal actions."
-      },
-      "kept_on_reset_all" : false,
-      "key" : "labs.hostsSidebar",
-      "keywords" : [
-        "labs",
-        "hosts",
-        "sidebar",
-        "machines",
-        "remote",
-        "add",
-        "terminal"
-      ],
-      "kind" : "toggle",
-      "page_hidden" : false,
-      "path" : [
-        "labs",
-        "hostsSidebar"
-      ],
-      "placeholder" : null,
-      "refuses" : [
-        "true",
-        1,
-        null
-      ],
-      "section" : "advanced",
-      "summary" : null,
-      "surfaces" : {
-        "cli" : {
-          "aliases" : [
-            "settings.unset"
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        },
-        "mcp" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get"
-          ],
-          "reason" : "agent_settable_false",
-          "row" : null
-        },
-        "palette" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : "toggle",
-          "offered" : true,
-          "operations" : [
-            "palette.toggleSetting"
-          ],
-          "reason" : null,
-          "row" : "setting:labs.hostsSidebar"
-        },
-        "socket" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-            "settings.unset"
-          ],
-          "app_operations" : [
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        }
-      },
-      "title" : {
-        "key" : "settings.labs.hostsSidebar",
-        "text" : "Hosts Sidebar"
-      },
-      "validation" : "portable"
-    },
-    {
-      "accepts" : [
-        true,
-        false
-      ],
-      "agent_refusal" : "userOnly",
-      "agent_settable" : false,
-      "consumers" : [
-        "cmux-next"
-      ],
-      "default" : false,
-      "default_label" : null,
-      "group" : {
-        "key" : "settings.group.labs",
-        "text" : "Labs"
-      },
-      "help" : {
         "key" : "settings.labs.connectionsUpcoming.help",
         "text" : "Lists Slack and Google in Connections before they can be connected."
       },
@@ -138476,6 +138812,143 @@
       "title" : {
         "key" : "settings.experiments.forumCallCard",
         "text" : "Forum Tool Calls"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
+        true,
+        false
+      ],
+      "agent_refusal" : null,
+      "agent_settable" : true,
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : false,
+      "default_label" : null,
+      "group" : {
+        "key" : "settings.group.experiments",
+        "text" : "Experiments"
+      },
+      "help" : {
+        "key" : "settings.experiments.jumpUp.help",
+        "text" : "Chats show a Jump Up button beside Jump to latest. It goes back to the unread line or where you stopped."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "experiments.jumpUp",
+      "keywords" : [
+        "experiment",
+        "experimental",
+        "jump",
+        "jump up",
+        "unread",
+        "scroll",
+        "chat",
+        "labs"
+      ],
+      "kind" : "toggle",
+      "page_hidden" : false,
+      "path" : [
+        "experiments",
+        "jumpUp"
+      ],
+      "placeholder" : null,
+      "refuses" : [
+        "true",
+        1,
+        null
+      ],
+      "section" : "advanced",
+      "summary" : null,
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "toggle",
+          "offered" : true,
+          "operations" : [
+            "palette.toggleSetting"
+          ],
+          "reason" : null,
+          "row" : "setting:experiments.jumpUp"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.experiments.jumpUp",
+        "text" : "Jump Up Button"
       },
       "validation" : "portable"
     },
@@ -141912,6 +142385,148 @@
       "title" : {
         "key" : "settings.experiments.compactionThresholdInsight",
         "text" : "Compaction Threshold Insight"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
+        true,
+        false
+      ],
+      "agent_refusal" : null,
+      "agent_settable" : true,
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : false,
+      "default_label" : null,
+      "group" : {
+        "key" : "settings.group.experiments",
+        "text" : "Experiments"
+      },
+      "help" : {
+        "key" : "settings.experiments.fileLanguageIcons.help",
+        "text" : "Show crisp brand-colored language icons on inline file links in chat."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "experiments.fileLanguageIcons",
+      "keywords" : [
+        "experiments",
+        "experimental",
+        "appearance",
+        "chat",
+        "file",
+        "icons",
+        "language",
+        "code",
+        "chips",
+        "links",
+        "rust",
+        "swift",
+        "typescript"
+      ],
+      "kind" : "toggle",
+      "page_hidden" : false,
+      "path" : [
+        "experiments",
+        "fileLanguageIcons"
+      ],
+      "placeholder" : null,
+      "refuses" : [
+        "true",
+        1,
+        null
+      ],
+      "section" : "advanced",
+      "summary" : null,
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "toggle",
+          "offered" : true,
+          "operations" : [
+            "palette.toggleSetting"
+          ],
+          "reason" : null,
+          "row" : "setting:experiments.fileLanguageIcons"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.experiments.fileLanguageIcons",
+        "text" : "File Language Icons"
       },
       "validation" : "portable"
     },
@@ -150963,6 +151578,144 @@
         true,
         false
       ],
+      "agent_refusal" : null,
+      "agent_settable" : true,
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : false,
+      "default_label" : null,
+      "group" : {
+        "key" : "settings.group.pointAtElement",
+        "text" : "UI Inspection"
+      },
+      "help" : {
+        "key" : "settings.developerTools.pointAtElement.help",
+        "text" : "Adds Point at Element… to right-click menus."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "developerTools.pointAtElement",
+      "keywords" : [
+        "point at element",
+        "pointer",
+        "inspect",
+        "inspect element",
+        "ui inspector",
+        "context menu",
+        "right click",
+        "developer",
+        "debug"
+      ],
+      "kind" : "toggle",
+      "page_hidden" : false,
+      "path" : [
+        "developerTools",
+        "pointAtElement"
+      ],
+      "placeholder" : null,
+      "refuses" : [
+        "true",
+        1,
+        null
+      ],
+      "section" : "advanced",
+      "summary" : null,
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "toggle",
+          "offered" : true,
+          "operations" : [
+            "palette.toggleSetting"
+          ],
+          "reason" : null,
+          "row" : "setting:developerTools.pointAtElement"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.developerTools.pointAtElement",
+        "text" : "Point at Element in Menus"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
+        true,
+        false
+      ],
       "agent_refusal" : "userOnly",
       "agent_settable" : false,
       "consumers" : [
@@ -151089,6 +151842,157 @@
       "title" : {
         "key" : "settings.internalDeveloperMode",
         "text" : "Internal Developer Mode"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
+        "any",
+        "developerID"
+      ],
+      "agent_refusal" : "userOnly",
+      "agent_settable" : false,
+      "choices" : [
+        {
+          "title" : {
+            "key" : "settings.choice.helpersAllowedSourcesAny",
+            "text" : "Any"
+          },
+          "value" : "any"
+        },
+        {
+          "title" : {
+            "key" : "settings.choice.helpersAllowedSourcesDeveloperID",
+            "text" : "Developer ID only"
+          },
+          "value" : "developerID"
+        }
+      ],
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : "any",
+      "default_label" : null,
+      "group" : {
+        "key" : "settings.group.helpers",
+        "text" : "Helpers"
+      },
+      "help" : {
+        "key" : "settings.helpers.allowedSources.help",
+        "text" : "Choose which signed helpers may start in cmux panes."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "helpers.allowedSources",
+      "keywords" : [
+        "helpers",
+        "helper",
+        "remote layer",
+        "signed",
+        "signature",
+        "developer id",
+        "sealed",
+        "trust"
+      ],
+      "kind" : "choice",
+      "page_hidden" : false,
+      "path" : [
+        "helpers",
+        "allowedSources"
+      ],
+      "placeholder" : null,
+      "refuses" : [
+        "__not_a_choice__",
+        1,
+        true
+      ],
+      "section" : "advanced",
+      "summary" : null,
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get"
+          ],
+          "reason" : "agent_settable_false",
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "options",
+          "offered" : true,
+          "operations" : [
+
+          ],
+          "reason" : null,
+          "row" : "setting:helpers.allowedSources"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.helpers.allowedSources",
+        "text" : "Helpers: Allowed Sources"
       },
       "validation" : "portable"
     },
@@ -151523,7 +152427,7 @@
       },
       "help" : {
         "key" : "settings.macScreen.debug.relayOnly.help",
-        "text" : "Mac Screen tabs connect only through the relay, to test it."
+        "text" : "Screen Sharing skips direct paths and sends every stream through the TURN relay, to check the relay works. Open tabs switch at once. DEV builds only."
       },
       "kept_on_reset_all" : false,
       "key" : "macScreen.debug.relayOnly",
@@ -151552,7 +152456,7 @@
       "section" : "development",
       "summary" : {
         "key" : "settings.macScreen.debug.relayOnly.summary",
-        "text" : "Mac Screen streams use the relay only"
+        "text" : "Streams only through the TURN relay, to test it"
       },
       "surfaces" : {
         "cli" : {
@@ -153045,7 +153949,7 @@
       },
       "help" : {
         "key" : "settings.deviceHub.url.help",
-        "text" : "The device hub for Mac Screen sharing. Empty uses the built-in one."
+        "text" : "The server Screen Sharing and Your Devices connect through, such as a local or staging hub. Empty uses cmux's built-in hub; an address that is not a valid URL turns sharing off. DEV builds only."
       },
       "kept_on_reset_all" : false,
       "key" : "deviceHub.url",
@@ -153073,7 +153977,7 @@
       "section" : "development",
       "summary" : {
         "key" : "settings.deviceHub.url.summary",
-        "text" : "Device hub address"
+        "text" : "Screen Sharing hub; empty uses cmux's"
       },
       "surfaces" : {
         "cli" : {

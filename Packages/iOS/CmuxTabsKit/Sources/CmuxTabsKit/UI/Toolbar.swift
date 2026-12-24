@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxMobileSupport
 import SwiftUI
 import UIKit
 
@@ -119,7 +120,7 @@ struct ToolbarLayout: Equatable {
 
     /// The top bar's row: just under the status bar (20 pt where a screen reports none).
     static func topBarY(metrics m: TabsKitTheme.Metrics, safeTop: CGFloat) -> CGFloat {
-        max(safeTop, 20) + m.topBarGap
+        max(safeTop, m.minimumTopInset) + m.topBarGap
     }
 
     /// Where a top row's first control starts (`TabsKitTheme.Metrics.topLeading`).
@@ -161,6 +162,7 @@ struct ToolbarLayout: Equatable {
 struct TabsToolbar: View {
     @Bindable var chrome: ChromeState
     var tab: TabsKitTab?
+    var bandScheme: ColorScheme?
     var size: CGSize
     var safeTop: CGFloat = 0
     var safeBottom: CGFloat
@@ -211,6 +213,8 @@ struct TabsToolbar: View {
     @GestureState private var swipeDown = false
     @State private var progressShown: CGFloat = 0
     @State private var progressOpacity: Double = 0
+    /// The history controls' taps and menu rows, kept for the toolbar's life (``TabsHistoryMenu``).
+    @State private var historyActions = MenuActions<TabsHistoryChoice>()
     @Environment(\.tabsKitTheme) private var theme
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.tabsKitLeadingCorner) private var leadingCorner
@@ -218,20 +222,10 @@ struct TabsToolbar: View {
     static let defaultPlaceholder = "Search or enter website"
 
     private var showsStrip: Bool { strip != nil && !chrome.editing && theme.metrics.barEdge == .top }
+    /// Back and Tabs are the host bar's items (`TabsKitTheme.Metrics.hostBar`): the kit draws neither
+    /// (editing keeps its Cancel, which closes the field).
+    private var hostOwnsSides: Bool { theme.metrics.hostBar && theme.metrics.barEdge == .top }
     private var collapsed: Bool { chrome.bar == .collapsed && !chrome.editing }
-    /// Over the active page's top color the bar takes its light or dark, as the status bar does:
-    /// a black terminal in light mode reads white chip titles, not black ones. The kit draws no
-    /// band of that color: each page's own scroll edge effect (or, for a page with no scroll
-    /// view, its own top fill) is what shows under the bar (Aziz, 2026-12-03: a hand-made band
-    /// read as an artificial grey strip over a black chat).
-    private var bandScheme: ColorScheme? {
-        guard showsStrip, let color = tab?.pageColor else { return nil }
-        // Resolved for the screen's own appearance: `UITraitCollection.current` is not dark while
-        // SwiftUI draws, so an adaptive color (the chat's background) read as its light value and
-        // turned the bar light in dark mode: the neighbors' titles went black on black.
-        let trait = UITraitCollection(userInterfaceStyle: colorScheme == .dark ? .dark : .light)
-        return TabsKitStatusBarStyle(over: UIColor(color).resolvedColor(with: trait)) == .lightContent ? .dark : .light
-    }
     private var historyState: BackForwardState { BackForwardState(tab: tab, sidesVisible: chrome.sidesVisible, editing: chrome.editing) }
     private var splitBack: Bool { historyStyle == .today && historyState.forwardShown }
     private var pageControls: PageHistoryControls {
@@ -260,6 +254,7 @@ struct TabsToolbar: View {
     private var bandWidth: CGFloat { ToolbarLayout.bandSize(size, safeLeading: safeLeading, safeTrailing: safeTrailing).width }
 
     var body: some View {
+        let _ = setHistoryActions()
         let m = theme.metrics
         let layout = ToolbarLayout.make(metrics: m, size: size, safeTop: safeTop, safeBottom: safeBottom, keyboard: keyboard, bar: chrome.bar,
                                         editing: chrome.editing, splitBack: splitBack, labelWidth: labelWidth,
@@ -285,34 +280,56 @@ struct TabsToolbar: View {
                 // Between Back and Tabs, as Conductor's: a chip is gone by the side buttons' edge.
                 let frame = layout.stripFrame(metrics: theme.metrics)
                 PagedTabStrip(entries: strip.entries, activeID: strip.activeID, restToken: strip.restToken, drawerToken: strip.drawerToken,
-                              frame: frame, centerX: safeLeading + bandWidth / 2,
+                              frame: frame, centerX: layout.stripCenterX(idiom: UIDevice.current.userInterfaceIdiom,
+                                                                       bandCenter: safeLeading + bandWidth / 2),
                               onMove: strip.onMove, onRelease: strip.onRelease, onActiveTap: { capsule in
                                   // The tab's menu, never the address field: a web page's address
                                   // is edited from its own search field (Aziz, 2026-12-03).
                                   if features.contains(.pageMenu) { onTabDrawer(capsule) }
                               }, hidesActive: chrome.drawerOpen,
                               newTabIsPage: strip.newTabIsPage, newTabMenu: strip.newTabMenu,
-                              onNewTabPick: strip.onNewTabPick, onNewTabMenuDismiss: strip.onNewTabMenuDismiss, quick: strip.quick,
+                              onNewTabPick: strip.onNewTabPick, onNewTabMenuDismiss: strip.onNewTabMenuDismiss,
+                              onNewTabUnavailable: strip.onNewTabUnavailable, quick: strip.quick,
                               follow: strip.follow)
                     .opacity(chrome.menuDim)
                     .position(x: frame.midX, y: frame.midY)
             }
-            backSlot(layout.back)
-                .scaleEffect(collapsed ? 0.8 : 1)
-                .opacity(features.contains(.history) ? sideOpacity : 0)
-                .position(x: layout.back.midX, y: layout.back.midY)
-                .allowsHitTesting(historyState.visible)
-                .accessibilityHidden(!historyState.visible)
+            if showsStrip, hostOwnsSides, let ids = m.stripButtonIDs {
+                // Match the 44-point inline row. The split sidebar already
+                // covers the leading gutter when it is visible. On iPhone the bar's own
+                // Back and Tabs sit 16 pt from the edges and 4 pt above the strip's middle
+                // (iOS 26.5), so the pair is in the same place whichever of them shows.
+                let circle = CGRect(x: 0, y: 0, width: 44, height: 44)
+                let phone = UIDevice.current.userInterfaceIdiom != .pad
+                let inset: CGFloat = phone ? 4 : 10
+                let y = row.midY - (phone ? 4 : 0)
+                exitCircle(circle)
+                    .accessibilityIdentifier(ids.exit)
+                    .position(x: layout.back.minX - (m.leadingInsetCovered ? 0 : inset) + circle.midX, y: y)
+                rightButton(circle)
+                    .accessibilityIdentifier(ids.tabs)
+                    .position(x: layout.right.maxX + inset - circle.midX, y: y)
+            }
+            if !hostOwnsSides {
+                backSlot(layout.back)
+                    .scaleEffect(collapsed ? 0.8 : 1)
+                    .opacity(features.contains(.history) ? sideOpacity : 0)
+                    .position(x: layout.back.midX, y: layout.back.midY)
+                    .allowsHitTesting(historyState.visible)
+                    .accessibilityHidden(!historyState.visible)
+            }
             if !showsStrip {
                 capsule(layout.capsule)
                     .position(x: layout.capsule.midX, y: layout.capsule.midY)
             }
-            rightButton(layout.right)
-                .scaleEffect(collapsed ? 0.8 : 1)
-                .opacity(chrome.editing ? 1 : sideOpacity)
-                .position(x: layout.right.midX, y: layout.right.midY)
-                .allowsHitTesting(chrome.editing || sideOpacity > 0)
-                .accessibilityHidden(!chrome.editing && sideOpacity == 0)
+            if !hostOwnsSides || chrome.editing {
+                rightButton(layout.right)
+                    .scaleEffect(collapsed ? 0.8 : 1)
+                    .opacity(chrome.editing ? 1 : sideOpacity)
+                    .position(x: layout.right.midX, y: layout.right.midY)
+                    .allowsHitTesting(chrome.editing || sideOpacity > 0)
+                    .accessibilityHidden(!chrome.editing && sideOpacity == 0)
+            }
             if pageControls.dock {
                 dock()
                     .transition(.opacity.combined(with: .scale(scale: 0.85, anchor: theme.metrics.controlsAtTop ? .topLeading : .bottomLeading)))
@@ -357,7 +374,7 @@ struct TabsToolbar: View {
         .buttonStyle(.plain)
         .opacity(chrome.menuDim)
         .frame(width: r.width, height: r.height)
-        .glassEffect(.regular.interactive(), in: .circle)
+        .cmuxTabsGlassEffect(.regular.interactive(), in: .circle)
         .accessibilityLabel(theme.metrics.exitLabel)
         .accessibilityHint(theme.metrics.exitHint)
     }
@@ -370,7 +387,7 @@ struct TabsToolbar: View {
             exitCircle(CGRect(x: 0, y: 0, width: control, height: r.height))
             if pc.splitCapsule {
                 pageArrows(height: r.height, each: theme.metrics.forwardExtra, back: "arrow.left", forward: "arrow.right", size: 16)
-                    .glassEffect(.regular.interactive(), in: .capsule)
+                    .cmuxTabsGlassEffect(.regular.interactive(), in: .capsule)
                     .transition(.opacity.combined(with: .offset(x: -24)).combined(with: .scale(scale: 0.8, anchor: .leading)))
             }
         }
@@ -417,7 +434,7 @@ struct TabsToolbar: View {
         .buttonStyle(.plain)
         .opacity(chrome.menuDim)
         .frame(width: control, height: r.height)
-        .glassEffect(.regular.interactive(), in: .circle)
+        .cmuxTabsGlassEffect(.regular.interactive(), in: .circle)
         .frame(width: r.width, height: r.height, alignment: .leading)
         .accessibilityLabel("Back")
         .accessibilityHint(pageControls.holdDot ? "Leaves the tab. Touch and hold for the page's history." : "Leaves the tab")
@@ -435,17 +452,13 @@ struct TabsToolbar: View {
     @ViewBuilder private func pageArrows(height: CGFloat, each: CGFloat, back: String, forward: String, size: CGFloat) -> some View {
         let pc = pageControls
         HStack(spacing: 0) {
-            historyControl(.back, action: onPageBack) {
-                Image(systemName: back).font(.system(size: size, weight: .semibold))
-                    .frame(width: each, height: height).contentShape(.rect)
-            }
+            historyControl(.back, step: .pageBack,
+                           glyph: TabsHistoryGlyph(systemName: back, size: size, weight: .semibold, width: each, height: height))
             .disabled(!pc.backEnabled)
             .tabsKitHistoryGlyph(enabled: pc.backEnabled)
             .accessibilityLabel("Page Back")
-            historyControl(.forward, action: onForward) {
-                Image(systemName: forward).font(.system(size: size, weight: .semibold))
-                    .frame(width: each, height: height).contentShape(.rect)
-            }
+            historyControl(.forward, step: .forward,
+                           glyph: TabsHistoryGlyph(systemName: forward, size: size, weight: .semibold, width: each, height: height))
             .disabled(!pc.forwardEnabled)
             .tabsKitHistoryGlyph(enabled: pc.forwardEnabled)
             .accessibilityLabel("Page Forward")
@@ -465,7 +478,7 @@ struct TabsToolbar: View {
         let r = ToolbarLayout.dock(metrics: m, size: size, safeTop: safeTop, safeBottom: safeBottom, keyboard: keyboard,
                                    leadingCorner: leadingCorner, safeLeading: safeLeading)
         pageArrows(height: r.height, each: r.width / 2, back: "chevron.left", forward: "chevron.right", size: 19)
-            .glassEffect(.regular.interactive(), in: .capsule)
+            .cmuxTabsGlassEffect(.regular.interactive(), in: .capsule)
             .opacity(collapsed ? 0.0 : 1)
             .allowsHitTesting(!collapsed)
             .position(x: r.midX, y: r.midY)
@@ -481,11 +494,8 @@ struct TabsToolbar: View {
         let control = theme.metrics.control
         let half = splitBack ? r.width / 2 : control
         ZStack(alignment: .leading) {
-            historyControl(.back, action: onBack) {
-                Image(systemName: "chevron.left").font(.system(size: 19, weight: .medium))
-                    .frame(width: half, height: r.height)
-                    .contentShape(.rect)
-            }
+            historyControl(.back, step: .back,
+                           glyph: TabsHistoryGlyph(systemName: "chevron.left", size: 19, weight: .medium, width: half, height: r.height))
             .disabled(!canBack)
             .tabsKitHistoryGlyph(enabled: canBack)
             .frame(width: half, height: r.height)
@@ -499,12 +509,10 @@ struct TabsToolbar: View {
                 // stayed in the accessibility tree as a stray "Forward".
                 HStack(spacing: 0) {
                     Spacer(minLength: 0).frame(width: half)
-                    historyControl(.forward, action: onForward) {
-                        Image(systemName: "chevron.right").font(.system(size: 19, weight: .medium))
-                            .foregroundStyle(theme.colors.label)
-                            .frame(width: max(1, r.width - half), height: r.height)
-                            .contentShape(.rect)
-                    }
+                    historyControl(.forward, step: .forward,
+                                   glyph: TabsHistoryGlyph(systemName: "chevron.right", size: 19, weight: .medium,
+                                                           width: max(1, r.width - half), height: r.height))
+                        .foregroundStyle(theme.colors.label)
                     .accessibilityLabel("Forward")
                 }
                 .transition(.opacity.combined(with: .offset(x: control / 2 - r.width / 2)))
@@ -515,30 +523,32 @@ struct TabsToolbar: View {
         .frame(width: r.width, height: r.height, alignment: .leading)
         .accessibilityElement(children: .contain)
         .clipShape(.capsule)
-        .glassEffect(.regular.interactive(), in: .capsule)
+        .cmuxTabsGlassEffect(.regular.interactive(), in: .capsule)
     }
 
     /// A back or forward button; with history menus, a menu whose tap is
-    /// the step and whose long press lists the history.
-    @ViewBuilder private func historyControl<Label: View>(_ direction: TabsKitHistoryDirection, action: @escaping () -> Void,
-                                                         @ViewBuilder label: () -> Label) -> some View {
+    /// the step and whose long press lists the history (``TabsHistoryMenu``, its own view of plain
+    /// values: this toolbar runs again with every run of the tab view, which reads every tab).
+    @ViewBuilder private func historyControl(_ direction: TabsKitHistoryDirection, step: TabsHistoryStep,
+                                             glyph: TabsHistoryGlyph) -> some View {
         if let history {
-            Menu {
-                ForEach(history(direction)) { item in
-                    Button { onHistoryItem(item) } label: {
-                        Text(item.title)
-                        if !item.subtitle.isEmpty { Text(item.subtitle) }
-                    }
-                }
-            } label: {
-                label()
-            } primaryAction: {
-                action()
-            }
-            .menuStyle(.button)
-            .menuIndicator(.hidden)
+            TabsHistoryMenu(direction: direction, step: step, items: history(direction), glyph: glyph, actions: historyActions)
+                .equatable()
         } else {
-            Button(action: action, label: label)
+            Button { historyActions(.step(step)) } label: { glyph }
+        }
+    }
+
+    /// What a history control's tap and its menu's rows do (``historyActions``), set on each run.
+    private func setHistoryActions() {
+        let onBack = onBack, onPageBack = onPageBack, onForward = onForward, onHistoryItem = onHistoryItem
+        historyActions.run = { choice in
+            switch choice {
+            case .step(.back): onBack()
+            case .step(.pageBack): onPageBack()
+            case .step(.forward): onForward()
+            case .item(let item): onHistoryItem(item)
+            }
         }
     }
 
@@ -565,7 +575,7 @@ struct TabsToolbar: View {
         }
         .buttonStyle(.plain)
         .frame(width: r.width, height: r.height)
-        .glassEffect(.regular.interactive(), in: .circle)
+        .cmuxTabsGlassEffect(.regular.interactive(), in: .circle)
         .accessibilityLabel(chrome.editing ? "Cancel" : "Tabs")
     }
 
@@ -671,7 +681,7 @@ struct TabsToolbar: View {
                 .opacity(chrome.editing ? 0 : progressOpacity)
         }
         .clipShape(.capsule)
-        .glassEffect(.regular.interactive(), in: .capsule)
+        .cmuxTabsGlassEffect(.regular.interactive(), in: .capsule)
         .contentShape(.capsule)
         .simultaneousGesture(swipe, including: chrome.editing || collapsed ? .subviews : .all)
         .onChange(of: swipeDown) { _, down in
@@ -858,6 +868,9 @@ struct ToolbarStrip {
     var newTabMenu: [TabsKitNewTabOption]? = nil
     var onNewTabPick: (TabsKitNewTabOption) -> Void = { _ in }
     var onNewTabMenuDismiss: () -> Void = {}
+    /// A tap on the New Tab chip asks it first: true when no tab can be made and the source said
+    /// why (`PagedTabStrip.onNewTabUnavailable`).
+    var onNewTabUnavailable: () -> Bool = { false }
     /// Bumped to send the strip back to the active chip (a New Tab that failed).
     var restToken: Int
     /// Bumped to open the active chip's drawer as a tap on it does (`PagedTabStrip.drawerToken`).
@@ -871,6 +884,11 @@ struct ToolbarStrip {
 }
 
 extension ToolbarLayout {
+    /// The leading window controls can leave the iPad strip with asymmetric margins.
+    func stripCenterX(idiom: UIUserInterfaceIdiom, bandCenter: CGFloat) -> CGFloat {
+        idiom == .pad ? (back.maxX + right.minX) / 2 : bandCenter
+    }
+
     /// The paged strip's frame: between Back and Tabs, as Conductor's (a chip is gone by the
     /// side buttons' edge).
     func stripFrame(metrics m: TabsKitTheme.Metrics) -> CGRect {
@@ -959,6 +977,64 @@ struct AddressField: UIViewRepresentable {
             parent.onGo(f.text ?? "")
             return false
         }
+    }
+}
+/// Which step a history control takes on a tap.
+enum TabsHistoryStep: Hashable { case back, pageBack, forward }
+
+/// A history control's tap (its step) or a row of its menu.
+enum TabsHistoryChoice { case step(TabsHistoryStep), item(TabsKitHistoryItem) }
+
+/// A back or forward glyph, as plain values (a history menu's label).
+struct TabsHistoryGlyph: View, Equatable {
+    let systemName: String
+    let size: CGFloat
+    let weight: Font.Weight
+    let width: CGFloat
+    let height: CGFloat
+
+    var body: some View {
+        Image(systemName: systemName).font(.system(size: size, weight: weight))
+            .frame(width: width, height: height)
+            .contentShape(.rect)
+    }
+}
+
+/// A page's back or forward with its history on a long press: a menu whose tap is the step. Its
+/// fields are plain values and a kept `MenuActions`, so the toolbar's runs for other tabs' titles
+/// and loads skip it and an open history menu holds still (cmux-next-ios/CLAUDE.md, "Menus that
+/// hold still").
+struct TabsHistoryMenu: View, Equatable {
+    let direction: TabsKitHistoryDirection
+    let step: TabsHistoryStep
+    let items: [TabsKitHistoryItem]
+    let glyph: TabsHistoryGlyph
+    let actions: MenuActions<TabsHistoryChoice>
+
+    nonisolated static func == (a: Self, b: Self) -> Bool {
+        a.direction == b.direction && a.step == b.step && a.items == b.items && a.glyph == b.glyph && a.actions === b.actions
+    }
+
+    var body: some View {
+        let actions = actions
+        let step = step
+        Menu {
+            #if DEBUG
+            let _ = MenuBuildProbe.built("tabs.history")
+            #endif
+            ForEach(items) { item in
+                Button { actions(.item(item)) } label: {
+                    Text(item.title)
+                    if !item.subtitle.isEmpty { Text(item.subtitle) }
+                }
+            }
+        } label: {
+            glyph
+        } primaryAction: {
+            actions(.step(step))
+        }
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
     }
 }
 #endif

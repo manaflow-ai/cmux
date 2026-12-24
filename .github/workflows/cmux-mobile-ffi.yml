@@ -50,6 +50,7 @@ on:
       # The rest of the published library's inputs (check-mobile-ffi-pin.sh --list-inputs).
       - "cmux-tui/crates/cmux-rd-screen/**"
       - "cmux-tui/crates/cmux-relay-snapshot/**"
+      - "cmux-tui/crates/cmux-deadline/**"
       - "schemas/terminal-sizing/**"
       # The generated wire types (cmux-cloud-wire) and their vector gate.
       - "backend/catalog/cloud-operations.json"
@@ -77,7 +78,8 @@ on:
 
 concurrency:
   group: cmux-mobile-ffi-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref != 'refs/heads/feat-cmux-next' }}
+  # A started run on a base branch or tag always finishes (lint_base_cancel.py); a newer push waits.
+  cancel-in-progress: ${{ (github.event_name == 'pull_request' || github.ref != 'refs/heads/feat-cmux-next') && (startsWith(github.event_name, 'pull_request') || !(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/tags/'))) }}
 
 permissions: {}
 
@@ -85,8 +87,8 @@ env:
   # Warnings never fail a pull request's compile (Leo, 2026-11-19); pushes, dispatches, nightly and release
   # keep them errors. scripts/ci/warnings_policy.py.
   CI_WARNINGS: ${{ github.event_name == 'pull_request' && 'soft' || 'deny' }}
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux's ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
   CARGO_TERM_COLOR: always
   # Every job installs the toolchain pinned in cmux-tui/rust-toolchain.toml.
   CMUX_MOBILE_FFI_CRATE: cmux-mobile-ffi
@@ -102,6 +104,7 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ inputs.ref || github.sha }}
@@ -112,13 +115,17 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
-          save-if: ${{ github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
+          save-if: ${{ github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
           # Why: docs/ci/cmux-next-workflow-notes.md#note-210 (pool runners keep different leftover toolchains)
           add-rust-environment-hash-key: false
           cache-bin: false
           workspaces: cmux-tui
           key: cmux-mobile-ffi-rust-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -128,7 +135,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: "1.4.4"
-          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
 
       - name: Generated wire types match the catalog
         working-directory: backend/packages/protocol
@@ -169,6 +176,7 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ inputs.ref || github.sha }}
@@ -197,7 +205,7 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
-          save-if: ${{ github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
+          save-if: ${{ github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
           # Why: docs/ci/cmux-next-workflow-notes.md#note-210 (pool runners keep different leftover toolchains)
           add-rust-environment-hash-key: false
           cache-bin: false
@@ -384,6 +392,10 @@ jobs:
         working-directory: cmux-tui/crates/cmux-mobile-ffi/swift
         run: swift test
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Swift fixture tests (iOS simulator slice)
         working-directory: cmux-tui/crates/cmux-mobile-ffi/swift
         run: |
@@ -484,6 +496,7 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ inputs.ref || github.sha }}
@@ -499,7 +512,7 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
-          save-if: ${{ github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
+          save-if: ${{ github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
           # Why: docs/ci/cmux-next-workflow-notes.md#note-210 (pool runners keep different leftover toolchains)
           add-rust-environment-hash-key: false
           cache-bin: false
@@ -524,6 +537,10 @@ jobs:
           ndk-version: ${{ env.NDK_VERSION }}
           add-to-path: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Install cargo-ndk and Gradle
         run: |
           set -euo pipefail
@@ -542,10 +559,12 @@ jobs:
           set -euo pipefail
           source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo build --locked -p "$CMUX_MOBILE_FFI_CRATE" --lib
+          host_dir="$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd)"
+          echo "MOBILE_FFI_HOST_DIR=$host_dir" >> "$GITHUB_ENV"
           out="$RUNNER_TEMP/uniffi-kotlin"
           rm -rf "$out"
           cargo run --locked -p "$CMUX_MOBILE_FFI_CRATE" --features bindgen --bin uniffi-bindgen -- \
-            generate --library target/debug/libcmux_mobile_ffi.so \
+            generate --library "$host_dir/libcmux_mobile_ffi.so" \
             --language kotlin --no-format --out-dir "$out"
           find "$out" -type f -print
 
@@ -556,11 +575,21 @@ jobs:
         run: |
           set -euo pipefail
           source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
-          cargo ndk -t arm64-v8a -t x86_64 --platform "$ANDROID_PLATFORM" -o "$RUNNER_TEMP/jniLibs" \
-            build --locked --release -p "$CMUX_MOBILE_FFI_CRATE" --lib
+          # Support Android devices using 16 KiB pages with NDK r27.
+          RUSTFLAGS="${RUSTFLAGS-} -C link-arg=-Wl,-z,max-page-size=16384" \
+            cargo ndk -t arm64-v8a -t x86_64 --platform "$ANDROID_PLATFORM" -o "$RUNNER_TEMP/jniLibs" \
+              build --locked --release -p "$CMUX_MOBILE_FFI_CRATE" --lib
           find "$RUNNER_TEMP/jniLibs" -type f -name '*.so' -print
+          readelf="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
           for abi in arm64-v8a x86_64; do
-            test -s "$RUNNER_TEMP/jniLibs/$abi/libcmux_mobile_ffi.so"
+            lib="$RUNNER_TEMP/jniLibs/$abi/libcmux_mobile_ffi.so"
+            loads="$("$readelf" -lW "$lib" | awk '$1 == "LOAD" {print $NF}')"
+            while read -r align; do
+              if [[ ! "$align" =~ ^0x[[:xdigit:]]+$ ]] || (( align < 16384 )); then
+                echo "$lib needs 16 KiB ELF alignment, got ${align:-no LOAD segments}" >&2
+                exit 1
+              fi
+            done <<< "$loads"
           done
 
       - name: Kotlin fixture tests and AAR
@@ -570,7 +599,7 @@ jobs:
           gradle --no-daemon --stacktrace \
             -PuniffiKotlinDir="$RUNNER_TEMP/uniffi-kotlin" \
             -PjniLibsDir="$RUNNER_TEMP/jniLibs" \
-            -PhostLibDir="$GITHUB_WORKSPACE/cmux-tui/target/debug" \
+            -PhostLibDir="$MOBILE_FFI_HOST_DIR" \
             -PsizingFixtures="$GITHUB_WORKSPACE/schemas/terminal-sizing/fixtures.json" \
             :ffi:testDebugUnitTest :ffi:assembleRelease
           aar=ffi/build/outputs/aar/ffi-release.aar

@@ -1,13 +1,9 @@
-public import CmuxNextAgentPanePlacement
+import CmuxNextAgentPanePlacement
 
-/// Where a chat's side sessions open (`chat.sideChat`: New side chat and the side sessions `/btw`
-/// starts; `chat.offer.open`: Session Info's sessions and the transcript's session cards), one
-/// tracker per acpmux chat session so every tab on that chat asks the same one. Each opens where
-/// ``RightColumnPlacement`` puts anything opened on the right of the chat: a split right of it,
-/// else one split below what is already on the right, else a tab in the right column's lower pane
-/// (Leo 2026-10-30: "if there's already a thing on the right, there should be logic for just
-/// putting it on the lower pane of the right"). Opens run one at a time: a later one waits for the
-/// earlier one's move, so it reads the column that move made.
+/// Side sessions (`chat.sideChat`: New side chat and the side sessions `/btw` starts;
+/// `chat.offer.open`: Session Info's sessions and the transcript's session cards) share one tracker
+/// per acpmux chat session. The tracker serializes opens so the app's right-column owner decides
+/// each request from the layout that the preceding move produced.
 @MainActor
 public final class AgentSidePanes {
     private var tabs: [String] = []
@@ -37,18 +33,15 @@ public final class AgentSidePanes {
     public struct Hooks {
         /// The pane that holds tab `key`, nil when the tab is closed.
         public var pane: (String) -> String?
-        /// The right column beside chat tab `key` as the window shows it now.
-        public var column: (String) -> RightColumnPlacement.Column
-        /// Opens `session` focused where `decision` says (its panes are ``RightColumnPlacement/Column``
-        /// keys); calls `created` with the new tab, then `finished` once it is in place. False when
-        /// nothing opened.
-        public var place: (_ decision: RightColumnPlacement.Decision<String>, _ session: String,
-                           _ created: @escaping @MainActor (String) -> Void, _ finished: @escaping @MainActor () -> Void) -> Bool
+        /// Opens `session`, then calls `created` with the new tab and `finished` once it is in
+        /// place. The app owns placement and decides it in the serialized right-column turn.
+        /// False when nothing opened.
+        public var place: (_ session: String, _ created: @escaping @MainActor (String) -> Void,
+                           _ finished: @escaping @MainActor () -> Void) -> Bool
 
-        public init(pane: @escaping (String) -> String?, column: @escaping (String) -> RightColumnPlacement.Column,
-                    place: @escaping (RightColumnPlacement.Decision<String>, String, @escaping @MainActor (String) -> Void, @escaping @MainActor () -> Void) -> Bool) {
+        public init(pane: @escaping (String) -> String?,
+                    place: @escaping (String, @escaping @MainActor (String) -> Void, @escaping @MainActor () -> Void) -> Bool) {
             self.pane = pane
-            self.column = column
             self.place = place
         }
     }
@@ -66,7 +59,7 @@ public final class AgentSidePanes {
         tabs.removeAll { hooks.pane($0) == nil }
         let created: @MainActor (String) -> Void = { [weak self] key in self?.record(key) }
         let finished: @MainActor () -> Void = { [weak self] in self?.next() }
-        let opened = hooks.place(RightColumnPlacement.decide(hooks.column(chat)), session, created, finished)
+        let opened = hooks.place(session, created, finished)
         if !opened { next() }
         return opened
     }

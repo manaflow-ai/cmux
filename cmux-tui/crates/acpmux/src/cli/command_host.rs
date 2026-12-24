@@ -15,6 +15,9 @@ pub enum PeerCmd {
         url: Option<String>,
         #[arg(long)]
         token: Option<String>,
+        /// Dedicated VM whose isolation boundary is the VM itself (sets `vmBoundary: true`).
+        #[arg(long)]
+        vm_boundary: bool,
     },
     /// List your machines and their connection state.
     Ls,
@@ -275,7 +278,7 @@ pub enum PeerCmd {
         #[arg(long, default_value_t = 47811)]
         port: u16,
         /// Keep a Linux machine off acpmux-update.timer, which runs `machine
-        /// self-update` every 15 minutes (the marker ~/.acpmux/no-auto-update
+        /// self-update` every 5 minutes (the marker ~/.acpmux/no-auto-update
         /// keeps it off across updates; remove it to turn the timer on).
         #[arg(long)]
         no_auto_update: bool,
@@ -387,7 +390,7 @@ pub enum PeerCmd {
         release: bool,
     },
     /// On a Linux machine, bring this machine's own daemon to the newest build
-    /// of a channel (what acpmux-update.timer runs every 15 minutes): when
+    /// of a channel (what acpmux-update.timer runs every 5 minutes): when
     /// the installed ~/.local/bin/acpmux differs from the channel's, download
     /// this machine's binary, check its sha256, install it and restart the
     /// daemon, agents kept; a daemon that does not come back on it is rolled
@@ -843,4 +846,20 @@ pub enum TicketCmd {
         #[arg(value_parser = ["on", "off"])]
         state: String,
     },
+}
+
+pub(super) fn peer_add_params(
+    name: &str,
+    url: &str,
+    token: Option<&str>,
+    vm_boundary: bool,
+) -> serde_json::Value {
+    let mut params = serde_json::json!({"name": name, "url": url, "wait": false});
+    if let Some(t) = token {
+        cmux_json::JsonSet::set(&mut params, "token", serde_json::json!(t));
+    }
+    if vm_boundary {
+        cmux_json::JsonSet::set(&mut params, "vmBoundary", serde_json::json!(true));
+    }
+    params
 }

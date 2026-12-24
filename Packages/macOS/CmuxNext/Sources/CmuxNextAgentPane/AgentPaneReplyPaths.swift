@@ -37,7 +37,7 @@ nonisolated struct AgentPaneReplyPaths {
     init(roots: [String], imageRoots: [String] = [], home: String = NSHomeDirectory(), base: String?) {
         self.roots = roots.compactMap(AcpmuxPathPolicy.canonical).filter { $0 != "/" }
         self.imageRoots = imageRoots.compactMap(AcpmuxPathPolicy.canonical).filter { $0 != "/" }
-        self.home = AcpmuxPathPolicy.canonical(home) ?? home
+        self.home = AcpmuxPathPolicy.stableCanonical(home) ?? home
         self.base = base
     }
 
@@ -59,7 +59,7 @@ nonisolated struct AgentPaneReplyPaths {
     /// ``AgentPaneModel/sessionRoots()``'s rule), and for images and videos also the chat's folder
     /// (the session's, else the workspace's), `/tmp` and home.
     init(_ scope: Scope) {
-        let home = AcpmuxPathPolicy.canonical(NSHomeDirectory()) ?? NSHomeDirectory()
+        let home = AcpmuxPathPolicy.stableCanonical(NSHomeDirectory()) ?? NSHomeDirectory()
         let session = scope.session.flatMap(AcpmuxPathPolicy.canonical).flatMap { $0 != "/" && $0 != home ? $0 : nil }
         let base = session ?? scope.primary.resolve()
         guard scope.local else {
@@ -111,6 +111,26 @@ nonisolated struct AgentPaneReplyPaths {
     /// not a path. Nil for text that is not one.
     static func machinePath(_ text: String, cwd: String?) -> String? {
         expand(text, home: nil, base: cwd, onThisMac: false)
+    }
+
+    /// Extracts a 1-based line number from a `#L<n>` or `#L<n>-L<m>` fragment in `text`, accepting
+    /// ASCII digits only and bounded to `1...10_000_000` (matching `link.openPath`).
+    static func lineFragment(of text: String) -> Int? {
+        guard let hash = text.lastIndex(of: "#") else { return nil }
+        let fragment = text[text.index(after: hash)...]
+        guard fragment.first == "L" || fragment.first == "l" else { return nil }
+        let isASCIIDigit: (Character) -> Bool = { $0.isASCII && $0.isNumber }
+        let digits = fragment.dropFirst().prefix(while: isASCIIDigit)
+        guard !digits.isEmpty else { return nil }
+        let rest = fragment.dropFirst(1 + digits.count)
+        if !rest.isEmpty {
+            guard rest.first == "-" else { return nil }
+            let end = rest.dropFirst()
+            let endDigits = (end.first == "L" || end.first == "l") ? end.dropFirst() : end
+            guard !endDigits.isEmpty, endDigits.allSatisfy(isASCIIDigit) else { return nil }
+        }
+        guard let line = Int(digits), (1...10_000_000).contains(line) else { return nil }
+        return line
     }
 
     /// Whether a path of another machine is on the deny list, by its spelling: a secret's name, or
@@ -217,6 +237,20 @@ nonisolated struct AgentPaneReplyPaths {
     /// screen recording lands on the Desktop, outside the project. Read-only, like an image.
     func resolveVideo(_ text: String) -> Resolved? {
         guard Self.isVideoPath(text) else { return nil }
+        return resolve(text, inside: roots + imageRoots)
+    }
+
+    static let htmlExtensions: Set<String> = ["html", "htm"]
+
+    static func isHTMLPath(_ text: String) -> Bool {
+        guard let path = imagePath(text) else { return false }
+        return htmlExtensions.contains((path as NSString).pathExtension.lowercased())
+    }
+
+    /// Resolves a local HTML file for a path-backed `render` card (`render.load`) with the
+    /// read-only image roots (workspace/session, `/tmp`, home) while keeping deny-list checks.
+    func resolveRenderHTML(_ text: String) -> Resolved? {
+        guard Self.isHTMLPath(text) else { return nil }
         return resolve(text, inside: roots + imageRoots)
     }
 

@@ -1,12 +1,15 @@
 // Unified draggable Add a Device & Pair Another Machine React sheet (`cmux-page://cmux.add-device/`).
 // Uses real cmux UI primitives (Button, Input, Switch, Icon) inside AddDeviceSheetPanel's 20px
 // continuous glass shell, mirroring CloudPricingSheetPage.tsx.
+import { observeElementResize } from "../../ui/sharedResizeObserver";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import { Icon } from "../../agent-session/acpmux/icons/Icon";
+import { SubsetIcon } from "../../agent-session/acpmux/icons/SubsetIcon";
+import { ADD_DEVICE_ICONS } from "./addDeviceIcons";
 import { Button } from "../../ui/Button";
 import { Input } from "../../ui/Input";
 import { Switch } from "../../ui/Switch";
 import { focusRoute } from "../../ui/focusRoute";
+import { startVisibleInterval } from "../../ui/visibleInterval";
 import type { PageClient } from "../shared/pageClient";
 import { AddDeviceOps, type AddDevicePlatformId, type AddDeviceSnapshot, type PairInvitePhase } from "./types";
 
@@ -109,11 +112,10 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
       if (height > 0) void client.call(AddDeviceOps.ready, { height }).catch(() => undefined);
     };
     const frame = requestAnimationFrame(reportSize);
-    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(reportSize) : null;
-    if (rootRef.current) observer?.observe(rootRef.current);
+    const stopResize = rootRef.current ? observeElementResize(rootRef.current, reportSize) : undefined;
     return () => {
       cancelAnimationFrame(frame);
-      observer?.disconnect();
+      stopResize?.();
     };
   }, [client, snapshot?.screen, snapshot?.invite?.kind, showQr, installMode]);
 
@@ -124,13 +126,11 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
   useEffect(() => {
     if (showingExpiry === null) return;
     setNowMs(Date.now());
-    const id = window.setInterval(() => {
-      if (document.hidden) return;
+    return startVisibleInterval(() => {
       const now = Date.now();
       setNowMs(now);
       if (now >= showingExpiry) void refresh();
     }, 1000);
-    return () => window.clearInterval(id);
   }, [showingExpiry, refresh]);
 
   // Focus pairing code input when navigating to Enter a pairing code.
@@ -232,7 +232,7 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
             <h2 className="ad-title">Add a Device</h2>
           </div>
           <Button variant="ghost" icon aria-label="Close dialog" onClick={close}>
-            <Icon name="action.close" size={14} />
+            <SubsetIcon catalog={ADD_DEVICE_ICONS} name="action.close" size={14} />
           </Button>
         </header>
         <div className="ad-body">
@@ -251,7 +251,7 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
             <h2 className="ad-title">Add a Device</h2>
           </div>
           <Button variant="ghost" icon aria-label="Close dialog" onClick={close}>
-            <Icon name="action.close" size={14} />
+            <SubsetIcon catalog={ADD_DEVICE_ICONS} name="action.close" size={14} />
           </Button>
         </header>
 
@@ -282,7 +282,11 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
                   className="ad-full-cta"
                   onClick={() => void triggerCopy("primary", "primary")}
                 >
-                  <Icon name={primaryCopied ? "status.check" : "action.copy"} size={14} />
+                  <SubsetIcon
+                    catalog={ADD_DEVICE_ICONS}
+                    name={primaryCopied ? "status.check" : "action.copy"}
+                    size={14}
+                  />
                   <span>{primaryCopied ? "Copied" : "Copy Command"}</span>
                 </Button>
               </>
@@ -295,19 +299,19 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
               <button type="button" className="ad-row" onClick={() => void navigate("enterCode")}>
                 <span>Enter a pairing code</span>
                 <span className="ad-row__meta">
-                  <Icon name="nav.forward" size={12} />
+                  <SubsetIcon catalog={ADD_DEVICE_ICONS} name="nav.forward" size={12} />
                 </span>
               </button>
               <button type="button" className="ad-row" onClick={() => void navigate("installNewDevice")}>
                 <span>Install on a new device</span>
                 <span className="ad-row__meta">
-                  <Icon name="nav.forward" size={12} />
+                  <SubsetIcon catalog={ADD_DEVICE_ICONS} name="nav.forward" size={12} />
                 </span>
               </button>
               <button type="button" className="ad-row" onClick={() => void navigate("network")}>
                 <span>Connect over SSH</span>
                 <span className="ad-row__meta">
-                  <Icon name="nav.forward" size={12} />
+                  <SubsetIcon catalog={ADD_DEVICE_ICONS} name="nav.forward" size={12} />
                 </span>
               </button>
             </div>
@@ -325,13 +329,13 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
             <div className="ad-head__left">
               {snap.canGoBackFromPair && (
                 <Button variant="ghost" icon aria-label="Back" onClick={() => void navigate("home")}>
-                  <Icon name="nav.back" size={14} />
+                  <SubsetIcon catalog={ADD_DEVICE_ICONS} name="nav.back" size={14} />
                 </Button>
               )}
               <h2 className="ad-title">Pair Another Machine</h2>
             </div>
             <Button variant="ghost" icon aria-label="Close dialog" onClick={close}>
-              <Icon name="action.close" size={14} />
+              <SubsetIcon catalog={ADD_DEVICE_ICONS} name="action.close" size={14} />
             </Button>
           </header>
           <div className="ad-body">
@@ -363,7 +367,7 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
             <div className="ad-head__left">
               {snap.canGoBackFromPair && (
                 <Button variant="ghost" icon aria-label="Back" onClick={() => void navigate("home")}>
-                  <Icon name="nav.back" size={14} />
+                  <SubsetIcon catalog={ADD_DEVICE_ICONS} name="nav.back" size={14} />
                 </Button>
               )}
               <h2 className="ad-title">Pair Another Machine</h2>
@@ -371,7 +375,7 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
             <div className="ad-head__right">
               <span className="ad-timer">{remaining}</span>
               <Button variant="ghost" icon aria-label="Close dialog" onClick={close}>
-                <Icon name="action.close" size={14} />
+                <SubsetIcon catalog={ADD_DEVICE_ICONS} name="action.close" size={14} />
               </Button>
             </div>
           </header>
@@ -411,7 +415,7 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
                   {activeCmd}
                 </code>
                 <Button variant="solid" size="md" onClick={() => void triggerCopy(copyTarget, copyTarget)}>
-                  <Icon name={cmdCopied ? "status.check" : "action.copy"} size={12} />
+                  <SubsetIcon catalog={ADD_DEVICE_ICONS} name={cmdCopied ? "status.check" : "action.copy"} size={12} />
                   <span>{cmdCopied ? "Copied" : "Copy"}</span>
                 </Button>
               </div>
@@ -425,12 +429,12 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
                 onClick={() => setShowQr((prev) => !prev)}
               >
                 <span className="ad-row__lead">
-                  <Icon name="device.pairing" size={14} className="ad-icon-muted" />
+                  <SubsetIcon catalog={ADD_DEVICE_ICONS} name="device.pairing" size={14} className="ad-icon-muted" />
                   <span>Code &amp; QR</span>
                 </span>
                 <span className="ad-row__meta">
                   <span className="ad-mono">{invite.code}</span>
-                  <Icon name={showQr ? "nav.down" : "nav.forward"} size={12} />
+                  <SubsetIcon catalog={ADD_DEVICE_ICONS} name={showQr ? "nav.down" : "nav.forward"} size={12} />
                 </span>
               </button>
             </div>
@@ -449,7 +453,11 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
                   </div>
                   <div>
                     <Button variant="subtle" size="md" onClick={() => void triggerCopy("inviteCode", "inviteCode")}>
-                      <Icon name={codeCopied ? "status.check" : "action.copy"} size={12} />
+                      <SubsetIcon
+                        catalog={ADD_DEVICE_ICONS}
+                        name={codeCopied ? "status.check" : "action.copy"}
+                        size={12}
+                      />
                       <span>{codeCopied ? "Copied code" : "Copy code"}</span>
                     </Button>
                   </div>
@@ -476,7 +484,7 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
               <h2 className="ad-title">Machine connected</h2>
             </div>
             <Button variant="ghost" icon aria-label="Close dialog" onClick={close}>
-              <Icon name="action.close" size={14} />
+              <SubsetIcon catalog={ADD_DEVICE_ICONS} name="action.close" size={14} />
             </Button>
           </header>
           <div className="ad-body">
@@ -498,6 +506,7 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
     if (invite.kind === "review" || invite.kind === "approving" || invite.kind === "approveFailed") {
       const busy = invite.kind === "approving";
       const errorText = confirmError ?? (invite.kind === "approveFailed" ? invite.error : undefined);
+      // retry-prompt-ok: approving a device is a security decision the person makes again; never automatic
       const confirmLabel = busy ? "Confirming…" : invite.kind === "approveFailed" ? "Try Again" : "Confirm";
 
       return (
@@ -507,14 +516,14 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
               <h2 className="ad-title">Confirm machine</h2>
             </div>
             <Button variant="ghost" icon aria-label="Close dialog" onClick={close}>
-              <Icon name="action.close" size={14} />
+              <SubsetIcon catalog={ADD_DEVICE_ICONS} name="action.close" size={14} />
             </Button>
           </header>
 
           <div className="ad-body">
             <div className="ad-machine-card">
               <div className="ad-machine-card__icon">
-                <Icon name="machine.mac" size={16} />
+                <SubsetIcon catalog={ADD_DEVICE_ICONS} name="machine.mac" size={16} />
               </div>
               <div className="ad-machine-card__body">
                 <div className="ad-machine-card__name">{invite.machineName}</div>
@@ -578,19 +587,19 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
           <header className="ad-head ad-head--borderless">
             <div className="ad-head__left">
               <span className="ad-icon-ok">
-                <Icon name="status.check" size={16} />
+                <SubsetIcon catalog={ADD_DEVICE_ICONS} name="status.check" size={16} />
               </span>
               <h2 className="ad-title">Machine paired</h2>
             </div>
             <Button variant="ghost" icon aria-label="Close dialog" onClick={close}>
-              <Icon name="action.close" size={14} />
+              <SubsetIcon catalog={ADD_DEVICE_ICONS} name="action.close" size={14} />
             </Button>
           </header>
 
           <div className="ad-body ad-body--compact-top">
             <div className="ad-machine-card">
               <div className="ad-machine-card__icon">
-                <Icon name="machine.mac" size={16} />
+                <SubsetIcon catalog={ADD_DEVICE_ICONS} name="machine.mac" size={16} />
               </div>
               <div className="ad-machine-card__body">
                 <div className="ad-machine-card__name">{invite.machineName}</div>
@@ -622,12 +631,16 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
         <header className="ad-head ad-head--borderless">
           <div className="ad-head__left">
             <span className="ad-icon-muted">
-              <Icon name={invite.kind === "expired" ? "time.waiting" : "status.info"} size={16} />
+              <SubsetIcon
+                catalog={ADD_DEVICE_ICONS}
+                name={invite.kind === "expired" ? "time.waiting" : "status.info"}
+                size={16}
+              />
             </span>
             <h2 className="ad-title">{title}</h2>
           </div>
           <Button variant="ghost" icon aria-label="Close dialog" onClick={close}>
-            <Icon name="action.close" size={14} />
+            <SubsetIcon catalog={ADD_DEVICE_ICONS} name="action.close" size={14} />
           </Button>
         </header>
 
@@ -670,12 +683,12 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
         <header className="ad-head">
           <div className="ad-head__left">
             <Button variant="ghost" icon aria-label="Back" onClick={() => void navigate("home")}>
-              <Icon name="nav.back" size={14} />
+              <SubsetIcon catalog={ADD_DEVICE_ICONS} name="nav.back" size={14} />
             </Button>
             <h2 className="ad-title">Enter a pairing code</h2>
           </div>
           <Button variant="ghost" icon aria-label="Close dialog" onClick={close}>
-            <Icon name="action.close" size={14} />
+            <SubsetIcon catalog={ADD_DEVICE_ICONS} name="action.close" size={14} />
           </Button>
         </header>
 
@@ -725,12 +738,12 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
         <header className="ad-head">
           <div className="ad-head__left">
             <Button variant="ghost" icon aria-label="Back" onClick={() => void navigate("home")}>
-              <Icon name="nav.back" size={14} />
+              <SubsetIcon catalog={ADD_DEVICE_ICONS} name="nav.back" size={14} />
             </Button>
             <h2 className="ad-title">Install on a new device</h2>
           </div>
           <Button variant="ghost" icon aria-label="Close dialog" onClick={close}>
-            <Icon name="action.close" size={14} />
+            <SubsetIcon catalog={ADD_DEVICE_ICONS} name="action.close" size={14} />
           </Button>
         </header>
 
@@ -777,7 +790,7 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
           </Button>
           {hasCommand ? (
             <Button variant="solid" size="md" onClick={() => void triggerCopy("setup", "setup")}>
-              <Icon name={cmdCopied ? "status.check" : "action.copy"} size={12} />
+              <SubsetIcon catalog={ADD_DEVICE_ICONS} name={cmdCopied ? "status.check" : "action.copy"} size={12} />
               <span>{cmdCopied ? "Copied" : "Copy Command"}</span>
             </Button>
           ) : (
@@ -796,12 +809,12 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
         <header className="ad-head">
           <div className="ad-head__left">
             <Button variant="ghost" icon aria-label="Back" onClick={() => void navigate("home")}>
-              <Icon name="nav.back" size={14} />
+              <SubsetIcon catalog={ADD_DEVICE_ICONS} name="nav.back" size={14} />
             </Button>
             <h2 className="ad-title">Connect over SSH</h2>
           </div>
           <Button variant="ghost" icon aria-label="Close dialog" onClick={close}>
-            <Icon name="action.close" size={14} />
+            <SubsetIcon catalog={ADD_DEVICE_ICONS} name="action.close" size={14} />
           </Button>
         </header>
 
@@ -834,14 +847,14 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
                   }
                 >
                   <span className="ad-row__lead">
-                    <Icon name="machine.remote" size={14} className="ad-icon-muted" />
+                    <SubsetIcon catalog={ADD_DEVICE_ICONS} name="machine.remote" size={14} className="ad-icon-muted" />
                     <span className="ad-row__text">
                       <span>{host.name}</span>
                       {host.detail && <span className="ad-row__sub">{host.detail}</span>}
                     </span>
                   </span>
                   <span className="ad-row__meta">
-                    <Icon name="nav.forward" size={12} />
+                    <SubsetIcon catalog={ADD_DEVICE_ICONS} name="nav.forward" size={12} />
                   </span>
                 </button>
               ))

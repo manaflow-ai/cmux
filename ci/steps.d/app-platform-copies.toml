@@ -8,6 +8,8 @@
 job = "linux"
 timeout = 120
 pr_scope = false
+# reads_diff = false: sync-app-runtime.sh --check and store-packages.test.sh inspect the tree, never the diff.
+reads_diff = false
 title = "App platform copies match their sources"
 about = "sync-app-runtime.sh --check: every committed copy the Mac app bundles equals its first-party-apps/ or samples/apps/ source, and its own tests"
 inputs = [

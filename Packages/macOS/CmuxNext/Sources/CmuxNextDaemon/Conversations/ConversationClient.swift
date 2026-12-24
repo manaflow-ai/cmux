@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Local conversations (`local-conversations-v1`, plans/cmux-next/home.md)
 /// over one daemon connection. The daemon's conversation owner is the single

@@ -11,6 +11,8 @@ extension SettingsFeatureRows {
         .devSwitches,
         .performance,
         .permissionsOnboarding,
+        .sessionTimeline,
+        .diagnosticsOnboarding,
     ]
 }
 #endif

@@ -11,12 +11,16 @@ import { CLOUD_INCLUDED_KEPT_KEY, keepCloudIncluded, keptCloudIncluded } from ".
 import { CLOUD_INFERENCE_OPTION, consentView, type ConsentPort, type InferenceTiers } from "./inferenceConsent";
 import type { StringKey } from "./i18n";
 import { providerMarkId } from "../shared/harnessIcons";
+import { releaseFlagOn } from "../../experiments/releaseFlags";
+import { subscribeExperimentSwitches } from "../../experiments/switches";
 
 const record = (value: unknown): Record<string, unknown> | undefined =>
   value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
 
 /// The inference status in a bridge answer or one of its `_meta`s; undefined when it says none.
 export function cloudInferenceOf(answer: unknown): InferenceTiers | undefined {
+  // Included inference (Particle) off by release flag: the page hears no offer, so no picker row, consent or limit.
+  if (!releaseFlagOn("particleInferenceRelease")) return undefined;
   const outer = record(answer);
   const meta = record(outer?._meta) ?? outer;
   const cloud = record(meta?.["cmux.cloud"]);
@@ -139,8 +143,15 @@ export function includedPick(
   entry: string,
   model?: string,
 ): { harness: string; model?: string; offer?: IncludedOffer } {
-  const listed = offers.filter((offer) => includedEntryId(offer.provider) === entry);
-  const offer = model ? listed.find((candidate) => candidate.model === model) : listed[0];
+  let offer: IncludedOffer | undefined;
+  for (let i = 0; i < offers.length; i += 1) {
+    const candidate = offers[i]!;
+    if (includedEntryId(candidate.provider) !== entry) continue;
+    if (!model || candidate.model === model) {
+      offer = candidate;
+      break;
+    }
+  }
   if (!offer) return { harness: entry, ...(model ? { model } : {}) };
   return { harness: offer.agent, model: offer.model, offer };
 }
@@ -179,10 +190,25 @@ export function withIncludedEntries<M extends PickerModel, E extends PickerEntry
   /// What the entry's account corner names in place of a harness login ("Included with your plan").
   account?: string,
 ): E[] {
-  const runs = offers.filter((offer) => entries.some((entry) => entry.id === offer.agent));
+  const entryIds = new Set<string>();
+  for (let i = 0; i < entries.length; i += 1) entryIds.add(entries[i]!.id);
+  const runs: IncludedOffer[] = [];
+  for (let i = 0; i < offers.length; i += 1) {
+    const offer = offers[i]!;
+    if (entryIds.has(offer.agent)) runs.push(offer);
+  }
   if (runs.length === 0) return [...entries];
   const led = new Map<string, E>();
-  for (const offer of runs) {
+  const ledModels = new Map<string, Map<string, M>>();
+  const ownByAgent = new Map<string, Set<string>>();
+  for (let i = 0; i < runs.length; i += 1) {
+    const offer = runs[i]!;
+    let agentModels = ownByAgent.get(offer.agent);
+    if (!agentModels) {
+      agentModels = new Set<string>();
+      ownByAgent.set(offer.agent, agentModels);
+    }
+    agentModels.add(offer.model);
     const id = includedEntryId(offer.provider);
     const name = includedRowName(offer);
     const said = note(offer.tier, offer.more);
@@ -196,9 +222,11 @@ export function withIncludedEntries<M extends PickerModel, E extends PickerEntry
       ...(typeof said !== "string" && said.title ? { includedTitle: said.title } : {}),
       ...levels,
     } as unknown as M;
-    const entry =
-      led.get(id) ??
-      ({
+    let modelMap = ledModels.get(id);
+    if (!modelMap) {
+      modelMap = new Map<string, M>();
+      ledModels.set(id, modelMap);
+      led.set(id, {
         id,
         name: INCLUDED_NAME,
         mark: INCLUDED_MARK,
@@ -206,21 +234,31 @@ export function withIncludedEntries<M extends PickerModel, E extends PickerEntry
         pickable: true,
         models: [],
       } as unknown as E);
-    led.set(id, { ...entry, models: [...entry.models.filter((model) => model.id !== offer.model), row] });
+    }
+    // Preserve exact replacement-at-end ordering of `[...models.filter(m => m.id !== offer.model), row]`.
+    modelMap.delete(offer.model);
+    modelMap.set(offer.model, row);
   }
-  const rest = entries
-    .filter((entry) => !led.has(entry.id))
-    .map((entry) => {
-      const own = new Set(runs.filter((offer) => offer.agent === entry.id).map((offer) => offer.model));
-      if (!entry.models.some((model) => own.has(model.id))) return entry;
-      return {
-        ...entry,
-        models: entry.models.filter((model) => !own.has(model.id)),
-        ...(entry.top ? { top: entry.top.filter((id) => !own.has(id)) } : {}),
-        ...(entry.topModels ? { topModels: entry.topModels.filter((id) => !own.has(id)) } : {}),
-      };
+  const out: E[] = [];
+  for (const [id, entry] of led) {
+    out.push({ ...entry, models: [...ledModels.get(id)!.values()] });
+  }
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i]!;
+    if (led.has(entry.id)) continue;
+    const own = ownByAgent.get(entry.id);
+    if (!own || !entry.models.some((model) => own.has(model.id))) {
+      out.push(entry);
+      continue;
+    }
+    out.push({
+      ...entry,
+      models: entry.models.filter((model) => !own.has(model.id)),
+      ...(entry.top ? { top: entry.top.filter((id) => !own.has(id)) } : {}),
+      ...(entry.topModels ? { topModels: entry.topModels.filter((id) => !own.has(id)) } : {}),
     });
-  return [...led.values(), ...rest];
+  }
+  return out;
 }
 
 /// A started Cloud chat's picker: what a new Cloud chat lists (`fresh`, withIncludedEntries), with the chat's own
@@ -239,8 +277,17 @@ export function withCloudSwitchEntries<M extends PickerModel, E extends PickerEn
 ): E[] {
   const offer = includedOfferFor(offers, agent, model);
   const stands = offer ? includedEntryId(offer.provider) : agent;
-  const offerOf = (row: M) =>
-    offers.find((listed) => listed.agent === agent && `${listed.agent}/${listed.model}` === row.id);
+  let offerByRowId: Map<string, IncludedOffer> | undefined;
+  if (offer) {
+    offerByRowId = new Map<string, IncludedOffer>();
+    for (let i = 0; i < offers.length; i += 1) {
+      const listed = offers[i]!;
+      if (listed.agent === agent) {
+        const rowId = `${listed.agent}/${listed.model}`;
+        if (!offerByRowId.has(rowId)) offerByRowId.set(rowId, listed);
+      }
+    }
+  }
   const lead = offer
     ? own.map((entry) => ({
         ...entry,
@@ -250,7 +297,7 @@ export function withCloudSwitchEntries<M extends PickerModel, E extends PickerEn
         // word now, so a row takes its name and its data tier from there: the chip and the list then agree, and a
         // person in shared-data mode sees it on every row.
         models: entry.models.flatMap((row) => {
-          const listed = offerOf(row);
+          const listed = offerByRowId!.get(row.id);
           if (!listed) return [];
           const name = includedRowName(listed);
           const said = note?.(listed.tier, listed.more);
@@ -265,12 +312,19 @@ export function withCloudSwitchEntries<M extends PickerModel, E extends PickerEn
           ];
         }),
       }))
-    : // A chat on the person's own login keeps its agent's own models: the included ones are another entry's (a
-      // thread started on a login is pinned to it, so it cannot move to them in place).
-      own.map((entry) => ({
-        ...entry,
-        models: entry.models.filter((row) => !offers.some((listed) => `${listed.agent}/${listed.model}` === row.id)),
-      }));
+    : (() => {
+        // A chat on the person's own login keeps its agent's own models: the included ones are another entry's (a
+        // thread started on a login is pinned to it, so it cannot move to them in place).
+        const offerIds = new Set<string>();
+        for (let i = 0; i < offers.length; i += 1) {
+          const listed = offers[i]!;
+          offerIds.add(`${listed.agent}/${listed.model}`);
+        }
+        return own.map((entry) => ({
+          ...entry,
+          models: entry.models.filter((row) => !offerIds.has(row.id)),
+        }));
+      })();
   if (!stands || !fresh.some((entry) => entry.id === stands)) return [...lead, ...fresh];
   return fresh.flatMap((entry) => (entry.id === stands ? lead : [entry]));
 }
@@ -298,7 +352,18 @@ export function withLocalCmuxEntry<
   offers?: readonly IncludedOffer[],
   note?: (tier: "zdr" | "retained", more?: number) => IncludedNote,
 ): E[] {
-  const byModel = offers ? new Map(offers.map((offer) => [offer.model, offer])) : undefined;
+  let byModel: Map<string, IncludedOffer> | undefined;
+  const offerByModel = (model: string): IncludedOffer | undefined => {
+    if (!offers) return undefined;
+    if (byModel === undefined) {
+      byModel = new Map<string, IncludedOffer>();
+      for (let i = 0; i < offers.length; i += 1) {
+        const offer = offers[i]!;
+        byModel.set(offer.model, offer);
+      }
+    }
+    return byModel.get(model);
+  };
   const offerRow = (offer: IncludedOffer): PickerModel => {
     const name = includedRowName(offer);
     const said = note?.(offer.tier, offer.more);
@@ -318,6 +383,8 @@ export function withLocalCmuxEntry<
   };
   return entries.flatMap((entry) => {
     if (!entry.endpoint || !LOCAL_CMUX_IDS.has(entry.id)) return [entry];
+    // cmux's own hosted models ride on included inference: none while its release flag is off.
+    if (!releaseFlagOn("particleInferenceRelease")) return [];
     // The built-in one (acpmux `add_cmux_models`, id `cmux`, on every Mac with Claude Code) shows only while the
     // backend offers models to this person: signed out, or where nothing is offered, a pick could only be refused.
     if (entry.id === BUILT_IN_CMUX_ID && !offers?.length) return [];
@@ -334,7 +401,7 @@ export function withLocalCmuxEntry<
       return [{ ...base, models: offers.map(offerRow) }];
     }
     const models = existing.map((row) => {
-      const offer = byModel?.get(row.id);
+      const offer = offerByModel(row.id);
       if (!offer) return row;
       const enriched = offerRow(offer);
       return {
@@ -353,11 +420,23 @@ export function withLocalCmuxEntry<
 /// The plan's included model leads whatever order the rest took (Austin, 2026-12-05: "particle harness is up at the
 /// top for the ones that are set up if users select cloud machines").
 export function includedFirst<T extends { included?: string }>(shown: readonly T[], more: readonly T[]) {
-  const led = [...shown, ...more].filter((choice) => choice.included);
-  if (led.length === 0) return { shown: [...shown], more: [...more] };
+  const led: T[] = [];
+  const restShown: T[] = [];
+  const restMore: T[] = [];
+  for (let i = 0; i < shown.length; i += 1) {
+    const choice = shown[i]!;
+    if (choice.included) led.push(choice);
+    else restShown.push(choice);
+  }
+  for (let i = 0; i < more.length; i += 1) {
+    const choice = more[i]!;
+    if (choice.included) led.push(choice);
+    else restMore.push(choice);
+  }
+  if (led.length === 0) return { shown: restShown, more: restMore };
   return {
-    shown: [...led, ...shown.filter((choice) => !choice.included)],
-    more: more.filter((choice) => !choice.included),
+    shown: [...led, ...restShown],
+    more: restMore,
   };
 }
 
@@ -398,13 +477,19 @@ export class CloudInferenceStore {
 
   readonly subscribe = (listener: () => void) => {
     this.listeners.add(listener);
-    return () => void this.listeners.delete(listener);
+    // A live release flag change reaches every reader of the store (`get` and `consent` read it).
+    const unflag = subscribeExperimentSwitches(listener);
+    return () => {
+      unflag();
+      this.listeners.delete(listener);
+    };
   };
-  readonly get = () => this.tiers;
-  readonly consent = () => this.asked;
+  /// Nothing while included inference (Particle) is off by release flag, even an answer heard before it turned off.
+  readonly get = () => (releaseFlagOn("particleInferenceRelease") ? this.tiers : undefined);
+  readonly consent = () => (releaseFlagOn("particleInferenceRelease") ? this.asked : undefined);
 
   private changed() {
-    for (const listener of [...this.listeners]) listener();
+    for (const listener of Array.from(this.listeners)) listener();
   }
   connect(bridge: InferenceBridge | undefined) {
     this.bridge = bridge;
@@ -421,7 +506,7 @@ export class CloudInferenceStore {
       const { key, newValue } = event as StorageEvent;
       if (key !== CLOUD_INCLUDED_KEPT_KEY || newValue === null) return;
       const tiers = lastKept();
-      if (!tiers || JSON.stringify(tiers) === JSON.stringify(this.tiers)) return;
+      if (!tiers || sameJsonValue(tiers, this.tiers)) return;
       this.tiers = tiers;
       this.heardAt = Date.now();
       this.changed();
@@ -512,6 +597,8 @@ export class CloudInferenceStore {
   /// The status read takes no ticket, so it spends nothing the sheet's own buttons need: "Agree and use" takes its
   /// ticket at its own press (`port`).
   askConsent(ask: Omit<ConsentAsk, "tiers"> = {}): Promise<"shown" | "agreed" | "unavailable" | "unknown"> {
+    // Included inference off by release flag: there is nothing to agree to.
+    if (!releaseFlagOn("particleInferenceRelease")) return Promise.resolve("unavailable");
     const known = this.tiers;
     if (known && consentView(known).show) {
       if (!this.asked) {
@@ -554,7 +641,7 @@ export class CloudInferenceStore {
       else this.closeConsent();
       return;
     }
-    if (JSON.stringify(fresh) === JSON.stringify(shown.tiers)) return;
+    if (sameJsonValue(fresh, shown.tiers)) return;
     this.asked = { ...shown, tiers: fresh };
     this.changed();
   }
@@ -603,6 +690,8 @@ export class CloudInferenceStore {
   /// bridge refuses the value: purchases are not available here).
   /// `kind`: only what an older backend still names; credits are one balance.
   async checkout(kind?: "inference" | "machine_minutes"): Promise<string> {
+    // l10n-allow: never shown. Nothing is sold while pricing is off by release flag.
+    if (!releaseFlagOn("pricingRelease")) throw new Error("no checkout");
     const bridge = this.bridge;
     // l10n-allow: never shown (the card says its own words).
     if (!bridge) throw new Error("no bridge");
@@ -651,4 +740,68 @@ export function useCloudInference(store: CloudInferenceStore = cloudInference): 
 }
 export function useInferenceConsentAsk(store: CloudInferenceStore = cloudInference): ConsentAsk | undefined {
   return useSyncExternalStore(store.subscribe, store.consent, store.consent);
+}
+
+function isOmittedJsonProp(value: unknown): boolean {
+  return value === undefined || typeof value === "function" || typeof value === "symbol";
+}
+
+function normalizeJsonValue(value: unknown, key: string): unknown {
+  let current = value;
+  if (current !== null && (typeof current === "object" || typeof current === "bigint")) {
+    const toJSON = (current as { toJSON?: unknown }).toJSON;
+    if (typeof toJSON === "function") current = toJSON.call(current, key);
+  }
+  if (current instanceof Number) return Number(current);
+  if (current instanceof String) return String(current);
+  if (current instanceof Boolean) return current.valueOf();
+  return current;
+}
+
+function sameNormalizedJsonValue(a: unknown, b: unknown, inArray: boolean): boolean {
+  if (typeof a === "bigint" || typeof b === "bigint") {
+    throw new TypeError("Do not know how to serialize a BigInt");
+  }
+  if (a === b) return true;
+  if (!inArray && (isOmittedJsonProp(a) || isOmittedJsonProp(b))) {
+    return isOmittedJsonProp(a) && isOmittedJsonProp(b);
+  }
+  const aNullish = a === null || (typeof a === "number" && !Number.isFinite(a)) || (inArray && isOmittedJsonProp(a));
+  const bNullish = b === null || (typeof b === "number" && !Number.isFinite(b)) || (inArray && isOmittedJsonProp(b));
+  if (aNullish || bNullish) return aNullish && bNullish;
+  if (typeof a !== "object" || typeof b !== "object") return false;
+  const aIsArr = Array.isArray(a);
+  if (aIsArr !== Array.isArray(b)) return false;
+  if (aIsArr) {
+    const arrA = a as readonly unknown[];
+    const arrB = b as readonly unknown[];
+    if (arrA.length !== arrB.length) return false;
+    for (let i = 0; i < arrA.length; i += 1) {
+      if (!sameJsonValue(arrA[i], arrB[i], String(i), true)) return false;
+    }
+    return true;
+  }
+  const objA = a as Record<string, unknown>;
+  const objB = b as Record<string, unknown>;
+  let aCount = 0;
+  for (const key in objA) {
+    if (!Object.prototype.hasOwnProperty.call(objA, key)) continue;
+    const va = normalizeJsonValue(objA[key], key);
+    if (isOmittedJsonProp(va)) continue;
+    aCount += 1;
+    if (!Object.prototype.hasOwnProperty.call(objB, key)) return false;
+    const vb = normalizeJsonValue(objB[key], key);
+    if (isOmittedJsonProp(vb) || !sameNormalizedJsonValue(va, vb, false)) return false;
+  }
+  let bCount = 0;
+  for (const key in objB) {
+    if (!Object.prototype.hasOwnProperty.call(objB, key)) continue;
+    if (!isOmittedJsonProp(normalizeJsonValue(objB[key], key))) bCount += 1;
+  }
+  return aCount === bCount;
+}
+
+function sameJsonValue(a: unknown, b: unknown, key = "", inArray = false): boolean {
+  if (a === b && (a === null || (typeof a !== "object" && typeof a !== "bigint"))) return true;
+  return sameNormalizedJsonValue(normalizeJsonValue(a, key), normalizeJsonValue(b, key), inArray);
 }

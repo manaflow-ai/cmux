@@ -9,7 +9,6 @@ must leave the canonical actions/download-artifact step enabled.
 import hashlib
 import importlib.util
 import io
-import json
 import lzma
 import os
 import sys
@@ -23,6 +22,13 @@ from unittest import mock
 from pathlib import Path
 import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind (Local Network prompt): tools/test_python_http_server_no_lookup.py
+
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
@@ -154,7 +160,7 @@ class WorkflowWiringTests(unittest.TestCase):
         self.assertIn("if: always()", finalize)
         self.assertIn("CMUX_NODE_PRODUCT_CACHE_LEASE: ${{ steps.node-products.outputs.lease }}", finalize)
         self.assertIn("node_product_cache.py finalize", finalize)
-        jobs = yaml.safe_load(WORKFLOW)["jobs"]
+        jobs = _safe_load_yaml(WORKFLOW)["jobs"]
         # The R2 transport needs id-token to mint its token.
         self.assertEqual(jobs["cli-product-tests"]["permissions"],
                          {"contents": "read", "actions": "read", "id-token": "write"})
@@ -343,6 +349,7 @@ class RangeDeadlineTests(unittest.TestCase):
         self.assertEqual(self.target.read_bytes(), b"xx")
         self.assertEqual(factory.call_count, 2)
 
+
 class AggregateRestoreTests(unittest.TestCase):
     ARCHIVE = b"compiled products" * 1000
 
@@ -512,7 +519,7 @@ class IOSProductTransportTests(unittest.TestCase):
                     owner.active += 1
                     owner.max_active = max(owner.max_active, owner.active)
                 try:
-                    if index <= 2:
+                    if index <= 2 and len(owner.payload) > 4096:
                         owner.first_pair.wait(timeout=5)
                     body = owner.payload[start:end + 1]
                     self.send_response(206)
@@ -528,7 +535,7 @@ class IOSProductTransportTests(unittest.TestCase):
                 pass
 
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.005}, daemon=True)
         thread.start()
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
@@ -706,8 +713,9 @@ class LiveCodeOverlayTransportTests(IOSProductTransportTests):
 
 class LiveCodeOverlayWiringTests(unittest.TestCase):
     def test_sign_job_tries_parallel_ranges_then_the_unchanged_download(self):
-        jobs = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text(encoding="utf-8"))["jobs"]
-        build, sign = jobs["build-live-code-variant"], jobs["sign-live-code-variant"]
+        jobs = _safe_load_yaml((ROOT / ".github/workflows/nightly.yml").read_text(encoding="utf-8"))["jobs"]
+        # The graft runs on the pool in prepare-live-code-variant; the signer only signs.
+        build, sign = jobs["build-live-code-variant"], jobs["prepare-live-code-variant"]
         self.assertIn("upload-live-code-retry", build["outputs"]["overlay_id"])
         self.assertIn("artifact-digest", build["outputs"]["overlay_digest"])
         self.assertEqual(sign["permissions"], {"contents": "read", "actions": "read"})

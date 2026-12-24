@@ -279,7 +279,7 @@ fn placed_terminal(owner: &Owner, app: &mut Client) -> (PathBuf, TerminalHostRec
 
 /// One module, so `owner_keepers` names every test of the stage (with the
 /// core's `server::owner_keepers` unit tests) in one fleet filter.
-mod owner_keepers {
+mod tests {
     use super::*;
 
     #[test]

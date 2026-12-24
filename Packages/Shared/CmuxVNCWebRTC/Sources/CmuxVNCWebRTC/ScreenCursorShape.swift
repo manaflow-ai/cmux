@@ -1,5 +1,5 @@
-import CoreGraphics
-import Foundation
+public import CoreGraphics
+public import Foundation
 import ImageIO
 
 /// Host → viewer `cursor` (``ScreenHostMessage/cursorShapeType``): the Mac's

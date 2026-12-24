@@ -1,5 +1,5 @@
-public import CMUXAuthCore
-public import Foundation
+import CMUXAuthCore
+import Foundation
 
 /// The Teams part of the Accounts screen as the Settings page draws it: one
 /// row per team with the person's role, the open team's details, and the
@@ -42,6 +42,11 @@ extension AccountsPageState {
         public let role: String
         /// "You" on the person's own row.
         public let you: String?
+        /// The member's picture as a compact `data:image/png;base64,...` URL once loaded (the page's CSP
+        /// allows only inline images), else nil and the page draws `initials`.
+        public let avatar: String?
+        /// Up to two initials for the fallback circle (``AccountsModel/accountInitials(for:)``).
+        public let initials: String
     }
 
     public struct TeamInvitation: Encodable, Equatable, Sendable {
@@ -256,7 +261,9 @@ extension AccountsModel {
             members: detail.members.map { member -> AccountsPageState.TeamMember in
                 let name = member.displayName.flatMap { $0.isEmpty ? nil : $0 } ?? member.email ?? AccountsStrings.teamsUnnamedMember
                 return AccountsPageState.TeamMember(id: member.userId, name: name, detail: name == member.email ? nil : member.email,
-                             role: AccountsStrings.role(member.role), you: member.isViewer ? AccountsStrings.teamsYou : nil)
+                             role: AccountsStrings.role(member.role), you: member.isViewer ? AccountsStrings.teamsYou : nil,
+                             avatar: AccountAvatarImages.shared.dataURL(for: member.profileImageUrl),
+                             initials: Self.accountInitials(for: name))
             },
             invitationsTitle: showsInvitations ? AccountsStrings.teamsInvitations : nil,
             invitations: showsInvitations ? detail.invitations.map { invitation in
@@ -278,12 +285,8 @@ extension AccountsModel {
 
     /// The invitation's expiry as a short local date, or nil when the server's date does not parse.
     static func expiryDate(_ iso: String) -> String? {
-        let parser = ISO8601DateFormatter()
-        parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let date = parser.date(from: iso) ?? {
-            parser.formatOptions = [.withInternetDateTime]
-            return parser.date(from: iso)
-        }()
+        let date = (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(iso))
+            ?? (try? Date.ISO8601FormatStyle(includingFractionalSeconds: false).parse(iso))
         return date?.formatted(date: .abbreviated, time: .omitted)
     }
 }

@@ -19,6 +19,7 @@ dispatch runs carry the evaluated titles and GitHub's cancel annotations.
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import re
@@ -28,6 +29,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import yaml
+
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -178,8 +185,9 @@ console.log(JSON.stringify({ target: state.target, writes, failed, notices, warn
 """
 
 
+@functools.lru_cache(maxsize=1)
 def workflow() -> dict:
-    return yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    return _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))
 
 
 def promote_job() -> dict:
@@ -285,7 +293,7 @@ def run_promotions(requests: list[dict], dispatch_runs: list[dict], *,
         env={**os.environ, "SCENARIO": json.dumps(scenario), "GITHUB_WORKSPACE": str(ROOT)},
         check=False,
         capture_output=True,
-        text=True,
+        text=True, stdin=subprocess.DEVNULL
     )
     if result.returncode:
         raise RuntimeError(result.stderr)

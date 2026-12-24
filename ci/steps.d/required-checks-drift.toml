@@ -1,0 +1,28 @@
+# Reconcile scripts/ci/required_status_checks.py against GitHub's live repository ruleset
+# and recently merged PR heads.
+# Migrated off feat-cmux-next pull_request triggers in .github/workflows/required-checks-drift.yml
+# so landing gates and base Linux runs execute it through the step table (schedule, main push,
+# other bases, and workflow_dispatch stay on the workflow).
+[step.required-checks-drift]
+job = "linux"
+tier = "push"
+land_gate = true
+pr_scope = false
+# reuse = false: reconciles live GitHub branch rulesets and skips when GH_TOKEN is unset.
+reuse = false
+timeout = 600
+title = "Reconcile required status checks with GitHub"
+about = "verify scripts/ci/required_status_checks.py matches GitHub's live branch rulesets and reported contexts"
+inputs = [
+  "ci/steps.d/required-checks-drift.toml",
+  "scripts/ci/required_status_checks.py",
+  "tests/test_ci_required_checks_drift.py",
+]
+run = '''
+set -euo pipefail
+if [ -z "${GH_TOKEN:-}" ]; then
+  echo "::notice::GH_TOKEN unset; skipping live GitHub ruleset reconciliation"
+  exit 0
+fi
+GH_HTTP_DEADLINE_S=540 GH_REPO="${GITHUB_REPOSITORY:-manaflow-ai/cmux}" python3 scripts/ci/required_status_checks.py
+'''

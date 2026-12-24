@@ -16,6 +16,8 @@ pub(super) struct Counters {
     pub peak_excess_bytes: AtomicU64,
     pub oldest_seq: AtomicU64,
     pub damaged_snapshot_frames: AtomicU64,
+    /// Wakes the v2 list tee when `rebuild_count`, `origins_refused`, or `origin_slots_freed` moves.
+    pub tee_notify: Notify,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -85,6 +87,11 @@ impl Hub {
     /// A cursor before this retained tail needs a fresh window.
     pub fn oldest_log_seq(&self) -> u64 {
         self.compaction_counters.oldest_seq.load(Ordering::Acquire)
+    }
+
+    /// Notified whenever `rebuild_count`, `origins_refused`, or `origin_slots_freed` advances.
+    pub fn tee_notify(&self) -> &Notify {
+        &self.compaction_counters.tee_notify
     }
 }
 

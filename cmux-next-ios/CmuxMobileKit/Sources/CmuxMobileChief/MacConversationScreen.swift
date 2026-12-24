@@ -43,6 +43,21 @@ struct MacConversationScreen: View {
                 ChiefConversationScreen(session: session)
             } else {
                 CmuxSpinner(role: .page).accessibilityIdentifier("home.conversation.loading")
+                    // The conversation's own bar while it opens (system Back and its "…"), so the
+                    // push morphs the root's items into these, and the conversation takes them over
+                    // in place once it loads: an empty bar slid in, then the items popped in.
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .navigationBarOwned(.visible)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        CmuxMobileToolbarItem(placement: .principal, hidden: true) { Color.clear.frame(width: 1, height: 1) }
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Image(systemName: ChiefPageMenu.symbol)
+                                .foregroundStyle(.secondary)
+                                .frame(width: 44, height: 44)
+                                .accessibilityHidden(true)
+                        }
+                    }
             }
         }
         // Owned by the screen: a retry button disappearing cannot cancel the load it requested.

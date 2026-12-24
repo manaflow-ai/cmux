@@ -22,10 +22,10 @@
 #      cef-runtime.json) and the pin <out-dir>/cef-runtime.json:
 #      {schema, key, cef, chromium, shim_abi, sha256, size, url, team_id, folder};
 #   4. copies the pin to <app>/Contents/Resources/cef-runtime.json.
-# With --reuse-published, a pin already published for the key
-# (<base-url>/cef-runtime/<key>/cef-runtime.json) is used instead and no pack
-# is written (<out-dir>/reused names the key): users download the engine
-# again only when it changed.
+# With --reuse-published, a pin already published for the key is used only
+# when it is byte-identical to CMUX_CEF_RUNTIME_TRUSTED_PIN, extracted from a
+# previously signed cmux app. The remote pin alone cannot choose what the new
+# signed app downloads. No pack is written (<out-dir>/reused names the key).
 #
 # Env: CMUX_CEF_RUNTIME_REPO_ROOT overrides the repository root (tests).
 set -euo pipefail
@@ -96,23 +96,68 @@ archs="$( { /usr/bin/lipo -archs "$binary" 2>/dev/null || echo unknown; } | tr '
 manifest="$REPO_ROOT/scripts/cmux-next/cef-manifest.json"
 header="$REPO_ROOT/Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/Shim/cmux_cef_shim.h"
 [[ -f "$manifest" && -f "$header" ]] || die "missing $manifest or $header"
-read -r cef_version chromium_version < <(/usr/bin/python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); print(m["cef"], m["chromium"])' "$manifest")
-shim_abi="$(shasum -a 256 "$header" | awk '{print $1}')"
-layout="$(sed -n 's/^LAYOUT="\(.*\)"$/\1/p' "$REPO_ROOT/scripts/cmux-next/embed-cef.sh")"
-key="$(
-  {
-    echo "manifest $(shasum -a 256 "$manifest" | awk '{print $1}')"
-    echo "layout $layout"
-    echo "abi $shim_abi"
-    find "$REPO_ROOT/Packages/macOS/CmuxNext/CEFShim" -type f \( -name '*.h' -o -name '*.mm' \) -print0 2>/dev/null \
-      | sort -z | xargs -0 shasum -a 256 2>/dev/null | awk '{print $1}'
-    [[ -f "$REPO_ROOT/scripts/cmux-next/build-cef-shim.sh" ]] && shasum -a 256 "$REPO_ROOT/scripts/cmux-next/build-cef-shim.sh" | awk '{print $1}'
-    echo "product $product"
-    echo "bundle $bundle_id"
-    echo "team $team"
-    echo "archs $archs"
-  } | shasum -a 256 | awk '{print substr($1, 1, 16)}'
-)"
+# Single-process metadata + pack key digest: replaces python3 + sed + find|sort|xargs +
+# 5x shasum|awk (~16 execve forks) with one python3 -I call (bit-for-bit identical key).
+read -r cef_version chromium_version shim_abi key < <(
+  /usr/bin/python3 -I - "$manifest" "$header" "$REPO_ROOT/scripts/cmux-next/embed-cef.sh" \
+    "$REPO_ROOT/Packages/macOS/CmuxNext/CEFShim" "$REPO_ROOT/scripts/cmux-next/build-cef-shim.sh" \
+    "$product" "$bundle_id" "$team" "$archs" <<'PY'
+import hashlib
+import json
+import os
+import re
+import sys
+
+manifest_p, header_p, embed_p, shim_dir, build_sh, product, bundle_id, team, archs = sys.argv[1:10]
+
+
+def sha_file(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+with open(manifest_p, "r", encoding="utf-8") as f:
+    m = json.load(f)
+cef_ver = m["cef"]
+chromium_ver = m["chromium"]
+shim_abi = sha_file(header_p)
+manifest_sha = sha_file(manifest_p)
+
+layout = ""
+if os.path.isfile(embed_p):
+    with open(embed_p, "r", encoding="utf-8", errors="replace") as f:
+        for line in f:
+            mm = re.match(r'^LAYOUT="(.*)"\n?$', line)
+            if mm:
+                layout = mm.group(1)
+
+lines = [f"manifest {manifest_sha}", f"layout {layout}", f"abi {shim_abi}"]
+if os.path.isdir(shim_dir):
+    shim_files = []
+    stack = [shim_dir]
+    while stack:
+        d = stack.pop()
+        with os.scandir(d) as it:
+            for e in it:
+                if e.is_dir(follow_symlinks=False):
+                    stack.append(e.path)
+                elif e.is_file(follow_symlinks=False) and (e.name.endswith(".h") or e.name.endswith(".mm")):
+                    shim_files.append(e.path)
+    shim_files.sort(key=lambda s: os.fsencode(s))
+    for fp in shim_files:
+        lines.append(sha_file(fp))
+if os.path.isfile(build_sh):
+    lines.append(sha_file(build_sh))
+lines.extend([f"product {product}", f"bundle {bundle_id}", f"team {team}", f"archs {archs}"])
+
+payload = ("\n".join(lines) + "\n").encode("utf-8", "surrogateescape")
+key = hashlib.sha256(payload).hexdigest()[:16]
+print(f"{cef_ver} {chromium_ver} {shim_abi} {key}")
+PY
+)
 
 mkdir -p "$out"
 pin="$out/cef-runtime.json"
@@ -139,21 +184,36 @@ PY
 
 install_pin() {
   mkdir -p "$app/Contents/Resources"
-  cp "$pin" "$app/Contents/Resources/cef-runtime.json"
+  cp -c "$pin" "$app/Contents/Resources/cef-runtime.json" 2>/dev/null || cp "$pin" "$app/Contents/Resources/cef-runtime.json"
 }
 
-if (( reuse )); then
+trusted_pin="${CMUX_CEF_RUNTIME_TRUSTED_PIN:-}"
+if (( reuse )) && [[ -n "$trusted_pin" && -f "$trusted_pin" ]]; then
   published="$out/.published-pin.json"
-  if curl -fsSL --retry 3 -o "$published" "$base_url/cef-runtime/$key/cef-runtime.json" 2>/dev/null; then
-    if /usr/bin/python3 - "$published" "$key" "$shim_abi" "$folder" "$team" <<'PY'
-import json, sys
-p = json.load(open(sys.argv[1]))
-key, abi, folder, team = sys.argv[2:]
-ok = p.get("key") == key and p.get("shim_abi") == abi and p.get("folder") == folder and (p.get("team_id") or "") == team
+  if curl -fsSL --retry 3 --connect-timeout 15 --max-time 60 --max-filesize 8192 \
+    -o "$published" "$base_url/cef-runtime/$key/cef-runtime.json" 2>/dev/null; then
+    if cmp -s "$published" "$trusted_pin" && \
+      /usr/bin/python3 - "$trusted_pin" "$key" "$cef_version" "$chromium_version" "$shim_abi" "$folder" "$team" \
+        "$base_url/cef-runtime/$key/cef-runtime-$key.tar.xz" <<'PY'
+import json, re, sys
+try:
+    with open(sys.argv[1]) as f:
+        pin = json.load(f)
+    key, cef, chromium, abi, folder, team, url = sys.argv[2:]
+    ok = (pin.get("schema") == 1 and pin.get("key") == key and
+          pin.get("cef") == cef and pin.get("chromium") == chromium and
+          pin.get("shim_abi") == abi and pin.get("folder") == folder and
+          (pin.get("team_id") or "") == team and pin.get("url") == url and
+          isinstance(pin.get("sha256"), str) and
+          re.fullmatch(r"[0-9a-f]{64}", pin["sha256"]) is not None and
+          type(pin.get("size")) is int and pin["size"] > 0)
+except (OSError, ValueError, TypeError):
+    ok = False
 sys.exit(0 if ok else 1)
 PY
     then
-      mv "$published" "$pin"
+      cp -c "$trusted_pin" "$pin" 2>/dev/null || cp "$trusted_pin" "$pin"
+      rm -f "$published"
       remove_engine
       install_pin
       echo "$key" > "$out/reused"
@@ -163,6 +223,8 @@ PY
     echo "==> the published pin for $key does not match this build; packing again" >&2
   fi
   rm -f "$published"
+elif (( reuse )); then
+  echo "==> no previously signed Chromium runtime pin; packing this engine" >&2
 fi
 
 stage="$(mktemp -d "${TMPDIR:-/tmp}/cef-runtime-pack.XXXXXX")"
@@ -180,8 +242,40 @@ if (( darwin )); then
 else # GNU tar (Linux CI) has no --options; xz reads its level from XZ_OPT.
   XZ_OPT=-9 /usr/bin/tar -cJf "$out/$asset" -C "$stage" "$folder" cef-runtime.json
 fi
-sha="$(shasum -a 256 "$out/$asset" | awk '{print $1}')"
-size="$(wc -c < "$out/$asset" | tr -d ' ')"
-write_pin "$sha" "$size" "$base_url/cef-runtime/$key/$asset" "$pin"
+# Single-pass SHA-256 + stat size + pin write: avoids reading the multi-hundred-MB
+# .tar.xz twice (shasum + wc -c) and eliminates 4 extra forks.
+size="$(
+  /usr/bin/python3 -I - "$out/$asset" "$pin" "$key" "$cef_version" "$chromium_version" "$shim_abi" \
+    "$base_url/cef-runtime/$key/$asset" "$team" "$folder" <<'PY'
+import hashlib
+import json
+import os
+import sys
+
+asset_p, pin_p, key, cef, chromium, abi, url, team, folder = sys.argv[1:10]
+size = os.path.getsize(asset_p)
+h = hashlib.sha256()
+with open(asset_p, "rb") as f:
+    for chunk in iter(lambda: f.read(1048576), b""):
+        h.update(chunk)
+pin = {
+    "schema": 1,
+    "key": key,
+    "cef": cef,
+    "chromium": chromium,
+    "shim_abi": abi,
+    "sha256": h.hexdigest(),
+    "size": size,
+    "url": url,
+    "folder": folder,
+}
+if team:
+    pin["team_id"] = team
+with open(pin_p, "w", encoding="utf-8") as f:
+    json.dump(pin, f, indent=2, sort_keys=True)
+    f.write("\n")
+print(size)
+PY
+)"
 install_pin
 echo "==> Chromium runtime $key: $out/$asset ($size bytes)"

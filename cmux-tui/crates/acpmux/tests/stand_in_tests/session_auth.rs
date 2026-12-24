@@ -2,7 +2,6 @@
 //! log in again on the modal picker before the user even sends a prompt."): a chat's sign-in
 //! from its own evidence, by session or by target, never a guess.
 
-use crate::daemon_env;
 // This process runs stand-in agents (the fake agents under tests/).
 
 use acpmux::config::profiles::AuthNotes;
@@ -18,6 +17,7 @@ use tokio::sync::mpsc;
 
 const FAKE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
 const NOT_SIGNED_IN: &str = "Not logged in · Please run /login";
+const PERSON_KEY: &str = "5e1f0c2a9b8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f";
 
 fn scratch(tag: &str) -> PathBuf {
     let root =
@@ -207,7 +207,7 @@ async fn agent_login_without_a_chat_invalidates_only_the_default_accounts_failur
 async fn agent_login_respects_default_and_route_account_homes() {
     let root = scratch("login-default-route");
     let hub = hub(&root);
-    let mut c = client(&hub);
+    let mut c = person_client(&hub).await;
     let route_home = root.join("route-account");
     let added = c
         .call(
@@ -293,7 +293,7 @@ async fn session_auth_rechecks_expiry_in_the_selected_project_after_a_successful
     )
     .unwrap();
     let hub = hub(&root);
-    let mut c = client(&hub);
+    let mut c = person_client(&hub).await;
     let created = c
         .call(
             method::SESSION_NEW,
@@ -393,6 +393,26 @@ fn client(hub: &Arc<Hub>) -> Client {
     let (out_tx, out_rx) = mpsc::channel(4096);
     tokio::spawn(serve_connection_with(hub.clone(), in_rx, out_tx, Origin::Local));
     Client(in_tx, out_rx, 0)
+}
+
+async fn person_client(hub: &Arc<Hub>) -> Client {
+    let _ = hub.person.install_spawn_key(PERSON_KEY);
+    let mut c = client(hub);
+    let init = c
+        .call(method::INITIALIZE, json!({"protocolVersion": 1, "clientInfo": {"name": "t"}}))
+        .await;
+    assert!(init.get("error").is_none(), "{init}");
+    let challenge = &init["result"]["_meta"]["acpmux"]["personChallenge"];
+    let proof = acpmux::hub::person::person_proof(
+        PERSON_KEY,
+        acpmux::hub::person::TRANSPORT_UNIX,
+        challenge["nonce"].as_str().unwrap(),
+        challenge["connection"].as_str().unwrap(),
+    )
+    .unwrap();
+    let proven = c.call(method::MUX_PERSON_PROVE, json!({"proof": proof})).await;
+    assert_eq!(proven["result"]["person"], true, "{proven}");
+    c
 }
 
 impl Client {
@@ -504,6 +524,25 @@ async fn session_auth_follows_the_chats_own_newest_turn() {
     }
 }
 
+/// An API-key refusal names the provider of the model that produced the failed turn.
+#[tokio::test]
+async fn session_auth_names_provider_from_the_failed_turn_model() {
+    let root = scratch("provider");
+    let hub = hub(&root);
+    let mut c = client(&hub);
+    let id = c.new_session(None).await;
+    hub.resolve(&id).unwrap().edit_meta_for_test(|meta| {
+        meta.model_request = Some("openrouter/deepseek/deepseek-v4".into());
+    });
+
+    c.prompt(&id, "fail-streamed: Internal error: This API key has expired. Create a new API key.")
+        .await;
+    let out = c.auth(json!({"sessionId": id})).await;
+    assert_eq!(out["state"], "expired", "{out}");
+    assert_eq!(out["credential"], "apiKey", "{out}");
+    assert_eq!(out["provider"], "openrouter", "{out}");
+}
+
 /// A chat in its own Claude home signs in there.
 #[tokio::test]
 async fn session_auth_names_the_chats_own_account_home() {
@@ -549,7 +588,7 @@ async fn session_auth_checks_in_the_chats_own_env() {
 async fn session_auth_names_the_route_the_chat_spawns_on() {
     let root = scratch("profile-route");
     let hub = hub(&root);
-    let mut c = client(&hub);
+    let mut c = person_client(&hub).await;
     let home = root.join("acct");
     let params = json!({"id": "acct", "kind": "direct-subscription", "families": ["claude"],
                         "accountHome": home});
@@ -658,7 +697,7 @@ async fn endpoint(status: Arc<std::sync::Mutex<&'static str>>) -> String {
 async fn session_auth_reads_the_routes_probe_and_a_rate_limit_falls_through() {
     let root = scratch("route");
     let hub = hub(&root);
-    let mut c = client(&hub);
+    let mut c = person_client(&hub).await;
     let locked = Arc::new(std::sync::Mutex::new("401 Unauthorized"));
     let busy = Arc::new(std::sync::Mutex::new("429 Too Many Requests"));
     for (id, status) in [("locked", &locked), ("busy", &busy)] {

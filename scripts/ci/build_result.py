@@ -9,22 +9,26 @@ cmux-tui-build-package.yml's `build` job looks up its key right after checkout. 
 green run of the same key uploaded and skips every build step; the upload steps then publish those bytes.
 
 The key is a hash of everything the leg's output depends on:
-- the source tree (BUILD_RESULT_TREE_KEY, `cmux_tui_tree_key.py key --version v1 HEAD`): the hash of every tree and
-  blob a cmux-tui build reads, the same key cmux-tui-artifacts.yml publishes under. Two commits with the same tree
-  build the same binaries, so a feat-cmux-next push that touched nothing the build reads reuses the last result.
-  The commit (BUILD_RESULT_COMMIT) replaces it when there is no tree key, and joins it on a leg that packages or
-  attests npm or PyPI packages (their names and provenance carry the commit);
+- the job (BUILD_RESULT_JOB, github.job): two jobs never share a result, even with the same tree and no matrix
+  to tell them apart;
+- the checked-out commit (BUILD_RESULT_COMMIT), except on a test or check leg (input reuse_by_tree) that ships
+  nothing: there the source tree (BUILD_RESULT_TREE_KEY, `cmux_tui_tree_key.py key --version v1 HEAD`, the hash of
+  every tree and blob a cmux-tui build reads, the key cmux-tui-artifacts.yml publishes under) takes its place, so a
+  feat-cmux-next push that touched nothing the build reads reuses the last result. A leg that packages or attests
+  npm or PyPI packages keeps the commit even then, and so does a leg with no tree key;
 - the workflow's own commit (BUILD_RESULT_WORKFLOW_SHA) only when it is not the checked-out commit: the build
   workflow and every script it runs are tree inputs, so they are keyed already unless another commit's workflow
   builds this checkout;
-- the job's inputs (BUILD_RESULT_INPUTS, toJSON(inputs)) minus the ones that only name or keep artifacts, with the
+- the job's inputs (BUILD_RESULT_INPUTS, toJSON(inputs)) minus the ones that only name or keep artifacts or route a cold leg, with the
   checked-out commit written as "<commit>" (version is "0.0.0-r2.sha-<commit>" on every caller);
 - the matrix leg (BUILD_RESULT_MATRIX, toJSON(matrix)) and the runner's OS, architecture, environment and image;
 - the repository variables compiled into the binaries (BUILD_RESULT_VARS).
 
 A reused binary carries the build identity of the commit that built it, one with this same tree: the manifest
-records that commit and `unpack` prints it as the step output `commit`, which the identity check after the restore
-compares against. Re-stamping restored bytes is not done: the identity is compiled in (option_env!) and the darwin
+records that commit, `unpack` writes it as the step output `commit` beside `reused_at` (the commit that reused it),
+and the identity check after the restore compares the binary against the build commit. Every leg that ships (npm,
+PyPI, attestations, the nightly, release and machine channel builds) keeps reuse_by_tree off, so its binaries
+always report their own commit. Re-stamping restored bytes is not done: the identity is compiled in (option_env!) and the darwin
 binaries are signed, so a patched binary would be bytes no green leg ever built and checked.
 
 Never a false green: a result is stored only by a leg whose every step passed, and unpack places nothing unless the
@@ -49,12 +53,18 @@ from pathlib import Path, PurePosixPath
 MANIFEST = "manifest.json"
 FILES = "files"
 VERSION = 2
-# Inputs that name or keep the uploaded artifacts but never change their bytes.
-NOT_IN_KEY = frozenset({"artifact_prefix", "retention_days"})
+# Inputs that name or keep the uploaded artifacts, or only route a cold leg to a warm runner, but never change their
+# bytes. The reroute flags differ by caller (feat-cmux-next sets cold_linux_x64_reroute, nightly-next does not), so
+# keying them made the nightly rebuild the Linux legs a feat-cmux-next push had just stored for the same commit.
+# Detector: tests/test_ci_build_result_routing_inputs.py.
+NOT_IN_KEY = frozenset({"artifact_prefix", "retention_days", "cold_darwin_reroute", "cold_linux_x64_reroute"})
 # Inputs whose legs publish the commit itself (package names, attestations): their key keeps the commit.
 COMMIT_BOUND = ("package_npm", "package_pypi", "attest_packages")
 TREE_KEY = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
-KEY_ENV = ("BUILD_RESULT_VARS", "RUNNER_OS", "RUNNER_ARCH", "RUNNER_ENVIRONMENT", "ImageOS", "ImageVersion")
+KEY_ENV = (
+    "BUILD_RESULT_JOB", "BUILD_RESULT_VARS", "RUNNER_OS", "RUNNER_ARCH", "RUNNER_ENVIRONMENT", "ImageOS",
+    "ImageVersion",
+)
 
 
 def _is_commit(value: str) -> bool:
@@ -70,9 +80,11 @@ def key(env: dict[str, str]) -> str:
     if not TREE_KEY.fullmatch(tree):
         tree = ""
     workflow = env.get("BUILD_RESULT_WORKFLOW_SHA", "")
+    if inputs.get("reuse_by_tree") is not True or any(inputs.get(name) is True for name in COMMIT_BOUND):
+        tree = ""
     source = {
         "tree": tree,
-        "commit": commit if not tree or any(inputs.get(name) is True for name in COMMIT_BOUND) else "",
+        "commit": "" if tree else commit,
         "workflow": "" if workflow == commit else workflow,
     }
     kept = {k: v for k, v in sorted(inputs.items()) if k not in NOT_IN_KEY}
@@ -98,12 +110,24 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _inside(path: Path, root: Path) -> bool:
+    try:
+        path.resolve().relative_to(root.resolve())
+    except ValueError:
+        return False
+    return True
+
+
 def _walk(root: Path, given: list[str]) -> list[str]:
     out: list[str] = []
     for rel in given:
         path = root / _safe(rel)
-        if path.is_symlink():
-            raise ValueError(f"{rel} is a symlink")
+        # A named path that is a symlink into the root is stored as what it points at, under its own name:
+        # cargo makes release/<bin>.dSYM a link to deps/<bin>-<hash>.dSYM, and refusing it failed every macOS pack
+        # (cmux run 49098429344: "acpmux-standalone.dSYM is a symlink"), so no Mac leg ever stored a result.
+        # Links inside a stored directory, and links out of the root, are still refused.
+        if path.is_symlink() and not _inside(path, root):
+            raise ValueError(f"{rel} is a symlink out of the root")
         if path.is_file():
             out.append(rel)
         elif path.is_dir():
@@ -197,7 +221,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--key")
     parser.add_argument("--root", type=Path, default=Path("."))
     parser.add_argument("paths", nargs="*")
-    args = parser.parse_args(argv)
+    # Intermixed: `pack --dir D --key K dist` puts the paths after the options. Plain parse_args on Python before 3.12
+    # (the Linux runners' python3) gives "command" and the empty "paths" the word "pack" together and then refuses
+    # "dist" as unrecognized, so no Linux leg ever stored a result (job 148474318217, 2026-12-09).
+    args = parser.parse_intermixed_args(argv)
     env = dict(os.environ)
     if args.command == "key":
         print(f"key={key(env)}")
@@ -209,13 +236,16 @@ def main(argv: list[str] | None = None) -> int:
         print(f"stored {len(manifest['files'])} files for key {args.key[:16]}")
         return 0
     hit, line, commit = unpack(args.dir, args.key, args.root)
+    reused_at = env.get("BUILD_RESULT_COMMIT", "")
+    if hit and reused_at and reused_at != commit:
+        line += f" Built at {commit}, reused at {reused_at} (same source tree)."
     print(line)
     output = env.get("GITHUB_OUTPUT")
     if output:
         with open(output, "a", encoding="utf-8") as out:
             out.write(f"hit={'true' if hit else 'false'}\n")
             if hit:
-                out.write(f"commit={commit}\n")
+                out.write(f"commit={commit}\nreused_at={env.get('BUILD_RESULT_COMMIT', '')}\n")
     summary = env.get("GITHUB_STEP_SUMMARY")
     if summary and hit:
         with open(summary, "a", encoding="utf-8") as out:

@@ -1,8 +1,32 @@
-import { authLoginText, authText, canSessionLogin } from "./sessionAuth";
-import React, { Fragment, useCallback, useContext, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { observeElementResize } from "../../ui/sharedResizeObserver";
+import { authBlocksSend, authLoginText, authText, canSessionLogin } from "./sessionAuth";
+import React, {
+  Fragment,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { AgentMark } from "../shared/AgentMark";
-import { signInName, type ChatAccountList } from "./chatAccounts";
+import {
+  builtinConnectionIdForFamily,
+  defaultAccountLabel,
+  useAccountEmails,
+  useAccountLabels,
+} from "../../pages/shared/accountLabels";
+import {
+  mergePickerAccounts,
+  signInName,
+  useChatAccounts,
+  type ChatAccountList,
+  type MergedPickerAccountGroup,
+} from "./chatAccounts";
 import { openModelSettings } from "./links";
+import { ChatViewParked, registerAccountsOpener, registerAddAccountOpener } from "./pickerOpeners";
 import { ClaudeConnectRow } from "./ClaudeConnectRow";
 import { isModelRouterKind } from "./routerKinds";
 import { SearchIcon } from "./ComposerPickers";
@@ -15,7 +39,7 @@ import { useT } from "./i18n";
 import { useChatDisplay } from "./chatDisplay";
 import { resolveHarnessPlacement } from "../../ui/harnessPlacement";
 import { CHAT_COLUMN } from "./modelPickerLayout";
-import { HarnessUpdatesSection } from "./HarnessUpdates";
+import { HarnessUpdateDismissButton, HarnessUpdatesSection } from "./HarnessUpdates";
 import { useOpenSide } from "../../ui/openSide";
 import { OnNewTab } from "./newTabComposer";
 import { useScrollEdges } from "../../ui/scrollEdges";
@@ -110,7 +134,6 @@ export function QuickModelMenu({
   const levels =
     currentModel?.efforts?.length === 0 ? [] : (effort?.levels.filter((choice) => !isDefaultChoice(choice)) ?? []);
   const level = levels.find((choice) => choice.id === effort?.current);
-  const accounts = useAccountList(open, account);
   // Rail tab and filter reset on each opening.
   const [tab, setTab] = useState(families?.current);
   const [query, setQuery] = useState("");
@@ -169,27 +192,25 @@ export function QuickModelMenu({
     selected?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   }, [open, tab]);
   // Compact width never narrows while open: a tab switch keeps width and rail place (#25796) though each tab's rows (Account, Effort only on the chat's tab) differ. The floor is the widest width since opening; the observer goes with the rail.
-  const railWidth = useRef<ResizeObserver | null>(null);
+  const railWidth = useRef<(() => void) | null>(null);
   const holdsWidth = menu.widthLook !== "wide";
   const railRef = useCallback(
     (node: HTMLFieldSetElement | null) => {
       railEdges(node);
       rail.current = node;
-      railWidth.current?.disconnect();
+      railWidth.current?.();
       railWidth.current = null;
       const popupNode = node?.closest<HTMLElement>(".ui-popup");
-      if (!popupNode || !holdsWidth || typeof ResizeObserver === "undefined") return;
+      if (!popupNode || !holdsWidth) return;
       let widest = 0;
       popupNode.style.minWidth = "";
-      const observer = new ResizeObserver(() => {
+      railWidth.current = observeElementResize(popupNode, () => {
         const width = popupNode.getBoundingClientRect().width;
         if (width <= widest) return;
         widest = width;
         // Capped by the pane's room (min-width beats max-width), so a narrowing pane or a first reading before the boundary applies stays inside.
         popupNode.style.minWidth = `min(${width}px, var(--available-width, calc(100vw - 24px)))`;
       });
-      observer.observe(popupNode);
-      railWidth.current = observer;
     },
     [holdsWidth, railEdges],
   );
@@ -200,6 +221,33 @@ export function QuickModelMenu({
   const search = menu.search;
   const field = useRef<HTMLInputElement | null>(null);
   const shown = families?.list.find((family) => family.id === tab);
+  const accounts = useAccountList(
+    open,
+    account,
+    shown?.accountFamily ?? currentFamily?.accountFamily ?? account?.family,
+  );
+  const parked = useContext(ChatViewParked);
+  const appAccounts = useChatAccounts();
+  const canAddAccount = Boolean(
+    (account?.accounts.add ?? appAccounts?.add) &&
+    (accounts.list?.family ?? currentFamily?.accountFamily ?? account?.family),
+  );
+  useEffect(() => {
+    if (parked || !canAddAccount) return;
+    return registerAddAccountOpener(() => {
+      if (trigger.current?.closest("[inert]")) return;
+      onOpenChange(false);
+      openModelSettings();
+    });
+  }, [parked, canAddAccount, onOpenChange, trigger]);
+  useEffect(() => {
+    if (parked) return;
+    return registerAccountsOpener(() => {
+      if (trigger.current?.closest("[inert]")) return;
+      onOpenChange(false);
+      openModelSettings();
+    });
+  }, [parked, onOpenChange, trigger]);
   const look = menu.searchField ?? "always";
   // Models in the list, More models included (an empty query finds every one).
   const listed =
@@ -522,25 +570,81 @@ export function QuickModelMenu({
     if (key.length === 1 || ["Backspace", "Delete", "Home", "End", "ArrowLeft", "ArrowRight"].includes(key))
       event.stopPropagation();
   };
-  const activeAccount = accounts.list?.accounts.find((choice) => choice.id === accounts.list?.active);
+  const accountLabels = useAccountLabels();
+  const accountEmails = useAccountEmails();
+  const effectiveAccountFamily =
+    accounts.list?.family ?? shown?.accountFamily ?? currentFamily?.accountFamily ?? account?.family;
+  const builtinId = builtinConnectionIdForFamily(effectiveAccountFamily);
+  const builtinMeta = effectiveAccountFamily ? accounts.list?.builtins?.[effectiveAccountFamily] : undefined;
+  const customBuiltinLabel = builtinId ? accountLabels[builtinId]?.trim() : undefined;
+  const builtinEmail = builtinMeta?.email?.trim() || (builtinId ? accountEmails[builtinId]?.trim() : undefined);
   // No route bound: the sign-in acpmux reports for the chat, else the harness's own login (cmux#63167). Only on the chat's default: a bound route's sign-in is its own, and one picked here isn't reported until the agent restarts.
   const login = t("picker.harnessLogin");
-  const defaultSignIn = (!accounts.list?.active && !accounts.picked && signInName(menu.signIn)) || login;
+  const defaultSignIn =
+    customBuiltinLabel ||
+    builtinEmail ||
+    (!accounts.list?.active && !accounts.picked && signInName(menu.signIn)) ||
+    login;
+  const mergedAccountGroups = useMemo(
+    () =>
+      accounts.list
+        ? mergePickerAccounts({
+            list: accounts.list,
+            scope: effectiveAccountFamily ?? shown?.id,
+            accountEmails,
+            builtinEmail,
+            builtinSignedIn: builtinMeta?.signedIn ?? true,
+            includeBuiltin: builtinMeta?.signedIn !== false || !accounts.list.active,
+          })
+        : [],
+    [accounts.list, effectiveAccountFamily, shown?.id, accountEmails, builtinEmail, builtinMeta?.signedIn],
+  );
+  const groupDisplayName = (group: MergedPickerAccountGroup): string => {
+    const custom = group.members
+      .map((member) =>
+        member.kind === "route"
+          ? accountLabels[member.account.id]?.trim()
+          : builtinId
+            ? accountLabels[builtinId]?.trim()
+            : undefined,
+      )
+      .find(Boolean);
+    if (custom) return custom;
+    const email =
+      group.primary.email?.trim() ||
+      group.members.map((member) => member.email?.trim()).find(Boolean) ||
+      group.email ||
+      undefined;
+    if (group.primary.kind === "route") {
+      return defaultAccountLabel(group.primary.account.id, group.primary.account.name, email);
+    }
+    return email || defaultSignIn;
+  };
+  const activeGroup = mergedAccountGroups.find((group) => group.anyActive);
+  const activeAccount = activeGroup
+    ? activeGroup.primary.kind === "route"
+      ? activeGroup.primary.account
+      : undefined
+    : accounts.list?.accounts.find((choice) => choice.id === accounts.list?.active);
   const accountValue = accounts.switchFailed
     ? t("picker.accountSwitchFailed")
     : accounts.list
-      ? (activeAccount?.name ?? defaultSignIn)
+      ? activeGroup
+        ? groupDisplayName(activeGroup)
+        : (activeAccount?.name ?? defaultSignIn)
       : undefined;
   const routeRows = account && (
     <AccountRows
       list={accounts.list}
+      groups={mergedAccountGroups}
+      labelOf={groupDisplayName}
       defaultName={defaultSignIn}
       failed={accounts.failed}
       switchFailed={accounts.switchFailed}
       grouped={menu.routeLayout !== "inline"}
       // Add account opens Settings > Models, as the columns' account card does (openModelSettings).
       onAdd={
-        account.accounts.add && accounts.list?.family
+        account.accounts.add && (accounts.list?.family ?? effectiveAccountFamily)
           ? () => {
               onOpenChange(false);
               openModelSettings();
@@ -549,7 +653,7 @@ export function QuickModelMenu({
       }
       onPick={(routeId) => {
         onOpenChange(false);
-        accounts.pick(routeId);
+        void accounts.pick(routeId);
       }}
     />
   );
@@ -687,7 +791,7 @@ export function QuickModelMenu({
   // Keep the normal state a compact list. A typed query stays labelled; the static "Model · this session" caption is omitted as redundant with the trigger.
   const modelRows = (
     <>
-      {rows.length === 0 && (query || !shown?.cloudSoon) ? (
+      {rows.length === 0 && (query || (!shown?.cloudSoon && (families || !authBlocksSend(auth?.verdict)))) ? (
         <MenuItem disabled className="acpmux-quick-item acpmux-quick-note">
           {query
             ? t(families ? "picker.noMatchesFor" : "picker.noMatchesForQuery", { query })
@@ -706,7 +810,11 @@ export function QuickModelMenu({
         )
       )}
       {!query && shown?.logIn && (
-        <MenuItem className="acpmux-quick-item" onSelect={() => shown.logIn?.()}>
+        <MenuItem
+          className="acpmux-quick-item"
+          {...(shown.logInKeepsOpen ? { closeOnClick: false } : {})}
+          onSelect={() => shown.logIn?.()}
+        >
           <span className="acpmux-menu-label">{shown.logInLabel ?? t("harness.logIn")}</span>
         </MenuItem>
       )}
@@ -716,8 +824,13 @@ export function QuickModelMenu({
         </MenuItem>
       )}
       {!query && shown?.note && shown.setUp && (
-        <MenuItem className="acpmux-quick-item" onSelect={() => shown.setUp?.()}>
-          <span className="acpmux-menu-label">{t("harnesses.install")}</span>
+        <MenuItem
+          className="acpmux-quick-item"
+          closeOnClick={!shown.setUpInPlace}
+          disabled={shown.setUpInPlace && shown.setup?.busy}
+          onSelect={() => shown.setUp?.()}
+        >
+          <span className="acpmux-menu-label">{shown.setUpLabel ?? t("harnesses.install")}</span>
         </MenuItem>
       )}
       <MenuRadioGroup
@@ -1098,6 +1211,7 @@ export function QuickModelMenu({
               menu.update && (
                 <div className="acpmux-quick-update">
                   <span>{menu.update.text}</span>
+                  {menu.update.skip && <HarnessUpdateDismissButton onDismiss={menu.update.skip} />}
                   <MenuItem
                     className="acpmux-quick-update-action"
                     onSelect={() => {
@@ -1293,6 +1407,8 @@ function QuickRowLabel({ label, value }: { label: string; value?: string }) {
 /// I feel like that's just weird"); a switch acpmux refused says so first.
 function AccountRows({
   list,
+  groups,
+  labelOf,
   failed,
   switchFailed,
   onPick,
@@ -1301,6 +1417,8 @@ function AccountRows({
   defaultName,
 }: {
   list?: ChatAccountList;
+  groups: readonly MergedPickerAccountGroup[];
+  labelOf(group: MergedPickerAccountGroup): string;
   defaultName?: string;
   failed: boolean;
   switchFailed: boolean;
@@ -1321,43 +1439,49 @@ function AccountRows({
         <MenuItem disabled>{failed ? t("picker.accountFailed") : "…"}</MenuItem>
       </>
     );
+  const workspaceOrGlobal = (list.scope === "workspace" || list.scope === "global") && !!list.active;
+  const pickMemberOf = (group: MergedPickerAccountGroup) =>
+    workspaceOrGlobal && group.primary.routeId === null
+      ? (group.members.find((member) => member.routeId !== null && member.signedIn && member.enabled) ?? group.primary)
+      : group.primary;
+  const activeGroup = groups.find((group) => group.anyActive);
   // "" is the harness login: follow the default binding, or none.
-  const value = list.active ?? "";
-  // The session-scoped list already dropped other harness families. Cmux is a provider choice here, never a harness tab. Keep the current binding even for older route kinds.
-  const choices = list.accounts.filter(
-    (choice) =>
-      choice.kind === "direct-subscription" ||
-      choice.kind === "direct-api-key" ||
-      isModelRouterKind(choice.kind) ||
-      choice.id === list.active,
-  );
-  const choiceRows = (rows: typeof choices) =>
-    rows.map((choice) => (
-      <MenuRadioItem key={choice.id} value={choice.id} closeOnClick className="acpmux-quick-item">
-        <span className="acpmux-menu-label">{choice.name}</span>
+  const value = activeGroup ? (pickMemberOf(activeGroup).routeId ?? "") : (list.active ?? "");
+  const isRouterGroup = (group: MergedPickerAccountGroup) =>
+    group.primary.kind === "route" && isModelRouterKind(group.primary.account.kind);
+  const groupRow = (group: MergedPickerAccountGroup) => {
+    const member = pickMemberOf(group);
+    const itemValue = member.routeId ?? "";
+    const disabled = workspaceOrGlobal && member.routeId === null;
+    const key = group.email
+      ? `email:${group.email}`
+      : member.kind === "builtin"
+        ? "builtin"
+        : `route:${member.routeId}`;
+    return (
+      <MenuRadioItem key={key} value={itemValue} closeOnClick disabled={disabled} className="acpmux-quick-item">
+        <span className="acpmux-menu-label">{labelOf(group)}</span>
       </MenuRadioItem>
-    ));
-  const routers = choices.filter((choice) => isModelRouterKind(choice.kind));
+    );
+  };
+  const nonRouters = groups.filter((group) => !isRouterGroup(group));
+  const routers = groups.filter(isRouterGroup);
+  const hasAnyGroup = groups.length > 0;
   return (
     <>
       {refused}
       <MenuRadioGroup value={value} onValueChange={(next) => next !== value && onPick(next || null)}>
-        {/* Back to the default only unbinds the chat; a workspace or family route still applies. */}
-        <MenuRadioItem
-          value=""
-          closeOnClick
-          className="acpmux-quick-item"
-          disabled={list.scope !== "chat" && !!list.active}
-        >
-          <span className="acpmux-menu-label">{defaultName ?? t("picker.harnessLogin")}</span>
-        </MenuRadioItem>
-        {grouped ? (
+        {!hasAnyGroup ? (
+          <MenuRadioItem value="" closeOnClick className="acpmux-quick-item" disabled={workspaceOrGlobal}>
+            <span className="acpmux-menu-label">{defaultName ?? t("picker.harnessLogin")}</span>
+          </MenuRadioItem>
+        ) : grouped ? (
           <>
-            {choiceRows(choices.filter((choice) => !isModelRouterKind(choice.kind)))}
-            {routers.length > 0 && <MenuGroup label={t("picker.provider")}>{choiceRows(routers)}</MenuGroup>}
+            {nonRouters.map(groupRow)}
+            {routers.length > 0 && <MenuGroup label={t("picker.provider")}>{routers.map(groupRow)}</MenuGroup>}
           </>
         ) : (
-          choiceRows(choices)
+          groups.map(groupRow)
         )}
       </MenuRadioGroup>
       {onAdd && (

@@ -44,12 +44,16 @@ final class CEFPageRendererGC {
     static let quietDelay: Duration = .seconds(60)
     /// The least garbage the quiet check collects.
     static let quietFloorBytes = 16 << 20
+    /// Periodic check cadence while live cmux pages remain open (catches long-running streaming
+    /// chats and triggers `checked` recycle checks even without recent page closes/hides).
+    static let maintenanceDelay: Duration = .seconds(120)
 
     /// A live page, as the check picks its targets.
     struct Page: Equatable {
         var browser: Int32
         var isCmuxPage: Bool
         var rendererClients: [Int32]
+        var isHidden: Bool = false
     }
 
     /// One check target: a renderer and the live page its calls go through.
@@ -60,12 +64,19 @@ final class CEFPageRendererGC {
 
     private let timer = DemandTimer(owner: "CEFPageRendererGC")
     private let quietTimer = DemandTimer(owner: "CEFPageRendererGC.quiet")
+    private let maintenanceTimer = DemandTimer(owner: "CEFPageRendererGC.maintenance", early: .seconds(15))
+    private let quietDelay: Duration
+    private let maintenanceDelay: Duration
     private let pages: @MainActor () -> [Page]
     private let heapUsed: @MainActor (Int32) async -> Int?
     private let collect: @MainActor (Int32) async -> Void
     /// Each renderer's used heap right after its last collection.
     private var live: [Int32: Int] = [:]
     private var checking = false
+    /// Whether a quiet check is currently armed (tests).
+    var hasQuietScheduled: Bool { quietTimer.isScheduled }
+    /// Whether a periodic maintenance check is currently armed (tests).
+    var hasMaintenanceScheduled: Bool { maintenanceTimer.isScheduled }
     /// What the collector did, for `debug.cef_pages` (a bench reads why a renderer was or was not collected).
     private(set) var stats: [String: Int] = [:]
     private func count(_ key: String, _ value: Int? = nil) { stats[key] = value ?? (stats[key, default: 0] + 1) }
@@ -74,10 +85,22 @@ final class CEFPageRendererGC {
 
     init(pages: @escaping @MainActor () -> [Page],
          heapUsed: @escaping @MainActor (Int32) async -> Int?,
-         collect: @escaping @MainActor (Int32) async -> Void) {
+         collect: @escaping @MainActor (Int32) async -> Void,
+         quietDelay: Duration = CEFPageRendererGC.quietDelay,
+         maintenanceDelay: Duration = CEFPageRendererGC.maintenanceDelay) {
         self.pages = pages
         self.heapUsed = heapUsed
         self.collect = collect
+        self.quietDelay = quietDelay
+        self.maintenanceDelay = maintenanceDelay
+    }
+
+    /// A cmux page opened: arms one post-launch quiet check (``quietDelay``) if no check is already scheduled,
+    /// so startup garbage is collected and periodic maintenance begins even if no page closes or hides.
+    func pageOpened() {
+        count("opens")
+        guard !quietTimer.isScheduled, !maintenanceTimer.isScheduled, !timer.isScheduled else { return }
+        quietTimer.schedule(after: quietDelay) { @MainActor [weak self] in await self?.check(quiet: true) }
     }
 
     /// A cmux page closed: its renderer is checked within ``delay``, and once more ``quietDelay`` after the newest close.
@@ -94,11 +117,22 @@ final class CEFPageRendererGC {
     }
 
     private func scheduleQuietCheck() {
-        quietTimer.schedule(after: Self.quietDelay) { @MainActor [weak self] in await self?.check(quiet: true) }
+        maintenanceTimer.cancel()
+        quietTimer.schedule(after: quietDelay) { @MainActor [weak self] in await self?.check(quiet: true) }
+    }
+
+    private func scheduleMaintenance(hasTargets: Bool) {
+        guard hasTargets else { return maintenanceTimer.cancel() }
+        maintenanceTimer.schedule(after: maintenanceDelay) { @MainActor [weak self] in
+            self?.count("maintenance_runs")
+            await self?.check(quiet: true, doubleCollect: false)
+        }
     }
 
     /// `quiet`: the check once closes stopped, against ``quietBound(afterLastCollection:)``.
-    func check(quiet: Bool = false) async {
+    /// `doubleCollect`: whether to run a second collection for DOM wrappers unhooked by closed pages
+    /// (defaults to `quiet`; periodic maintenance passes `false` so steady-state ticks avoid a second blocking GC).
+    func check(quiet: Bool = false, doubleCollect: Bool? = nil) async {
         guard !checking else {
             // The burst's check is running: the quiet one still runs, later.
             if quiet { scheduleQuietCheck() }
@@ -107,6 +141,7 @@ final class CEFPageRendererGC {
         }
         checking = true
         defer { checking = false }
+        let runSecondPass = doubleCollect ?? quiet
         let targets = Self.targets(pages())
         count(quiet ? "quiet_checks" : "checks")
         count("last_targets", targets.count)
@@ -121,13 +156,14 @@ final class CEFPageRendererGC {
             count(quiet ? "quiet_collections" : "collections")
             // What the first collection unhooked (closed pages' DOM, freed by the wrappers that went) goes back
             // only with a second one.
-            if quiet {
+            if runSecondPass {
                 await collect(target.browser)
                 count("quiet_second_collections")
             }
             if let after = await heapUsed(target.browser) { live[target.renderer] = after; count("last_live_mb", after >> 20) }
         }
         await checked?()
+        scheduleMaintenance(hasTargets: !targets.isEmpty)
     }
 
     /// The used heap at which a renderer is collected: twice what was live after its last collection, and at
@@ -143,15 +179,22 @@ final class CEFPageRendererGC {
         max(live ?? 0, 0) + quietFloorBytes
     }
 
-    /// One cmux page per renderer that hosts cmux pages (the lowest browser id of its main-frame renderer), in
-    /// browser order. A page whose renderer is unknown is skipped: a page still loading has nothing to collect.
+    /// One cmux page per renderer that hosts cmux pages (preferring a non-hidden page so probes avoid
+    /// older hidden/frozen tabs, breaking ties by lowest browser id), in browser order.
+    /// A page whose renderer is unknown is skipped: a page still loading has nothing to collect.
     static func targets(_ pages: [Page]) -> [Target] {
-        var byRenderer: [Int32: Int32] = [:]
+        var byRenderer: [Int32: (browser: Int32, isHidden: Bool)] = [:]
         for page in pages where page.isCmuxPage {
             guard let renderer = page.rendererClients.first else { continue }
-            byRenderer[renderer] = min(byRenderer[renderer] ?? page.browser, page.browser)
+            if let current = byRenderer[renderer] {
+                let better = (!page.isHidden && current.isHidden)
+                    || (page.isHidden == current.isHidden && page.browser < current.browser)
+                if better { byRenderer[renderer] = (page.browser, page.isHidden) }
+            } else {
+                byRenderer[renderer] = (page.browser, page.isHidden)
+            }
         }
-        return byRenderer.map { Target(renderer: $0.key, browser: $0.value) }.sorted { $0.browser < $1.browser }
+        return byRenderer.map { Target(renderer: $0.key, browser: $0.value.browser) }.sorted { $0.browser < $1.browser }
     }
 
     static func isCmuxPage(_ url: URL?) -> Bool { url?.scheme == "cmux-page" }
@@ -167,7 +210,6 @@ final class CEFPageRendererGC {
     /// `usedSize` of a `Runtime.getHeapUsage` result, decoded off the main actor.
     @concurrent nonisolated static func usedSize(_ json: String) async -> Int? {
         guard let data = json.data(using: .utf8),
-              // main-actor-ok: one DevTools Runtime.getHeapUsage reply, two numbers ({usedSize, totalSize}).
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let used = object["usedSize"] as? NSNumber else { return nil }
         return used.intValue

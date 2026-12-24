@@ -76,18 +76,6 @@ A real wait keeps its indicator with `placeholder-ok: <why nothing cached can st
 |---|---|---|---|
 | `CmuxMobileWorkspaces/ScreensPage.swift:80` | spinner 'Loading screens from Mac…' until list arrives | none | persist last screens per workspace; draw it |
 
-### New task / agent chooser
-
-| Where | Shows | Owner | Stand-in |
-|---|---|---|---|
-| `CmuxMobileWorkspaces/AgentChooser.swift:50` | spinner 'Loading agents…' | none | draw last-known agents list |
-
-### Task composer
-
-| Where | Shows | Owner | Stand-in |
-|---|---|---|---|
-| `CmuxMobileWorkspaces/TaskComposerScreen.swift:365` | disabled 'Loading agents…' menu button | none | reuse last agents list |
-
 ### Cloud automations
 
 | Where | Shows | Owner | Stand-in |
@@ -169,9 +157,9 @@ A real wait keeps its indicator with `placeholder-ok: <why nothing cached can st
 
 ## Kept on purpose
 
-21 hits are real waits with nothing to cache: first sign-in and pairing, billing purchases, voice and call setup, the terminal's skeleton when no frame was ever cached, and older-page loading in a conversation. Each gets a `placeholder-ok:` reason when it is next edited.
+21 hits are real waits with nothing to cache: first sign-in and pairing, billing purchases, voice and call setup, the terminal's loading mark when no frame was ever cached (a dot-matrix prompt, `TerminalLoadingMark`; grey bars until 2026-12-17), and older-page loading in a conversation. Each gets a `placeholder-ok:` reason when it is next edited.
 The other spinners are mostly in-flight actions the person started (send, connect, retry buttons).
 
 ## Proof
 
-Done when the screens in Leo's 2026-11-24 13:13 photos load with no placeholder frame on a real-device recording (`cmux-next-ios/scripts/try.sh PR` on the phone, screen-recorded from launch and from a workspace switch).
+Done when the screens in Leo's 2026-11-24 13:13 photos load with no placeholder frame on a real-device recording (`cmux-next-ios/scripts/review.sh --tag <task-slug>` on the phone, screen-recorded from launch and from a workspace switch).

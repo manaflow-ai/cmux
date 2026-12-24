@@ -84,7 +84,10 @@ extension CEFPaneHost {
             } else {
                 return
             }
-            self.runtime.shim?.loadURL(browser, targetURL)
+            CEFTabNavigationOrder.loadAdopted(tab, browser: browser, url: targetURL)
+            // A user navigation deferred while the placeholder was frozen is already the user's
+            // own load. Do not let the generic safety net replay it after thaw.
+            if let deferredURL, !deferredURL.isEmpty { return }
             // The safety net: a first navigation that never committed loads once more, so the worst case is a slow
             // open, never an empty tab. Once only, never after a commit, never over another address the tab was
             // sent to meanwhile: no second load of a page that opened. A one-shot deadline the tab holds, which its
@@ -121,6 +124,10 @@ extension CEFPaneHost {
     /// could not move (it closes; the caller makes the tab's browser with `tab_add`).
     func joinSparePage(_ tab: CEFTab, anchor: Int32, activates: Bool) -> Int32? {
         guard let shim = runtime.shim, let page = runtime.spareWindow.takePage(for: tab, in: self) else { return nil }
+        // A move can expose the spare browser immediately. Configure its first
+        // frame for this pane before changing windows, so the old spare frame
+        // can never appear as a white or stale opaque placeholder.
+        tab.applyPageBackground(to: page.browser)
         if page.host !== self {
             let move = { shim.tabMoveToWindow(page.browser, anchor, -1) }
             #if DEBUG || CMUX_BENCH_HOOKS

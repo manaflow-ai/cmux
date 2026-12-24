@@ -69,13 +69,16 @@ if args[0] == 'build':
     # prebuilds ran at the same time; serial builds never see each other.
     running = Path(os.environ['CALLS'] + '.running')
     running.mkdir(exist_ok=True)
+    overlap = Path(os.environ['CALLS'] + '.overlap')
     mark = running / package
     mark.touch()
     try:
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
+            if overlap.exists():
+                break
             if len(list(running.iterdir())) >= 2:
-                Path(os.environ['CALLS'] + '.overlap').touch()
+                overlap.touch()
                 break
             time.sleep(0.05)
     finally:
@@ -98,7 +101,7 @@ print('Test run with 4 tests in 1 suite passed after 0.1 seconds.')
                 CMUX_SWIFT_PACKAGE_BUILD_JOBS="3",
             )
             result = subprocess.run(["/bin/bash", "-c", script], cwd=root, env=env,
-                                    text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                                    text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
             self.prebuilds_overlapped = Path(str(calls) + ".overlap").exists()
             return result, [json.loads(line) for line in calls.read_text().splitlines()]
 

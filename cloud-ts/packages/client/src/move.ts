@@ -12,6 +12,8 @@ import type {
   MovePolicy,
   PresenceRequest,
   PresenceResponse,
+  ReadyRequest,
+  ReadyResponse,
   RegisterChatRequest,
   ToCloudRequest,
   ToCloudResponse,
@@ -99,6 +101,8 @@ export type BringBackOpts = {
   force?: boolean;
   /** Stop a running turn instead of refusing. */
   interrupt?: boolean;
+  /** The chat as Cloud answered it just now (the policy call the move makes first): no second read. */
+  chat?: MoveChat;
 };
 
 export type BringBackResult = {
@@ -150,6 +154,13 @@ export function setPolicy(client: CloudClient, id: string, policy: MovePolicy) {
   return client.call<{ chat: MoveChat; action: MoveAction }>("PUT", `/v1/move/chats/${id}/policy`, { policy });
 }
 
+/** Probe the target Cloud machine and harness before the local harness is stopped. */
+export async function readyForMove(client: CloudClient, target: LocalSession | string, o: { size?: MachineSize; machineId?: string } = {}): Promise<ReadyResponse> {
+  const { chat, s } = await resolveLocal(client, target, o);
+  const body: ReadyRequest = { agent: s.agent, size: o.size, machineId: o.machineId };
+  return client.call<ReadyResponse>("POST", `/v1/move/chats/${chat.id}/ready`, body);
+}
+
 async function resolveLocal(client: CloudClient, target: LocalSession | string, o: { home?: string; hostId?: string }): Promise<{ chat: MoveChat; s: LocalSession }> {
   if (typeof target !== "string") return { chat: (await registerChat(client, { ...target, hostId: target.hostId ?? o.hostId })).chat, s: target };
   const { chat } = await getChat(client, target);
@@ -173,13 +184,20 @@ export async function moveToCloud(client: CloudClient, target: LocalSession | st
   const io = blobs(client);
   const files = findTranscript(s.agent, home, s.cwd, s.agentSessionId);
   if (!files.length) throw new MoveError("no_transcript", `no ${s.agent} transcript for session ${s.agentSessionId} under ${home}`);
-  const snap = await step("snapshot", () => snapshot(s.cwd));
+  // The harness is stopped, so the transcript is final: it goes up while the folder is snapshotted, bundled
+  // and sent (the two share nothing but the connection).
+  const transcriptUp = step("upload_transcript", () => uploadTranscript(io, files));
+  transcriptUp.catch(() => {});
   const tmp = scratchDir();
   try {
-    const remote = await step("haves", () => client.call<{ haves: string[] }>("POST", `/v1/move/chats/${chat.id}/haves`, {}));
+    // Cloud's answer about what it has does not depend on the snapshot, so they run together.
+    const [snap, remote] = await Promise.all([
+      step("snapshot", () => snapshot(s.cwd)),
+      step("haves", () => client.call<{ haves: string[] }>("POST", `/v1/move/chats/${chat.id}/haves`, {})),
+    ]);
     const bundlePath = await step("bundle", () => makeBundle(snap, remote.haves, join(tmp, "out.bundle")));
     const bundle = bundlePath ? await step("upload_folder", () => uploadFile(io, bundlePath)) : null;
-    const transcript = await step("upload_transcript", () => uploadTranscript(io, files));
+    const transcript = await transcriptUp;
     const { root, subdir, ...g } = snap;
     const manifest: MoveManifest = { v: 1, agent: s.agent, agentSessionId: s.agentSessionId, repoName: basename(root), subdir, git: { ...g, bundle }, transcript };
     const body: ToCloudRequest = {
@@ -202,6 +220,8 @@ export async function moveToCloud(client: CloudClient, target: LocalSession | st
     if (r.thread) await markSynced(root, snap);
     return { chat: r.chat, thread: r.thread, skipped: snap.skipped, bundleBytes: bundle?.size ?? 0 };
   } finally {
+    // Never leave the transcript upload running after the move's answer (a failed move resumes the local harness).
+    await transcriptUp.catch(() => {});
     rmSync(tmp, { recursive: true, force: true });
   }
 }
@@ -221,7 +241,7 @@ export function checkpoint(client: CloudClient, s: LocalSession, o: Omit<MoveToC
  */
 export async function bringBack(client: CloudClient, id: string, o: BringBackOpts = {}): Promise<BringBackResult> {
   const step = o.step ?? direct;
-  const { chat } = await step("register", () => getChat(client, id));
+  const chat = o.chat ?? (await step("register", () => getChat(client, id))).chat;
   const cwd = o.cwd ?? chat.localCwd;
   if (!cwd) throw new MoveError("not_a_repo", "Cloud does not know this chat's folder on this computer; pass cwd");
   const home = o.home ?? homedir();
@@ -251,6 +271,14 @@ export async function bringBack(client: CloudClient, id: string, o: BringBackOpt
       // The chat went on in Cloud while the copy travelled: fetch the newer state once more.
       // What was just applied is the synced state, so the second apply is clean.
       if (e instanceof CloudError && e.status === 409 && attempt === 0 && /went on in Cloud/.test(e.message)) continue;
+      // Another mover of this chat (AutoCloud's handoff on a waking computer, or a second move) brought
+      // it here first: its begin replaced this copy ("no such copy to finish") or its commit already
+      // landed it ("does not run in Cloud"); chat move readback runs 49103734711 and 49142754637. The
+      // chat runs here, which is what this move asked for.
+      if (e instanceof CloudError && e.status === 409) {
+        const now = await getChat(client, chat.id).catch(() => null);
+        if (now?.chat.place === "local") return { chat: now.chat, backupRef, transcript, agentSessionId: m.agentSessionId, cwd };
+      }
       throw e;
     }
   }
@@ -281,8 +309,10 @@ export async function handoff(
       const s = a.sessions.find((x) => x.chatId === action.chatId);
       if (action.action === "stop_local") await a.stopLocal(action.chatId);
       else if (action.action === "move_to_cloud" && s) {
+        // Probe first, then freeze the local harness and transfer the final snapshot to that machine.
+        const ready = await readyForMove(client, { ...s, hostId: a.hostId }, {});
         await a.stopLocal(action.chatId);
-        await moveToCloud(client, { ...s, hostId: a.hostId }, { home: a.home, prompt: s.working ? "Continue." : undefined });
+        await moveToCloud(client, { ...s, hostId: a.hostId }, { machineId: ready.machineId, home: a.home, prompt: s.working ? "Continue." : undefined });
       } else if (action.action === "bring_back") await bringBack(client, action.chatId, { home: a.home });
       out.push({ action });
     } catch (e) {

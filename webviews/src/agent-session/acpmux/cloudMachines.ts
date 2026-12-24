@@ -11,6 +11,7 @@ import { postNative } from "./native";
 import { activeTeamFromReply, type ActiveTeamTag } from "./teamTagModel";
 import { cloudPlanFromReply, type CloudPlanView } from "./cloudPlans";
 import { cloudDefaultSizeFromReply, publishHostDefaultSize } from "./cloudOptions/defaultSize";
+import { releaseFlagOn } from "../../experiments/releaseFlags";
 
 /// One machine of the account: its id, name and `CloudMachineStage` name (`ready`, `paused`,
 /// `requesting`, `creating`, `booting`, `connecting`, `failed`). `evictAt` (epoch ms) is when a
@@ -71,6 +72,8 @@ const MAX_ROWS = 200;
 
 /// The rows of a `cloudMachine.list` reply; none unless the app holds the signed-in account's list.
 export function cloudMachinesFromReply(reply: unknown): CloudMachine[] {
+  // cmux Cloud off by release flag: no Cloud machine is listed anywhere a chat could start or move to.
+  if (!releaseFlagOn("cloudRelease")) return [];
   const value = reply as { signedIn?: unknown; loaded?: unknown; machines?: unknown } | null | undefined;
   if (value?.signedIn !== true || value.loaded !== true || !Array.isArray(value.machines)) return [];
   const machines: CloudMachine[] = [];
@@ -217,8 +220,33 @@ let inFlight: Promise<void> | undefined;
 /// Bumped by a reset: a reply to a read asked before it is dropped.
 let generation = 0;
 
+function sameCloudMachineSize(a: CloudMachineSize | undefined, b: CloudMachineSize | undefined): boolean {
+  return a === b || (!!a && !!b && a.cpu === b.cpu && a.memoryMb === b.memoryMb && a.diskMb === b.diskMb);
+}
+
+function sameCloudMachines(a: readonly CloudMachine[], b: readonly CloudMachine[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    const left = a[i]!;
+    const right = b[i]!;
+    if (left === right) continue;
+    if (
+      left.id !== right.id ||
+      left.name !== right.name ||
+      left.stage !== right.stage ||
+      left.evictAt !== right.evictAt ||
+      left.cloudRegistryId !== right.cloudRegistryId ||
+      !sameCloudMachineSize(left.size, right.size)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function publish(next: readonly CloudMachine[]): void {
-  if (JSON.stringify(next) === JSON.stringify(machines)) return;
+  if (sameCloudMachines(next, machines)) return;
   machines = next;
   for (const listener of listeners) listener();
 }
@@ -254,8 +282,27 @@ export function cloudTeamsFromReply(team: unknown, teams: unknown): CloudTeamRow
   });
 }
 
+function sameCloudTeams(a: readonly CloudTeamRow[], b: readonly CloudTeamRow[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    const left = a[i]!;
+    const right = b[i]!;
+    if (
+      left !== right &&
+      (left.id !== right.id ||
+        left.name !== right.name ||
+        left.personal !== right.personal ||
+        left.active !== right.active)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function publishTeams(next: readonly CloudTeamRow[]): void {
-  if (JSON.stringify(next) === JSON.stringify(accountTeams)) return;
+  if (sameCloudTeams(next, accountTeams)) return;
   accountTeams = next;
   for (const listener of listeners) listener();
 }

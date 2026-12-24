@@ -3,15 +3,14 @@ public import CmuxNextAgentPane
 import CmuxNextBrowser
 public import CmuxNextDesign
 import CmuxNextLayout
+import CmuxNextRemoteLayerPane
 import CmuxNextTerminal
 
-/// Content a pane keeps in place, hidden, while another tab shows (browser
-/// perf phase 2, cx-asb1; terminals, perf-tabs I6). Taking a browser's chrome
-/// out of the window and back costs AppKit tens of ms on each tab switch (its
-/// constraints and controls leave and join the window's layout engine, and a
-/// Chromium page re-adds its child window). A hidden view stops drawing, takes
-/// no events and is not in the accessibility tree; the content lifecycle
-/// (`TabContentCache.conceal`) stops the page or surface rendering.
+/// Content a pane keeps in place, hidden, while another tab shows (browser perf phase 2, cx-asb1; terminals,
+/// perf-tabs I6; helper panes). Taking a browser's chrome out of the window and back costs AppKit tens of ms on each
+/// tab switch (its constraints and controls leave and join the window's layout engine, and a Chromium page re-adds its
+/// child window). A hidden view stops drawing, takes no events and is not in the accessibility tree; the content
+/// lifecycle (`TabContentCache.conceal`) stops the page or surface rendering.
 @MainActor
 protocol PaneParkableContent: NSView {}
 
@@ -30,6 +29,7 @@ extension InternalPageView: PaneMoreMenuContributing {
     func paneMoreMenuItems() -> [NSMenuItem] { (content as? PaneMoreMenuContributing)?.paneMoreMenuItems() ?? [] }
 }
 
+extension RemoteLayerPaneView: PaneParkableContent {} // hidden, its frame nudge steps nothing (2026-12-21)
 /// One parked view, weak: the content cache owns it.
 struct ParkedContent {
     weak var view: NSView?
@@ -167,8 +167,8 @@ extension PaneContentView: RevealPendingHosting, RevealPreparable {
 }
 
 func paneTargetHostBounds(for view: NSView, in pane: PaneContentView) -> NSRect {
-    guard view is TerminalHostView, pane.bounds.width >= 1, pane.bounds.height >= 1 else { return pane.contentHost.contentBounds(for: view) }
-    return NSRect(origin: .zero, size: PaneTargetGeometry.contentHostRect(in: pane.bounds, chrome: .terminal(hidesStrip: pane.hidesStrip, barOnBottom: pane.barPosition == .bottom, verticalTabWidth: pane.reservedVerticalTabWidth, stripHeightOverride: pane.stripHeight), chromeMetrics: .current, scale: pane.targetBackingScale).size)
+    let isNewTab = (view as? AgentPaneView)?.model.newTab != nil
+    return PaneTargetGeometry.installHostBounds(paneBounds: pane.bounds, hostBounds: pane.contentHost.contentBounds(for: view), viewSize: view.frame.size, usesTerminalChrome: view is TerminalHostView || (isNewTab && !pane.rowField.liesUnderRow && OmnibarPlacement.current == .separate), preservesPreSized: view is TerminalHostView || isNewTab, projected: { pane.projectedContentSize?() }, chrome: .terminal(hidesStrip: pane.hidesStrip, barOnBottom: pane.barPosition == .bottom, verticalTabWidth: pane.reservedVerticalTabWidth, stripHeightOverride: pane.stripHeight), chromeMetrics: .current, scale: pane.targetBackingScale)
 }
 private func paneFillsPaneForReveal(_ pane: PaneContentView) -> Bool {
     if pane.isBandActive { return true }

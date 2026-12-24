@@ -37,6 +37,8 @@ const DROPPED_ENV: &[&str] = &[
     "OPENAI_API_KEY",
     "CMUX_CLOUD_V2_CREDENTIALS_COMMAND",
     "CMUX_CLOUD_V2_TOKEN",
+    // Only the seed this cmux minted for its own bridge, never one it inherited.
+    "CMUX_CLOUD_V2_TOKEN_SEED",
 ];
 
 /// Where Cloud v2 puts a chat for `--to TARGET`: `cloud` for `--to cloud`, `local` for `--to here`
@@ -122,7 +124,17 @@ pub(super) fn read_answer(code: Option<i32>, on: &str, stdout: &str, stderr: &st
         };
     }
     let code = error.get("code").and_then(Value::as_str).unwrap_or("move.cloud_v2_failed");
-    Answer::Failed(json!({"code": code, "message": message, "details": {}, "retryable": false}))
+    // The server's own details (a Cloud refusal's route facts) go along; timings are the bridge's.
+    let mut details = match error.get("details") {
+        Some(Value::Object(server)) => Value::Object(server.clone()),
+        _ => json!({}),
+    };
+    if let Some(steps) = value.get("steps") {
+        details.set("timings", json!({"steps": steps, "bridge_ms": value.get("totalMs")}));
+    }
+    Answer::Failed(
+        json!({"code": code, "message": message, "details": details, "retryable": false}),
+    )
 }
 
 /// One line for a person.
@@ -135,23 +147,262 @@ pub(super) fn human_line(session: &str, status: &str, place: &str) -> String {
     }
 }
 
-/// The env the bridge runs with: Cloud v2 on the app's API, the app's token, the app's acpmux.
-fn bridge_env(global: &GlobalArgs, exe: &Path) -> Result<Vec<(String, String)>, Value> {
-    let mut env = Vec::new();
-    if std::env::var_os("CMUX_CLOUD_V2_URL").is_none() {
-        let origin = super::auth_token::app_token_in(None).map_err(|why| {
-            json!({"code": "move.cloud_signed_out",
-                   "message": format!("Cloud v2 needs the cmux app signed in ({why}): sign in, then run this command again"),
-                   "details": {}, "retryable": false})
-        })?;
-        env.push(("CMUX_CLOUD_V2_URL".into(), cloud_v2_url(&origin.api_origin)));
+/// The app's refusals of `auth.token` that only the person can clear in the app.
+const SIGNED_OUT: &[&str] = &["not_signed_in", "no_team"];
+/// Waits between tries of a mint that failed for a reason that passes (`unavailable`: cmux Cloud
+/// did not answer the app; `app.transport`; a timeout).
+const MINT_RETRY_WAITS: &[Duration] = &[Duration::from_secs(2), Duration::from_secs(5)];
+
+/// The app's Cloud API origin, from its `auth.token` answer. A move right after another one met
+/// `unavailable` from the app's mint (cmux Cloud did not answer it in time) and was refused as
+/// `move.cloud_signed_out`, not retryable, though the app was signed in (run 48251194150, move #2):
+/// a refusal that passes is tried again and, if it stays, named `move.cloud_unreachable`,
+/// retryable; only `not_signed_in` and `no_team` say signed out.
+fn app_origin(
+    mint: impl Fn(Option<&str>) -> Result<super::auth_token::AppToken, String>,
+    wait: impl Fn(Duration),
+) -> Result<String, Value> {
+    let mut waits = MINT_RETRY_WAITS.iter();
+    loop {
+        let why = match mint(None) {
+            Ok(token) => return Ok(token.api_origin),
+            Err(why) => why,
+        };
+        if SIGNED_OUT.contains(&why.as_str()) {
+            return Err(json!({"code": "move.cloud_signed_out",
+                "message": format!("Cloud v2 needs the cmux app signed in ({why}): sign in, then run this command again"),
+                "details": {"app_code": why}, "retryable": false}));
+        }
+        match waits.next() {
+            Some(pause) => wait(*pause),
+            None => {
+                return Err(json!({"code": "move.cloud_unreachable",
+                    "message": format!("the cmux app could not reach cmux Cloud ({why}, {} tries): run this command again in a moment", MINT_RETRY_WAITS.len() + 1),
+                    "details": {"app_code": why}, "retryable": true}));
+            }
+        }
     }
-    let token = json!([exe.to_string_lossy(), "--json", "auth", "token"]).to_string();
+}
+
+/// The env the bridge runs with: Cloud v2 on the app's API, the app's token, the app's acpmux.
+///
+/// The bridge's first call to Cloud waited on its own mint (the token command: a process, the app,
+/// cmux Cloud). The mint now runs here while the app names its daemon, and goes to the bridge as
+/// `CMUX_CLOUD_V2_TOKEN_SEED` (cloud-ts `auth.ts`), which takes it as its first token.
+fn bridge_env(
+    global: &GlobalArgs,
+    exe: &Path,
+    app: Option<&acpmux::config::chief_builtins::cloud::App>,
+) -> Result<Vec<(String, String)>, Value> {
+    let mut env = Vec::new();
+    let control = global.app_socket.as_deref();
+    if let Some(app) = app
+        && let Some(space) = app.space().map_err(|message| {
+            json!({"code":"move.cloud_scope","message":message,"details":{},"retryable":true})
+        })?
+    {
+        env.push((cmux_build_space::ENV.into(), space.as_str().to_owned()));
+    }
+    let (answer, socket) = std::thread::scope(|scope| {
+        let mint = scope.spawn(|| super::auth_token::app_token_answer(global, None).ok());
+        let socket = if control.is_some() {
+            super::agents::chat::required_app_acpmux(global)
+        } else {
+            Ok(super::agents::chat::app_acpmux(global).unwrap_or_else(acpmux::config::socket_path))
+        };
+        (mint.join().ok().flatten(), socket)
+    });
+    let socket = socket?;
+    let minted_origin = answer
+        .as_ref()
+        .and_then(|a| a.get("api_origin"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty());
+    let mut seed = answer.as_ref().and_then(token_seed);
+    let mut expected = None;
+    if control.is_some() || std::env::var_os("CMUX_CLOUD_V2_URL").is_none() {
+        // A CLI can live in another bundle than the app that owns
+        // this move. Its token must go only to that app's API.
+        let bundled = control
+            .is_none()
+            .then(super::cloud_environment::bundle_api_origin)
+            .and_then(Result::ok);
+        let origin = if let Some(origin) = bundled {
+            origin
+        } else if let Some(origin) = minted_origin.filter(|_| seed.is_some()) {
+            origin.to_owned()
+        } else {
+            seed = None;
+            app_origin(
+                |team| super::auth_token::app_token_in_for(global, team),
+                std::thread::sleep,
+            )?
+        };
+        env.push(("CMUX_CLOUD_V2_URL".into(), cloud_v2_url(&origin)));
+        expected = Some(origin);
+    }
+    let token = match control {
+        Some(path) => {
+            let Some(issuer)=expected.as_deref().map(|s|s.trim_end_matches('/')).filter(|s|!s.is_empty()) else {
+                return Err(json!({"code":"move.cloud_unreachable","message":"The app did not name its Cloud API.","details":{},"retryable":true}));
+            };
+            json!([exe.to_string_lossy(), "--app-socket", path, "--json", "auth", "token",format!("--expect-api-origin={issuer}")])
+        }
+        None => json!([exe.to_string_lossy(), "--json", "auth", "token"]),
+    }
+    .to_string();
     env.push(("CMUX_CLOUD_V2_TOKEN_COMMAND".into(), token));
-    let socket =
-        super::agents::chat::app_acpmux(global).unwrap_or_else(acpmux::config::socket_path);
+    if let Some(seed) = seed {
+        env.push(("CMUX_CLOUD_V2_TOKEN_SEED".into(), seed));
+    }
     env.push(("ACPMUX_SOCKET".into(), socket.to_string_lossy().into_owned()));
     Ok(env)
+}
+
+/// The seed for the bridge from an `auth.token` answer: the token, its life, team and API, as the
+/// token command prints them; nothing else of the answer. None without a token.
+fn token_seed(answer: &Value) -> Option<String> {
+    answer.get("access_token")?.as_str().filter(|token| !token.trim().is_empty())?;
+    let mut seed = serde_json::Map::new();
+    for key in ["access_token", "expires_in", "team", "api_origin"] {
+        if let Some(value) = answer.get(key) {
+            seed.insert(key.to_owned(), value.clone());
+        }
+    }
+    Some(Value::Object(seed).to_string())
+}
+
+/// Pin an explicit source before the first mint. --socket may name
+/// either a daemon or its app, which connect_command distinguishes.
+/// Keep its actual app peer for daemon lookup, the seed and refresh.
+pub(super) fn pin_source(global: &GlobalArgs) -> Result<GlobalArgs, Value> {
+    Ok(move_source(global)?.args)
+}
+
+struct Source {
+    args: GlobalArgs,
+    control_link: Option<PathBuf>,
+}
+
+impl Source {
+    fn owns(&self, path: &Path) -> bool {
+        // Preserve the selected owner's scope even when the app
+        // publishes a replacement link before the first mint.
+        self.control_link.as_deref() == Some(path) || self.args.app_socket.as_deref() == Some(path)
+    }
+}
+
+/// Darwin can prepend /private to an already long, valid sun_path.
+/// Only use the system alias when it still names this exact endpoint.
+pub(super) fn connection_path(path: PathBuf) -> PathBuf {
+    #[cfg(target_os = "macos")]
+    if path.as_os_str().len() >= 104
+        && (path.starts_with("/private/var") || path.starts_with("/private/tmp"))
+        && let Ok(relative) = path.strip_prefix("/private")
+    {
+        let short = Path::new("/").join(relative);
+        if short.canonicalize().is_ok_and(|p| p == path) {
+            return short;
+        }
+    }
+    path
+}
+
+fn move_source(global: &GlobalArgs) -> Result<Source, Value> {
+    move_source_using(global, super::app::connect_command)
+}
+
+fn move_source_using(
+    global: &GlobalArgs,
+    connect: impl FnOnce(&GlobalArgs) -> Result<std::os::unix::net::UnixStream, Value>,
+) -> Result<Source, Value> {
+    let mut pinned = global.clone();
+    // Capture the ambient link and its endpoint together, before even
+    // probing a --socket. The probe can outlive an app switching profiles.
+    let ambient = std::env::var_os(super::chief_target::APP_CONTROL_KEY)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from);
+    let owner = ambient.as_ref().and_then(|p| p.canonicalize().ok()).map(connection_path);
+    let resolve = |path: &PathBuf| {
+        if Some(path) == ambient.as_ref() {
+            return owner.clone().ok_or_else(|| {
+                json!({"code":"socket.no_app","message":"The owner app is unavailable.","details":{},"retryable":false})
+            });
+        }
+        path.canonicalize().map(connection_path).map_err(|error| {
+            json!({"code":"socket.no_app","message":format!("The selected app is unavailable: {error}"),"details":{},"retryable":false})
+        })
+    };
+    // A daemon can refuse system.ping as the app replaces its control
+    // link. Capture the named endpoint first, then verify what the
+    // answering app actually owns before requesting any credentials.
+    let named = if global.socket.is_some() || global.session.is_some() {
+        let (path, _) = wire::resolve_socket_with_origin(global).map_err(|error| {
+            json!({"code":"socket.no_app","message":wire::resolve_failure_message(&error),"details":{},"retryable":false})
+        })?;
+        Some(resolve(&path)?)
+    } else {
+        None
+    };
+    if pinned.app_socket.is_none() && named.is_some() {
+        if global.socket.is_some() {
+            pinned.socket.clone_from(&named);
+        }
+        let app = connect(&pinned)?;
+        let peer = app.peer_addr().ok();
+        let path =
+            peer.as_ref().and_then(|at| at.as_pathname()).filter(|p| p.is_absolute()).ok_or_else(
+                || {
+                    json!({
+                        "code":"socket.no_app",
+                        "message":"Could not identify the selected app.",
+                        "details":{},
+                        "retryable":false
+                    })
+                },
+            )?;
+        pinned.app_socket = Some(path.to_path_buf());
+        pinned.socket = None;
+        pinned.session = None;
+    }
+    // The control link in the Chief home follows the active app.
+    // Resolve it before the concurrent token and daemon requests.
+    // Refresh must use that same endpoint even on a shared API origin.
+    let chief = std::env::var_os(super::chief_target::OWNER_KEY).is_some_and(|v| !v.is_empty());
+    if chief && pinned.app_socket.is_none() {
+        pinned.app_socket = ambient.clone();
+        if pinned.app_socket.is_none() {
+            return Err(
+                json!({"code":"socket.no_app","message":"The Chief owner app is unavailable.","details":{},"retryable":false}),
+            );
+        }
+    }
+    let original = pinned.app_socket.clone();
+    pinned.app_socket = original.as_ref().map(resolve).transpose()?;
+    if let Some(selected) = named.as_ref()
+        && (global.socket.is_none() || Some(selected) != pinned.app_socket.as_ref())
+    {
+        let answer = super::mcp::agent_app(
+            &pinned,
+            "agent.acpmux",
+            json!({"include_daemon": true}),
+            super::app::READ_TIMEOUT,
+            None,
+        )?;
+        let daemon = answer.get("daemon_socket_path").and_then(Value::as_str).map(Path::new);
+        if !daemon.is_some_and(|path| {
+            path.is_absolute() && super::agents::chat::same_socket(path, selected)
+        }) {
+            return Err(json!({
+                "code":"socket.mismatched_daemon",
+                "message":"The selected app and daemon belong to different sessions.",
+                "details":{},"retryable":false
+            }));
+        }
+    }
+    let control_link =
+        if owner.is_some() && pinned.app_socket == owner { ambient } else { original };
+    Ok(Source { args: pinned, control_link })
 }
 
 /// Runs `cmux move` on Cloud v2 when it is this move's route; None leaves it to the other routes.
@@ -169,10 +420,23 @@ pub(super) fn run_if_routed(global: &GlobalArgs, ask: &Ask<'_>) -> Option<i32> {
             .collect();
         return Some(print(global, &json!({"dry_run": true, "moves": moves}), ask.timings, began));
     }
-    let env = match bridge_env(global, &exe) {
+    let pinned = match move_source(global) {
+        Ok(source) => source,
+        Err(error) => return Some(wire::print_local_error(&error, global.output, 1)),
+    };
+    let global = &pinned.args;
+    let app = acpmux::config::chief_builtins::cloud::App::from_env(|k| std::env::var(k).ok())
+        .filter(|app| pinned.owns(&app.control));
+    let own_terminal = app.is_none()
+        && std::env::var_os("CMUX_CHIEF_OWNER_SOCKET").is_none()
+        && std::env::var_os("CMUX_SOCKET_PATH")
+            .is_some_and(|ambient| pinned.owns(Path::new(&ambient)));
+    let env = match bridge_env(global, &exe, app.as_ref()) {
         Ok(env) => env,
         Err(error) => return Some(wire::print_local_error(&error, global.output, 1)),
     };
+    // What cmux spent before the first bridge started: the app's daemon, the API, the seed mint.
+    let env_ms = began.elapsed().as_millis() as u64;
     let mut moves = Vec::new();
     for session in ask.sessions {
         let started = Instant::now();
@@ -180,6 +444,17 @@ pub(super) fn run_if_routed(global: &GlobalArgs, ask: &Ask<'_>) -> Option<i32> {
         command.args(bridge_words(session, on, ask.options));
         for key in DROPPED_ENV {
             command.env_remove(key);
+        }
+        if global.app_socket.is_some() {
+            // The minted token selects the team. No overrides from the
+            // launching terminal may outlive an explicit app selection.
+            command.env_remove("CMUX_CLOUD_V2_TEAM");
+            // A normal terminal selecting its own app retains that
+            // app's space. A Chief derives space from the owner record.
+            if !own_terminal {
+                command.env_remove(cmux_build_space::ENV);
+                command.env_remove(cmux_build_space::MOBILE_ENV);
+            }
         }
         for (key, value) in &env {
             command.env(key, value);
@@ -211,7 +486,7 @@ pub(super) fn run_if_routed(global: &GlobalArgs, ask: &Ask<'_>) -> Option<i32> {
                     let bridge_ms = answer.get("totalMs").cloned().unwrap_or(Value::Null);
                     row.set(
                         "timings",
-                        json!({"move_ms": started.elapsed().as_millis() as u64,
+                        json!({"env_ms": env_ms, "move_ms": started.elapsed().as_millis() as u64,
                                "bridge_ms": bridge_ms, "steps": steps}),
                     );
                 }

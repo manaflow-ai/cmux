@@ -54,7 +54,7 @@ extension AgentTabStore {
 /// (`TabModel.id`): the page views, a new chat's seed, the new tab page, link and turn requests.
 /// One acpmux host is shared by every tab, so opening several at once starts one daemon.
 final class AgentTabStore {
-    let host: any AgentPaneHostProviding
+    let host: any AgentPaneHostProviding; let folderPresence = FolderPresence() // whether a chat's folder exists, read off the main thread (#79960)
     /// The app-wide objects every agent pane view shares (``AgentPaneShared``: the made-ahead open panel, the posting-process table).
     let paneShared: AgentPaneShared
     private let attentionTabs: AgentPaneAttentionTabs?
@@ -264,7 +264,7 @@ final class AgentTabStore {
     /// The Share dialog's op on tab `key`'s own chat (``AgentShareActions/pane(_:tab:host:)``).
     var shareOp: (@MainActor (String, AgentPaneShareOp, String?) async -> AgentPaneShareReply?)?
     /// The display name of a remote daemon's machine, recorded on the tabs of its new chats.
-    var remoteMachineName: @MainActor (DaemonService) -> String? = { _ in nil }
+    var remoteMachineName: @MainActor (DaemonService) -> String? = { _ in nil }; var peerMachineID: @MainActor (String) -> String? = { _ in nil }
     /// The person's `agents.defaultPermissionMode`, which a new chat on their own Cloud machine starts in as a local one does.
     var startPermissionMode: @MainActor () -> String? = { nil }
     /// Shared conversion and project actions for a direct blank chat, without a chooser page.
@@ -594,8 +594,8 @@ final class AgentTabStore {
         // An existing chat of this Mac (a sidebar click, Open in Tab, a subagent's pane) adopts the
         // spare too: it is loaded and connected, and switches to the chat in place. So does a new chat
         // whose seed a loaded page can take after its handshake (AgentPaneSeedAdopter).
-        let seedAdopts = AgentPaneSeedSpareAdoption(thisMac: kind == .local, session: sessions[tabKey] ?? record.session, newTabPage: newTabPages[tabKey] != nil, seedHandsAfterHandshake: seed?.handsAfterHandshake == true, wake: wakeStates[tabKey] != nil || relaunchWake.mayHold(tabKey.relaunchKeyCandidates), revealsTurn: pendingTurns[tabKey] != nil).adopts
-        let existing: String? = seedAdopts ? nil : AgentPaneSpareAdoption(thisMac: kind == .local, session: sessions[tabKey] ?? record.session, newTabPage: newTabPages[tabKey] != nil, seeded: seed != nil, wake: wakeStates[tabKey].map { !$0.holdsOnlyPlace } ?? false || relaunchWake.mayHold(tabKey.relaunchKeyCandidates))
+        let peer = kind == .local ? peerName(of: key, machine: tabKey.machine) : nil; let seedAdopts = AgentPaneSeedSpareAdoption(thisMac: kind == .local && peer == nil, session: sessions[tabKey] ?? record.session, newTabPage: newTabPages[tabKey] != nil, seedHandsAfterHandshake: seed?.handsAfterHandshake == true, wake: wakeStates[tabKey] != nil || relaunchWake.mayHold(tabKey.relaunchKeyCandidates), revealsTurn: pendingTurns[tabKey] != nil).adopts
+        let existing: String? = seedAdopts ? nil : AgentPaneSpareAdoption(thisMac: kind == .local && peer == nil, session: sessions[tabKey] ?? record.session, newTabPage: newTabPages[tabKey] != nil, seeded: seed != nil, wake: wakeStates[tabKey].map { !$0.holdsOnlyPlace } ?? false || relaunchWake.mayHold(tabKey.relaunchKeyCandidates))
             .adoptedCounting(relaunchWake: relaunchWake.mayHold(tabKey.relaunchKeyCandidates), chiefKeeps: chiefKeepsSession, into: retirer.sources)
         if seedAdopts || existing != nil, let spare = takeConnectedSpare?(), adoptSpare(spare, key: tabKey, session: existing, revealTurn: existing == nil ? nil : pendingTurns.removeValue(forKey: tabKey), seed: seedAdopts ? seed : nil) {
             track(key, in: store, machine: tabKey.machine)
@@ -617,7 +617,7 @@ final class AgentTabStore {
         relaunchWake.hand(tabKey.relaunchKeyCandidates, to: model)
         model.onCloudRepositoryLocal = cloudRepositoryLocal
         wire(model, key: key, machine: tabKey.machine)
-        if !local { wireRemote(model, tabKey: tabKey) }
+        if !local { wireRemote(model, tabKey: tabKey) } else if let peer { (model.remotePeer, model.remoteChat, model.neverPooled) = (peer, true, true) }
         guard let view = makeView(model) else {
             // Preserve the tab's initial state for the next attempt to build its page.
             if let revealTurn { pendingTurns[tabKey] = revealTurn }
@@ -662,7 +662,7 @@ final class AgentTabStore {
             // so the tab no longer answers for the outside chat it adopted (cmux://agent links).
             if let shown = sessions[scopedKey], shown != session { adoptions = adoptions.filter { $0.value != scopedKey.relaunchKeyCandidates[0] } }
             let switched = sessions[scopedKey] != session
-            sessions[scopedKey] = session
+            sessions[scopedKey] = session; if let peer = peerName(of: key, machine: scoped.machine), let m = views[scopedKey]?.model { (m.remotePeer, m.remoteChat) = (peer, true) }
             if switched { onTabSession() }
             if let wait = firstSessionWaits.removeValue(forKey: key) ?? firstSessionWaits.removeValue(forKey: provisional) { wait(session) }
             // Another machine's store keeps its own record of the session: its daemon bound it at

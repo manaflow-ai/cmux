@@ -7,17 +7,68 @@ extension WindowMaterialView {
     /// the panes' motion switches); otherwise the new picture shows at once. Only the contents
     /// change: the art view's frame, bounds and gravity stay, so nothing moves.
     func crossfadeArt(to image: NSImage) {
-        guard let layer = artView.layer, let previous = artImage, previous !== image, !hidesArt,
-              window?.isVisible == true || crossfadesOffScreen, !Motion.reduceMotion else { return showArt(image) }
-        let from = layer.presentation()?.contents ?? layer.contents ?? previous
-        showArt(image)
-        Motion.panes.set(layer, "contents", to: artContents(for: image) ?? image, fade: .wallpaper, from: from)
+        showArt(image, crossfade: artImage !== image)
+    }
+
+    /// Keep the source of the visible picture while the next one decodes.
+    /// A material change must never resurface the canceled blur's source.
+    func cancelPendingArtBlur() -> NSImage? {
+        artBlurJob?.cancel()
+        artBlurJob = nil
+        guard let contents = artView.layer?.contents else { return nil }
+        if let copy = blurredArt, contents as AnyObject === copy.image { return copy.source }
+        return artImage
+    }
+
+    /// Start the fade only when both endpoints have their final material.
+    func displayArtContents(_ contents: Any?, crossfade: Bool) {
+        guard let layer = artView.layer else { return }
+        guard crossfade, !hidesArt, let contents, !Motion.reduceMotion else {
+            layer.removeAnimation(forKey: "contents")
+            layer.contents = contents
+            return
+        }
+        if layer.contents == nil {
+            layer.contents = contents
+            Motion.panes.set(layer, "opacity", to: artOpacity, fade: .fadeIn, from: 0)
+        } else if window?.isVisible == true || crossfadesOffScreen {
+            // Capture the old image before installing the new layer contents.
+            // AppKit can otherwise discard the fade when it updates the backing.
+            let from = layer.presentation()?.contents ?? layer.contents
+            layer.contents = contents
+            Motion.panes.set(layer, "contents", to: contents, fade: .wallpaper, from: from)
+        } else {
+            layer.contents = contents
+        }
     }
 
     /// The id of the picture the art shows (`debug.themes` `backdrop.picture`): a Light and Dark
     /// pair resolved to the appearance it loaded for, a dynamic frame as its moment; empty with none.
     var shownPictureID: String {
         loadedSelection?.resolved(dark: loadedDark).id ?? ""
+    }
+
+    /// Where a Liquid Glass tint starts to lose its color (HSB brightness) and where it has none
+    /// left: between them its saturation falls linearly to 0.
+    static let liquidGlassColorFade: ClosedRange<CGFloat> = 0.5...0.75
+
+    /// The tint a window's Liquid Glass gets: `tint` with its saturation faded out across
+    /// ``liquidGlassColorFade``, so a light tint is gray at its own brightness and a dark tint keeps
+    /// its color.
+    ///
+    /// Near white, Liquid Glass makes a small color in its tint very large. Measured on macOS 27 in
+    /// Clear Glass over the desktop: the default light theme `#feffff` showed as cyan (108, 253, 255),
+    /// and the same theme leaned toward a blue desktop (`appearance.wallpaperTint`, `#d6c0ff`) showed
+    /// as strong blue. At brightness 0.9 a saturation of 0.06 showed as 0.27; at 0.5 it showed as
+    /// 0.06. Exact white and gray show as they are.
+    static func liquidGlassTint(_ tint: NSColor) -> NSColor {
+        guard let rgb = tint.usingColorSpace(.sRGB) else { return tint }
+        var hue: CGFloat = 0, saturation: CGFloat = 0, brightness: CGFloat = 0, alpha: CGFloat = 0
+        rgb.getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: &alpha)
+        let fade = liquidGlassColorFade
+        let kept = min(max((fade.upperBound - brightness) / (fade.upperBound - fade.lowerBound), 0), 1)
+        guard saturation > 0, kept < 1 else { return tint }
+        return NSColor(colorSpace: .sRGB, hue: hue, saturation: saturation * kept, brightness: brightness, alpha: alpha)
     }
 
     /// The theme tint turned by the appearance tuning's hue and scaled by its saturation.

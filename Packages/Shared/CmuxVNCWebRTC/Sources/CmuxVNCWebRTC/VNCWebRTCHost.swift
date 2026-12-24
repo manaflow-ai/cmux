@@ -1,6 +1,6 @@
 import CmuxEgress
 import Foundation
-import Network
+public import Network
 
 /// The Mac side: holds the room open, answers each viewer, and pipes the
 /// viewer's `rfb` data channel to a VNC server over TCP (by default this

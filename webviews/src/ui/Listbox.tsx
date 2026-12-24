@@ -11,6 +11,7 @@
 // each mounted row's content and attributes itself and a row compares what they draw, not the
 // callbacks' identity: a caller's inline renderItem re-renders no row, and one whose drawn output
 // changed (data its closure reads) re-renders that row.
+import { observeElementResize } from "./sharedResizeObserver";
 import {
   memo,
   useCallback,
@@ -23,13 +24,12 @@ import {
   type ReactNode,
   type Ref,
   type UIEventHandler,
-  useMemo,
 } from "react";
 import { cx } from "./cx";
 import { useScrollEdges } from "./scrollEdges";
 import type { ListCommand } from "./keyStyle";
 import { useListKeys } from "./useListKeys";
-import { listboxOffsets, listboxSegments, sameDrawn } from "./listboxMath";
+import { ListboxHeightIndex, listboxSegmentsFromIndex, sameDrawn, type ListboxHeightUpdate } from "./listboxMath";
 import "./popupSurface.css";
 
 export interface ListboxProps<T> {
@@ -170,11 +170,34 @@ export function Listbox<T>({
     },
   });
 
-  // The list's own window: the scroller's offset and height, and each mounted row's measured height
-  // by its key (a new Map when one changes, so the offsets below recompute).
+  // The list's own window: the scroller's offset and height, and a Fenwick-tree height index
+  // updated in O(k log N) per measured row without O(N) prefix-sum array rebuilds.
   const ownWindow = visibleWindow === undefined && items.length > LISTBOX_WINDOW_AFTER;
   const [view, setView] = useState({ top: 0, height: 0 });
-  const [heights, setHeights] = useState<ReadonlyMap<string, number>>(() => new Map());
+  const [heightStore, setHeightStore] = useState<{
+    ownWindow: boolean;
+    items: readonly T[];
+    getKey: (item: T) => string;
+    index: ListboxHeightIndex<T>;
+    revision: number;
+  }>(() => ({
+    ownWindow,
+    items,
+    getKey,
+    index: new ListboxHeightIndex(ownWindow ? items : [], getKey),
+    revision: 0,
+  }));
+  let activeHeightIndex = heightStore.index;
+  if (heightStore.ownWindow !== ownWindow || heightStore.items !== items || heightStore.getKey !== getKey) {
+    activeHeightIndex = heightStore.index.rebind(ownWindow ? items : [], getKey);
+    setHeightStore({
+      ownWindow,
+      items,
+      getKey,
+      index: activeHeightIndex,
+      revision: heightStore.revision + 1,
+    });
+  }
   const readView = useCallback(() => {
     const node = scroller.current;
     if (!node) return;
@@ -188,21 +211,20 @@ export function Listbox<T>({
     if (!ownWindow) return;
     readView();
     const node = scroller.current;
-    if (!node || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(readView);
-    observer.observe(node);
-    return () => observer.disconnect();
+    if (!node) return;
+    return observeElementResize(node, readView);
   }, [ownWindow, readView]);
   // A mounted row that changes height on its own (an interface scale or text size change, a line
   // added to it) reads the heights again: one observer for the list, each row observed once.
   const [resized, setResized] = useState(0);
-  const rowObserver = useRef<{ observer: ResizeObserver; rows: Set<Element> } | undefined>(undefined);
+  const rowObserver = useRef<{ onRowResize: () => void; rows: Map<Element, () => void> } | undefined>(undefined);
   useLayoutEffect(() => {
     if (!ownWindow || typeof ResizeObserver === "undefined") return;
-    const watch = { observer: new ResizeObserver(() => setResized((count) => count + 1)), rows: new Set<Element>() };
+    const watch = { onRowResize: () => setResized((count) => count + 1), rows: new Map<Element, () => void>() };
     rowObserver.current = watch;
     return () => {
-      watch.observer.disconnect();
+      for (const stop of watch.rows.values()) stop();
+      watch.rows.clear();
       if (rowObserver.current === watch) rowObserver.current = undefined;
     };
   }, [ownWindow]);
@@ -216,58 +238,56 @@ export function Listbox<T>({
     const rows = scroller.current?.querySelectorAll<HTMLElement>(":scope > [role='option']") ?? [];
     const watch = rowObserver.current;
     if (watch) {
-      for (const row of watch.rows)
+      for (const [row, stop] of watch.rows)
         if (!row.isConnected) {
-          watch.observer.unobserve(row);
+          stop();
           watch.rows.delete(row);
         }
       for (const row of rows) {
         if (!watch.rows.has(row)) {
-          watch.observer.observe(row);
-          watch.rows.add(row);
+          watch.rows.set(row, observeElementResize(row, watch.onRowResize));
         }
         const prev = row.previousElementSibling;
         if (prev instanceof HTMLElement && prev.hasAttribute("data-listbox-header") && !watch.rows.has(prev)) {
-          watch.observer.observe(prev);
-          watch.rows.add(prev);
+          watch.rows.set(prev, observeElementResize(prev, watch.onRowResize));
         }
       }
     }
-    let next: Map<string, number> | undefined;
     let measured = 0;
     let changed = 0;
-    const mounted = new Map<string, number>();
+    const mounted: ListboxHeightUpdate[] = [];
+    const updates: ListboxHeightUpdate[] = [];
+    const seen = new Map<string, number>();
     for (const row of rows) {
       const index = Number(row.getAttribute("aria-posinset")) - 1;
       const item = items[index];
       const prev = row.previousElementSibling;
-      const headerPx =
-        prev instanceof HTMLElement && prev.hasAttribute("data-listbox-header") ? prev.offsetHeight : 0;
+      const headerPx = prev instanceof HTMLElement && prev.hasAttribute("data-listbox-header") ? prev.offsetHeight : 0;
       const px = row.offsetHeight + headerPx;
       if (item === undefined || px <= 0) continue;
       const key = getKey(item);
-      mounted.set(key, px);
-      const before = (next ?? heights).get(key);
+      mounted.push({ index, key, height: px });
+      const before = seen.get(key) ?? activeHeightIndex.getMeasured(key);
       if (before !== undefined) measured += 1;
+      seen.set(key, px);
       if (before === px) continue;
       if (before !== undefined) changed += 1;
-      next ??= new Map(heights);
-      next.set(key, px);
+      updates.push({ index, key, height: px });
     }
-    if (changed >= 2 && changed === measured && heights.size > mounted.size) next = mounted;
-    if (next) setHeights(next);
-  }, [ownWindow, items, getKey, renderGroupHeader, heights, view, current, resized]);
-  const offsets = useMemo(
-    () => (ownWindow ? listboxOffsets(items, getKey, heights) : undefined),
-    [ownWindow, items, getKey, heights],
-  );
-  const segments = offsets
-    ? listboxSegments(offsets, current, view.top, view.height)
+    if (changed >= 2 && changed === measured && activeHeightIndex.measuredSize > seen.size) {
+      activeHeightIndex.resetMeasured(mounted);
+      setHeightStore((prev) => ({ ...prev, revision: prev.revision + 1 }));
+    } else if (updates.length > 0 && activeHeightIndex.applyUpdates(updates)) {
+      setHeightStore((prev) => ({ ...prev, revision: prev.revision + 1 }));
+    }
+  }, [ownWindow, items, getKey, renderGroupHeader, activeHeightIndex, view, current, resized]);
+  const segments = ownWindow
+    ? listboxSegmentsFromIndex(activeHeightIndex, current, view.top, view.height)
     : visibleWindow
       ? [{ start: visibleWindow.start, end: visibleWindow.end, before: visibleWindow.topSpace }]
       : [{ start: 0, end: items.length, before: 0 }];
-  const after = offsets
-    ? Math.max(0, offsets[items.length] - offsets[segments.at(-1)?.end ?? 0])
+  const after = ownWindow
+    ? Math.max(0, activeHeightIndex.totalHeight - activeHeightIndex.offsetAt(segments.at(-1)?.end ?? 0))
     : (visibleWindow?.bottomSpace ?? 0);
   const windowed = ownWindow || visibleWindow !== undefined;
   // The rows' handlers are stable (a memoized row must not re-render for a new closure); they read

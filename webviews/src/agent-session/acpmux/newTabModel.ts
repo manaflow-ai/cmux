@@ -117,6 +117,10 @@ export type NewTabHost = {
   start?: NewTabStart;
   /// The chat a split left (Cmd+D, Cmd+Shift+D; AgentPaneNewTab `startAs`, chatStartPick.ts): the page starts on its agent, model and place.
   startAs?: ChatStartPick;
+  /// true: parked New Tab spare (`NewTabSparePool`); stays hidden until adopted.
+  parked?: boolean;
+  /// true: one-time post-onboarding inline agent setup rows below the composer.
+  postOnboardingAgents?: boolean;
 };
 
 /// A new chat's start: its folder, or none with Choose Folder… offered.
@@ -204,6 +208,8 @@ export function newTabHost(handshake: { newTab?: unknown; cwd?: unknown }): NewT
     ...(order ? { suggestionOrder: order } : {}),
     ...(start ? { start } : {}),
     ...(startAs ? { startAs } : {}),
+    ...(object.parked === true ? { parked: true } : {}),
+    ...(object.postOnboardingAgents === true ? { postOnboardingAgents: true } : {}),
   };
 }
 
@@ -226,48 +232,80 @@ export function cycleKind(kind: TabKind, step = 1): TabKind {
   return TAB_KINDS[(index + step + TAB_KINDS.length) % TAB_KINDS.length]!;
 }
 
+type Ranked = { entry: AcpmuxSessionEntry; urgency: number; at: number; index: number };
+
+/// Chats asking for input first, then newest; ties on the same millisecond break on durable ids so arrival order can't swap rows.
+function compareRankedFields(aUrgency: number, aAt: number, aSessionId: string, b: Ranked): number {
+  return aUrgency - b.urgency || b.at - aAt || aSessionId.localeCompare(b.entry.sessionId);
+}
+
+function insertBounded(top: Ranked[], count: number, candidate: Ranked): void {
+  let at = top.length < count ? top.length : count - 1;
+  while (at > 0) {
+    const prev = top[at - 1]!;
+    const cmp = compareRankedFields(candidate.urgency, candidate.at, candidate.entry.sessionId, prev);
+    if (cmp > 0 || (cmp === 0 && candidate.index >= prev.index)) break;
+    top[at] = prev;
+    at -= 1;
+  }
+  top[at] = candidate;
+}
+
 export function recentSessions(
   sessions: readonly AcpmuxSnapshot["sessions"][number][],
   count = RECENT_COUNT,
   fold = true,
 ): AcpmuxSessionEntry[] {
-  // Snapshots already hold normalized entries; keep their identity so New Tab renders don't renormalize every chat. Gallery and older callers may pass raw summaries, so keep the fallback.
-  // The page shows `count` of every listed chat (closed too: 10K at Leo's scale), and every New Tab page re-reads this on any chat change. So keep the best `count` in one pass, not a sort calling `sessionMark` n log n times (Leo 2026-11-18, "typing in the composer still slow 😞 there must be a lot of open stuff?"; bench/session-scale-typing.bench.ts).
-  const all: Ranked[] = [];
-  for (const session of sessions) {
-    const entry = normalizedSessionEntry(session as AcpmuxSessionEntry & Record<string, unknown>);
-    // A chat with nothing sent (a chip pick starts one) is not recent.
-    if (!listed(entry) || entry.unsent) continue;
-    all.push({ entry, urgency: sessionMark(entry, false) === "input" ? 0 : 1, at: activityTime(entry) ?? 0 });
-  }
-  if (!fold) return best(all, count, () => true);
-  // A child folds only under a parent shown here; under one past the cut it lists alone.
-  const shown = best(all, count, (entry) => !entry.spawnedBy);
-  const parents = new Set(shown.map((entry) => entry.sessionId));
-  return best(all, count, (entry) => !folded(entry, parents));
-}
-
-type Ranked = { entry: AcpmuxSessionEntry; urgency: number; at: number };
-
-/// Chats asking for input first, then newest; ties on the same millisecond break on durable ids so arrival order can't swap rows.
-const before = (a: Ranked, b: Ranked) =>
-  a.urgency - b.urgency || b.at - a.at || a.entry.sessionId.localeCompare(b.entry.sessionId);
-
-/// The first `count` of `all` passing `keep`, in `before` order: same as sorting, in one pass holding only `count`.
-function best(all: readonly Ranked[], count: number, keep: (entry: AcpmuxSessionEntry) => boolean) {
-  const top: Ranked[] = [];
   if (count <= 0) return [];
-  for (const ranked of all) {
-    if (top.length === count && before(ranked, top[count - 1]!) >= 0) continue;
-    if (!keep(ranked.entry)) continue;
-    let at = top.length === count ? count - 1 : top.length;
-    top[at] = ranked;
-    while (at > 0 && before(top[at]!, top[at - 1]!) < 0) {
-      [top[at - 1], top[at]] = [top[at]!, top[at - 1]!];
-      at -= 1;
+  // Snapshots already hold normalized entries; keep their identity so New Tab renders don't renormalize every chat. Gallery and older callers may pass raw summaries, so keep the fallback.
+  // The page shows `count` of every listed chat (closed too: 10K at Leo's scale), and every New Tab page re-reads this on any chat change. So keep the best `count` in one pass without allocating an O(N) wrapper array.
+  if (!fold) {
+    const top: Ranked[] = [];
+    for (let i = 0; i < sessions.length; i += 1) {
+      const entry = normalizedSessionEntry(sessions[i] as AcpmuxSessionEntry & Record<string, unknown>);
+      // A chat with nothing sent (a chip pick starts one) is not recent.
+      if (!listed(entry) || entry.unsent) continue;
+      const urgency = sessionMark(entry, false) === "input" ? 0 : 1;
+      const at = activityTime(entry) ?? 0;
+      if (top.length === count && compareRankedFields(urgency, at, entry.sessionId, top[count - 1]!) >= 0) continue;
+      insertBounded(top, count, { entry, urgency, at, index: i });
+    }
+    return top.map((ranked) => ranked.entry);
+  }
+  // A child folds only under a parent shown here; under one past the cut it lists alone.
+  // Every non-spawned entry in `shownTop` satisfies `!folded(entry, parents)`, so `shownTop[count - 1]`
+  // is a monotonic upper bound: any spawned chat already worse than it can never enter the final `count`.
+  const shownTop: Ranked[] = [];
+  const spawnedCandidates: Ranked[] = [];
+  for (let i = 0; i < sessions.length; i += 1) {
+    const entry = normalizedSessionEntry(sessions[i] as AcpmuxSessionEntry & Record<string, unknown>);
+    if (!listed(entry) || entry.unsent) continue;
+    const urgency = sessionMark(entry, false) === "input" ? 0 : 1;
+    const at = activityTime(entry) ?? 0;
+    if (shownTop.length === count && compareRankedFields(urgency, at, entry.sessionId, shownTop[count - 1]!) >= 0) {
+      continue;
+    }
+    if (!entry.spawnedBy) {
+      insertBounded(shownTop, count, { entry, urgency, at, index: i });
+    } else {
+      spawnedCandidates.push({ entry, urgency, at, index: i });
     }
   }
-  return top.map((ranked) => ranked.entry);
+  if (spawnedCandidates.length === 0) return shownTop.map((ranked) => ranked.entry);
+  const parents = new Set<string>();
+  for (let i = 0; i < shownTop.length; i += 1) parents.add(shownTop[i]!.entry.sessionId);
+  const merged = [...shownTop];
+  for (let i = 0; i < spawnedCandidates.length; i += 1) {
+    const candidate = spawnedCandidates[i]!;
+    if (merged.length === count) {
+      const last = merged[count - 1]!;
+      const cmp = compareRankedFields(candidate.urgency, candidate.at, candidate.entry.sessionId, last);
+      if (cmp > 0 || (cmp === 0 && candidate.index >= last.index)) continue;
+    }
+    if (folded(candidate.entry, parents)) continue;
+    insertBounded(merged, count, candidate);
+  }
+  return merged.map((ranked) => ranked.entry);
 }
 
 /// A chat the recent rows may list: listed, with something sent.
@@ -280,18 +318,24 @@ const recentRank = (a: AcpmuxSessionEntry, b: AcpmuxSessionEntry) =>
 const normalized = (session: AcpmuxSnapshot["sessions"][number]) =>
   normalizedSessionEntry(session as AcpmuxSessionEntry & Record<string, unknown>);
 
-/// The first `room` chats in recent order, and whether that is every eligible chat. A list length change rebuilds this; at 11k chats a full `recentRank` sort (reading `sessionMark` per compare) cost 3 ms, so one pass keeping the best `room` (`best`) gives the same result (test/new-tab-chat-list-dsa.test.ts, vs `recentTopBySort`).
+/// The first `room` chats in recent order, and whether that is every eligible chat. A list length change rebuilds this; at 11k chats a full `recentRank` sort (reading `sessionMark` per compare) cost 3 ms, so one pass keeping the best `room` gives the same result (test/new-tab-chat-list-dsa.test.ts, vs `recentTopBySort`).
 export function recentTop(
   sessions: readonly AcpmuxSnapshot["sessions"][number][],
   room: number,
 ): { top: AcpmuxSessionEntry[]; complete: boolean } {
-  const all: Ranked[] = [];
-  for (const session of sessions) {
-    const entry = normalized(session);
+  const top: Ranked[] = [];
+  let eligibleCount = 0;
+  for (let i = 0; i < sessions.length; i += 1) {
+    const entry = normalized(sessions[i]!);
     if (!recentEligible(entry)) continue;
-    all.push({ entry, urgency: sessionMark(entry, false) === "input" ? 0 : 1, at: activityTime(entry) ?? 0 });
+    eligibleCount += 1;
+    if (room <= 0) continue;
+    const urgency = sessionMark(entry, false) === "input" ? 0 : 1;
+    const at = activityTime(entry) ?? 0;
+    if (top.length === room && compareRankedFields(urgency, at, entry.sessionId, top[room - 1]!) >= 0) continue;
+    insertBounded(top, room, { entry, urgency, at, index: i });
   }
-  return { top: best(all, room, () => true), complete: all.length <= room };
+  return { top: top.map((ranked) => ranked.entry), complete: eligibleCount <= room };
 }
 
 /// The old full sort of eligible chats: `recentTop`'s oracle.

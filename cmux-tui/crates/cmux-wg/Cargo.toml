@@ -2,6 +2,7 @@
 name = "cmux-wg"
 version = "0.1.0"
 edition.workspace = true
+autotests = false
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
@@ -37,9 +38,13 @@ libc.workspace = true
 [dev-dependencies]
 # MAC1 of a handshake initiation the tests forge.
 blake2 = "0.10"
-tokio = { workspace = true, features = ["test-util"] }
+tokio = { version = "1", default-features = false, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "test-util", "time"] }
 # `remote_stream_bench --path rd-link`: Cloud desktop media on the datagram path.
 cmux-rd-core = { path = "../cmux-rd-core" }
 cmux-rd-engine = { path = "../cmux-rd-engine" }
 cmux-rd-link = { path = "../cmux-rd-link" }
 cmux-rd-proto = { path = "../cmux-rd-proto" }
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"

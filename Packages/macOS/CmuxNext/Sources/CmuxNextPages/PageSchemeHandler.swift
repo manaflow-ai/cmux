@@ -2,6 +2,7 @@ import Foundation
 import CmuxNextCompat
 import UniformTypeIdentifiers
 import WebKit
+import CmuxNextFirstPartyPages
 
 /// Serves bundled pages under `cmux-page://<page id>/` (one origin per page). Only GET requests
 /// for files inside the page's own resource directory are answered; another host, an escaping
@@ -228,6 +229,19 @@ final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
     static func rangedResponse(to request: PageResourceRequest, range: String?,
                                source: any PageRangedResourceSource) async -> PageChromiumResponse {
         guard let resource = await source.rangedResource(for: request, range: range) else { return .notFound }
+        return chromiumResponse(resource)
+    }
+
+    /// The source's off-main read for `request` (``PageDetachedResourceSource``), as
+    /// ``rangedResponse(to:range:source:)`` answers it; nil when the source does not take it.
+    static func detachedResponse(to request: PageResourceRequest, range: String?,
+                                 source: any PageDetachedResourceSource) -> (@Sendable () async -> PageChromiumResponse)? {
+        guard let read = source.detachedResource(for: request, range: range) else { return nil }
+        return { await read().map(chromiumResponse) ?? .notFound }
+    }
+
+    /// A ranged answer as Chromium takes it: its type, status, body and range headers.
+    nonisolated static func chromiumResponse(_ resource: PageRangedResource) -> PageChromiumResponse {
         let type = resource.headers["Content-Type"].flatMap(validMIMEType) ?? "application/octet-stream"
         let kept = resource.headers.filter { $0.key == "Content-Range" || $0.key == "Accept-Ranges" }
         return PageChromiumResponse(status: resource.status, mimeType: type, body: resource.data, rangeHeaders: kept)
@@ -330,11 +344,14 @@ final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
         return Bundle.languagePackFile(for: file) ?? file
     }
 
+    private nonisolated static let mimeTypeRegex = try? NSRegularExpression(
+        pattern: #"^[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+(; ?charset=[A-Za-z0-9_.-]+)?$"#
+    )
+
     /// `type` when it is a plain `type/subtype` with an optional `charset` (no header injection),
     /// else nil.
     nonisolated static func validMIMEType(_ type: String) -> String? {
-        let pattern = #"^[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+(; ?charset=[A-Za-z0-9_.-]+)?$"#
-        return type.range(of: pattern, options: .regularExpression) != nil ? type : nil
+        mimeTypeRegex?.firstMatch(in: type, range: NSRange(type.startIndex..., in: type)) != nil ? type : nil
     }
 
     nonisolated static func mimeType(forExtension pathExtension: String) -> String {

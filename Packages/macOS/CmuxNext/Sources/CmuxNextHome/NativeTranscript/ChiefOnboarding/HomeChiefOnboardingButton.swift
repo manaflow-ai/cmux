@@ -4,12 +4,13 @@ import CmuxNextDesign
 /// A button of Meet Chief's card, in the lab's pill shapes (outputs/2026-12-07-chief-onboarding, inline): the
 /// filled primary (Continue, Start chatting) and the hairlined secondary (Back), 29 points high; the quiet text
 /// button (Skip), 28; a small link (Open Settings); or one segment of a picker (a density, the text size's minus and
-/// plus), 23 points in its track, raised while it is the one picked. Drawn as a layer, not a bezel NSButton, which
+/// plus), 23 points in its track, raised while it is the one picked; or a setup row's action (Install, Sign in with
+/// Claude), 24 points, filled in the text colour (outputs/2026-12-09-chief-onboarding-harnesses `.btn-row.is-fg`). Drawn as a layer, not a bezel NSButton, which
 /// turns gray when the window is not key and reads as disabled. It lights under the pointer, darkens while pressed,
 /// and runs `onClick` on a click released inside it, on VoiceOver's press, and on Return while it has keyboard focus
 /// (Home sends Space, like every printable key, to the message box first).
 final class HomeChiefOnboardingButton: NSView {
-    enum Style { case primary, secondary, quiet, link, segment }
+    enum Style { case primary, secondary, quiet, link, segment, row }
 
     /// A style's colours at rest, under the pointer and pressed (caller resolves them inside `performWithTheme`).
     struct Ink {
@@ -46,6 +47,7 @@ final class HomeChiefOnboardingButton: NSView {
     private var onText = NSColor.labelColor
     private var isHovered = false { didSet { if isHovered != oldValue { paint() } } }
     private var isPressed = false { didSet { if isPressed != oldValue { paint() } } }
+    private var tracking: NSTrackingArea?
 
     init(style: Style, title: String) {
         self.style = style
@@ -73,6 +75,7 @@ final class HomeChiefOnboardingButton: NSView {
         case .quiet: 28
         case .segment: 23
         case .link: 20
+        case .row: 24
         }
     }
 
@@ -82,6 +85,7 @@ final class HomeChiefOnboardingButton: NSView {
         case .primary: 14
         case .secondary: 12
         case .segment: 9
+        case .row: 10
         case .quiet: 8
         case .link: 6
         }
@@ -99,7 +103,7 @@ final class HomeChiefOnboardingButton: NSView {
         self.scale = scale
         applyFont()
         switch style {
-        case .primary, .secondary, .quiet: layer?.cornerRadius = height / 2 // radius-allow: the Meet Chief lab's capsule buttons
+        case .primary, .secondary, .quiet, .row: layer?.cornerRadius = height / 2 // radius-allow: the Meet Chief lab's capsule buttons
         // Concentric with its 8 point track, 2 points in.
         case .segment, .link: layer?.cornerRadius = 6 * scale // radius-allow: a concentric child of its 8 pt segment track
         }
@@ -109,7 +113,7 @@ final class HomeChiefOnboardingButton: NSView {
 
     private func applyFont() {
         let size = (style == .primary ? TypeScale.Base.body : TypeScale.Base.detail) * scale
-        let emphasis = style == .primary || (style == .segment && isOn)
+        let emphasis = style == .primary || style == .row || (style == .segment && isOn)
         label.font = .systemFont(ofSize: size, weight: emphasis ? TypeScale.emphasis : TypeScale.regular)
     }
 
@@ -140,9 +144,11 @@ final class HomeChiefOnboardingButton: NSView {
             layer?.shadowColor = NSColor.black.withAlphaComponent(0.16).cgColor
             layer?.shadowOffset = CGSize(width: 0, height: -1)
             layer?.shadowRadius = 1
+            updateShadowPath()
             return
         }
         layer?.shadowOpacity = 0
+        layer?.shadowPath = nil
         label.textColor = isHovered && live ? ink.hoverText : ink.text
         let fill = isPressed && live ? ink.pressedFill : isHovered && live ? ink.hoverFill : ink.fill
         layer?.backgroundColor = fill.cgColor
@@ -157,16 +163,25 @@ final class HomeChiefOnboardingButton: NSView {
 
     override var intrinsicContentSize: NSSize { NSSize(width: fittingWidth, height: height) }
 
+    private func updateShadowPath() {
+        guard style == .segment, isOn, let layer, bounds.width > 0, bounds.height > 0 else {
+            layer?.shadowPath = nil
+            return
+        }
+        let radius = min(layer.cornerRadius, min(bounds.width, bounds.height) / 2)
+        layer.shadowPath = CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
+    }
+
     override func layout() {
         super.layout()
         let height = ceil(label.intrinsicContentSize.height)
         label.frame = CGRect(x: 0, y: (bounds.height - height) / 2, width: bounds.width, height: height)
+        updateShadowPath()
     }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        for area in trackingAreas where area.owner === self { removeTrackingArea(area) }
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+        keepVisibleRectTrackingArea(&tracking, options: [.mouseEnteredAndExited, .activeAlways])
     }
 
     override func mouseEntered(with event: NSEvent) { isHovered = true }

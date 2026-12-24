@@ -56,8 +56,8 @@ permissions:
   contents: read
 
 env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux's ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   sweep:
@@ -66,7 +66,7 @@ jobs:
     # The same route as cmux-tui-spec.yml's acpmux-tests: --features sim compiles the whole acpmux lib (its lib test rustc peaks at 18.3 GB at
     # CARGO_BUILD_JOBS=1). On a cmux-linux slot (8 GiB memory.max, run 47021425691) the kernel SIGKILLed the sim
     # build's acpmux rustc and the job read as a compile error on feat-cmux-next.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-need-secret-nightly' || 'cmux-need-build-l' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-need-secret-nightly' || 'cmux-need-build-l' }}
     timeout-minutes: ${{ github.event_name == 'pull_request' && 45 || 90 }}
     strategy:
       fail-fast: false
@@ -87,12 +87,51 @@ jobs:
             resend: "1"
             known_gap: true
     steps:
+      - name: Bring the mirror-checkout action from the host's git mirror
+        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
+        id: mirror-action
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            [ -d "$c" ] || continue
+            mkdir -p .github/actions/mirror-checkout
+            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done
+      - name: Check out from the host's git mirror
+        id: mirror
+        if: steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
+        with:
+          ref: ${{ inputs.sha || github.sha }}
+          persist-credentials: false
+      - name: Drop a partial mirror checkout before falling back
+        if: steps.mirror-action.outputs.ready == 'true' && steps.mirror.outputs.served != 'true'
+        shell: bash
+        run: |
+          if grep -qsF 'cmux.git/objects' .git/objects/info/alternates; then rm -rf -- .git; fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
+        if: steps.mirror.outputs.served != 'true'
         with:
           persist-credentials: false
           # A batch run or probe tests inputs.sha; under the batch caller github.sha is its tip.
           ref: ${{ inputs.sha || github.sha }}
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "runner.os == 'Linux' && startsWith(runner.name, 'cmux-runner-pool-')"
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       # The sweep builds acpmux's test profile (several GiB of target) and then runs thousands of seeds; a pool host
       # admitted at the pool's per-job need had too little left (run 45768539377, 2026-11-26: "No space left on
       # device", 50 MB free, every leg). scripts/ci/pool-make-room.sh (cmux#58361) runs the pool hook's room phase
@@ -119,7 +158,7 @@ jobs:
           add-rust-environment-hash-key: false
           cache-bin: false
           workspaces: cmux-tui -> target
-          shared-key: cmux-tui-acpmux-sim-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
+          shared-key: cmux-tui-acpmux-sim-fast-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
           save-if: false
 
       - name: Run the seeds
@@ -138,22 +177,118 @@ jobs:
         run: |
           set -o pipefail
           status=0
-          # Chunks of at most 500 seeds, each its own process: every hub a seed builds stays
-          # alive until the process exits (about 13 MB a seed), so 4000 seeds in one process
-          # reached 31 GB and filled the host's disk with swap (run 45768539377). The test
-          # refuses more than 500 in one process.
+          # Chunks of at most 500 seeds, each its own process (~13 MB/seed; 400-seed chunk ~5.2 GiB).
           chunk=400
           : > "$RUNNER_TEMP/sim.log"
           source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
-          cargo test --locked -p acpmux --features sim --test sim --no-run 2>&1 | tail -n 5
+          if [[ "$(uname -s)" == Linux ]] && command -v ld.lld >/dev/null 2>&1 \
+            && [[ -z "${CARGO_ENCODED_RUSTFLAGS:-}" && "${RUSTFLAGS:-}" != *-fuse-ld* && "${RUSTFLAGS:-}" != *linker=* ]]; then
+            has_linker=0
+            while IFS= read -r v; do
+              [[ -n "$v" ]] || continue
+              if [[ "$v" == *_LINKER && -n "${!v:-}" ]]; then has_linker=1; break; fi
+              if [[ "$v" == *_RUSTFLAGS && ( "${!v:-}" == *-fuse-ld* || "${!v:-}" == *linker=* ) ]]; then has_linker=1; break; fi
+            done < <(compgen -v CARGO_TARGET_ || true)
+            if (( has_linker == 0 )); then export RUSTFLAGS="${RUSTFLAGS:+${RUSTFLAGS} }-C link-arg=-fuse-ld=lld"; fi
+          fi
+          # Compile sim once with fast-test; fail closed unless exactly one sim test binary is emitted.
+          sim_bin="$(cargo test --profile fast-test --locked -p acpmux --features sim --test sim --no-run --message-format=json \
+            | python3 -c '
+          import json, sys
+          exes = []
+          for line in sys.stdin:
+              try:
+                  msg = json.loads(line)
+              except ValueError:
+                  continue
+              r = msg.get("reason")
+              if r == "compiler-message":
+                  out = (msg.get("message") or {}).get("rendered")
+                  if out:
+                      sys.stderr.write(out)
+              elif (
+                  r == "compiler-artifact"
+                  and msg.get("target", {}).get("name") == "sim"
+                  and "test" in msg.get("target", {}).get("kind", [])
+                  and msg.get("profile", {}).get("test")
+                  and msg.get("executable")
+              ):
+                  exe = msg["executable"]
+                  if exe not in exes:
+                      exes.append(exe)
+          if len(exes) != 1:
+              sys.stderr.write("error: expected 1 sim test binary, got %d: %r\n" % (len(exes), exes))
+              sys.exit(1)
+          print(exes[0])
+          ')"
+          if [[ -z "$sim_bin" || ! -x "$sim_bin" ]]; then
+            echo "::error::acpmux sim sweep: sim test binary missing or not executable (${sim_bin:-<empty>})" >&2
+            exit 1
+          fi
+          cores="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
+          budget=""
+          rel="$(awk -F: '$1 == "0" { print $3; exit }' /proc/self/cgroup 2>/dev/null || true)"
+          p="/sys/fs/cgroup${rel%/}"
+          while [[ -n "$rel" ]]; do
+            v="$(cat "$p/memory.max" 2>/dev/null || true)"
+            if [[ "$v" =~ ^[0-9]+$ ]] && { [[ -z "$budget" ]] || (( v / 1073741824 < budget )); }; then
+              budget=$(( v / 1073741824 ))
+            fi
+            [[ "$p" == /sys/fs/cgroup ]] && break
+            p="${p%/*}"; [[ "$p" == /sys/fs/cgroup* ]] || break
+          done
+          avail="$(awk '$1 == "MemAvailable:" { print int($2 / 1048576); exit }' /proc/meminfo 2>/dev/null || true)"
+          if [[ -n "$avail" ]] && { [[ -z "$budget" ]] || (( avail < budget )); }; then budget="$avail"; fi
+          sim_parallel="${SIM_SWEEP_JOBS:-}"
+          if [[ -z "$sim_parallel" ]]; then
+            sim_parallel=$(( budget ? budget / 7 : 2 ))
+          fi
+          if (( sim_parallel < 1 )); then sim_parallel=1; fi
+          if (( sim_parallel > 3 )); then sim_parallel=3; fi
+          if (( sim_parallel > cores )); then sim_parallel="$cores"; fi
+          echo "acpmux sim sweep: $SIM_SEEDS seeds, chunk=$chunk, P=$sim_parallel (mem=${budget:-?} GiB, cores=$cores, bin=$sim_bin)"
+          chunk_dir="$RUNNER_TEMP/sim-chunks"
+          rm -rf "$chunk_dir"
+          mkdir -p "$chunk_dir"
+          chunk_specs="$chunk_dir/specs.txt"
+          : > "$chunk_specs"
           done_seeds=0
+          chunk_idx=0
           while [ "$done_seeds" -lt "$SIM_SEEDS" ]; do
             n=$(( SIM_SEEDS - done_seeds < chunk ? SIM_SEEDS - done_seeds : chunk ))
-            SIM_SEEDS="$n" SIM_SEED_BASE=$(( SIM_SEED_BASE + done_seeds )) \
-              cargo test --locked -p acpmux --features sim --test sim seeds_hold -- --nocapture 2>&1 \
-              | tee -a "$RUNNER_TEMP/sim.log" || status=$?
+            printf '%s %s %s\n' "$chunk_idx" "$(( SIM_SEED_BASE + done_seeds ))" "$n" >> "$chunk_specs"
             done_seeds=$(( done_seeds + n ))
+            chunk_idx=$(( chunk_idx + 1 ))
           done
+          if (( chunk_idx > 0 )); then
+            # shellcheck disable=SC2016
+            SIM_BIN="$sim_bin" SIM_CHUNK_DIR="$chunk_dir" SIM_MANIFEST_DIR="$PWD/crates/acpmux" \
+              xargs -P "$sim_parallel" -n 3 bash -c '
+                idx="$1" base="$2" n="$3"
+                rc=0
+                (
+                  cd "$SIM_MANIFEST_DIR" || exit 1
+                  CARGO_MANIFEST_DIR="$SIM_MANIFEST_DIR" CARGO_PKG_NAME="acpmux" \
+                    SIM_SEEDS="$n" SIM_SEED_BASE="$base" \
+                    "$SIM_BIN" seeds_hold --nocapture
+                ) > "$SIM_CHUNK_DIR/chunk-${idx}.log" 2>&1 || rc=$?
+                printf "%s\n" "$rc" > "$SIM_CHUNK_DIR/chunk-${idx}.rc"
+              ' _ < "$chunk_specs" || status=$?
+            for (( i = 0; i < chunk_idx; i++ )); do
+              if [[ -f "$chunk_dir/chunk-${i}.log" ]]; then
+                tee -a "$RUNNER_TEMP/sim.log" < "$chunk_dir/chunk-${i}.log"
+              fi
+              chunk_rc="$(cat "$chunk_dir/chunk-${i}.rc" 2>/dev/null || true)"
+              if [[ ! "$chunk_rc" =~ ^[0-9]+$ || "$chunk_rc" -ne 0 ]]; then
+                if [[ ! "$chunk_rc" =~ ^[0-9]+$ ]]; then
+                  echo "::error::acpmux sim sweep: chunk $i wrote empty or invalid exit code (${chunk_rc:-<empty>})" >&2
+                  status=1
+                else
+                  status="$chunk_rc"
+                fi
+              fi
+            done
+          fi
           {
             # The leg's bug yield, summed over its chunks (sim.rs yield_line): seeds run, reds, reds only by a
             # known gap, and reds by invariant broken (reading note hq docs/reading/2026-11-21-dst-for-everyone.md).
@@ -173,3 +308,9 @@ jobs:
             grep -E '^seed [0-9]+:|replay:' "$RUNNER_TEMP/sim.log" | head -60 || true
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
+      - name: Drop the mirror-borrowing git store
+        # Served or not: a step timeout can kill the mirror checkout before its own cleanup.
+        if: always() && steps.mirror-action.outputs.ready == 'true'
+        shell: bash
+        run: |
+          if grep -qsF 'cmux.git/objects' "$GITHUB_WORKSPACE/.git/objects/info/alternates"; then rm -rf -- "$GITHUB_WORKSPACE/.git"; fi

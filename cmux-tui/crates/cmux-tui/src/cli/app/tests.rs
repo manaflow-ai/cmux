@@ -1,6 +1,3 @@
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD as BASE64;
-
 use super::page::WAIT_MARGIN;
 use super::*;
 
@@ -713,7 +710,20 @@ fn app_requests_wait_for_the_app_to_catch_up_with_the_daemon() {
 fn liveness_probes_do_not_wait_for_the_daemon() {
     assert_eq!(with_read_barrier("system.ping", json!({})), json!({}));
     assert_eq!(with_read_barrier("system.capabilities", json!({})), json!({}));
-    assert_eq!(with_read_barrier("system.identify", json!({})), json!({ "after": "sync" }));
+}
+
+/// `system.identify` reads the daemon's state only for a caller (`caller`, `beside`): one with
+/// no caller answers from the app alone, so a daemon still starting cannot hold it. The signed
+/// canary's `app identify` (no caller) sat 20 s on the barrier while the app's daemon came up
+/// (nightly-next-canary, 2026-12-10: 13 of 21 runs).
+#[test]
+fn identify_waits_for_the_daemon_only_for_a_caller() {
+    assert_eq!(with_read_barrier("system.identify", json!({})), json!({}));
+    let caller = json!({ "caller": { "terminal_id": "term_1" } });
+    assert_eq!(
+        with_read_barrier("system.identify", caller),
+        json!({ "caller": { "terminal_id": "term_1" }, "after": "sync" })
+    );
 }
 
 /// The action catalog and the agent dialogs read nothing a `cmux` call writes
@@ -877,69 +887,6 @@ fn page_waits_reach_the_app_with_one_condition_and_the_cli_outwaits_them() {
     );
     assert!(parse(&args(&["browser", "page", "wait", "#a", "#b"])).is_err());
     assert!(parse(&args(&["browser", "page", "wait", "--timeout-ms", "soon"])).is_err());
-}
-
-// `cmux browser … screenshot`: the PNG lands at --out whether the app sends it
-// inline or only as its own file, --out naming that file leaves it whole, and
-// bad image data fails.
-#[test]
-fn a_screenshot_is_written_to_out_and_bad_image_data_fails() {
-    let png = [0x89, b'P', b'N', b'G', 0, 1];
-    let response = json!({ "id": 1, "ok": true, "result": {
-        "tab": "tab_01ab", "png_base64": BASE64.encode(png), "width": 1, "height": 1 } });
-    let (socket, app) = fake_app(vec![response]);
-    let dir = std::env::temp_dir()
-        .join(format!("cmux-shot-{}", super::super::command::random_prefixed("t").unwrap()));
-    let out = dir.join("nested").join("shot.png");
-    let command = parse(&args(&[
-        "browser",
-        "page",
-        "screenshot",
-        "--selector",
-        "#hero",
-        "--out",
-        out.to_str().unwrap(),
-    ]))
-    .unwrap()
-    .unwrap();
-    assert_eq!(run(&global_for(&socket), command), 0);
-    assert_eq!(std::fs::read(&out).unwrap(), png);
-    let connections = app.join().unwrap();
-    assert_eq!(connections[0][0]["method"], "browser.page.screenshot");
-    assert_eq!(connections[0][0]["params"]["selector"], "#hero");
-
-    // A large PNG comes only as the app's file, which --out copies.
-    let saved = dir.join("app.png");
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(&saved, png).unwrap();
-    let response = json!({ "id": 1, "ok": true, "result": {
-        "tab": "tab_01ab", "path": saved.to_str().unwrap(), "width": 1, "height": 1 } });
-    let (socket, app) = fake_app(vec![response.clone()]);
-    let copy = dir.join("copy.png");
-    let command =
-        AppCommand::Screenshot { params: json!({}), out: Some(copy.to_str().unwrap().to_owned()) };
-    assert_eq!(run(&global_for(&socket), command), 0);
-    assert_eq!(std::fs::read(&copy).unwrap(), png);
-    app.join().unwrap();
-
-    // --out naming the app's own file leaves it whole.
-    let (socket, app) = fake_app(vec![response]);
-    let command =
-        AppCommand::Screenshot { params: json!({}), out: Some(saved.to_str().unwrap().to_owned()) };
-    assert_eq!(run(&global_for(&socket), command), 0);
-    assert_eq!(std::fs::read(&saved).unwrap(), png);
-    app.join().unwrap();
-    let _ = std::fs::remove_dir_all(&dir);
-
-    let broken = json!({ "id": 1, "ok": true, "result": { "png_base64": "not base64!" } });
-    let (socket, app) = fake_app(vec![broken]);
-    let command = AppCommand::Screenshot { params: json!({}), out: Some("-".into()) };
-    assert_eq!(run(&global_for(&socket), command), 3);
-    app.join().unwrap();
-    assert!(
-        parse(&args(&["browser", "page", "screenshot", "--selector", "#a", "--full-page"]))
-            .is_err()
-    );
 }
 
 // `cmux browser <tab|page> cookies|storage` reach the app as the
@@ -1223,6 +1170,7 @@ fn only_a_confirmed_settings_write_waits_without_a_deadline() {
         | AppCommand::Events { .. }
         | AppCommand::DebugCall { .. }
         | AppCommand::Screenshot { .. }
+        | AppCommand::HelperShot { .. }
         | AppCommand::Right { .. }
         | AppCommand::PasskeyWait { .. }
         | AppCommand::Renderers { .. }
@@ -1236,6 +1184,7 @@ fn only_a_confirmed_settings_write_waits_without_a_deadline() {
         | AppCommand::Health(_)
         | AppCommand::MachinePorts(_)
         | AppCommand::Live(_)
+        | AppCommand::Inner(_)
         | AppCommand::Try(_)
         | AppCommand::Share(_)
         | AppCommand::Published(_)
@@ -1245,7 +1194,7 @@ fn only_a_confirmed_settings_write_waits_without_a_deadline() {
         | AppCommand::Phone { .. }
         | AppCommand::WebCas(_)
         | AppCommand::Ui(_)
-        | AppCommand::PerfDoctor(_)
+        | AppCommand::Perf(_)
         | AppCommand::Version => panic!("expected a call"),
     };
     assert_eq!(timeout(&["settings", "set", "a.b", "1", "--confirm"]), None);
@@ -1862,6 +1811,9 @@ fn browser_right_sends_the_caller() {
     assert!(takes_caller("browser.page.right"));
 }
 
+#[path = "shot_tests.rs"]
+mod shot;
+
 #[path = "right_tests.rs"]
 mod right;
 
@@ -2228,7 +2180,7 @@ fn starve_only_this_process() -> usize {
     // SAFETY: a zeroed cpu_set_t is an empty set; the calls read and write only `set`, for this thread (0).
     unsafe {
         let mut set: libc::cpu_set_t = std::mem::zeroed();
-        if libc::sched_getaffinity(0, std::mem::size_of::<libc::cpu_set_t>(), &mut set) == 0 {
+        if libc::sched_getaffinity(0, size_of::<libc::cpu_set_t>(), &mut set) == 0 {
             let allowed: Vec<usize> =
                 (0..libc::CPU_SETSIZE as usize).filter(|&cpu| libc::CPU_ISSET(cpu, &set)).collect();
             if allowed.len() > 2 {
@@ -2236,7 +2188,7 @@ fn starve_only_this_process() -> usize {
                 for &cpu in &allowed[..2] {
                     libc::CPU_SET(cpu, &mut two);
                 }
-                if libc::sched_setaffinity(0, std::mem::size_of::<libc::cpu_set_t>(), &two) == 0 {
+                if libc::sched_setaffinity(0, size_of::<libc::cpu_set_t>(), &two) == 0 {
                     return 2;
                 }
             }
@@ -2592,4 +2544,19 @@ fn apps_install_tells_a_terminal_it_waits_for_the_person() {
     assert_eq!(person_wait_notice("apps install", &command, false), None);
     let list = run_action("apps reload", &[], ActionName::Cli).expect("apps reload parses");
     assert_eq!(person_wait_notice("apps reload", &list, true), None);
+}
+
+#[test]
+fn a_close_without_an_outcome_reads_whether_the_tab_is_gone() {
+    use super::close_outcome::{AfterClose, classify, closes_a_tab};
+    assert!(closes_a_tab("browser.page.close", &serde_json::json!({"tab": "tab_1"})));
+    assert!(!closes_a_tab("browser.page.close", &serde_json::json!({})));
+    assert!(!closes_a_tab("browser.page.navigate", &serde_json::json!({"tab": "tab_1"})));
+    assert_eq!(classify(&Ok(Ok(serde_json::json!({"tab": "tab_1"})))), AfterClose::Open);
+    assert_eq!(classify(&Ok(Err(serde_json::json!({"code": "not_found"})))), AfterClose::Closed);
+    assert_eq!(classify(&Ok(Err(serde_json::json!({"code": "timeout"})))), AfterClose::Unknown);
+    assert_eq!(
+        classify(&Err(serde_json::json!({"code": "transport.failed"}))),
+        AfterClose::Unknown
+    );
 }

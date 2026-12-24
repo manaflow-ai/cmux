@@ -30,7 +30,7 @@ tag="${CMUX_NEXT_DEV_TAG:-cmux-next-dev}"
 archive_name="${CMUX_NEXT_DEV_ARCHIVE:-cmux-NEXT-DEV.zip}"
 bundle_id="com.cmuxterm.app.debug.next"
 # Developer ID team that signs every cmux app (AppSignatureVerifier.developerTeamIdentifier).
-team="${CMUX_NEXT_DEV_TEAM:-7WLXT3NR37}"
+team="7WLXT3NR37"
 app_name="cmux NEXT DEV.app"
 process_name="cmux NEXT DEV"
 app_path="${1:-$HOME/Applications/$app_name}"
@@ -49,15 +49,24 @@ fetch() {
 # The archive asset's updated_at; empty when the API does not answer (an
 # unauthenticated client gets 60 requests an hour).
 asset_updated_at() {
-  local json="$tmp/release.json" count i
+  local json="$tmp/release.json"
   fetch -H 'Accept: application/vnd.github+json' "$api_url" -o "$json" 2>/dev/null || return 0
-  count="$(plutil -extract assets raw -o - "$json" 2>/dev/null)" || return 0
-  for ((i = 0; i < count; i++)); do
-    if [[ "$(plutil -extract "assets.$i.name" raw -o - "$json" 2>/dev/null)" == "$archive_name" ]]; then
-      plutil -extract "assets.$i.updated_at" raw -o - "$json" 2>/dev/null || true
-      return 0
-    fi
-  done
+  python3 -I - "$json" "$archive_name" 2>/dev/null <<'PY' || true
+import json, sys
+
+try:
+    with open(sys.argv[1], "r", encoding="utf-8") as f:
+        doc = json.load(f)
+except Exception:
+    sys.exit(0)
+target = sys.argv[2]
+for asset in doc.get("assets") or ():
+    if isinstance(asset, dict) and asset.get("name") == target:
+        val = asset.get("updated_at")
+        if val:
+            print(val)
+        break
+PY
 }
 
 # true, false, or unknown (System Events did not answer).

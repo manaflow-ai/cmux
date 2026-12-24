@@ -87,6 +87,8 @@ fn main() -> std::process::ExitCode {
         mux_commit: option_env!("CMUX_MUX_BUILD_COMMIT"),
         ghostty_commit: option_env!("CMUX_TUI_GHOSTTY_COMMIT"),
         build_sha: option_env!("CMUX_BUILD_SHA"),
+        distribution: option_env!("CMUX_TUI_DISTRIBUTION_VERSION"),
+        npm_bootstrap: option_env!("CMUX_TUI_NPM_BOOTSTRAP_VERSION"),
     });
     // acpmux's build id, here and not in the library: acpmux-build-id's build script reruns on
     // every commit, and a crate that depends on it recompiles with it (acpmux-build-id docs).
@@ -99,7 +101,6 @@ fn main() -> std::process::ExitCode {
 /// this crate (which every live build recompiles anyway), not by
 /// cmux-build-identity's build script, so that crate stays built
 /// (cmux-build-identity build.rs, `CMUX_TUI_BUILD_IDENTITY_LIVE_HEAD`).
-#[cfg(not(all(windows, feature = "windows-thin-exe")))]
 fn build_identity() -> &'static str {
     match option_env!("CMUX_TUI_BUILD_IDENTITY_LIVE") {
         Some(live) if !live.is_empty() => live,
@@ -131,9 +132,93 @@ mod thin {
     /// The library file name `cargo rustc -p cmux-tui-lib --lib --crate-type
     /// cdylib` writes; packaging ships it under this name beside the exe.
     const DLL_NAME: &str = "cmux_tui.dll";
+    const INSTALL_BUILD_INFO: &[u8] = b"cmux_tui_dll_install_build_info\0";
     const ENTRY: &[u8] = b"cmux_tui_dll_main\0";
 
+    /// Must match `cmux_tui::build_identity::DllStrSlice` (defined here so the
+    /// thin launcher links zero symbols from the `cmux_tui` rlib).
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct DllStrSlice {
+        ptr: *const u8,
+        len: usize,
+    }
+
+    impl DllStrSlice {
+        const fn from_str(value: &'static str) -> Self {
+            Self { ptr: value.as_ptr(), len: value.len() }
+        }
+
+        const fn from_opt(value: Option<&'static str>) -> Self {
+            match value {
+                Some(s) => Self::from_str(s),
+                None => Self { ptr: std::ptr::null(), len: 0 },
+            }
+        }
+    }
+
+    /// Must match `cmux_tui::build_identity::DllBuildInfo`.
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct DllBuildInfo {
+        identity: DllStrSlice,
+        build_time: u64,
+        tui_commit: DllStrSlice,
+        mux_commit: DllStrSlice,
+        ghostty_commit: DllStrSlice,
+        build_sha: DllStrSlice,
+        distribution: DllStrSlice,
+        npm_bootstrap: DllStrSlice,
+        acpmux_build: DllStrSlice,
+        present_mask: u8,
+    }
+
+    type InstallBuildInfo = unsafe extern "C" fn(*const DllBuildInfo);
     type Entry = unsafe extern "C" fn() -> i32;
+
+    fn build_info_payload() -> DllBuildInfo {
+        let tui_commit = option_env!("CMUX_TUI_BUILD_COMMIT");
+        let mux_commit = option_env!("CMUX_MUX_BUILD_COMMIT");
+        let ghostty_commit = option_env!("CMUX_TUI_GHOSTTY_COMMIT");
+        let build_sha = option_env!("CMUX_BUILD_SHA");
+        let distribution = option_env!("CMUX_TUI_DISTRIBUTION_VERSION");
+        let npm_bootstrap = option_env!("CMUX_TUI_NPM_BOOTSTRAP_VERSION");
+        let acpmux_build = Some(acpmux_build_id::build());
+        let mut present_mask = 0u8;
+        if tui_commit.is_some() {
+            present_mask |= 1 << 0;
+        }
+        if mux_commit.is_some() {
+            present_mask |= 1 << 1;
+        }
+        if ghostty_commit.is_some() {
+            present_mask |= 1 << 2;
+        }
+        if build_sha.is_some() {
+            present_mask |= 1 << 3;
+        }
+        if distribution.is_some() {
+            present_mask |= 1 << 4;
+        }
+        if npm_bootstrap.is_some() {
+            present_mask |= 1 << 5;
+        }
+        if acpmux_build.is_some() {
+            present_mask |= 1 << 6;
+        }
+        DllBuildInfo {
+            identity: DllStrSlice::from_str(super::build_identity()),
+            build_time: cmux_build_identity::BUILD_TIME,
+            tui_commit: DllStrSlice::from_opt(tui_commit),
+            mux_commit: DllStrSlice::from_opt(mux_commit),
+            ghostty_commit: DllStrSlice::from_opt(ghostty_commit),
+            build_sha: DllStrSlice::from_opt(build_sha),
+            distribution: DllStrSlice::from_opt(distribution),
+            npm_bootstrap: DllStrSlice::from_opt(npm_bootstrap),
+            acpmux_build: DllStrSlice::from_opt(acpmux_build),
+            present_mask,
+        }
+    }
 
     pub(crate) fn run() -> Result<i32, String> {
         let dll = dll_path()?;
@@ -153,6 +238,16 @@ mod thin {
                 dll.display(),
                 std::io::Error::last_os_error()
             ));
+        }
+        // Install build identity, per-commit stamps, and acpmux build id into
+        // the DLL from this thin launcher before `cmux_tui_dll_main` runs.
+        // SAFETY: `module` is a loaded module and INSTALL_BUILD_INFO is NUL-terminated.
+        if let Some(install_fn) = unsafe { GetProcAddress(module, INSTALL_BUILD_INFO.as_ptr()) } {
+            let install_fn: InstallBuildInfo =
+                unsafe { std::mem::transmute::<_, InstallBuildInfo>(install_fn) };
+            let info = build_info_payload();
+            // SAFETY: `info` and all `'static` slices inside it are valid for this call.
+            unsafe { install_fn(&info) };
         }
         // SAFETY: `module` is a loaded module and ENTRY is NUL-terminated.
         let Some(entry) = (unsafe { GetProcAddress(module, ENTRY.as_ptr()) }) else {

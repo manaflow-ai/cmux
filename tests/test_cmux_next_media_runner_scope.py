@@ -13,6 +13,8 @@ import sys
 import tempfile
 import unittest
 
+import yaml
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PICKER = os.path.join(ROOT, "scripts", "ci", "cmux_next_media_runner.py")
 sys.path.insert(0, os.path.join(ROOT, "scripts", "ci"))
@@ -21,6 +23,14 @@ import cmux_next_media_runner  # noqa: E402
 
 
 class ScopeTests(unittest.TestCase):
+    def test_tour_decodes_label_arrays_but_keeps_single_labels(self) -> None:
+        with open(os.path.join(ROOT, ".github", "workflows", "cmux-next-media.yml")) as workflow:
+            tour = yaml.safe_load(workflow)["jobs"]["tour"]
+        self.assertEqual(tour["if"], "${{ needs.route.outputs.runs_on != '' }}")
+        self.assertTrue(tour["runs-on"].endswith(
+            "|| startsWith(needs.route.outputs.runs_on, '[') && fromJSON(needs.route.outputs.runs_on) "
+            "|| needs.route.outputs.runs_on }}"), tour["runs-on"])
+
     def pick(self, paths: list[str] | None) -> str | None:
         return cmux_next_media_runner.scope_reason(paths)
 

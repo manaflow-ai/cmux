@@ -18,6 +18,12 @@
 #
 # Restores read the public cache URL (scripts/ci/r2-cache.sh), any runner. Saves need the bucket's
 # credentials, which the workflow passes only to feat-cmux-next pushes and dispatches.
+#
+# A fleet host also keeps its own copy (CMUX_ACPMUX_TREE_HOST_CACHE, default
+# /Users/Shared/cmux-build-fleet/cache/acpmux-tree when that cache folder exists; empty turns it off): no job
+# that builds acpmux holds the bucket's save credentials, so the bucket never filled and every DEV Release
+# compile built acpmux again (job 147851671144). A save always writes the host copy; a restore reads it
+# before the bucket. The newest HOST_KEEP entries stay.
 set -euo pipefail
 
 mode="${1:-}"
@@ -60,17 +66,41 @@ name="acpmux-v1-$key-${archs// /-}$profile_suffix"
 work="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/acpmux-tree-cache.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 
+if [[ -z "${CMUX_ACPMUX_TREE_HOST_CACHE+x}" && -d /Users/Shared/cmux-build-fleet/cache ]]; then
+  CMUX_ACPMUX_TREE_HOST_CACHE=/Users/Shared/cmux-build-fleet/cache/acpmux-tree
+fi
+host_cache="${CMUX_ACPMUX_TREE_HOST_CACHE:-}"
+host_keep=6
+
 if [[ "$mode" == save ]]; then
   [[ -x "$output" && -f "$output" && ! -L "$output" ]] || { note "no executable at $output; nothing saved"; exit 0; }
   mkdir -p "$work/entry"
   cp -f "$output" "$work/entry/acpmux"
   sha256_of "$work/entry/acpmux" > "$work/entry/acpmux.sha256"
   printf '%s\n' "$key" > "$work/entry/tree-key"
+  if [[ -n "$host_cache" ]] && mkdir -p "$host_cache" 2>/dev/null; then
+    # Staged beside the entry and renamed into place, so a restore never reads half an entry.
+    staged="$host_cache/.$name.$$"
+    if rm -rf "$staged" && cp -R "$work/entry" "$staged" && rm -rf "$host_cache/$name" && mv "$staged" "$host_cache/$name"; then
+      note "kept $name on this host ($host_cache)"
+      # shellcheck disable=SC2012
+      ls -1t "$host_cache" 2>/dev/null | grep '^acpmux-v1-' | tail -n "+$((host_keep + 1))" |
+        while IFS= read -r old; do rm -rf "${host_cache:?}/$old"; done || true
+    else
+      rm -rf "$staged"
+      note "host copy of $name failed; ignored"
+    fi
+  fi
   GITHUB_OUTPUT="" bash scripts/ci/r2-cache.sh save "$work/entry" "$name" >&2 || note "save of $name failed; ignored"
   exit 0
 fi
 
-GITHUB_OUTPUT="" bash scripts/ci/r2-cache.sh restore "$work/entry" "$name" >&2 || true
+if [[ -n "$host_cache" && -f "$host_cache/$name/acpmux" ]] && cp -R "$host_cache/$name" "$work/entry" 2>/dev/null; then
+  note "found $name on this host ($host_cache)"
+else
+  rm -rf "$work/entry"
+  GITHUB_OUTPUT="" bash scripts/ci/r2-cache.sh restore "$work/entry" "$name" >&2 || true
+fi
 entry="$work/entry"
 if [[ ! -f "$entry/acpmux" || -L "$entry/acpmux" ]]; then
   note "miss for tree $key ($archs); building"

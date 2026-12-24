@@ -22,6 +22,7 @@ import {
   type SessionMention,
   type SessionStatus,
   type StartedPullRequests,
+  type StartedSession,
   sessionStatus,
   startedPullRequests,
   startedState,
@@ -48,36 +49,49 @@ export type SessionHoverInfo = {
 };
 
 /// One line of `text`: its first non-empty line, trimmed; undefined when it has none.
-const oneLine = (text: string | undefined) =>
-  text
-    ?.split("\n")
-    .map((line) => line.trim())
-    .find(Boolean);
+function oneLine(text: string | undefined): string | undefined {
+  if (!text) return undefined;
+  let start = 0;
+  const len = text.length;
+  while (start < len) {
+    const nl = text.indexOf("\n", start);
+    if (nl < 0) {
+      const trimmed = (start === 0 ? text : text.slice(start)).trim();
+      return trimmed || undefined;
+    }
+    const trimmed = text.slice(start, nl).trim();
+    if (trimmed) return trimmed;
+    start = nl + 1;
+  }
+  return undefined;
+}
 
 export function hoverInfo(entry: AcpmuxSessionEntry): SessionHoverInfo {
   const pullRequests = startedPullRequests(entry);
   const place = sessionPlace(entry)?.label;
-  const meta = entry.cwd ? [projectLabel(entry.cwd), ...(place ? [place] : [])] : undefined;
+  const meta = entry.cwd ? (place ? [projectLabel(entry.cwd), place] : [projectLabel(entry.cwd)]) : undefined;
   const doing = oneLine(entry.doing);
   const waiting = doing ? undefined : entry.waitingOn;
   const preview = doing || waiting ? undefined : oneLine(entry.preview ?? entry.lastMessage);
   const changedAt = activityTime(entry);
-  return {
+  const info: SessionHoverInfo = {
     sessionId: entry.sessionId,
     title: entry.displayTitle || entry.title || entry.sessionId,
     status: sessionStatus(startedState(entry), entry.unread, pullRequests),
-    ...(pullRequests ? { pullRequests } : {}),
-    ...(meta ? { meta } : {}),
-    ...(doing ? { doing } : {}),
-    ...(waiting ? { waiting } : {}),
-    ...(preview ? { preview } : {}),
-    ...(changedAt ? { changedAt } : {}),
   };
+  if (pullRequests) info.pullRequests = pullRequests;
+  if (meta) info.meta = meta;
+  if (doing) info.doing = doing;
+  if (waiting) info.waiting = waiting;
+  if (preview) info.preview = preview;
+  if (changedAt) info.changedAt = changedAt;
+  return info;
 }
 
 /// The shortest session id of a chat this chat did not start that a reply's text links: a full
 /// acpmux id (a UUID), never a word or a short name that happens to be one.
 export const MIN_ID_MENTION = 16;
+const MIN_LINKED_ID_LEN = Math.max(MIN_ID_MENTION, MIN_TITLE_MENTION);
 
 /// The mentions of every listed session but `chatId` by its full id, after `mentions` (the chats this
 /// chat started, by title and id) and without repeating one of theirs. Longest first.
@@ -86,16 +100,41 @@ export function withSessionIds(
   sessions: readonly AcpmuxSessionEntry[],
   chatId: string | undefined,
 ): SessionMention[] {
-  const named = new Set(mentions.map((mention) => mention.text));
-  const out = [...mentions];
-  for (const entry of sessions) {
+  const named = new Set<string>();
+  const out: SessionMention[] = [];
+  for (let i = 0; i < mentions.length; i += 1) {
+    const mention = mentions[i]!;
+    named.add(mention.text);
+    out.push(mention);
+  }
+  for (let i = 0; i < sessions.length; i += 1) {
+    const entry = sessions[i]!;
     const id = entry.sessionId;
-    if (id === chatId || id.length < Math.max(MIN_ID_MENTION, MIN_TITLE_MENTION) || named.has(id) || !listed(entry))
-      continue;
+    if (id === chatId || id.length < MIN_LINKED_ID_LEN || named.has(id) || !listed(entry)) continue;
     named.add(id);
     out.push({ text: id, sessionId: id, title: entry.displayTitle || entry.title || id, state: startedState(entry) });
   }
   return out.sort((a, b) => b.text.length - a.text.length);
+}
+
+/// Stable identity key for started-session mention chips (`App.tsx`). Tracks only the started
+/// children's chip fields and other sessions' ids so unrelated list churn does not rebuild mentions.
+export function startedMentionsKey(
+  startedOn: boolean,
+  started: readonly StartedSession[],
+  otherIds: readonly SessionMention[],
+): string {
+  if (!startedOn) return "0";
+  let key = "1";
+  for (let i = 0; i < started.length; i += 1) {
+    const child = started[i]!;
+    key += `\0${child.sessionId}\x1f${child.title ?? ""}\x1f${child.named ? "1" : "0"}\x1f${child.state}`;
+  }
+  key += "\x1e";
+  for (let i = 0; i < otherIds.length; i += 1) {
+    key += `\0${otherIds[i]!.sessionId}`;
+  }
+  return key;
 }
 
 /// The sessions' hover cards by id, which components read with ``useSessionHoverInfo``.
@@ -104,18 +143,91 @@ export function withSessionIds(
 export const agentLinkKey = (harness: string, agentSessionId: string) => `${harness}/${agentSessionId}`;
 
 /// Whether two id maps say the same thing.
-const sameEntries = (a: ReadonlyMap<string, string>, b: ReadonlyMap<string, string>) =>
-  a.size === b.size && [...a].every(([key, value]) => b.get(key) === value);
+function sameEntries(a: ReadonlyMap<string, string>, b: ReadonlyMap<string, string>): boolean {
+  if (a.size !== b.size) return false;
+  for (const [key, value] of a) {
+    if (b.get(key) !== value) return false;
+  }
+  return true;
+}
+
+const sameJsonNumber = (a: number | undefined, b: number | undefined): boolean =>
+  a === b || (typeof a === "number" && typeof b === "number" && !Number.isFinite(a) && !Number.isFinite(b));
+
+function sameWaiting(a: SessionWaiting | undefined, b: SessionWaiting | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.on !== b.on) return false;
+  return (a.on === "question" ? a.prompt : undefined) === (b.on === "question" ? b.prompt : undefined);
+}
+
+function sameStringList(a: readonly string[] | undefined, b: readonly string[] | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function samePullRequests(a: StartedPullRequests | undefined, b: StartedPullRequests | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (
+    !sameJsonNumber(a.count, b.count) ||
+    !sameJsonNumber(a.number, b.number) ||
+    a.repo !== b.repo ||
+    a.tone !== b.tone
+  )
+    return false;
+  const ao = a.others;
+  const bo = b.others;
+  if (ao === bo) return true;
+  if (!ao || !bo || ao.length !== bo.length) return false;
+  for (let i = 0; i < ao.length; i += 1) {
+    const x = ao[i]!;
+    const y = bo[i]!;
+    if (!sameJsonNumber(x.number, y.number) || x.repo !== y.repo) return false;
+  }
+  return true;
+}
+
+function sameHoverInfo(a: SessionHoverInfo | undefined, b: SessionHoverInfo): boolean {
+  if (a === b) return true;
+  if (!a) return false;
+  return (
+    a.sessionId === b.sessionId &&
+    a.title === b.title &&
+    a.status === b.status &&
+    a.doing === b.doing &&
+    a.preview === b.preview &&
+    sameJsonNumber(a.changedAt, b.changedAt) &&
+    sameWaiting(a.waiting, b.waiting) &&
+    sameStringList(a.meta, b.meta) &&
+    samePullRequests(a.pullRequests, b.pullRequests)
+  );
+}
+
+function sameAgentLink(prev: AcpmuxSessionEntry | undefined, next: AcpmuxSessionEntry): boolean {
+  const prevHas = Boolean(prev?.harness && prev.agentSessionId);
+  const nextHas = Boolean(next.harness && next.agentSessionId);
+  if (prevHas !== nextHas) return false;
+  if (!prevHas) return true;
+  if (prev!.harness === next.harness && prev!.agentSessionId === next.agentSessionId) return true;
+  return agentLinkKey(prev!.harness!, prev!.agentSessionId!) === agentLinkKey(next.harness!, next.agentSessionId!);
+}
 
 export class SessionHoverStore {
   private infos = new Map<string, SessionHoverInfo>();
-  private keys = new Map<string, string>();
   /// Each listed chat by its agent link key (``agentLinkKey``), built with the cards: a pasted
   /// agent link finds its chat in one lookup however many chats are listed.
   private agents = new Map<string, string>();
+  /// Agent link keys shared by two or more listed chats: only these need a fallback scan on remove.
+  private sharedAgents = new Set<string>();
   /// Each listed chat by its harness's own session id alone: a cmux.com agent link may name the
   /// session with no harness (`?session=`), which is that id, never an acpmux one.
   private agentSessions = new Map<string, string>();
+  /// Harness session ids shared by two or more listed chats: only these need a fallback scan on remove.
+  private sharedAgentSessions = new Set<string>();
   /// The machine each chat on another machine runs on, as the session list names it.
   private hosts = new Map<string, string>();
   /// The entry each card was made from: the pane keeps an unchanged session's entry object
@@ -144,34 +256,49 @@ export class SessionHoverStore {
     this.last = sessions;
     if (this.patch(sessions, replacedSince(last, sessions))) return;
     if (last && this.append(last, sessions)) return;
+    if (last && this.remove(last, sessions)) return;
     const infos = new Map<string, SessionHoverInfo>();
-    const keys = new Map<string, string>();
     const agents = new Map<string, string>();
+    const sharedAgents = new Set<string>();
     const agentSessions = new Map<string, string>();
+    const sharedAgentSessions = new Set<string>();
     const hosts = new Map<string, string>();
     const from = new Map<string, AcpmuxSessionEntry>();
+    const order: string[] = [];
     let changed = false;
-    for (const entry of sessions) {
+    for (let i = 0; i < sessions.length; i += 1) {
+      const entry = sessions[i]!;
+      const id = entry.sessionId;
+      order.push(id);
       const agent = entry.harness && entry.agentSessionId ? agentLinkKey(entry.harness, entry.agentSessionId) : "";
-      if (agent && !agents.has(agent)) agents.set(agent, entry.sessionId);
-      if (entry.agentSessionId && !agentSessions.has(entry.agentSessionId))
-        agentSessions.set(entry.agentSessionId, entry.sessionId);
+      if (agent) {
+        if (!agents.has(agent)) agents.set(agent, id);
+        else sharedAgents.add(agent);
+      }
+      if (entry.agentSessionId) {
+        if (!agentSessions.has(entry.agentSessionId)) agentSessions.set(entry.agentSessionId, id);
+        else sharedAgentSessions.add(entry.agentSessionId);
+      }
       // This Mac's chats name no machine: only another machine's chat says where it runs.
       const host = cloudHost(entry);
-      if (host) hosts.set(entry.sessionId, host);
-      from.set(entry.sessionId, entry);
-      const same = this.from.get(entry.sessionId) === entry && this.infos.has(entry.sessionId);
-      if (same) {
-        infos.set(entry.sessionId, this.infos.get(entry.sessionId)!);
-        keys.set(entry.sessionId, this.keys.get(entry.sessionId)!);
+      if (host) hosts.set(id, host);
+      from.set(id, entry);
+      const prevEntry = this.from.get(id);
+      const prevInfo = this.infos.get(id);
+      if (prevEntry === entry && prevInfo !== undefined) {
+        infos.set(id, prevInfo);
         continue;
       }
       const info = hoverInfo(entry);
-      const key = `${JSON.stringify(info)}\u0000${agent}\u0000${host ?? ""}`;
-      const kept = this.keys.get(entry.sessionId) === key ? this.infos.get(entry.sessionId) : undefined;
+      const kept =
+        prevInfo !== undefined &&
+        sameHoverInfo(prevInfo, info) &&
+        sameAgentLink(prevEntry, entry) &&
+        (prevEntry ? (cloudHost(prevEntry) ?? "") : "") === (host ?? "")
+          ? prevInfo
+          : undefined;
       if (!kept) changed = true;
-      infos.set(entry.sessionId, kept ?? info);
-      keys.set(entry.sessionId, key);
+      infos.set(id, kept ?? info);
     }
     // A page can list a session twice: the count that matters is of ids, not of entries.
     if (infos.size !== this.infos.size) changed = true;
@@ -179,13 +306,14 @@ export class SessionHoverStore {
     if (!changed && (!sameEntries(agents, this.agents) || !sameEntries(agentSessions, this.agentSessions)))
       changed = true;
     this.infos = infos;
-    this.keys = keys;
     this.agents = agents;
+    this.sharedAgents = sharedAgents;
     this.agentSessions = agentSessions;
+    this.sharedAgentSessions = sharedAgentSessions;
     this.hosts = hosts;
     this.from = from;
     this.count = sessions.length;
-    this.order = sessions.map((entry) => entry.sessionId);
+    this.order = order;
     if (changed) this.notify();
   }
 
@@ -195,34 +323,50 @@ export class SessionHoverStore {
   private patch(sessions: readonly AcpmuxSessionEntry[], replaced?: readonly number[]): boolean {
     if (sessions.length !== this.from.size || sessions.length !== this.count) return false;
     const changed: AcpmuxSessionEntry[] = [];
-    // A recorded in-place change keeps every id where it was, so only the replaced entries are read.
-    const seen = new Set<string>();
-    for (const at of replaced ?? sessions.keys()) {
-      const entry = sessions[at]!;
-      if (!replaced && entry.sessionId !== this.order[at]) return false;
-      const before = this.from.get(entry.sessionId);
-      // Equal length with every id known can still hide one listed twice in place of another.
-      if (!before || seen.has(entry.sessionId)) return false;
-      seen.add(entry.sessionId);
-      if (before === entry) continue;
-      if (
-        before.harness !== entry.harness ||
-        before.agentSessionId !== entry.agentSessionId ||
-        cloudHost(before) !== cloudHost(entry)
-      )
-        return false;
-      changed.push(entry);
+    if (replaced) {
+      // A recorded in-place change keeps every id where it was, so only the replaced entries are read.
+      const seen = replaced.length > 1 ? new Set<string>() : undefined;
+      for (let i = 0; i < replaced.length; i += 1) {
+        const entry = sessions[replaced[i]!]!;
+        const id = entry.sessionId;
+        const before = this.from.get(id);
+        // Equal length with every id known can still hide one listed twice in place of another.
+        if (!before || (seen && seen.has(id))) return false;
+        if (seen) seen.add(id);
+        if (before === entry) continue;
+        if (
+          before.harness !== entry.harness ||
+          before.agentSessionId !== entry.agentSessionId ||
+          cloudHost(before) !== cloudHost(entry)
+        )
+          return false;
+        changed.push(entry);
+      }
+    } else {
+      for (let at = 0; at < sessions.length; at += 1) {
+        const entry = sessions[at]!;
+        const id = entry.sessionId;
+        if (id !== this.order[at]) return false;
+        const before = this.from.get(id);
+        if (!before) return false;
+        if (before === entry) continue;
+        if (
+          before.harness !== entry.harness ||
+          before.agentSessionId !== entry.agentSessionId ||
+          cloudHost(before) !== cloudHost(entry)
+        )
+          return false;
+        changed.push(entry);
+      }
     }
     let notify = false;
-    for (const entry of changed) {
+    for (let i = 0; i < changed.length; i += 1) {
+      const entry = changed[i]!;
       const id = entry.sessionId;
       this.from.set(id, entry);
       const info = hoverInfo(entry);
-      const agent = entry.harness && entry.agentSessionId ? agentLinkKey(entry.harness, entry.agentSessionId) : "";
-      const key = `${JSON.stringify(info)}\u0000${agent}\u0000${cloudHost(entry) ?? ""}`;
-      if (this.keys.get(id) === key) continue;
+      if (sameHoverInfo(this.infos.get(id), info)) continue;
       this.infos.set(id, info);
-      this.keys.set(id, key);
       notify = true;
     }
     if (notify) this.notify();
@@ -238,9 +382,10 @@ export class SessionHoverStore {
     this.pending = this.last;
     this.released = true;
     this.infos = new Map();
-    this.keys = new Map();
     this.agents = new Map();
+    this.sharedAgents = new Set();
     this.agentSessions = new Map();
+    this.sharedAgentSessions = new Set();
     this.hosts = new Map();
     this.from = new Map();
     this.last = undefined;
@@ -291,28 +436,95 @@ export class SessionHoverStore {
   private append(last: readonly AcpmuxSessionEntry[], sessions: readonly AcpmuxSessionEntry[]): boolean {
     if (sessions.length <= last.length || last.length !== this.count || this.count !== this.from.size) return false;
     for (let at = 0; at < last.length; at++) if (sessions[at] !== last[at]) return false;
-    const added = sessions.slice(last.length);
-    const seen = new Set<string>();
-    for (const entry of added) {
-      if (this.from.has(entry.sessionId) || seen.has(entry.sessionId)) return false;
-      seen.add(entry.sessionId);
+    const seen = sessions.length - last.length > 1 ? new Set<string>() : undefined;
+    for (let at = last.length; at < sessions.length; at += 1) {
+      const id = sessions[at]!.sessionId;
+      if (this.from.has(id) || (seen && seen.has(id))) return false;
+      if (seen) seen.add(id);
     }
-    for (const entry of added) {
+    for (let at = last.length; at < sessions.length; at += 1) {
+      const entry = sessions[at]!;
       const id = entry.sessionId;
       const agent = entry.harness && entry.agentSessionId ? agentLinkKey(entry.harness, entry.agentSessionId) : "";
-      if (agent && !this.agents.has(agent)) this.agents.set(agent, id);
-      if (entry.agentSessionId && !this.agentSessions.has(entry.agentSessionId))
-        this.agentSessions.set(entry.agentSessionId, id);
+      if (agent) {
+        if (!this.agents.has(agent)) this.agents.set(agent, id);
+        else this.sharedAgents.add(agent);
+      }
+      if (entry.agentSessionId) {
+        if (!this.agentSessions.has(entry.agentSessionId)) this.agentSessions.set(entry.agentSessionId, id);
+        else this.sharedAgentSessions.add(entry.agentSessionId);
+      }
       const host = cloudHost(entry);
       if (host) this.hosts.set(id, host);
       const info = hoverInfo(entry);
       this.from.set(id, entry);
       this.infos.set(id, info);
-      this.keys.set(id, `${JSON.stringify(info)}\u0000${agent}\u0000${host ?? ""}`);
       this.order.push(id);
     }
     this.count = sessions.length;
-    for (const listener of this.listeners) listener();
+    this.notify();
+    return true;
+  }
+
+  /// `last` with one or more chats gone (a chat deleted or purged from the list): only the removed
+  /// chats leave the maps, and every kept chat keeps its card, key and map slot unread. O(list)
+  /// identity checks and O(removed) deletes, where `set` would allocate and refill six maps over the
+  /// whole list. False (nothing done) when any remaining entry is not the same object in the same
+  /// relative order.
+  private remove(last: readonly AcpmuxSessionEntry[], sessions: readonly AcpmuxSessionEntry[]): boolean {
+    if (sessions.length >= last.length || last.length !== this.count || this.count !== this.from.size) return false;
+    let kept = 0;
+    const removed: AcpmuxSessionEntry[] = [];
+    for (let at = 0; at < last.length; at += 1) {
+      const entry = last[at]!;
+      if (kept < sessions.length && sessions[kept] === entry) kept += 1;
+      else removed.push(entry);
+    }
+    if (kept !== sessions.length) return false;
+    let missingAgents: Set<string> | undefined;
+    let missingAgentSessions: Set<string> | undefined;
+    for (const entry of removed) {
+      const id = entry.sessionId;
+      this.from.delete(id);
+      this.infos.delete(id);
+      this.hosts.delete(id);
+      if (entry.harness && entry.agentSessionId) {
+        const agent = agentLinkKey(entry.harness, entry.agentSessionId);
+        if (this.agents.get(agent) === id) {
+          this.agents.delete(agent);
+          if (this.sharedAgents.has(agent)) (missingAgents ??= new Set()).add(agent);
+        }
+      }
+      if (entry.agentSessionId && this.agentSessions.get(entry.agentSessionId) === id) {
+        this.agentSessions.delete(entry.agentSessionId);
+        if (this.sharedAgentSessions.has(entry.agentSessionId))
+          (missingAgentSessions ??= new Set()).add(entry.agentSessionId);
+      }
+    }
+    // A removed chat may have been the first owner of a shared harness session id: restore the first
+    // remaining chat that matches, preserving `set`'s first-in-list rule.
+    if (missingAgents || missingAgentSessions) {
+      for (let at = 0; at < sessions.length; at += 1) {
+        const entry = sessions[at]!;
+        if (missingAgents && entry.harness && entry.agentSessionId) {
+          const agent = agentLinkKey(entry.harness, entry.agentSessionId);
+          if (missingAgents.has(agent)) {
+            this.agents.set(agent, entry.sessionId);
+            missingAgents.delete(agent);
+          }
+        }
+        if (missingAgentSessions && entry.agentSessionId && missingAgentSessions.has(entry.agentSessionId)) {
+          this.agentSessions.set(entry.agentSessionId, entry.sessionId);
+          missingAgentSessions.delete(entry.agentSessionId);
+        }
+        if ((missingAgents?.size ?? 0) === 0 && (missingAgentSessions?.size ?? 0) === 0) break;
+      }
+    }
+    const order: string[] = [];
+    for (let at = 0; at < sessions.length; at += 1) order.push(sessions[at]!.sessionId);
+    this.order = order;
+    this.count = sessions.length;
+    this.notify();
     return true;
   }
 

@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 extension ManagedPreferences {
     /// The cmux managed values that Chrome policies stand for
@@ -15,6 +15,14 @@ extension ManagedPreferences {
             guard case .array(let items) = chromePolicy.mandatory[key] else { continue }
             let strings = items.compactMap(\.stringValue).filter { !$0.isEmpty }
             if !strings.isEmpty { forced[key] = .array(strings.map(JSONValue.string)) }
+        }
+        // Chrome uses integer enum values for these controls. Keep the
+        // original policy names in the managed layer so app-owned entry
+        // points can enforce the same forced values as Chromium.
+        for key in ["DeveloperToolsAvailability", "IncognitoModeAvailability", "DownloadRestrictions"] {
+            if let value = chromePolicy.mandatory[key]?.doubleValue {
+                forced[key] = .number(value)
+            }
         }
     }
 

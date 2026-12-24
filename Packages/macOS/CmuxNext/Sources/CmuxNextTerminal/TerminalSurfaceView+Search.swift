@@ -15,7 +15,7 @@ extension TerminalSurfaceView {
     }
 
     public override func accessibilitySelectedText() -> String? {
-        TerminalSelection.read(surface)?.text
+        markedText.length > 0 ? markedText.attributedSubstring(from: selectedRange()).string : TerminalSelection.read(surface)?.text
     }
 
     // The insertion point, for assistive apps and screen sharing's Follow mode

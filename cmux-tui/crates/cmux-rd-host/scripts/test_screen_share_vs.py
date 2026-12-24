@@ -10,7 +10,9 @@ import importlib.machinery
 import importlib.util
 import io
 import json
+import multiprocessing
 import os
+import re
 import shlex
 import socket
 import sys
@@ -44,7 +46,94 @@ def rows_named(b):
     return {r["row"]: r for r in b["rows"]}
 
 
+_FORK_CLASSES = {}
+_FORK_METHODS = []
+_FORK_RESULTS = {}
+_FORK_STARTED = False
+
+
+def _usable_cpus():
+    try:
+        return max(1, len(os.sched_getaffinity(0)))
+    except (AttributeError, OSError):
+        return max(1, os.cpu_count() or 1)
+
+
+def _fork_case(cls_name):
+    def decorator(fn):
+        _FORK_METHODS.append((cls_name, fn.__name__))
+
+        def wrapper(self):
+            if not getattr(self, "_running_in_pool", False):
+                key = (cls_name, fn.__name__)
+                if key in _FORK_RESULTS:
+                    outcome = _FORK_RESULTS[key]
+                    if outcome is None:
+                        return
+                    kind, detail = outcome
+                    if kind == "skip":
+                        self.skipTest(detail)
+                    self.fail(detail)
+            return fn(self)
+
+        wrapper.__name__ = fn.__name__
+        wrapper.__qualname__ = fn.__qualname__
+        wrapper.__doc__ = fn.__doc__
+        return wrapper
+
+    return decorator
+
+
+def _run_fork_case(item):
+    cls_name, method_name = item
+    cls = _FORK_CLASSES[cls_name]
+    inst = cls(methodName=method_name)
+    inst._running_in_pool = True
+    res = unittest.TestResult()
+    inst.run(res)
+    if res.skipped:
+        return item, ("skip", res.skipped[0][1])
+    problems = [f"{test}\n{tb}" for test, tb in (*res.failures, *res.errors)]
+    if problems:
+        return item, ("fail", "\n".join(problems))
+    return item, None
+
+
+def _ensure_fork_pool():
+    global _FORK_STARTED
+    if _FORK_STARTED or not _FORK_METHODS or sys.platform == "win32" or threading.active_count() != 1:
+        return
+    if getattr(sys.modules.get(__name__), "_run_fork_case", None) is not _run_fork_case:
+        return
+    workers = min(len(_FORK_METHODS), _usable_cpus())
+    if workers <= 1:
+        return
+    _FORK_STARTED = True
+    try:
+        ctx = multiprocessing.get_context("fork")
+        pool = ctx.Pool(processes=workers)
+        try:
+            results = pool.map(_run_fork_case, _FORK_METHODS)
+        except BaseException:
+            pool.terminate()
+            pool.join()
+            raise
+        else:
+            pool.close()
+            pool.join()
+    except (OSError, ValueError):
+        return
+    for key, outcome in results:
+        _FORK_RESULTS[key] = outcome
+
+
 class BudgetTable(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is BudgetTable:
+            _ensure_fork_pool()
+
+    @_fork_case("BudgetTable")
     def test_maps_breakdown_onto_design_rows_and_nulls_the_rest(self):
         b = vs.build_budget({"rows": [breakdown_row(), breakdown_row(up=3.0, total=40.0)]},
                             {"g2g": [20.0, 30.0, 40.0]}, label="after", rev="abc")
@@ -66,11 +155,13 @@ class BudgetTable(unittest.TestCase):
         self.assertEqual(b["schema"], "cmux.screen-share-budget/1")
         self.assertEqual((b["label"], b["rev"]), ("after", "abc"))
 
+    @_fork_case("BudgetTable")
     def test_sample_with_unknown_part_is_left_out_not_zeroed(self):
         b = vs.build_budget({"rows": [breakdown_row(draw=None), breakdown_row(draw=None)]}, None)
         self.assertIn("null", rows_named(b)["Screen"]["cmux"])
         self.assertEqual(rows_named(b)["Input"]["cmux"]["n"], 2)
 
+    @_fork_case("BudgetTable")
     def test_presented_total_and_derived_present(self):
         b = vs.build_budget({"rows": [breakdown_row()] * 3, "presented": [50.0, 50.0, 50.0]}, None)
         rows = rows_named(b)
@@ -79,6 +170,7 @@ class BudgetTable(unittest.TestCase):
         self.assertEqual(rows["Present"]["cmux"]["p50"], 16.0)
         self.assertTrue(rows["Present"]["cmux"]["derived"])
 
+    @_fork_case("BudgetTable")
     def test_ledger_fields_fill_rows_and_missing_fields_stay_null(self):
         ledger = {"schema": vs.LEDGER_SCHEMA, "input_sent_us": 0, "inject_us": 2000,
                   "display_us": 12000, "encode_start_us": 15000, "bitstream_ready_us": 20000,
@@ -95,6 +187,7 @@ class BudgetTable(unittest.TestCase):
         self.assertIn("null", rows["Present"]["cmux"])
         self.assertEqual(rows["Total"]["cmux"]["to"], "decoded")  # no presented_us: not the ledger
 
+    @_fork_case("BudgetTable")
     def test_run_stage_ledger_fills_rows_no_sample_ledger_does(self):
         def summary(frames, reassembly_p95):
             return {"schema": vs.LEDGER_SCHEMA, "clock": "host monotonic", "frames": frames,
@@ -118,6 +211,7 @@ class BudgetTable(unittest.TestCase):
         self.assertEqual(rows_named(b)["Reassembly"]["cmux"]["p50"], 0.5)
         self.assertNotIn("trials", rows_named(b)["Reassembly"]["cmux"])
 
+    @_fork_case("BudgetTable")
     def test_skipped_stacks_say_why(self):
         b = vs.build_budget(None, {"skipped": "skipped: no --vnc-user"})
         rows = rows_named(b)
@@ -125,6 +219,7 @@ class BudgetTable(unittest.TestCase):
         self.assertEqual(rows["Total"]["cmux"]["null"], "not run (--stacks)")
         self.assertEqual(b["mbps"]["apple"]["null"], "skipped: no --vnc-user")
 
+    @_fork_case("BudgetTable")
     def test_mbps_and_quality(self):
         motion = [{"mbit_per_s": 10.0, "mbit_per_s_peak": 18.0}, {"mbit_per_s": 12.0, "mbit_per_s_peak": 20.0}]
         scores = [{"frame_score": 0.9, "text_cer": 0.1}, {"frame_score": 0.8, "text_null": "x"}]
@@ -135,6 +230,7 @@ class BudgetTable(unittest.TestCase):
         b = vs.build_budget({"rows": [], "quality_null": "old marker"}, None)
         self.assertEqual(b["quality"]["cmux"]["frame_score"]["null"], "old marker")
 
+    @_fork_case("BudgetTable")
     def test_format_names_every_row_and_footnotes_each_null(self):
         b = vs.build_budget({"rows": [breakdown_row()]}, {"g2g": [25.0]}, label="before", rev="0123456789abcdef")
         text = "\n".join(vs.format_budget(b))
@@ -151,6 +247,11 @@ class BudgetTable(unittest.TestCase):
 
 
 class Compare(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is Compare:
+            _ensure_fork_pool()
+
     def write(self, d, name, budget, extra=()):
         path = os.path.join(d, name)
         with open(path, "w") as f:
@@ -159,6 +260,7 @@ class Compare(unittest.TestCase):
             f.write(json.dumps({"budget": budget}) + "\n")
         return path
 
+    @_fork_case("Compare")
     def test_side_by_side_with_change(self):
         with tempfile.TemporaryDirectory() as d:
             before = vs.build_budget({"rows": [breakdown_row(send=240.0, total=270.0)]},
@@ -178,6 +280,7 @@ class Compare(unittest.TestCase):
             reasm = next(line for line in text.splitlines() if line.strip().startswith("Reassembly"))
             self.assertIn("null", reasm)
 
+    @_fork_case("Compare")
     def test_file_without_budget_is_refused(self):
         with tempfile.TemporaryDirectory() as d:
             p = os.path.join(d, "x.jsonl")
@@ -219,15 +322,23 @@ def write_ppm(path, w, h, rgb):
 
 
 class FrameScore(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is FrameScore:
+            _ensure_fork_pool()
+
+    @_fork_case("FrameScore")
     def test_motion_line_matches_the_marker(self):
         self.assertEqual(vs.motion_line(12), "row 00012 the quick brown fox 084")
         self.assertEqual(vs.motion_truth(99999, 2).splitlines()[1], "row 00000 the quick brown fox 000")
 
+    @_fork_case("FrameScore")
     def test_matching_frame_scores_one_and_a_stale_one_less(self):
         w, h, rgb = render(5)
         self.assertEqual(vs.frame_score(rgb, w, h, GEO, 5), 1.0)
         self.assertLess(vs.frame_score(rgb, w, h, GEO, 7), 0.9)
 
+    @_fork_case("FrameScore")
     def test_score_frame_reads_counter_and_runs_ocr_on_the_panel(self):
         with tempfile.TemporaryDirectory() as d:
             ppm = os.path.join(d, "f.ppm")
@@ -251,6 +362,7 @@ class FrameScore(unittest.TestCase):
             self.assertEqual((out["text_cer"], out["text_cer_prev"]), (0.0, 0.5))
             self.assertEqual(sorted(os.listdir(d)), ["f.ppm", "ocr"])  # crop and truth removed
 
+    @_fork_case("FrameScore")
     def test_frame_without_marker_or_tick_is_null(self):
         with tempfile.TemporaryDirectory() as d:
             ppm = os.path.join(d, "f.ppm")
@@ -260,17 +372,20 @@ class FrameScore(unittest.TestCase):
             write_ppm(ppm, w, h, rgb)
             self.assertIn("--tick", vs.score_frame(ppm, dict(GEO, tick_driven=False), ORIGIN, CELL)["frame_null"])
 
+    @_fork_case("FrameScore")
     def test_motion_geometry_line(self):
         log = "marker: x\nmotion-geometry " + json.dumps(GEO) + "\nmarker-origin 0,50 click-at 704,66\n"
         self.assertEqual(vs.motion_geometry(log), GEO)
         self.assertIsNone(vs.motion_geometry("marker-origin 0,50\n"))
 
+    @_fork_case("FrameScore")
     def test_marker_refresh_line_gives_the_host_display_rate(self):
         # A 30 Hz mode doubles the Screen stage; the row has to say which rate the host ran.
         self.assertEqual(vs.marker_refresh("refresh-hz 60 mode-hz 30"), {"refresh_hz": 60.0, "mode_hz": 30.0})
         self.assertEqual(vs.marker_refresh("refresh-hz 120"), {"refresh_hz": 120.0})
         self.assertEqual(vs.marker_refresh("refresh-hz x mode-hz"), {})
 
+    @_fork_case("FrameScore")
     def test_click_and_scroll_aim_at_the_marker_pad(self):
         # Without --at the bench clicks 960,600, off the marker, and every click/scroll trial is lost.
         at = vs.marker_click_at("marker-origin 0,50 click-at 704,66")
@@ -371,7 +486,14 @@ class RfbClient:
 
 
 class RfbLeg(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is RfbLeg:
+            _ensure_fork_pool()
+
     def setUp(self):
+        if not getattr(self, "_running_in_pool", False) and (type(self).__name__, self._testMethodName) in _FORK_RESULTS:
+            return
         self.dir = tempfile.TemporaryDirectory()
         self.vnc = os.path.join(self.dir.name, "cua-vnc")
         with open(self.vnc, "w") as f:
@@ -384,6 +506,8 @@ class RfbLeg(unittest.TestCase):
         os.environ.update(self.env)
 
     def tearDown(self):
+        if not hasattr(self, "env"):
+            return
         for k in self.env:
             os.environ.pop(k, None)
         sys.modules.pop("cua_vnc", None)
@@ -410,6 +534,7 @@ class RfbLeg(unittest.TestCase):
             vs.load_cua_vnc = real_load
         return json.loads(out.getvalue().strip().splitlines()[-1])
 
+    @_fork_case("RfbLeg")
     def test_keys_are_timed_only_after_a_focus_click_on_the_pad(self):
         rep = self.bench()
         self.assertTrue(rep["focus_click"])
@@ -420,6 +545,7 @@ class RfbLeg(unittest.TestCase):
         keys = [i for i, e in enumerate(self.state["events"]) if e[0] == "key"]
         self.assertGreater(keys[0], 1)
 
+    @_fork_case("RfbLeg")
     def test_click_mode_times_pad_clicks(self):
         rep = self.bench(inp="click")
         self.assertEqual(rep["input"], "click")
@@ -427,6 +553,7 @@ class RfbLeg(unittest.TestCase):
         self.assertEqual((rep["lost"], len(rep["key_to_frame_ms"])), (0, 4))
         self.assertFalse(any(e[0] == "key" for e in self.state["events"]))
 
+    @_fork_case("RfbLeg")
     def test_a_stall_mid_message_ends_the_trial(self):
         rep = self.bench(samples=10, stall_after=4)
         self.assertIn("stalled", rep)
@@ -434,6 +561,7 @@ class RfbLeg(unittest.TestCase):
         self.assertLess(len(rep["key_to_frame_ms"]), 10)
         self.assertGreaterEqual(rep["lost"], 1)
 
+    @_fork_case("RfbLeg")
     def test_rfb_next_waits_outside_the_read(self):
         a, b = socket.socketpair()
         try:
@@ -464,9 +592,17 @@ class RfbLeg(unittest.TestCase):
 
 class RfbViewerLeg(unittest.TestCase):
     """rfb-bench without cua-vnc: the in-repo rfb-viewer.py client against a fake Apple RFB server."""
+
+    @classmethod
+    def setUpClass(cls):
+        if cls is RfbViewerLeg:
+            _ensure_fork_pool()
+
     CELL, W = 32, 32 * 24
 
     def setUp(self):
+        if not getattr(self, "_running_in_pool", False) and (type(self).__name__, self._testMethodName) in _FORK_RESULTS:
+            return
         self.dir = tempfile.TemporaryDirectory()
         pw = os.path.join(self.dir.name, "pw")
         with open(pw, "w") as f:
@@ -482,6 +618,8 @@ class RfbViewerLeg(unittest.TestCase):
         self.thread.start()
 
     def tearDown(self):
+        if not hasattr(self, "env"):
+            return
         for k in self.env:
             os.environ.pop(k, None)
         sys.modules.pop("rfb_viewer", None)
@@ -546,6 +684,7 @@ class RfbViewerLeg(unittest.TestCase):
         finally:
             conn.close()
 
+    @_fork_case("RfbViewerLeg")
     def test_keys_are_timed_through_rfb_viewer_without_cua_vnc(self):
         args = argparse.Namespace(cua_vnc=None, rfb_viewer=vs.RFB_VIEWER, host="127.0.0.1",
                                   port=self.lsock.getsockname()[1], origin=[0, 0], cell=self.CELL,
@@ -561,6 +700,7 @@ class RfbViewerLeg(unittest.TestCase):
         self.assertEqual(self.events[0], ("security", 30))
         self.assertEqual(self.events[1], ("pointer", 32 * 22, 16, 1))
 
+    @_fork_case("RfbViewerLeg")
     def test_a_missing_cua_vnc_falls_back_to_rfb_viewer(self):
         args = argparse.Namespace(cua_vnc=os.path.join(self.dir.name, "absent"), rfb_viewer=None,
                                   host="127.0.0.1", port=self.lsock.getsockname()[1], origin=[0, 0],
@@ -573,6 +713,12 @@ class RfbViewerLeg(unittest.TestCase):
 
 
 class TailnetHostIpTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is TailnetHostIpTests:
+            _ensure_fork_pool()
+
+    @_fork_case("TailnetHostIpTests")
     def test_only_cgnat_addresses_count_as_tailnet(self):
         self.assertTrue(vs.tailnet("100.64.0.1"))
         self.assertTrue(vs.tailnet("100.127.255.254"))
@@ -583,15 +729,17 @@ class TailnetHostIpTests(unittest.TestCase):
     def clock_failure(self, host_ip):
         import queue
         import types
-        srv = types.SimpleNamespace(lines=queue.Queue(), terminate=lambda: None)
-        srv.lines.put('{"listening": 4000}')
+        def serve(cmd):  # a fresh clock server per try, each saying it listens
+            srv = types.SimpleNamespace(lines=queue.Queue(), terminate=lambda: None)
+            srv.lines.put('{"listening": 4000}')
+            return srv
 
         def fail(cmd, timeout=120):
             raise RuntimeError("viewer: clock-probe: exit 1: no clock replies")
         me = types.SimpleNamespace(
             a=types.SimpleNamespace(host="mac-a", host_ip=host_ip, clock_count=5),
             py="python3", me="screen-share-vs.py",
-            host=types.SimpleNamespace(popen=lambda cmd: srv),
+            host=types.SimpleNamespace(popen=serve),
             viewer=types.SimpleNamespace(run=fail), CLOCK_TRIES=2)
         me.clock_over_peer = lambda: False
         me.clock_once = lambda: vs.Orchestrator.clock_once(me)
@@ -599,23 +747,96 @@ class TailnetHostIpTests(unittest.TestCase):
             vs.Orchestrator.clock(me)
         return str(cm.exception)
 
+    @_fork_case("TailnetHostIpTests")
     def test_a_clock_failure_on_a_tailnet_host_ip_names_the_cause(self):
         msg = self.clock_failure("100.101.102.103")
         self.assertIn("no clock replies", msg)
         self.assertIn("LAN address", msg)
 
+    @_fork_case("TailnetHostIpTests")
     def test_a_clock_failure_on_a_lan_host_ip_is_left_as_is(self):
         self.assertNotIn("LAN address", self.clock_failure("172.20.21.250"))
 
 
+class ClockServeStartFailure(unittest.TestCase):
+    """A clock server that prints no `listening` line: the error says how it ended and its stderr."""
+
+    @classmethod
+    def setUpClass(cls):
+        if cls is ClockServeStartFailure:
+            _ensure_fork_pool()
+
+
+    @_fork_case("ClockServeStartFailure")
+    def test_a_dead_clock_server_names_its_exit_and_stderr(self):
+        import types
+        srv = vs.Remote("here", "local").popen("echo 'cannot open file /Library/Application' >&2; exit 2")
+        me = types.SimpleNamespace(a=types.SimpleNamespace(host="mac-a", host_ip="127.0.0.1"),
+                                   py="python3", me="x.py", host=types.SimpleNamespace(popen=lambda cmd: srv))
+        me.clock_over_peer = lambda: False
+        with self.assertRaises(RuntimeError) as cm:
+            vs.Orchestrator.clock_once(me)
+        msg = str(cm.exception)
+        self.assertIn("did not start: None; exit 2, stderr: cannot open file /Library/Application", msg)
+
+    @_fork_case("ClockServeStartFailure")
+    def test_a_silent_clock_server_says_no_stderr(self):
+        srv = vs.Remote("here", "local").popen("exit 0")
+        self.assertEqual(vs.popen_failure(srv), "; exit 0, no stderr")
+
+
+class RootQuoting(unittest.TestCase):
+    """--root goes unquoted into remote commands: setup refuses one a shell would split."""
+
+    @classmethod
+    def setUpClass(cls):
+        if cls is RootQuoting:
+            _ensure_fork_pool()
+
+
+    def setup_with(self, root):
+        import types
+        r = types.SimpleNamespace(run=lambda cmd: "/Library/Application Support/w/home", put=lambda *a, **k: None)
+        me = types.SimpleNamespace(root=root, me=f"{root}/screen-share-vs.py", host=r, viewer=r,
+                                   a=types.SimpleNamespace(bin=None, host_bin=None, marker_src=None),
+                                   synthetic=True, marker_bin=None, ocr_bin=None, locate_bin=None)
+        return vs.Orchestrator.setup(me)
+
+    @_fork_case("RootQuoting")
+    def test_a_home_with_a_space_is_refused_by_name(self):
+        with self.assertRaises(SystemExit) as cm:
+            self.setup_with("cmux-rd-test")
+        self.assertIn("Application Support/w/home/cmux-rd-test", str(cm.exception))
+
+    @_fork_case("RootQuoting")
+    def test_a_tmp_root_passes(self):
+        import types
+        calls = []
+        r = types.SimpleNamespace(run=calls.append, put=lambda *a, **k: None)
+        me = types.SimpleNamespace(root="/tmp/ssvp-rd.Ab12_x", me="/tmp/ssvp-rd.Ab12_x/screen-share-vs.py",
+                                   host=r, viewer=r, a=types.SimpleNamespace(bin=None, host_bin=None, marker_src=None,
+                                                                              cua_vnc=None, rfb_viewer="/nonexistent"),
+                                   synthetic=True, marker_bin=None, ocr_bin=None, locate_bin=None)
+        vs.Orchestrator.setup(me)
+        self.assertTrue(calls)
+
+
 class BudgetInputTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is BudgetInputTests:
+            _ensure_fork_pool()
+
+    @_fork_case("BudgetInputTests")
     def test_budget_names_the_input_kind_and_pair(self):
         b = vs.build_budget({"rows": [breakdown_row()]}, None, cmux_input="scroll", host="mac-a", viewer="mac-b")
         self.assertEqual((b["input"], b["host"], b["viewer"]), ("scroll", "mac-a", "mac-b"))
 
+    @_fork_case("BudgetInputTests")
     def test_budget_input_defaults_to_key(self):
         self.assertEqual(vs.build_budget({"rows": [breakdown_row()]}, None)["input"], "key")
 
+    @_fork_case("BudgetInputTests")
     def test_budget_names_the_encode_profile(self):
         b = vs.build_budget({"rows": [breakdown_row()]}, None, encode_profile="ultra")
         self.assertEqual(b["encode_profile"], "ultra")
@@ -639,14 +860,24 @@ class FakeRelay(vs.SpoolRemote):
 
 
 class SpoolTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is SpoolTests:
+            _ensure_fork_pool()
+
     def setUp(self):
+        if not getattr(self, "_running_in_pool", False) and (type(self).__name__, self._testMethodName) in _FORK_RESULTS:
+            return
         self.tmp = tempfile.mkdtemp()
         self.sleep = vs.time.sleep
         vs.time.sleep = lambda s: None
 
     def tearDown(self):
+        if not hasattr(self, "sleep"):
+            return
         vs.time.sleep = self.sleep
 
+    @_fork_case("SpoolTests")
     def test_put_chunks_under_the_relay_command_limit(self):
         relay = FakeRelay()
         src = os.path.join(self.tmp, "blob")
@@ -659,17 +890,20 @@ class SpoolTests(unittest.TestCase):
         self.assertGreater(len(relay.calls), 4)
         self.assertTrue(all(len(c.encode()) <= 16384 for c in relay.calls), "a call over the relay's 16 KiB")
 
+    @_fork_case("SpoolTests")
     def test_run_retries_a_refusal_that_ran_nothing(self):
         relay = FakeRelay(fails=2)
         self.assertEqual(relay.run("printf ok"), "ok")
         self.assertEqual(len(relay.calls), 3)
 
+    @_fork_case("SpoolTests")
     def test_run_does_not_retry_a_command_that_failed(self):
         relay = FakeRelay()
         with self.assertRaises(RuntimeError):
             relay.run("exit 3")
         self.assertEqual(len(relay.calls), 1)
 
+    @_fork_case("SpoolTests")
     def test_popen_feeds_stdin_and_reads_lines_to_exit(self):
         if not os.path.exists("/usr/bin/python3"):
             self.skipTest("the runner is started with /usr/bin/python3")
@@ -687,6 +921,7 @@ class SpoolTests(unittest.TestCase):
             lines.append(line)
         self.assertEqual(lines, ["got:hello\n", "second\n"])
 
+
 APP = "/Users/u/ss-ultra/cmux DEV ssultra54ea.app"
 
 
@@ -695,6 +930,12 @@ def run_argv(*extra):
 
 
 class AppViewerArgs(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is AppViewerArgs:
+            _ensure_fork_pool()
+
+    @_fork_case("AppViewerArgs")
     def test_flags_reach_the_run_namespace(self):
         a = vs.build_parser().parse_args(run_argv(
             "--app-viewer", APP, "--app-viewer-env", "CMUX_AUTH_CREDENTIALS_FILE=/tmp/c.json",
@@ -708,21 +949,25 @@ class AppViewerArgs(unittest.TestCase):
         self.assertFalse(a.app_viewer_background)
         self.assertIs(a.fn, vs.cmd_run)
 
+    @_fork_case("AppViewerArgs")
     def test_defaults_keep_the_old_presented_leg(self):
         a = vs.build_parser().parse_args(run_argv())
         self.assertIsNone(a.app_viewer)
         self.assertEqual(a.presented_input, "key")
 
+    @_fork_case("AppViewerArgs")
     def test_env_takes_only_cmux_variables(self):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             vs.build_parser().parse_args(run_argv("--app-viewer", APP, "--app-viewer-env", "PATH=/x"))
 
+    @_fork_case("AppViewerArgs")
     def test_app_subcommand_parses(self):
         a = vs.build_parser().parse_args(["app", "rpc", "debug.device_hub", '{"action": "state"}',
                                           "--app", APP])
         self.assertEqual((a.action, a.method, a.params, a.fn), ("rpc", "debug.device_hub",
                                                                 '{"action": "state"}', vs.cmd_app))
 
+    @_fork_case("AppViewerArgs")
     def test_app_viewer_needs_marker_locate_and_no_presented_pid(self):
         with tempfile.TemporaryDirectory() as tools:
             a = vs.build_parser().parse_args(run_argv("--app-viewer", APP, "--tools", tools))
@@ -737,20 +982,30 @@ class AppViewerArgs(unittest.TestCase):
 
 
 class AppViewerHelpers(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is AppViewerHelpers:
+            _ensure_fork_pool()
+
+    @_fork_case("AppViewerHelpers")
     def test_socket_paths_follow_control_socket_path(self):
         self.assertEqual(vs.app_socket_paths("com.cmuxterm.app.debug.ssultra54ea", "/Users/u"),
-                         ["/Users/u/.local/state/cmux/cmux-debug-ssultra54ea.sock",
-                          "/tmp/cmux-debug-ssultra54ea.sock"])
+                         ["/Users/u/.local/state/cmux-next/cmux-debug-ssultra54ea.sock",
+                          "/tmp/cmux-debug-ssultra54ea.sock",
+                          "/Users/u/.local/state/cmux/cmux-debug-ssultra54ea.sock"])
+        # NEXT's folder first: a NIGHTLY from before the move left a dead socket in classic's (12-11).
         self.assertEqual(vs.app_socket_paths("com.cmuxterm.app.nightly", "/Users/u"),
-                         ["/Users/u/.local/state/cmux/cmux-nightly.sock", "/tmp/cmux-nightly.sock"])
+                         ["/Users/u/.local/state/cmux-next/cmux-nightly.sock", "/tmp/cmux-nightly.sock",
+                          "/Users/u/.local/state/cmux/cmux-nightly.sock"])
         self.assertEqual(vs.app_socket_paths("com.cmuxterm.app.debug.SS Ultra_1", "/Users/u")[1],
                          "/tmp/cmux-debug-ss-ultra-1.sock")
         self.assertEqual(vs.app_socket_paths("com.cmuxterm.app", "/Users/u"),
-                         ["/Users/u/.local/state/cmux/cmux.sock"])
+                         ["/Users/u/.local/state/cmux-next/cmux.sock", "/Users/u/.local/state/cmux/cmux.sock"])
         long_home = "/Users/" + "u" * 90
         self.assertEqual(vs.app_socket_paths("com.cmuxterm.app.debug.x", long_home),
                          ["/tmp/cmux-debug-x.sock"])
 
+    @_fork_case("AppViewerHelpers")
     def test_app_call_speaks_the_control_socket(self):
         import threading
         with tempfile.TemporaryDirectory() as d:
@@ -778,7 +1033,7 @@ class AppViewerHelpers(unittest.TestCase):
         self.assertEqual(got, [{"id": 1, "method": "debug.mac_screen", "params": {"action": "state"}}])
         self.assertIn("error", vs.app_call(["/nonexistent.sock"], "x"))
 
-    def launch_release(self, has_state):
+    def launch_release(self, has_state, profile=None, setting=None):
         # A NIGHTLY answers system.ping but not debug.mac_screen.
         calls = []
 
@@ -786,13 +1041,19 @@ class AppViewerHelpers(unittest.TestCase):
             calls.append(method)
             if method == "debug.mac_screen" or (method == "mac_screen.state" and not has_state):
                 return {"error": {"code": "method_not_found", "message": method}}
+            if method == "settings.get":
+                assert params == {"path": "remote.screenSharingProfile"}, params
+                return setting
             return {"pong": True} if method == "system.ping" else {"tabs": []}
 
         orig, vs.app_call = vs.app_call, fake_call
         orig_id, vs.app_bundle_id = vs.app_bundle_id, lambda app: "com.cmuxterm.app.nightly"
         try:
             with tempfile.TemporaryDirectory() as d:
-                a = vs.build_parser().parse_args(["app", "launch", "--app", os.path.join(d, "cmux NIGHTLY.app")])
+                argv = ["app", "launch", "--app", os.path.join(d, "cmux NIGHTLY.app")]
+                if profile:
+                    argv += ["--encode-profile", profile]
+                a = vs.build_parser().parse_args(argv)
                 out = io.StringIO()
                 with contextlib.redirect_stdout(out):
                     vs.cmd_app(a)
@@ -800,20 +1061,53 @@ class AppViewerHelpers(unittest.TestCase):
             vs.app_call, vs.app_bundle_id = orig, orig_id
         return json.loads(out.getvalue().strip().splitlines()[-1]), calls
 
+    @_fork_case("AppViewerHelpers")
     def test_launch_takes_a_release_app_and_says_so(self):
         got, calls = self.launch_release(True)
         self.assertTrue(got["release"] and got["reused"])
         self.assertNotIn("error", got)
         self.assertEqual(calls, ["system.ping", "debug.mac_screen", "mac_screen.state"])
 
+    @_fork_case("AppViewerHelpers")
     def test_launch_refuses_a_release_app_without_the_state_read(self):
         got, _ = self.launch_release(False)
         self.assertIn("is a Release build without mac_screen.state", got["error"])
 
+    @_fork_case("AppViewerHelpers")
+    def test_a_reused_app_proves_its_profile_by_reading_it(self):
+        # A pair job's side copy already runs with ultra in its own config: the launch writes
+        # nothing, and the app's own settings.get says ultra is what its offer carries.
+        got, calls = self.launch_release(True, "ultra", {"path": ["remote", "screenSharingProfile"],
+                                                          "exists": True, "value": "ultra"})
+        self.assertTrue(got["reused"])
+        self.assertEqual(calls[-1], "settings.get")
+        self.assertEqual(got["encode_profile_setting"], "ultra")
+        self.assertIs(got["encode_profile_applied"], True)
+
+    @_fork_case("AppViewerHelpers")
+    def test_a_reused_app_without_the_profile_says_not_applied(self):
+        unset, _ = self.launch_release(True, "ultra", {"exists": False, "value": None})
+        self.assertEqual(unset["encode_profile_setting"], "balanced")
+        self.assertIs(unset["encode_profile_applied"], False)
+        other, _ = self.launch_release(True, "ultra", {"exists": True, "value": "low-latency"})
+        self.assertEqual(other["encode_profile_setting"], "low-latency")
+        self.assertIs(other["encode_profile_applied"], False)
+        # Unset is the default profile, so asking for balanced is applied.
+        dflt, _ = self.launch_release(True, "balanced", {"exists": False, "value": None})
+        self.assertIs(dflt["encode_profile_applied"], True)
+
+    @_fork_case("AppViewerHelpers")
+    def test_a_failed_profile_read_keeps_what_the_launch_wrote(self):
+        got, _ = self.launch_release(True, "ultra", {"error": {"code": "method_not_found"}})
+        self.assertIs(got["encode_profile_applied"], False)  # reused: nothing written
+        self.assertIn("settings.get", got["encode_profile_setting"]["null"])
+
+    @_fork_case("AppViewerHelpers")
     def test_locate_output(self):
         self.assertEqual(vs.parse_locate("origin 812,402 cell 32 at 868,418\n"), ("812,402", 32, "868,418"))
         self.assertIsNone(vs.parse_locate("no marker\n"))
 
+    @_fork_case("AppViewerHelpers")
     def test_ledger_is_the_newest_logged_line(self):
         def line(msg):
             return json.dumps({"eventMessage": msg})
@@ -836,6 +1130,11 @@ class FakeMac:
 
 
 class AppViewerRun(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is AppViewerRun:
+            _ensure_fork_pool()
+
     def orchestrator(self, tools, *extra):
         open(os.path.join(tools, "screen-eval-marker-locate"), "w").close()
         a = vs.build_parser().parse_args(run_argv(
@@ -899,6 +1198,7 @@ class AppViewerRun(unittest.TestCase):
         finally:
             vs.time.sleep = orig
 
+    @_fork_case("AppViewerRun")
     def test_app_mode_fills_observe_and_labels_the_source(self):
         with tempfile.TemporaryDirectory() as tools:
             o = self.orchestrator(tools, "--presented-input", "click")
@@ -936,13 +1236,15 @@ class AppViewerRun(unittest.TestCase):
         self.assertIn("app viewer timings p50/p95: decode 2.1/3 (n 120), glass 9.4/14 (n 120), "
                       "decode_present 11.5/16.5 (n 120)", text)
 
-    def release_viewer(self, opened, window=True):
-        """A NIGHTLY viewer: no debug.*; mac_screen.state carries the hub and the window fields."""
+    def release_viewer(self, opened, window=True, hub_row=None, pane=None, focused=None, focus_shows=True):
+        """A NIGHTLY viewer: no debug.*; mac_screen.state carries the hub and the window fields.
+        FOCUSED collects tab.focus calls; with FOCUS_SHOWS one gives the pane its window (99)."""
         dev = self.viewer_answer(opened)
         row = {"tab": "t1", "phase": "connected", "has_frame": True, "window_pid": 4242, "window_id": 99,
                "session_scope": "full", "hub_session": "s1", "transport": "rd_wg", "path": "direct",
                "window_on_primary_display": True,
                "decode_present_ms": {"count": 120, "p50": 11.5, "p95": 16.5, "max": 22.0}}
+        row.update(pane or {})
         if not window:
             del row["window_id"]
 
@@ -957,13 +1259,22 @@ class AppViewerRun(unittest.TestCase):
                 if method == "action.run" and params.get("action") == "macScreen.open":
                     opened.append(params)
                     return {"status": "done"}
+                if method == "action.run" and params.get("action") == "tab.focus":
+                    if focused is not None:
+                        focused.append(params)
+                    if focus_shows:
+                        row["window_id"] = 99
+                    return {"status": "done"}
                 if method == "mac_screen.state":
+                    if hub_row and "error" in hub_row:
+                        return hub_row  # the call itself failed
                     hub = {"running": True, "registered": True, "this_device": "V", "devices": [
                         {"id": "H", "name": "cmux20", "online": True, "shared": True, "this": False}]}
-                    return {"tabs": [row] if opened else [], "hub": hub}
+                    return {"tabs": [row] if opened else [], "hub": hub if hub_row is None else hub_row}
             return dev(cmd)
         return answer
 
+    @_fork_case("AppViewerRun")
     def test_a_release_viewer_opens_through_macscreen_open(self):
         with tempfile.TemporaryDirectory() as tools:
             o = self.orchestrator(tools)
@@ -978,12 +1289,150 @@ class AppViewerRun(unittest.TestCase):
             finally:
                 vs.time.sleep = orig
         self.assertEqual(ms, [40.0, 50.0, 60.0])
-        self.assertEqual(opened, [{"action": "macScreen.open", "origin": "cli",
+        # focus: a "cli" open without it leaves the tab unselected and its pane in no window.
+        self.assertEqual(opened, [{"action": "macScreen.open", "origin": "cli", "focus": True,
                                    "args": {"device": "H", "scope": "full", "autoconnect": True}}])
         self.assertFalse(any("debug.device_hub" in c and '"end"' in c for c in o.viewer.calls))
+        self.assertFalse(any('"tab.focus"' in c for c in o.viewer.calls))  # shown: no second select
         self.assertEqual((o.presented_source["pid"], o.presented_source["window"]), (4242, 99))
         self.assertEqual(o.app_timings["decode_present_ms"]["p50"], 11.5)
 
+    def run_release(self, viewer, *extra, logs=None):
+        with tempfile.TemporaryDirectory() as tools:
+            o = self.orchestrator(tools, *extra)
+            if logs is not None:
+                o.log = logs.append
+            o.viewer = FakeMac("viewer-mac", viewer)
+            o.host = FakeMac("host-mac", lambda cmd: {})
+            o.rig = lambda req, timeout=30: {"ok": True}
+            orig, vs.time.sleep = vs.time.sleep, lambda s: None
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    return o, o.run_presented()
+            finally:
+                vs.time.sleep = orig
+
+    @_fork_case("AppViewerRun")
+    def test_a_pane_with_frames_but_no_window_has_its_tab_selected(self):
+        # The run: has_frame true, phase connected, window_id null: the tab was never shown.
+        focused = []
+        o, ms = self.run_release(self.release_viewer([], pane={"window_id": None}, focused=focused))
+        self.assertEqual(ms, [40.0, 50.0, 60.0])
+        self.assertEqual(focused, [{"action": "tab.focus", "origin": "cli", "focus": True,
+                                    "target": {"kind": "tab", "id": "t1"}}])
+        self.assertEqual(o.presented_source["window"], 99)
+
+    @_fork_case("AppViewerRun")
+    def test_a_pane_that_stays_off_screen_says_window_id_null(self):
+        focused = []
+        o, ms = self.run_release(self.release_viewer([], pane={"window_id": None}, focused=focused,
+                                                     focus_shows=False), "--timeout", "1")
+        self.assertIsNone(ms)
+        self.assertEqual(len(focused), 1)  # selected once, not on every poll
+        why = o.presented_source["null"]
+        self.assertIn("pane has no on-screen window (window_id null)", why)
+        self.assertNotIn("showed no frame", why)
+
+    def sized_viewer(self, actions, window="{{410, 93}, {1100, 720}}", grows=True, reused=False):
+        """A NIGHTLY viewer whose window starts at WINDOW on a 1512x982 main display: zoomWindow
+        fills it (GROWS), and each macScreen.open opens a new tab whose stream follows the
+        window's width at that open. ACTIONS collects the action.run calls."""
+        dev = self.viewer_answer([])
+        screen = "{{0, 0}, {1512, 982}}"
+        st = {"window": window, "tabs": {}}
+
+        def row(tab):
+            return {"tab": tab, "phase": "connected", "has_frame": True, "window_pid": 4242, "window_id": 99,
+                    "session_scope": "full", "hub_session": "s-" + tab, "transport": "rd_wg", "path": "direct",
+                    "window_on_primary_display": True, "window_frame_points": st["window"],
+                    "primary_screen_frame_points": screen, "frame": st["tabs"][tab],
+                    "decode_present_ms": {"count": 120, "p50": 11.5, "p95": 16.5, "max": 22.0}}
+
+        def answer(cmd):
+            argv = shlex.split(cmd)
+            if argv[2:3] == ["app"] and argv[3] == "launch":
+                return {"socket": "/tmp/s", "reused": reused, "release": True}
+            if argv[2:3] == ["app"] and argv[3] == "rpc":
+                method, params = argv[4], json.loads(argv[5])
+                if method.startswith("debug."):
+                    return {"error": {"code": "method_not_found", "message": method}}
+                if method == "action.run":
+                    actions.append(params)
+                    name = params.get("action") or params.get("id")
+                    if name == "macScreen.open":
+                        wide = vs.nsrect(st["window"])[2] > 1280
+                        st["tabs"][f"t{len(actions)}"] = "3024x1964" if wide else "1280x720"
+                    elif name == "zoomWindow" and grows:
+                        st["window"] = screen if st["window"] != screen else window
+                    elif name == "closeTab":
+                        st["tabs"].pop(params["target"]["id"])
+                    return {"status": "done"}
+                if method == "mac_screen.state":
+                    hub = {"running": True, "registered": True, "this_device": "V", "devices": [
+                        {"id": "H", "name": run_argv()[2], "online": True, "shared": True, "this": False}]}
+                    tabs = [params["tab"]] if "tab" in params else list(st["tabs"])
+                    return {"tabs": [row(t) for t in tabs if t in st["tabs"]], "hub": hub}
+            return dev(cmd)
+        return answer, st
+
+    @_fork_case("AppViewerRun")
+    def test_a_small_viewer_window_is_zoomed_and_the_pane_connects_again(self):
+        # The run: a 1100x720 window, a 1280x720 stream, and marker-locate found no marker.
+        actions = []
+        viewer, st = self.sized_viewer(actions)
+        logs = []
+        o, ms = self.run_release(viewer, logs=logs)
+        self.assertEqual(ms, [40.0, 50.0, 60.0])
+        names = [p.get("action") or p.get("id") for p in actions]
+        self.assertEqual(names, ["macScreen.open", "zoomWindow", "macScreen.open", "closeTab", "quitEndSessions"])
+        self.assertEqual(actions[1], {"action": "zoomWindow", "origin": "cli"})
+        self.assertEqual(actions[3]["target"], {"kind": "tab", "id": "t1"})  # the first session's tab
+        self.assertEqual(list(st["tabs"]), ["t3"])
+        rec = [r for r in logs if r.get("mode") == "presented"][-1]
+        self.assertEqual(rec["tab"], "t3")  # observe and the timings follow the second pane
+        fit = rec["window_fit"]
+        self.assertTrue(fit["zoomed"])
+        self.assertEqual((fit["stream_before"], fit["stream_after"]), ("1280x720", "3024x1964"))
+        self.assertEqual((fit["window_before"], fit["window_after"]),
+                         ("{{410, 93}, {1100, 720}}", "{{0, 0}, {1512, 982}}"))
+        self.assertEqual(fit["first"]["tab"], "t1")
+        self.assertEqual(o.presented_source["window"], 99)
+
+    @_fork_case("AppViewerRun")
+    def test_a_full_viewer_window_connects_once(self):
+        actions = []
+        viewer, _ = self.sized_viewer(actions, window="{{0, 25}, {1512, 932}}")
+        _, ms = self.run_release(viewer)
+        self.assertEqual(ms, [40.0, 50.0, 60.0])
+        self.assertEqual([p.get("action") or p.get("id") for p in actions], ["macScreen.open", "quitEndSessions"])
+
+    @_fork_case("AppViewerRun")
+    def test_a_window_that_does_not_grow_keeps_its_first_pane(self):
+        actions = []
+        viewer, _ = self.sized_viewer(actions, grows=False)
+        _, ms = self.run_release(viewer)
+        self.assertEqual(ms, [40.0, 50.0, 60.0])
+        self.assertEqual([p.get("action") or p.get("id") for p in actions],
+                         ["macScreen.open", "zoomWindow", "quitEndSessions"])
+
+    @_fork_case("AppViewerRun")
+    def test_a_reused_viewer_gets_its_window_size_back_and_is_not_quit(self):
+        actions = []
+        viewer, st = self.sized_viewer(actions, reused=True)
+        _, ms = self.run_release(viewer)
+        self.assertEqual(ms, [40.0, 50.0, 60.0])
+        self.assertEqual([p.get("action") or p.get("id") for p in actions],
+                         ["macScreen.open", "zoomWindow", "macScreen.open", "closeTab", "zoomWindow"])
+        self.assertEqual(st["window"], "{{410, 93}, {1100, 720}}")
+
+    @_fork_case("AppViewerRun")
+    def test_nsrect_reads_the_app_rect_string(self):
+        self.assertEqual(vs.nsrect("{{410, 93}, {1100, 720}}"), (410.0, 93.0, 1100.0, 720.0))
+        self.assertEqual(vs.nsrect("{{0, -25.5}, {1512, 982}}"), (0.0, -25.5, 1512.0, 982.0))
+        self.assertIsNone(vs.nsrect(None))
+        self.assertIsNone(vs.nsrect("{1100, 720}"))
+
+    @_fork_case("AppViewerRun")
     def test_a_release_viewer_without_window_fields_says_so(self):
         with tempfile.TemporaryDirectory() as tools:
             o = self.orchestrator(tools, "--timeout", "1")
@@ -998,6 +1447,58 @@ class AppViewerRun(unittest.TestCase):
                 vs.time.sleep = orig
         self.assertIn("no window_id", o.presented_source["null"])
 
+    def release_hub_failure(self, hub_row):
+        """The presented leg's null reason for a Release viewer whose hub row stays HUB_ROW."""
+        with tempfile.TemporaryDirectory() as tools:
+            o = self.orchestrator(tools)
+            o.HUB_WAIT = 0
+            opened = []
+            o.viewer = FakeMac("viewer-mac", self.release_viewer(opened, hub_row=hub_row))
+            o.host = FakeMac("host-mac", lambda cmd: {})
+            o.rig = lambda req, timeout=30: {"ok": True}
+            orig, vs.time.sleep = vs.time.sleep, lambda s: None
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertIsNone(o.run_presented())
+            finally:
+                vs.time.sleep = orig
+        self.assertEqual(opened, [])  # no pane opened without a registered hub
+        return o.presented_source["null"]
+
+    @_fork_case("AppViewerRun")
+    def test_a_release_viewer_whose_hub_failed_to_start_names_the_startup_error(self):
+        # A signed-in side copy whose device identity failed: the old message blamed the account
+        # and asked for CMUX_AUTH_CREDENTIALS_FILE, which a Release copy does not read.
+        why = self.release_hub_failure({
+            "configured": True, "running": False, "restoring": False,
+            "startup_error": "device_identity_keychain_-34018", "devices": [{"id": "X", "name": "n"}]})
+        self.assertIn("device hub did not start", why)
+        self.assertIn('startup_error="device_identity_keychain_-34018"', why)
+        self.assertNotIn("CMUX_AUTH_CREDENTIALS_FILE", why)
+        self.assertNotIn("devices", why)  # readiness fields only
+
+    @_fork_case("AppViewerRun")
+    def test_a_release_viewer_hub_states_each_name_their_step(self):
+        cases = (
+            ({"configured": False, "running": False}, "no hub address"),
+            ({"configured": True, "running": False, "restoring": True}, "still restoring"),
+            ({"configured": True, "running": False, "restoring": False}, "never started"),
+            ({"configured": True, "running": True, "registered": False, "status": "connecting"},
+             "never registered"),
+            ({"error": {"code": "unauthorized", "message": "m"}}, "hub state call failed"),
+        )
+        for row, want in cases:
+            with self.subTest(want=want):
+                why = self.release_hub_failure(row)
+                self.assertIn(want, why)
+                self.assertNotIn("CMUX_AUTH_CREDENTIALS_FILE", why)
+
+    @_fork_case("AppViewerRun")
+    def test_a_dev_viewer_not_signed_in_still_points_at_the_credentials_file(self):
+        self.assertIn("CMUX_AUTH_CREDENTIALS_FILE",
+                      vs.hub_not_ready({"signed_in": False}, release=False))
+
+    @_fork_case("AppViewerRun")
     def test_host_app_approves_and_names_the_device(self):
         with tempfile.TemporaryDirectory() as tools:
             o = self.orchestrator(tools, "--app-host-app", "/Applications/cmux DEV host.app")
@@ -1006,6 +1507,138 @@ class AppViewerRun(unittest.TestCase):
         self.assertTrue(any('"always_full"' in c for c in o.host.calls))
         self.assertFalse(any(c.startswith("scutil") for c in o.host.calls))
 
+    def release_host(self, hub):
+        """A NIGHTLY host app (--app-host-app): no debug.*; its mac_screen.state hub row is HUB."""
+        def answer(cmd):
+            argv = shlex.split(cmd)
+            if argv[4].startswith("debug."):
+                return {"error": {"code": "method_not_found", "message": argv[4]}}
+            return {"tabs": [], "hub": hub}
+        return answer
+
+    def release_pair_leg(self, host_hub, viewer_hub=None, pane=None):
+        """The presented leg between a Release viewer and a Release host app; returns (orchestrator,
+        opened connects, the stdout it logged)."""
+        with tempfile.TemporaryDirectory() as tools:
+            o = self.orchestrator(tools, "--app-host-app", "/Applications/cmux NIGHTLY.app", "--timeout", "1")
+            o.HUB_WAIT = 0
+            opened = []
+            o.viewer = FakeMac("viewer-mac", self.release_viewer(opened, hub_row=viewer_hub, pane=pane))
+            o.host = FakeMac("host-mac", self.release_host(host_hub))
+            o.rig = lambda req, timeout=30: {"ok": True}
+            out = io.StringIO()
+            orig, vs.time.sleep = vs.time.sleep, lambda s: None
+            try:
+                with contextlib.redirect_stdout(out):
+                    o.run_presented()
+            finally:
+                vs.time.sleep = orig
+        return o, opened, out.getvalue()
+
+    @_fork_case("AppViewerRun")
+    def test_a_host_app_that_does_not_share_fails_before_the_connect_naming_why(self):
+        o, opened, _ = self.release_pair_leg({"this_device": "H", "registered": True, "running": True,
+                                              "sharing": False, "sharing_state": "needs_grant"})
+        self.assertEqual(opened, [])  # no pane opened to a Mac that does not share
+        why = o.presented_source["null"]
+        self.assertIn("does not share its screen", why)
+        self.assertIn("needs_grant", why)
+
+    @_fork_case("AppViewerRun")
+    def test_a_viewer_whose_hub_does_not_list_the_host_waits_then_names_it(self):
+        viewer = {"running": True, "registered": True, "this_device": "V", "devices": [
+            {"id": "X", "name": "other", "online": True, "shared": True}]}
+        o, opened, _ = self.release_pair_leg({"this_device": "H", "sharing": True}, viewer_hub=viewer)
+        self.assertEqual(opened, [])
+        self.assertIn("does not list the host device H", o.presented_source["null"])
+
+    @_fork_case("AppViewerRun")
+    def test_a_viewer_missing_the_host_is_asked_to_read_its_list_again(self):
+        # Run 49225727267: a running viewer kept a list without the host. A DEV viewer is asked to
+        # read it again while waiting; the failure names the list's own state (devices_list_error).
+        o = vs.Orchestrator.__new__(vs.Orchestrator)
+        o.a = argparse.Namespace(app_host_app=None, app_viewer=APP)
+        o.viewer, o.host, o.app_release = "viewer", "host", False
+        o.HUB_WAIT, o.HUB_REFRESH_S = 0.3, 0
+        calls = []
+        rows = [{"devices": [], "devices_listed": True, "devices_list_error": "timeout", "push_count": 3}]
+
+        def app_rpc(mac, app, method, params):
+            calls.append(params.get("action"))
+            if params.get("action") == "refresh":
+                rows[0] = {"devices": [{"id": "H", "online": True, "shared": True}]}
+                return {}
+            return {"hub": rows[0]} if o.app_release else rows[0]
+
+        o.app_rpc = app_rpc
+        o.until = lambda seconds, fn, step: fn() or fn()
+        rec = {}
+        o.wait_viewable("H", rec)
+        self.assertIn("refresh", calls)
+        self.assertEqual(rec["viewer_refreshes"], 1)
+
+        rows[0] = {"devices": [], "devices_listed": True, "devices_list_error": "timeout", "push_count": 3}
+        o.app_release = True  # a Release viewer has no debug.device_hub: nothing asked, the state is named
+        calls.clear()
+        with self.assertRaises(RuntimeError) as err:
+            o.wait_viewable("H", {})
+        self.assertNotIn("refresh", calls)
+        self.assertIn('devices_list_error="timeout"', str(err.exception))
+        self.assertIn("push_count=3", str(err.exception))
+
+    @_fork_case("AppViewerRun")
+    def test_a_pane_without_a_frame_logs_where_its_connect_stopped(self):
+        o, opened, out = self.release_pair_leg(
+            {"this_device": "H", "sharing": True},
+            pane={"phase": "connecting", "has_frame": False, "state": "waiting_for_frame",
+                  "connect_stage": "offer_sent", "session_scope": "view", "decode_present_ms": None})
+        self.assertEqual(len(opened), 1)
+        rec = [json.loads(l) for l in out.splitlines() if l.startswith("{") and '"presented"' in l][-1]
+        self.assertFalse(rec["ok"])
+        self.assertEqual(rec["host_sharing"], {"sharing": True})
+        self.assertEqual(rec["pane"]["state"], "waiting_for_frame")
+        self.assertEqual(rec["pane"]["connect_stage"], "offer_sent")
+        self.assertIn("showed no frame", rec["error"])
+        self.assertNotIn("pass --app-host-app", rec["error"])  # it was passed
+        self.assertNotIn("decode_present_ms", rec["pane"])
+
+    @_fork_case("AppViewerRun")
+    def test_share_blocker_reads_each_side(self):
+        listed = {"devices": [{"id": "H", "online": True, "shared": True}]}
+        self.assertIsNone(vs.share_blocker({"sharing": True}, listed, "H"))
+        self.assertIsNone(vs.share_blocker({}, listed, "H"))  # an older host row without `sharing`
+        self.assertIn("offline", vs.share_blocker({}, {"devices": [{"id": "H", "shared": True}]}, "H"))
+        self.assertIn("not shared", vs.share_blocker({}, {"devices": [{"id": "H", "online": True}]}, "H"))
+        self.assertIn("does not list", vs.share_blocker({}, {}, "H"))
+
+    @_fork_case("AppViewerRun")
+    def test_share_blocker_bounds_the_ids_it_names(self):
+        devices = [{"id": f"off-{i:04d}", "online": False} for i in range(2000)]
+        devices += [{"id": f"on-{i:02d}", "online": True, "shared": True} for i in range(20)]
+        why = vs.share_blocker({}, {"devices": devices}, "H")
+        self.assertIn("does not list the host device H", why)
+        self.assertIn("2020 devices, 20 online", why)
+        self.assertIn("and 8 more", why)
+        self.assertNotIn("off-", why)
+        self.assertLess(len(why), 600)
+
+    @_fork_case("AppViewerRun")
+    def test_ends_keeps_the_head_and_the_tail(self):
+        self.assertEqual(vs.ends("short", 400), "short")
+        text = "RuntimeError('the host is not viewable" + "x" * 2000 + "the viewer's list: status=ready')"
+        cut = vs.ends(text, 400)
+        self.assertTrue(cut.startswith("RuntimeError('the host is not viewable"))
+        self.assertTrue(cut.endswith("status=ready')"))
+        self.assertLess(len(cut), 460)
+
+    @_fork_case("AppViewerRun")
+    def test_viewer_list_state_names_the_hub_rows_own_state(self):
+        st = vs.viewer_list_state({"status": "ready", "connection": "reconnecting", "last_error": "x", "devices": []})
+        self.assertIn('status="ready"', st)
+        self.assertIn('connection="reconnecting"', st)
+        self.assertNotIn("devices", st)
+
+    @_fork_case("AppViewerRun")
     def test_an_incomplete_observe_leaves_total_at_decode(self):
         with tempfile.TemporaryDirectory() as tools:
             o = self.orchestrator(tools)
@@ -1019,6 +1652,12 @@ class AppViewerRun(unittest.TestCase):
 
 
 class PresentedSourceLabel(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is PresentedSourceLabel:
+            _ensure_fork_pool()
+
+    @_fork_case("PresentedSourceLabel")
     def test_flags_source_and_no_source(self):
         src = vs.presented_source("presented-flags", pid=1, window=2)
         b = vs.build_budget({"rows": [breakdown_row()], "presented": [50.0], "presented_source": src}, None)
@@ -1033,6 +1672,11 @@ class PresentedSourceLabel(unittest.TestCase):
 
 
 class ClockRetryTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is ClockRetryTest:
+            _ensure_fork_pool()
+
     def runner(self, outcomes):
         o = vs.Orchestrator.__new__(vs.Orchestrator)
         calls = []
@@ -1046,12 +1690,14 @@ class ClockRetryTest(unittest.TestCase):
         o.clock_once = once
         return o, calls
 
+    @_fork_case("ClockRetryTest")
     def test_a_slow_start_is_retried(self):
         o, calls = self.runner([RuntimeError("clock-serve on cmux20 did not start: None"), {"offset_ns": 5}])
         with contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(o.clock(), {"offset_ns": 5})
         self.assertEqual(len(calls), 2)
 
+    @_fork_case("ClockRetryTest")
     def test_every_try_failing_names_each_error(self):
         o, calls = self.runner([RuntimeError("a"), TimeoutError("b"), ValueError("c")])
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(RuntimeError) as e:
@@ -1063,6 +1709,12 @@ class ClockRetryTest(unittest.TestCase):
 class ClipboardTrialTest(unittest.TestCase):
     """The first two-Mac pair, 11-28: a copy-paste trial's samples carry `echo_ns`, not `decoded_ns`,
     and run_cmux read the frame time (KeyError after the warm-up)."""
+
+    @classmethod
+    def setUpClass(cls):
+        if cls is ClipboardTrialTest:
+            _ensure_fork_pool()
+
 
     def run_trials(self, cmux_input, sample):
         o = vs.Orchestrator.__new__(vs.Orchestrator)
@@ -1078,6 +1730,7 @@ class ClipboardTrialTest(unittest.TestCase):
         o.log = logged.append
         return o.run_cmux({"offset_ns": 0}), logged
 
+    @_fork_case("ClipboardTrialTest")
     def test_a_copy_paste_trial_reads_its_round_trip(self):
         (firsts, g2g, fps, rows), logged = self.run_trials(
             "clipboard", {"sent_ns": 1_000_000, "echo_ns": 251_000_000})
@@ -1086,6 +1739,7 @@ class ClipboardTrialTest(unittest.TestCase):
         self.assertEqual([r.get("trial") for r in logged], [None, 1, 2])
         self.assertTrue(all("sample_times" not in r for r in logged))
 
+    @_fork_case("ClipboardTrialTest")
     def test_a_key_trial_still_reads_the_decoded_frame(self):
         (firsts, g2g, _, rows), _ = self.run_trials(
             "key", {"sent_ns": 1_000_000, "decoded_ns": 41_000_000})
@@ -1099,6 +1753,12 @@ class DriftingClockTest(unittest.TestCase):
     down fell below zero (the receipt then dropped the rows) or read 6 ms over the ledger's
     Network row. A pair whose host clock runs 300 ppm fast: up stays 0.3 ms, first_packet 0.3,
     down 0.5 in every trial and press."""
+
+    @classmethod
+    def setUpClass(cls):
+        if cls is DriftingClockTest:
+            _ensure_fork_pool()
+
 
     RUN_NS = 5_000_000_000  # host minus viewer at viewer time 0, the run's probe
     PPM = 300
@@ -1160,11 +1820,13 @@ class DriftingClockTest(unittest.TestCase):
             self.assertAlmostEqual(r["first_packet"], self.FIRST_US / 1000, delta=0.02)
             self.assertAlmostEqual(r["down"], self.DOWN_US / 1000, delta=0.02)
 
+    @_fork_case("DriftingClockTest")
     def test_the_run_offset_alone_reads_the_drift_into_down(self):
         rec, timing = self.trial(3)
         rows = vs.Orchestrator.__new__(vs.Orchestrator).breakdown(rec, timing, self.RUN_NS)
         self.assertLess(min(r["down"] for r in rows), -4.0)  # the fixture drifts: the old reading
 
+    @_fork_case("DriftingClockTest")
     def test_every_trial_and_press_reads_its_own_clock(self):
         rows, logged = self.run_trials([self.trial(k) for k in range(1, 5)])
         self.assertSpans(rows, 4 * 30)
@@ -1175,6 +1837,7 @@ class DriftingClockTest(unittest.TestCase):
             self.assertAlmostEqual(c["drift_ppm"], self.PPM, delta=1)
         self.assertTrue(all("sample_times" not in r for r in logged))
 
+    @_fork_case("DriftingClockTest")
     def test_one_trial_reads_its_own_offset_flat(self):
         rows, logged = self.run_trials([self.trial(2, presses=3)])
         self.assertEqual(logged[0]["breakdown_clock"]["source"], "stage_ledger")
@@ -1182,6 +1845,7 @@ class DriftingClockTest(unittest.TestCase):
         for r in rows:  # within 300 ppm x 0.6 s of the session start
             self.assertAlmostEqual(r["down"], self.DOWN_US / 1000, delta=0.2)
 
+    @_fork_case("DriftingClockTest")
     def test_a_failed_trial_keeps_its_place_and_an_older_bench_reads_the_run_offset(self):
         failed = ({"ok": False, "error": "x"}, [])
         rows, logged = self.run_trials([self.trial(1), failed, self.trial(3), self.trial(4, ledger=False)])
@@ -1190,6 +1854,7 @@ class DriftingClockTest(unittest.TestCase):
                          ["interpolated", None, "extrapolated", "run"])
         self.assertSpans(rows[:60], 60)
 
+    @_fork_case("DriftingClockTest")
     def test_a_slope_no_clock_has_is_not_read(self):
         a = self.trial(1)[0]
         c = vs.trial_clock(a, {"offset_ns": self.RUN_NS}, nxt=(a["first_frame_times"]["start_ns"] + 10**9,
@@ -1198,6 +1863,11 @@ class DriftingClockTest(unittest.TestCase):
 
 
 class HostTestLossTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is HostTestLossTest:
+            _ensure_fork_pool()
+
     def orchestrator(self, pct):
         o = vs.Orchestrator.__new__(vs.Orchestrator)
         o.host_test_loss = pct
@@ -1207,6 +1877,7 @@ class HostTestLossTest(unittest.TestCase):
         o.a = argparse.Namespace(synthetic_size=None, synthetic_scene=None, link_bind=None)
         return o
 
+    @_fork_case("HostTestLossTest")
     def test_the_value_is_checked(self):
         self.assertEqual(vs.test_loss_pct(1.0), "1")
         self.assertEqual(vs.test_loss_pct("0.5"), "0.5")
@@ -1214,15 +1885,18 @@ class HostTestLossTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 vs.test_loss_pct(bad)
 
+    @_fork_case("HostTestLossTest")
     def test_the_flag_parses(self):
         a = vs.build_parser().parse_args(run_argv("--host-test-loss", "1"))
         self.assertEqual(a.host_test_loss, 1.0)
         self.assertIsNone(vs.build_parser().parse_args(run_argv()).host_test_loss)
 
+    @_fork_case("HostTestLossTest")
     def test_synthetic_serve_sets_the_env(self):
         self.assertIn("CMUX_RD_TEST_LOSS_PCT=1 ", self.orchestrator("1").synthetic_serve("fps"))
         self.assertNotIn("CMUX_RD_TEST_LOSS_PCT", self.orchestrator(None).synthetic_serve("fps"))
 
+    @_fork_case("HostTestLossTest")
     def test_rows_record_it_only_when_set(self):
         for pct, want in (("1", {"host_test_loss_pct": 1.0}), (None, {})):
             o = self.orchestrator(pct)
@@ -1235,11 +1909,18 @@ class HostTestLossTest(unittest.TestCase):
 class HostEnvTest(unittest.TestCase):
     """`run --host-env`: only cmux-rd-host's measurement switches, checked, on the host's serve."""
 
+    @classmethod
+    def setUpClass(cls):
+        if cls is HostEnvTest:
+            _ensure_fork_pool()
+
+
     def orchestrator(self, env):
         o = HostTestLossTest().orchestrator(None)
         o.host_env = env
         return o
 
+    @_fork_case("HostEnvTest")
     def test_the_names_and_values_are_checked(self):
         self.assertEqual(vs.checked_env(["CMUX_RD_SCK_QUEUE_DEPTH=5", "CMUX_RD_MAC_MAX_REFRESH=1"]),
                          {"CMUX_RD_SCK_QUEUE_DEPTH": "5", "CMUX_RD_MAC_MAX_REFRESH": "1"})
@@ -1250,16 +1931,19 @@ class HostEnvTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 vs.checked_env(bad)
 
+    @_fork_case("HostEnvTest")
     def test_the_flag_parses(self):
         a = vs.build_parser().parse_args(run_argv("--host-env", "CMUX_RD_SCK_QUEUE_DEPTH=5"))
         self.assertEqual(a.host_env, ["CMUX_RD_SCK_QUEUE_DEPTH=5"])
         self.assertIsNone(vs.build_parser().parse_args(run_argv()).host_env)
 
+    @_fork_case("HostEnvTest")
     def test_synthetic_serve_sets_it(self):
         cmd = self.orchestrator({"CMUX_RD_SCK_QUEUE_DEPTH": "5"}).synthetic_serve("key")
         self.assertIn("CMUX_RD_SCK_QUEUE_DEPTH=5 ", cmd)
         self.assertNotIn("CMUX_RD_SCK_QUEUE_DEPTH", self.orchestrator({}).synthetic_serve("key"))
 
+    @_fork_case("HostEnvTest")
     def test_rows_record_it_only_when_set(self):
         for env, want in (({"CMUX_RD_MAC_MAX_REFRESH": "1"}, {"host_env": {"CMUX_RD_MAC_MAX_REFRESH": "1"}}),
                           ({}, {})):
@@ -1272,6 +1956,13 @@ class HostEnvTest(unittest.TestCase):
 class RemoteRunStdin(unittest.TestCase):
     """Remote.run with no input gives the remote command /dev/null, not the orchestrator's stdin."""
 
+    @classmethod
+    def setUpClass(cls):
+        if cls is RemoteRunStdin:
+            _ensure_fork_pool()
+
+
+    @_fork_case("RemoteRunStdin")
     def test_no_input_reads_dev_null(self):
         r = vs.Remote("here", "local")
         r_fd, w_fd = os.pipe()  # an open stdin that never ends: inherited, `cat` would block
@@ -1284,6 +1975,7 @@ class RemoteRunStdin(unittest.TestCase):
             for fd in (saved, r_fd, w_fd):
                 os.close(fd)
 
+    @_fork_case("RemoteRunStdin")
     def test_input_is_still_passed(self):
         self.assertEqual(vs.Remote("here", "local").run("cat", timeout=10, stdin="hi"), "hi")
 
@@ -1291,7 +1983,15 @@ class RemoteRunStdin(unittest.TestCase):
 class PeerRoute(unittest.TestCase):
     """--via peer: the orchestrating Mac drives the other Mac of a pair job through its peer-serve."""
 
+    @classmethod
+    def setUpClass(cls):
+        if cls is PeerRoute:
+            _ensure_fork_pool()
+
+
     def setUp(self):
+        if not getattr(self, "_running_in_pool", False) and (type(self).__name__, self._testMethodName) in _FORK_RESULTS:
+            return
         self.tmp = tempfile.mkdtemp()
         self.token = "ab" * 32
         self.token_file = os.path.join(self.tmp, "token")
@@ -1308,22 +2008,28 @@ class PeerRoute(unittest.TestCase):
         self.url = f"http://127.0.0.1:{self.port}"
 
     def tearDown(self):
+        if not hasattr(self, "url"):
+            return
         vs.PeerRemote("mac", self.url, self.token).done()
         self.server.join(10)
 
+    @_fork_case("PeerRoute")
     def test_run_returns_stdout_and_passes_stdin(self):
         r = vs.PeerRemote("mac", self.url, self.token)
         self.assertEqual(r.run("echo hi"), "hi\n")
         self.assertEqual(r.run("cat", stdin="in"), "in")
 
+    @_fork_case("PeerRoute")
     def test_a_failed_command_raises_with_its_status(self):
         with self.assertRaisesRegex(RuntimeError, "exit 3"):
             vs.PeerRemote("mac", self.url, self.token).run("echo no >&2; exit 3")
 
+    @_fork_case("PeerRoute")
     def test_a_wrong_token_is_refused(self):
         with self.assertRaisesRegex(RuntimeError, "HTTP 403"):
             vs.PeerRemote("mac", self.url, "cd" * 32).run("echo hi")
 
+    @_fork_case("PeerRoute")
     def test_put_and_popen_go_through_it(self):
         r = vs.PeerRemote("mac", self.url, self.token)
         src = os.path.join(self.tmp, "blob")
@@ -1341,6 +2047,7 @@ class PeerRoute(unittest.TestCase):
         self.assertEqual(p.wait(timeout=30), 0)
         self.assertEqual(p.lines.get(timeout=5), "got:x\n")
 
+    @_fork_case("PeerRoute")
     def test_clients_private_and_pinned(self):
         self.assertTrue(vs.peer_client_ok("172.20.21.5", None))
         self.assertTrue(vs.peer_client_ok("127.0.0.1", None))
@@ -1348,6 +2055,7 @@ class PeerRoute(unittest.TestCase):
         self.assertFalse(vs.peer_client_ok("172.20.21.6", "172.20.21.5"))
         self.assertTrue(vs.peer_client_ok("172.20.21.5", "172.20.21.5"))
 
+    @_fork_case("PeerRoute")
     def test_local_mac_runs_here_and_the_other_end_over_peer(self):
         args = vs.build_parser().parse_args(run_argv("--via", "peer", "--local-mac", "cmux17",
                                                      "--peer-url", self.url, "--peer-token-file", self.token_file))
@@ -1355,6 +2063,7 @@ class PeerRoute(unittest.TestCase):
         self.assertEqual((type(o.viewer), o.viewer.via), (vs.Remote, "local"))
         self.assertIsInstance(o.host, vs.PeerRemote)
 
+    @_fork_case("PeerRoute")
     def test_peer_needs_its_url_and_token(self):
         args = vs.build_parser().parse_args(run_argv("--via", "peer"))
         with self.assertRaises(SystemExit):
@@ -1364,16 +2073,24 @@ class PeerRoute(unittest.TestCase):
 class LocalMac(unittest.TestCase):
     """--local-mac NAME: that end runs here, the other end over --via (a job on one Mac of the pair)."""
 
+    @classmethod
+    def setUpClass(cls):
+        if cls is LocalMac:
+            _ensure_fork_pool()
+
+
     def orchestrator(self, *extra):
         a = vs.build_parser().parse_args(["run", "--host", "cmux20", "--viewer", "cmux17", "--host-ip", "10.0.0.2",
                                           "--via", "ssh", *extra])
         return vs.Orchestrator(a)
 
+    @_fork_case("LocalMac")
     def test_host_local_viewer_over_ssh(self):
         o = self.orchestrator("--local-mac", "cmux20")
         self.assertEqual(o.host.argv("true"), ["/bin/bash", "-c", "true"])
         self.assertEqual(o.viewer.argv("true"), ["ssh", "-o", "BatchMode=yes", "cmux17", "true"])
 
+    @_fork_case("LocalMac")
     def test_without_it_both_over_via(self):
         o = self.orchestrator()
         self.assertEqual(o.host.argv("true")[0], "ssh")
@@ -1383,6 +2100,12 @@ class LocalMac(unittest.TestCase):
 class MarkerPresent(unittest.TestCase):
     """--marker-present metal: every marker launch gets --metal (cmux and apple legs alike), the rig
     passes it on, and each row says so; appkit, the default, leaves flags and rows as they were."""
+
+    @classmethod
+    def setUpClass(cls):
+        if cls is MarkerPresent:
+            _ensure_fork_pool()
+
 
     def orchestrator(self, *extra):
         a = vs.build_parser().parse_args(["run", "--host", "cmux20", "--viewer", "cmux17", "--host-ip", "10.0.0.2",
@@ -1396,6 +2119,7 @@ class MarkerPresent(unittest.TestCase):
             o.log({"stack": "cmux"})
         return json.loads(out.getvalue())
 
+    @_fork_case("MarkerPresent")
     def test_metal_adds_the_flag_and_records_it(self):
         o = self.orchestrator("--marker-present", "metal")
         self.assertEqual(o.marker_flags(["--tick", "--motion"]), ["--tick", "--motion", "--metal"])
@@ -1403,6 +2127,7 @@ class MarkerPresent(unittest.TestCase):
         self.assertIn("--metal", vs.MARKER_FLAGS)
         self.assertEqual(self.rows(o)["marker_present"], "metal")
 
+    @_fork_case("MarkerPresent")
     def test_appkit_is_the_default_and_unchanged(self):
         o = self.orchestrator()
         self.assertEqual(o.marker_flags(["--verbose"]), ["--verbose"])
@@ -1412,6 +2137,13 @@ class MarkerPresent(unittest.TestCase):
 class ClockProbeDeadline(unittest.TestCase):
     """A clock probe at a silent-but-for-one-reply peer stops at --max-seconds, not after count misses."""
 
+    @classmethod
+    def setUpClass(cls):
+        if cls is ClockProbeDeadline:
+            _ensure_fork_pool()
+
+
+    @_fork_case("ClockProbeDeadline")
     def test_probe_stops_at_its_deadline(self):
         import threading
         import time
@@ -1442,9 +2174,15 @@ class ClockOverPeerTcp(unittest.TestCase):
     path the host's peer-serve calls use (2026-11-27: the UDP probe from the viewer got Errno 65 to
     the host's LAN address and no answer over the tailnet)."""
 
+    @classmethod
+    def setUpClass(cls):
+        if cls is ClockOverPeerTcp:
+            _ensure_fork_pool()
+
+
+    @_fork_case("ClockOverPeerTcp")
     def test_tcp_serve_and_probe_round_trip_on_loopback(self):
         import subprocess
-        import time
         here = os.path.dirname(os.path.abspath(__file__))
         srv = subprocess.Popen([sys.executable, "-I", os.path.join(here, "screen-share-vs.py"), "clock-serve",
                                 "--tcp", "--bind", "127.0.0.1", "--port", "0", "--seconds", "20"],
@@ -1463,6 +2201,7 @@ class ClockOverPeerTcp(unittest.TestCase):
             srv.stdin.close()
             srv.wait(10)
 
+    @_fork_case("ClockOverPeerTcp")
     def test_a_tcp_probe_with_nothing_listening_says_so(self):
         s = socket.socket()
         s.bind(("127.0.0.1", 0))
@@ -1481,8 +2220,10 @@ class ClockOverPeerTcp(unittest.TestCase):
                                    py="python3", me="screen-share-vs.py", viewer=viewer, host=host)
         me.clock_over_peer = lambda: vs.Orchestrator.clock_over_peer(me)
         me.clock_once_tcp = lambda: vs.Orchestrator.clock_once_tcp(me)
+        me.viewer_lan_ip = lambda: vs.Orchestrator.viewer_lan_ip(me)
         return me
 
+    @_fork_case("ClockOverPeerTcp")
     def test_a_pair_job_probes_the_viewer_over_tcp_and_flips_the_sign(self):
         import queue
         import types
@@ -1505,13 +2246,21 @@ class ClockOverPeerTcp(unittest.TestCase):
         self.assertEqual(r["offset_ns"], -7000)
         self.assertEqual(r["path"], "tcp host->viewer")
 
+    @_fork_case("ClockOverPeerTcp")
     def test_a_non_pair_run_keeps_the_udp_probe(self):
         import types
         me = self.orchestrator(types.SimpleNamespace(), types.SimpleNamespace(via="reach"))
         self.assertFalse(me.clock_over_peer())
 
+
 class RigMarkerWait(unittest.TestCase):
     """The rig's `marker` reply (wait_marker): an empty marker.log says how the marker ended."""
+
+    @classmethod
+    def setUpClass(cls):
+        if cls is RigMarkerWait:
+            _ensure_fork_pool()
+
 
     class Proc:
         def __init__(self, code):
@@ -1527,6 +2276,7 @@ class RigMarkerWait(unittest.TestCase):
             f.write(text)
         return path
 
+    @_fork_case("RigMarkerWait")
     def test_origin_click_point_and_geometry(self):
         log = self.log_with("marker: starting pid 7\nmarker-origin 0,50 click-at 704,66\n"
                             "marker: stream width 3840.0 px, cell 32.0 pt, display (1920.0, 1080.0)\n")
@@ -1535,6 +2285,7 @@ class RigMarkerWait(unittest.TestCase):
         self.assertEqual(reply["at"], [704, 66])
         self.assertIn("stream width", reply["geometry"])
 
+    @_fork_case("RigMarkerWait")
     def test_a_silent_trap_reads_as_the_signal_not_nothing(self):
         log = self.log_with("")
         start = vs.time.time()
@@ -1544,20 +2295,29 @@ class RigMarkerWait(unittest.TestCase):
         self.assertIn("killed by SIGTRAP", reply["error"])
         self.assertEqual(reply["exit"], -5)
 
+    @_fork_case("RigMarkerWait")
     def test_a_refusal_keeps_its_last_line(self):
         log = self.log_with("marker: no display (NSScreen.screens is empty: ...)\n")
         reply = vs.wait_marker(self.Proc(3), log, seconds=10)
         self.assertIn("exit 3", reply["error"])
         self.assertIn("no display", reply["log"])
 
+    @_fork_case("RigMarkerWait")
     def test_a_hang_says_still_running(self):
         log = self.log_with("marker: starting pid 7\n")
         reply = vs.wait_marker(self.Proc(None), log, seconds=0.1, step=0.02)
         self.assertIn("still running after 0.1 s", reply["error"])
 
+
 class LocalnetProbe(unittest.TestCase):
     """macOS Local Network privacy refuses a launchd step's UDP to the LAN at once (Errno 65); the
     pair job checks both Macs before any leg instead of failing every leg the same way."""
+
+    @classmethod
+    def setUpClass(cls):
+        if cls is LocalnetProbe:
+            _ensure_fork_pool()
+
 
     def sock(self, err=None):
         sent = []
@@ -1575,6 +2335,7 @@ class LocalnetProbe(unittest.TestCase):
                 pass
         return S, sent
 
+    @_fork_case("LocalnetProbe")
     def test_ehostunreach_is_denied_and_names_the_fix(self):
         import errno
         factory, _ = self.sock(OSError(errno.EHOSTUNREACH, "No route to host"))
@@ -1582,12 +2343,14 @@ class LocalnetProbe(unittest.TestCase):
         self.assertEqual(r["localnet"], "denied")
         self.assertIn("CmuxScreenEvalLauncher", r["fix"])
 
+    @_fork_case("LocalnetProbe")
     def test_a_send_that_goes_out_is_ok(self):
         factory, sent = self.sock()
         self.assertEqual(vs.localnet_probe("172.20.21.199", sock_factory=factory),
                          {"localnet": "ok", "to": "172.20.21.199"})
         self.assertEqual(sent[0], ("172.20.21.199", 9))
 
+    @_fork_case("LocalnetProbe")
     def test_another_error_is_unknown_not_denied(self):
         import errno
         factory, _ = self.sock(OSError(errno.ENETDOWN, "Network is down"))
@@ -1600,9 +2363,11 @@ class LocalnetProbe(unittest.TestCase):
         me = types.SimpleNamespace(a=types.SimpleNamespace(viewer="v", host="h", host_ip="172.20.21.199"),
                                    py="python3", me="screen-share-vs.py", viewer=viewer, synthetic=False,
                                    log=logged.append, rig=lambda req: {"ok": True, "localnet": host_reply})
+        me.viewer_lan_ip = lambda: vs.Orchestrator.viewer_lan_ip(me)
         vs.Orchestrator.localnet_check(me)
         return logged
 
+    @_fork_case("LocalnetProbe")
     def test_a_denied_viewer_stops_the_run_before_any_leg(self):
         denied = json.dumps({"localnet": "denied", "to": "172.20.21.199"})
         with self.assertRaises(SystemExit) as cm:
@@ -1610,19 +2375,26 @@ class LocalnetProbe(unittest.TestCase):
         self.assertIn("viewer Mac (v)", str(cm.exception))
         self.assertIn("Local Network", str(cm.exception))
 
+    @_fork_case("LocalnetProbe")
     def test_both_ok_logs_and_goes_on(self):
         logged = self.check(json.dumps({"localnet": "ok"}), {"localnet": "ok"})
         self.assertEqual(logged[0]["localnet"]["viewer"]["localnet"], "ok")
         self.assertEqual(logged[0]["localnet"]["host"]["localnet"], "ok")
 
+    @_fork_case("LocalnetProbe")
     def test_an_older_peer_without_the_probe_is_unknown_not_a_stop(self):
-        import types
         me_viewer_err = "not json"
         logged = self.check(me_viewer_err, {"localnet": "ok"})
         self.assertEqual(logged[0]["localnet"]["viewer"]["localnet"], "unknown")
 
 
 class ClipboardLeg(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is ClipboardLeg:
+            _ensure_fork_pool()
+
+    @_fork_case("ClipboardLeg")
     def test_clip_echo_answers_each_probe_once_and_never_its_own_echo(self):
         board, writes = ["cmux-vs-clip-41-abc-0"], []
 
@@ -1646,6 +2418,7 @@ class ClipboardLeg(unittest.TestCase):
         # An unreadable pasteboard does nothing.
         self.assertIsNone(vs.clip_echo_step(lambda: None, write, "x"))
 
+    @_fork_case("ClipboardLeg")
     def test_bench_input_clipboard_takes_no_aim(self):
         self.assertEqual(vs.bench_input("clipboard", 30, (10, 20)), "--input clipboard --samples 30")
 
@@ -1654,6 +2427,12 @@ class PeerServeFirstContact(unittest.TestCase):
     """2026-11-27: six pair halves served `peer-serve: listening ... for 3600 s`, no host ever dialed, and each
     held an exclusive Mac until the controller's 45 min silent limit. peer-serve now gives up (exit 3) when no
     accepted request arrives in --first-contact-s, and a contacted serve keeps its hold."""
+
+    @classmethod
+    def setUpClass(cls):
+        if cls is PeerServeFirstContact:
+            _ensure_fork_pool()
+
 
     def serve(self, first_contact_s, poke=None):
         token = "ab" * 32
@@ -1682,11 +2461,13 @@ class PeerServeFirstContact(unittest.TestCase):
                 vs.localnet_probe = orig
             return code, out.getvalue()
 
+    @_fork_case("PeerServeFirstContact")
     def test_no_contact_gives_up(self):
         code, out = self.serve(1)
         self.assertEqual(code, 3)
         self.assertIn("no peer connected in 1 s", out)
 
+    @_fork_case("PeerServeFirstContact")
     def test_contact_keeps_serving_until_done(self):
         import time
         import urllib.request
@@ -1710,21 +2491,74 @@ class PeerServeFirstContact(unittest.TestCase):
 
 
 class HostEnv(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is HostEnv:
+            _ensure_fork_pool()
+
+    @_fork_case("HostEnv")
     def test_power_hint_is_allowed_as_0_or_1(self):
         self.assertEqual(vs.checked_env(["CMUX_RD_VT_POWER_EFFICIENT=0"]), {"CMUX_RD_VT_POWER_EFFICIENT": "0"})
         self.assertEqual(vs.checked_env(["CMUX_RD_VT_POWER_EFFICIENT=1"]), {"CMUX_RD_VT_POWER_EFFICIENT": "1"})
         with self.assertRaises(ValueError):
             vs.checked_env(["CMUX_RD_VT_POWER_EFFICIENT=2"])
 
+    @_fork_case("HostEnv")
     def test_other_names_are_refused(self):
         with self.assertRaises(ValueError):
             vs.checked_env(["CMUX_RD_TIMING_LOG=/tmp/x"])
+
+    @_fork_case("HostEnv")
+    def test_ultra_max_qp_speed_and_quality_are_allowed(self):
+        for ok in ("CMUX_RD_VT_ULTRA_MAX_QP=8", "CMUX_RD_VT_ULTRA_SPEED=0", "CMUX_RD_VT_ULTRA_QUALITY=1.0",
+                   "CMUX_RD_VT_ULTRA_QUALITY=0.75"):
+            k, v = ok.split("=")
+            self.assertEqual(vs.checked_env([ok]), {k: v})
+        for bad in ("CMUX_RD_VT_ULTRA_MAX_QP=0", "CMUX_RD_VT_ULTRA_SPEED=2", "CMUX_RD_VT_ULTRA_QUALITY=1.5",
+                    "CMUX_RD_VT_ULTRA_QUALITY=x"):
+            with self.assertRaises(ValueError):
+                vs.checked_env([bad])
+
+    @_fork_case("HostEnv")
+    def test_ultra_spend_is_allowed(self):
+        self.assertEqual(vs.checked_env(["CMUX_RD_VT_ULTRA_SPEND=off"]), {"CMUX_RD_VT_ULTRA_SPEND": "off"})
+        with self.assertRaises(ValueError):
+            vs.checked_env(["CMUX_RD_VT_ULTRA_SPEND=0"])
+
+    @_fork_case("HostEnv")
+    def test_ultra_guard_and_min_qp_are_allowed(self):
+        self.assertEqual(vs.checked_env(["CMUX_RD_VT_ULTRA_GUARD=off"]), {"CMUX_RD_VT_ULTRA_GUARD": "off"})
+        self.assertEqual(vs.checked_env(["CMUX_RD_VT_ULTRA_MIN_QP=51"]), {"CMUX_RD_VT_ULTRA_MIN_QP": "51"})
+        for bad in ("CMUX_RD_VT_ULTRA_GUARD=1", "CMUX_RD_VT_ULTRA_MIN_QP=52", "CMUX_RD_VT_ULTRA_MIN_QP=0"):
+            with self.assertRaises(ValueError):
+                vs.checked_env([bad])
+
+    @_fork_case("HostEnv")
+    def test_every_host_env_the_pair_script_passes_is_allowed(self):
+        # The pair script and this allowlist are edited apart: a name in one and not the other only
+        # failed on a fleet Mac, after the build (ultra-guard, 2026-12-09).
+        root = os.path.dirname(os.path.abspath(__file__))
+        while root != "/" and not os.path.exists(os.path.join(root, "scripts/measure/screen-share-vs-pair.sh")):
+            root = os.path.dirname(root)
+        pair = os.path.join(root, "scripts/measure/screen-share-vs-pair.sh")
+        if not os.path.exists(pair):
+            self.skipTest("screen-share-vs-pair.sh not in this checkout")
+        names = set(re.findall(r'--host-env "?(CMUX_[A-Z0-9_]+)=', open(pair).read()))
+        self.assertTrue(names)
+        self.assertEqual(sorted(names - set(vs.HOST_ENV)), [])
 
 
 class ReachAdmissionTest(unittest.TestCase):
     """A plain reach call's bound adds the driver host's fan-out admission (REACH_ADMIT_S): on 2026-11-29
     every clock probe of the rate leg, parked behind its own clock-serve on the driver host, timed out at 80 s."""
 
+    @classmethod
+    def setUpClass(cls):
+        if cls is ReachAdmissionTest:
+            _ensure_fork_pool()
+
+
+    @_fork_case("ReachAdmissionTest")
     def test_reach_run_bound_adds_admission(self):
         seen = {}
 
@@ -1743,6 +2577,7 @@ class ReachAdmissionTest(unittest.TestCase):
         finally:
             vs.subprocess.run = real
 
+    @_fork_case("ReachAdmissionTest")
     def test_readline_admission_only_before_first_line(self):
         import queue
         import time
@@ -1755,5 +2590,50 @@ class ReachAdmissionTest(unittest.TestCase):
         self.assertLess(time.time() - started, 0.3)
 
 
+_FORK_CLASSES.update({"BudgetTable": BudgetTable, "Compare": Compare, "FrameScore": FrameScore, "RfbLeg": RfbLeg, "RfbViewerLeg": RfbViewerLeg, "TailnetHostIpTests": TailnetHostIpTests, "ClockServeStartFailure": ClockServeStartFailure, "RootQuoting": RootQuoting, "BudgetInputTests": BudgetInputTests, "SpoolTests": SpoolTests, "AppViewerArgs": AppViewerArgs, "AppViewerHelpers": AppViewerHelpers, "AppViewerRun": AppViewerRun, "PresentedSourceLabel": PresentedSourceLabel, "ClockRetryTest": ClockRetryTest, "ClipboardTrialTest": ClipboardTrialTest, "DriftingClockTest": DriftingClockTest, "HostTestLossTest": HostTestLossTest, "HostEnvTest": HostEnvTest, "RemoteRunStdin": RemoteRunStdin, "PeerRoute": PeerRoute, "LocalMac": LocalMac, "MarkerPresent": MarkerPresent, "ClockProbeDeadline": ClockProbeDeadline, "ClockOverPeerTcp": ClockOverPeerTcp, "RigMarkerWait": RigMarkerWait, "LocalnetProbe": LocalnetProbe, "ClipboardLeg": ClipboardLeg, "PeerServeFirstContact": PeerServeFirstContact, "HostEnv": HostEnv, "ReachAdmissionTest": ReachAdmissionTest})
+
+
 if __name__ == "__main__":
     unittest.main()
+
+
+class RemotePutVerifiesSizeTest(unittest.TestCase):
+    """The relay once dropped stdin (12-11): the harness landed as a 0-byte file and the run died
+    later in the clock probe. put lands a copy only at its full size and retries a short one."""
+
+
+    def put_with(self, drop_first):
+        vs = load_vs()
+        r = vs.Remote("local-mac", "local")
+        calls = []
+        real = r.argv
+
+        def argv(cmd):
+            calls.append(cmd)
+            if len(calls) <= drop_first:
+                return ["/bin/bash", "-c", f"exec < /dev/null; {cmd}"]
+            return real(cmd)
+        r.argv = argv
+        vs.time.sleep = lambda s: None
+        with tempfile.TemporaryDirectory() as d:
+            src, dst = os.path.join(d, "src.py"), os.path.join(d, "sub", "dst.py")
+            with open(src, "wb") as f:
+                f.write(b"x" * 5000)
+            try:
+                r.put(src, dst)
+            except RuntimeError as e:
+                self.assertEqual(os.listdir(os.path.dirname(dst)), [])
+                return calls, None, str(e)
+            with open(dst, "rb") as f:
+                return calls, f.read(), None
+
+    def test_short_copy_retries_then_lands(self):
+        calls, got, err = self.put_with(drop_first=1)
+        self.assertIsNone(err)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(got, b"x" * 5000)
+
+    def test_always_short_raises_and_leaves_no_file(self):
+        calls, got, err = self.put_with(drop_first=3)
+        self.assertEqual(len(calls), 3)
+        self.assertIn("short copy: 0 of 5000 bytes", err)

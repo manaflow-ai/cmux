@@ -4,7 +4,8 @@
 // catalog actions, the palette's paths.
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "../../../ui/Button";
-import { useSettingsState, useStore } from "../context";
+import { deepEqual, useSettingsSelector, useStore } from "../context";
+import type { HostLists } from "../ops";
 import { settingsFileName } from "../format";
 import { rowsByKey } from "../schema";
 import { Icon } from "../icons";
@@ -61,6 +62,7 @@ const folderName = (id: string) => id.slice(FOLDER_PREFIX.length).split("/").fil
 /** How long the pointer or keyboard focus rests on a tile before the window shows it: sweeping
  * or tabbing across the grid previews nothing, so it fetches no full-size art. */
 const PREVIEW_DWELL_MS = 150;
+const EMPTY_BACKDROPS: NonNullable<HostLists["backdrops"]> = [];
 
 /** A tile's thumbnail; when the app answers none (a picture that is gone), an empty framed box
  * in place of the webview's broken-image mark. */
@@ -83,8 +85,27 @@ export function Backdrops({ focus = null, workspace = null }: { focus?: string |
   // It stands in for the credit tooltip as VoiceOver's description; the credit stays the pointer's
   // tooltip, and a video's title already names the wallpaper.
   const describe = useId();
-  const state = useSettingsState();
-  const { host, rows } = state;
+  const backdrops = useSettingsSelector((state) => state.host?.backdrops ?? EMPTY_BACKDROPS, deepEqual);
+  const { readable, appCurrent, memoryRaw, placementRow, recentsRaw, light, dark, schedule, dynamic, location } =
+    useSettingsSelector((state) => {
+      const read = (key: string) => {
+        const row = state.rows.get(key);
+        return (row?.value ?? row?.default ?? null) as unknown;
+      };
+      const background = state.rows.get(BACKGROUND_KEY);
+      return {
+        readable: state.readable,
+        appCurrent: ((background?.value ?? background?.default) as string | undefined) ?? "none",
+        memoryRaw: state.rows.get(MEMORY_KEY)?.value,
+        placementRow: state.rows.get(PLACEMENT_KEY)?.value,
+        recentsRaw: state.rows.get(RECENTS_KEY)?.value,
+        light: (read(LIGHT_KEY) as string | null) ?? null,
+        dark: (read(DARK_KEY) as string | null) ?? null,
+        schedule: (read(SCHEDULE_KEY) as Record<string, string> | null) ?? null,
+        dynamic: (read(DYNAMIC_KEY) as string | null) ?? "appearance",
+        location: (read(LOCATION_KEY) as string | null) ?? null,
+      };
+    }, deepEqual);
   const [browsing, setBrowsing] = useState(false);
   const [linking, setLinking] = useState(false);
   // What the person's own images take, and their folder (Shuffle Your Images is `folder:` it).
@@ -115,7 +136,6 @@ export function Backdrops({ focus = null, workspace = null }: { focus?: string |
     tile.focus({ preventScroll: true });
     revealing.current = false;
   };
-  const backdrops = host?.backdrops ?? [];
   const cancelDwell = () => {
     if (dwell.current !== null) clearTimeout(dwell.current);
     dwell.current = null;
@@ -146,7 +166,7 @@ export function Backdrops({ focus = null, workspace = null }: { focus?: string |
   endOnLeave.current = endPreview;
   useEffect(() => () => endOnLeave.current(), []);
   // What the person's own images take, read again whenever their number changes.
-  const ownCount = (host?.backdrops ?? []).filter((choice) => choice.collection === YOURS).length;
+  const ownCount = backdrops.filter((choice) => choice.collection === YOURS).length;
   useEffect(() => {
     if (ownCount === 0) return setUsage(null);
     let live = true;
@@ -172,12 +192,10 @@ export function Backdrops({ focus = null, workspace = null }: { focus?: string |
   // switching modes never loses Rotate's folder or Off's picture, in a new Settings page or after a
   // restart too. Picture to picture writes nothing, nor does only opening the page.
   const scheme = useWindowColorScheme();
-  const background = rows.get(BACKGROUND_KEY);
-  const appCurrent = ((background?.value ?? background?.default) as string | undefined) ?? "none";
-  const memory = readMemory(rows.get(MEMORY_KEY)?.value);
+  const memory = readMemory(memoryRaw);
   const seen = useRef<string | null>(null);
   useEffect(() => {
-    if (!state.readable) return;
+    if (!readable) return;
     const left = seen.current;
     seen.current = appCurrent;
     if (left === null || left === appCurrent) return;
@@ -186,14 +204,13 @@ export function Backdrops({ focus = null, workspace = null }: { focus?: string |
     const next = rememberBackground(memory, left);
     if (next) void store.set(MEMORY_KEY, memoryValue(next));
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- runs on a background change; memory is read as it is then
-  }, [appCurrent, state.readable]);
+  }, [appCurrent, readable]);
   if (backdrops.length === 0) return null;
   const current = own ? (own.value ?? FOLLOW_ID) : appCurrent;
   // A workspace's tint is over its picture: with its own No wallpaper there is nothing for Opacity
   // over Art to change. A workspace that follows may still show a picture the page does not see
   // (a window's own, `appearance.set scope=window`), so it keeps the slider.
   const ownPicture = own !== null && own.value !== "none";
-  const placementRow = rows.get(PLACEMENT_KEY)?.value;
   const opacity = rowsByKey.get(BACKGROUND_OPACITY_KEY);
   const material = rowsByKey.get(MATERIAL_KEY);
   const rotation = rowsByKey.get(ROTATION_KEY);
@@ -205,25 +222,18 @@ export function Backdrops({ focus = null, workspace = null }: { focus?: string |
   const otherFolder = !own && shownFolder !== null && shownFolder !== yours ? shownFolder : null;
   const shuffles = current === DAILY_ID || current.startsWith(FOLDER_PREFIX);
   // Switch Automatically reads the app's keys; a workspace's own background is one picture.
-  const read = (key: string) => {
-    const row = rows.get(key);
-    return (row?.value ?? row?.default ?? null) as unknown;
-  };
   const switchValues: WallpaperValues = {
     background: appCurrent,
-    light: (read(LIGHT_KEY) as string | null) ?? null,
-    dark: (read(DARK_KEY) as string | null) ?? null,
-    schedule: (read(SCHEDULE_KEY) as Record<string, string> | null) ?? null,
-    dynamic: (read(DYNAMIC_KEY) as string | null) ?? "appearance",
+    light,
+    dark,
+    schedule,
+    dynamic,
     memory,
   };
   // The picture the window shows, so its place: Light & Dark previews and places the side drawn now
   // (the window's light or dark), keyed as the app keys it (placementKey: a dynamic wallpaper's file).
   // None: no picture, the desktop's own (not previewed here), a shuffle or a mode.
-  const shownPicture =
-    !own && current === FOLLOW_APPEARANCE
-      ? ((read(scheme === "dark" ? DARK_KEY : LIGHT_KEY) as string | null) ?? "none")
-      : current;
+  const shownPicture = !own && current === FOLLOW_APPEARANCE ? ((scheme === "dark" ? dark : light) ?? "none") : current;
   const placementID = isFixed(shownPicture) && shownPicture !== DESKTOP_ID ? placementKey(shownPicture) : null;
   // A slot holds one picture that stays: the shuffles and macOS wallpapers still downloading are not one.
   const pictures = [
@@ -288,7 +298,7 @@ export function Backdrops({ focus = null, workspace = null }: { focus?: string |
         /* tooltip-allow: what a click on a cloud tile does, or the credit the one-line tile drops */ title={
           pending ? t("settingsWindow.backdropPicker.downloadInSystemSettings") : credit
         }
-        ref={focus === BACKGROUND_KEY && current === id && state.readable && workspaceRead ? revealTile : undefined}
+        ref={focus === BACKGROUND_KEY && current === id && readable && workspaceRead ? revealTile : undefined}
         onClick={() => void (pending ? store.openWallpaperSettings() : choose(id))}
         onPointerEnter={pending ? undefined : () => preview(id, PREVIEW_DWELL_MS)}
         onPointerLeave={pending ? undefined : endPreview}
@@ -352,13 +362,13 @@ export function Backdrops({ focus = null, workspace = null }: { focus?: string |
       {/* The backgrounds shown before, one click each (the app's, so All Workspaces only). */}
       {!own && (
         <RecentBackgrounds
-          tiles={recentTiles(rows.get(RECENTS_KEY)?.value, appCurrent, backdrops, {
+          tiles={recentTiles(recentsRaw, appCurrent, backdrops, {
             shuffle: t("settingsWindow.backdropPicker.shufflePaintings"),
             none: t("settingsWindow.backdropPicker.none"),
             appearance: t("settingsWindow.wallpaperSwitch.appearance"),
             schedule: t("settingsWindow.wallpaperSwitch.schedule"),
           })}
-          disabled={!state.readable}
+          disabled={!readable}
           onChoose={chooseRecent}
         />
       )}
@@ -458,7 +468,7 @@ export function Backdrops({ focus = null, workspace = null }: { focus?: string |
         <BackgroundPlacementPreview
           src={`backdrop/${encodeURIComponent(encodeURIComponent(shownPicture))}`}
           value={readPlacements(placementRow)[placementID] ?? CENTERED_FILL}
-          disabled={!state.readable}
+          disabled={!readable}
           onPlace={(next) => {
             const value = placementsValue(placementRow, placementID, next);
             void (value === null ? store.reset(PLACEMENT_KEY) : store.set(PLACEMENT_KEY, value));
@@ -470,9 +480,9 @@ export function Backdrops({ focus = null, workspace = null }: { focus?: string |
         <WallpaperSwitch
           values={switchValues}
           choices={pictures}
-          location={(read(LOCATION_KEY) as string | null) ?? null}
+          location={location}
           yoursFolder={usage?.folder ?? null}
-          disabled={!state.readable}
+          disabled={!readable}
           onWrite={(writes, label) =>
             store.trackAppearance(
               WALLPAPER_KEYS,
@@ -565,17 +575,17 @@ export function Backdrops({ focus = null, workspace = null }: { focus?: string |
 }
 
 export function TerminalInfo() {
-  const { host } = useSettingsState();
-  if (!host?.terminal) return null;
+  const terminal = useSettingsSelector((state) => state.host?.terminal ?? null, deepEqual);
+  if (!terminal) return null;
   return (
     <section className="group" data-card="terminal">
       <div className="rows">
         <ActionRow title={t("settingsWindow.ghosttyConfig")} help="">
-          <span className="row-help selectable">{host.terminal.ghostty_config}</span>
+          <span className="row-help selectable">{terminal.ghostty_config}</span>
         </ActionRow>
         <ActionRow title={t("settingsWindow.shellIntegration")} help="">
           <span className="row-help selectable">
-            {host.terminal.shell_integration ?? t("settingsWindow.shellIntegrationUnknown")}
+            {terminal.shell_integration ?? t("settingsWindow.shellIntegrationUnknown")}
           </span>
         </ActionRow>
       </div>
@@ -585,17 +595,41 @@ export function TerminalInfo() {
 
 export function AdvancedInfo() {
   const store = useStore();
-  const { host, problems } = useSettingsState();
+  const { settingsFile, fileName, problems } = useSettingsSelector(
+    (state) => ({
+      settingsFile: state.host?.settings_file ?? null,
+      fileName: settingsFileName(state.host),
+      problems: state.problems,
+    }),
+    deepEqual,
+  );
   return (
     <>
-      {host?.settings_file && (
+      {settingsFile && (
         <section className="group" data-card="advanced">
           <h3 className="group-title">Configuration</h3>
           <div className="rows">
+            {/* One row: the file's path, Show in Finder and Open (Leo 2026-12-08: the separate Open
+                cmux-next.json card merged in). */}
             <ActionRow title={t("settingsWindow.settingsFile")} help="">
-              <span className="row-help selectable">{host.settings_file}</span>
-              <Button type="button" className="button" onClick={() => store.revealSettingsFile()}>
+              <span className="row-help selectable" data-settings-file="">
+                {settingsFile}
+              </span>
+              <Button
+                type="button"
+                className="button"
+                data-settings-file-action="reveal"
+                onClick={() => store.revealSettingsFile()}
+              >
                 {t("settingsWindow.showInFinder")}
+              </Button>
+              <Button
+                type="button"
+                className="button"
+                data-settings-file-action="open"
+                onClick={() => store.openNative("cmuxJSON")}
+              >
+                {t("settingsPage.settingsFile.open")}
               </Button>
             </ActionRow>
           </div>
@@ -603,11 +637,11 @@ export function AdvancedInfo() {
       )}
       {problems.length > 0 && (
         <section className="group" data-card="problems">
-          <h3 className="group-title">{t("settingsWindow.problems", settingsFileName(host))}</h3>
+          <h3 className="group-title">{t("settingsWindow.problems", fileName)}</h3>
           <div className="rows">
             {problems.map((problem, index) => (
               <div className="row selectable" key={`${problem.path}-${index}`} data-problem="">
-                <div className="row-title">{problem.path || settingsFileName(host)}</div>
+                <div className="row-title">{problem.path || fileName}</div>
                 <div className="row-help">{problem.message}</div>
               </div>
             ))}

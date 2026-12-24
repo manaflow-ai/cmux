@@ -82,18 +82,25 @@ struct SignedHelperStagingTests {
         #expect(staging.destination(for: source).lastPathComponent == "cmux NIGHTLY Helper.app")
     }
 
-    @Test func oneFolderPerChannelNotPerBuild() {
+    @Test func theChannelAppKeepsItsFolderAndEveryOtherBuildGetsItsOwn() {
         let home = URL(fileURLWithPath: "/Users/me", isDirectory: true)
         let helper = "/Users/me/Library/Application Support/cmux-next/helper/"
-        // Every DEV tag shares the DEV helper's folder.
-        for app in ["com.cmuxterm.app.debug", "com.cmuxterm.app.debug.my-tag", "com.cmuxterm.app.debug.pr.50535"] {
-            #expect(SignedHelperStaging.screenSharing(bundleID: app, home: home).folder.path == helper + "com.cmuxterm.app.debug.screen-sharing")
+        let dev = helper + "com.cmuxterm.app.debug.screen-sharing"
+        // The untagged DEV app keeps the DEV helper's folder; a tagged one gets its own inside it.
+        #expect(SignedHelperStaging.screenSharing(bundleID: "com.cmuxterm.app.debug", home: home).folder.path == dev)
+        for app in ["com.cmuxterm.app.debug.my-tag", "com.cmuxterm.app.debug.pr.50535"] {
+            #expect(SignedHelperStaging.screenSharing(bundleID: app, home: home).folder.path == dev + "/" + app)
         }
         #expect(SignedHelperStaging.screenSharing(bundleID: "com.cmuxterm.app", home: home).folder.path == helper + "com.cmuxterm.app.screen-sharing")
-        // A NIGHTLY side build carries NIGHTLY's helper: the helper's own id names the folder.
+        // A NIGHTLY side build carries NIGHTLY's helper id, in its own folder: the two never take
+        // turns replacing one copy.
         let side = SignedHelperStaging.screenSharing(bundleID: "com.cmuxterm.app.nightly.side-glass-f7de48",
                                                      helperBundleID: "com.cmuxterm.app.nightly.screen-sharing", home: home)
-        #expect(side.folder.path == helper + "com.cmuxterm.app.nightly.screen-sharing")
+        #expect(side.folder.path == helper + "com.cmuxterm.app.nightly.screen-sharing/com.cmuxterm.app.nightly.side-glass-f7de48")
+        let nightly = SignedHelperStaging.screenSharing(bundleID: "com.cmuxterm.app.nightly",
+                                                        helperBundleID: "com.cmuxterm.app.nightly.screen-sharing", home: home)
+        #expect(nightly.folder.path == helper + "com.cmuxterm.app.nightly.screen-sharing")
+        #expect(side.folder.path != nightly.folder.path)
         // An id that would make a path falls back to the channel's.
         let odd = SignedHelperStaging.screenSharing(bundleID: "com.cmuxterm.app.nightly", helperBundleID: "../x", home: home)
         #expect(odd.folder.path == helper + "com.cmuxterm.app.nightly.screen-sharing")
@@ -265,5 +272,47 @@ struct SignedHelperStagingTests {
         close(held)
         #expect(await staged.value != nil)
         #expect(await counter.copies == 1)
+    }
+
+    @Test func gatekeeperPrewarmRunsOnlyOnFreshVerifiedCopiesBeforeSwap() async throws {
+        let home = try Self.home()
+        defer { try? FileManager.default.removeItem(at: home) }
+        actor Recorder {
+            var scanned: [URL] = []
+            func record(_ url: URL) { scanned.append(url) }
+        }
+        let recorder = Recorder()
+        let base = SignedHelperStaging.screenSharing(bundleID: "com.cmuxterm.app.test", home: home)
+        let destination = base.destination(for: home.appending(path: "v1/cmux TEST Helper.app"))
+        var operations = Self.operations()
+        operations.scan = { copy in
+            // Must run on the verified staging copy before it is swapped into destination.
+            #expect(copy.path != destination.path)
+            #expect(!FileManager.default.fileExists(atPath: destination.path))
+            await recorder.record(copy)
+        }
+        let staging = Self.staging(home: home, operations: operations)
+        let source = home.appending(path: "v1/cmux TEST Helper.app")
+        try Self.bundle(at: source, body: "one")
+
+        // First stage copies, verifies, pre-warms Gatekeeper, then swaps in.
+        #expect(await staging.stage(source) == destination)
+        #expect(await recorder.scanned.count == 1)
+
+        // Reusing an already-matching copy does not re-scan.
+        #expect(await staging.stage(source) == destination)
+        #expect(await recorder.scanned.count == 1)
+
+        // A copy that fails signature verification is never scanned.
+        var badOps = Self.operations()
+        badOps.verify = { _, _ in false }
+        badOps.scan = { await recorder.record($0) }
+        let badHome = try Self.home()
+        defer { try? FileManager.default.removeItem(at: badHome) }
+        let badSource = badHome.appending(path: "v1/cmux TEST Helper.app")
+        try Self.bundle(at: badSource, body: "bad")
+        let badStaging = Self.staging(home: badHome, operations: badOps)
+        #expect(await badStaging.stage(badSource) == nil)
+        #expect(await recorder.scanned.count == 1)
     }
 }

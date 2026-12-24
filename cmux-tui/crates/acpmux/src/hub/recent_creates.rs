@@ -14,7 +14,7 @@ const KEEP: std::time::Duration = std::time::Duration::from_secs(600);
 const MAX: usize = 256;
 
 #[derive(Default)]
-pub(crate) struct RecentCreates(std::sync::Mutex<Vec<Entry>>);
+pub(crate) struct RecentCreates(std::sync::Mutex<std::collections::VecDeque<Entry>>);
 
 struct Entry {
     host: String,
@@ -28,9 +28,9 @@ impl RecentCreates {
         let mut list = self.0.lock().unwrap_or_else(|e| e.into_inner());
         list.retain(|e| e.at.elapsed() < KEEP && e.id != id);
         if list.len() >= MAX {
-            list.remove(0);
+            list.pop_front();
         }
-        list.push(Entry {
+        list.push_back(Entry {
             host: host.to_owned(),
             id: id.to_owned(),
             name: name.map(str::to_owned),
@@ -76,7 +76,11 @@ impl Hub {
         self.apply_peer_notice_rows(
             host,
             peer.generation,
-            crate::peer::PeerNotice::SessionChanged { session, kind: "created".into(), seq: 0 },
+            crate::peer::PeerNotice::SessionChanged {
+                session: std::sync::Arc::new(session),
+                kind: "created".into(),
+                seq: 0,
+            },
         );
     }
 

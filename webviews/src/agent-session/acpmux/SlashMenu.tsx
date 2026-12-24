@@ -1,3 +1,4 @@
+import { observeElementsResize } from "../../ui/sharedResizeObserver";
 import React, { useLayoutEffect, useRef, useState } from "react";
 import { useEscapingList } from "../../ui/popupHost";
 import { Listbox } from "../../ui/Listbox";
@@ -5,6 +6,7 @@ import { useComposerListBox } from "./backdropLayerModel";
 import { BoltIcon } from "./BoltIcon";
 import { COMPOSER_LABELS } from "./composerModel";
 import { useT } from "./i18n";
+import { useToolMentionTiles } from "./toolMentionTileStore";
 import { Icon } from "./icons/Icon";
 import { shownName, type SlashCommand, type SlashMatch, isFastCommand } from "./slashCommands";
 import {
@@ -46,6 +48,7 @@ export function SlashMenu({
   onPick(command: SlashCommand): void;
 }) {
   const t = useT();
+  useToolMentionTiles();
   const list = useRef<HTMLDivElement>(null);
   // Above the composer's box, or past the window's edge when the pane has no room there (cx-6k6cg).
   // The list draws out of the box (backdropLayer.tsx): the box is what it stands beside.
@@ -78,12 +81,8 @@ export function SlashMenu({
       }
     };
     measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
     const row = node.querySelector<HTMLElement>(".acpmux-slash-row");
-    if (row) observer.observe(row);
-    return () => observer.disconnect();
+    return observeElementsResize([node, row], measure);
   }, [virtual, matches.length]);
 
   useLayoutEffect(() => {

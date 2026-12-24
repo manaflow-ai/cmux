@@ -1,6 +1,6 @@
-import CmuxVNC
-import Foundation
-import QuartzCore
+public import CmuxVNC
+public import Foundation
+public import QuartzCore
 
 /// Opt-in per-update and per-input timings, one JSON line each, appended to
 /// a file (default Documents/perf.log; pull it with `devicectl device copy from`).

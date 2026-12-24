@@ -4,7 +4,7 @@ import Testing
 
 /// The sidebar profile menu opens straight into actions when signed out (no redundant "Default"
 /// profile header), keeps New Workspace and New Window, groups Settings… / Cloud /
-/// Appearance › / Help › (with Check for Updates… tucked inside Help), and puts Switch Team ›
+/// Appearance › / Send Feedback / Help › / Check for Updates…, and puts Switch Team ›
 /// above destructive red Sign Out at the bottom when signed in.
 @MainActor
 struct ProfileMenuBuilderTests {
@@ -21,17 +21,44 @@ struct ProfileMenuBuilderTests {
         #expect(!menu.items.contains { $0.title == "Default" || $0.title == "Profiles" })
     }
 
-    /// Check for Updates… is tucked inside Help › rather than taking a top-level slot.
-    @Test func checkForUpdatesLivesInsideHelpSubmenu() throws {
+    @Test func setupLeadsHelpInBothSidebarMenus() throws {
         let registry = ActionRegistry.standard()
-        registry.bind("openSettings") {}
-        registry.bind("palette.checkForUpdates") {}
+        for id: ActionID in ["openSettings", "home.showSetup", "help.documentation"] { registry.bind(id) {} }
+        let builder = ProfileMenuBuilder(registry: registry)
+        for menu in [builder.make(profile: ProfileMenuProfile(name: "Default")), builder.makeAccount(who: ["Sample User"])] {
+            let help = try #require(menu.items.first { $0.identifier?.rawValue == "profileMenu.help" }?.submenu)
+            #expect(help.items.map { $0.identifier?.rawValue } == ["cmux.action.home.showSetup", "cmux.action.help.documentation"])
+        }
+    }
+
+    /// Check for Updates… is a top-level row right under Help › (https://github.com/manaflow-ai/cmux/issues/82854), not
+    /// tucked inside Help: one click from the footer, running the app menu's own updater action.
+    @Test func checkForUpdatesIsATopLevelRowUnderHelp() throws {
+        let registry = ActionRegistry.standard()
+        for id: ActionID in ["openSettings", "help.documentation", "palette.checkForUpdates"] { registry.bind(id) {} }
         let menu = ProfileMenuBuilder(registry: registry).make(profile: ProfileMenuProfile(name: "Default"))
+        let index = try #require(menu.items.firstIndex { $0.identifier?.rawValue == "cmux.action.palette.checkForUpdates" })
+        let updates = menu.items[index]
+        #expect(updates.title == "Check for Updates…")
+        #expect(updates.image != nil)
+        #expect(updates.submenu == nil)
+        #expect(ActionRegistry.menuRun(of: updates)?.id == "palette.checkForUpdates")
+        #expect(menu.items[index - 1].identifier?.rawValue == "profileMenu.help")
+        let help = try #require(menu.items[index - 1].submenu)
+        #expect(!help.items.contains { $0.identifier?.rawValue == "cmux.action.palette.checkForUpdates" })
+    }
+
+    /// The account menu (`sidebar.profileMenu.style: "account"`) keeps app rows out of its top level: Check for
+    /// Updates… stays inside its Help ›.
+    @Test func accountMenuKeepsCheckForUpdatesInsideHelp() throws {
+        let registry = ActionRegistry.standard()
+        for id: ActionID in ["accounts.show", "openSettings", "help.documentation", "palette.checkForUpdates"] {
+            registry.bind(id) {}
+        }
+        let menu = ProfileMenuBuilder(registry: registry).makeAccount(who: ["Sample User", "user@example.com"])
         #expect(!menu.items.contains { $0.identifier?.rawValue == "cmux.action.palette.checkForUpdates" })
         let help = try #require(menu.items.first { $0.identifier?.rawValue == "profileMenu.help" }?.submenu)
-        let updates = try #require(help.items.first { $0.identifier?.rawValue == "cmux.action.palette.checkForUpdates" })
-        #expect(updates.title == "Check for Updates…")
-        #expect(updates.representedObject as? String == "palette.checkForUpdates")
+        #expect(help.items.contains { $0.identifier?.rawValue == "cmux.action.palette.checkForUpdates" })
     }
 
     /// One settings area (David Beyer, 2026-11-20: "Personalization and Settings are redundant"): the menu has no
@@ -68,26 +95,42 @@ struct ProfileMenuBuilderTests {
         #expect(!menu.items.contains { $0.identifier?.rawValue == "profileMenu.currentProfile" })
     }
 
-    /// Cloud sits alongside Settings… when available, and drops out when unavailable. Usage is not a row, also in a
-    /// build that can open it. Redundant Extensions and History rows stay out of the default bottom-left menu.
-    @Test func cloudShowsWhenAvailableAndUsageAndRedundantRowsStayOut() throws {
+    /// Sign In stays a single plain row in the default profile menu.
+    @Test func signInHasNoSubtitle() throws {
         let registry = ActionRegistry.standard()
-        for id: ActionID in ["openSettings", "chief.openUsage", "palette.checkForUpdates", "palette.openCloudPane",
+        registry.bind("openSettings") {}
+        registry.bind("palette.auth.signIn") {}
+        let menu = ProfileMenuBuilder(registry: registry).make(profile: ProfileMenuProfile(name: "Default"))
+        ProfileMenuBuilder(registry: registry).addAccountRows(to: menu, who: nil)
+        let signIn = try #require(menu.items.first { $0.identifier?.rawValue == "cmux.action.palette.auth.signIn" })
+        if #available(macOS 14.4, *) { #expect(signIn.subtitle == nil) }
+        #expect(!menu.items.contains { $0.identifier?.rawValue == "profileMenu.signInBackend" })
+    }
+
+    /// Cloud sits alongside Settings… when available. Usage is not in the menu (#77827, #86137) even where an action
+    /// named `usage.open` is bound; redundant Extensions and History rows stay out of the default bottom-left menu.
+    @Test func cloudShowsWhenAvailableUsageAndRedundantRowsStayOut() throws {
+        let registry = ActionRegistry.standard()
+        for id: ActionID in ["openSettings", "palette.checkForUpdates", "palette.openCloudPane",
                              "browser.extensions.manage", "history.show"] { registry.bind(id) {} }
+        Self.registerUsage(registry)
         let menu = ProfileMenuBuilder(registry: registry).make(profile: ProfileMenuProfile(name: "Default"))
         let ids = menu.items.compactMap { $0.identifier?.rawValue }
         let settings = try #require(ids.firstIndex(of: "cmux.action.openSettings"))
         #expect(ids[settings + 1] == "cmux.action.palette.openCloudPane")
+        #expect(!ids.contains("cmux.action.usage.open"))
         #expect(!ids.contains("cmux.action.chief.openUsage"))
-        #expect(!menu.items.contains { ["Extensions", "History", "Usage"].contains($0.title) })
+        #expect(!menu.items.contains { ["Usage", "Extensions", "History"].contains($0.title) })
+    }
 
-        registry.bindUnavailable("palette.openCloudPane", reason: "No Cloud")
-        let without = ProfileMenuBuilder(registry: registry).make(profile: ProfileMenuProfile(name: "Default"))
-        #expect(!without.items.contains { $0.identifier?.rawValue == "cmux.action.palette.openCloudPane" })
+    /// Registers a `usage.open` action (the catalog has none since #86137), so the tests prove the menu still leaves it out.
+    static func registerUsage(_ registry: ActionRegistry) {
+        if registry.bind("usage.open", invoke: { _ in }) { return }
+        registry.register(Action(id: "usage.open", title: "Usage & Billing") {})
     }
 
     /// The signed-in menu stays concise: person row (opens Settings > Accounts), New Workspace (⌘N) and
-    /// New Window (⇧⌘N), Settings… / Cloud / Appearance › / Send Feedback / Help › (with Check for Updates…), then
+    /// New Window (⇧⌘N), Settings… / Cloud / Appearance › / Send Feedback / Help › / Check for Updates…, then
     /// Switch Team › above destructive red Sign Out.
     @Test func theSignedInMenuIsShortLikeCodex() throws {
         let menu = Self.signedInMenu()
@@ -95,7 +138,7 @@ struct ProfileMenuBuilderTests {
         #expect(outline == [
             "Sample User", "|",
             "New Workspace", "New Window", "|",
-            "Settings…", "Cloud", "Appearance", "Send Feedback", "Help", "|",
+            "Settings…", "Cloud", "Appearance", "Send Feedback", "Help", "Check for Updates…", "|",
             "Switch Team", "Sign Out",
         ])
         #expect(menu.items.first?.identifier?.rawValue == "profileMenu.person")
@@ -104,12 +147,12 @@ struct ProfileMenuBuilderTests {
         #expect(appearance.items.filter { $0.state == .on }.count == 1)
         let help = try #require(menu.items.first { $0.identifier?.rawValue == "profileMenu.help" }?.submenu)
         #expect(help.items.contains { $0.identifier?.rawValue == "cmux.action.help.documentation" })
-        #expect(help.items.contains { $0.identifier?.rawValue == "cmux.action.palette.checkForUpdates" })
+        #expect(!help.items.contains { $0.identifier?.rawValue == "cmux.action.palette.checkForUpdates" })
         let signOut = try #require(menu.items.last)
         #expect(signOut.identifier?.rawValue == "cmux.action.palette.auth.signOut")
         #expect(signOut.attributedTitle?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor == .systemRed)
-        for gone in ["Usage", "Extensions", "History", "Show Chief",
-                     "Bookmarks", "Downloads", "Developers", "New Tab", "Incognito Window", "Default", "Check for Updates…"] {
+        for gone in ["Usage", "Extensions", "History", "Show Chief", "Show Chief Pet", "Hide Chief Pet",
+                     "Bookmarks", "Downloads", "Developers", "New Tab", "Incognito Window", "Default"] {
             #expect(!outline.contains(gone), "\(gone) is still in the top-level account menu")
         }
         // Every non-separator top-level row carries an icon or avatar (no phantom left indents).
@@ -192,7 +235,7 @@ struct ProfileMenuBuilderTests {
     private static func signedInMenu() -> NSMenu {
         let registry = ActionRegistry.standard()
         let ids: [ActionID] = ["home.openChief", "palette.toggleSetting", "palette.openCloudPane", "openSettings",
-                               "chief.openUsage", "palette.checkForUpdates", "accounts.show", "billing.openPortal",
+                               "palette.checkForUpdates", "accounts.show", "billing.openPortal",
                                "accounts.createTeam", "openTeamPicker", "palette.auth.signOut",
                                "appearance.mode.system", "appearance.mode.light", "appearance.mode.dark",
                                "help.documentation", "palette.searchShortcuts", "updates.whatsNew", "sendFeedback",
@@ -200,6 +243,7 @@ struct ProfileMenuBuilderTests {
                                "browser.extensions.webStore", "browser.extensions.loadUnpacked", "history.show",
                                "recentlyClosed", "history.reopen", "history.clear"]
         for id in ids { registry.bind(id) {} }
+        registerUsage(registry)
         registry.argumentSuggestions = { source in
             guard source == ActionSuggestions.cloudTeams else { return [] }
             return [ActionEnumCase(value: "cmux", title: "cmux", subtitle: "Team", symbol: "person.2"),

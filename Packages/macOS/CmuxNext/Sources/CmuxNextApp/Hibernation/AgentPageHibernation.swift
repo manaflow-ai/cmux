@@ -250,7 +250,7 @@ final class AgentPageHibernation: HiddenChatPagesHost {
         let scoped = tabs.views.entries.first(where: { $0.value === view })?.key ?? storageScoped
         let stored = tabs.resolvedKey(scoped)
         if let session = view.model.sessionId { tabs.sessions[stored] = session }
-        tabs.wakeStates[stored] = wake.flatMap { $0.isEmpty ? nil : $0 }
+        tabs.wakeStates[stored] = AgentPaneWakeState.preservingSubagent(wake, from: view.model)
         tabs.views[stored] = nil
         tabs.retirer.retire(view)
         tabs.stopCustomizationWhenUnused()
@@ -318,7 +318,7 @@ extension AgentPageHibernation: RendererPackingHost {
             return "in use"
         }
         if let session = page.model.sessionId { tabs.sessions[stored] = session }
-        tabs.wakeStates[stored] = wake.flatMap { $0.isEmpty ? nil : $0 }
+        tabs.wakeStates[stored] = AgentPaneWakeState.preservingSubagent(wake, from: page.model)
         guard reshow(scoped.key, { tabs.views[stored] = nil; tabs.retirer.retire(page) }) else {
             tabs.wakeStates[stored] = nil
             tabs.launchImages.drop(slot)
@@ -361,6 +361,7 @@ extension AgentPageHibernation {
         guard !chatRenderers.isEmpty else { return }
         recycleRunning = true
         defer { recycleRunning = false }
+        let beforeRenderers = chatRenderers
         for renderer in chatRenderers.sorted() {
             guard let sample = await ChromiumHelperProcess.renderer(client: renderer),
                   recycleState.isDue(renderer: renderer, resident: sample.resident, now: .now, live: chatRenderers) else { continue }
@@ -368,10 +369,11 @@ extension AgentPageHibernation {
             switch CEFChatRendererRecycle.decide(recycleClassify(pages, tabs: tabs, agentPages: agentPages), personIdle: recyclePersonIdle, shuttingDown: recycleShuttingDown) {
             case .skip(let why):
                 logger.info("chat renderer \(renderer) at \(sample.resident >> 20) MB not recycled: \(why, privacy: .public)")
+                if !CEFChatRendererRecycle.isPerRendererSkip(why) { return }
             case .recycle(let release, let show):
-                await recycleRenderer(renderer: renderer, pid: sample.pid, before: sample.resident, release: release, show: show, tabs: tabs, agentPages: agentPages)
+                await recycleRenderer(renderer: renderer, pid: sample.pid, before: sample.resident, release: release, show: show, tabs: tabs, agentPages: agentPages, beforeRenderers: beforeRenderers)
+                return
             }
-            return
         }
     }
 
@@ -407,7 +409,7 @@ extension AgentPageHibernation {
     private static func recycleBrowserID(of view: AgentPaneView) -> Int32? { (view.chromiumPage as? CEFPageChromiumPage)?.tab.browserID }
 
     private func recycleRenderer(renderer: Int32, pid: Int32, before: Int, release: [String], show: [String],
-                         tabs: AgentTabStore, agentPages: AgentPageHibernation) async {
+                         tabs: AgentTabStore, agentPages: AgentPageHibernation, beforeRenderers: Set<Int32>) async {
         // 1. Capture every chat; one kept ends the recycle.
         var captured: [(key: String, page: AgentPaneView, wake: AgentPaneWakeState?, frame: CGImage?, size: NSSize)] = []
         var kept: String?
@@ -468,13 +470,14 @@ extension AgentPageHibernation {
         // 4. The fresh renderer's size once its chats drew.
         let shownCount = panes.count
         recycleSettle.schedule(after: Self.recycleSettleDelay) { @MainActor [weak self] in
-            await self?.recycleSettled(before: before, released: released, shown: shownCount, exited: exited)
+            await self?.recycleSettled(before: before, released: released, shown: shownCount, exited: exited, beforeRenderers: beforeRenderers)
         }
     }
 
-    private func recycleSettled(before: Int, released: Int, shown: Int, exited: Bool) async {
-        guard let cef = recycleServices?.cache.cef,
-              let renderer = cef.rendererPages.first(where: { $0.origin == CEFChatRendererRecycle.chatOrigin })?.rendererClients.first,
+    private func recycleSettled(before: Int, released: Int, shown: Int, exited: Bool, beforeRenderers: Set<Int32>) async {
+        guard let cef = recycleServices?.cache.cef else { return }
+        let liveChat = cef.rendererPages.filter { $0.origin == CEFChatRendererRecycle.chatOrigin }.compactMap(\.rendererClients.first)
+        guard let renderer = CEFChatRendererRecycle.settledRenderer(live: liveChat, before: beforeRenderers),
               let sample = await ChromiumHelperProcess.renderer(client: renderer) else {
             return logger.notice("chat renderer recycled before=\(before >> 20) MB after=none released=\(released) shown=\(shown) exited=\(exited)")
         }

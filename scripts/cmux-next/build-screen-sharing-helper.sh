@@ -28,7 +28,11 @@ Environment:
 USAGE
 }
 
-build_allowed() { [[ -n "${CI:-}${GITHUB_ACTIONS:-}${CMUX_FLEET_BUILD_TAG:-}${NX_JOB_ID:-}" ]]; }
+# A machine that carries the no-local-builds marker (an interactive Mac) takes no fleet-tag build: only CI there.
+no_local_builds() { [[ -e "${CMUX_NO_LOCAL_BUILDS_FILE:-$HOME/.config/cmux/no-local-builds}" ]]; }
+# CMUX_NEXT_SCREEN_HELPER_BUILD=1: a warm slot's build (scripts/cmux-next/loop.py build_env) of a change to the helper's
+# own crates, so the DEV app carries the change's own helper, not the installed NIGHTLY's. Only this script reads it.
+build_allowed() { [[ -n "${CI:-}${GITHUB_ACTIONS:-}${NX_JOB_ID:-}" ]] || { [[ -n "${CMUX_FLEET_BUILD_TAG:-}${CMUX_NEXT_SCREEN_HELPER_BUILD:-}" ]] && ! no_local_builds; }; }
 cached_only=0
 print_path=0
 print_key=0
@@ -69,15 +73,40 @@ keyed=("${inputs[@]}" "${stub_inputs[@]}")
 size_profile=(CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 CARGO_PROFILE_RELEASE_DEBUG=0)
 features="link computer-use"
 key_material="${size_profile[*]} features=$features"$'\n'
-for input in "${keyed[@]}"; do
-  key_material+="$(git -C "$repo_root" rev-parse "HEAD:$input" 2>/dev/null || echo "missing:$input")"$'\n'
-done
+# Batch all 17 HEAD:<input> lookups into one git cat-file --batch-check fork
+# instead of 17 sequential git rev-parse forks (byte-identical key_material).
+idx=0
+while IFS= read -r oid_line; do
+  input="${keyed[$idx]}"
+  idx=$((idx + 1))
+  case "$oid_line" in
+    *" missing"|*" ambiguous"|"missing"|"") key_material+="missing:$input"$'\n' ;;
+    *) key_material+="$oid_line"$'\n' ;;
+  esac
+done < <(
+  printf 'HEAD:%s\n' "${keyed[@]}" | git -C "$repo_root" cat-file --batch-check='%(objectname)' 2>/dev/null ||
+  printf 'missing\n%.0s' "${keyed[@]}"
+)
 key_material+="$(git -C "$repo_root" diff HEAD -- "${keyed[@]}" 2>/dev/null || true)"
 # Untracked files by content, not only by name: editing a new, uncommitted module must change the key.
+untracked_files=()
 while IFS= read -r untracked; do
   [[ -n "$untracked" ]] || continue
-  key_material+="$untracked $(git -C "$repo_root" hash-object -- "$untracked" 2>/dev/null || echo unreadable)"$'\n'
+  untracked_files+=("$untracked")
 done < <(git -C "$repo_root" ls-files --others --exclude-standard -- "${keyed[@]}" 2>/dev/null || true)
+if (( ${#untracked_files[@]} > 0 )); then
+  uidx=0
+  if hashed_untracked="$(printf '%s\n' "${untracked_files[@]}" | git -C "$repo_root" hash-object --stdin-paths 2>/dev/null)"; then
+    while IFS= read -r uhash; do
+      key_material+="${untracked_files[$uidx]} $uhash"$'\n'
+      uidx=$((uidx + 1))
+    done < <(printf '%s\n' "$hashed_untracked")
+  else
+    for untracked in "${untracked_files[@]}"; do
+      key_material+="$untracked $(git -C "$repo_root" hash-object -- "$untracked" 2>/dev/null || echo unreadable)"$'\n'
+    done
+  fi
+fi
 # shasum on a Mac; sha256sum where perl's shasum is missing (a Linux runner reading --print-key).
 if command -v shasum >/dev/null 2>&1; then sha256() { shasum -a 256; }; else sha256() { sha256sum; }; fi
 source_key="$(printf '%s' "$key_material" | sha256 | cut -c1-16)"
@@ -108,9 +137,19 @@ cache_bin="$cache_dir/cmux-screen-sharing"
 copy_output() {
   [[ -n "$output" && "$output" != "$cache_bin" ]] || return 0
   mkdir -p "$(dirname "$output")"
-  cp -f "$cache_bin" "$output"
-  cp -f "$cache_bin.ref" "$output.ref" 2>/dev/null || true
-  chmod 755 "$output"
+  if ! { [[ -f "$output" && -x "$output" && ! -L "$output" ]] && cmp -s "$cache_bin" "$output"; }; then
+    rm -f "$output"
+    cp -c "$cache_bin" "$output" 2>/dev/null || cp -f "$cache_bin" "$output"
+    chmod 755 "$output"
+  fi
+  if [[ -f "$cache_bin.ref" ]]; then
+    if [[ ! -f "$output.ref" || -L "$output.ref" ]] || ! cmp -s "$cache_bin.ref" "$output.ref"; then
+      rm -f "$output.ref"
+      cp -f "$cache_bin.ref" "$output.ref"
+    fi
+  else
+    rm -f "$output.ref"
+  fi
 }
 
 if [[ -x "$cache_bin" ]]; then
@@ -139,12 +178,44 @@ source "$repo_root/scripts/lib/rust-targets.sh"
 # is incremental. Cargo locks it.
 build_root="${CMUX_NEXT_SCREEN_HELPER_TARGET_DIR:-$crate/target/screen-sharing-helper-app}"
 mkdir -p "$build_root" "$cache_dir"
-slices=()
-for target in "${rust_targets[@]}"; do
+build_screen_target() {
+  local target="$1" target_dir="$2"
   echo "==> building the Screen Sharing helper ($source_key, $target)"
-  (cd "$crate" && env "${size_profile[@]}" CARGO_TARGET_DIR="$build_root" cargo build --locked --release \
+  if [[ -f "$repo_root/scripts/cmux-next/lib/rust-cache-env.sh" ]]; then
+    # shellcheck source=lib/rust-cache-env.sh
+    source "$repo_root/scripts/cmux-next/lib/rust-cache-env.sh"
+    cmux_next_rust_cache_env
+  fi
+  mkdir -p "$target_dir"
+  (cd "$crate" && env "${size_profile[@]}" CARGO_TARGET_DIR="$target_dir" cargo build --locked --release \
     --no-default-features --features "$features" --bin cmux-rd --target "$target")
-  slice="$build_root/$target/release/cmux-rd"
+}
+
+target_dirs=()
+for target in "${rust_targets[@]}"; do
+  if [[ ${#rust_targets[@]} -gt 1 ]]; then
+    target_dirs+=("$build_root/$target")
+  else
+    target_dirs+=("$build_root")
+  fi
+done
+if [[ ${#rust_targets[@]} -eq 1 ]]; then
+  build_screen_target "${rust_targets[0]}" "${target_dirs[0]}"
+else
+  build_pids=()
+  for i in "${!rust_targets[@]}"; do
+    build_screen_target "${rust_targets[$i]}" "${target_dirs[$i]}" &
+    build_pids+=("$!")
+  done
+  build_status=0
+  for pid in "${build_pids[@]}"; do
+    wait "$pid" || build_status=1
+  done
+  (( build_status == 0 )) || exit 1
+fi
+slices=()
+for i in "${!rust_targets[@]}"; do
+  slice="${target_dirs[$i]}/${rust_targets[$i]}/release/cmux-rd"
   [[ -x "$slice" ]] || { echo "error: cargo did not produce $slice" >&2; exit 1; }
   slices+=("$slice")
 done
@@ -154,7 +225,9 @@ rm -f "$staged"
 if [[ ${#slices[@]} -eq 1 ]]; then cp "${slices[0]}" "$staged"; else lipo -create "${slices[@]}" -output "$staged"; fi
 chmod 755 "$staged"
 mv -f "$staged" "$cache_bin"
+bin_sha="$(sha256 < "$cache_bin" | awk '{print $1}')"
+[[ -n "$bin_sha" ]] || { echo "error: failed to compute sha256 for $cache_bin" >&2; exit 1; }
 printf '%s\n' "key=$source_key" "commit=$(git -C "$repo_root" rev-parse HEAD 2>/dev/null || true)" "archs=$archs" \
-  "sha256=$(shasum -a 256 "$cache_bin" | awk '{print $1}')" > "$cache_bin.ref"
+  "sha256=$bin_sha" > "$cache_bin.ref"
 copy_output
 if [[ "$print_path" -eq 1 ]]; then printf '%s\n' "$cache_bin"; else echo "Screen Sharing helper built at $cache_bin"; fi

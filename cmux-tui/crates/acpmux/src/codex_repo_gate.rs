@@ -191,8 +191,8 @@ pub fn wanted(
 fn filling(cwd: &Path) -> bool {
     #[cfg(unix)]
     {
-        use cmux_git::sync_barrier::{Probe, probe};
-        matches!(probe(cwd), Ok(Probe::HeadReady | Probe::Syncing))
+        use cmux_git::sync_barrier::{BarrierState, observe};
+        matches!(observe(cwd), Ok(BarrierState::HeadReady | BarrierState::Syncing))
     }
     #[cfg(not(unix))]
     {
@@ -223,7 +223,11 @@ pub(crate) fn supported(program: &str, cwd: &Path, env: &[(String, Option<String
     }
     let answer = crate::harness_health::probe::installed_version(&path.to_string_lossy())
         .is_ok_and(|v| at_least(&v, MIN_VERSION));
-    VERSIONS.lock().unwrap_or_else(|e| e.into_inner()).insert(key, answer);
+    let mut guard = VERSIONS.lock().unwrap_or_else(|e| e.into_inner());
+    if !guard.contains_key(&key) && guard.len() >= 64 {
+        guard.clear();
+    }
+    guard.insert(key, answer);
     answer
 }
 

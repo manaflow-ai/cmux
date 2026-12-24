@@ -4,7 +4,8 @@
 // metrics (12px on 20px lines), so its height is final as it grows; when it closes, Pierre renders
 // it once underneath, and the highlighted card fades in over the plain one only after Pierre has
 // painted its lines. Same metrics, so nothing moves; only the colors arrive.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { observeRootAttributes } from "../../../ui/rootAttributeObserver";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { CodeBlock } from "./CodeBlock";
 import { CodeHeader } from "./CodeHeader";
 import { codeHeaderClass, useCodeHeaderLook } from "./codeHeaderModel";
@@ -62,6 +63,55 @@ export function PlainCode({
 /// The same visible lines serve the lazy chunk and the worker wait. Pierre treats a final newline
 /// as the end of the last line, not an extra empty row. In a box that scrolls them (a read's peek,
 /// FileResultCard.tsx), `lineWindow` names the lines in its view, and two spacers stand for the rest.
+/// Completed chunks of 32 lines keep their exact `text` substring while a streaming code block
+/// appends to its tail, so React skips reconciling every finished line chunk on each token with
+/// zero extra DOM wrapper elements.
+const CODE_CHUNK_LINES = 32;
+
+const PlainCodeChunk = memo(function PlainCodeChunk({ text, baseIndex }: { text: string; baseIndex: number }) {
+  const lines = useMemo(() => text.split("\n"), [text]);
+  return (
+    <>
+      {lines.slice(0, CODE_CHUNK_LINES).map((line, i) => (
+        <div key={baseIndex + i} className="cv-code-plain__line">
+          {line || "​"}
+        </div>
+      ))}
+    </>
+  );
+});
+
+/// Splits `source` into frozen `CODE_CHUNK_LINES`-line chunk strings plus one active tail string.
+/// Each completed chunk's exact substring stays byte-identical as newer lines stream below it,
+/// so `PlainCodeChunk` (`React.memo`) skips every finished chunk in O(lines / 32) comparisons.
+function splitCodeChunks(source: string): { text: string; baseIndex: number }[] {
+  const chunks: { text: string; baseIndex: number }[] = [];
+  let start = 0;
+  let baseIndex = 0;
+  let lineCount = 0;
+  let pos = 0;
+  while (pos <= source.length) {
+    const nl = source.indexOf("\n", pos);
+    if (nl < 0) {
+      chunks.push({ text: source.slice(start), baseIndex });
+      break;
+    }
+    lineCount += 1;
+    if (lineCount === CODE_CHUNK_LINES) {
+      chunks.push({ text: source.slice(start, nl), baseIndex });
+      start = nl + 1;
+      baseIndex += CODE_CHUNK_LINES;
+      lineCount = 0;
+      if (start === source.length) {
+        chunks.push({ text: "", baseIndex });
+        break;
+      }
+    }
+    pos = nl + 1;
+  }
+  return chunks;
+}
+
 export function PlainCodeLines({
   code,
   trimTrailingLine = true,
@@ -73,16 +123,15 @@ export function PlainCodeLines({
   wrap?: boolean;
   lineWindow?: LineWindow;
 }) {
-  const lines = useMemo(
-    () => (trimTrailingLine ? code.replace(/\n$/, "") : code).split("\n"),
-    [code, trimTrailingLine],
-  );
+  const trimmed = useMemo(() => (trimTrailingLine ? code.replace(/\n$/, "") : code), [code, trimTrailingLine]);
+  const lines = useMemo(() => (lineWindow ? trimmed.split("\n") : undefined), [trimmed, lineWindow]);
+  const chunks = useMemo(() => (lineWindow ? undefined : splitCodeChunks(trimmed)), [trimmed, lineWindow]);
   // Read off the window once: `ref={lineWindow.top}` makes the compiler treat `lineWindow` as a ref.
   const top = lineWindow?.top;
   const bottom = lineWindow?.bottom;
   const setsize = lineWindow?.setsize;
   const from = lineWindow?.from ?? 0;
-  const drawn = lineWindow ? lines.slice(from, lineWindow.to) : lines;
+  const drawn = lineWindow && lines ? lines.slice(from, lineWindow.to) : undefined;
   return (
     <pre
       className="cv-code-plain selectable"
@@ -91,17 +140,21 @@ export function PlainCodeLines({
       {lineWindow && (
         <div ref={top} className="cv-line-spacer" aria-hidden="true" style={{ height: lineWindow.before }} />
       )}
-      {drawn.map((line, index) => (
-        <div
-          key={from + index}
-          className="cv-code-plain__line"
-          role={setsize ? "listitem" : undefined}
-          aria-posinset={setsize ? from + index + 1 : undefined}
-          aria-setsize={setsize}
-        >
-          {line || "​"}
-        </div>
-      ))}
+      {drawn
+        ? drawn.map((line, index) => (
+            <div
+              key={from + index}
+              className="cv-code-plain__line"
+              role={setsize ? "listitem" : undefined}
+              aria-posinset={setsize ? from + index + 1 : undefined}
+              aria-setsize={setsize}
+            >
+              {line || "​"}
+            </div>
+          ))
+        : chunks!.map((chunk) => (
+            <PlainCodeChunk key={chunk.baseIndex} text={chunk.text} baseIndex={chunk.baseIndex} />
+          ))}
       {lineWindow && (
         <div ref={bottom} className="cv-line-spacer" aria-hidden="true" style={{ height: lineWindow.after }} />
       )}
@@ -163,13 +216,10 @@ function CodeHandoffFade({ code, lang, actions, artifactIdentity, artifactRevisi
   // its animationend event. Finish when the setting turns off mid-fade (the root's
   // data-agent-motion changes), so the plain card does not stay mounted under the highlighted one.
   useEffect(() => {
-    if (stage !== "fading" || typeof MutationObserver === "undefined") return;
-    const root = document.documentElement;
-    const observer = new MutationObserver(() => {
+    if (stage !== "fading") return;
+    return observeRootAttributes(document, ["data-agent-motion"], () => {
       if (isAgentMotionOff()) setStage("done");
     });
-    observer.observe(root, { attributes: true, attributeFilter: ["data-agent-motion"] });
-    return () => observer.disconnect();
   }, [stage]);
   return (
     <div ref={ref} className={`cv-code-handoff is-${stage}`}>

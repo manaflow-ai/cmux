@@ -1,5 +1,40 @@
 use super::*;
 
+#[test]
+fn broker_streams_classify_before_the_circuit_opens() {
+    use crate::hub_carrier::{CircuitLane, CircuitService};
+    let broker = CircuitService::LaneGhBroker;
+    let lane = |first: &[u8]| CircuitLane::of(broker).for_stream(broker, first);
+    assert_eq!(lane(b""), CircuitLane::Cheap);
+    assert_eq!(lane(b"{\"op\":\"ping\",\"check_push\":false}\n"), CircuitLane::Cheap);
+    assert_eq!(lane(b"{\"op\":\"call\",\"tool\":\"now_keys\"}\n"), CircuitLane::Cheap);
+    assert_eq!(lane(b"{\"op\":\"fleet_git_pipe\"}\nPACK"), CircuitLane::Bulk);
+    assert_eq!(lane(br#"{"op":"call","tool":"fetch"}"#), CircuitLane::Bulk);
+    assert_eq!(lane(br#"{"op":"call","tool":"push"}"#), CircuitLane::Bulk);
+    assert_eq!(lane(br#"{"op":"unknown"}"#), CircuitLane::Bulk);
+    assert_eq!(lane(br#"{"op":"cal"#), CircuitLane::Bulk);
+    assert!(!CircuitLane::Bulk.can_borrow_cheap(broker));
+    assert!(CircuitLane::Bulk.can_borrow_cheap(CircuitService::TransferSource));
+    assert_eq!(
+        CircuitLane::Cheap.for_stream(CircuitService::Acpmux, b"opaque"),
+        CircuitLane::Cheap
+    );
+}
+
+#[test]
+fn broker_streams_ping_can_open_during_a_stalled_git_dial() {
+    use crate::hub_carrier::{CircuitLane, CircuitService, mux::KeptCircuits};
+    let circuits = KeptCircuits::default();
+    let broker = CircuitService::LaneGhBroker;
+    let slot =
+        |early: &[u8]| circuits.slot("peer", CircuitLane::of(broker).for_stream(broker, early));
+    let git = slot(br#"{"op":"fleet_git_pipe"}"#);
+    let _opening = git.try_lock().expect("the git dial owns its circuit");
+    assert!(slot(br#"{"op":"call","tool":"fetch"}"#).try_lock().is_err());
+    assert!(slot(br#"{"op":"ping"}"#).try_lock().is_ok());
+    assert!(slot(b"").try_lock().is_ok());
+}
+
 fn book() -> Vec<(String, String)> {
     vec![
         ("a".repeat(44), "gcp-agent-lane-10".to_owned()),
@@ -30,6 +65,18 @@ fn an_unlisted_twice_listed_or_odd_name_is_refused() {
 }
 
 #[test]
+fn a_refusal_says_which_key_and_whether_it_is_unlisted_or_listed_twice() {
+    let unlisted = admit(Some("/srv/broker.sock"), &book(), &"z".repeat(44)).unwrap_err();
+    assert!(unlisted.message.contains("zzzzzzzzzzzz..."), "{unlisted}");
+    assert!(unlisted.message.contains("in none of the book's 4 rows"), "{unlisted}");
+    let twice = admit(Some("/srv/broker.sock"), &book(), &"b".repeat(44)).unwrap_err();
+    assert!(twice.message.contains("listed as twice, twice-again"), "{twice}");
+    assert!(
+        twice.message.starts_with("the hub's address book does not name the dialing machine once")
+    );
+}
+
+#[test]
 fn a_relative_broker_socket_is_misconfigured() {
     let refused = admit(Some("broker.sock"), &book(), &"a".repeat(44)).unwrap_err();
     assert_eq!(refused.reason, "service.misconfigured");
@@ -39,22 +86,50 @@ fn a_relative_broker_socket_is_misconfigured() {
 
 fn small() -> Limits {
     Limits {
+        ping_slots: 2,
         cheap_slots: 4,
         bulk_slots: 2,
         caller_cheap_inflight: 4,
         caller_bulk_inflight: 2,
         caller_cheap_per_min: 100,
         caller_bulk_per_min: 100,
+        create_reserve: 1,
     }
+}
+
+/// A queued create jumps ahead of the machine's routine bulk calls: with every bulk slot held by
+/// state syncs and fetches, a `pr_create` still takes a reserved slot; a routine call does not,
+/// and a second create past the reserve is busy as before.
+#[test]
+fn a_create_takes_the_reserve_when_routine_calls_hold_every_bulk_slot() {
+    let budget = Budget::new(small());
+    let now = Instant::now();
+    let _s = budget.admit("m", "a", Cost::Bulk, now).unwrap();
+    let _f = budget.admit("m", "b", Cost::Bulk, now).unwrap();
+    assert_eq!(budget.admit("m", "c", Cost::Bulk, now).unwrap_err().why, Refused::MachineSlots);
+    let line = br#"{"op":"call","tool":"pr_create","repo":"a/b","lane":"c","args":{}}"#;
+    let got = classify(line);
+    assert!(got.create);
+    assert!(!classify(br#"{"op":"call","tool":"state_put","lane":"c"}"#).create);
+    let _c = budget.admit_call("m", "c", got.cost, None, got.create, now).unwrap();
+    assert_eq!(
+        budget.admit_call("m", "d", Cost::Bulk, None, true, now).unwrap_err().why,
+        Refused::MachineSlots
+    );
 }
 
 #[test]
 fn pings_and_reads_are_cheap_and_everything_else_is_bulk() {
+    assert_eq!(classify(br#"{"op":"ping","check_push":false}"#).cost, Cost::Ping);
+    assert_eq!(classify(br#"{"op":"ping","lane":"x"}"#).cost, Cost::Ping);
     let cheap = [
-        r#"{"op":"ping","check_push":false}"#,
         r#"{"op":"call","tool":"get","repo":"a/b","lane":"x","args":{}}"#,
         r#"{"op":"call","tool":"ci_status","lane":"x"}"#,
         r#"{"op":"call","tool":"ci_wait","lane":"x"}"#,
+        r#"{"op":"call","tool":"content_pause","lane":"x"}"#,
+        // Control reads that gate creates and key lookups never wait behind bulk calls.
+        r#"{"op":"call","tool":"content_pause","repo":"a/b","args":{}}"#,
+        r#"{"op":"call","tool":"now_keys","repo":"a/b","args":{}}"#,
     ];
     for line in cheap {
         assert_eq!(classify(line.as_bytes()).cost, Cost::Cheap, "{line}");
@@ -163,6 +238,27 @@ fn cheap_calls_have_slots_bulk_calls_cannot_take() {
     for _ in 0..4 {
         std::mem::forget(budget.admit("m", "l2", Cost::Cheap, now).unwrap());
     }
+}
+
+/// 2026-12-11: every ping the forwards sent got "busy: this lane already has its share
+/// of cheap calls running" while the lane's long reads held its cheap share, so the forward read
+/// the busy owner as down and failed over. A ping has slots of its own: with the lane's (and the
+/// machine's) cheap slots all held, a ping is admitted, and pings in turn never take a read's.
+#[test]
+fn a_ping_is_admitted_while_the_lanes_cheap_share_is_held() {
+    let budget = Budget::new(small());
+    let now = Instant::now();
+    let read = || budget.admit("m", "", Cost::Cheap, now);
+    let reads: Vec<_> = (0..4).map(|_| read().unwrap()).collect();
+    assert_eq!(read().unwrap_err().why, Refused::CallerInflight);
+    let p1 = budget.admit("m", "", Cost::Ping, now).unwrap();
+    let _p2 = budget.admit("m", "other", Cost::Ping, now).unwrap();
+    // A flood of pings is bounded by its own slots, and leaves the reads' alone.
+    assert_eq!(budget.admit("m", "x", Cost::Ping, now).unwrap_err().why, Refused::MachineSlots);
+    drop(reads);
+    assert!(read().is_ok());
+    drop(p1);
+    assert!(budget.admit("m", "x", Cost::Ping, now).is_ok());
 }
 
 #[test]
@@ -283,6 +379,33 @@ mod stream {
         assert_eq!(ask(&socket, &budget, &push("l2")).await.0["ok"], true);
     }
 
+    /// A caller whose side never ends (its process gone, its circuit dropped without a close)
+    /// gives its slot back once the broker has answered and closed: before, the stream and its
+    /// slot stayed for the daemon's life, and a machine's bulk slots all filled that way
+    /// (2026-12-10: "all of this machine's bulk slots are held" with no call at the broker).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_caller_that_never_closes_gives_its_slot_back_once_the_broker_answered() {
+        let dir = tempfile::tempdir().unwrap();
+        let (socket, release, _broker) = fake_broker(dir.path(), 2);
+        release.send(true).unwrap();
+        let budget = Budget::new(small());
+        let (mut client, server) = tokio::io::duplex(PIPE_BYTES);
+        tokio::spawn(serve(server, socket.to_path_buf(), "m".into(), budget.clone()));
+        client.write_all(format!("{}\n", push("l0")).as_bytes()).await.unwrap();
+        let mut answer = String::new();
+        BufReader::new(&mut client).read_line(&mut answer).await.unwrap();
+        assert!(answer.contains(r#""ok":true"#), "{answer}");
+        // `client` stays open: no close ever reaches the stream from the caller's side.
+        tokio::time::timeout(ANSWERED_GRACE + Duration::from_secs(3), async {
+            while budget.table.lock().unwrap().machines.get("m").map_or(0, |m| m.bulk) > 0 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the bulk slot was still held after the broker answered and closed");
+        drop(client);
+    }
+
     /// The number for the PR: a broker with 3 workers and bulk calls that hold them for
     /// 500 ms. Before (no cap on bulk streams) the ping waits behind them; after, bulk is
     /// held to 2 of the 3 workers, so the ping has one. Run with `--nocapture` to see it.
@@ -318,4 +441,24 @@ mod stream {
         assert!(before >= Duration::from_millis(300), "before {before:?}");
         assert!(after < Duration::from_millis(250), "after {after:?}");
     }
+}
+
+#[test]
+fn default_limits_fit_a_machine_running_dozens_of_lanes() {
+    // 2026-12-10: one Mac's lane-less gh calls and 32 lands shared 8 bulk slots and 3 per lane, so
+    // the create-pause ask queued behind them for good. The broker's own pools stay the authority.
+    let l = Limits::default();
+    assert!(l.bulk_slots >= 32 && l.caller_bulk_inflight >= 12 && l.caller_cheap_inflight >= 48);
+    let budget = Budget::new(l);
+    let now = Instant::now();
+    let held: Vec<_> = (0..12).map(|_| budget.admit("m", "", Cost::Bulk, now).unwrap()).collect();
+    assert_eq!(held.len(), 12);
+    // a pause ask is cheap: full bulk slots never refuse it
+    let ask = classify(br#"{"op":"call","tool":"content_pause"}"#);
+    assert!(budget.admit("m", &ask.lane, ask.cost, now).is_ok());
+}
+
+#[test]
+fn a_stream_hold_is_bounded_above_the_longest_call() {
+    assert!(STREAM_MAX_HOLD.as_secs() > 1805);
 }

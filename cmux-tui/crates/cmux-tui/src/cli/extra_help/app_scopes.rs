@@ -96,6 +96,9 @@ fn scope_text(args: &[String]) -> Option<String> {
         ["settings" | "config", ..] => return Some(format!("{}\n", messages.settings_usage)),
         ["live", ..] => return Some(format!("{}\n", messages.live.usage)),
         ["nightly", ..] => return Some(format!("{}\n", messages.nightly.usage)),
+        ["app", "perf", "compare" | "ab" | "sim", ..] => {
+            return Some(format!("{}\n", messages.perf.usage));
+        }
         ["app", "try", ..] => return Some(format!("{}\n", messages.app_try.usage)),
         ["app", "versions" | "use", ..] => return Some(format!("{}\n", messages.nightly.usage)),
         ["app", "web-pieces", ..] => {
@@ -131,6 +134,10 @@ fn app_usage(scope: &str, messages: &crate::localization::AppControlMessages) ->
         "ghostty" => GHOSTTY_HELP,
         "errors" => ERRORS_HELP,
         "team" => TEAM_HELP,
+        "helper" => {
+            let usage = super::super::app::HELPER_USAGE;
+            return Some(format!("{usage}\n{}\n", messages.helper_doctor_help));
+        }
         _ => return None,
     };
     Some(format!("{}\n", text.trim_end()))

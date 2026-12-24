@@ -1,4 +1,5 @@
-import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test as bunTest } from "bun:test";
+import { concurrentTest as test } from "./helpers/concurrent-test";
 
 declare const Bun: {
   readonly TOML: { parse(input: string): unknown };
@@ -137,7 +138,7 @@ const killAgentConfigGroup = (pid: number) => {
   }
   liveAgentConfigGroups.delete(pid);
 };
-afterEach(() => {
+afterAll(() => {
   for (const pid of [...liveAgentConfigGroups]) killAgentConfigGroup(pid);
 });
 
@@ -1921,7 +1922,9 @@ test "$daemon_pid" = fixture
       writeFileSync(held, '{"crossSessionInbound":"hold"}');
       const hooks = path.join(root, "hooks/settings.json");
       mkdirSync(path.dirname(hooks));
-      writeFileSync(hooks, '{"hooks":{"Stop":[]}}', { mode: 0o644 });
+      writeFileSync(hooks, '{"hooks":{"Stop":[]}}');
+      // writeFileSync's mode is masked by the runner's umask (027 on some pool runners gave 0o640): set it outright.
+      chmodSync(hooks, 0o644);
       const fresh = path.join(root, "fresh/.claude/settings.json");
       const result = await runChild("python3", ["-I", path.join(templateDir, "claude-onboarding.py"), "--settings-default", refused, held, hooks, fresh], { timeout: 10_000 });
       expect(result.status).toBe(0);
@@ -2029,41 +2032,37 @@ describe("model-plane env reaches provider creates", () => {
 // Compiled here with the local tic and queried like a guest program would.
 const hasNcurses = (await runChild("tic", ["-V"])).status === 0 && (await runChild("infocmp", ["-V"])).status === 0;
 describe("devbox terminfo overlay", () => {
-  let compiled: string | undefined;
-  beforeEach(() => {
-    compiled = mkdtempSync(path.join(tmpdir(), "cmux-terminfo-"));
-  });
-  afterEach(() => {
-    if (compiled) rmSync(compiled, { recursive: true, force: true });
-    compiled = undefined;
-  });
-  /** Queries the compiled overlay with tput and returns its raw output. */
-  const tput = async (term: string, ...args: string[]) => {
-    const result = await runChild("tput", ["-T", term, ...args], { env: { ...process.env, TERMINFO: compiled!, TERMINFO_DIRS: compiled! } });
-    expect({ term, args, status: result.status, stderr: result.stderr.toString() }).toMatchObject({ term, args, status: 0 });
-    return result.stdout;
-  };
-  /** Dumps a compiled overlay entry with infocmp. */
-  const infocmp = async (term: string) => {
-    const result = await runChild("infocmp", ["-x", "-A", compiled!, term]);
-    expect({ term, status: result.status, stderr: result.stderr.toString() }).toMatchObject({ term, status: 0 });
-    return result.stdout.toString();
-  };
-
-  (hasNcurses ? test : test.skip)("compiles with tic and serves cmux's capabilities under every exported name", async () => {
-    const tic = await runChild("tic", ["-x", "-o", compiled!, path.join(templateDir, "cmux-terminfo.src")]);
-    expect({ status: tic.status, stderr: tic.stderr.toString() }).toMatchObject({ status: 0 });
-    for (const term of ["xterm-ghostty", "ghostty", "xterm-256color"]) {
-      expect((await tput(term, "colors")).trim()).toBe("256");
-      const caps = await infocmp(term);
-      expect(caps).toMatch(/\bTc\b/);
-      expect(caps).toMatch(/\bSu\b/);
-      expect(caps).toMatch(/\bfullkbd\b/);
-      // Bright black is the indexed sequence, not SGR 90 (invisible ghost text).
-      expect(await tput(term, "setaf", "8")).toBe("\x1b[38;5;8m");
-      expect(await tput(term, "setab", "8")).toBe("\x1b[48;5;8m");
-      expect(await tput(term, "setaf", "7")).toBe("\x1b[37m");
-      expect(await tput(term, "setaf", "16")).toBe("\x1b[38;5;16m");
+  (hasNcurses ? test : bunTest.skip)("compiles with tic and serves cmux's capabilities under every exported name", async () => {
+    const compiled = mkdtempSync(path.join(tmpdir(), "cmux-terminfo-"));
+    /** Queries the compiled overlay with tput and returns its raw output. */
+    const tput = async (term: string, ...args: string[]) => {
+      const result = await runChild("tput", ["-T", term, ...args], { env: { ...process.env, TERMINFO: compiled, TERMINFO_DIRS: compiled } });
+      expect({ term, args, status: result.status, stderr: result.stderr.toString() }).toMatchObject({ term, args, status: 0 });
+      return result.stdout;
+    };
+    /** Dumps a compiled overlay entry with infocmp. */
+    const infocmp = async (term: string) => {
+      const result = await runChild("infocmp", ["-x", "-A", compiled, term]);
+      expect({ term, status: result.status, stderr: result.stderr.toString() }).toMatchObject({ term, status: 0 });
+      return result.stdout.toString();
+    };
+    try {
+      const tic = await runChild("tic", ["-x", "-o", compiled, path.join(templateDir, "cmux-terminfo.src")]);
+      expect({ status: tic.status, stderr: tic.stderr.toString() }).toMatchObject({ status: 0 });
+      for (const term of ["xterm-ghostty", "ghostty", "xterm-256color"]) {
+        expect((await tput(term, "colors")).trim()).toBe("256");
+        const caps = await infocmp(term);
+        expect(caps).toMatch(/\bTc\b/);
+        expect(caps).toMatch(/\bSu\b/);
+        expect(caps).toMatch(/\bfullkbd\b/);
+        // Bright black is the indexed sequence, not SGR 90 (invisible ghost text).
+        expect(await tput(term, "setaf", "8")).toBe("\x1b[38;5;8m");
+        expect(await tput(term, "setab", "8")).toBe("\x1b[48;5;8m");
+        expect(await tput(term, "setaf", "7")).toBe("\x1b[37m");
+        expect(await tput(term, "setaf", "16")).toBe("\x1b[38;5;16m");
+      }
+    } finally {
+      rmSync(compiled, { recursive: true, force: true });
     }
   });
 

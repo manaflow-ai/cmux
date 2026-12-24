@@ -56,6 +56,11 @@ struct CmuxMobileApp: App {
         if CommandLine.arguments.contains("-cmux-mobile-seed-projection-era") {
             TerminalOriginalReset.seedProjectionEraForTesting()
         }
+        // `-cmux-mobile-fresh-diagnostics-choice` (OnboardingDiagnosticsUITests): a phone that never answered
+        // Share diagnostics, so setup offers its page again.
+        if CommandLine.arguments.contains("-cmux-mobile-fresh-diagnostics-choice") {
+            DiagnosticsSharingMode.forgetChoiceForTesting()
+        }
         #endif
         // Projection-era terminal choices give way to the original terminal, once.
         TerminalOriginalReset.runIfDue()
@@ -83,6 +88,8 @@ struct CmuxMobileApp: App {
         DevSwitches.prepareAtLaunch()
         // The live performance dashboard's sampler (`perf.dashboard` switch; off does nothing).
         PerfDashboardSampler.shared.startIfRequested()
+        // Each Mac's Workspaces list loads, phase by phase, in the container (verify/workspaces-list-speed.md).
+        ListLoadReceipt.start()
         #endif
         // No audio messages while voice is hidden (UnfinishedFeature.voice, off in Release): Chief's
         // composers draw no record button. Read after the switches above, before any composer exists.
@@ -133,6 +140,8 @@ struct CmuxMobileApp: App {
                 TabHistoryDemoRoot()
             } else if BrowserPlacementDemoRoot.isRequested {
                 BrowserPlacementDemoRoot()
+            } else if BrowserOpenDefaultLiveDemoRoot.isRequested {
+                BrowserOpenDefaultLiveDemoRoot()
             } else if BrowserSignInDemoRoot.isRequested {
                 BrowserSignInDemoRoot()
             } else if PermissionsOnboardingDemoRoot.isRequested {

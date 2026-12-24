@@ -3,7 +3,7 @@
 // Claude desktop's card (a status pill, the project and "now"): "the metadata.... ehh..".
 import { expect, test } from "bun:test";
 import { sessionEntry } from "../sessionList";
-import { SessionHoverStore, hoverInfo } from "./sessionHover";
+import { SessionHoverStore, hoverInfo, startedMentionsKey } from "./sessionHover";
 
 const AT = Date.UTC(2026, 10, 5, 8, 0);
 
@@ -110,4 +110,78 @@ test("chats listed after the others add their own cards, and an agent link still
   store.set(twice);
   fresh.set(twice);
   expect(store.get("s2")).toEqual(fresh.get("s2"));
+});
+
+test("removed chats drop cleanly in place and promote the next remaining owner of a shared agent id", () => {
+  const entry = (id: string, agent: string, fields: Record<string, unknown> = {}) =>
+    sessionEntry({ sessionId: id, title: id, harness: "claude", agentSessionId: agent, status: "idle", ...fields });
+  const list = [
+    entry("s0", "shared-a", { peer: "gpu", host: "gpu" }),
+    entry("s1", "unique-1"),
+    entry("s2", "shared-a"),
+    entry("s3", "unique-3"),
+    entry("s4", "shared-a"),
+  ];
+  const store = new SessionHoverStore();
+  let told = 0;
+  store.subscribe(() => told++);
+  store.set(list);
+  const keptS3 = store.get("s3");
+  expect(store.byAgent("claude", "shared-a")).toBe("s0");
+  expect(store.byAgentSession("shared-a")).toBe("s0");
+  expect(store.host("s0")).toBe("gpu");
+
+  // Remove the first owner of shared-a (s0) and a unique entry (s1): s2 takes over shared-a, s3 keeps its card object.
+  const afterRemove = [list[2]!, list[3]!, list[4]!];
+  store.set(afterRemove);
+  const fresh = new SessionHoverStore();
+  fresh.set(afterRemove);
+  expect(told).toBe(2);
+  expect(store.get("s0")).toBeUndefined();
+  expect(store.get("s1")).toBeUndefined();
+  expect(store.host("s0")).toBeUndefined();
+  expect(store.get("s3")).toBe(keptS3);
+  expect(store.byAgent("claude", "shared-a")).toBe("s2");
+  expect(store.byAgentSession("shared-a")).toBe("s2");
+  expect(store.byAgent("claude", "unique-1")).toBeUndefined();
+  expect(store.byAgentSession("unique-1")).toBeUndefined();
+  for (const id of ["s2", "s3", "s4"]) expect(store.get(id)).toEqual(fresh.get(id));
+
+  // Remove the remaining owners of shared-a: links clear cleanly.
+  const onlyS3 = [list[3]!];
+  store.set(onlyS3);
+  expect(store.byAgent("claude", "shared-a")).toBeUndefined();
+  expect(store.byAgentSession("shared-a")).toBeUndefined();
+  expect(store.get("s3")).toBe(keptS3);
+
+  // Removing and replacing in one pass falls back cleanly to a full rebuild.
+  const replacedAndShrunk = [entry("s3", "unique-3", { title: "s3-updated" })];
+  store.set(replacedAndShrunk);
+  expect(store.get("s3")?.title).toBe("s3-updated");
+});
+
+test("startedMentionsKey stays stable when chip inputs are unchanged and changes when chip metadata or ids change", () => {
+  const child = {
+    sessionId: "child-123456789012",
+    title: "Refactor",
+    named: true,
+    state: "running" as const,
+  };
+  const other = [
+    { text: "other-123456789012", sessionId: "other-123456789012", title: "Other", state: "idle" as const },
+  ];
+  expect(startedMentionsKey(false, [child], other)).toBe("0");
+  const base = startedMentionsKey(true, [child], other);
+  expect(
+    startedMentionsKey(
+      true,
+      [{ ...child }],
+      [{ ...other[0]!, title: "Renamed in background", state: "running" as const }],
+    ),
+  ).toBe(base);
+  expect(startedMentionsKey(true, [{ ...child, state: "idle" as const }], other)).not.toBe(base);
+  expect(startedMentionsKey(true, [{ ...child, title: "Updated" }], other)).not.toBe(base);
+  expect(startedMentionsKey(true, [child], [...other, { ...other[0]!, sessionId: "third-123456789012" }])).not.toBe(
+    base,
+  );
 });

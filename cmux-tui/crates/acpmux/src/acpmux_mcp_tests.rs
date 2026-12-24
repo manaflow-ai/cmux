@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 mod budget;
 
 pub(super) async fn daemon() -> (Arc<crate::hub::Hub>, Arc<Client>, cmux_unix_socket::TestDir) {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut harnesses = BTreeMap::new();
     harnesses.insert(
         "fake".to_owned(),
@@ -89,6 +89,7 @@ fn the_tools_say_they_message_other_sessions_instead_of_the_shell() {
             "wrap_up",
             "settings_ask",
             "who_else",
+            "workspace_roster",
             "look",
             "goal_set",
             "goal_update",
@@ -104,6 +105,7 @@ fn the_tools_say_they_message_other_sessions_instead_of_the_shell() {
             "machine_start",
             "new",
             "fork",
+            "move_chat",
             "wait",
             "cancel",
             "machine_read",
@@ -124,10 +126,9 @@ fn the_tools_say_they_message_other_sessions_instead_of_the_shell() {
     assert_eq!(tools[9]["inputSchema"]["required"], json!(["id"]));
 }
 
-/// The first shape's fields are as they were (a snapshot of names, types and enums; their
-/// descriptions were shortened, since every schema byte is sent on every turn): only new
-/// optional fields were added, and `required` went, because a batch names its recipients and
-/// texts in `messages`; a call without them is still refused for want of to and text (below).
+/// The first shape's fields are as they were (names, types, enums; shortened descriptions):
+/// only optional fields were added, and `required` went because batches pass recipients/texts in
+/// `messages` (a call without them is still refused for want of to and text below).
 #[test]
 fn the_send_schema_keeps_its_first_shape() {
     let props = &tools()[0]["inputSchema"]["properties"];
@@ -702,7 +703,8 @@ async fn far_work_info_and_batch_aliases_read_each_source_once() {
     let info = call(&client, &tool("info", json!({"name":"far/lane"}))).await;
     assert_eq!(info["structuredContent"]["lastSeq"], 42, "{info}");
     let targets = [target(0, "far/lane", "far/lane"), target(1, "far/lane", "far/lane")];
-    let aliases = send::aliases(&client, &targets).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let aliases = send::aliases(&client, &targets, deadline).await;
     assert!(aliases.iter().all(|names| names.iter().any(|n| n == "far/abc")), "{aliases:?}");
     server.await.unwrap();
 }
@@ -723,7 +725,8 @@ async fn one_session_by_name_and_by_id_is_one_chain() {
         by_tag,
         target(4, "nobody", "nobody"),
     ];
-    let aliases = send::aliases(&client, &targets).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let aliases = send::aliases(&client, &targets, deadline).await;
     assert!(aliases[0].contains(&a), "{aliases:?}");
     assert_eq!(send::same_session(&aliases), vec![vec![0, 1, 3], vec![2], vec![4]]);
 }
@@ -742,14 +745,16 @@ async fn an_unresolved_peer_session_stays_in_one_chain_with_its_tag_target() {
     let mut other = target(2, "down-host/lane-q", "down-host/lane-q");
     other.tag = Some("area=x".to_owned());
     let targets = [target(0, p, p), tagged, other, target(3, "here", "here")];
-    let aliases = send::aliases(&client, &targets).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let aliases = send::aliases(&client, &targets, deadline).await;
     assert_eq!(send::same_session(&aliases), vec![vec![0, 1, 2], vec![3]], "{aliases:?}");
     // A healthy batch's tag targets on one host stay side by side.
     let mut q = target(0, "down-host/lane-q", "down-host/id-q");
     q.tag = Some("t".to_owned());
     let mut p = target(1, "down-host/lane-p", "down-host/id-p");
     p.tag = Some("t".to_owned());
-    let aliases = send::aliases(&client, &[q, p]).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let aliases = send::aliases(&client, &[q, p], deadline).await;
     assert_eq!(send::same_session(&aliases), vec![vec![0], vec![1]], "{aliases:?}");
 }
 
@@ -769,7 +774,8 @@ async fn different_sessions_on_one_host_are_different_chains() {
         target(4, "host-b/dep-land", "host-b/dep-land"),
         target(5, "fleet-repair", "fleet-repair"),
     ];
-    let aliases = send::aliases(&client, &targets).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let aliases = send::aliases(&client, &targets, deadline).await;
     assert_eq!(
         send::same_session(&aliases),
         vec![vec![0], vec![1], vec![2, 4], vec![3, 5]],
@@ -833,6 +839,35 @@ async fn a_message_waits_for_the_one_before_it_to_the_same_session() {
     .await;
     assert_eq!(refused[1].1["status"], "delivered");
     assert_eq!(refused[1].1["waited"], false);
+}
+
+/// A refusal in the middle of a batch must not release the next message past an earlier
+/// delivery that is still pending.
+#[tokio::test]
+async fn a_refused_middle_send_preserves_the_pending_predecessor() {
+    let targets = [
+        target(0, "lane-a", "lane-a"),
+        target(1, "lane-a", "lane-a"),
+        target(2, "lane-a", "lane-a"),
+    ];
+    for middle in ["failed", "held"] {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        let rows = send::in_order(&targets, vec![0, 1, 2], deadline, |t, _, after| {
+            let row = if t.index == 1 {
+                json!({"ok": false, "status": middle, "deliveryId": null, "seenAfter": after})
+            } else {
+                json!({"ok": true, "status": "queued", "deliveryId": format!("d{}", t.index),
+                    "seenAfter": after})
+            };
+            std::future::ready(row)
+        })
+        .await;
+        let seen: Vec<Value> = rows
+            .iter()
+            .map(|(_, row)| row.get("seenAfter").cloned().unwrap_or(Value::Null))
+            .collect();
+        assert_eq!(seen, [Value::Null, json!("d0"), json!("d0")], "{middle}");
+    }
 }
 
 /// A batch of two to one live session: both arrive, in the order given.
@@ -1044,14 +1079,14 @@ async fn ls_last_and_info_read_the_sessions() {
     let r = call(&client, &tool("last", json!({"name": "lane-b"}))).await;
     assert_eq!(text(&r), "lane-b has not replied yet.", "{r}");
     let prompt = PromptId::new(None);
-    crate::cli::output::collect_reply(
+    crate::output::collect_reply(
         client.clone(),
         &lane,
         "hello",
-        crate::cli::output::CollectOpts {
+        crate::output::CollectOpts {
             deadline: None,
             timeout: Some(20),
-            on_permission: crate::cli::output::OnPermission::Fail,
+            on_permission: crate::output::OnPermission::Fail,
             stall_secs: 30,
             retries: 0,
             steer: false,
@@ -1176,6 +1211,7 @@ async fn bg_tools_refuse_arguments_that_are_not_an_object() {
 #[tokio::test]
 async fn run_wait_given_a_bg_task_id_reads_the_task_and_names_bg_output() {
     let (_hub, client, _dir) = daemon().await;
+    let me = session(&client, "bg-wait-me").await;
     // The census of 2026-11-23 (cmuxterm-hq docs/findings/2026-11-23-mcp-tool-error-census.md):
     // the shapes refused "give run or pr" and "repo must be OWNER/REPO" gave a repo beside the id.
     for args in [
@@ -1184,7 +1220,7 @@ async fn run_wait_given_a_bg_task_id_reads_the_task_and_names_bg_output() {
         json!({"repo": "manaflow-ai/cmux", "id": "bg-581e5d78d9cd", "description": "step A"}),
         json!({"repo": "-", "id": "bg-581e5d78d9cd", "description": "hq main fetch"}),
     ] {
-        let r = bg::call(&client, "any", "run_wait", &args).await;
+        let r = bg::call(&client, &me, "run_wait", &args).await;
         let t = text(&r);
         assert!(!t.contains("repo is required"), "{args}: {r}");
         assert!(!t.contains("give run"), "{args}: {r}");
@@ -1193,7 +1229,7 @@ async fn run_wait_given_a_bg_task_id_reads_the_task_and_names_bg_output() {
         assert!(t.contains("bg_output"), "{args}: {r}");
     }
     // A run id with no repo is still the repo refusal: only a bg- value is a task.
-    let r = bg::call(&client, "any", "run_wait", &json!({"run": 5})).await;
+    let r = bg::call(&client, &me, "run_wait", &json!({"run": 5})).await;
     assert!(text(&r).contains("repo is required"), "{r}");
 }
 
@@ -1329,43 +1365,38 @@ fn an_allowlist_keeps_only_the_acpmux_tools_it_names() {
     assert!(names(&allowed(all, Some("render,agents_wait"))).is_empty());
 }
 
-/// Every chat's `acpmux` server lists `github_status` and tells the agent when to call it, and a
-/// Chief turn's allowlist (which does not name it) leaves it out like any other tool.
+/// Every chat's `acpmux` server lists `github_status` without injecting a behavioral steer into
+/// server instructions; a Chief turn's allowlist leaves it out like any other tool.
 #[test]
 fn github_status_is_listed_with_its_instruction() {
     let all = tools_with_artifacts(false);
     assert!(crate::mcp_hint::names(&all).any(|n| n == crate::github_status::TOOL));
-    let text = instructions(&all).unwrap();
-    assert!(text.contains("call github_status"), "{text}");
-    assert!(text.contains("bg_start"), "{text}");
-    assert!(text.contains("as one batch of independent tool calls"), "{text}");
+    assert!(instructions(&all).is_none());
     let scoped = allowed(all.clone(), Some("acpmux_github_status"));
     assert_eq!(crate::mcp_hint::names(&scoped).collect::<Vec<_>>(), ["github_status"]);
-    assert_eq!(instructions(&scoped).unwrap(), crate::github_status::STEER);
+    assert!(instructions(&scoped).is_none());
     let chief = allowed(all, Some(crate::agent_tools::CHIEF_TURN_TOOLS));
     assert!(!crate::mcp_hint::names(&chief).any(|n| n == crate::github_status::TOOL));
 }
 
-/// Every chat's `acpmux` server lists `wrap_up` and tells the agent when to end a turn with it; a Chief
-/// turn's allowlist leaves it out like any other tool.
+/// Every chat's `acpmux` server lists `wrap_up` without injecting a behavioral steer into
+/// server instructions; a Chief turn's allowlist leaves it out like any other tool.
 #[test]
 fn wrap_up_is_listed_with_its_instruction() {
     let all = tools_with_artifacts(false);
     assert!(crate::mcp_hint::names(&all).any(|n| n == "wrap_up"));
-    let text = instructions(&all).unwrap();
-    assert!(text.contains("wrap_up as your last step only when a decision waits"), "{text}");
+    assert!(instructions(&all).is_none());
     let chief = allowed(all, Some(crate::agent_tools::CHIEF_TURN_TOOLS));
     assert!(!crate::mcp_hint::names(&chief).any(|n| n == "wrap_up"));
 }
 
-/// Every chat's `acpmux` server lists `who_else` and tells the agent to call it instead of git
-/// archaeology; its params name the chat's session, and `since` reads as a duration.
+/// Every chat's `acpmux` server lists `who_else` without injecting a behavioral steer into
+/// server instructions; its params name the chat's session, and `since` reads as a duration.
 #[test]
 fn who_else_is_listed_with_its_instruction_and_names_the_chat() {
     let all = tools_with_artifacts(false);
     assert!(crate::mcp_hint::names(&all).any(|n| n == "who_else"));
-    let text = instructions(&all).unwrap();
-    assert!(text.contains("call who_else"), "{text}");
+    assert!(instructions(&all).is_none());
     let p = who_else::params("s1", &json!({"files": ["a.rs", " "], "since": "2h"})).unwrap();
     assert_eq!(p, json!({"sessionId": "s1", "files": ["a.rs"], "sinceMs": 7_200_000}));
     assert!(who_else::params("s1", &json!({"files": "a.rs"})).is_err());
@@ -1392,8 +1423,7 @@ fn goal_tools_are_listed_with_their_instruction() {
     for name in ["goal_set", "goal_update", "goal_get"] {
         assert!(crate::mcp_hint::names(&all).any(|n| n == name), "{name}");
     }
-    let text = instructions(&all).unwrap_or_default();
-    assert!(text.contains("call goal_set with the objective and a checkable done-when"), "{text}");
+    assert!(instructions(&all).is_none());
 }
 
 /// `chat_history` is listed with its bounds stated, says when to use it, and builds one request
@@ -1407,7 +1437,7 @@ fn chat_history_is_listed_with_its_bounds_and_builds_its_request() {
     for bound in ["200 turns", "32 KiB", "64 KiB", "600 bytes", "first 160 bytes"] {
         assert!(described.contains(bound), "{bound}: {described}");
     }
-    assert!(instructions(&all).unwrap_or_default().contains("call chat_history with a range"));
+    assert!(instructions(&all).is_none());
     let range = "s@3-9";
     assert_eq!(
         super::history::request("s", &json!({"range": range, "limit": null})).unwrap(),
@@ -1426,8 +1456,7 @@ fn chat_history_is_listed_with_its_bounds_and_builds_its_request() {
 #[test]
 fn watch_tools_are_listed_and_build_the_cli_requests() {
     let all = tools_with_artifacts(false);
-    let text = instructions(&all).unwrap_or_default();
-    assert!(text.contains("call watch_add once"), "{text}");
+    assert!(instructions(&all).is_none());
     assert_eq!(
         watch::request("watch_add", &json!({"sessions": ["w"], "match": "BLOCKER"})).unwrap(),
         (method::MUX_WATCH_ADD, json!({"sessions": ["w"], "once": true, "match": "BLOCKER"}))
@@ -1444,8 +1473,7 @@ fn watch_tools_are_listed_and_build_the_cli_requests() {
 /// (the tool descriptions carry the details): 2,842 bytes before the 2026-11-21 cut, 1,398 after.
 #[test]
 fn instructions_stay_short() {
-    let text = instructions(&tools_with_artifacts(false)).unwrap();
-    assert!(text.len() <= 1_600, "{} bytes: {text}", text.len());
+    assert!(instructions(&tools_with_artifacts(false)).is_none());
     assert!(crate::offer_mcp::INSTRUCTIONS.len() <= 300);
     assert!(crate::subsession_mcp::instructions().len() <= 1_100);
     assert!(crate::computer_use::tools::INSTRUCTIONS.len() <= 900);

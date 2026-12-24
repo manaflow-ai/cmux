@@ -9,12 +9,16 @@ public protocol AgentPaneMoveCoverHost: NSView {
     /// Draws `image` under the content until the live page paints. `place` is where its pixels go in the content
     /// area (``AgentPagePicture/page``: points, origin top-left, y down); nil draws it top-left over the whole area.
     func showLaunchImage(_ image: NSImage, at place: CGRect?, limit: Duration)
+    func showLaunchImage(_ image: NSImage, at place: CGRect?, paneSize: CGSize?, limit: Duration)
     func clearLaunchImage(ifShowing image: NSView)
 }
 
 extension AgentPaneMoveCoverHost {
     /// A picture of the whole content area.
     public func showLaunchImage(_ image: NSImage, limit: Duration) { showLaunchImage(image, at: nil, limit: limit) }
+    public func showLaunchImage(_ image: NSImage, at place: CGRect?, paneSize _: CGSize?, limit: Duration) {
+        showLaunchImage(image, at: place, limit: limit)
+    }
 }
 
 extension AgentPaneView {
@@ -28,17 +32,17 @@ extension AgentPaneView {
         // and there's the same unthemed flicker").
         let theme = Self.themeKey(in: host, surface: surfaceKind)
         let rethemed = theme != pageThemeKey
-        let own = redraw.takeRememberedFrame(size: size, appearance: appearance, theme: theme)
-        let image = size == .zero || host.launchImageView != nil ? nil
-            : own ?? AgentPaneNewTabFrame.shared.image(size: size, appearance: appearance, screen: model.newTab, theme: theme)
-        mark(image == nil ? "newTab.cover.none \(size) \(String(describing: appearance))\(rethemed ? " rethemed" : "")"
+        let own = redraw.takeRememberedPicture(size: size, appearance: appearance, theme: theme)
+        let picture = size == .zero || host.launchImageView != nil ? nil
+            : own ?? AgentPaneNewTabFrame.shared.picture(size: size, appearance: appearance, screen: model.newTab, theme: theme)
+        mark(picture == nil ? "newTab.cover.none \(size) \(String(describing: appearance))\(rethemed ? " rethemed" : "")"
             : own != nil ? "newTab.cover.own" : "newTab.cover")
-        if let image {
-            host.showLaunchImage(image, limit: limit)
+        if let picture {
+            host.showLaunchImage(picture.image, at: picture.page, paneSize: picture.pane, limit: limit)
             host.launchImageInvokesResizeCallback = false
             host.onLaunchImageCleared = { [weak self] in self?.revealMovedPage() }
         }
-        let imageView = image == nil ? nil : host.launchImageView
+        let imageView = picture == nil ? nil : host.launchImageView
         let clear = { [weak host, weak imageView] in
             mark("newTab.cover.cleared")
             if let imageView { host?.clearLaunchImage(ifShowing: imageView) }
@@ -52,7 +56,7 @@ extension AgentPaneView {
             placeMovedChromiumPage(requiringFrame: rethemed || owed)
             _ = whenMovedPageShows(clear)
         } else {
-            hideMovedPage(overPicture: image != nil, rethemed: rethemed, until: clear)
+            hideMovedPage(overPicture: picture != nil, requiringFrame: owed, rethemed: rethemed, until: clear)
         }
     }
 }

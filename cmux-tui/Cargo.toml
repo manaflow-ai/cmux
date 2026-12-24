@@ -67,6 +67,7 @@ members = [
     "crates/cmux-conductor-import",
     "crates/cmux-migrate",
     "crates/cmux-classic-import",
+    "crates/cmux-install-import",
     "crates/cmux-tui-core",
     "crates/cmux-tui-cloud-conversations",
     "crates/cmux-tui-platform",
@@ -78,6 +79,7 @@ members = [
     "crates/cmux-browser-grants",
     "crates/cmux-intent",
     "crates/cmux-local-url",
+    "crates/cmux-app-surface",
     "crates/cmux-journal",
     "crates/cmux-session-pack",
     "crates/cmux-cas",
@@ -176,12 +178,15 @@ members = [
     "crates/cmux-motion",
     "crates/cmux-interactivity",
     "crates/cmux-wallpaper",
+    "crates/cmux-wallpaper-manifest",
+    "crates/cmux-wallpaper-signature",
     "crates/cmux-config",
     "crates/cmux-home-rules",
     "crates/cmux-customize",
     "crates/cmux-customize-recipes",
     "crates/cmux-theme-tokens",
     "crates/cmux-transcript-view",
+    "crates/cmux-github-refs",
     "crates/cmux-theme-pack",
     "crates/cmux-image-linear",
     "crates/cmux-app-manifest",
@@ -235,6 +240,7 @@ members = [
     "crates/cmux-palette-ranker",
     "crates/cmux-keymap",
     "crates/cmux-terminal-find",
+    "crates/cmux-startup-timings",
     "crates/cmux-palette-eval",
     "crates/cmux-backdrop-gen",
     "crates/cmux-action-catalog",
@@ -288,6 +294,7 @@ default-members = [
     "crates/cmux-conductor-import",
     "crates/cmux-migrate",
     "crates/cmux-classic-import",
+    "crates/cmux-install-import",
     "crates/cmux-tui-core",
     "crates/cmux-tui-cloud-conversations",
     "crates/cmux-tui-platform",
@@ -299,6 +306,7 @@ default-members = [
     "crates/cmux-browser-grants",
     "crates/cmux-intent",
     "crates/cmux-local-url",
+    "crates/cmux-app-surface",
     "crates/cmux-journal",
     "crates/cmux-api-compat",
     "crates/cmux-tui-remote-access",
@@ -374,12 +382,15 @@ default-members = [
     "crates/cmux-motion",
     "crates/cmux-interactivity",
     "crates/cmux-wallpaper",
+    "crates/cmux-wallpaper-manifest",
+    "crates/cmux-wallpaper-signature",
     "crates/cmux-config",
     "crates/cmux-home-rules",
     "crates/cmux-customize",
     "crates/cmux-customize-recipes",
     "crates/cmux-theme-tokens",
     "crates/cmux-transcript-view",
+    "crates/cmux-github-refs",
     "crates/cmux-theme-pack",
     "crates/cmux-image-linear",
     "crates/cmux-app-manifest",
@@ -429,6 +440,7 @@ default-members = [
     "crates/cmux-palette-ranker",
     "crates/cmux-keymap",
     "crates/cmux-terminal-find",
+    "crates/cmux-startup-timings",
     "crates/cmux-palette-eval",
     "crates/cmux-action-catalog",
     "crates/cmux-host-budget",
@@ -523,6 +535,7 @@ cmux-migrate = { path = "crates/cmux-migrate" }
 cmux-browser-import = { path = "crates/cmux-browser-import" }
 cmux-browser-sync = { path = "crates/cmux-browser-sync" }
 cmux-classic-import = { path = "crates/cmux-classic-import" }
+cmux-install-import = { path = "crates/cmux-install-import" }
 cmux-presence = { path = "crates/cmux-presence" }
 cmux-feed-core = { path = "crates/cmux-feed-core" }
 cmux-layout-reducer = { path = "crates/cmux-layout-reducer" }
@@ -552,6 +565,7 @@ cmux-chat-index = { path = "crates/cmux-chat-index" }
 cmux-palette-ranker = { path = "crates/cmux-palette-ranker" }
 cmux-keymap = { path = "crates/cmux-keymap" }
 cmux-terminal-find = { path = "crates/cmux-terminal-find" }
+cmux-startup-timings = { path = "crates/cmux-startup-timings" }
 cmux-theme-tokens = { path = "crates/cmux-theme-tokens" }
 cmux-theme-pack = { path = "crates/cmux-theme-pack" }
 cmux-image-linear = { path = "crates/cmux-image-linear" }
@@ -791,12 +805,16 @@ terminput-crossterm = { path = "vendor/terminput-crossterm" }
 # RFC 6928's 10 segments (vendor/smoltcp/CMUX_PATCH.md).
 smoltcp = { path = "vendor/smoltcp" }
 
-# Thin LTO with one codegen unit (Leo, 2026-11-14: "yes"). Every NEXT nightly
-# waits on this build, so its time is merge-to-feed time. Built natively on one
-# fleet Mac (aarch64-apple-darwin), thin took 653 s against fat's 871 s (-25%);
-# the stripped binary grew 116.5 -> 133.3 MB (xz 34.61 -> 36.28 MB) and CLI p50
-# went ~4.93 -> ~5.20 ms. #27830 measured thin with 16 codegen units on x86_64
-# at +24% size; the package overrides below keep one unit per heavy crate.
+# Thin LTO with 16 codegen units is the release default. Every NEXT nightly
+# waits on this build, so its time is merge-to-feed time. The explicit acpmux
+# sweep fell from 867 s at one unit to 288 s at 16 units, while the runtime
+# turn overhead stayed within measurement spread; the package overrides below
+# keep one unit for crates where that tradeoff is still worthwhile.
+# Prior one-unit measurement, built natively on one fleet Mac
+# (aarch64-apple-darwin): thin took 653 s against fat's 871 s (-25%); the
+# stripped binary grew 116.5 -> 133.3 MB (xz 34.61 -> 36.28 MB) and CLI p50
+# went ~4.93 -> ~5.20 ms. #27830 measured thin with 16 codegen units on
+# x86_64 at +24% size.
 # cmux-tui-build-package.yml's `lto: fat` input means "this profile"; its
 # `lto: thin` is the machine channel's LTO-off build.
 #
@@ -815,7 +833,7 @@ smoltcp = { path = "vendor/smoltcp" }
 [profile.release]
 opt-level = "z"
 lto = "thin"
-codegen-units = 1
+codegen-units = 16
 
 # Proc-macro and build-script dylibs keep their symbols: Rust before 1.98 strips a
 # Mach-O without padding its LINKEDIT string pool to 8 bytes (rust-lang/rust#157750),
@@ -824,6 +842,19 @@ codegen-units = 1
 # after the fleet's move to Xcode 27.2, #60808). Only build-time code: what ships
 # is unchanged.
 [profile.release.build-override]
+strip = false
+
+# External dependencies carry no DWARF line tables even when a channel exports
+# CARGO_PROFILE_RELEASE_DEBUG=line-tables-only for Sentry dSYM symbolication
+# (matching [profile.dev.package."*"] below). Workspace crates still emit line
+# tables for crash symbolication while all ~450+ third-party dependency crates
+# share identical kache/sccache keys across local dev, fill-kache, nightly, RC,
+# and Release builds (and cut dsymutil link time).
+[profile.release.package."*"]
+debug = false
+# strip = false: this glob outranks build-override, and its debug = false makes cargo
+# strip debuginfo from proc-macro and build-script dylibs, which macOS 27 refuses
+# (E0463, rust-lang/rust#157750). Dependencies are rlibs: nothing shipped changes.
 strip = false
 
 [profile.release.package.cmux-tui]
@@ -853,6 +884,17 @@ opt-level = 3
 opt-level = 3
 
 [profile.release.package.cmux-api-compat]
+opt-level = 3
+
+# The agent service runs in its hot path: the v2 mirror gate
+# (`v2.pr08.mirror_local_row_thirty`, 10 ms) times acpmux-core's release build,
+# and the shipped daemon is the same code. Under the workspace's "z" (#47836)
+# its capped p95 went from 9.6 ms to 12.8 ms on the 30-core pool; these two
+# packages at 3 bring it back to 10.8 ms.
+[profile.release.package.acpmux-core]
+opt-level = 3
+
+[profile.release.package.acpmux-book]
 opt-level = 3
 
 [profile.release.package.acpmux]
@@ -917,9 +959,19 @@ strip = false
 [profile.test.build-override]
 strip = false
 
+# External dependencies are never built incrementally by Cargo, yet Cargo's default
+# dev codegen-units flips between 256 (CARGO_INCREMENTAL=1/unset on dev boxes) and
+# 16 (CARGO_INCREMENTAL=0 under kache/sccache in CI and fill-kache). Pinning 16 on
+# external dependencies aligns kache/sccache keys across local dev, fill-kache, and
+# CI while workspace crates keep 256 for fast incremental edits.
 [profile.dev.package."*"]
 opt-level = 3
 debug = false
+# strip = false: this glob outranks build-override, and its debug = false makes cargo
+# strip debuginfo from proc-macro and build-script dylibs, which macOS 27 refuses
+# (E0463, rust-lang/rust#157750). Dependencies are rlibs: nothing shipped changes.
+strip = false
+codegen-units = 16
 
 # acpmux's own code does not make its tests faster when optimized (rbx,
 # 2026-10-17: cargo nextest -p acpmux 16.2 s at opt-level 1, 16.5 s at 0), but
@@ -934,3 +986,333 @@ opt-level = 0
 # Rex parity bench (tests/rex_parity_bench.rs) measure it optimized.
 [profile.dev.package.cmux-api-compat]
 opt-level = 3
+
+# Targeted dev overrides for heavy C and shader dependencies that otherwise
+# compile at -O3 on every cold dev/test build. syn@2 stays at opt-level 3
+# because source-scan tests (home_writers_by_path_tests) parse ~650k LOC.
+#
+# Shader compiler pulled in via cmux-wallpaper (build.rs and optional compile
+# feature); not on the runtime or dogfood hot path.
+[profile.dev.package.naga]
+opt-level = 0
+
+# C crypto library for signed-envelope verification; no hot-loop use in dev or tests.
+[profile.dev.package.aws-lc-sys]
+opt-level = 0
+
+# QuickJS-ng C engine: -O1 cuts cold C compile time while keeping JS tests fast.
+[profile.dev.package.rquickjs-sys]
+opt-level = 1
+
+# 250k-LOC sqlite3.c amalgamation: -O1 cuts cold C compile time while keeping
+# the 1.6M-row compaction test well under nextest timeouts.
+[profile.dev.package.libsqlite3-sys]
+opt-level = 1
+
+# Compression library used by cmux-embed-macros and cmux-journal.
+[profile.dev.package.zstd-sys]
+opt-level = 1
+
+# >>> dev-host-opt0 (scripts/dev-host-opt0.py writes this block; do not edit by hand) >>>
+[profile.dev.package."askama_derive"]
+opt-level = 0
+
+[profile.dev.package."askama_parser"]
+opt-level = 0
+
+[profile.dev.package."asn1-rs-derive"]
+opt-level = 0
+
+[profile.dev.package."asn1-rs-impl"]
+opt-level = 0
+
+[profile.dev.package."async-trait"]
+opt-level = 0
+
+[profile.dev.package."autocfg"]
+opt-level = 0
+
+[profile.dev.package."axum-macros"]
+opt-level = 0
+
+[profile.dev.package."basic-toml"]
+opt-level = 0
+
+[profile.dev.package."bindgen"]
+opt-level = 0
+
+[profile.dev.package."cc"]
+opt-level = 0
+
+[profile.dev.package."cexpr"]
+opt-level = 0
+
+[profile.dev.package."cfg_aliases"]
+opt-level = 0
+
+[profile.dev.package."clang-sys"]
+opt-level = 0
+
+[profile.dev.package."clap_derive"]
+opt-level = 0
+
+[profile.dev.package."cmake"]
+opt-level = 0
+
+[profile.dev.package."convert_case"]
+opt-level = 0
+
+[profile.dev.package."darling"]
+opt-level = 0
+
+[profile.dev.package."darling_core"]
+opt-level = 0
+
+[profile.dev.package."darling_macro"]
+opt-level = 0
+
+[profile.dev.package."data-encoding-macro-internal"]
+opt-level = 0
+
+[profile.dev.package."derive_more-impl"]
+opt-level = 0
+
+[profile.dev.package."displaydoc"]
+opt-level = 0
+
+[profile.dev.package."document-features"]
+opt-level = 0
+
+[profile.dev.package."dunce"]
+opt-level = 0
+
+[profile.dev.package."enum-assoc"]
+opt-level = 0
+
+[profile.dev.package."find-msvc-tools"]
+opt-level = 0
+
+[profile.dev.package."futures-macro"]
+opt-level = 0
+
+[profile.dev.package."ident_case"]
+opt-level = 0
+
+[profile.dev.package."indoc"]
+opt-level = 0
+
+[profile.dev.package."instability"]
+opt-level = 0
+
+[profile.dev.package."iroh-metrics-derive"]
+opt-level = 0
+
+[profile.dev.package."itertools@0.13"]
+opt-level = 0
+
+[profile.dev.package."jobserver"]
+opt-level = 0
+
+[profile.dev.package."libloading"]
+opt-level = 0
+
+[profile.dev.package."litrs"]
+opt-level = 0
+
+[profile.dev.package."multiversion_no_op"]
+opt-level = 0
+
+[profile.dev.package."n0-error-macros"]
+opt-level = 0
+
+[profile.dev.package."num-derive"]
+opt-level = 0
+
+[profile.dev.package."num_enum_derive"]
+opt-level = 0
+
+[profile.dev.package."openapiv3"]
+opt-level = 0
+
+[profile.dev.package."pin-project-internal"]
+opt-level = 0
+
+[profile.dev.package."pkg-config"]
+opt-level = 0
+
+[profile.dev.package."postcard-derive"]
+opt-level = 0
+
+[profile.dev.package."prettyplease"]
+opt-level = 0
+
+[profile.dev.package."proc-macro-crate"]
+opt-level = 0
+
+[profile.dev.package."progenitor"]
+opt-level = 0
+
+[profile.dev.package."progenitor-impl"]
+opt-level = 0
+
+[profile.dev.package."pulley-macros"]
+opt-level = 0
+
+[profile.dev.package."ref-cast-impl"]
+opt-level = 0
+
+[profile.dev.package."rustc_version"]
+opt-level = 0
+
+[profile.dev.package."rustversion"]
+opt-level = 0
+
+[profile.dev.package."schemars@0.8"]
+opt-level = 0
+
+[profile.dev.package."schemars_derive"]
+opt-level = 0
+
+[profile.dev.package."scroll_derive"]
+opt-level = 0
+
+[profile.dev.package."serde_derive"]
+opt-level = 0
+
+[profile.dev.package."serde_derive_internals"]
+opt-level = 0
+
+[profile.dev.package."serde_tokenstream"]
+opt-level = 0
+
+[profile.dev.package."shlex"]
+opt-level = 0
+
+[profile.dev.package."spez"]
+opt-level = 0
+
+[profile.dev.package."strum_macros"]
+opt-level = 0
+
+[profile.dev.package."syn@3.0"]
+opt-level = 0
+
+[profile.dev.package."synstructure"]
+opt-level = 0
+
+[profile.dev.package."thiserror-impl"]
+opt-level = 0
+
+[profile.dev.package."time-macros"]
+opt-level = 0
+
+[profile.dev.package."tokio-macros"]
+opt-level = 0
+
+[profile.dev.package."toml_datetime@1.1"]
+opt-level = 0
+
+[profile.dev.package."toml_edit@0.25"]
+opt-level = 0
+
+[profile.dev.package."toml_parser"]
+opt-level = 0
+
+[profile.dev.package."tracing-attributes"]
+opt-level = 0
+
+[profile.dev.package."typify"]
+opt-level = 0
+
+[profile.dev.package."typify-impl"]
+opt-level = 0
+
+[profile.dev.package."typify-macro"]
+opt-level = 0
+
+[profile.dev.package."unicode-xid"]
+opt-level = 0
+
+[profile.dev.package."uniffi_internal_macros"]
+opt-level = 0
+
+[profile.dev.package."uniffi_macros"]
+opt-level = 0
+
+[profile.dev.package."vcpkg"]
+opt-level = 0
+
+[profile.dev.package."version_check"]
+opt-level = 0
+
+[profile.dev.package."wasm-bindgen-macro"]
+opt-level = 0
+
+[profile.dev.package."wasm-bindgen-macro-support"]
+opt-level = 0
+
+[profile.dev.package."yoke-derive"]
+opt-level = 0
+
+[profile.dev.package."zerocopy-derive"]
+opt-level = 0
+
+[profile.dev.package."zerofrom-derive"]
+opt-level = 0
+
+[profile.dev.package."zeroize_derive"]
+opt-level = 0
+
+[profile.dev.package."zerovec-derive"]
+opt-level = 0
+# <<< dev-host-opt0 <<<
+
+# Opt-in cold-build test profile for ephemeral CI runners and fresh local
+# worktrees (`cargo nextest run --cargo-profile fast-test`, or
+# `cmux-ci test --setup rust --profile fast-test`). Compiles workspace crates
+# and third-party dependencies at opt-level 0 while keeping proc-macros
+# unstripped (see [profile.dev.build-override]) and lightly optimizing the two
+# dependencies that dominate test runtime.
+[profile.fast-test]
+inherits = "dev"
+opt-level = 0
+lto = "off"
+debug = "line-tables-only"
+
+[profile.fast-test.build-override]
+strip = false
+
+[profile.fast-test.package."*"]
+opt-level = 0
+debug = false
+# strip = false: this glob outranks build-override, and its debug = false makes cargo
+# strip debuginfo from proc-macro and build-script dylibs, which macOS 27 refuses
+# (E0463, rust-lang/rust#157750). Dependencies are rlibs: nothing shipped changes.
+strip = false
+
+# Keep syn@2 and libsqlite3-sys lightly optimized so source-scan and 1.6M-row
+# SQLite compaction tests stay well within nextest timeouts. Version-qualify
+# syn@2 so it does not collide with the inherited [profile.dev.package."syn@3.0"].
+[profile.fast-test.package."syn@2"]
+opt-level = 1
+
+[profile.fast-test.package.libsqlite3-sys]
+opt-level = 1
+
+# Keep hot crypto, compression, regex, and JSON dependencies optimized at -O2
+# so simulation, protocol, and daemon tests stay fast while the remaining
+# third-party crates compile at opt-level 0.
+[profile.fast-test.package.blake3]
+opt-level = 2
+
+[profile.fast-test.package.zstd-sys]
+opt-level = 2
+
+[profile.fast-test.package.regex-automata]
+opt-level = 2
+
+[profile.fast-test.package.serde_json]
+opt-level = 2
+
+[profile.fast-test.package.sha2]
+opt-level = 2

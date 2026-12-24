@@ -35,6 +35,9 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+import functools
+import multiprocessing
+import threading
 
 # tests/git_fixture_env.py turns off git's background maintenance in temp repos.
 _git_fixture_env = importlib.util.spec_from_file_location(
@@ -49,6 +52,8 @@ SRC = "Packages/macOS/CmuxNext/Sources"
 
 
 def load(name: str, path: Path):
+    if name in sys.modules:  # one module object per file, whichever test loads it first
+        return sys.modules[name]  # (tests/test_script_module_loads.py)
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
@@ -58,7 +63,7 @@ def load(name: str, path: Path):
 
 counts = load("cmux_next_arch_counts", SCRIPTS / "arch_counts.py")
 ratchet = load("cmux_next_arch_ratchet_under_test", SCRIPTS / "arch-ratchet.py")
-guardrails = load("cmux_next_guardrails_under_test", SCRIPTS / "guardrails.py")
+guardrails = load("cmux_next_guardrails", SCRIPTS / "guardrails.py")
 
 STATEFUL = "public final class Store {\n    private var items: [String] = []\n    public init() {}\n}\n"
 MANIFEST = """// swift-tools-version: 6.2
@@ -175,7 +180,143 @@ class Repo(unittest.TestCase):
             self.assertEqual({k: v for k, v in full.items() if v}, delta.by_package(row), row)
 
 
+
+
+_FORK_CLASSES = {}
+_FORK_METHODS = []
+_FORK_RESULTS = {}
+_FORK_STARTED = False
+
+
+def _usable_cpus():
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    try:
+        with open("/sys/fs/cgroup/cpu.max") as fh:
+            quota, period = fh.read().split()[:2]
+        if quota != "max":
+            cpus = min(cpus, max(1, int(quota) // max(1, int(period))))
+    except (OSError, ValueError):
+        pass
+    return max(1, cpus)
+
+
+def _fork_case(cls_name):
+    def decorator(fn):
+        _FORK_METHODS.append((cls_name, fn.__name__))
+
+        @functools.wraps(fn)
+        def wrapper(self):
+            if not getattr(self, "_running_in_pool", False):
+                key = (cls_name, fn.__name__)
+                if key in _FORK_RESULTS:
+                    outcome = _FORK_RESULTS[key]
+                    if outcome is None:
+                        return
+                    kind, detail = outcome
+                    if kind == "skip":
+                        self.skipTest(detail)
+                    self.fail(detail)
+            return fn(self)
+
+        return wrapper
+
+    return decorator
+
+
+def _replay_fork_result(self, result):
+    key = (type(self).__name__, self._testMethodName)
+    if getattr(self, "_running_in_pool", False) or key not in _FORK_RESULTS:
+        return None
+    orig_result = result
+    if result is None:
+        result = self.defaultTestResult()
+        start_run = getattr(result, "startTestRun", None)
+        if start_run is not None:
+            start_run()
+    result.startTest(self)
+    try:
+        outcome = _FORK_RESULTS[key]
+        if outcome is None:
+            result.addSuccess(self)
+        elif outcome[0] == "skip":
+            result.addSkip(self, outcome[1])
+        else:
+            try:
+                self.fail(outcome[1])
+            except self.failureException:
+                result.addFailure(self, sys.exc_info())
+    finally:
+        result.stopTest(self)
+        if orig_result is None:
+            stop_run = getattr(result, "stopTestRun", None)
+            if stop_run is not None:
+                stop_run()
+    return result
+
+
+def _run_fork_case(item):
+    cls_name, method_name = item
+    cls = _FORK_CLASSES[cls_name]
+    inst = cls(methodName=method_name)
+    inst._running_in_pool = True
+    res = unittest.TestResult()
+    inst.run(res)
+    problems = [f"{test}\n{tb}" for test, tb in (*res.failures, *res.errors)]
+    if res.unexpectedSuccesses:
+        problems.extend(f"unexpected success: {test}" for test in res.unexpectedSuccesses)
+    if problems:
+        return item, ("fail", "\n".join(problems))
+    if res.skipped:
+        return item, ("skip", res.skipped[0][1])
+    return item, None
+
+
+def _ensure_fork_pool():
+    global _FORK_STARTED
+    if _FORK_STARTED or not _FORK_METHODS or sys.platform == "win32" or threading.active_count() != 1:
+        return
+    if getattr(sys.modules.get(__name__), "_run_fork_case", None) is not _run_fork_case:
+        return
+    work = [item for item in _FORK_METHODS if not getattr(_FORK_CLASSES.get(item[0]), "__unittest_skip__", False)]
+    workers = min(len(work), _usable_cpus(), 8)
+    if workers <= 1:
+        return
+    _FORK_STARTED = True
+    try:
+        ctx = multiprocessing.get_context("fork")
+        pool = ctx.Pool(processes=workers)
+        try:
+            results = pool.map(_run_fork_case, work, chunksize=1)
+        except BaseException:
+            pool.terminate()
+            pool.join()
+            raise
+        else:
+            pool.close()
+            pool.join()
+    except (OSError, ValueError):
+        return
+    for key, outcome in results:
+        _FORK_RESULTS[key] = outcome
+
+
 class SingletonTests(Repo):
+
+    @classmethod
+    def setUpClass(cls):
+        if cls is SingletonTests:
+            _ensure_fork_pool()
+
+    def run(self, result=None):
+        replayed = _replay_fork_result(self, result)
+        if replayed is not None:
+            return replayed
+        return super().run(result)
+
+    @_fork_case("SingletonTests")
     def test_a_new_shared_instance_of_a_stateful_class_is_refused(self):
         self.write(f"{SRC}/CmuxNextDomain/Store+Shared.swift",
                    "extension Store {\n    public static let shared = Store()\n}\n")
@@ -188,6 +329,7 @@ class SingletonTests(Repo):
         self.assertIn('"row": "stateful_singletons", "allow": 1', text, "the one escape: a dated json exception")
         self.assertNotIn("SKIP_REASON", text)
 
+    @_fork_case("SingletonTests")
     def test_a_renamed_singleton_is_refused_too(self):
         for name, init in (("app", "Store()"), ("current", "Self()"), ("live", "Store.init()")):
             with self.subTest(name=name):
@@ -197,6 +339,7 @@ class SingletonTests(Repo):
                 refusals, _ = self.check(head=head)
                 self.assertEqual(self.rows(refusals), ["stateful_singletons"], name)
 
+    @_fork_case("SingletonTests")
     def test_an_annotated_os_singleton_and_an_actor_are_refused(self):
         self.write(f"{SRC}/CmuxNextDomain/Prefs.swift",
                    "enum Prefs {\n    static let defaults: UserDefaults = .standard\n"
@@ -207,6 +350,7 @@ class SingletonTests(Repo):
         self.assertEqual(self.rows(refusals), ["stateful_singletons"])
         self.assertIn("+3", refusals[0][1])
 
+    @_fork_case("SingletonTests")
     def test_a_static_mutex_and_a_static_var_are_refused_as_global_state(self):
         self.write(f"{SRC}/CmuxNextDomain/Counters.swift",
                    "enum Counters {\n    static let lock = Mutex<[String: Int]>([:])\n"
@@ -217,12 +361,14 @@ class SingletonTests(Repo):
         self.assertIn("+3", refusals[0][1])
         self.assertIn("Counters.swift:3: nonisolated(unsafe) static var hits = 0", refusals[0][1])
 
+    @_fork_case("SingletonTests")
     def test_an_attribute_on_the_line_above_names_the_static_line(self):
         self.write(f"{SRC}/CmuxNextDomain/Late.swift", "enum Late {\n    @MainActor\n    static var pending: [Int] = []\n}\n")
         self.commit("attribute above")
         refusals, _ = self.check()
         self.assertIn("Late.swift:3: static var pending: [Int] = []", refusals[0][1])
 
+    @_fork_case("SingletonTests")
     def test_a_value_standard_constant_task_local_and_association_key_pass(self):
         self.write(f"{SRC}/CmuxNextDomain/Style+Standard.swift",
                    "extension Style {\n    public static let standard = Style()\n    static let shared = Style()\n"
@@ -235,6 +381,7 @@ class SingletonTests(Repo):
         refusals, _ = self.check()
         self.assertEqual(refusals, [])
 
+    @_fork_case("SingletonTests")
     def test_an_association_key_name_does_not_hide_a_static(self):
         rows, refusals = self.refused_rows({f"{SRC}/CmuxNextDomain/Keys.swift":
                                             "final class Holder {\n    var items: [Int] = []\n}\n"
@@ -244,6 +391,7 @@ class SingletonTests(Repo):
         self.assertEqual(rows, ["global_mutable_statics", "stateful_singletons"])
         self.assertIn("+2", dict(refusals)["global_mutable_statics"], "a key no association call uses is a var")
 
+    @_fork_case("SingletonTests")
     def test_a_key_used_as_an_association_key_of_another_type_counts(self):
         rows, _ = self.refused_rows({f"{SRC}/CmuxNextDomain/Cache.swift":
                                      "enum Cache {\n    nonisolated(unsafe) static var table: [String: Int] = [:]\n"
@@ -252,6 +400,7 @@ class SingletonTests(Repo):
                                      "    }\n}\n"})
         self.assertEqual(rows, ["global_mutable_statics"], "only a key-typed static is an association key")
 
+    @_fork_case("SingletonTests")
     def test_one_line_type_bodies_are_read(self):
         rows, refusals = self.refused_rows({
             f"{SRC}/CmuxNextDomain/OneLine.swift":
@@ -264,6 +413,7 @@ class SingletonTests(Repo):
         self.assertIn("+3", dict(refusals)["stateful_singletons"])
         self.assertIn("+2", dict(refusals)["global_mutable_statics"])
 
+    @_fork_case("SingletonTests")
     def test_queues_tasks_and_streams_are_global_state(self):
         rows, refusals = self.refused_rows({f"{SRC}/CmuxNextDomain/Pipes.swift":
                                             "enum Pipes {\n    static let queue = DispatchQueue(label: \"x\")\n"
@@ -273,6 +423,7 @@ class SingletonTests(Repo):
         self.assertEqual(rows, ["global_mutable_statics"])
         self.assertIn("+3", refusals[0][1], "DispatchQueue.main is the system queue, not new state")
 
+    @_fork_case("SingletonTests")
     def test_a_swapped_singleton_is_refused_and_a_renamed_or_retyped_one_passes(self):
         self.write(f"{SRC}/CmuxNextDomain/Cache.swift", "final class Cache {\n    var hits = 0\n}\n")
         self.write(f"{SRC}/CmuxNextDomain/Store+Shared.swift", "extension Store {\n    static let shared = Store()\n}\n")
@@ -294,6 +445,7 @@ class SingletonTests(Repo):
         self.assertEqual(counts.delta_count(self.repo, renamed, swapped).total("stateful_singletons"), 0)
         self.assert_matches_full(renamed, swapped)
 
+    @_fork_case("SingletonTests")
     def test_a_swap_of_two_shared_singletons_of_different_owners_is_refused(self):
         # Both globals are called `shared`: a bare-name key made them partners and the swap passed.
         self.write(f"{SRC}/CmuxNextDomain/Cache.swift", "final class Cache {\n    var hits = 0\n}\n")
@@ -314,6 +466,7 @@ class SingletonTests(Repo):
         self.assertEqual(self.check(base=base, head=retyped)[0], [])
         self.assert_matches_full(base, swapped)
 
+    @_fork_case("SingletonTests")
     def test_a_swap_of_typeless_static_vars_in_one_package_is_refused(self):
         # Replay of ec7ed9d691b's shape: a `((String) -> Void)?` hook leaves one type and a hook of the same shape
         # comes to another type of the same package. Neither has a type key, so only the owner-qualified names
@@ -345,6 +498,7 @@ class SingletonTests(Repo):
         self.assertEqual(self.check(base=base, head=moved)[0], [])
         self.assert_matches_full(base, moved)
 
+    @_fork_case("SingletonTests")
     def test_a_static_moved_to_another_type_counts_as_new_debt_and_a_typed_one_keeps_its_partner(self):
         # Decision (arch_counts "Site identity"): the owner is part of a static's identity. A type rename (or an
         # extraction into a new Coordinator) moves a typeless static to another type: new debt there, which the
@@ -367,6 +521,7 @@ class SingletonTests(Repo):
         self.assertIn("KeyEquivalentRouter.swift:2: nonisolated(unsafe) static var trace", refusals[0][1])
         self.assert_matches_full(base, renamed)
 
+    @_fork_case("SingletonTests")
     def test_a_file_scope_global_keeps_its_identity_across_the_files_of_its_package(self):
         # One identity for a file-scope global (arch_counts.static_name: package and name), in the delta cancel
         # and in the swap rule's key: a move to another file of the package is the same global.
@@ -382,6 +537,7 @@ class SingletonTests(Repo):
                       [k for site in after.sites["global_mutable_statics"] for k in site.keys])
         self.assert_matches_full(base, moved)
 
+    @_fork_case("SingletonTests")
     def test_a_refusal_names_the_static_the_push_added_not_an_unchanged_one(self):
         # Replay of 16332dd2ced's shape: a file with one typeless `static var` gains a second of the same shape
         # below it. The refusal names the new line, not the unchanged one above it.
@@ -401,6 +557,7 @@ class SingletonTests(Repo):
         self.assertNotIn("menuMayClaim", refusals[0][1])
         self.assert_matches_full(base, head)
 
+    @_fork_case("SingletonTests")
     def test_a_singleton_moved_to_another_package_passes(self):
         self.write(f"{SRC}/CmuxNextDomain/Store+Shared.swift", "extension Store {\n    static let shared = Store()\n}\n")
         base = self.commit("existing debt")
@@ -413,6 +570,7 @@ class SingletonTests(Repo):
         self.assertEqual(delta.by_package("stateful_singletons"), {"CmuxNextDomain": -1, "CmuxNextOther": 1})
         self.assert_matches_full(base, "HEAD")
 
+    @_fork_case("SingletonTests")
     def test_a_class_that_gains_a_stored_var_makes_an_unchanged_static_count(self):
         self.write(f"{SRC}/CmuxNextDomain/Plain.swift", "final class Plain {\n    let id = 1\n}\n")
         self.write(f"{SRC}/CmuxNextOther/Plain+Shared.swift", "extension Plain {\n    static let shared = Plain()\n}\n")
@@ -424,6 +582,7 @@ class SingletonTests(Repo):
         self.assertIn("CmuxNextOther", refusals[0][1])
         self.assert_matches_full(base, "HEAD")
 
+    @_fork_case("SingletonTests")
     def test_composition_root_file_names_are_not_exempt(self):
         # The composition root holds instances, not statics: a static moved into AppServices+Foo.swift is still
         # reachable from the whole App target.
@@ -433,6 +592,7 @@ class SingletonTests(Repo):
         refusals, _ = self.check()
         self.assertEqual(self.rows(refusals), ["app_lines", "global_mutable_statics", "stateful_singletons"])
 
+    @_fork_case("SingletonTests")
     def test_a_file_scope_global_counts_like_a_static(self):
         rows, refusals = self.refused_rows({f"{SRC}/CmuxNextDomain/Globals.swift":
                                             "let sharedStore = Store()\nnonisolated(unsafe) var cache: [String: Int] = [:]\n"
@@ -441,6 +601,7 @@ class SingletonTests(Repo):
         self.assertIn("+2", dict(refusals)["stateful_singletons"])
         self.assertIn("Globals.swift:2: nonisolated(unsafe) var cache", dict(refusals)["global_mutable_statics"])
 
+    @_fork_case("SingletonTests")
     def test_a_top_level_global_of_a_main_swift_counts_and_its_condition_bindings_do_not(self):
         # The review's case: a top-level `let`/`var` of main.swift is a module global every file of the target
         # sees (main-actor isolated since SE-0343), so a stateful or a mutable one counts. The bindings of a
@@ -459,6 +620,7 @@ class SingletonTests(Repo):
         self.assertIn("main.swift:6: nonisolated(unsafe) var cache", texts["global_mutable_statics"])
         self.assert_matches_full(self.base, "HEAD")
 
+    @_fork_case("SingletonTests")
     def test_moving_a_static_singleton_to_a_file_scope_global_is_not_a_drop(self):
         self.write(f"{SRC}/CmuxNextDomain/Store+Shared.swift", "extension Store {\n    static let shared = Store()\n}\n")
         base = self.commit("a singleton")
@@ -471,6 +633,7 @@ class SingletonTests(Repo):
         self.assertNotIn(ratchet.UPDATE_HINT, out)
         self.assert_matches_full(base, "HEAD")
 
+    @_fork_case("SingletonTests")
     def test_weak_and_unowned_statics_are_counted(self):
         rows, refusals = self.refused_rows({f"{SRC}/CmuxNextDomain/Store+App.swift":
                                             "extension Store {\n    static weak var app: Store?\n"
@@ -478,6 +641,7 @@ class SingletonTests(Repo):
         self.assertEqual(rows, ["stateful_singletons"])
         self.assertIn("+2", refusals[0][1])
 
+    @_fork_case("SingletonTests")
     def test_closure_initializers_are_resolved(self):
         rows, refusals = self.refused_rows({f"{SRC}/CmuxNextDomain/Store+Made.swift":
                                             "extension Store {\n    static let viaLocal = {\n        let s = Store()\n"
@@ -487,6 +651,7 @@ class SingletonTests(Repo):
         self.assertEqual(rows, ["stateful_singletons"])
         self.assertIn("+3", refusals[0][1])
 
+    @_fork_case("SingletonTests")
     def test_a_lowercase_factory_resolves_through_its_return_type(self):
         self.write(f"{SRC}/CmuxNextOther/Factory.swift", "func makeStore() -> Store {\n    Store()\n}\n"
                    "func makeStyle() -> Style {\n    Style()\n}\n")
@@ -497,12 +662,14 @@ class SingletonTests(Repo):
         self.assertEqual(rows, ["stateful_singletons"])
         self.assertIn("+2", refusals[0][1])
 
+    @_fork_case("SingletonTests")
     def test_a_struct_that_holds_a_stateful_object_is_stateful(self):
         rows, _ = self.refused_rows({f"{SRC}/CmuxNextDomain/Env.swift":
                                      "struct Env {\n    let store = Store()\n    static let live = Env()\n}\n"
                                      "struct Box {\n    let size = 1\n    static let standard = Box()\n}\n"})
         self.assertEqual(rows, ["stateful_singletons"])
 
+    @_fork_case("SingletonTests")
     def test_appkit_responders_and_running_foundation_objects_are_stateful(self):
         # deep-guardrails review (a08985b7dac): a named static that holds a reference instance with runtime state is a
         # singleton. A view, view controller or window controller subclass, a menu, a status item, a timer, a
@@ -521,6 +688,7 @@ class SingletonTests(Repo):
                 rows, _ = self.refused_rows({f"{SRC}/CmuxNextDomain/Ui.swift": decl + f"enum Ui {{\n    {use}\n}}\n"})
                 self.assertEqual(rows, ["stateful_singletons"], use)
 
+    @_fork_case("SingletonTests")
     def test_a_protocol_annotation_does_not_hide_a_stateful_initializer(self):
         rows, _ = self.refused_rows({f"{SRC}/CmuxNextDomain/Live.swift":
                                      "protocol Storing: AnyObject {}\nextension Store: Storing {}\n"
@@ -528,6 +696,7 @@ class SingletonTests(Repo):
                                      "    static let wrapped = Wrapper(store: Store())\n}\n"})
         self.assertEqual(rows, ["stateful_singletons"])
 
+    @_fork_case("SingletonTests")
     def test_a_class_two_links_away_is_stateful(self):
         self.write(f"{SRC}/CmuxNextDomain/Chain.swift", "final class Inner {\n    var n = 0\n}\n"
                    "final class Middle {\n    let inner = Inner()\n}\nfinal class Outer {\n    let middle = Middle()\n}\n")
@@ -536,6 +705,7 @@ class SingletonTests(Repo):
                                      "extension Outer {\n    static let shared = Outer()\n}\n"})
         self.assertEqual(rows, ["stateful_singletons"])
 
+    @_fork_case("SingletonTests")
     def test_a_flip_two_links_away_recounts_an_unchanged_static(self):
         self.write(f"{SRC}/CmuxNextDomain/Inner.swift", "final class Inner {\n    let n = 0\n}\n")
         self.write(f"{SRC}/CmuxNextDomain/Middle.swift", "final class Middle {\n    let inner = Inner()\n}\n")
@@ -549,6 +719,7 @@ class SingletonTests(Repo):
         self.assertIn("CmuxNextOther", refusals[0][1])
         self.assert_matches_full(base, "HEAD")
 
+    @_fork_case("SingletonTests")
     def test_uncommitted_edits_in_the_worktree_do_not_change_the_answer(self):
         self.write(f"{SRC}/CmuxNextDomain/Store+Shared.swift", "extension Store {\n    static let app = Store()\n}\n")
         self.commit("adds a singleton")
@@ -558,6 +729,19 @@ class SingletonTests(Repo):
 
 
 class SignalTests(Repo):
+
+    @classmethod
+    def setUpClass(cls):
+        if cls is SignalTests:
+            _ensure_fork_pool()
+
+    def run(self, result=None):
+        replayed = _replay_fork_result(self, result)
+        if replayed is not None:
+            return replayed
+        return super().run(result)
+
+    @_fork_case("SignalTests")
     def test_a_new_notification_name_is_refused_and_a_system_one_passes(self):
         self.write(f"{SRC}/CmuxNextDomain/Names.swift",
                    "extension Notification.Name {\n    static let pagesChanged = Notification.Name(\"pagesChanged\")\n"
@@ -569,6 +753,7 @@ class SignalTests(Repo):
         self.assertIn("+2", refusals[0][1])
         self.assertIn("tell the subscriber directly", refusals[0][1])
 
+    @_fork_case("SignalTests")
     def test_a_swapped_notification_name_is_refused(self):
         self.write(f"{SRC}/CmuxNextDomain/Names.swift",
                    "extension Notification.Name {\n    static let a = Notification.Name(\"pagesChanged\")\n}\n")
@@ -583,6 +768,7 @@ class SignalTests(Repo):
         refusals, _ = self.check(base=renamed)
         self.assertEqual(self.rows(refusals), ["app_broadcast_names"])
 
+    @_fork_case("SignalTests")
     def test_typed_messages_and_message_observers_are_counted(self):
         self.write(f"{SRC}/CmuxNextDomain/Typed.swift",
                    "struct PagesChanged: NotificationCenter.MainActorMessage {\n    typealias Subject = Store\n}\n"
@@ -592,6 +778,7 @@ class SignalTests(Repo):
         refusals, _ = self.check()
         self.assertEqual(self.rows(refusals), ["app_broadcast_names", "observer_sites"])
 
+    @_fork_case("SignalTests")
     def test_a_new_observer_site_is_refused(self):
         self.write(f"{SRC}/CmuxNextDomain/Watch.swift",
                    "final class Watch {\n    func start() {\n        _ = NotificationCenter.default.addObserver(\n"
@@ -646,6 +833,7 @@ class SignalTests(Repo):
         self.assertFalse(refused, out)
         self.assertNotIn(ratchet.UPDATE_HINT, out)
 
+    @_fork_case("SignalTests")
     def test_observers_behind_a_helper_count_once_per_registration(self):
         # The review's case (FeedService.swift's shape): a helper that forwards its name parameter to an observer
         # counts each call, not its own one site, and a wrapper type counts each construction, not its addObserver.
@@ -679,6 +867,7 @@ class SignalTests(Repo):
         self.assertEqual(self.rows(refusals), ["observer_sites"])
         self.assertIn("More.swift:3: watch(.n7)", refusals[0][1])
 
+    @_fork_case("SignalTests")
     def test_a_named_closure_or_a_captured_parameter_is_a_helper_too(self):
         # A closure bound to a name is the same helper as a func (its own `in` list or `$0`), and a registration
         # that reads a parameter of an outer function makes that function the wrapper.
@@ -696,6 +885,7 @@ class SignalTests(Repo):
         _, full, _ = counts.full_count(self.repo, base)
         self.assertEqual(full.rows["observer_sites"], {"CmuxNextDomain": 7})
 
+    @_fork_case("SignalTests")
     def test_a_wrapper_used_as_a_value_counts_its_registrations(self):
         # A wrapper used by reference (`forEach(on)`, `map(T.init)`, `let f = on`) or built with `let a: T =
         # .init(...)` counts the registrations each use makes, as the raw calls it replaced did.
@@ -715,6 +905,7 @@ class SignalTests(Repo):
                 self.assert_same_count(before, "final class Watch {\n    func start() {\n        " + body
                                        + "\n    }\n" + extra + "}\n", 3, [self.OBS])
 
+    @_fork_case("SignalTests")
     def test_a_helper_the_caller_configures_counts_once_per_call(self):
         # A function is a wrapper by what a call of it decides, not by the literal form of the name argument: a
         # caller's handler, a name built from the parameter, `k.name`, a loop over a parameter list.
@@ -740,6 +931,7 @@ class SignalTests(Repo):
                 base = self.raw_base()
                 self.assert_same_count(base, "final class Watch {\n    func start() {\n" + body + "    }\n}\n", 3)
 
+    @_fork_case("SignalTests")
     def test_a_configured_wrapper_counts_through_any_depth(self):
         # a(n) -> b(n) -> c(n) -> addObserver(forName: n): each call of a registers once, however deep the chain.
         base = self.raw_base()
@@ -749,6 +941,7 @@ class SignalTests(Repo):
                                "    private func c(_ n: Notification.Name) {\n"
                                f"        {self.AO.format('n')}\n    }}\n}}\n", 3)
 
+    @_fork_case("SignalTests")
     def test_a_fixed_registration_counts_once_at_its_statement_in_every_shape(self):
         # The review's cases: a fixed-name helper with three callers counted 3 as a raw unbranched addObserver, but
         # 1 through MainActorObservation, through `Task { for await _ in notifications(named:) }` or inside an `if`,
@@ -778,6 +971,7 @@ class SignalTests(Repo):
                     self.assertEqual(self.observers(), 2, (name, callers))  # Other.swift's and observe()'s
                 self.assert_matches_full(self.git("rev-parse", "HEAD~1"), "HEAD")
 
+    @_fork_case("SignalTests")
     def test_extract_inline_and_branch_keep_a_fixed_count(self):
         # The review's cases: moving a fixed registration one level down (a() calls b(), b registers) read 3 -> 1
         # and inlining it back 1 -> 3, wrapping it in a trivial `if` read 3 -> 1. Each is a refactor: delta 0.
@@ -801,6 +995,7 @@ class SignalTests(Repo):
                 self.assertFalse(refused, out)
                 self.assertNotIn(ratchet.UPDATE_HINT, out)
 
+    @_fork_case("SignalTests")
     def test_raw_observers_moved_behind_main_actor_observation_keep_their_count(self):
         # e2b6fc74a78's shape: raw addObserver calls replaced by MainActorObservation, no registration removed. A
         # helper whose caller names the notification (`on(.n0)`) counts per call, a fixed one (`occlusion()`, or
@@ -833,6 +1028,7 @@ class SignalTests(Repo):
         refusals, _ = self.check(base=self.git("rev-parse", "HEAD~1"), head=head)
         self.assertEqual(self.rows(refusals), ["observer_sites"])
 
+    @_fork_case("SignalTests")
     def test_a_wrapper_type_that_stores_the_name_from_its_init_counts_per_construction(self):
         # The review's case: _origins followed only parameters, so a type that stores the observed name from its init
         # and registers in a method counted once however many times it is built.
@@ -846,6 +1042,7 @@ class SignalTests(Repo):
                                  "    func start() {\n"
                                  f"        {self.AO.format('name')}\n    }}\n}}\n")])
 
+    @_fork_case("SignalTests")
     def test_a_method_call_resolves_to_its_own_types_method(self):
         # The review's case: matching by bare name counted B's own `observe(Int)` calls as A's wrapper.
         self.write(f"{SRC}/CmuxNextDomain/A.swift",
@@ -871,6 +1068,7 @@ class SignalTests(Repo):
         self.assertEqual(delta.total("observer_sites"), 1)  # 2 calls replace A's uncalled body (1)
         self.assert_matches_full(head, "HEAD")
 
+    @_fork_case("SignalTests")
     def test_a_helper_that_becomes_an_observer_wrapper_counts_its_unchanged_callers(self):
         # The push changes only the helper's file: its callers elsewhere start registering observers.
         self.write(f"{SRC}/CmuxNextDomain/Watching.swift", "func watch(_ name: Notification.Name) {\n    print(name)\n}\n")
@@ -894,6 +1092,7 @@ class SignalTests(Repo):
         self.assertEqual(delta.by_package("observer_sites"), {"CmuxNextOther": 3})
         self.assert_matches_full(base, "HEAD")
 
+    @_fork_case("SignalTests")
     def test_a_new_blocking_allowance_is_refused(self):
         text = ("enum Blocking {\n    static func allowBlocking(_ why: String) {}\n}\n"
                 "final class Reader {\n    func read() {\n        let s = \"// blocking-allow: in a string\"\n"
@@ -908,6 +1107,7 @@ class SignalTests(Repo):
         self.assertEqual(self.rows(refusals), ["blocking_allow_escapes", "blocking_allow_escapes"])
         self.assertIn("2 blocking escape site(s)", refusals[1][1])
 
+    @_fork_case("SignalTests")
     def test_assume_isolated_in_a_deinit_is_refused_even_with_main_proof(self):
         self.write(f"{SRC}/CmuxNextDomain/Holder.swift",
                    "final class Holder {\n    deinit {\n        // main-proof: released on main\n"
@@ -917,6 +1117,7 @@ class SignalTests(Repo):
         self.assertEqual(self.rows(refusals), ["assume_isolated_outside_adapters"])
         self.assertIn("Holder.swift:4", refusals[0][1])
 
+    @_fork_case("SignalTests")
     def test_assume_isolated_in_a_queue_main_block_or_without_proof_is_refused(self):
         self.write(f"{SRC}/CmuxNextDomain/Observe.swift",
                    "final class Observe {\n    func start() {\n"
@@ -928,6 +1129,7 @@ class SignalTests(Repo):
         self.assertIn("assume_isolated_outside_adapters", self.rows(refusals))
         self.assertIn("+2", dict(refusals)["assume_isolated_outside_adapters"])
 
+    @_fork_case("SignalTests")
     def test_an_unproved_call_removed_in_one_type_and_added_in_another_is_refused(self):
         self.write(f"{SRC}/CmuxNextDomain/A.swift",
                    "final class A {\n    func fire() {\n        MainActor.assumeIsolated { print(1) }\n    }\n}\n")
@@ -952,6 +1154,7 @@ class SignalTests(Repo):
         self.assertEqual(self.rows(refusals), ["assume_isolated_outside_adapters"])
         self.assertIn("B.swift:3", refusals[0][1])
 
+    @_fork_case("SignalTests")
     def test_one_proof_covers_one_call(self):
         self.write(f"{SRC}/CmuxNextDomain/TwoCalls.swift",
                    "final class TwoCalls {\n    func fire() {\n"
@@ -968,6 +1171,7 @@ class SignalTests(Repo):
         self.assertIn("TwoCalls.swift:5", refusals[0][1])
         self.assertIn("TwoCalls.swift:10", refusals[0][1])
 
+    @_fork_case("SignalTests")
     def test_kvo_and_cf_notification_observers_are_counted(self):
         self.write(f"{SRC}/CmuxNextDomain/Kvo.swift",
                    "final class Kvo {\n    func start(_ v: NSView) {\n"
@@ -979,6 +1183,7 @@ class SignalTests(Repo):
         self.assertEqual(self.rows(refusals), ["observer_sites"])
         self.assertIn("+2", refusals[0][1])
 
+    @_fork_case("SignalTests")
     def test_a_proved_call_in_an_extension_or_a_free_function_is_not_an_adapter(self):
         self.write(f"{SRC}/CmuxNextDomain/Store+Callback.swift",
                    "extension Store {\n    func fire() {\n        // main-proof: the main run loop\n"
@@ -1003,6 +1208,7 @@ class SignalTests(Repo):
             self.assertIn(place, text)
         self.assertNotIn("Store+Seam.swift", text, "a small type of its own is a seam adapter, even nested")
 
+    @_fork_case("SignalTests")
     def test_a_small_adapter_with_main_proof_passes(self):
         self.write(f"{SRC}/CmuxNextDomain/RunLoopAdapter.swift",
                    "final class RunLoopAdapter {\n    func fire() {\n"
@@ -1015,12 +1221,25 @@ class SignalTests(Repo):
 
 
 class LayerTests(Repo):
+
+    @classmethod
+    def setUpClass(cls):
+        if cls is LayerTests:
+            _ensure_fork_pool()
+
+    def run(self, result=None):
+        replayed = _replay_fork_result(self, result)
+        if replayed is not None:
+            return replayed
+        return super().run(result)
+
     def setUp(self):
         super().setUp()
         self.write("Packages/macOS/CmuxNext/Package.swift", MANIFEST % "")
         self.write("plans/cmux-next/architecture-layers.json", json.dumps(LAYERS))
         self.base = self.commit("manifest")
 
+    @_fork_case("LayerTests")
     def test_the_static_manifest_parse_reads_targets_variables_and_dependencies(self):
         manifest = counts.parse_manifest(MANIFEST % ', "CmuxNextUI"')
         graph = {name: sorted(t.deps) for name, t in manifest.targets.items() if t.kind != "testTarget"}
@@ -1028,6 +1247,7 @@ class LayerTests(Repo):
                                  "CmuxNextUI": ["CmuxNextDomain"], "CFFI": []})
         self.assertEqual(manifest.unreadable, {})
 
+    @_fork_case("LayerTests")
     def test_a_ternary_dependency_variable_is_both_arms(self):
         manifest = counts.parse_manifest(
             'let linux = true\n'
@@ -1042,6 +1262,7 @@ class LayerTests(Repo):
         self.assertEqual(manifest.targets["Core"].unresolved, set())
         self.assertEqual(manifest.unreadable, {})
 
+    @_fork_case("LayerTests")
     def test_an_upward_edge_from_core_is_counted_and_refused(self):
         # Core -> domain is neither hard nor soft, but edges only point down (DESIGN section 2).
         self.write("Packages/macOS/CmuxNext/Package.swift",
@@ -1053,6 +1274,7 @@ class LayerTests(Repo):
         self.assertIn("CmuxNextCore (core) -> CmuxNextDomain (domain)", dict(refusals)["layer_upward"])
         self.assert_matches_full(self.base, "HEAD")
 
+    @_fork_case("LayerTests")
     def test_a_layer_map_that_does_not_parse_counts_every_target_unplaced(self):
         # It used to raise KeyError in layers(), and the ratchet then failed open for the whole push.
         for broken in ('{"order": ["core"], "targets": {"CmuxNextCore": {"layr": "core"}}}',
@@ -1067,6 +1289,7 @@ class LayerTests(Repo):
         self.assertNotIn("the ratchet failed", out)
         self.assertIn("[layer_unplaced]", out)
 
+    @_fork_case("LayerTests")
     def test_a_push_that_repairs_a_broken_base_map_is_not_refused_for_standing_edges(self):
         # The review's case: a broken map landed upstream (past the hook: a GitHub merge, --no-verify). It places
         # nothing, so its edges read 0, and the push that fixes the JSON was refused for the hard edge that stood
@@ -1086,6 +1309,7 @@ class LayerTests(Repo):
         self.assertFalse(any("not judged" in n for n in notes), notes)
         self.assert_matches_full(base, "HEAD")
 
+    @_fork_case("LayerTests")
     def test_a_broken_map_with_no_earlier_map_leaves_the_edge_rows_unjudged(self):
         # No earlier map parses (the map was deleted, then added broken): its edges are unknown, not 0, so the
         # repair is not refused for the standing edge and a note says the edge rows were not judged.
@@ -1100,6 +1324,7 @@ class LayerTests(Repo):
         self.assertEqual(refusals, [], notes)
         self.assertTrue(any("layer_hard, layer_soft, layer_upward not judged" in n for n in notes), notes)
 
+    @_fork_case("LayerTests")
     def test_a_repair_of_a_broken_base_map_is_judged_against_the_last_map_that_parsed(self):
         # The review's case: a broken base map placed nothing, so the gate judged no relabel and no unplaced
         # target, and the push that repaired the map could relabel a standing hard edge away unrefused.
@@ -1122,6 +1347,7 @@ class LayerTests(Repo):
         self.assertIn("layer-gate", self.rows(refusals))
         self.assertIn("target CmuxNextUI (target) has no layer", dict(refusals)["layer-gate"])
 
+    @_fork_case("LayerTests")
     def test_a_new_edge_with_a_broken_base_map_is_still_refused_by_the_gate(self):
         self.write("plans/cmux-next/architecture-layers.json", "{not json")
         base = self.commit("a broken map lands")
@@ -1133,6 +1359,7 @@ class LayerTests(Repo):
         self.assertEqual(self.rows(refusals), ["layer-gate"])
         self.assertIn("new edge CmuxNextDomain (domain) -> CmuxNextUI (ui)", dict(refusals)["layer-gate"])
 
+    @_fork_case("LayerTests")
     def test_a_new_hard_edge_and_an_unplaced_target_are_refused(self):
         self.write("Packages/macOS/CmuxNext/Package.swift",
                    (MANIFEST % ', "CmuxNextUI"').replace('.target(name: "CmuxNextCore"),',
@@ -1145,10 +1372,23 @@ class LayerTests(Repo):
 
 
 class RatchetTests(Repo):
+
+    @classmethod
+    def setUpClass(cls):
+        if cls is RatchetTests:
+            _ensure_fork_pool()
+
+    def run(self, result=None):
+        replayed = _replay_fork_result(self, result)
+        if replayed is not None:
+            return replayed
+        return super().run(result)
+
     def add_singleton(self):
         self.write(f"{SRC}/CmuxNextDomain/Store+Shared.swift", "extension Store {\n    static let shared = Store()\n}\n")
         return self.commit("adds a singleton")
 
+    @_fork_case("RatchetTests")
     def test_no_environment_variable_skips_a_row(self):
         self.add_singleton()
         os.environ["ARCH_RATCHET_SKIP_REASON"] = "stateful_singletons: fixture"
@@ -1159,6 +1399,7 @@ class RatchetTests(Repo):
         self.assertTrue(refused, out)
         self.assertIn("[stateful_singletons]", out)
 
+    @_fork_case("RatchetTests")
     def test_an_exception_without_an_independent_review_owner_or_expiry_allows_nothing(self):
         self.write(counts.RATCHET_JSON, json.dumps({"exceptions": []}))
         base = self.commit("record")
@@ -1181,6 +1422,7 @@ class RatchetTests(Repo):
     def escape_review(self, path, text, **extra):
         return {"path": path, "text": text, "state": "reviewed", "note": "fixture", **REVIEW, **extra}
 
+    @_fork_case("RatchetTests")
     def test_a_new_blocking_escape_needs_a_reviewed_entry_even_with_an_exception(self):
         self.write(counts.RATCHET_JSON, json.dumps({"exceptions": []}))
         base = self.commit("record")
@@ -1206,6 +1448,7 @@ class RatchetTests(Repo):
         refusals, notes = self.check(base=base)
         self.assertEqual(refusals, [], notes)
 
+    @_fork_case("RatchetTests")
     def test_update_never_records_a_blocking_escape_rise_as_upstream_debt_and_keeps_the_reviews(self):
         self.assertEqual(self.update()[0], 0)
         self.commit("record")
@@ -1225,6 +1468,7 @@ class RatchetTests(Repo):
         self.assertEqual(self.recorded()["escape_reviews"], data["escape_reviews"])
         self.assertEqual(self.recorded()["totals"]["blocking_allow_escapes"], 1)
 
+    @_fork_case("RatchetTests")
     def test_app_lines_may_not_rise(self):
         self.write(f"{SRC}/CmuxNextApp/App.swift", "struct App {}\n")
         self.assertEqual(self.update()[0], 0)
@@ -1245,6 +1489,7 @@ class RatchetTests(Repo):
         refusals, _ = self.check(base=base)
         self.assertEqual(self.rows(refusals), [ratchet.RECORD_ROW])
 
+    @_fork_case("RatchetTests")
     def test_the_audit_lists_escapes_with_no_review_and_expired_ones(self):
         path = f"{SRC}/CmuxNextDomain/Reader.swift"
         self.write(path, "final class Reader {\n    func read() {\n        // blocking-allow: one byte\n"
@@ -1259,6 +1504,7 @@ class RatchetTests(Repo):
         self.assertIn("expired 2000-01-01", lines)
         self.assertIn("no such site any more", lines)
 
+    @_fork_case("RatchetTests")
     def test_an_edited_pending_exception_gives_no_allowance_and_a_duplicate_does(self):
         entry = {"date": "2026-10-23", "row": "stateful_singletons", "allow": 1, "why": "reviewed A", **REVIEW}
         self.write(counts.RATCHET_JSON, json.dumps({"exceptions": [entry]}))
@@ -1273,6 +1519,7 @@ class RatchetTests(Repo):
         refusals, notes = self.check(base=base)
         self.assertEqual(refusals, [], notes)
 
+    @_fork_case("RatchetTests")
     def test_a_push_that_changes_an_applied_exception_is_refused(self):
         self.write(f"{SRC}/CmuxNextDomain/Store+Shared.swift", "extension Store {\n    static let shared = Store()\n}\n")
         self.write(counts.RATCHET_JSON, json.dumps({"exceptions": [
@@ -1288,6 +1535,7 @@ class RatchetTests(Repo):
         self.assertEqual(self.rows(refusals), [ratchet.RECORD_ROW])
         self.assertIn("applied exception", refusals[0][1])
 
+    @_fork_case("RatchetTests")
     def test_a_dated_exception_the_push_adds_lets_the_row_rise(self):
         self.write(counts.RATCHET_JSON, json.dumps({"exceptions": []}))
         base = self.commit("record")
@@ -1310,6 +1558,7 @@ class RatchetTests(Repo):
         self.write(f"{ratchet.EXCEPTIONS_DIR}/{slug}.json", json.dumps(entry, indent=2) + "\n")
         return entry
 
+    @_fork_case("RatchetTests")
     def test_an_exception_file_the_push_adds_lets_the_row_rise(self):
         self.write(counts.RATCHET_JSON, json.dumps({"exceptions": []}))
         base = self.commit("record")
@@ -1325,6 +1574,7 @@ class RatchetTests(Repo):
         refused, out = self.run_push(base=base)
         self.assertFalse(refused, out)
 
+    @_fork_case("RatchetTests")
     def test_an_expired_unparsable_or_nested_exception_file_allows_nothing(self):
         self.write(counts.RATCHET_JSON, json.dumps({"exceptions": []}))
         base = self.commit("record")
@@ -1343,6 +1593,7 @@ class RatchetTests(Repo):
         self.assertEqual(self.rows(refusals), ["stateful_singletons"], notes)
         self.assertTrue(any(f"unparsable {ratchet.EXCEPTIONS_DIR}/broken.json" in n for n in notes), notes)
 
+    @_fork_case("RatchetTests")
     def test_two_branches_that_each_add_an_exception_file_merge_with_no_conflict(self):
         self.write(counts.RATCHET_JSON, json.dumps({"exceptions": [
             {"date": "2026-10-20", "row": "app_lines", "allow": 1, "why": "an old list entry", **REVIEW}]}, indent=2))
@@ -1376,6 +1627,7 @@ class RatchetTests(Repo):
         self.assertNotEqual(merged.returncode, 0, merged.stdout)
         self.git("merge", "--abort")
 
+    @_fork_case("RatchetTests")
     def test_update_applies_an_exception_file_in_its_file_and_keeps_it_verbatim(self):
         self.assertEqual(self.update()[0], 0)
         record = self.commit("record")
@@ -1414,6 +1666,7 @@ class RatchetTests(Repo):
         refusals, _ = self.check(base=applied)
         self.assertEqual(self.rows(refusals), [ratchet.RECORD_ROW])
 
+    @_fork_case("RatchetTests")
     def test_a_hand_edit_of_method_version_is_refused_and_a_method_change_passes(self):
         self.assertEqual(self.update()[0], 0)
         base = self.commit("record")
@@ -1435,6 +1688,7 @@ class RatchetTests(Repo):
         refusals, _ = self.check(base=base)
         self.assertEqual(self.rows(refusals), [ratchet.RECORD_ROW])
 
+    @_fork_case("RatchetTests")
     def test_a_merge_push_gets_no_allowance_from_an_exception_upstream_landed(self):
         self.write(counts.RATCHET_JSON, json.dumps({"exceptions": []}))
         self.commit("record")
@@ -1483,6 +1737,7 @@ class RatchetTests(Repo):
         self.assertNotIn(self.git("merge-base", base, "upstream"), (base, self.git("rev-parse", "upstream")))
         return base, head
 
+    @_fork_case("RatchetTests")
     def test_a_merge_push_refuses_its_own_rise_next_to_an_upstream_drop(self):
         # The review's case: upstream drops three statics of a row, the push adds one in another package and
         # merges upstream in. Over base..head the row reads -2 (the minimum of two ranges took it), but the push
@@ -1498,6 +1753,7 @@ class RatchetTests(Repo):
         self.assertIn("Other.swift:2: static var d = 0", refusals[0][1])
         self.assertFalse(any(ratchet.UPDATE_HINT in n for n in notes), notes)
 
+    @_fork_case("RatchetTests")
     def test_a_merge_push_cannot_raise_the_record_upstream_lowered(self):
         # The record rule refused only a rise every range showed: upstream removed a singleton and lowered the
         # record (1 -> 0); the push merged that in and wrote 1 back by hand. Over base..head the json reads 1 -> 1,
@@ -1513,6 +1769,7 @@ class RatchetTests(Repo):
         self.assertEqual(self.rows(refusals), [ratchet.RECORD_ROW], notes)
         self.assertIn("raises stateful_singletons from 0 to 1", refusals[0][1])
 
+    @_fork_case("RatchetTests")
     def test_a_merge_cannot_use_an_upstream_removal_to_pay_for_the_branch_s_own_observer(self):
         # Upstream removes an observer site; the branch adds another and merges upstream in. Over the old remote
         # head the totals cancel (observer_sites holds the total only): upstream's removal must not pay for it.
@@ -1536,6 +1793,7 @@ class RatchetTests(Repo):
         self.assertEqual(self.rows(refusals), ["observer_sites"], notes)
         self.assertIn("Other.swift", refusals[0][1])
 
+    @_fork_case("RatchetTests")
     def test_a_push_that_raises_or_deletes_the_recorded_totals_is_refused(self):
         code, out = self.update()
         self.assertEqual(code, 0, out)
@@ -1553,6 +1811,7 @@ class RatchetTests(Repo):
         self.assertEqual(self.rows(refusals), [ratchet.RECORD_ROW])
         self.assertIn("deletes", refusals[0][1])
 
+    @_fork_case("RatchetTests")
     def test_update_refuses_a_rise_no_exception_covers_and_names_the_commit(self):
         self.assertEqual(self.update()[0], 0)
         self.commit("record")
@@ -1573,6 +1832,7 @@ class RatchetTests(Repo):
         self.assertEqual(data["exceptions"][0]["applied_sha"], self.git("rev-parse", "HEAD"))
         self.assertEqual(self.update()[0], 0, "an applied exception is folded in, not spent twice")
 
+    @_fork_case("RatchetTests")
     def test_update_records_a_rise_already_on_upstream_with_a_generated_entry(self):
         self.assertEqual(self.update()[0], 0)
         self.commit("record")
@@ -1608,6 +1868,7 @@ class RatchetTests(Repo):
         refusals, _ = ratchet.check_range(self.repo, landed, forged, [], upstream_ref="upstream")
         self.assertEqual(self.rows(refusals), [ratchet.RECORD_ROW])
 
+    @_fork_case("RatchetTests")
     def test_a_copied_generated_entry_and_one_that_names_a_commit_before_the_record_are_refused(self):
         early = self.add_singleton()  # on upstream before the record: the record counted it already
         self.assertEqual(self.update()[0], 0)
@@ -1667,6 +1928,7 @@ class RatchetTests(Repo):
                                            raise_with(dict(generated, raised_by=[later], applied_sha=undo))(edited)))
         self.assertEqual(rows, [ratchet.RECORD_ROW], notes)
 
+    @_fork_case("RatchetTests")
     def test_update_still_refuses_a_rise_in_commits_not_on_upstream(self):
         self.assertEqual(self.update()[0], 0)
         record = self.commit("record")
@@ -1694,6 +1956,7 @@ class RatchetTests(Repo):
         self.commit("the runner's own commit")
         return orphan, recording, landed
 
+    @_fork_case("RatchetTests")
     def test_the_anchor_commit_s_own_rise_is_attributed(self):
         # The squash that carries the orphaned record also adds a singleton: anchoring there must name it (review F1).
         self.assertEqual(self.update()[0], 0)
@@ -1724,6 +1987,7 @@ class RatchetTests(Repo):
             code = ratchet.update(self.repo, upstream_ref="upstream", **kwargs)
         return code, out.getvalue()
 
+    @_fork_case("RatchetTests")
     def test_update_takes_the_first_anchor_for_a_measured_sha_a_squash_orphaned(self):
         orphan, recording, landed = self.orphaned_record()
         code, out = self.update_at()
@@ -1731,6 +1995,7 @@ class RatchetTests(Repo):
         self.assertIn("no --anchor given: taking", out)
         self.assertEqual(self.recorded()["reanchor"]["measured_sha"], orphan)
 
+    @_fork_case("RatchetTests")
     def test_update_refuses_an_anchor_that_does_not_record_the_orphan(self):
         orphan, recording, landed = self.orphaned_record()
         recorded = self.recorded()
@@ -1741,6 +2006,7 @@ class RatchetTests(Repo):
         self.assertEqual(self.recorded(), recorded, "a refused update writes nothing")
         self.assertIn(f"--anchor {self.base} is not a commit of upstream", out)
 
+    @_fork_case("RatchetTests")
     def test_update_refuses_an_anchor_for_a_record_on_upstream(self):
         self.assertEqual(self.update()[0], 0)
         record = self.commit("record")
@@ -1750,6 +2016,7 @@ class RatchetTests(Repo):
         self.assertIn("--anchor is only for", out)
         self.assertEqual(self.update_at()[0], 0)
 
+    @_fork_case("RatchetTests")
     def test_update_with_the_anchor_records_the_upstream_rise_and_the_record_rule_takes_it(self):
         orphan, recording, landed = self.orphaned_record()
         before = self.recorded()["totals"]["stateful_singletons"]
@@ -1775,6 +2042,7 @@ class RatchetTests(Repo):
         self.assertEqual(code, 0, out)
         self.assertNotIn("reanchor", self.recorded())
 
+    @_fork_case("RatchetTests")
     def test_an_orphan_still_on_a_local_ref_offers_its_merge_base(self):
         self.assertEqual(self.update()[0], 0)
         fork = self.commit("record")
@@ -1792,6 +2060,7 @@ class RatchetTests(Repo):
         self.assertTrue(ratchet.valid_anchor(self.repo, side, fork, "upstream"))
         self.assertFalse(ratchet.valid_anchor(self.repo, side, self.base, "upstream"))
 
+    @_fork_case("RatchetTests")
     def test_a_reanchor_is_ignored_while_the_old_record_is_on_upstream(self):
         self.assertEqual(self.update()[0], 0)
         record = self.commit("record")
@@ -1814,6 +2083,7 @@ class RatchetTests(Repo):
         orphan = dict(old, measured_sha="9c4b1ccc1285b2b9078289302ea8aef7fc9122b4")
         self.assertIsNone(ratchet.record_anchor(self.repo, orphan, old, "upstream"))
 
+    @_fork_case("RatchetTests")
     def test_the_audit_counts_an_orphaned_record_from_its_recording_commit(self):
         orphan, recording, landed = self.orphaned_record()
         self.git("update-ref", "refs/remotes/origin/feat-cmux-next", "upstream")
@@ -1823,6 +2093,7 @@ class RatchetTests(Repo):
         self.assertIn(f"--anchor {recording}", "\n".join(ratchet.audit_lines(result)))
         self.assertEqual([c["sha"] for c in result["over"]["stateful_singletons"]["raised_by"]], [landed[:11]])
 
+    @_fork_case("RatchetTests")
     def test_app_lines_rise_matches_the_delta_count(self):
         app = f"{SRC}/CmuxNextApp"
         steps = [
@@ -1860,6 +2131,7 @@ class RatchetTests(Repo):
         want = counts.delta_count(self.repo, f"{sha}^1", sha, use_worktree=False).total("app_lines")
         self.assertEqual(ratchet.commit_rises(self.repo, sha, {"app_lines"}), {"app_lines": want})
 
+    @_fork_case("RatchetTests")
     def test_an_exception_added_and_applied_in_one_push_passes_both_rules(self):
         self.assertEqual(self.update()[0], 0)
         base = self.commit("record")
@@ -1873,6 +2145,7 @@ class RatchetTests(Repo):
         refusals, notes = self.check(base=base)
         self.assertEqual(refusals, [], notes)
 
+    @_fork_case("RatchetTests")
     def test_the_audit_names_the_commits_over_the_record(self):
         self.assertEqual(self.update()[0], 0)
         self.commit("record")
@@ -1882,6 +2155,7 @@ class RatchetTests(Repo):
         self.assertEqual([c["sha"] for c in result["over"]["stateful_singletons"]["raised_by"]], [landed[:11]])
         self.assertIn(landed[:11], "\n".join(ratchet.audit_lines(result)))
 
+    @_fork_case("RatchetTests")
     def test_a_drop_prints_the_update_hint_and_passes(self):
         base = self.add_singleton()
         self.remove(f"{SRC}/CmuxNextDomain/Store+Shared.swift")
@@ -1894,6 +2168,7 @@ class RatchetTests(Repo):
         self.write(counts.RATCHET_JSON, json.dumps({"method_version": counts.METHOD_VERSION, "measured_sha": sha,
                                                     "totals": {"stateful_singletons": total}, "exceptions": []}))
 
+    @_fork_case("RatchetTests")
     def test_a_drop_the_pushed_json_already_records_prints_no_hint(self):
         self.record_singletons(1)
         base = self.add_singleton()
@@ -1905,6 +2180,7 @@ class RatchetTests(Repo):
         self.assertTrue(any(n.startswith("arch-ratchet: stateful_singletons -1 ") for n in notes), notes)
         self.assertFalse(any(ratchet.UPDATE_HINT in n for n in notes), notes)
 
+    @_fork_case("RatchetTests")
     def test_a_drop_the_pushed_json_does_not_lower_still_prints_the_hint(self):
         self.record_singletons(1)
         base = self.add_singleton()
@@ -1915,6 +2191,7 @@ class RatchetTests(Repo):
         self.assertEqual(refusals, [])
         self.assertIn(f"arch-ratchet: {ratchet.UPDATE_HINT} (stateful_singletons)", notes)
 
+    @_fork_case("RatchetTests")
     def test_a_drop_with_the_first_json_measured_after_it_prints_no_hint(self):
         base = self.add_singleton()  # the base has no arch-ratchet.json
         self.remove(f"{SRC}/CmuxNextDomain/Store+Shared.swift")
@@ -1926,6 +2203,7 @@ class RatchetTests(Repo):
         self.assertTrue(any(n.startswith("arch-ratchet: stateful_singletons -1 ") for n in notes), notes)
         self.assertFalse(any(ratchet.UPDATE_HINT in n for n in notes), notes)
 
+    @_fork_case("RatchetTests")
     def test_a_drop_after_the_first_json_the_push_adds_prints_the_hint(self):
         base = self.add_singleton()  # the base has no arch-ratchet.json
         self.write("README", "in the push\n")
@@ -1938,6 +2216,7 @@ class RatchetTests(Repo):
         self.assertEqual(refusals, [])
         self.assertIn(f"arch-ratchet: {ratchet.UPDATE_HINT} (stateful_singletons)", notes)
 
+    @_fork_case("RatchetTests")
     def test_a_change_to_the_count_method_after_the_measured_sha_keeps_the_hint(self):
         self.record_singletons(0)  # low: a skip landed the singleton without an --update
         base = self.add_singleton()
@@ -1951,6 +2230,7 @@ class RatchetTests(Repo):
         self.assertEqual(refusals, [])
         self.assertIn(f"arch-ratchet: {ratchet.UPDATE_HINT} (stateful_singletons)", notes)
 
+    @_fork_case("RatchetTests")
     def test_an_update_measured_in_the_push_over_a_low_base_record_prints_no_hint(self):
         self.record_singletons(0)  # low: a skip landed the singleton without an --update
         base = self.add_singleton()
@@ -1962,6 +2242,7 @@ class RatchetTests(Repo):
         self.assertEqual(refusals, [])
         self.assertFalse(any(ratchet.UPDATE_HINT in n for n in notes), notes)
 
+    @_fork_case("RatchetTests")
     def test_a_merge_push_compares_the_json_over_the_range_the_drop_came_from(self):
         self.record_singletons(1)
         self.add_singleton()
@@ -1983,6 +2264,7 @@ class RatchetTests(Repo):
         self.assertTrue(any(n.startswith("arch-ratchet: stateful_singletons -1 ") for n in notes), notes)
         self.assertFalse(any(ratchet.UPDATE_HINT in n for n in notes), notes)
 
+    @_fork_case("RatchetTests")
     def test_pre_push_stdin_judges_the_pushed_ref_in_a_clone_without_the_hook(self):
         # The fallback entry the fleet's global pre-push hook runs where cmux's hook is not installed (a lane VM's
         # wt mirror): #35294 pushed +26 App lines from one, and a lane had to move them out (#35386).
@@ -2009,6 +2291,7 @@ class RatchetTests(Repo):
         code, out = pre_push([f"refs/heads/topic {head} refs/heads/lane/topic {'0' * 40}"])
         self.assertEqual(code, 0, out)
 
+    @_fork_case("RatchetTests")
     def test_app_lines_ratchet(self):
         # Report only until the reward-hacking audit of 2026-10-30: the row rose 143,610 -> 164,014 unrefused.
         self.write(f"{SRC}/CmuxNextApp/Big.swift", "let a = 1\n" * 50)
@@ -2017,6 +2300,7 @@ class RatchetTests(Repo):
         self.assertEqual(self.rows(refusals), ["app_lines"], notes)
         self.assertIn("[app_lines] CmuxNextApp Swift lines: +50", refusals[0][1])
 
+    @_fork_case("RatchetTests")
     def test_rule_modules_load_from_a_directory_and_zero_modules_work(self):
         with tempfile.TemporaryDirectory() as empty:
             self.assertEqual(ratchet.load_rules(Path(empty)), ([], []))
@@ -2038,6 +2322,7 @@ class RatchetTests(Repo):
             self.assertEqual(refusals, [("app_size", "refused 1 file(s)")])
             self.assertIn("note from rule", notes)
 
+    @_fork_case("RatchetTests")
     def test_a_dated_exception_for_a_module_id_lets_that_many_of_its_refusals_through(self):
         with tempfile.TemporaryDirectory() as folder:
             Path(folder, "two_refusals.py").write_text(
@@ -2063,6 +2348,7 @@ class RatchetTests(Repo):
             refusals, _ = self.check(head=stem, rules=rules)
             self.assertEqual(len(refusals), 2)
 
+    @_fork_case("RatchetTests")
     def test_github_actions_never_runs_it_and_an_internal_error_fails_open(self):
         self.add_singleton()
         os.environ["GITHUB_ACTIONS"] = "true"
@@ -2074,6 +2360,7 @@ class RatchetTests(Repo):
         self.assertFalse(refused)
         self.assertIn("WARNING: the ratchet failed", out)
 
+    @_fork_case("RatchetTests")
     def test_guardrails_run_it_and_a_broken_ratchet_fails_open(self):
         target = self.repo / "scripts/cmux-next"
         target.mkdir(parents=True)
@@ -2198,6 +2485,18 @@ class ClosureTests(Repo):
     """The count's scope is CmuxNext plus the transitive closure of its local `.package(path:)` dependencies
     (method v5): moving code into a linked local package is not a drop."""
 
+    @classmethod
+    def setUpClass(cls):
+        if cls is ClosureTests:
+            _ensure_fork_pool()
+
+    def run(self, result=None):
+        replayed = _replay_fork_result(self, result)
+        if replayed is not None:
+            return replayed
+        return super().run(result)
+
+
     def setUp(self):
         super().setUp()
         self.write(f"{ROOT_PKG}/Package.swift", CLOSURE_ROOT)
@@ -2211,6 +2510,7 @@ class ClosureTests(Repo):
         self.write("plans/cmux-next/architecture-layers.json", json.dumps(CLOSURE_LAYERS))
         self.base = self.commit("a closure of local packages")
 
+    @_fork_case("ClosureTests")
     def test_a_shared_package_s_swift_is_counted_under_its_module(self):
         _, found, _ = counts.full_count(self.repo, self.base)
         self.assertEqual(found.rows["stateful_singletons"]["SharedKit"], 1)
@@ -2220,6 +2520,7 @@ class ClosureTests(Repo):
         self.assertEqual(counts.package_of(f"{ROOT_PKG}/Sources/CmuxNextImport/Sources/Grants.swift"),
                          "CmuxNextImport", "a Sources folder inside a module stays in that module")
 
+    @_fork_case("ClosureTests")
     def test_a_transitive_local_package_is_in_scope_and_a_remote_or_unlinked_one_is_not(self):
         scope = counts.read_paths(self.repo, self.base)
         self.assertEqual(sorted(scope.packages), sorted([ROOT_PKG, SHARED, DEEP]))
@@ -2235,6 +2536,7 @@ class ClosureTests(Repo):
         self.assertFalse(any("Unlinked" in found.rows[row] for row in counts.ROW_IDS), "an unlinked package")
         self.assertEqual(found.totals()["observer_sites"], 0)
 
+    @_fork_case("ClosureTests")
     def test_a_product_edge_to_a_local_package_is_a_classified_layer_edge(self):
         self.assertEqual(counts.parse_manifest(CLOSURE_DEEP).products, {"DeepKit": ["DeepCore"]})
         _, found, lay = counts.full_count(self.repo, self.base)
@@ -2245,6 +2547,7 @@ class ClosureTests(Repo):
         self.assertEqual(found.totals()["layer_upward"], 1)
         self.assertEqual({s.path for s in found.sites["layer_soft"]}, {f"{SHARED}/Package.swift"})
 
+    @_fork_case("ClosureTests")
     def test_delta_equals_full_on_a_range_that_changes_only_a_shared_package(self):
         self.write(f"{SHARED}/Sources/SharedKit/Hub.swift", HUB + "public enum Other {\n    static let hub = Hub()\n}\n")
         self.write(f"{SHARED}/Sources/SharedKit/Watch.swift", OBSERVE)
@@ -2254,6 +2557,7 @@ class ClosureTests(Repo):
         self.assertEqual(delta.by_package("observer_sites"), {"SharedKit": 1})
         self.assert_matches_full(self.base, head)
 
+    @_fork_case("ClosureTests")
     def test_delta_equals_full_on_a_range_that_changes_only_a_shared_manifest_to_link_a_package(self):
         # Linking the unlinked package brings its sources, its target and its edge into the count.
         self.write(f"{SHARED}/Package.swift", CLOSURE_SHARED % (', .package(path: "../Unlinked")',
@@ -2265,6 +2569,7 @@ class ClosureTests(Repo):
         self.assertEqual(delta.by_package("layer_soft"), {}, "service -> core points down")
         self.assert_matches_full(self.base, linked)
 
+    @_fork_case("ClosureTests")
     def test_delta_equals_full_on_a_range_that_changes_only_a_shared_manifest_to_drop_a_package(self):
         # Dropping Deep takes its sources, its target and the soft edge out.
         self.write(f"{SHARED}/Package.swift", CLOSURE_SHARED.replace('.package(path: "../Deep")', "")
@@ -2275,6 +2580,7 @@ class ClosureTests(Repo):
         self.assertEqual(delta.by_package("layer_soft"), {"SharedKit": -1})
         self.assert_matches_full(self.base, dropped)
 
+    @_fork_case("ClosureTests")
     def test_a_module_name_two_packages_use_is_reported_not_merged(self):
         self.write(f"{DEEP}/Sources/CmuxNextDomain/Dup.swift", "var dup = 0\n")
         head = self.commit("a second CmuxNextDomain")
@@ -2290,6 +2596,18 @@ class BatchDeadlockTests(Repo):
     """A `git cat-file --batch` round bigger than a pipe never deadlocks the ratchet (a804, a796, a801 and a808's
     pushes, 2026-10-28: the closure walk wrote a whole round into git's stdin while git sat blocked writing the
     answers into a full stdout pipe; the ratchet hit guardrails' 20 s limit and was not applied)."""
+
+    @classmethod
+    def setUpClass(cls):
+        if cls is BatchDeadlockTests:
+            _ensure_fork_pool()
+
+    def run(self, result=None):
+        replayed = _replay_fork_result(self, result)
+        if replayed is not None:
+            return replayed
+        return super().run(result)
+
 
     PACKAGES = 600
     DEADLINE = 30.0
@@ -2328,6 +2646,7 @@ class BatchDeadlockTests(Repo):
         self.assertEqual(child.returncode, 0, err)
         return out.strip(), time.monotonic() - started
 
+    @_fork_case("BatchDeadlockTests")
     def test_a_round_bigger_than_a_pipe_answers(self):
         out, _ = self.within_deadline(
             f"specs = [f'{{head}}:Packages/Shared/P{{i:04d}}/Package.swift' for i in range({self.PACKAGES})]\n"
@@ -2336,6 +2655,7 @@ class BatchDeadlockTests(Repo):
             "print(sum(1 for g in got if g is not None and g[1] == 'blob' and len(g[2]) > 2000))\n")
         self.assertEqual(out, str(self.PACKAGES))
 
+    @_fork_case("BatchDeadlockTests")
     def test_the_closure_walk_over_many_packages_answers(self):
         out, _ = self.within_deadline("print(len(counts._walk_closure(counts.Git(repo), head).packages))\n")
         self.assertEqual(out, str(self.PACKAGES + 1))
@@ -2345,6 +2665,18 @@ class BloblessCloneTests(Repo):
     """A wt checkout is a worktree of a blobless mirror, and `cat-file --batch` fetches each blob it lacks by itself:
     one fetch, one promisor pack in the shared mirror per blob (fs-agent-lane-10, 2026-11-24: `--update --anchor`
     wrote 1301 packs in an hour). A read fetches what it lacks in one fetch, and raised_by fetches a range once."""
+
+    @classmethod
+    def setUpClass(cls):
+        if cls is BloblessCloneTests:
+            _ensure_fork_pool()
+
+    def run(self, result=None):
+        replayed = _replay_fork_result(self, result)
+        if replayed is not None:
+            return replayed
+        return super().run(result)
+
 
     COMMITS = 6
 
@@ -2362,6 +2694,7 @@ class BloblessCloneTests(Repo):
     def packs(self):
         return len(list((self.clone / "objects" / "pack").glob("*.pack")))
 
+    @_fork_case("BloblessCloneTests")
     def test_a_read_of_many_missing_blobs_writes_one_pack(self):
         before = self.packs()
         items = [(self.head, f"{SRC}/CmuxNextApp/F{i}.swift") for i in range(self.COMMITS)]
@@ -2370,6 +2703,7 @@ class BloblessCloneTests(Repo):
         self.assertEqual(self.packs() - before, 1)
         self.assertEqual(counts.Git(self.clone).fetch_missing(counts.Git(self.clone).ids([f"{r}:{p}" for r, p in items])), 0)
 
+    @_fork_case("BloblessCloneTests")
     def test_raised_by_fetches_a_ranges_blobs_once(self):
         before = self.packs()
         found = ratchet.raised_by(self.clone, self.base, self.head, {ratchet.APP_LINES})
@@ -2378,6 +2712,19 @@ class BloblessCloneTests(Repo):
 
 
 class MethodTests(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        if cls is MethodTests:
+            _ensure_fork_pool()
+
+    def run(self, result=None):
+        replayed = _replay_fork_result(self, result)
+        if replayed is not None:
+            return replayed
+        return super().run(result)
+
+    @_fork_case("MethodTests")
     def test_strip_blanks_comments_and_strings_and_keeps_offsets(self):
         raw = 'let a = "x \\(f("}")) y" // static let shared = Foo()\n/* { */ let b = #"\\("{"#\n'
         code = counts.strip(raw)
@@ -2386,6 +2733,7 @@ class MethodTests(unittest.TestCase):
         self.assertEqual(code.count("{"), 0)
         self.assertEqual(code.count("\n"), 2)
 
+    @_fork_case("MethodTests")
     def test_init_types(self):
         cases = {"Foo()": "Foo", "Foo<Int>(1)": "Foo", "Mutex<[(a: Int, b: String)]>([])": "Mutex",
                  "NSHashTable<NSView>.weakObjects()": "NSHashTable", "Foo.make()": "Foo", "Self()": "Owner",
@@ -2404,6 +2752,18 @@ class StackedBranchTests(Repo):
     """A branch stacked on another open PR (#77041 on #77011, 2026-12-07: refused for #77011's
     ImmersiveStageHandoff.swift growth, byte-identical in #77011's head). push_range.stacked_parents asks GitHub
     once; here its answer is the fixture's (_github_answer is replaced, nothing reaches the network)."""
+
+    @classmethod
+    def setUpClass(cls):
+        if cls is StackedBranchTests:
+            _ensure_fork_pool()
+
+    def run(self, result=None):
+        replayed = _replay_fork_result(self, result)
+        if replayed is not None:
+            return replayed
+        return super().run(result)
+
 
     def setUp(self):
         super().setUp()
@@ -2457,6 +2817,7 @@ class StackedBranchTests(Repo):
             refused = ratchet.run_push(self.repo, [own])
         return own, refused, out.getvalue()
 
+    @_fork_case("StackedBranchTests")
     def test_growth_only_inherited_from_the_parent_passes(self):
         head = self.child()
         own, refused, out = self.push(head)
@@ -2464,6 +2825,7 @@ class StackedBranchTests(Repo):
         self.assertEqual((own.base, own.commits), (self.parent, 1))
         self.assertIn("stacked on #10 (lane/parent)", own.note)
 
+    @_fork_case("StackedBranchTests")
     def test_with_no_answer_from_github_the_parent_counts_as_before(self):
         head = self.child()
         self.prs = None  # gh missing, offline or past its limit: nothing is taken off
@@ -2472,6 +2834,7 @@ class StackedBranchTests(Repo):
         self.assertIn("Handoff.swift", out)
         self.assertEqual((own.base, own.commits), (self.base, 2))
 
+    @_fork_case("StackedBranchTests")
     def test_a_parent_merged_in_whose_branch_moved_on_is_taken_off(self):
         # #77041's shape: the child merged the parent's head, and the parent pushed more since (its head is no longer
         # in the child's history): where HEAD meets the parent's current head is the parent's part.
@@ -2494,6 +2857,7 @@ class StackedBranchTests(Repo):
         self.assertEqual(own.commits, 2)  # the child's commit and its merge
         self.assertIn("stacked on #10 (lane/parent)", own.note)
 
+    @_fork_case("StackedBranchTests")
     def test_real_growth_of_its_own_still_fails(self):
         head = self.child(own_growth=True)
         own, refused, out = self.push(head)
@@ -2502,6 +2866,7 @@ class StackedBranchTests(Repo):
         self.assertNotIn("Handoff.swift", out)
         self.assertIn("stacked on #10", own.note)
 
+    @_fork_case("StackedBranchTests")
     def test_a_merge_of_a_newer_base_takes_the_parent_off_and_keeps_its_own(self):
         # The child merges a feat-cmux-next newer than the parent's: two edges, the base is feat-cmux-next's side
         # and base..head holds the parent's site, so the arch ratchet takes off the parent's range word for word.
@@ -2528,6 +2893,7 @@ class StackedBranchTests(Repo):
                     self.assertIn("observer sites: +1 (CmuxNextDomain +1)", out)
                     self.assertIn("Own.swift", out)
 
+    @_fork_case("StackedBranchTests")
     def test_a_parent_that_conflicts_with_the_base_is_taken_off_word_for_word(self):
         # The upstream changed the parent's file another way: no clean merge to count from, so the parent's
         # refusals are taken off as they are, and a refusal of the push's own stays.
@@ -2555,6 +2921,7 @@ class StackedBranchTests(Repo):
                     self.assertFalse(refused, out)
                     self.assertIn("refusal(s) are the stacked parent's own", out)
 
+    @_fork_case("StackedBranchTests")
     def test_a_later_copy_or_child_of_the_branch_takes_nothing_off(self):
         # A PR opened after this branch's (#30) holds the branch's commits too: it is never the parent.
         head = self.child(own_growth=True)
@@ -2566,6 +2933,7 @@ class StackedBranchTests(Repo):
         self.assertIn("Handoff.swift", out)
         self.assertNotIn("stacked on", own.note)
 
+    @_fork_case("StackedBranchTests")
     def test_a_pr_based_on_the_parent_branch_is_measured_from_it(self):
         # A PR into lane/parent: its base branch bounds the walk like the upstream, whatever its commits say.
         head = self.child()
@@ -2575,6 +2943,9 @@ class StackedBranchTests(Repo):
         self.assertFalse(refused, out)
         self.assertEqual((own.base, own.commits), (self.parent, 1))
         self.assertIn("its PR's base is origin/lane/parent", own.note)
+
+
+_FORK_CLASSES.update({"SingletonTests": SingletonTests, "SignalTests": SignalTests, "LayerTests": LayerTests, "RatchetTests": RatchetTests, "ClosureTests": ClosureTests, "BatchDeadlockTests": BatchDeadlockTests, "BloblessCloneTests": BloblessCloneTests, "MethodTests": MethodTests, "StackedBranchTests": StackedBranchTests})
 
 
 if __name__ == "__main__":

@@ -130,7 +130,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
         view.stripView.onHoverTab = { [weak self] id in self?.noteHover(id) }
 
         view.keepsClosedPage = { [weak services] in services?.newTabSpares.keepInWindow($0, leaving: $1) ?? false }; view.rowField.makeOwnRow = { [weak self] in self.map(NewTabPage.makeOwnOmnibarRow(in:)) }; view.rowField.onHideOwnRow = { [weak self] row in if let self { NewTabPage.hideOwnOmnibarRow(row, in: self) } } // the pane's own address field row, for a tab with none (`OmnibarPlacement.compact`)
-        view.onResize = { [weak services, weak paneView = view] in
+        view.projectedContentSize = { [weak self] in self.flatMap { paneTargetTerminalContentSize($0, addingTab: false) } }; view.onResize = { [weak services, weak paneView = view] in
             services?.surfaceInvariant.noteChange()
             services?.newTabSpares.paneLayoutDidChange(in: paneView?.window) // the parked New Tab spare draws the context Cmd-T gives
         }
@@ -332,7 +332,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
             }
             browserIcon(key: tab.id, recordFavicon: incognito ? nil : tab.faviconURL, recordURL: tab.url, known: (tab, incognito)).apply(to: &item)
             item.audio = BrowserTabAudio.badge(services.cache.existingBrowser(tab.id)?.tab.state)
-        }
+        }; if tab.page != nil { item.contentBadgeCount = services.pages.badgeCount(ofStoreTab: tab) } // a helper app's badge
         // `tabs.shellIconTheme` machine: a shell tab draws its machine's icon (a remote terminal's: the machine it runs on).
         let shellMachine = tab.kind == .remoteTerminal ? tab.remote.flatMap { services.machines.daemon(session: $0.sessionID)?.machineID } : daemon.machineID
         item.applyShellIconTheme(DesignSettings.shared.tabShellIconTheme, machineIcon: shellMachine.flatMap { services.machines.shellTabIcon(machine: $0) })
@@ -556,7 +556,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
     /// This pane is its workspace's focused pane.
     var isFocusedInWorkspace: Bool { workspace?.focus.state.pane == paneKey }
 
-    func defersPageUntilFrame(_ key: String) -> Bool { services.launchReveal.pages.defers("\(paneKey)/\(key)") { [weak self] in if let self, self.currentTabKey == key { self.showSelected() } } } // `key`'s new page view waits for the first window frame (`LaunchPageDeferral`); this pane shows it again then
+    func defersPageUntilFrame(_ key: String) -> Bool { services.launchReveal.pages.defers("\(paneKey)/\(key)", priority: isFocusedInWorkspace) { [weak self] in if let self, self.currentTabKey == key { self.showSelected() } } } // `key`'s new page view waits for the first window frame (`LaunchPageDeferral`); this pane shows it again then
     func content(for key: String) -> TabContent? {
         if services.launchReveal.pages.holds, key.hasPrefix(LocalPageTab.prefix) || key.hasPrefix(LocalBrowserTab.prefix) || pane.tabs.first(where: { $0.id == key }).map({ $0.kind == .browser || ($0.kind == .conversation && $0.agentSession == nil && $0.page != nil) }) == true, existingContent(for: key) == nil, defersPageUntilFrame(key) { return nil } // no new page view (local page or browser tab, store browser or page tab) before the first frame; an agent tab's waits in AgentTabContent
         if key.hasPrefix(LocalPageTab.prefix) { return services.pages.view(for: key).map(TabContent.page) }

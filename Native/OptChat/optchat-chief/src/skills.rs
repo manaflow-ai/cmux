@@ -23,7 +23,7 @@ pub struct Skill {
 }
 
 /// The skills cmux ships, as `(name, SKILL.md text)`.
-pub const BUILTIN: [(&str, &str); 14] = [
+pub const BUILTIN: [(&str, &str); 16] = [
     (
         "agent-harnesses",
         include_str!("../skills/agent-harnesses/SKILL.md"),
@@ -50,6 +50,16 @@ pub const BUILTIN: [(&str, &str); 14] = [
         include_str!("../skills/cmux-adoption/SKILL.md"),
     ),
     ("cmux-setup", include_str!("../skills/cmux-setup/SKILL.md")),
+    (
+        "cmux-custom-pane",
+        include_str!("../skills/cmux-custom-pane/SKILL.md"),
+    ),
+    // A native macOS app in a pane (any-content panes): the same text every agent cmux starts
+    // gets (acpmux's `cmux` plugin), kept once at the repository's skills/.
+    (
+        "cmux-native-pane",
+        include_str!("../../../../skills/cmux-native-pane/SKILL.md"),
+    ),
     (
         "cmux-settings",
         include_str!("../skills/cmux-settings/SKILL.md"),

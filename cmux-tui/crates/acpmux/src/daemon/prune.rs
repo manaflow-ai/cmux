@@ -44,7 +44,10 @@
 
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
+
+#[path = "prune_artifacts.rs"]
+pub(crate) mod artifacts;
 
 /// How long a retired daemon must be unused before it stops (the hour of `unused_exit::GRACE`
 /// for one whose build is still installed).
@@ -427,30 +430,38 @@ impl Judged {
     }
 }
 
-/// One pass over the homes; with `apply`, stale records are removed and each removal logged.
+/// One pass over the homes; with `apply`, stale daemon records and stale auxiliary home artifacts
+/// (`acpmux.bg-*.lock`/`.sock`, expired `ssh-ls-cache/*`) are removed and logged.
 #[cfg(unix)]
-pub(crate) fn pass(apply: bool) -> Vec<Judged> {
+pub(crate) fn pass_all(apply: bool) -> (Vec<Judged>, Vec<artifacts::HomeArtifacts>) {
     let shared = crate::config::default_home();
-    homes()
-        .into_iter()
-        .map(|home| {
-            let seen = look(&home, &shared);
-            let verdict = classify(&seen);
-            let cleared = match verdict {
-                Verdict::Stale { pid } if apply => Some(clear(&home, pid)),
-                _ => None,
-            };
-            let judged = Judged { seen, verdict, cleared };
-            match &judged.cleared {
-                Some(Ok(_)) => tracing::info!("{}", judged.log_line()),
-                Some(Err(e)) => {
-                    tracing::info!("left stale records in {}: {e}", judged.seen.home.display())
-                }
-                None => {}
+    let now = SystemTime::now();
+    let mut judged_all = Vec::new();
+    let mut artifacts_all = Vec::new();
+    for home in homes() {
+        let seen = look(&home, &shared);
+        let verdict = classify(&seen);
+        let cleared = match verdict {
+            Verdict::Stale { pid } if apply => Some(clear(&home, pid)),
+            _ => None,
+        };
+        let judged = Judged { seen, verdict, cleared };
+        match &judged.cleared {
+            Some(Ok(_)) => tracing::info!("{}", judged.log_line()),
+            Some(Err(e)) => {
+                tracing::info!("left stale records in {}: {e}", judged.seen.home.display())
             }
-            judged
-        })
-        .collect()
+            None => {}
+        }
+        judged_all.push(judged);
+
+        let art = artifacts::prune_home(&home, now, artifacts::BG_STALE_AFTER, apply);
+        if art.any_removed() {
+            tracing::info!("{}", art.log_line());
+        }
+        artifacts_all.push(art);
+    }
+    (judged_all, artifacts_all)
 }
 
 /// Whether this daemon runs the pass: pruning is on and its home is the shared one or a
@@ -470,7 +481,7 @@ pub(crate) async fn every_while_running() {
     }
     tokio::time::sleep(START_DELAY).await;
     loop {
-        let _ = tokio::task::spawn_blocking(|| pass(true)).await;
+        let _ = tokio::task::spawn_blocking(|| pass_all(true)).await;
         tokio::time::sleep(LOOK_EVERY).await;
     }
 }
@@ -479,18 +490,26 @@ pub(crate) async fn every_while_running() {
 #[cfg(unix)]
 pub async fn run_command(apply: bool, json_out: bool) -> anyhow::Result<()> {
     let started = std::time::Instant::now();
-    let judged = tokio::task::spawn_blocking(move || pass(apply)).await?;
+    let (judged, home_artifacts) = tokio::task::spawn_blocking(move || pass_all(apply)).await?;
+    let active_artifacts: Vec<&artifacts::HomeArtifacts> =
+        home_artifacts.iter().filter(|a| a.any_stale() || a.any_removed()).collect();
     if json_out {
-        crate::cli::output::print_json(&json!({
+        crate::output::print_json(&json!({
             "applied": apply,
             "homes": judged.iter().map(Judged::json).collect::<Vec<_>>(),
+            "artifacts": active_artifacts.iter().map(|a| a.json()).collect::<Vec<_>>(),
         }));
         return Ok(());
     }
     for j in &judged {
         println!("{}", j.line());
     }
-    if !apply && judged.iter().any(|j| matches!(j.verdict, Verdict::Stale { .. })) {
+    for a in &active_artifacts {
+        println!("{}", a.line(apply));
+    }
+    let has_stale = judged.iter().any(|j| matches!(j.verdict, Verdict::Stale { .. }))
+        || active_artifacts.iter().any(|a| a.any_stale());
+    if !apply && has_stale {
         println!("a dry run: `acpmux daemon prune --apply` removes those records");
     }
     println!("{} homes looked at in {} ms", judged.len(), started.elapsed().as_millis());

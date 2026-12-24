@@ -569,7 +569,9 @@
     "maxBytes": 1,
     "kinds": 1,
     "promptIndex": 1,
-    "subagent": 1
+    "subagent": 1,
+    "turns": 1,
+    "cursor": 1
    }
   },
   "mode_fields": null,
@@ -884,7 +886,24 @@
     "live": true,
     "cancelToken": "t-1",
     "harness": "codex",
-    "model": "gpt-5"
+    "model": "gpt-5",
+    "routeId": "antigravity-2"
+   }
+  },
+  "mode_fields": null,
+  "breaks": false
+ },
+ {
+  "name": "acp.session.fork explicit null routeId switches back to built-in login",
+  "frame": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "acp.session.fork",
+   "params": {
+    "sessionId": "chat-1",
+    "live": true,
+    "routeId": null,
+    "cancelToken": "t-2"
    }
   },
   "mode_fields": null,
@@ -1904,6 +1923,215 @@
   },
   "mode_fields": null,
   "breaks": false
+ },
+ {
+  "name": "a start's model may be a DeepSeek [provider,model] JSON pair",
+  "frame": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "session/new",
+   "params": {
+    "mcpServers": [],
+    "_meta": {
+     "acpmux": {
+      "harness": "deepseek",
+      "model": "[\"deepseek-account\",\"deepseek-flash\"]"
+     }
+    }
+   }
+  },
+  "mode_fields": null,
+  "breaks": false
+ },
+ {
+  "name": "DeepSeek model validation: empty model",
+  "frame": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "session/new",
+   "params": {
+    "mcpServers": [],
+    "_meta": {
+     "acpmux": {
+      "harness": "deepseek",
+      "model": "[\"deepseek-account\",\"\"]"
+     }
+    }
+   }
+  },
+  "mode_fields": null,
+  "breaks": true
+ },
+ {
+  "name": "DeepSeek model validation: oversized pair",
+  "frame": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "session/new",
+   "params": {
+    "mcpServers": [],
+    "_meta": {
+     "acpmux": {
+      "harness": "deepseek",
+      "model": "[\"deepseek-account\",\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"]"
+     }
+    }
+   }
+  },
+  "mode_fields": null,
+  "breaks": true
+ },
+ {
+  "name": "DeepSeek model validation: unknown provider",
+  "frame": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "session/new",
+   "params": {
+    "mcpServers": [],
+    "_meta": {
+     "acpmux": {
+      "harness": "deepseek",
+      "model": "[\"other\",\"deepseek-flash\"]"
+     }
+    }
+   }
+  },
+  "mode_fields": null,
+  "breaks": true
+ },
+ {
+  "name": "DeepSeek model validation: pair on another harness",
+  "frame": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "session/new",
+   "params": {
+    "mcpServers": [],
+    "_meta": {
+     "acpmux": {
+      "harness": "claude",
+      "model": "[\"deepseek-account\",\"deepseek-flash\"]"
+     }
+    }
+   }
+  },
+  "mode_fields": null,
+  "breaks": true
+ },
+ {
+  "name": "DeepSeek model validation: API model",
+  "frame": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "session/new",
+   "params": {
+    "mcpServers": [],
+    "_meta": {
+     "acpmux": {
+      "harness": "deepseek",
+      "model": "[\"deepseek-official\",\"deepseek-v4-flash\"]"
+     }
+    }
+   }
+  },
+  "mode_fields": null,
+  "breaks": false
+ },
+ {
+  "name": "a start's model JSON pair with a flag element is refused",
+  "frame": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "session/new",
+   "params": {
+    "mcpServers": [],
+    "_meta": {
+     "acpmux": {
+      "harness": "deepseek",
+      "model": "[\"deepseek-account\",\"--dangerously\"]"
+     }
+    }
+   }
+  },
+  "mode_fields": null,
+  "breaks": true
+ },
+ {
+  "name": "a start's model JSON pair with three elements is refused",
+  "frame": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "session/new",
+   "params": {
+    "mcpServers": [],
+    "_meta": {
+     "acpmux": {
+      "harness": "deepseek",
+      "model": "[\"deepseek-account\",\"deepseek-flash\",\"extra\"]"
+     }
+    }
+   }
+  },
+  "mode_fields": null,
+  "breaks": true
+ },
+ {
+  "name": "a start's model JSON pair with whitespace is refused",
+  "frame": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "session/new",
+   "params": {
+    "mcpServers": [],
+    "_meta": {
+     "acpmux": {
+      "harness": "deepseek",
+      "model": "[\"deepseek-account\", \"deepseek-flash\"]"
+     }
+    }
+   }
+  },
+  "mode_fields": null,
+  "breaks": true
+ },
+ {
+  "name": "a start's model JSON pair with shell text is refused",
+  "frame": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "session/new",
+   "params": {
+    "mcpServers": [],
+    "_meta": {
+     "acpmux": {
+      "harness": "deepseek",
+      "model": "[\"deepseek-account\",\"$(id)\"]"
+     }
+    }
+   }
+  },
+  "mode_fields": null,
+  "breaks": true
+ },
+ {
+  "name": "a start's model JSON pair with an empty element is refused",
+  "frame": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "session/new",
+   "params": {
+    "mcpServers": [],
+    "_meta": {
+     "acpmux": {
+      "harness": "deepseek",
+      "model": "[\"\",\"deepseek-flash\"]"
+     }
+    }
+   }
+  },
+  "mode_fields": null,
+  "breaks": true
  },
  {
   "name": "a start's model of 256 bytes",

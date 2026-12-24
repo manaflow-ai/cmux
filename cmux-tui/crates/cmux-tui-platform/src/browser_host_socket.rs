@@ -76,9 +76,23 @@ pub enum Source {
     Default,
 }
 
+/// An app-routed Chief follows that app through its daemon link.
+/// A missing link means the app is restarting. A build chosen by the
+/// CLI executable or a pin inherited from the launcher may be unrelated.
+pub fn chief_daemon(env: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    env("CMUX_CHIEF_OWNER_SOCKET").filter(|v| !v.is_empty())?;
+    let app = env("CMUX_APP_DAEMON_SOCKET").filter(|v| !v.is_empty())?;
+    let daemon =
+        env("CMUX_TUI_SOCKET").filter(|v| !v.is_empty()).or_else(|| env("CMUX_MUX_SOCKET"))?;
+    (app == daemon).then(|| PathBuf::from(app))
+}
+
 /// The browser host's agent socket for a client whose environment is `env`.
 pub fn resolve(env: impl Fn(&str) -> Option<OsString>) -> (PathBuf, Source) {
     let env = |name: &str| env(name).filter(|value| !value.is_empty());
+    if let Some(daemon) = chief_daemon(&env) {
+        return (for_daemon(&daemon_target(&daemon)), Source::Daemon(daemon));
+    }
     let named = env("CMUX_BROWSER_HOST_SOCKET").map(PathBuf::from);
     let daemon = env("CMUX_TUI_SOCKET").or_else(|| env("CMUX_MUX_SOCKET")).map(PathBuf::from);
     if let Some(daemon) = daemon {
@@ -126,6 +140,13 @@ fn is_default_shaped(path: &Path, env: &impl Fn(&str) -> Option<OsString>) -> bo
         return true;
     }
     env("XDG_RUNTIME_DIR").is_some_and(|dir| folder == xdg_folder(&dir))
+}
+
+/// Whether `path` has the per-user default's shape in this process's
+/// environment: a pin acpmux or an old environment left, which no app's
+/// provider dials.
+pub fn is_default_shaped_current(path: &Path) -> bool {
+    is_default_shaped(path, &|name: &str| std::env::var_os(name).filter(|v| !v.is_empty()))
 }
 
 /// The per-user default's folder under `$XDG_RUNTIME_DIR`.

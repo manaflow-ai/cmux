@@ -18,6 +18,8 @@ let package = Package(
     products: [
         .library(name: "CmuxConversationCore", targets: ["CmuxConversationCore"]),
         .library(name: "CmuxConversationUI", targets: ["CmuxConversationUI"]),
+        // Every video the phone plays: large ones streamed in byte ranges through AVFoundation's resource loader.
+        .library(name: "CmuxStreamingVideo", targets: ["CmuxStreamingVideo"]),
         // The bubble outline alone (CoreGraphics), for surfaces that draw a
         // transcript without the chat UI (the notification content extension).
         .library(name: "CmuxConversationGeometry", targets: ["CmuxConversationGeometry"]),
@@ -35,6 +37,7 @@ let package = Package(
             resources: [.process("Resources")],
             swiftSettings: swiftSettings
         ),
+        .target(name: "CmuxStreamingVideo", swiftSettings: swiftSettings),
         .target(name: "CmuxConversationGeometry", dependencies: ["CmuxConversationCore"], swiftSettings: swiftSettings),
         .target(
             name: "CmuxConversationTranslation",
@@ -44,7 +47,8 @@ let package = Package(
         .target(
             name: "CmuxConversationUI",
             dependencies: [
-                "CmuxConversationCore", "CmuxConversationGeometry", "CmuxConversationTranslation", .product(name: "CmuxSpinner", package: "CmuxSpinner"),
+                "CmuxConversationCore", "CmuxConversationGeometry", "CmuxConversationTranslation", "CmuxStreamingVideo",
+                .product(name: "CmuxSpinner", package: "CmuxSpinner"),
                 .product(name: "CmuxMobileSupport", package: "CmuxMobileSupport", condition: .when(platforms: [.iOS])),
             ],
             resources: [.process("Resources")],

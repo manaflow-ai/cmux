@@ -1,0 +1,6 @@
+@import "theme.css";
+@font-face { font-family: CmuxFixtureBox; src: url(../fonts/Box.woff) format('woff'); }
+@font-face { font-family: CmuxFixtureBoxTTF; src: url('../fonts/Box.ttf') format('truetype'); }
+.boxfont { font-family: CmuxFixtureBox, monospace; }
+.boxttf { font-family: CmuxFixtureBoxTTF, monospace; }
+body { background-image: url("../img/blue.png"); background-size: 4px; background-repeat: no-repeat; }

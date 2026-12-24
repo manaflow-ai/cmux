@@ -13,7 +13,8 @@ impl Config {
     /// Set a host-wide session resource setting from the CLI. `default`,
     /// `none`, and `clear` remove an override and restore the computed default.
     /// `acpmux config --set KEY=VALUE`: a permission-mode key
-    /// (`set_permission_mode`), `remote_daemon` (a loopback `host:port`, or `none`),
+    /// (`set_permission_mode`), `defaultMachine` (a peer name, `local`, `auto`, `auto-build`,
+    /// or `none`), `remote_daemon` (a loopback `host:port`, or `none`),
     /// `remote_pipe.ssh` (`true`/`false`),
     /// `lane_gh_broker` (the broker's socket path, or `none`), `lane_gh_carrier` (owners, comma
     /// separated, or `none`), `transport.wireguard` (`true`/`false`), `hub_by_name` (`true`/`false`), else a
@@ -37,6 +38,30 @@ impl Config {
     /// [`Self::set`]'s change alone, unchecked.
     fn apply_setting(&mut self, key: &str, value: &str) -> Result<()> {
         if self.set_permission_mode(key, value)? {
+            return Ok(());
+        }
+        if matches!(
+            key.trim().replace('-', "_").to_ascii_lowercase().as_str(),
+            "default_machine" | "defaultmachine"
+        ) {
+            let value = value.trim();
+            let lower = value.to_ascii_lowercase();
+            self.default_machine = match lower.as_str() {
+                "" | "default" | "none" | "clear" => None,
+                "local" | "auto" | "auto-build" => Some(lower),
+                _ => {
+                    if value.len() > 128
+                        || value
+                            .chars()
+                            .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '/' | '\\'))
+                    {
+                        anyhow::bail!(
+                            "defaultMachine must be a machine name, `local`, `auto`, `auto-build`, or `none`"
+                        );
+                    }
+                    Some(value.to_owned())
+                }
+            };
             return Ok(());
         }
         if matches!(
@@ -386,19 +411,17 @@ impl Config {
     /// `load_from` with explicit profile file sources.
     pub fn load_from_with(path: &Path, sources: &ProfileSources) -> Result<Self> {
         let path = path.to_owned();
-        let mut cfg = match std::fs::symlink_metadata(&path) {
-            Ok(_) => {
-                let mut text = String::new();
-                private_state_file(&path)?
-                    .read_to_string(&mut text)
-                    .with_context(|| format!("read {}", path.display()))?;
-                serde_json::from_str::<Config>(&text)
-                    .with_context(|| format!("parse {}", path.display()))?
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+        let mut cfg = match crate::state_read_cache::read(&path) {
+            Ok(bytes) => serde_json::from_slice::<Config>(&bytes)
+                .with_context(|| format!("parse {}", path.display()))?,
+            Err(error)
+                if error
+                    .downcast_ref::<std::io::Error>()
+                    .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
+            {
                 Config { file_missing: true, ..Config::default() }
             }
-            Err(error) => return Err(error.into()),
+            Err(error) => return Err(error).with_context(|| format!("read {}", path.display())),
         };
         cfg.join_profiles(profiles::load(sources));
         // A capture fixture (`harness_fixture.rs`) stands in for PATH,

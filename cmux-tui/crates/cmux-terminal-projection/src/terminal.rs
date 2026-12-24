@@ -140,7 +140,7 @@ pub struct Terminal {
     modes: BTreeMap<u16, bool>,
     keypad_application: bool,
     cursor_shape: Option<Vec<u8>>,
-    kitty_flags: Vec<u32>,
+    kitty_flags: VecDeque<u32>,
     title: Option<Vec<u8>>,
     /// Sequences for the phone's terminal as they came (modes, titles, bells).
     pub passthrough: Vec<u8>,
@@ -204,7 +204,7 @@ impl Terminal {
             modes: BTreeMap::new(),
             keypad_application: false,
             cursor_shape: None,
-            kitty_flags: Vec::new(),
+            kitty_flags: VecDeque::new(),
             title: None,
             passthrough: Vec::new(),
             replies: Vec::new(),
@@ -329,8 +329,8 @@ impl Terminal {
         let primary_cursor_y = if self.alt_active { self.primary_cursor.y } else { self.cursor.y };
         // Rows above a cursor that no longer fits go to the scrollback.
         let push = (primary_cursor_y + 1).saturating_sub(rows);
-        for _ in 0..push {
-            let row = self.primary.remove(0);
+        let overflow: Vec<_> = self.primary.drain(..push).collect();
+        for row in overflow {
             self.push_history(row);
         }
         for (screen, keep) in [(&mut self.primary, true), (&mut self.alt, false)] {
@@ -374,7 +374,7 @@ impl Terminal {
         if let Some(shape) = &self.cursor_shape {
             out.extend_from_slice(shape);
         }
-        if let Some(&flags) = self.kitty_flags.last() {
+        if let Some(&flags) = self.kitty_flags.back() {
             out.extend_from_slice(format!("\x1b[>{flags}u").as_bytes());
         }
         if let Some(title) = &self.title {
@@ -465,6 +465,71 @@ impl Terminal {
                 }
             }
         }
+    }
+
+    /// Prints the run of printable ASCII (`0x20..=0x7e`) that `bytes`
+    /// starts with and returns its length: the cells, cursor, wraps and
+    /// scrolls [`Terminal::advance`] makes of it byte by byte, written a
+    /// row at a time. 0, nothing done: the parser is inside a sequence or
+    /// a UTF-8 code point, or insert mode or DEC special graphics is on,
+    /// which take each glyph's own path.
+    pub fn print_ascii(&mut self, bytes: &[u8]) -> usize {
+        if self.state != State::Ground || self.utf8_need > 0 || self.insert {
+            return 0;
+        }
+        if self.charsets.get(usize::from(self.shift_out)).copied().unwrap_or(false) {
+            return 0;
+        }
+        let len = bytes.iter().position(|b| !(0x20..=0x7e).contains(b)).unwrap_or(bytes.len());
+        let run = bytes.get(..len).unwrap_or_default();
+        let cols = self.cols;
+        let mut rest = run;
+        while !rest.is_empty() {
+            // `print`'s steps for a narrow glyph, for each row the run reaches.
+            if self.cursor.pending_wrap && self.autowrap {
+                let y = self.cursor.y;
+                if let Some(row) = self.screen().get_mut(y) {
+                    row.wrapped = true;
+                }
+                self.linefeed();
+                self.semantic_next_row(true);
+                self.cursor.x = 0;
+            }
+            self.cursor.pending_wrap = false;
+            let style = self.styles.id(self.cursor.style);
+            let (x, y) = (self.cursor.x, self.cursor.y);
+            let take = rest.len().min(cols.saturating_sub(x)).max(1);
+            if let Some(row) = self.screen().get_mut(y) {
+                for (offset, &byte) in rest.iter().take(take).enumerate() {
+                    let at = x + offset;
+                    // `clear_wide`: writing over half of a wide glyph
+                    // clears its other half.
+                    let other = match row.cells.get(at).map(|c| c.kind) {
+                        Some(WIDE_TAIL) if at > 0 => Some(at - 1),
+                        Some(WIDE) if at + 1 < cols => Some(at + 1),
+                        _ => None,
+                    };
+                    if let Some(cell) = other.and_then(|o| row.cells.get_mut(o)) {
+                        *cell = Cell::blank(cell.style);
+                    }
+                    if let Some(cell) = row.cells.get_mut(at) {
+                        *cell = Cell { ch: u32::from(byte), style, kind: NARROW };
+                    }
+                }
+            }
+            let next = x + take;
+            if next >= cols {
+                self.cursor.x = cols - 1;
+                self.cursor.pending_wrap = self.autowrap;
+            } else {
+                self.cursor.x = next;
+            }
+            rest = rest.get(take..).unwrap_or_default();
+        }
+        if let Some(&last) = run.last() {
+            self.last_printed = Some((u32::from(last), 1));
+        }
+        len
     }
 
     fn push_seq(&mut self, byte: u8) {
@@ -787,28 +852,28 @@ impl Terminal {
             // Kitty keyboard flags: push, pop, set.
             (b'>', 0, b'u') => {
                 if self.kitty_flags.len() > 64 {
-                    self.kitty_flags.remove(0);
+                    self.kitty_flags.pop_front();
                 }
-                self.kitty_flags.push(u32::from(p(0)));
+                self.kitty_flags.push_back(u32::from(p(0)));
                 self.passthrough.extend_from_slice(seq);
             }
             (b'<', 0, b'u') => {
                 for _ in 0..n(0) {
-                    self.kitty_flags.pop();
+                    self.kitty_flags.pop_back();
                 }
                 self.passthrough.extend_from_slice(seq);
             }
             (b'=', 0, b'u') => {
                 let flags = u32::from(p(0));
-                let current = self.kitty_flags.last().copied().unwrap_or(0);
+                let current = self.kitty_flags.back().copied().unwrap_or(0);
                 let next = match p(1) {
                     2 => current | flags,
                     3 => current & !flags,
                     _ => flags,
                 };
-                match self.kitty_flags.last_mut() {
+                match self.kitty_flags.back_mut() {
                     Some(top) => *top = next,
-                    None => self.kitty_flags.push(next),
+                    None => self.kitty_flags.push_back(next),
                 }
                 self.passthrough.extend_from_slice(seq);
             }
@@ -1610,3 +1675,7 @@ fn dec_special(ch: char) -> char {
 #[cfg(test)]
 #[path = "terminal_tests.rs"]
 mod tests;
+
+#[cfg(any(test, feature = "reference"))]
+#[path = "terminal_reference.rs"]
+pub mod reference;

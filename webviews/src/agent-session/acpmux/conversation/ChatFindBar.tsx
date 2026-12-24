@@ -1,6 +1,7 @@
 // Find in Chat's bar (chatFind.ts): the shared find pill (ui/FindPill.tsx, the web twin of the
 // native one) with the query, where the reader is among the matches, and the steps. Enter and
 // Cmd-G go to the next match, Shift-Enter and Shift-Cmd-G to the previous one, Escape closes.
+import { observeElementResize, observeElementsResize } from "../../../ui/sharedResizeObserver";
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { FindPill, type FindPillIconRole } from "../../../ui/FindPill";
 import { findGlass } from "../../../ui/findGlass.experiment";
@@ -37,11 +38,10 @@ export function ChatFindBar({ find, label }: { find: FindBarState; label?: strin
     const view = node.ownerDocument.defaultView;
     const place = () => setPopupInsetTop(node.getBoundingClientRect().bottom + POPUP_CLEARANCE, "findBar");
     place();
-    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(place) : undefined;
-    observer?.observe(node);
+    const stopResize = observeElementResize(node, place);
     view?.addEventListener("resize", place);
     return () => {
-      observer?.disconnect();
+      stopResize();
       view?.removeEventListener("resize", place);
       setPopupInsetTop(0, "findBar");
     };
@@ -74,14 +74,12 @@ export function ChatFindBar({ find, label }: { find: FindBarState; label?: strin
       scroller.style.setProperty("--acpmux-find-width", `${box.width}px`);
     };
     measure();
-    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : undefined;
-    observer?.observe(node);
-    observer?.observe(scroller);
+    const stopResize = observeElementsResize([node, scroller], measure);
     const shell = scroller.closest(".acpmux-shell");
     const moved = typeof MutationObserver === "function" ? new MutationObserver(measure) : undefined;
     if (shell) moved?.observe(shell, { attributes: true, attributeFilter: ["style"] });
     return () => {
-      observer?.disconnect();
+      stopResize();
       moved?.disconnect();
       scroller.style.removeProperty("--acpmux-find-x");
       scroller.style.removeProperty("--acpmux-find-y");
@@ -93,11 +91,12 @@ export function ChatFindBar({ find, label }: { find: FindBarState; label?: strin
     field.current?.select();
   }, [find.focusRequest]);
   const count = find.matches.length;
-  const status = !find.query
-    ? ""
-    : count
-      ? t("find.count", { current: find.active + 1, total: count })
-      : t("find.noResults");
+  const status =
+    !find.query || (find.pending && !count)
+      ? ""
+      : count
+        ? t("find.count", { current: find.active + 1, total: count })
+        : t("find.noResults");
   return (
     <div className="acpmux-find">
       <div className="acpmux-find__bar" ref={bar}>
@@ -105,7 +104,7 @@ export function ChatFindBar({ find, label }: { find: FindBarState; label?: strin
           query={find.query}
           onQueryChange={find.setQuery}
           status={status}
-          noMatches={Boolean(find.query) && !count}
+          noMatches={Boolean(find.query) && !find.pending && !count}
           canStep={count > 0}
           onNext={find.next}
           onPrevious={find.previous}

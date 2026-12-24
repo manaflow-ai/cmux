@@ -40,6 +40,9 @@ public final class TabStripView: NSView {
 
     /// Empty strip space in the window's top row acts as a titlebar (`actsAsTitlebar`).
     public var dragsWindowFromEmptySpace = true
+    /// The pane touches the window's trailing edge (`PaneContentChrome.setPaneTouchesWindowTrailingEdge`): only then does
+    /// a top-row strip keep the window its drag room past + (`titlebarTrailingRoom`). True until the layout says.
+    public var touchesWindowTrailingEdge = true { didSet { if touchesWindowTrailingEdge != oldValue { needsLayout = true; superview?.needsLayout = true } } }
     /// The + button's tooltip ("New Tab"); nil: none.
     public var newTabToolTip: String? {
         get { newTabButton.themedToolTip }
@@ -77,13 +80,8 @@ public final class TabStripView: NSView {
     /// `tabBackgroundInset` each) count toward it, so this can be negative where a density spaces its tabs wider.
     var newTabLeadingGap: CGFloat { metrics.endGap(scale: window?.backingScaleFactor ?? 2) - 2 * metrics.tabBackgroundInset }
     var newTabControlsWidth: CGFloat {
-        guard showsTypeChooser else { return metrics.newTabButtonWidth }
-        // Circles: the ⌄ takes the +'s square, so both circles are one diameter. Split: classic's narrower segment.
-        switch trailingButtons {
-        case .circles: return metrics.newTabButtonWidth * 2
-        case .split: return metrics.newTabButtonWidth + TabTrailingButtons.splitChevronWidth(plusWidth: metrics.newTabButtonWidth)
-        case .plates, .glyphs, .merged: return metrics.newTabButtonWidth + Metrics.smallIconSize + Metrics.space2
-        }
+        guard showsTypeChooser, !NewTabChooserInPlus.applies(self) else { return metrics.newTabButtonWidth }
+        return metrics.newTabButtonWidth + NewTabChooserInPlus.segmentWidth(self)
     }
     var windowControlsInset: CGFloat = 0
     var appliedEdgeLineCover: PaneEdgeLineCover.Insets = .zero
@@ -560,16 +558,16 @@ public final class TabStripView: NSView {
     }
 
     /// Debug `tabs.chevronOnHover` (on by default, Lucas 2026-11-12): the ⌄ shows only while the + or the ⌄ is under
-    /// the pointer or a new-tab menu is open. It keeps its slot (alpha, not hidden), so nothing moves as it shows.
+    /// the pointer or a new-tab menu is open. It shows inside the +'s box (``NewTabChooserInPlus``), so nothing moves.
     func updateChooserReveal() {
         // A ⌄ in the strip's reveal fades with the + (`tabs.chevronOnHover` off, `tabs.plusButton` hover): its alpha is
         // the reveal's, so setting it here would show it at rest beside a hidden +.
-        guard HoverReveal.owner(of: newTabMenuButton) == nil else { return }
+        guard NewTabChooserInPlus.sync(self) else { return }
         let reveal = Self.revealsChooser(onHoverOnly: TabTunables.chevronOnHover.value,
                                          plusHovered: newTabButton.isHovered, chooserHovered: newTabMenuButton.isHovered,
                                          menuOpen: newTabButton.isMenuOpen || newTabMenuButton.isHighlighted,
                                          accessibilityFocused: !accessibilityFocusedElements.isEmpty)
-        newTabMenuButton.alphaValue = reveal ? 1 : 0
+        NewTabChooserInPlus.reveal(reveal, in: self)
     }
 
     /// Whether the ⌄ shows (``updateChooserReveal``): always, unless it shows only on hover.
@@ -635,18 +633,11 @@ public final class TabStripView: NSView {
     /// work (RESIZE MAIN BUDGET, PaneMotionPointerAreasTests).
     public override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let trackingArea { removeTrackingArea(trackingArea) }
-        trackingArea = nil
-        if !isServedByPanePointerArea {
-            let area = NSTrackingArea(
-                rect: .zero,
-                options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
-                owner: self,
-                userInfo: nil
-            )
-            addTrackingArea(area)
-            trackingArea = area
-        }
+        keepVisibleRectTrackingArea(
+            &trackingArea,
+            options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways],
+            enabled: !isServedByPanePointerArea
+        )
         closingWatch.updateTracking()
     }
 

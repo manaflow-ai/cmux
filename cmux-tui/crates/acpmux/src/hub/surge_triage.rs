@@ -71,6 +71,39 @@ pub(crate) struct DigestPace {
     pub(crate) running: Option<(String, std::time::Instant)>,
     /// The recipient's measured reply period: a moving average of its digest turns' lengths.
     pub(crate) period: Duration,
+    /// The last digest prompt id sent to this recipient, and when: a new digest waits out
+    /// [`DIGEST_MIN_GAP`] after it, and what is owed in the meantime goes out as one.
+    pub(crate) last_sent: Option<(String, std::time::Instant)>,
+}
+
+/// A recipient gets at most one surge digest in this long; the held items it would have been
+/// sent meanwhile are merged into the next one. (Leo: "we should improve those automated
+/// notices and see how useful they are and if we can reduce noise if there is any".) Tests
+/// run with no gap so that their digest-per-pass cases keep their meaning.
+pub(crate) const DIGEST_MIN_GAP: Duration =
+    if cfg!(test) { Duration::ZERO } else { Duration::from_secs(15 * 60) };
+
+/// How much longer a digest `prompt` waits for its recipient: None when nothing was sent
+/// before, the last one was `prompt` itself (a resend is its duplicate), or the gap has passed.
+pub(crate) fn digest_gap_wait(
+    last: Option<&(String, std::time::Instant)>,
+    prompt: &str,
+    gap: Duration,
+) -> Option<Duration> {
+    let (sent, at) = last?;
+    if sent == prompt {
+        return None;
+    }
+    gap.checked_sub(at.elapsed()).filter(|d| !d.is_zero())
+}
+
+/// `lines` without the items already read (by prompt id), and how many that dropped. A digest
+/// held behind a busy or gap-waiting recipient is not worth sending for what it read meanwhile.
+pub(crate) fn unread_lines(lines: Vec<Line>, read: &BTreeSet<String>) -> (Vec<Line>, usize) {
+    let before = lines.len();
+    let kept: Vec<Line> = lines.into_iter().filter(|l| !read.contains(&l.prompt_id)).collect();
+    let dropped = before - kept.len();
+    (kept, dropped)
 }
 
 /// A failed pass is tried again this many times, then waits for the next call.
@@ -91,63 +124,9 @@ pub(super) fn resume_after_restore(session: &Session) {
     }
 }
 
-/// The thread owners the hub knows: thread to `(at, owner session)`, the newest subscription
-/// of a thread winning. No map until the first pass reads every chat's subscriptions.
-#[derive(Default)]
-pub(crate) struct Subscribers {
-    map: Option<BTreeMap<String, BTreeMap<String, u64>>>,
-    /// While a first read runs: every change noted since it began (owner, record, at), replayed
-    /// onto it in order before it is kept, so none is lost and the read holds no lock.
-    noted: Option<Vec<(String, Value, u64)>>,
-}
-
-/// One subscription record of session `owner`'s journal into `map` (thread to every session
-/// subscribed to it, with when): each session's own latest record decides its own entry only,
-/// so no later self-subscription shadows another's, and an unsubscribe drops only its own.
-fn apply_subscription(
-    map: &mut BTreeMap<String, BTreeMap<String, u64>>,
-    owner: &str,
-    msg: &Value,
-    at: u64,
-) {
-    let Some(thread) = msg.get("threadId").and_then(Value::as_str).filter(|t| !t.is_empty()) else {
-        return;
-    };
-    // A record names its own journal's session or nothing (`inbox_subscription.rs` `replay`).
-    if msg.get("ownerSessionId").and_then(Value::as_str) != Some(owner) {
-        return;
-    }
-    let subscribed = map.entry(thread.to_owned()).or_default();
-    if msg.get("active").and_then(Value::as_bool).unwrap_or(true) {
-        subscribed.insert(owner.to_owned(), at);
-    } else {
-        subscribed.remove(owner);
-    }
-    if subscribed.is_empty() {
-        map.remove(thread);
-    }
-}
-
-/// The owner of each thread among `subscribed` that `authorized` allows: the most recent
-/// authorized subscriber (ties: the smaller session id), so the pick is the same every pass.
-fn authorized_owners(
-    subscribed: &BTreeMap<String, BTreeMap<String, u64>>,
-    authorized: impl Fn(&str, &str) -> bool,
-) -> Owners {
-    let pick = |thread: &str, owners: &BTreeMap<String, u64>| {
-        owners
-            .iter()
-            .filter(|(o, _)| authorized(thread, o))
-            .max_by(|a, b| a.1.cmp(b.1).then(b.0.cmp(a.0)))
-            .map(|(o, _)| o.clone())
-    };
-    Owners(
-        subscribed
-            .iter()
-            .filter_map(|(t, owners)| pick(t, owners).map(|o| (t.clone(), o)))
-            .collect(),
-    )
-}
+pub(crate) use super::inbox_subscription::Subscribers;
+#[cfg(all(test, acpmux_tests_hub))]
+use super::inbox_subscription::{apply_subscription, authorized_owners};
 /// What answers instead of the small model (tests).
 pub type SurgeTriager = Arc<dyn Fn(String) -> Option<String> + Send + Sync>;
 
@@ -372,73 +351,6 @@ impl Hub {
         }
     }
 
-    /// The subscription RPC's change (`inbox_subscription.rs`): kept in the owners the hub
-    /// knows, once it read them. Before that, the first read finds the record in the journal.
-    pub(crate) fn note_inbox_subscription(&self, owner: &str, thread: &str, active: bool) {
-        let msg = json!({"threadId": thread, "ownerSessionId": owner, "active": active});
-        let at = now_ms();
-        let mut subs = self.surge_subscribers.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(map) = subs.map.as_mut() {
-            apply_subscription(map, owner, &msg, at);
-        } else if let Some(noted) = subs.noted.as_mut() {
-            noted.push((owner.to_owned(), msg, at));
-        }
-    }
-
-    /// The thread owners: every chat's own subscriptions, read once per daemon run
-    /// ([`Self::surge_subscribed`]). It reads chat logs, so it runs off the runtime.
-    ///
-    /// A subscription alone grants nothing (RFD 0018: a thread name is no access): an owner
-    /// is one the recipient authorized, by a grant in its own journal ([`triage::GRANT_KIND`])
-    /// or as its parent or delegator. An unrelated session that subscribed itself to a matching
-    /// thread gets nothing of the recipient's.
-    fn surge_owners(&self, recipient: &Session, grants: &Owners) -> Owners {
-        let meta = recipient.meta();
-        let parent = meta.lineage.as_ref().map(|l| l.parent.as_str());
-        let delegator = meta.delegator.as_deref();
-        let authorized = |thread: &str, owner: &str| {
-            grants.0.get(thread).is_some_and(|g| g == owner)
-                || Some(owner) == parent
-                || Some(owner) == delegator
-        };
-        self.surge_subscribed();
-        let subs = self.surge_subscribers.lock().unwrap_or_else(|e| e.into_inner());
-        authorized_owners(subs.map.as_ref().unwrap_or(&BTreeMap::new()), authorized)
-    }
-
-    /// Reads every session's own thread subscriptions once per daemon run. The read holds no
-    /// lock: it can bring a cold-archived chat's log back (decode, hash, sync: seconds for a
-    /// large one), and a pass of every other recipient would wait on it. A change noted while
-    /// it runs is replayed onto it before it is kept; a read that finds one kept first drops
-    /// its own.
-    fn surge_subscribed(&self) {
-        {
-            let mut subs = self.surge_subscribers.lock().unwrap_or_else(|e| e.into_inner());
-            if subs.map.is_some() {
-                return;
-            }
-            subs.noted.get_or_insert_with(Vec::new);
-        }
-        let mut map = BTreeMap::new();
-        for s in self.session_handles() {
-            let read = self.scan_for_rebuild(&s, &[triage::SUBSCRIPTION_KIND], &mut |e| {
-                apply_subscription(&mut map, &s.id, &e.msg, e.at);
-                true
-            });
-            if let Err(e) = read {
-                tracing::warn!(session = %s.id, "surge triage: subscriptions unread: {e}");
-            }
-        }
-        let mut subs = self.surge_subscribers.lock().unwrap_or_else(|e| e.into_inner());
-        if subs.map.is_some() {
-            return;
-        }
-        for (owner, msg, at) in subs.noted.take().unwrap_or_default() {
-            apply_subscription(&mut map, &owner, &msg, at);
-        }
-        subs.map = Some(map);
-    }
-
     /// One journal write of a pass. A failure ends the pass with its error; the pass drops its
     /// cached projection, so the retry rebuilds it from the log and nothing the failed write
     /// held counts as done: undecided messages are triaged again, an undelivered digest sent
@@ -642,6 +554,24 @@ impl Hub {
             let (hub, s, grants) = (self.clone(), session.clone(), journal.grants.clone());
             let (lines, redirected) =
                 off_runtime(move || hub.surge_reauthorize(&s, &grants, lines)).await?;
+            // An item the recipient read while its digest was held needs no digest. A digest whose
+            // every item was read is journaled delivered and never sent.
+            let read: BTreeSet<String> = session
+                .inbox()
+                .items
+                .iter()
+                .filter(|i| i.read)
+                .map(|i| i.prompt_id.clone())
+                .collect();
+            let (lines, skipped) = unread_lines(lines, &read);
+            let redirected: Vec<Line> = unread_lines(redirected, &read).0;
+            if lines.is_empty() && redirected.is_empty() {
+                let marker = json!({"digestDelivered": id, "items": [], "skippedRead": skipped});
+                journal.read(triage::RECORD_KIND, &marker, crate::store::now_ms());
+                let open = self.surge_need_you(session, journal);
+                self.surge_persist(session, marker, open)?;
+                continue;
+            }
             if let Some(after) = self.surge_digest_busy(session, &id, &lines, &redirected) {
                 return Ok(PassEnd::Busy(after));
             }
@@ -784,8 +714,12 @@ impl Hub {
             .iter()
             .filter_map(|(to, prompt, _, _)| {
                 let p = pace.get(to)?;
-                let (running, since) = p.running.as_ref()?;
-                (running != prompt && since.elapsed() < MAX_HOLD).then_some(p.period.max(DEBOUNCE))
+                let gap = digest_gap_wait(p.last_sent.as_ref(), prompt, DIGEST_MIN_GAP);
+                let turn = p.running.as_ref().and_then(|(running, since)| {
+                    (running != prompt && since.elapsed() < MAX_HOLD)
+                        .then_some(p.period.max(DEBOUNCE))
+                });
+                turn.into_iter().chain(gap).max()
             })
             .max()
     }
@@ -831,7 +765,9 @@ impl Hub {
         let started = std::time::Instant::now();
         {
             let mut pace = self.surge_digest_pace.lock().unwrap_or_else(|e| e.into_inner());
-            pace.entry(to.id.clone()).or_default().running = Some((id.to_owned(), started));
+            let entry = pace.entry(to.id.clone()).or_default();
+            entry.running = Some((id.to_owned(), started));
+            entry.last_sent = Some((id.to_owned(), started));
         }
         let prompt = id.to_owned();
         // Runs on past the accept: a queued prompt's run lasts until its turn ends, which
@@ -989,3 +925,50 @@ pub(crate) fn consensus_enabled() -> bool {
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "surge_triage_tests.rs"]
 mod tests;
+
+#[cfg(all(test, acpmux_tests_hub))]
+mod gap_tests {
+    use super::digest_gap_wait;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_digest_waits_out_the_gap_after_the_last_one() {
+        let gap = Duration::from_secs(900);
+        let last = ("d1".to_owned(), Instant::now());
+        assert_eq!(digest_gap_wait(None, "d2", gap), None);
+        assert_eq!(digest_gap_wait(Some(&last), "d1", gap), None, "a resend is its duplicate");
+        assert!(
+            digest_gap_wait(Some(&last), "d2", gap).is_some_and(|d| d > Duration::from_secs(890))
+        );
+        assert_eq!(digest_gap_wait(Some(&last), "d2", Duration::ZERO), None);
+    }
+}
+
+#[cfg(all(test, acpmux_tests_hub))]
+mod read_skip_tests {
+    use super::unread_lines;
+    use crate::surge_triage::Line;
+    use serde_json::json;
+    use std::collections::BTreeSet;
+
+    fn line(id: &str) -> Line {
+        serde_json::from_value(json!({
+            "promptId": id, "threadId": "t", "category": "needs_this_session",
+        }))
+        .expect("a line")
+    }
+
+    #[test]
+    fn a_digest_drops_what_was_read_while_it_was_held() {
+        let read: BTreeSet<String> = ["a".to_owned()].into();
+        let (kept, dropped) = unread_lines(vec![line("a"), line("b")], &read);
+        assert_eq!(
+            (kept.iter().map(|l| l.prompt_id.as_str()).collect::<Vec<_>>(), dropped),
+            (vec!["b"], 1)
+        );
+        let (kept, dropped) = unread_lines(vec![line("a")], &read);
+        assert_eq!((kept.len(), dropped), (0, 1), "every item read: nothing to send");
+        let (kept, dropped) = unread_lines(vec![line("b")], &BTreeSet::new());
+        assert_eq!((kept.len(), dropped), (1, 0));
+    }
+}

@@ -96,6 +96,9 @@ public nonisolated enum AcpmuxHarnessMethod: String, Sendable, CaseIterable {
     case accountSignOut = "_acpmux/account/sign_out"
     /// `{}`: each provider's readiness for onboarding (`{providers: [{family, state, account?, label?}]}`).
     case accountReadiness = "_acpmux/account/readiness"
+    /// `{agent, key}`: saves an API key as an agent's own login (OpenCode's key, Antigravity's Gemini key; never
+    /// Claude's or Codex's, which are routes), `{saved, restarted}`.
+    case agentLoginAPIKey = "_acpmux/agent_login/api_key"
     /// Adds a route (here a direct-subscription account in a folder of its own, or an API-key account).
     case routeAdd = "_acpmux/route/add"
     /// `{id}`: removes a route; acpmux keeps a backup of its file.
@@ -158,6 +161,14 @@ public nonisolated enum AcpmuxHarnessMethod: String, Sendable, CaseIterable {
     case claudeLoginStatus = "_acpmux/agent_login/status"
     case claudeLoginLogout = "_acpmux/agent_login/logout"
 
+    /// Whether acpmux requires a proved-person socket connection for this method.
+    var requiresPersonProof: Bool {
+        switch self {
+        case .routeAdd, .routeRemove, .routeTest: true
+        default: false
+        }
+    }
+
     /// Doctor starts the harness and sends one prompt; a registry refresh fetches over HTTPS; a
     /// health check runs each harness's `--version` and may ask npm and Homebrew for the newest.
     var deadline: Duration {
@@ -189,7 +200,7 @@ public nonisolated enum AcpmuxHarnessMethod: String, Sendable, CaseIterable {
         case .accountUsage: .seconds(40)
         // A start waits for the CLI's link (acpmux `agent_login::URL_WAIT`, 20 s); a logout runs the CLI.
         case .accountSignIn, .accountRemove, .accountSignOut: .seconds(40)
-        case .accountSignInCancel, .accountSwitch, .accountReadiness: .seconds(20)
+        case .accountSignInCancel, .accountSwitch, .accountReadiness, .agentLoginAPIKey: .seconds(20)
         // The daemon holds a finish until the approval or the sign-in's expiry (`agent_login::EXPIRY`, 15 min).
         case .accountSignInFinish: .seconds(16 * 60)
         }
@@ -200,6 +211,9 @@ extension AcpmuxEnvironment {
     /// One harness operation. Throws ``AcpmuxRPCError``: a daemon refusal (an older daemon
     /// answers `isMethodMissing`), or `isUnreachable` when no daemon runs.
     public nonisolated func harness(_ method: AcpmuxHarnessMethod, params: [String: any Sendable] = [:]) async throws -> Data {
+        if method.requiresPersonProof {
+            return try await personHarness(method, params: params)
+        }
         do {
             let result = try await AcpmuxStatusClient.call(socketPath: socketPath, method: method.rawValue, params: params,
                                                            deadline: method.deadline, detailed: true)

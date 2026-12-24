@@ -129,43 +129,6 @@ public enum ConversationHeaderGeometry {
     public static let avatarShadow = AvatarShadow(opacity: 0.3, radius: 3, offset: CGSize(width: 5, height: 10), pathDiameter: 50)
 }
 
-/// Messages' top scroll edge on iOS 26 (UIKit's pocket with a color): the
-/// transcript washes toward the background, flat at the top, then an
-/// S-shaped ramp that clears 46 pt below the header. The wash is 85.5%
-/// opaque in light mode and 60% in dark mode (UIKit's pocket backdrop alpha
-/// 0.85 / 0.6, confirmed by sampling MobileSMS bubbles under the header);
-/// the ramp keeps the same shape.
-// lint:allow namespace-type -- vendored CmuxConversation snapshot
-public enum ConversationTopEdgeGeometry {
-    /// (offset from the header's bottom, wash opacity) in light mode.
-    public static let lightStops: [(CGFloat, CGFloat)] = [
-        (-74, 0.855), (-49, 0.78), (-34, 0.66), (-19, 0.47), (-4, 0.26),
-        (6, 0.17), (16, 0.08), (26, 0.04), (41, 0.01), (46, 0),
-    ]
-    public static let extent: CGFloat = 46
-    public static let lightPeak: CGFloat = 0.855
-    public static let darkPeak: CGFloat = 0.60
-
-    public static func stops(dark: Bool) -> [(CGFloat, CGFloat)] {
-        let scale = dark ? darkPeak / lightPeak : 1
-        return lightStops.map { ($0.0, $0.1 * scale) }
-    }
-
-    /// The wash as gradient stops over a span of `height` points whose
-    /// header bottom sits at `headerBottom`: unit locations and wash opacity,
-    /// flat at the top and clear from `extent` below the header down.
-    public static func ramp(height: CGFloat, headerBottom: CGFloat, dark: Bool) -> [(location: CGFloat, wash: CGFloat)] {
-        guard height > 0 else { return [] }
-        let stops = stops(dark: dark)
-        var ramp = [(location: CGFloat(0), wash: stops[0].1)]
-        for (offset, alpha) in stops {
-            ramp.append((min(1, max(0, headerBottom + offset) / height), alpha))
-        }
-        if ramp[ramp.count - 1].location < 1 { ramp.append((1, 0)) }
-        return ramp
-    }
-}
-
 extension ConversationHeaderGeometry {
     /// Landscape iPhone (compact height). Messages (iOS 27.0, iPhone 17 Pro
     /// Max) shrinks its bar to 54 pt starting 24 pt down (the window's safe
@@ -198,4 +161,42 @@ extension ConversationHeaderGeometry {
         let chevron = CGRect(x: name.maxX + compactChevronGap, y: avatar.midY - chevronSize.height / 2, width: chevronSize.width, height: chevronSize.height)
         return CompactLayout(barTop: top, barHeight: compactBarHeight, avatar: avatar, name: name, chevron: chevron)
     }
+}
+
+extension ConversationHeaderGeometry {
+    /// iPhone Duo, wherever the system puts the bars in its vertical bar (the cover display, and
+    /// the inner one turned): Messages moves Back into that bar and seats the conversation's
+    /// header in the top-leading corner, a 44 pt avatar with the bold name and the compact
+    /// chevron inline to its right, no capsule. Read off Messages on a real iPhone Duo's cover
+    /// display (466 x 678 pt, @3x): avatar {20, 26, 44, 44}, the name's ink 13.33 pt after it on
+    /// the avatar's centre line, the chevron's ink 7.67 pt after the name's.
+    public static let leadingAvatarSize: CGFloat = 44
+    public static let leadingAvatarTop: CGFloat = 26
+    public static let leadingMargin: CGFloat = 20
+    public static let leadingNameGap: CGFloat = 40.0 / 3
+    /// Between the name label's frame and the chevron image's: the image's ink starts 2.33 pt into
+    /// it, so the inks are Messages' 7.67 pt apart.
+    public static let leadingChevronGap: CGFloat = 16.0 / 3
+    /// The transcript starts this far under the avatar.
+    public static let leadingBottomGap: CGFloat = 8
+
+    /// - Parameters:
+    ///   - top: the top the header lays out from (its safe top less any host bar's lift).
+    ///   - leading: where the row starts: the safe area's leading edge, or past the header's own
+    ///     Back when no host bar carries it.
+    ///   - trailingLimit: the right-most x the chevron may reach (the safe area's trailing edge
+    ///     less the margin): a long name is cut to fit.
+    public static func leadingLayout(top: CGFloat, leading: CGFloat, trailingLimit: CGFloat,
+                                     nameSize: CGSize, chevronSize: CGSize) -> CompactLayout {
+        let avatar = CGRect(x: leading, y: top + leadingAvatarTop, width: leadingAvatarSize, height: leadingAvatarSize)
+        let nameX = avatar.maxX + leadingNameGap
+        let room = max(0, trailingLimit - nameX - leadingChevronGap - chevronSize.width)
+        let name = CGRect(x: nameX, y: avatar.midY - nameSize.height / 2, width: min(nameSize.width, room), height: nameSize.height)
+        let chevron = CGRect(x: name.maxX + leadingChevronGap, y: avatar.midY - chevronSize.height / 2,
+                             width: chevronSize.width, height: chevronSize.height)
+        return CompactLayout(barTop: avatar.minY, barHeight: avatar.height, avatar: avatar, name: name, chevron: chevron)
+    }
+
+    /// The header's bottom, below the top it lays out from, in the leading layout.
+    public static var leadingHeight: CGFloat { leadingAvatarTop + leadingAvatarSize + leadingBottomGap }
 }

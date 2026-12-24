@@ -203,7 +203,14 @@ class Pool(unittest.TestCase):
         self.assertEqual(self.skips()[-1], "CmuxMobileAuthTests")
 
     def test_on_with_every_bundle_on_the_mac_submits_nothing(self):
-        done, out = self.pool(0, self.fake.result(3), CMUX_IOS_SIM_LINUX="on")
+        # Every bundle of the real kit listed, not scripts/ci/ios-sim-mac-bundles.txt: that list shrinks as bundles
+        # pass their shadow streak, and a kit test target added without a list entry made this read "pass".
+        import re
+        package = ROOT / "cmux-next-ios/CmuxMobileKit/Package.swift"
+        text = package.read_text().split("\n#if os(Linux)", 1)[0]
+        stays = self.fake.dir / "stays.txt"
+        stays.write_text("".join(f"{name}\n" for name in re.findall(r'\.testTarget\(\s*name:\s*"([A-Za-z0-9_]+)"', text)))
+        done, out = self.pool(0, self.fake.result(3), CMUX_IOS_SIM_LINUX="on", CMUX_IOS_SIM_MAC_BUNDLES=str(stays))
         self.assertEqual((done.returncode, out["verdict"]), (0, "none"), done.stderr)
         self.assertFalse((self.fake.dir / "run.args").exists())
         self.assertIn("stays on the Mac", (self.fake.dir / "summary").read_text())
@@ -290,7 +297,7 @@ class Reach(unittest.TestCase):
                 pass
 
         server = http.server.HTTPServer(("127.0.0.1", 0), Manifest)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.005}, daemon=True).start()
         self.addCleanup(server.shutdown)
         done, out = self.fake.run("reach", CONTROLLER=f"http://127.0.0.1:{server.server_port}")
         self.assertEqual(done.returncode, 0, done.stderr)
@@ -329,7 +336,7 @@ def capabilities_server(test, body, code=200):
             pass
 
     server = http.server.HTTPServer(("127.0.0.1", 0), Caps)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.005}, daemon=True).start()
     test.addCleanup(server.shutdown)
     return f"http://127.0.0.1:{server.server_port}"
 
@@ -374,7 +381,8 @@ class Supply(unittest.TestCase):
 
     def test_the_kit_workflow_skips_pack_and_upload_on_a_no(self):
         import yaml
-        steps = {s.get("id"): s for s in yaml.safe_load((ROOT / ".github/workflows/cmux-next-ios-kit.yml").read_text())["jobs"]["kit-tests"]["steps"]}
+        loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+        steps = {s.get("id"): s for s in yaml.load((ROOT / ".github/workflows/cmux-next-ios-kit.yml").read_text(), Loader=loader)["jobs"]["kit-tests"]["steps"]}
         self.assertEqual(steps["sim-supply"]["run"], "bash scripts/ci/kit_sim_fleet.sh supply")
         self.assertIn("steps.sim-supply.outputs.live != 'no'", steps["sim-pack"]["if"])
         self.assertIn("steps.sim-pack.outcome == 'success'", steps["sim-upload"]["if"])

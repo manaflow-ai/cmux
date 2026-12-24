@@ -136,22 +136,27 @@ class ShadowStepTest(unittest.TestCase):
         self.assertIn("continue-on-error: true", step)
         self.assertIn("shadow-compare-golden.sh", step)
 
-    def test_live_nightly_captures_before_bundling_and_compares_after_feed(self) -> None:
+    def test_the_signer_runs_no_shadow_compare(self) -> None:
+        # The shadow capture ran only after the signer's own Release compile; the signer now takes
+        # nightly-next-build's app and compiles nothing, so neither the capture nor the compare is left in it.
         text = NIGHTLY.read_text().split("\n  nightly-next-one:\n", 1)[1].split("\n  shadow-release-publisher:\n", 1)[0]
-        build = text.index("id: app-release-build")
-        capture = text.index("id: golden-shadow-capture", build)
-        bundle = text.index("      - *x34", capture)
-        feed = text.index("name: Hand the Mac to a newer nightly-next push after the feed", bundle)
-        compare = text.index("SHADOW_FRESH_MANIFEST:", feed)
-        self.assertIn("steps.app-release-build.outcome == 'success'", text[capture:bundle])
-        self.assertIn('shadow-compare-golden.sh" capture', text[capture:bundle])
-        self.assertIn("steps.upload_next_appcasts.outputs.feed_written == 'true'", text[feed:compare])
-        self.assertIn("steps.golden-shadow-capture.outputs.manifest", text[feed:compare])
+        self.assertNotIn("id: golden-shadow-capture", text)
+        self.assertNotIn("SHADOW_FRESH_MANIFEST:", text)
 
     def test_golden_uploads_its_manifest(self) -> None:
         text = GOLDEN.read_text()
-        self.assertIn("release_product_manifest.py write", text)
+        self.assertIn("nightly_golden_slot.py", text)
+        self.assertIn('--manifest "$RUNNER_TEMP/golden-release-manifest.json"', text)
+        self.assertNotIn("release_product_manifest.py write", text)
         self.assertIn("name: golden-release-manifest", text)
+
+    def test_golden_preserves_actions_before_an_older_product_checkout(self) -> None:
+        text = GOLDEN.read_text()
+        preserve = text.index(".github/actions/ci-infra-lay/action.yml")
+        checkout = text.index("      - name: Check out the golden source (host git mirror)")
+        lay = text.index("      - name: Lay the reviewed Golden compile owner")
+        self.assertLess(preserve, checkout)
+        self.assertLess(checkout, lay)
 
 
 if __name__ == "__main__":

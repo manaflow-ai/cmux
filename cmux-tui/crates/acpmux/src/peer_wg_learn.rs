@@ -101,8 +101,8 @@ impl Peer {
         let host =
             destination.rsplit_once('@').map_or(destination.as_str(), |(_, host)| host).to_owned();
         let resolved = tokio::task::spawn_blocking(move || {
-            let program = crate::cli::ssh_join::ssh_program();
-            crate::cli::ssh_join::ssh_hostname(&program, &host).unwrap_or(host)
+            let program = crate::ssh_join::ssh_program();
+            crate::ssh_join::ssh_hostname(&program, &host).unwrap_or(host)
         })
         .await?;
         let route = StaticPeer { public_key: key, endpoint: endpoint_of(&resolved, port), address };
@@ -128,6 +128,7 @@ impl Peer {
             return true;
         }
         self.with_paths(|paths| paths.add(Via::Wireguard));
+        self.wake_probes();
         tracing::info!(peer = %self.name, "WireGuard reaches this machine too: a path beside ssh");
         if self.link().is_ready() {
             if self.probing.load(Ordering::SeqCst) {

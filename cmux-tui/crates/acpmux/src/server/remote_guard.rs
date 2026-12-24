@@ -99,6 +99,7 @@ mod agent_home_folder;
 use agent_home_folder::mark_made_by_acpmux;
 mod cancel_owner;
 mod chat_folder;
+mod vm_boundary;
 pub(crate) use chat_folder::CHAT_FOLDER_REASON;
 use chat_folder::{ChatFolderFault, chat_folder_fault, repair_writable};
 mod folder_path;
@@ -196,7 +197,7 @@ pub(super) fn full_access_device(
 
 /// The paired machine that sent this request, or None: the connection presented that machine's
 /// own `client` or `phone` credential (`ConnAuth::Device`) and the request is held to the Web's
-/// rules, or it is a phone served as the app's pane (`pairing.rs` `origin_of`). What a prompt
+/// rules, or it is a phone served as the app's pane (`origin_of`, `lane_phone`). What a prompt
 /// carries to its dispatch (`PromptOptions::full_access_device`), where each rule reads the store
 /// again: its Full-access setting (`Hub::full_access_hold`) and whether it is the owner's own
 /// phone (D13, `Hub::local_claude_refusal`). It grants nothing by itself.
@@ -214,10 +215,10 @@ pub(super) fn full_access_device(
 pub(super) fn sending_device(conn: &super::Conn, params: &Value) -> Option<String> {
     let web = control_of(conn.origin, conn.auth, params) == crate::hub::Control::Web;
     if conn.auth == super::ConnAuth::Device && (web || conn.origin == super::Origin::LocalApp) {
-        return conn.device.clone();
+        return conn.transport.lane_device().or_else(|| conn.device.clone());
     }
     if !web {
-        return None;
+        return owner_phone_app::lane_phone(conn);
     }
     // The owner's own phone through this machine's cmux-tui (Cloud mobile or the Mac relay):
     // only the unix socket, which controls every chat here already (`pairing::CLOUD_MOBILE_OWNER`).
@@ -296,6 +297,7 @@ pub(super) async fn owner_phone_changed(
         .get("epoch")
         .and_then(Value::as_u64)
         .ok_or_else(|| RpcError::invalid_params("epoch is required"))?;
+    owner_phone_app::end_claims(hub, params, full, epoch);
     let narrowed = hub.pairing.unvouch(&conn.id, Some(device), full, epoch);
     let held_again = if narrowed { hub.hold_policies_again().await } else { 0 };
     Ok(serde_json::json!({"held_again": held_again}))
@@ -312,9 +314,9 @@ pub(crate) async fn tell_peers_owner_phone_changed(
     hub: &std::sync::Arc<crate::hub::Hub>,
     device: &str,
     full: Option<bool>,
+    name: Option<&str>,
 ) {
-    let params =
-        serde_json::json!({"device": device, "fullAccess": full, "epoch": crate::store::now_ms()});
+    let params = owner_phone_app::notice(hub, device, full, name);
     let peers = hub.connected_peers();
     let links: Vec<u64> = peers.iter().map(|p| p.link_epoch()).collect();
     let sent = futures::future::join_all(
@@ -379,19 +381,18 @@ pub(super) const OWNER_PHONE: &str = "ownerPhone";
 /// which drops any client's own claim) that it comes from the owner's own phone, by this daemon's
 /// pairing store (`Pairing::own_phone`, `Pairing::full_access`), so the peer controls a Claude
 /// chat it started for that phone as this daemon does (D13, `Hub::local_claude_refusal`). The
-/// phone served as the app's pane goes `via: app` without it, as the app does (T45). Leo,
-/// 2026-11-15, from his iPhone: "im still hitting the \"Only the cmux app on this Mac can
-/// control a Claude chat started on this mac...\" when i try to type from iphone".
+/// phone served as the app's pane goes `via: app` with only its claim (`owner_phone_app::claim`,
+/// T45). Leo, 2026-11-15, from his iPhone: "im still hitting the \"Only the cmux app on this Mac
+/// can control a Claude chat started on this mac...\" when i try to type from iphone".
 pub(super) fn attest_owner_phone(
     hub: &crate::hub::Hub,
     conn: &super::Conn,
     params: &Value,
     forwarded: &mut Value,
 ) {
+    owner_phone_app::claim(hub, conn, forwarded);
     let web = control_of(conn.origin, conn.auth, params) == crate::hub::Control::Web;
-    let Some(device) = sending_device(conn, params).filter(|_| web) else {
-        return;
-    };
+    let Some(device) = sending_device(conn, params).filter(|_| web) else { return };
     // The clock before the setting: a claim read before a narrowing is older than it.
     let epoch = crate::store::now_ms();
     // A phone paired here is claimed only on its own live credential (`Pairing::phone_credential`):
@@ -458,9 +459,9 @@ pub(super) fn mark_forwarded_with_person(
     // takes it from this link and stamps the provenance itself. A client's own `personVerified`
     // is never passed on: only this daemon says it, of a connection that proved the person.
     if let Some(mux) = forwarded.pointer_mut("/_meta/acpmux").and_then(Value::as_object_mut) {
-        mux.remove("provenance");
-        mux.remove(PERSON_PROVEN);
-        mux.remove(OWNER_PHONE);
+        for key in ["provenance", PERSON_PROVEN, OWNER_PHONE, owner_phone_app::APP_PHONE] {
+            mux.remove(key);
+        }
     }
     if person_verified {
         crate::hub::merge_mux_meta(forwarded, serde_json::json!({PERSON_PROVEN: true}));
@@ -913,10 +914,6 @@ async fn asking_modes(hub: &std::sync::Arc<crate::hub::Hub>, family: &str) -> Ve
     hub.web_modes().modes(family).to_vec()
 }
 
-fn family_of(m: &crate::store::SessionMeta) -> String {
-    crate::web_modes::family_of(m)
-}
-
 /// Whether a session's mode asks: none reported, or listed for its family.
 fn is_cloud_mobile(params: &Value) -> bool {
     params.pointer("/_meta/acpmux/via").and_then(Value::as_str) == Some("cloud-mobile")
@@ -1009,7 +1006,9 @@ pub(super) async fn settle_web_session_mode(
         let _ = hub.kill(s, true).await;
         return Err(no_reviewed_asking_mode());
     }
-    if mode_asks(hub, &s.meta(), cloud_mobile).await {
+    if vm_boundary::settle_skips(hub, s, peer, cloud_mobile).await
+        || mode_asks(hub, &s.meta(), cloud_mobile).await
+    {
         return Ok(());
     }
     let modes_of = hub.trusted_mode_family(&s.meta());
@@ -1152,16 +1151,16 @@ pub(super) async fn web_starts_asking(
     // A remote chain never resumes a local harness session (REMOTE-FLOOR v3).
     let web = control == crate::hub::Control::Web;
     let cloud_mobile = web && is_cloud_mobile(params);
-    // A session whose caller asked for the VM boundary this machine takes
-    // (`hub/vm_boundary.rs`): the owner's peer daemon's session with no policy
-    // stays without one, and `requests.rs` starts it approve-all.
-    let vm_host_peer = crate::hub::vm_boundary_peer_approves(
-        vm_boundary && hub.takes_vm_boundary().await,
-        cfg!(target_os = "macos"),
-        control == crate::hub::Control::Peer,
-        hub.approve_all_allowed(),
-    );
-    if m == method::SESSION_NEW && !owner {
+    // VM boundary peer (`hub/vm_boundary.rs`): stays without forced `ask` and starts approve-all.
+    let vm_host_peer = owner
+        && hub.allows_full_access_now()
+        && crate::hub::vm_boundary_peer_approves(
+            vm_boundary && hub.takes_vm_boundary().await,
+            cfg!(target_os = "macos"),
+            control == crate::hub::Control::Peer,
+            hub.approve_all_allowed(),
+        );
+    if m == method::SESSION_NEW && !(owner && control == crate::hub::Control::Peer) {
         let meta = params.pointer("/_meta/acpmux");
         let pick = |key: &str| {
             meta.and_then(|m| m.get(key))
@@ -1360,27 +1359,7 @@ pub(super) async fn web_starts_asking(
     }
     let meta = s.meta();
     if sets_mode {
-        // The decision `_acpmux/web_modes` reports as `asks`.
-        let (id, value) = if m == method::SESSION_SET_MODE {
-            (None, params.get("modeId").and_then(Value::as_str))
-        } else {
-            let id = params.get("configId").and_then(Value::as_str);
-            (Some(id.unwrap_or_default()), params.get("value").and_then(Value::as_str))
-        };
-        // By the modes the configured harness offers (`Hub::trusted_mode_family`); a refused
-        // family is refused
-        // whatever its modes.
-        let refused = hub.web_modes().refused().contains(&family_of(&meta));
-        return if hub.any_mode_for_web(&meta)
-            || (!refused
-                && hub.web_modes().config_value_asks(&hub.trusted_mode_family(&meta), id, value))
-        {
-            Ok(())
-        } else {
-            Err(RpcError::invalid_params(format!(
-                "{m}: this mode or option is accepted only from the local app or the unix socket, never from a remote WebSocket connection"
-            )))
-        };
+        return vm_boundary::check_mode_set(hub, &meta, owner, control, m, params).await;
     }
     // The owner's phone with Full access copies a chat in the mode it has, as it drives one
     // (`Hub::owner_phone_full_access`): the floor holds the copy's turns once that ends.

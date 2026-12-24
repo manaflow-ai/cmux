@@ -164,7 +164,7 @@ public final class AgentPaneSplitPrefetch {
         finished: @escaping @MainActor () -> Void,
         invalidated: @escaping @MainActor () -> Void = {}
     ) -> Bool {
-        guard !renderer.active, !plan.isEmpty, frames.image(size: full, appearance: appearance) != nil,
+        guard !renderer.active, !plan.isEmpty, frames.picture(size: full, appearance: appearance, screen: view.model.newTab) != nil,
               lastAttempt != attempt else { return false }
         lastAttempt = attempt
         renderer.start(view: view, parking: parking, covers: covers, frames: frames,

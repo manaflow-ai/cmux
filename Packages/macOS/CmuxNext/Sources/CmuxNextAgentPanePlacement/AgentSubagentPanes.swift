@@ -44,6 +44,7 @@ public final class AgentSubagentPanes {
     public init() {}
 
     private static var sessions: [String: AgentSubagentPanes] = [:]
+    private var dropped = false
 
     /// The tracker identified by `id` (the app scopes this to the acpmux session and source chat).
     public static func session(_ id: String) -> AgentSubagentPanes {
@@ -51,6 +52,18 @@ public final class AgentSubagentPanes {
         let panes = AgentSubagentPanes()
         sessions[id] = panes
         return panes
+    }
+
+    /// Drops trackers owned by source chat tab `source` when that chat tab closes.
+    /// A tracker with an open in flight is marked dropped and removed once its final open settles.
+    public static func drop(source: String) {
+        for (key, panes) in sessions where panes.source == source {
+            if panes.opening == nil, panes.queue.isEmpty {
+                sessions[key] = nil
+            } else {
+                panes.dropped = true
+            }
+        }
     }
 
     /// The open tab of subagent `agent`; `isOpen` says whether a tab key still exists.
@@ -106,6 +119,9 @@ public final class AgentSubagentPanes {
             stopWatching?()
             stopWatching = nil
         }
+        if dropped, request == nil, opening == nil, queue.isEmpty {
+            Self.sessions = Self.sessions.filter { $0.value !== self }
+        }
         return request
     }
 
@@ -115,6 +131,8 @@ public final class AgentSubagentPanes {
         public var isOpen: (String) -> Bool
         /// Focuses tab `key`; `script` for a focus the user did not ask for (a refocus).
         public var focus: (_ key: String, _ script: Bool) -> Void
+        /// Re-reveals `turn` (`subagent:<id>`) in an already-open tab `key` when the subagent is clicked again.
+        public var reveal: (_ key: String, _ turn: String) -> Void
         /// Opens the subagent's tab where `decision` says, beside chat tab `chat` (its panes are
         /// ``RightColumnPlacement/Column`` keys); calls `created` with the new tab, then `finished`
         /// with whether it moved. False when nothing opened.
@@ -131,12 +149,14 @@ public final class AgentSubagentPanes {
         public var watchUser: (_ acted: @escaping @MainActor @Sendable () -> Void) -> () -> Void
 
         public init(isOpen: @escaping (String) -> Bool, focus: @escaping (String, Bool) -> Void,
+                    reveal: @escaping (_ key: String, _ turn: String) -> Void = { _, _ in },
                     place: @escaping (String, RightColumnPlacement.Decision<String>, @escaping @MainActor (String) -> Void, @escaping @MainActor (Bool) -> Void) -> Bool,
                     column: @escaping (String) -> RightColumnPlacement.Column = { _ in RightColumnPlacement.Column() },
                     again: @escaping (Request) -> Void, now: @escaping () -> ContinuousClock.Instant = { .now },
                     watchUser: @escaping (@escaping @MainActor @Sendable () -> Void) -> () -> Void) {
             self.isOpen = isOpen
             self.focus = focus
+            self.reveal = reveal
             self.place = place
             self.column = column
             self.again = again
@@ -152,6 +172,10 @@ public final class AgentSubagentPanes {
     /// subagent this chat already showed, and hands its turn to the next waiting request. False when nothing opened.
     public func open(_ agent: String, focus: Bool, asked: Bool? = nil, chat: String, hooks: Hooks) -> Bool {
         if let open = tab(for: agent, isOpen: hooks.isOpen) {
+            // Every open shows the subagent in its tab, not only that tab: its page may show the chat by now (Escape,
+            // a page built again), and a focus alone left the click looking like it did nothing (Leo, 2026-12-08: "me
+            // clicking the subagent does not show it"). Only the person's open (`focus`) also moves focus there.
+            hooks.reveal(open, Self.reveal(agent))
             if focus { hooks.focus(open, false) }
             return true
         }

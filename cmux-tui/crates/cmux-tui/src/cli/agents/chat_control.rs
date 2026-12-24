@@ -19,7 +19,8 @@
 //!
 //! `state` reads `_acpmux/info` (status, pending permissions, queued turns,
 //! harness, model, mode). `interrupt` cancels the running turn
-//! (`session/cancel`). `continue` is `send` with a default text. All three
+//! (`session/cancel`). The setting commands update a live chat over ACP. `continue` is `send` with a default text. All
+//! these commands
 //! reach only chats of this cmux session, as `send` and `read` do.
 
 use serde_json::{Map, Value, json};
@@ -54,6 +55,8 @@ pub(in crate::cli) struct NewChat {
     pub model: Option<String>,
     /// Thinking effort: default, low, medium, high, xhigh, max.
     pub effort: Option<String>,
+    /// Codex speed, applied before the first prompt.
+    pub service_tier: Option<String>,
     /// The harness mode to start in; acpmux decides whether a caller may.
     pub mode: Option<String>,
     /// Permission policy: ask, approve-reads or deny-all (``AGENT_POLICIES``).
@@ -84,7 +87,7 @@ pub(in crate::cli) struct NewChat {
 }
 
 const NEW_USAGE: &str = "agents chat new [--workspace <ws>|--pane <pane>|--top] [--peer <machine>] \
-     [--harness <h>] [--model <m>] [--effort <e>] [--mode <m>] [--policy <p>] [--cwd <dir>] [--name <n>] \
+     [--harness <h>] [--model <m>] [--effort <e>] [--service-tier <tier>] [--mode <m>] [--policy <p>] [--cwd <dir>] [--name <n>] \
      [--attach <file>]... [--role <topic:T>]... [--] [<prompt>]; or agents chat new --on <target> [cmux chat flags] \
      [--] <prompt> (cmux chat --help)";
 
@@ -188,6 +191,7 @@ pub(in crate::cli) fn parse_new(words: &[&str]) -> Result<NewChat, UsageError> {
             "--harness" => &mut chat.harness,
             "--model" => &mut chat.model,
             "--effort" => &mut chat.effort,
+            "--service-tier" => &mut chat.service_tier,
             "--mode" => &mut chat.mode,
             "--policy" => &mut chat.policy,
             "--cwd" => &mut chat.cwd,
@@ -660,6 +664,7 @@ fn session_meta(chat: &NewChat, workspace_key: &str) -> Map<String, Value> {
         ("harness", &chat.harness),
         ("model", &chat.model),
         ("effort", &chat.effort),
+        ("serviceTier", &chat.service_tier),
         ("mode", &chat.mode),
         ("policy", &chat.policy),
         ("name", &chat.name),
@@ -705,7 +710,14 @@ pub(in crate::cli) fn new(
     let attachments = checked_attachments(&chat.attach)?;
     // The app's own acpmux when the caller's is another one (a Chief turn): the chat is one
     // of the app's ordinary chats, as New Agent Chat makes, not a subagent of the caller's.
-    let app_socket = chat::app_acpmux(global);
+    let route = chat::ChatRoute::resolve(
+        global,
+        chat::ChatTarget::NewChat {
+            in_existing_workspace: chat.workspace.is_some() || chat.pane.is_some(),
+        },
+    )?;
+    let global = &route.global;
+    let app_socket = &route.acpmux;
     let socket = app_socket.as_deref();
     let place = place(global, chat)?;
     // A chat here runs in the caller's folder when none is named; on a peer, the peer picks
@@ -772,14 +784,14 @@ pub(in crate::cli) fn new(
     // It goes while the app opens the tab, not after: acpmux starts the agent when the prompt
     // reaches it, so a cold start no longer waits behind the tab (goal local-instant-start).
     // The tab shows the chat's history when it attaches, the prompt included.
+    // From a chat or an agent's shell it names that sender and proves it with the host sender
+    // token (`chat::caller_sender_name`); from the person's own terminal it names no one.
+    let from = chat.prompt.as_ref().and_then(|_| chat::caller_sender_name());
     let send_prompt = || {
         chat.prompt.as_ref().map(|prompt| {
             let id = uuid::Uuid::new_v4().to_string();
-            let sent = if attachments.is_empty() {
-                chat::acp::prompt(&session, prompt, &id, None, socket)
-            } else {
-                chat::acp::prompt_attached(&session, prompt, &id, &attachments, socket)
-            };
+            let sent =
+                chat::acp::prompt(&session, prompt, &id, from.as_deref(), &attachments, socket);
             let mut answer = match sent {
                 Ok(_) => json!({"state": "accepted", "prompt_id": id}),
                 Err(error) => json!({"state": "failed", "prompt_id": id, "error": error}),
@@ -904,6 +916,10 @@ pub(in crate::cli) fn interrupt(
         "result": {"chat": chat, "state": "cancel_requested"},
     }))
 }
+
+#[path = "chat_settings.rs"]
+mod settings;
+pub(in crate::cli) use settings::{set_config, set_effort, set_mode, set_model};
 
 #[cfg(test)]
 #[path = "chat_control_tests.rs"]

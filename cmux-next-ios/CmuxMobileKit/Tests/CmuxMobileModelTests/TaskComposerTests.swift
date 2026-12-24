@@ -52,16 +52,6 @@ import Testing
         #expect(creator.taskBlocker(TaskDraft(prompt: "go")) == .noMac)
     }
 
-    /// I37 (2026-12-03): the New Task button shows on every root page; with no agent it opens
-    /// and says why (``TaskStartBlocker/noAgentSetUp``), never vanishes.
-    @Test func theNewTaskButtonNeverHidesForNoAgents() throws {
-        let button = NoRawTimeoutCopyTests.sources.appendingPathComponent("CmuxMobileWorkspaces/NewTaskFloatingButton.swift")
-        let text = try String(contentsOf: button, encoding: .utf8)
-        #expect(text.contains("private var shows: Bool { atRoot }"))
-        #expect(!text.contains("taskMacs.isEmpty"))
-        #expect(text.contains(".environment(\\.cmuxMobileFloatingBottomRoom, NewTaskFloatingButton.room)"))
-    }
-
     /// T45 (Aziz: "Everything should be allowed by default."): the home folder is a task folder
     /// too; a project folder is only the default a plain start picks.
     @Test func homeIsATaskFolderTooAndAProjectFolderIsOnlyTheDefault() {
@@ -74,6 +64,34 @@ import Testing
         #expect(creator.taskFolder(for: TaskDraft(prompt: "go"), on: "mac-studio") == "~")
         #expect(creator.taskBlocker(TaskDraft(prompt: "go")) == nil)
         #expect(creator.taskBlocker(TaskDraft(prompt: "go", directory: "~")) == nil)
+    }
+
+    /// Settings > Composer > New tasks start: an agent chat by default, kept across launches under
+    /// the key the Workspaces composer reads.
+    @Test func newTasksStartAnAgentChatUnlessSettingsSayTerminal() throws {
+        let suite = "newTaskLaunch.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults)
+        #expect(settings.newTaskLaunch == .chat)
+        settings.newTaskLaunch = .terminal
+        #expect(defaults.string(forKey: SettingsStore.newTaskLaunchKey) == "terminal")
+        #expect(SettingsStore(defaults: defaults).newTaskLaunch == .terminal)
+    }
+
+    /// Browse Folders… from the composer's folder chip: a folder the Mac has no workspace in is
+    /// the task's folder; another Mac drops it (a folder is one Mac's), back to that Mac's default.
+    @Test func aBrowsedFolderIsTheTasksUntilAnotherMacIsChosen() {
+        let (_, creator, _) = make()
+        var draft = TaskDraft(prompt: "go")
+        draft.chooseFolder("/Users/me/Developer/elsewhere", on: "mac-studio")
+        #expect(!creator.taskFolders(on: "mac-studio").contains("/Users/me/Developer/elsewhere"))
+        #expect(creator.taskFolder(for: draft, on: "mac-studio") == "/Users/me/Developer/elsewhere")
+        #expect(creator.taskFolder(for: draft, on: "mac-mini") != "/Users/me/Developer/elsewhere")
+        draft.chooseMac("mac-mini")
+        #expect(draft.directory == nil)
+        draft.chooseMac("mac-studio")
+        #expect(creator.taskFolder(for: draft, on: "mac-studio").map(WorkspaceCreator.isProjectFolder) == true)
     }
 
     @Test func startMakesOneOpenedWorkspaceWithTheTaskAndClearsThePrompt() async throws {
@@ -104,6 +122,18 @@ import Testing
         #expect(request.directory == "~/Development/web")
         #expect(request.task == AgentTask(prompt: "Fix the flaky upload test", images: [image], model: "sonnet"))
         #expect(creator.phases[placeholder.id] == .created(placeholder.id))
+    }
+
+    /// The inline bar waits on `phases` and opens what it names (Aziz, 2026-12-21: open the
+    /// workspace as soon as it's available): pending first, then a workspace the list holds.
+    @Test func aStartedTaskNamesTheWorkspaceToOpenOnceMade() async throws {
+        let (_, creator, _) = make()
+        let made = creator.startTask(Self.chat(TaskDraft(prompt: "go", directory: "~/web")))
+        let placeholder = try #require(made.first)
+        #expect(creator.phases[placeholder.id] == .pending)
+        await creator.settle()
+        guard case .created(let id) = creator.phases[placeholder.id] else { Issue.record("not made"); return }
+        #expect(creator.workspace(id: id)?.title == "go")
     }
 
     @Test func noPickStartsTheMacsDefaultAgent() async throws {

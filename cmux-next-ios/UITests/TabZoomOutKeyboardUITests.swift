@@ -104,7 +104,9 @@ final class TabZoomOutKeyboardUITests: XCTestCase {
         XCTAssertTrue(kept, "back: an edge swipe let go early took the keyboard")
         if !kept { field.tap(); _ = waitForKeyboard(app, up: true, timeout: 10) }
 
-        let back = app.buttons["Back"].firstMatch
+        // The navigation bar's Back on a pushed workspace; the kit's own where the page draws it.
+        let barBack = app.navigationBars.buttons["BackButton"]
+        let back = barBack.exists ? barBack : app.buttons["Back"].firstMatch
         XCTAssertTrue(back.waitForExistence(timeout: 5) && back.isHittable, "back: Back\n\(app.debugDescription)")
         back.tap()
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 10), "back: Workspaces\n\(app.debugDescription)")
@@ -402,7 +404,7 @@ final class TabZoomOutKeyboardUITests: XCTestCase {
 /// call for it). `pinch(withScale:velocity:)` puts its fingers near the element's corners, so on a
 /// page with the keyboard up the lower one comes down on the keyboard, which is not the app's: the
 /// app sees one finger, no pinch (the first run of this suite, 2026-12-04).
-private enum TwoFingers {
+enum TwoFingers {
     private typealias RecordInit = @convention(c) (Unmanaged<AnyObject>, Selector, NSString, Int) -> Unmanaged<AnyObject>?
     private typealias TouchInit = @convention(c) (Unmanaged<AnyObject>, Selector, CGPoint, Double) -> Unmanaged<AnyObject>?
     private typealias Move = @convention(c) (AnyObject, Selector, CGPoint, Double) -> Void
@@ -413,9 +415,9 @@ private enum TwoFingers {
     private typealias Synthesize = @convention(c) (AnyObject, Selector, AnyObject, @escaping @convention(block) @Sendable () -> Void) -> Unmanaged<AnyObject>?
 
     /// Fingers down at `a` and `b`, closing on their midpoint to `scale` of their distance over
-    /// `duration`, then up. Returns whether XCTest took and ran the gesture.
+    /// `duration`, held still `hold` seconds, then up. Returns whether XCTest took and ran the gesture.
     @MainActor
-    static func pinch(_ a: CGPoint, _ b: CGPoint, to scale: CGFloat, duration: TimeInterval) -> Bool {
+    static func pinch(_ a: CGPoint, _ b: CGPoint, to scale: CGFloat, duration: TimeInterval, hold: TimeInterval = 0) -> Bool {
         let device = XCUIDevice.shared
         let synthesizerName = NSSelectorFromString("eventSynthesizer")
         guard let recordClass = NSClassFromString("XCSynthesizedEventRecord"),
@@ -444,13 +446,13 @@ private enum TwoFingers {
                 let point = CGPoint(x: mid.x + (start.x - mid.x) * s, y: mid.y + (start.y - mid.y) * s)
                 move(path, moveName, point, settle + duration * Double(t))
             }
-            lift(path, liftName, settle + duration)
+            lift(path, liftName, settle + duration + hold)
             add(record, addName, path)
         }
 
         let done = XCTestExpectation(description: "pinch sent")
         _ = synthesize(synthesizer, synthesizeName, record) { done.fulfill() }
-        return XCTWaiter.wait(for: [done], timeout: 10 + duration) == .completed
+        return XCTWaiter.wait(for: [done], timeout: 10 + duration + hold) == .completed
     }
 
     private static func method<T>(_ cls: AnyClass, _ name: String, as _: T.Type) -> (T, Selector)? {

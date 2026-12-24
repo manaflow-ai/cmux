@@ -21,8 +21,8 @@ WORKFLOWS_DIR = ROOT / ".github" / "workflows"
 MANUAL_REF_RESOLVER = WORKFLOWS_DIR / "resolve-dispatch-ref.yml"
 
 
-def _resolver_step_script(step_id: str) -> str:
-    resolver = MANUAL_REF_RESOLVER.read_text(encoding="utf-8")
+def _resolver_step_script(step_id: str, workflow: Path = MANUAL_REF_RESOLVER) -> str:
+    resolver = workflow.read_text(encoding="utf-8")
     start = resolver.index(f"        id: {step_id}\n")
     body = resolver[resolver.index("        run: |\n", start) + len("        run: |\n") :]
     lines = []
@@ -33,7 +33,8 @@ def _resolver_step_script(step_id: str) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _run_resolver_step(step_id: str, requested: str, github_ref: str, tmp: Path) -> tuple[int, str]:
+def _run_resolver_step(step_id: str, requested: str, github_ref: str, tmp: Path,
+                       workflow: Path = MANUAL_REF_RESOLVER) -> tuple[int, str]:
     # A python3 that records being run: any call is a GitHub API request.
     fake_bin = tmp / "bin"
     fake_bin.mkdir(exist_ok=True)
@@ -55,7 +56,7 @@ def _run_resolver_step(step_id: str, requested: str, github_ref: str, tmp: Path)
         "GITHUB_OUTPUT": str(output),
     }
     script = tmp / f"{step_id}.sh"
-    script.write_text(_resolver_step_script(step_id), encoding="utf-8")
+    script.write_text(_resolver_step_script(step_id, workflow), encoding="utf-8")
     done = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True)
     called = marker.exists()
     if called:
@@ -79,6 +80,32 @@ def test_resolver_reads_the_runs_own_branch_without_the_api() -> None:
         code, out = _run_resolver_step("trust", "main", "refs/heads/feat-cmux-next", tmp)
         assert out.endswith("API"), (code, out)
 
+def test_resolvers_take_a_full_sha_without_the_api() -> None:
+    # dev-build-try dispatches reload-build with a full SHA (a PR-only commit, 4fb62db7544...); the commits API call
+    # 403'd on a token with 0 core requests left (run 48303801120). Every "Resolve requested revision" step answers a
+    # full SHA itself; a short SHA or another ref still asks the API.
+    full = "4fb62db7544e2bf1b6191d99daa323cf703b7f02"
+    resolvers = [(MANUAL_REF_RESOLVER, "resolve"), (WORKFLOWS_DIR / "test-ios.yml", "target")]
+    with tempfile.TemporaryDirectory() as raw:
+        tmp = Path(raw)
+        for workflow, step in resolvers:
+            for requested in (full, full.upper()):
+                code, out = _run_resolver_step(step, requested, "refs/heads/feat-cmux-next", tmp, workflow)
+                assert code == 0 and out == f"sha={full}\n", (workflow.name, requested, code, out)
+            code, out = _run_resolver_step(step, full[:11], "refs/heads/feat-cmux-next", tmp, workflow)
+            assert code != 0 and out.endswith("API"), (workflow.name, code, out)
+
+
+def test_every_resolve_step_has_the_full_sha_shortcut() -> None:
+    # The class: a workflow that resolves a requested ref through the commits API must answer a full SHA first.
+    offenders = []
+    for path in sorted(WORKFLOWS_DIR.glob("*.y*ml")):
+        text = path.read_text(encoding="utf-8")
+        if "/commits/{encoded_ref}" in text and "^[0-9a-fA-F]{40}$" not in text:
+            offenders.append(str(path.relative_to(ROOT)))
+    assert not offenders, "answer a full 40-character SHA without the commits API:\n" + "\n".join(offenders)
+
+
 # `-verify_arch A B`: two or more arch words after the flag on one line.
 MULTI_ARCH_VERIFY = re.compile(r"-verify_arch\s+(arm64|x86_64|arm64e|i386)\s+(arm64|x86_64|arm64e|i386)\b")
 
@@ -96,6 +123,8 @@ def test_lipo_verify_arch_names_one_arch_per_call() -> None:
 
 def main() -> int:
     test_resolver_reads_the_runs_own_branch_without_the_api()
+    test_resolvers_take_a_full_sha_without_the_api()
+    test_every_resolve_step_has_the_full_sha_shortcut()
     test_lipo_verify_arch_names_one_arch_per_call()
     print("PASS: resolver own-branch shortcut and one-arch lipo checks")
     return 0

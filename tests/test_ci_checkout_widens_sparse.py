@@ -19,7 +19,16 @@ from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+import gh_expressions  # noqa: E402
+
 WORKFLOWS = ROOT / ".github" / "workflows"
 
 # (workflow file, job, later checkout's step name): why the sparse step and this one never both run.
@@ -33,7 +42,7 @@ RESETS_GIT = re.compile(r"\brm\s+-[a-z]*r[a-z]*f?[a-z]*\s+[^\n;&|]*\.git\b|find 
 
 def condition(step):
     text = str(step.get("if") or "").strip()
-    m = re.fullmatch(r"\$\{\{\s*(.*?)\s*\}\}", text, re.S)
+    m = gh_expressions.STRIPPED.fullmatch(text)
     return re.sub(r"\s+", " ", m.group(1) if m else text).strip()
 
 
@@ -54,7 +63,7 @@ def path_of(step):
 def findings(workflows=WORKFLOWS):
     out = []
     for workflow in sorted(workflows.glob("*.y*ml")):
-        data = yaml.safe_load(workflow.read_text(encoding="utf-8")) or {}
+        data = _safe_load_yaml(workflow.read_text(encoding="utf-8")) or {}
         for job_name, job in (data.get("jobs") or {}).items():
             sparse = {}  # checkout path -> the step that left it sparse
             for step in (job or {}).get("steps") or []:
@@ -88,7 +97,7 @@ class CheckoutWidensSparse(unittest.TestCase):
 
     def test_exclusions_still_exist(self):
         for workflow, job, name in MUTUALLY_EXCLUSIVE:
-            data = yaml.safe_load((WORKFLOWS / workflow).read_text(encoding="utf-8"))
+            data = _safe_load_yaml((WORKFLOWS / workflow).read_text(encoding="utf-8"))
             names = [s.get("name") for s in data["jobs"][job]["steps"]]
             self.assertIn(name, names, f"stale MUTUALLY_EXCLUSIVE entry {workflow} {job} {name}")
 

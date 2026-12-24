@@ -25,7 +25,7 @@
 #   logs/
 #
 # Read-only commands (status, shot, tree, log) need no lease. Commands that change the app or
-# touch it (up, swap, swift, relaunch, tap, type) need the caller to hold the lease.
+# touch it (up, swap, swift, relaunch, tap, type, swipe) need the caller to hold the lease.
 set -euo pipefail
 
 # Slots (IOS_LIVE_SLOT=N, set by the client in slot mode): many devices on one host, each its own
@@ -92,7 +92,22 @@ set -euo pipefail
 # its app. The supervisor brings every free slot of the host up at the tip from the cache (fill_tick), so each slot's
 # iPhone runs the tip whether or not anyone took it. A swap still builds in the slot's own DerivedData; the warm keeper
 # keeps the first slots' DerivedData at the tip (state.json dd_base), and a take prefers such a slot.
-base_root="${IOS_LIVE_ROOT:-$HOME/ios-live}"
+# On a Mac with a separate work volume (AWS Macs: /Volumes/ephemeral0, 1.7 TB, beside a 500 GB boot volume), a new
+# host's root goes there and ~/ios-live becomes a link to it, so every path that names ~/ios-live (the client's
+# ~/ios-live/bin/SHA/host.sh, the launchd plists' IOS_LIVE_ROOT) still works and df reads the work volume.
+# 2026-12-10: aws-m4pro-7's ~/ios-live held 207 GB (pairs 65, slots 141) on its boot volume at 12 GiB free, while
+# ephemeral0 had 345 GiB free; the disk cap held all three slots and the fleet worker declined every display step
+# on boot-volume disk. An existing ~/ios-live (a directory or a link) is kept as it is.
+# IOS_LIVE_WORK_VOLUME_DIRS: the candidates, the first writable one wins (empty: always ~/ios-live in place).
+ios_live_home_root() {
+  local d
+  if [[ -e "$HOME/ios-live" || -L "$HOME/ios-live" ]]; then echo "$HOME/ios-live"; return; fi
+  for d in ${IOS_LIVE_WORK_VOLUME_DIRS-/Volumes/ephemeral0/ios-live /Volumes/ephemeral0/cmux-ci/ios-live}; do
+    if mkdir -p "$d" 2>/dev/null && [[ -w "$d" ]] && ln -s "$d" "$HOME/ios-live" 2>/dev/null; then break; fi
+  done
+  echo "$HOME/ios-live"
+}
+base_root="${IOS_LIVE_ROOT:-$(ios_live_home_root)}"
 slot="${IOS_LIVE_SLOT:-}"
 person="${IOS_LIVE_PERSON:-}"
 pair="${IOS_LIVE_PAIR:-}"
@@ -196,8 +211,15 @@ floor_refuse() { echo "ios-live: $(hostname -s): Data $data_free GiB free, under
 # no warm build, whatever host list names it. IOS_LIVE_MEMBER_DIR names the directory (tests); only the directory's
 # existence is checked, which a non-root user can see.
 member_dir="${IOS_LIVE_MEMBER_DIR:-/Library/Application Support/cmux-controller-member}"
-member_host() { [[ -n "$member_dir" && -d "$member_dir" ]]; }
-member_refuse() { echo "ios-live: $(hostname -s): signing_only: a build controller member holds its secrets here; $1"; exit 3; }
+# IOS_LIVE_ROOT/no-slots: a host its operator took out of ios-live (it runs other work that needs its memory) is refused
+# the same way, with no root access needed to mark it, whatever host list still names it; a pool take moves on.
+no_slots_marker="$base_root/no-slots"
+member_host() { [[ -n "$member_dir" && -d "$member_dir" ]] || [[ -e "$no_slots_marker" ]]; }
+member_why() {
+  if [[ -e "$no_slots_marker" ]]; then echo "this host takes no ios-live work ($no_slots_marker)"
+  else echo "a build controller member holds its secrets here"; fi
+}
+member_refuse() { echo "ios-live: $(hostname -s): signing_only: $(member_why); $1"; exit 3; }
 
 # A test run's end (test-start, _test-run, test-status). aws-m4pro-1, 2026-12-04: its Data volume reached 0 bytes free,
 # the run's test-src fetch failed ("Unable to create temporary file .../tmp_pack_XXXXXX: No space left on device"), the
@@ -274,13 +296,34 @@ own_home() {
 tui_client_env() {
   [[ -x scripts/cmux-next/pin-cmux-tui.sh && -x scripts/cmux-next/build-cmux-tui-client.sh ]] || return 0
   scripts/cmux-next/pin-cmux-tui.sh probe 2>/dev/null | grep -q ': ready (' && return 0
-  git submodule update --init --depth 1 ghostty-next >/dev/null 2>&1 || true  # at its gitlink, as _pair-mac-build
+  submodule_at_gitlink ghostty-next >&2 || return 0  # at its gitlink, as _pair-mac-build
   local z=/Users/Shared/cmux-build-fleet/tools/bin/zig client
   # Cargo runs only on a build host: a fleet Mac (its build-fleet tools) says so with the fleet build tag.
   [[ -d /Users/Shared/cmux-build-fleet/tools ]] || return 0
   client="$( { [[ -x "$z" ]] && export ZIG="$z"; CMUX_FLEET_BUILD_TAG="${CMUX_FLEET_BUILD_TAG:-ios-live}" \
     nice -n 5 scripts/cmux-next/build-cmux-tui-client.sh --print-path; } | tail -n 1)" || return 0
   [[ -x "$client" ]] && export CMUX_TUI_CLIENT_LOCAL="$client"
+}
+# submodule_at_gitlink SUB: in a superproject (cwd), SUB checked out at the gitlink the index records, or a loud failure.
+# `git submodule update` can exit 0 and leave a submodule where it was: a pair (2026-12-12) kept ghostty-next at
+# eec9bac4 for three days while the tip's gitlink was 75b1fa09 (#78587); its FETCH_HEAD was from 12-04, the update
+# printed nothing, cmux-tui failed on GHOSTTY_TERMINAL_OPT_RESIZE_ANCHORS_FRAME_BOTTOM and reload.sh refused the dirty
+# "M ghostty-next" at every tip. So HEAD is compared with the gitlink, and a mismatch fetches the sha by name.
+submodule_at_gitlink() {
+  local sub="${1:?submodule_at_gitlink SUB}" want have
+  want="$(git ls-files -s -- "$sub" | awk '$1 == "160000" { print $2; exit }')"
+  [[ -n "$want" ]] || { echo "ios-live: $(pwd) records no gitlink for $sub" >&2; return 1; }
+  git submodule update --init --depth 1 "$sub" || echo "ios-live: git submodule update $sub failed; fetching ${want:0:12} by name" >&2
+  [[ -e "$sub/.git" ]] || { echo "ios-live: $sub is not checked out (no $sub/.git)" >&2; return 1; }
+  have="$(git -C "$sub" rev-parse -q --verify HEAD 2>/dev/null)" || have=""
+  [[ "$have" == "$want" ]] && return 0
+  echo "ios-live: $sub is at ${have:0:12} after git submodule update, its gitlink is ${want:0:12}; fetching it by name" >&2
+  commit_here "$sub" "$want" >/dev/null \
+    || GIT_TERMINAL_PROMPT=0 git -C "$sub" fetch --no-recurse-submodules -q --depth 1 origin "$want" \
+    || { echo "ios-live: could not fetch ${want:0:12} into $sub" >&2; return 1; }
+  git -C "$sub" checkout -q --detach "$want" || { echo "ios-live: could not check out ${want:0:12} in $sub" >&2; return 1; }
+  have="$(git -C "$sub" rev-parse -q --verify HEAD 2>/dev/null)" || have=""
+  [[ "$have" == "$want" ]] || { echo "ios-live: $sub is at ${have:0:12}, not its gitlink ${want:0:12}" >&2; return 1; }
 }
 now_ms() { python3 -c 'import time; print(int(time.time()*1000))'; }
 simctl() { pick_xcode; xcrun simctl --set "$sims" "$@"; }
@@ -446,7 +489,7 @@ pick_xcode() {
 }
 
 # sim_boot_and_wait SET UDID [BOOT_TIMEOUT_S] [WAIT_TIMEOUT_S]: serialize iOS simulator boots across
-# all callers on this host (ios-live and cmux-build-fleet CI steps share /tmp/cmux-ios-sim-boot.d).
+# all callers on this host (ios-live and cmux-build-fleet CI steps share CMUX_IOS_SIM_BOOT_LOCK_DIR, default "/tmp/cmux-ios-sim-boot.d").
 # A fresh iOS simulator boot spawns ~245 processes (~200 runnable simultaneously); 4-5 concurrent
 # boots on a 14-core Mac Mini drove load past 900 and stretched 15 s boots past 12 min
 # (14-core macOS simulator hosts, 2026-12-05). Releases once bootstatus -b returns.
@@ -639,10 +682,29 @@ print("ios-live: %s: pressure_sim_runtimes false (glaeda-disk keeps a pair phone
       file=sys.stderr)
 PY
 }
-# axe_set AXE_ARGS...: AXe against this slot's or pair's phone (its own set), as `axe` takes them (tap, type, describe-ui).
+# axe_set AXE_ARGS...: AXe against this slot's or pair's phone (its own set), as `axe` takes them (tap, type, swipe, describe-ui).
 axe_set() {
   ensure_axe_set
   AXE_DEVICE_SET="$sims" DYLD_INSERT_LIBRARIES="$axe_set_dir/devset.dylib" "$axe_set_dir/axe" "$@"
+}
+# axe_shim FILE PLAIN SET: FILE runs AXe for a step whose phone is in a device set of its own. The set is SET when it
+# holds the --udid device, else the step's set under its TMPDIR (cmux-next-ios-sim.sh sim_set_dir); with neither, or
+# no --udid, PLAIN runs as it is.
+axe_shim() {
+  cat >"$1" <<AXE_SHIM
+#!/bin/bash
+udid=""; prev=""
+for a in "\$@"; do [[ "\$prev" != --udid ]] || udid="\$a"; prev="\$a"; done
+set_dir=""
+if [[ -n "\$udid" ]]; then
+  for d in $(printf %q "$3") "\${CMUX_CI_SIM_SET_ROOT:-\${TMPDIR:-/tmp}}"/cmux-ios-sim-sims.*; do
+    [[ -d "\$d/\$udid" ]] && { set_dir="\$d"; break; }
+  done
+fi
+[[ -n "\$set_dir" ]] || exec $(printf %q "$2") "\$@"
+AXE_DEVICE_SET="\$set_dir" DYLD_INSERT_LIBRARIES=$(printf %q "$axe_set_dir/devset.dylib") exec $(printf %q "$axe_set_dir/axe") "\$@"
+AXE_SHIM
+  chmod +x "$1"
 }
 ensure_xcodegen() {
   local d="$tools_root/xcodegen-$xcodegen_version"
@@ -656,17 +718,71 @@ ensure_xcodegen() {
   [[ -x "$xcodegen" ]] || die "no xcodegen binary at $xcodegen"
 }
 
-# checkout BASE [PATCH]: src at BASE (fetched when absent) plus PATCH; prints the full base sha.
+# index_lock_clear: $src/.git/index.lock that a git which died left behind is removed, and said; nothing outside $src.
+# A lock with a live git working in $src (its cwd there, or $src in its arguments), or one younger than
+# IOS_LIVE_INDEX_LOCK_STALE_S (300 s), is never removed: the caller stops with the reason instead.
+index_lock_clear() {
+  local lock="$src/.git/index.lock" stale="${IOS_LIVE_INDEX_LOCK_STALE_S:-300}" seen
+  [[ -e "$lock" || -L "$lock" ]] || return 0
+  seen="$(python3 -I -c 'import os, subprocess, sys, time
+lock, raw = sys.argv[1], sys.argv[2]
+src = os.path.realpath(raw)
+def cwd(pid):
+    try: return os.path.realpath(os.readlink("/proc/%s/cwd" % pid))
+    except OSError: pass
+    try: out = subprocess.run(["lsof", "-a", "-d", "cwd", "-p", pid, "-Fn"], capture_output=True, text=True, timeout=20).stdout
+    except Exception: return ""
+    return next((os.path.realpath(l[1:]) for l in out.splitlines() if l.startswith("n")), "")
+busy = []
+for line in subprocess.run(["ps", "-A", "-o", "pid=", "-o", "command="], capture_output=True, text=True, check=True).stdout.splitlines():
+    pid, _, cmd = line.strip().partition(" ")
+    name = os.path.basename(cmd.split(" ", 1)[0]) if cmd.strip() else ""
+    if name != "git" and not name.startswith("git-"): continue
+    c = cwd(pid)
+    if raw in cmd or src in cmd or c == src or c.startswith(src + "/"): busy.append(pid)
+print("busy " + ",".join(busy) if busy else "age %d" % max(0, time.time() - os.lstat(lock).st_mtime))' "$lock" "$src")" \
+    || die "$lock exists and its git processes could not be listed; nothing was checked out"
+  case "$seen" in
+    busy\ *) die "a git process (pid ${seen#busy }) is working in $src and holds $lock; nothing was checked out, try again when it ends" ;;
+    age\ *) (( ${seen#age } >= stale )) \
+      || die "$lock is ${seen#age } s old with no git process in $src; one under $stale s is left alone, nothing was checked out: try again then" ;;
+    *) die "$lock exists and its age could not be read; nothing was checked out" ;;
+  esac
+  rm -f "$lock" || die "could not remove the stale $lock"
+  echo "ios-live: removed the stale $lock (${seen#age } s old, no git process in $src)" >&2
+}
+# commit_here DIR REF: REF's commit sha in DIR from the objects DIR already has; it never fetches. In a partial clone a
+# plain `rev-parse "$sha^{commit}"` (or `cat-file -e`, or `show $sha:path`) of a commit it lacks makes git fetch it from
+# the promisor remote with no haves, potentially transferring its entire commit and tree history. A miss is fetched
+# by name instead (checkout below), allowing git to negotiate with this clone's existing commits.
+commit_here() {
+  GIT_NO_LAZY_FETCH=1 git -C "$1" rev-parse -q --verify "$2^{commit}" 2>/dev/null
+}
+
+# src_at SHA: $src's HEAD is SHA, or the caller stops. What a receipt (state.json base) names is read from the tree.
+src_at() {
+  local have
+  have="$(git -C "$src" rev-parse -q --verify HEAD 2>/dev/null)" || have=""
+  [[ -n "$have" && "$have" == "$1" ]] || die "$src is at ${have:-no commit}, not ${1:-the commit asked for}; nothing built from it is recorded"
+}
+
+# checkout BASE [PATCH]: src at BASE (fetched when absent) plus PATCH; prints the full sha of src's HEAD.
+# Callers read it in a command substitution, where bash drops `set -e`: a git step that failed went on to the next
+# line. aws-m4pro-8 pair 1 (2026-12-14): `git checkout` stopped on an index.lock a dead git had left, this still
+# printed the sha asked for, and pair-up built the commit that was there and recorded the other. So every step that
+# moves the tree stops here by name, and the sha printed is HEAD's.
 checkout() {
   local ref="$1" patch="${2:-}" sha
   if [[ ! -d "$src/.git" ]]; then
     # Borrowed only when full: a blobless mirror has no blobs to lend, and the clone could not fetch them.
     if [[ -d "$mirror" && -z "$(git -C "$mirror" config --get-regexp '^(extensions\.partialclone|remote\..*\.promisor)$' 2>/dev/null)" ]]; then
-      git clone -q --shared --no-checkout "$mirror" "$src"  # objects/info/alternates: no copy, no GitHub
+      git clone -q --shared --no-checkout "$mirror" "$src" \
+        || die "git clone of $mirror into $src failed"  # objects/info/alternates: no copy, no GitHub
     else
-      git clone -q --filter=blob:none --no-checkout "$repo_url" "$src"
+      git clone -q --filter=blob:none --no-checkout "$repo_url" "$src" || die "git clone of $repo_url into $src failed"
     fi
   fi
+  index_lock_clear
   # The tip by name (`origin/$branch`) is fetched first: the clone's last copy of it resolved without a fetch, so a
   # pair at "the tip" was built at whatever the tip was days ago (aws-m4pro-7, 2026-12-01: 6470c206, before --hold).
   if [[ "$ref" == "origin/$branch" ]]; then
@@ -683,22 +799,23 @@ checkout() {
         || echo "ios-live: could not fetch $branch's tip ${gh_tip:0:12} from GitHub; building this checkout's origin/$branch, which may lag" >&2
     fi
   fi
-  if ! sha="$(git -C "$src" rev-parse -q --verify "$ref^{commit}" 2>/dev/null)"; then
+  if ! sha="$(commit_here "$src" "$ref")"; then
     git -C "$src" fetch --no-recurse-submodules -q origin "$branch" "$ref" 2>/dev/null || git -C "$src" fetch --no-recurse-submodules -q origin "$branch" || true
     # A head the mirror has not fetched yet (a fresh push) comes from GitHub by URL.
-    git -C "$src" rev-parse -q --verify "$ref^{commit}" >/dev/null 2>&1 \
+    commit_here "$src" "$ref" >/dev/null \
       || [[ "$(git -C "$src" remote get-url origin)" == "$repo_url" ]] \
       || git -C "$src" -c protocol.version=2 fetch --no-recurse-submodules -q --no-tags "$repo_url" "$ref" 2>/dev/null || true
-    sha="$(git -C "$src" rev-parse -q --verify "$ref^{commit}")" || die "no commit $ref on origin (push it, or use a feat-cmux-next ancestor)"
+    sha="$(commit_here "$src" "$ref")" || die "no commit $ref on origin (push it, or use a feat-cmux-next ancestor)"
   fi
-  git -C "$src" checkout -q --detach -f "$sha"
+  git -C "$src" checkout -q --detach -f "$sha" || die "git checkout of ${sha:0:12} in $src failed; nothing was built"
   # Build products inside the tree survive: the FFI and the generated project.
   git -C "$src" clean -qfd -e cmux-next-ios/CmuxMobileKit/Frameworks -e cmux-next-ios/CmuxMobileApp.xcodeproj \
-    -e cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI
+    -e cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI || die "git clean in $src failed; nothing was built"
+  src_at "$sha"
   if [[ -n "$patch" && -s "$patch" ]]; then
     git -C "$src" apply --whitespace=nowarn "$patch" || die "your patch does not apply on $sha"
   fi
-  echo "$sha"
+  git -C "$src" rev-parse -q --verify HEAD || die "$src has no HEAD after its checkout"
 }
 
 # --- the FFI cache and build slots (both at the top of this file) ------------------------------------------------------
@@ -895,7 +1012,35 @@ except OSError: pass
 os.set_inheritable(held[0], True)
 os.environ["IOS_LIVE_BUILD_SLOT"] = held[1]
 redirect()
-os.execvp(argv[0], argv)
+# SILENCE WATCHDOG: the build is a supervised child, not an exec. A build whose log goes quiet for
+# IOS_LIVE_SILENCE_S (default 1200 s) is killed and this leg fails with a named stop (exit 124); a bigger
+# timeout is not the fix (an xcodebuild sat 18.7 h, 2026-12-12). A leg with no watched log runs unwatched.
+import subprocess
+watch = log if log != "-" else os.environ.get("IOS_LIVE_SILENCE_FILE", "")
+silence = float(os.environ.get("IOS_LIVE_SILENCE_S") or 1200)
+if not watch or silence <= 0:
+    os.execvp(argv[0], argv)
+start = time.time()
+child = subprocess.Popen(argv, preexec_fn=os.setpgrp, pass_fds=(held[0],))
+def stop_group(sig):
+    try: os.killpg(child.pid, sig)
+    except OSError: pass
+for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+    signal.signal(s, lambda n, f: stop_group(n))
+while child.poll() is None:
+    time.sleep(min(10, max(0.05, silence / 4)))
+    try: last = max(os.stat(watch).st_mtime, start)
+    except OSError: last = start
+    if child.poll() is None and time.time() - last > silence:
+        sys.stderr.write("ios-live: STOPPED %s: %s quiet for %d s (silence watchdog, IOS_LIVE_SILENCE_S=%d)\n" % (label or "build", watch, time.time() - last, silence))
+        stop_group(signal.SIGTERM)
+        for _ in range(100):
+            if child.poll() is not None: break
+            time.sleep(0.1)
+        stop_group(signal.SIGKILL)
+        child.wait()
+        sys.exit(124)
+sys.exit(child.returncode if child.returncode >= 0 else 128 - child.returncode)
 '
 # build_slot_run LABEL LOG CMD...: CMD under a build slot (build_slot_py run); its wait goes to build_wait_file.
 build_wait_file="$root/logs/build-wait.ms"
@@ -922,8 +1067,8 @@ build_shims() {
   mkdir -p "$bin"
   printf '%s\n' "$build_slot_py" >"$bin/build-slot.py"
   for t in xcodebuild cargo; do
-    printf '#!/bin/bash\nexec %q -I %q shim %q %q %q --say=%q %q %q "$@"\n' \
-      "$py" "$bin/build-slot.py" "$base_root/logs" "$n" "$1/build-wait.ms" "$1/run.log" "$bin" "$t" >"$bin/$t"
+    printf '#!/bin/bash\nIOS_LIVE_SILENCE_FILE=${IOS_LIVE_SILENCE_FILE:-%q} exec %q -I %q shim %q %q %q --say=%q %q %q "$@"\n' \
+      "$1/run.log" "$py" "$bin/build-slot.py" "$base_root/logs" "$n" "$1/build-wait.ms" "$1/run.log" "$bin" "$t" >"$bin/$t"
     chmod +x "$bin/$t"
   done
 }
@@ -1623,8 +1768,49 @@ supervise_one() {
 # Every person slot, and every slot someone holds. Each in its own process (its own root) under its own lock. The disk
 # cap first: a relaunch on a loaded host can take 40 min (cmux11s-mac-mini, 2026-12-04: 2303611 ms), and the cap must not
 # wait behind it (its trim runs detached).
+# The pairs' launchd hold runs bin/pair-host.sh, a copy only pair-install wrote, and pair-install runs only after a
+# pair-up that built: a copy from before a build fix failed at every tip and so was never replaced (a pair host's
+# pair 1 ran its 2026-12-01 copy for 13 days, "not built (failed at ...)" every 5 min). The supervisor is the copy every
+# take keeps at the newest supervisor_version, so it puts itself in the keeper's place when the keeper's is older; the
+# running hold keeps its open file (a new inode) and its next start, or its heal's pair-start, runs this one.
+pair_keeper_sync() {
+  local keeper="$base_root/bin/pair-host.sh" v
+  [[ -f "$keeper" && "$self" != "$keeper" ]] || return 0
+  v="$( { sed -n 's/^supervisor_version=\([0-9]*\).*/\1/p' "$keeper" 2>/dev/null || true; } | head -n 1)"
+  (( ${v:-0} < supervisor_version )) || return 0
+  cp "$self" "$keeper.tmp" && mv "$keeper.tmp" "$keeper" || { rm -f "$keeper.tmp"; return 0; }
+  echo "ios-live supervise: $(date -u +%FT%TZ) pair keeper bin/pair-host.sh: version ${v:-0} -> $supervisor_version (the supervisor's copy)"
+}
+
+# The supervisor follows the tip (supervisor_version 15): it was replaced only by a slot-take whose client is newer, so
+# a host nobody took kept its copy for days (2026-12-14: no slot host ran 14, merged at 11:44Z, by 23:00Z; one ran 11
+# from 2026-12-06), and pair_keeper_sync, which only a 14 runs, never reached its pairs. At most every 5 min it reads
+# scripts/ios-live/host.sh at the fleet mirror's tip and, when that copy's supervisor_version is higher than the
+# installed one's and it parses (bash -n), puts it in bin/supervise-host.sh (tmp + mv: this pass keeps its open file;
+# launchd's next start runs the tip's). No mirror, no tip or an older tip: nothing changes.
+supervisor_follow_tip() {
+  local bin="$base_root/bin/supervise-host.sh" stamp="$base_root/logs/self-update.stamp" tip v have tmp
+  [[ -f "$bin" && -d "$mirror" ]] || return 0
+  python3 -I -c 'import os, sys, time
+sys.exit(0 if time.time() - os.stat(sys.argv[1]).st_mtime < 300 else 1)' "$stamp" 2>/dev/null && return 0
+  touch "$stamp" 2>/dev/null || true
+  tip="$(git -C "$mirror" rev-parse -q --verify "refs/heads/$branch^{commit}" 2>/dev/null)" || return 0
+  tmp="$bin.tip.$$"
+  git -C "$mirror" show "$tip:scripts/ios-live/host.sh" >"$tmp" 2>/dev/null || { rm -f "$tmp"; return 0; }
+  v="$( { sed -n 's/^supervisor_version=\([0-9]*\).*/\1/p' "$tmp" 2>/dev/null || true; } | head -n 1)"
+  have="$( { sed -n 's/^supervisor_version=\([0-9]*\).*/\1/p' "$bin" 2>/dev/null || true; } | head -n 1)"
+  if (( ${v:-0} > ${have:-0} )) && bash -n "$tmp" 2>/dev/null; then
+    mv "$tmp" "$bin" || { rm -f "$tmp"; return 0; }
+    echo "ios-live supervise: $(date -u +%FT%TZ) supervisor bin/supervise-host.sh: version ${have:-0} -> $v (the tip ${tip:0:12})"
+  else
+    rm -f "$tmp"
+  fi
+}
+
 supervise_all() {
   local d n
+  supervisor_follow_tip
+  pair_keeper_sync
   # The disk cap before each supervise-one too: a relaunch can hold the pass for half an hour, and launchd starts no
   # other pass meanwhile, so holds are renewed and released on time.
   disk_cap_tick
@@ -1690,14 +1876,18 @@ else: print("held")' "$d/lease/owner.json" "$cap_owner" 2>/dev/null || echo free
 #     (cmux-next-ios/rust/target, which every build since the FFI cache removes anyway), then pair-e2e's kept Mac
 #     DerivedData (test-dd/mac-dd, ~14 GiB, cmux-next-ios-sim.sh), the test tree's host-side cargo target
 #     (test-src/cmux-tui/target), then test-dd. Only in a slot that is free (or the cap's own hold) and whose drive and test locks it
-#     takes, so no build or run is using it. Never a held slot, a pair, a person slot, a checkout or a running app's build;
+#     takes, so no build or run is using it. Never a held slot, a person slot, a checkout or a running app's build;
 #   - a slot the cap has held for a day (parked: nobody can take it) gives up the rest first: its app and test DerivedData
 #     (dd, test-dd) and its checkouts (test-src, src), which no other phase takes, so slots held for days kept them
-#     (2026-12-08). A cold take checks it out again.
+#     (2026-12-08). A cold take checks it out again;
+#   - then the pairs, each only while the trim takes its drive and test locks (pair_gone, pair_light, pair_floor in
+#     disk_py): an abandoned pair's builds, then Index.noindex and SourcePackages kept twice (APFS clones), and only
+#     under the floor itself ModuleCache.noindex and Build/Intermediates.noindex. Never a pair's Build/Products,
+#     checkout, phone or state (supervisor_version 13).
 # IOS_LIVE_MIN_FREE_GIB=0 turns the cap off with the floor; IOS_LIVE_SUPERVISE=0 leaves the holds and trims off.
 disk_py() {  # disk_py room | cap | trim
   python3 -I -c '
-import fcntl, json, os, subprocess, sys, time
+import fcntl, filecmp, json, os, stat, subprocess, sys, time
 base, n, floor, cold, cap, sub = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]), sys.argv[5], sys.argv[6]
 LOG_BASE = base
 '"$lease_log_py"'
@@ -1851,18 +2041,124 @@ def builds(i, s):  # the kept Mac DerivedData of pair-e2e (only a rerun of its t
         cur = holder(i)  # a take since in_slot looked (its up and test runs wait for the locks held here) keeps the rest
         if done() or (cur and cur.get("owner") != cap): return
         remove(i, os.path.join(s, rel), rel)
+def warm_build(i, s):
+    # A cap-held slot has no caller waiting for its warm app. Once the host is below its Data
+    # floor, the app DerivedData is regenerable and may be the only reclaimable tree left. Do
+    # not remove it while its simulator is alive. The next supervisor pass shuts down idle
+    # cap-held simulators, then this phase removes the highest slot first.
+    cur = holder(i)
+    if not cur or cur.get("owner") != cap or not under_floor(): return
+    try:
+        sim = subprocess.run(["pgrep", "-f", os.path.join(s, "sims")], capture_output=True, text=True,
+                             timeout=10).stdout.split()
+    except Exception:
+        sim = ["unknown"]
+    if sim:
+        say("slot %d: kept dd (cap-held under floor; simulator still running)" % i)
+        return
+    if not done(): remove(i, os.path.join(s, "dd"), "dd (cap-held under floor)")
 def parked(i, s):  # a slot the cap has held PARKED_S: nobody can take it, so nothing in it is warm for anyone
     cur = holder(i)
     if not cur or cur.get("owner") != cap or now - cur.get("since", now) < PARKED_S: return
     for rel in ("dd", "test-dd", "test-src", "src"):
         if done(): return
         remove(i, os.path.join(s, rel), "%s (parked %.0f h)" % (rel, (now - cur.get("since", now)) / 3600))
+# Pairs (pairs/N). A pair runs all the time (its launchd agent keeps the hold), so the slot phases above never take
+# one, and a host whose only big user was a running pair stayed under its floor while every trim freed nothing. Leo: "we need tohave infinitely sustaining cleanups
+# that automatically go ... these need to be on everywhere. there is too much duplication". Only while the pair takes
+# its own drive and test locks here (no pair-up build, no test run), and never its running apps (Build/Products), its
+# checkout, its phone (sims), its home or its state:
+#   - pair_gone: a pair no launchd agent runs whose state is a day old: its DerivedData and cargo targets;
+#   - pair_light (under the mark): Index.noindex (no IDE reads it on a host), and each SourcePackages file of mac-dd
+#     that is byte for byte the one in dd becomes an APFS clone of it (cp -c), once per built base (about 4 GiB the
+#     two builds kept twice);
+#   - pair_floor (under the floor itself only, as each costs the next pair build its warm start): ModuleCache.noindex,
+#     then Build/Intermediates.noindex, of dd and then mac-dd.
+CLONE_MIN = 16384
+def pair_nums():
+    try: return sorted(int(x) for x in os.listdir(os.path.join(base, "pairs")) if x.isdigit() and int(x) < 100)
+    except OSError: return []
+def premove(p, path, what):
+    if not os.path.lexists(path): return
+    mb = size_mb(path)
+    subprocess.run(["rm", "-rf", path], capture_output=True)
+    say("pair %d: removed %s (%s MB)" % (p, what, mb if mb >= 0 else "?"))
+def in_pair(p, fn):  # fn(pair, dir) while this pass holds the pair drive and test locks: nothing builds or runs tests in it
+    d = os.path.join(base, "pairs", str(p))
+    if not os.path.isdir(d): return
+    os.makedirs(os.path.join(d, "lease"), exist_ok=True)
+    fds = []
+    try:
+        for name in ("drive.lock", "test.lock"):
+            fd = os.open(os.path.join(d, "lease", name), os.O_RDWR | os.O_CREAT, 0o644); fds.append(fd)
+            try: fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError: say("pair %d: kept: its %s is held (a build or a test runs)" % (p, name)); return
+        fn(p, d)
+    finally:
+        for fd in fds: os.close(fd)
+def under_floor():
+    f = free_gib(); return f is not None and f < floor
+def pair_gone(p, d):
+    if os.path.exists(os.path.join(os.path.expanduser("~"), "Library", "LaunchAgents", "com.cmux.ios-live.pair-%d.plist" % p)): return
+    try: age = now - os.stat(os.path.join(d, "state.json")).st_mtime
+    except OSError: age = now - os.stat(d).st_mtime
+    if age < PARKED_S: return
+    for rel in ("mac-dd", "dd", "src/cmux-tui/target", "src/cmux-next-ios/rust/target", "rig-out"):
+        if done(): return
+        premove(p, os.path.join(d, rel), "%s (no pair agent, idle %.0f h)" % (rel, age / 3600))
+def clone_dupes(p, d):
+    a, b = os.path.join(d, "dd", "SourcePackages"), os.path.join(d, "mac-dd", "SourcePackages")
+    if not (os.path.isdir(a) and os.path.isdir(b)): return
+    stamp_file = os.path.join(d, "logs", "spm-clones.base")
+    try: key = json.load(open(os.path.join(d, "state.json"))).get("base") or ""
+    except Exception: key = ""
+    try:
+        if key and open(stamp_file).read().strip() == key: return
+    except OSError: pass
+    n_files = saved = failed = 0
+    for top, dirs, files in os.walk(b):
+        for f in files:
+            dst = os.path.join(top, f); src = os.path.join(a, os.path.relpath(dst, b))
+            try: sd, ss = os.lstat(dst), os.lstat(src)
+            except OSError: continue
+            if not (stat.S_ISREG(sd.st_mode) and stat.S_ISREG(ss.st_mode)) or sd.st_size != ss.st_size \
+                    or sd.st_size < CLONE_MIN or (sd.st_dev, sd.st_ino) == (ss.st_dev, ss.st_ino):
+                continue
+            try:
+                if not filecmp.cmp(src, dst, shallow=False): continue
+            except OSError: continue
+            tmp = dst + ".ios-live-clone"
+            if subprocess.run(["cp", "-c", "-p", src, tmp], capture_output=True).returncode != 0:
+                failed += 1
+                try: os.remove(tmp)
+                except OSError: pass
+                if failed >= 3 and not n_files: say("pair %d: no APFS clone here (cp -c failed); SourcePackages kept as they are" % p); return
+                continue
+            os.replace(tmp, dst); n_files += 1; saved += sd.st_size
+    say("pair %d: %d SourcePackages files of mac-dd are now APFS clones of dd (%d MB no longer stored twice)" % (p, n_files, saved >> 20))
+    if key:
+        os.makedirs(os.path.dirname(stamp_file), exist_ok=True)
+        with open(stamp_file, "w") as fh: fh.write(key + "\n")
+def pair_light(p, d):
+    for dd in ("mac-dd", "dd"):
+        if done(): return
+        premove(p, os.path.join(d, dd, "Index.noindex"), dd + "/Index.noindex")
+    if not done(): clone_dupes(p, d)
+def pair_floor(p, d):
+    for rel in ("dd/ModuleCache.noindex", "mac-dd/ModuleCache.noindex", "dd/Build/Intermediates.noindex",
+                "mac-dd/Build/Intermediates.noindex"):
+        if not under_floor(): return
+        premove(p, os.path.join(d, rel), rel)
 f0 = free_gib()
 say("start: Data %s GiB free, under the %d GiB mark (the %d GiB floor and one %d GiB cold slot)" % (f0, mark, floor, cold))
-for phase in (old_runs, parked, leftovers, builds):
+for phase in (old_runs, parked, leftovers, builds, warm_build):
     for i in sorted(slot_nums(), reverse=True):
         if done(): break
         in_slot(i, phase)
+for phase in (pair_gone, pair_light, pair_floor):
+    for i in pair_nums():
+        if done(): break
+        in_pair(i, phase)
 say("end: Data %s GiB free (was %s)" % (free_gib(), f0))
 ' "$base_root" "$slot_count" "$min_free" "$cold_gib" "$cap_owner" "$@"
 }
@@ -2095,7 +2391,13 @@ plist_label=com.cmux.ios-live.supervise
 # disk trim removes pair-e2e's kept Mac DerivedData (test-dd/mac-dd) first.
 # 11: app_running reads the app from the host's process list (by the device's UDID in its path), asks the device's
 # launchctl only when that shows none, and a listing that times out skips the pass instead of relaunching a live app.
-supervisor_version=12
+# 14: the pairs' keeper copy (bin/pair-host.sh, which only pair-install wrote) follows this one (pair_keeper_sync): a
+# copy from before a fix never builds at the tip, so pair-install never ran again to replace it (a pair host's
+# pair 1 ran its 2026-12-01 copy, without submodule_at_gitlink, and failed at every tip until 2026-12-14).
+# 15: the supervisor follows the tip (supervisor_follow_tip): it reads this file at the fleet mirror's tip and installs
+# itself when that copy's version is higher, so a host nobody takes no longer keeps an old supervisor (and its pairs'
+# keeper copies) for days.
+supervisor_version=15
 supervise_install() {
   local agents="$HOME/Library/LaunchAgents" plist bin="$base_root/bin/supervise-host.sh" tmp changed=0
   plist="$agents/$plist_label.plist"
@@ -2171,7 +2473,7 @@ esac
 # Commands that change the device or its app run one at a time per device, under its drive lock:
 # a caller who is admitted waits for the one before it (a person slot has no timed lease to wait on).
 case "$cmd" in
-  erase|up|swap|swift|phone-build|phone-patch|undo|relaunch|tap|type)
+  erase|up|swap|swift|phone-build|phone-patch|undo|relaunch|tap|type|swipe)
     if [[ "${IOS_LIVE_LOCKED:-}" != "$drive_lock" ]]; then
       admit "${1:-}"
       with_lock wait "$drive_lock" bash "$self" "$cmd" "$@"
@@ -2325,7 +2627,7 @@ except Exception: print(0)' "$root/state.json")" ;;
     owner="${1:?}"; ref="${2:?}"; patch="$(abs "${3:?}")"
     has_live_code && [[ "$(state_get build_kind)" == live-code ]] || die "the running app is not a live code build: use swap"
     live_base="$(state_get base)"
-    want="$(git -C "$src" rev-parse -q --verify "$ref^{commit}" 2>/dev/null || true)"
+    want="$(commit_here "$src" "$ref" || true)"
     [[ "$want" == "$live_base" ]] || die "your base ${ref:0:12} is not the running app's ${live_base:0:12}: swap once (or rebase onto it), then swift"
     t0=$(now_ms)
     live_patch_apply "$patch"
@@ -2430,9 +2732,16 @@ p = int(sys.argv[1]); os.setpriority(os.PRIO_PROCESS, p, max(10, os.getpriority(
     [[ "${1:-}" != pair-e2e ]] || (cd "$src" && tui_client_env && echo "${CMUX_TUI_CLIENT_LOCAL:-}" >"$tdir/tui-client")
     [[ ! -s "$tdir/tui-client" ]] || signin_env+=("CMUX_TUI_CLIENT_LOCAL=$(cat "$tdir/tui-client")")
     [[ "${1:-}" != pair-e2e ]] || own_home "$tdir/home"
+    # pair-e2e's terminal leg and its scanner shot drive the phone with AXe, and a host that has only the pinned copy
+    # under tools_root failed the leg with "axe is not installed on this host" (cmux27, 2026-12-11).
+    # And the step's phone lives in the step's own device set, which plain AXe never reads (axe_set above): its
+    # describe-ui answered nothing, so the leg said "the phone shows no screen rows" beside a screenshot that showed
+    # them (cmux27, run 20261211T125208Z-57512). TDIR/bin/axe finds the set that holds --udid and runs the device-set AXe.
+    pair_axe=0; [[ "${1:-}" != pair-e2e ]] || { ensure_axe; ensure_axe_set; pair_axe=1; }
     # The runtime test-start took (TDIR/runtime), and no other: ios_sim_runtime.py picks only that build.
     if [[ -s "$tdir/runtime" ]]; then export CMUX_CI_IOS_SIM_RUNTIME="$(cat "$tdir/runtime")"; else unset CMUX_CI_IOS_SIM_RUNTIME; fi
     ffi_cache_env; build_shims "$tdir"
+    [[ "$pair_axe" == 0 ]] || axe_shim "$tdir/bin/axe" "$(command -v axe)" "$src/.build/ios-sim/sims"
     rm -rf "$src/cmux-next-ios/rust/target"  # the FFI builds in the cache's warm cargo targets (ffi_cache_env)
     (cd "$src" && env PATH="$tdir/bin:$PATH" ${signin_env[@]+"${signin_env[@]}"} CMUX_DERIVED_DATA_SLOT="$root/test-dd" \
       CMUX_CI_STEP_KEY="ios-live-${slot:-$person}" bash scripts/ci/cmux-next-ios-sim.sh "$@") >"$tdir/step.log" 2>&1 || rc=$?
@@ -2499,7 +2808,7 @@ print("done", open(sys.argv[1]+"/rc").read().strip(), t["wait_s"], t["run_s"])' 
   phone-patch)  # phone-patch OWNER BASE PATCH: compile the patch's Swift files for the phone build, unsigned, into phone/stage
     owner="${1:?}"; ref="${2:?}"; patch="$(abs "${3:?}")"
     phone_base="$(state_get phone_base)"; [[ -n "$phone_base" && -f "$root/phone/xcodebuild.log" ]] || die "no phone build here: ios-live phone build"
-    want="$(git -C "$src" rev-parse -q --verify "$ref^{commit}" 2>/dev/null || true)"
+    want="$(commit_here "$src" "$ref" || true)"
     [[ "$want" == "$phone_base" ]] || die "your base ${ref:0:12} is not the phone build's ${phone_base:0:12}: ios-live phone build again"
     checkout "$phone_base" "$patch" >/dev/null
     files=()
@@ -2555,6 +2864,18 @@ print("done", open(sys.argv[1]+"/rc").read().strip(), t["wait_s"], t["run_s"])' 
     [[ $# -gt 0 ]] || die "tap OWNER X Y | --label TEXT | --id ID"
     ensure_device; axe_set tap --udid "$udid" "$@" ;;
   type) ensure_device; axe_set type "${2:?}" --udid "$udid" ;;
+  swipe)  # swipe OWNER X1 Y1 X2 Y2 [SECONDS [COUNT [PAUSE]]]: a drag on the phone, COUNT times PAUSE s apart (HID, no window, no focus)
+    owner="${1:?swipe OWNER X1 Y1 X2 Y2 [SECONDS [COUNT [PAUSE]]]}"; shift
+    for v in "${1:-}" "${2:-}" "${3:-}" "${4:-}" "${5:-0.3}" "${7:-0}"; do
+      [[ "$v" =~ ^[0-9]+(\.[0-9]+)?$ ]] || die "swipe OWNER X1 Y1 X2 Y2 [SECONDS [COUNT [PAUSE]]]: numbers, in points"
+    done
+    count="${6:-1}"; [[ "$count" =~ ^[0-9]+$ ]] && (( count >= 1 && count <= 60 )) || die "swipe: COUNT is 1 to 60"
+    ensure_device
+    for ((i = 0; i < count; i++)); do
+      axe_set swipe --start-x "$1" --start-y "$2" --end-x "$3" --end-y "$4" --duration "${5:-0.3}" --udid "$udid" >/dev/null
+      (( i + 1 == count )) || sleep "${7:-0}"
+    done
+    echo "ios-live: $count swipe(s) ($1,$2) to ($3,$4) in ${5:-0.3} s" ;;
 
   window)  # open the Simulator app on this device, in the background (for a person at the host).
     # Xcode 27 ships no Simulator.app: its Device Hub (com.apple.dt.Devices) shows simulators instead.
@@ -2567,6 +2888,14 @@ print("done", open(sys.argv[1]+"/rc").read().strip(), t["wait_s"], t["run_s"])' 
       echo "Device Hub: $device_name ($udid, set $sims)"
     fi ;;
   log) tail -n "${1:-40}" "$root/live/live/live-code.log" 2>/dev/null || echo "no live code log" ;;
+  termlog)  # termlog [SECONDS]: the phone app's terminal log lines of the last SECONDS (default 120; read-only)
+    secs="${1:-120}"; [[ "$secs" =~ ^[0-9]+$ ]] && (( secs >= 1 && secs <= 900 )) || die "termlog SECONDS (1-900)"
+    ensure_device
+    # The terminal's two categories only (attach, replay, resize, older rows): no other line of the app leaves the
+    # host, and a link token in one (`t=`) is cut as the pair-e2e's log redaction cuts it.
+    xcrun simctl --set "$sims" spawn "$udid" log show --last "${secs}s" --style compact --info --debug \
+      --predicate 'subsystem == "dev.cmux.mobile" AND (category == "terminal" OR category == "terminal-sizing")' 2>/dev/null \
+      | sed -E 's/([?&[:space:]]t=)[^&[:space:]]+/\1<redacted>/g' | tail -n 3000 ;;
   udid) ensure_device; echo "$udid"; echo "set: $sims" ;;
   status)
     echo "host: $(hostname -s)  root: $root"
@@ -2637,6 +2966,7 @@ print("signin: %s, project %s, %d h old" % (d.get("email"), str(d.get("project")
     base="$(checkout "$ref" "$patch")"; pick_xcode; ensure_xcodegen; keep_pair_runtimes || true
     build_ffi; gen_project; build_app; ensure_device; t1=$(now_ms)
     (ensure_axe_set) || echo "ios-live: the device-set AXe is missing; pair tap/tree/type build it at first use" >&2
+    src_at "$base"  # the receipt names the commit src is at, as built
     state_set base="$base" patch="${patch:+$(shasum -a 256 "$patch" | cut -c1-12)}" owner="$owner" udid="$udid" \
       bundle_id="$bundle_id" app="$app" build_kind=plain last_kind=pair-up phone_build_ms=$((t1-t0)) >/dev/null
     # A warm mac-dd from another tip can fail on its own stale modules ("cannot find 'AccountsModel' in scope" on
@@ -2644,7 +2974,7 @@ print("signin: %s, project %s, %d h old" % (d.get("email"), str(d.get("project")
     # A tip that does not compile (2026-12-01: three base compile reds in four hours, each fixed forward within the
     # hour) is built once more at the newer tip when there is one, phone app included; the base that failed is kept
     # (failed_base) so the hold's keeper builds again only once the tip moves past it.
-    if ! build_slot_run "the Mac app build" - bash "$self" _pair-mac-build "$tag"; then
+    if ! IOS_LIVE_SILENCE_FILE="$root/logs/mac-build.log" build_slot_run "the Mac app build" - bash "$self" _pair-mac-build "$tag"; then
       mv "$root/logs/mac-build.log" "$root/logs/mac-build.first.log"
       if [[ "$ref" == "origin/$branch" && -z "$patch" && -z "${IOS_LIVE_PAIR_UP_AGAIN:-}" ]]; then
         git -C "$src" fetch --no-recurse-submodules -q origin "$branch" || true
@@ -2657,7 +2987,7 @@ print("signin: %s, project %s, %d h old" % (d.get("email"), str(d.get("project")
       # the second build (cmux10s-mac-mini pair 1, 2026-12-05).
       (cd "$src" && bash scripts/cmux-next/clear-stale-scheme-build-state.sh "$root/mac-dd") \
         >>"$root/logs/mac-build.first.log" 2>&1 || echo "ios-live: clearing $root/mac-dd failed (logs/mac-build.first.log)" >&2
-      build_slot_run "the Mac app build" - bash "$self" _pair-mac-build "$tag" || { state_set failed_base="$base" failed_at="$(date +%s)" >/dev/null
+      IOS_LIVE_SILENCE_FILE="$root/logs/mac-build.log" build_slot_run "the Mac app build" - bash "$self" _pair-mac-build "$tag" || { state_set failed_base="$base" failed_at="$(date +%s)" >/dev/null
         die "the Mac app did not build twice (logs $root/logs/mac-build{.first,}.log)"; }
     fi
     state_set mac_app="$root/mac-dd/Build/Products/Debug/cmux DEV $tag.app" tag="$tag" failed_base= heal_base= \
@@ -2677,7 +3007,7 @@ print("signin: %s, project %s, %d h old" % (d.get("email"), str(d.get("project")
       # and reload.sh refused the dirty "M ghostty-next", so the pair stayed at 665b4149 and missed #73957.
       # At the gitlink already, this fetches nothing.
       for sub in ghostty ghostty-next; do
-        git submodule update --init --depth 1 "$sub" || exit 1
+        submodule_at_gitlink "$sub" || exit 1
       done
       [[ -f GhosttyKit.xcframework/Info.plist ]] || ./scripts/download-prebuilt-ghosttykit.sh || exit 1
       ./scripts/ensure-metal-toolchain.sh || exit 1
@@ -2876,7 +3206,7 @@ print(mine.max { width($0) < width($1) }?[kCGWindowNumber as String] as? Int ?? 
     mdir="$(dirname "$self")"; mpy="$mdir/measure-slots.py"; sha="$(basename "$mdir")"
     if [[ ! -s "$mpy" ]]; then
       p="$sha:scripts/ios-live/measure-slots.py"
-      { git -C "$mirror" show "$p" 2>/dev/null || git -C "$base_root/src" show "$p" 2>/dev/null \
+      { GIT_NO_LAZY_FETCH=1 git -C "$mirror" show "$p" 2>/dev/null || GIT_NO_LAZY_FETCH=1 git -C "$base_root/src" show "$p" 2>/dev/null \
           || git -C "$base_root/hostsh.git" fetch --no-recurse-submodules -q --depth 1 --filter=blob:none origin "$sha" 2>/dev/null \
           && git -C "$base_root/hostsh.git" show "$p" 2>/dev/null; } >"$mpy.tmp" && [[ -s "$mpy.tmp" ]] && mv "$mpy.tmp" "$mpy" \
         || { rm -f "$mpy.tmp"; die "no measure-slots.py at ${sha:0:12} (push it)"; }

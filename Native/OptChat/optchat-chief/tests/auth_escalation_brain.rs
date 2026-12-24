@@ -2,7 +2,7 @@
 //! running turn ahead of anything queued, never left as a stuck note; and
 //! the flow ships as the first Chief skill (chief-skills-mcp-DESIGN.md).
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -134,6 +134,8 @@ fn the_shipped_skill_installs_once_and_a_user_copy_is_kept() {
             "ci-wait".to_owned(),
             "cmux-adoption".to_owned(),
             "cmux-setup".to_owned(),
+            "cmux-custom-pane".to_owned(),
+            "cmux-native-pane".to_owned(),
             "cmux-settings".to_owned(),
             "cmux-views".to_owned(),
             "landing".to_owned(),

@@ -60,7 +60,7 @@ import Testing
       {"id":"weekly","usedPercent":41,"windowMins":10080,"resetsAt":1790500000}],"plan":"pro"}}
     """.utf8)
 
-    private func make(missing: Bool = false, usageGate: UsageGate? = nil, refresh: Bool = true) async -> (harnesses: SettingsHarnesses, terminal: Terminal,
+    private func make(missing: Bool = false, usageGate: UsageGate? = nil, refresh: Bool = true, reply: Data = accountsReply) async -> (harnesses: SettingsHarnesses, terminal: Terminal,
                                                        calls: OSAllocatedUnfairLock<[Call]>) {
         let directory = FileManager.default.temporaryDirectory.appending(path: "cn-settings-accounts-\(UUID().uuidString)")
         let environment = AcpmuxEnvironment(executable: directory.appending(path: "acpmux"), home: directory,
@@ -81,7 +81,7 @@ import Testing
                 calls.withLock { $0.append(Call(method: method.rawValue, params: flat)) }
                 if missing { throw AcpmuxRPCError(code: -32601, message: "method not found") }
                 switch method {
-                case .accounts: return Self.accountsReply
+                case .accounts: return reply
                 case .accountUsage:
                     await usageGate?.pass()
                     return Self.usageReply
@@ -92,6 +92,18 @@ import Testing
         if refresh { await harnesses.refresh() }
         return (harnesses, terminal, calls)
     }
+
+    /// The usage asks a refresh made, in a fixed order (the reads run side by side).
+    private static func usageAsks(_ calls: OSAllocatedUnfairLock<[Call]>) -> [[String: String]] {
+        calls.withLock { $0 }.filter { $0.method == "_acpmux/account/usage" }.map(\.params)
+            .sorted { ($0["id"] ?? "") + ($0["keptOnly"] ?? "") < ($1["id"] ?? "") + ($1["keptOnly"] ?? "") }
+    }
+
+    /// One kept-numbers ask and one fresh read for the signed-in Codex login and Antigravity's login.
+    private static let keptThenFresh: [[String: String]] = [
+        ["id": "antigravity-login"], ["id": "antigravity-login", "keptOnly": "true"],
+        ["id": "codex-login"], ["id": "codex-login", "keptOnly": "true"],
+    ]
 
     private func gesture() -> PageCallContext {
         PageCallContext(page: "cmux.settings", origin: "page", confirmed: false, opid: "op", userGesture: true, gestureEvent: 1)
@@ -111,12 +123,12 @@ import Testing
         #expect(row["checkedAt"] == .number(1_700_000_000_000))
     }
 
-    /// Usage at rest (`_acpmux/account/usage`): asked once per signed-in Codex account when the page
-    /// refreshes, and passed under that account; a signed-out one is not asked and shows none.
+    /// Usage at rest (`_acpmux/account/usage`): asked twice per signed-in account and Antigravity's
+    /// login when the page refreshes (the kept numbers, then a fresh read), and passed under that
+    /// account; a signed-out one is not asked and shows none.
     @Test func refreshReadsEachSignedInCodexAccountsUsageAndPassesItInItsRow() async throws {
         let h = await make()
-        let asked = h.calls.withLock { $0 }.filter { $0.method == "_acpmux/account/usage" }
-        #expect(asked.map { $0.params } == [["id": "codex-login"]])
+        #expect(Self.usageAsks(h.calls) == Self.keptThenFresh)
         let accounts = try #require(h.harnesses.state["accounts"]?.arrayValue)
         let usage = try #require(accounts[0]["usage"])
         #expect(usage["plan"] == .string("pro"))
@@ -134,8 +146,35 @@ import Testing
             ["id": "codex-key", "family": "codex", "signedIn": true, "key": true],
             ["id": "claude-login", "family": "claude", "signedIn": true],
             ["id": "claude-2", "family": "claude", "signedIn": false],
+            ["id": "antigravity-3", "family": "antigravity", "signedIn": true],
+            ["id": "antigravity-key", "family": "antigravity", "signedIn": true, "key": true],
+            ["id": "antigravity-4", "family": "antigravity", "signedIn": false],
         ]
-        #expect(SettingsHarnesses.usageAccounts(rows.compactMap(SettingsProviderAccount.init)) == ["codex-login", "claude-login"])
+        #expect(SettingsHarnesses.usageAccounts(rows.compactMap(SettingsProviderAccount.init)) == ["codex-login", "claude-login", "antigravity-3"])
+    }
+
+    /// Newer daemons list `antigravity-login` directly in `_acpmux/accounts`: read it once when
+    /// signed in (never duplicated via `nativeUsageIds`), skip it when signed out, and also read
+    /// signed-in isolated Antigravity accounts.
+    @Test func refreshReadsIsolatedAntigravityAccountsAndDeduplicatesNativeLogin() async throws {
+        let withSignedIn = try JSONSerialization.data(withJSONObject: ["accounts": [
+            ["id": "antigravity-login", "family": "antigravity", "name": "Antigravity", "signedIn": true, "enabled": true, "builtin": true],
+            ["id": "antigravity-3", "family": "antigravity", "name": "Antigravity 3", "signedIn": true, "enabled": true],
+            ["id": "antigravity-4", "family": "antigravity", "name": "Antigravity 4", "signedIn": false, "enabled": true],
+        ]])
+        let h1 = await make(reply: withSignedIn)
+        #expect(Self.usageAsks(h1.calls) == [
+            ["id": "antigravity-3"], ["id": "antigravity-3", "keptOnly": "true"],
+            ["id": "antigravity-login"], ["id": "antigravity-login", "keptOnly": "true"],
+        ])
+        let withSignedOut = try JSONSerialization.data(withJSONObject: ["accounts": [
+            ["id": "antigravity-login", "family": "antigravity", "name": "Antigravity", "signedIn": false, "enabled": true, "builtin": true],
+            ["id": "antigravity-3", "family": "antigravity", "name": "Antigravity 3", "signedIn": true, "enabled": true],
+        ]])
+        let h2 = await make(reply: withSignedOut)
+        #expect(Self.usageAsks(h2.calls) == [
+            ["id": "antigravity-3"], ["id": "antigravity-3", "keptOnly": "true"],
+        ])
     }
 
     /// A refresh while an account's usage read runs starts no second one (the daemon caches only
@@ -148,8 +187,7 @@ import Testing
         await h.harnesses.refresh()
         await gate.release()
         await first.value
-        let asked = h.calls.withLock { $0 }.filter { $0.method == "_acpmux/account/usage" }
-        #expect(asked.map { $0.params } == [["id": "codex-login"]])
+        #expect(Self.usageAsks(h.calls) == Self.keptThenFresh)
         let accounts = try #require(h.harnesses.state["accounts"]?.arrayValue)
         #expect(accounts[0]["usage"]?["plan"] == .string("pro"))
         #expect(h.harnesses.usageReading.isEmpty)

@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Why an ssh run failed, from its exit status and stderr. OpenSSH exits 255
 /// for its own errors and prints them on stderr; the remote command's

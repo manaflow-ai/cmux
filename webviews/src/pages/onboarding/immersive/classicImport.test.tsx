@@ -2,11 +2,10 @@ import { afterAll, afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { installDom } from "../../settings/testDom";
-import {
-  ImmersiveOnboardingRoot,
-  type ImmersiveClassicImportPayload,
-  type ImmersivePayload,
-} from "./ImmersiveOnboarding";
+import { createStrings } from "../../shared/i18n";
+import table from "../generated/strings.json";
+import { ImmersiveOnboardingRoot } from "./ImmersiveOnboarding";
+import { basePayload } from "./testPayload";
 
 const restore = installDom();
 const mounted: Array<{ root: Root; el: HTMLElement }> = [];
@@ -20,61 +19,9 @@ afterEach(async () => {
 });
 afterAll(restore);
 
-function basePayload(classicImport?: ImmersiveClassicImportPayload | null): ImmersivePayload {
-  return {
-    immersive: true,
-    surface: "overlay",
-    stage: "Import",
-    stageIndex: 4,
-    isExpandingFromSplash: false,
-    beat: 1,
-    tourCounter: "1 / 4",
-    tourTitle: "",
-    tourSubtitle: "",
-    tourInteractiveComplete: false,
-    tourAutoAdvance: false,
-    isCurrentBeatGated: false,
-    nudgeToken: 0,
-    isMuted: false,
-    showDevBar: false,
-    safeInsets: { top: 0, bottom: 0, left: 0, right: 0 },
-    showcaseRect: { x: 0, y: 0, width: 1000, height: 600 },
-    memberName: "EXPLORER",
-    detectedAgentCount: 1,
-    agentsLoaded: true,
-    agents: [],
-    launchAtLogin: false,
-    accessibilityGranted: true,
-    screenRecordingGranted: true,
-    allPermissionsGranted: true,
-    importer: {
-      phase: "ready",
-      rows: [],
-      editable: true,
-      targetChoices: [],
-      targetFixed: false,
-      kindChoices: [],
-      kinds: [],
-      keepsHistoryInSync: false,
-      offersPasswordCSV: false,
-    },
-    importerCanStart: false,
-    classicImport,
-    workStyle: "gui",
-    density: "default",
-    densities: [],
-    backgrounds: [],
-    cues: [],
-  };
-}
-
-async function mount(classicImport?: ImmersiveClassicImportPayload | null) {
-  const calls: { op: string; params: unknown }[] = [];
+test("Import stage shows only browser data and never renders an inline cmux Classic card", async () => {
   const client = {
-    call: async (op: string, params: unknown) => {
-      calls.push({ op, params });
-      return {} as never;
-    },
+    call: async () => ({}) as never,
     subscribe: async () => () => {},
     handle: () => () => {},
   };
@@ -82,56 +29,13 @@ async function mount(classicImport?: ImmersiveClassicImportPayload | null) {
   document.body.append(el);
   const reactRoot = createRoot(el);
   mounted.push({ root: reactRoot, el });
-  await act(async () => reactRoot.render(<ImmersiveOnboardingRoot client={client} initial={basePayload(classicImport)} />));
-  return { root: el, calls };
-}
+  await act(async () =>
+    reactRoot.render(
+      <ImmersiveOnboardingRoot client={client} initial={basePayload()} strings={createStrings(table, ["en"])} />,
+    ),
+  );
 
-test("hides cmux Classic card and keeps browser title when classic is unavailable", async () => {
-  const { root } = await mount({ phase: "unavailable", progress: 0, workspaces: 0, settingsOnly: false });
-  expect(root.querySelector(".imm-classic-card")).toBeNull();
-  expect(root.querySelector(".imm-card-title")?.textContent).toBe("Import Browser Data");
-});
-
-test("shows cmux Classic import card when available and sends importClassic on click", async () => {
-  const { root, calls } = await mount({ phase: "available", progress: 0, workspaces: 0, settingsOnly: false });
-  expect(root.querySelector(".imm-card-title")?.textContent).toBe("Import Your Data");
-  const card = root.querySelector(".imm-classic-card");
-  expect(card).not.toBeNull();
-  expect(card!.textContent).toContain("cmux Classic");
-  expect(card!.textContent).toContain("Opens saved pages, reconnects SSH hosts, and resumes chats.");
-  const btn = card!.querySelector<HTMLButtonElement>("button");
-  expect(btn?.textContent?.trim()).toBe("Import");
-  await act(async () => btn!.click());
-  expect(calls.some((c) => c.op === "cmux.onboarding.immersive" && (c.params as { action?: string })?.action === "importClassic")).toBe(true);
-});
-
-test("shows progress and disables Continue while cmux Classic is importing", async () => {
-  const { root } = await mount({ phase: "importing", progress: 0.5, workspaces: 0, settingsOnly: false });
-  expect(root.querySelector(".imm-classic-card")?.textContent).toContain("50%");
-  expect(root.querySelector(".imm-classic-progress")).not.toBeNull();
-  const primary = root.querySelector<HTMLButtonElement>(".imm-primary-full");
-  expect(primary?.disabled).toBe(true);
-  expect(primary?.textContent).toContain("Importing cmux Classic");
-});
-
-test("shows imported workspace count when done and retry when classic is running", async () => {
-  const { root: doneRoot } = await mount({
-    phase: "done",
-    progress: 1,
-    workspaces: 4,
-    settingsOnly: false,
-    message: "Workspaces from classic cmux are open.",
-  });
-  expect(doneRoot.querySelector(".imm-classic-card")?.textContent).toContain("Imported 4 workspaces and settings");
-  expect(doneRoot.querySelector(".imm-classic-card")?.textContent).toContain("Done");
-
-  const { root: runningRoot } = await mount({
-    phase: "classicRunning",
-    progress: 0,
-    workspaces: 0,
-    settingsOnly: false,
-    message: "cmux (classic) is open.",
-  });
-  expect(runningRoot.querySelector(".imm-classic-card")?.textContent).toContain("cmux (classic) is open.");
-  expect(runningRoot.querySelector(".imm-classic-card button")?.textContent?.trim()).toBe("Import");
+  expect(el.querySelector(".imm-classic-card")).toBeNull();
+  expect(el.querySelector(".imm-card-title")?.textContent).toBe("Import Browser Data");
+  expect(el.textContent).not.toContain("cmux Classic");
 });

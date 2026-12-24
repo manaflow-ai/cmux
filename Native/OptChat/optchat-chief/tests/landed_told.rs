@@ -10,7 +10,7 @@
 //! that subagent are refused once, naming it; a second call goes through, so a Chief that
 //! has a reason is never stuck.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -202,4 +202,49 @@ fn a_report_with_one_sha_and_no_range_does_not_hold_the_turn() {
     let s = sp.clone();
     let answer = run(&mut h, move || s.sleep(sleep_call())).expect("no range: no hold");
     assert!(answer.starts_with("outcome: done"), "{answer}");
+}
+
+/// Chief's link rule says a reply names the work, not the subagent id. Of 10
+/// refused `stop`s in Leo's Chief (Dec 7-13), 8 followed a send that told the
+/// work by its PR link or compare range and lacked only the id: the refusal
+/// was a false positive, then a resend and a second `stop`.
+#[test]
+fn a_send_that_links_the_landed_pr_or_range_tells_it_without_the_id() {
+    let report =
+        "Landed 1a2b3c4d..5e6f7a8b on main via https://github.com/o/r/pull/42; tests green.";
+    for post in [
+        "[The retry fix](https://github.com/o/r/pull/42) merged with CI green.",
+        "[The retry fix](https://github.com/o/r/compare/1a2b3c4d...5e6f7a8b) landed.",
+        "Landed 1a2b3c4..5e6f7a8 on main.",
+    ] {
+        let (mut h, sp) = report_turn(report);
+        let s = sp.clone();
+        run(&mut h, move || {
+            s.send(SendCall {
+                text: Some(post.into()),
+                ..SendCall::default()
+            })
+        })
+        .expect("send posts");
+        let s = sp.clone();
+        let answer = run(&mut h, move || s.sleep(sleep_call()))
+            .unwrap_or_else(|e| panic!("{post:?} told the landed work: {e}"));
+        assert!(answer.starts_with("outcome: done"), "{answer}");
+    }
+}
+
+#[test]
+fn a_send_that_links_other_work_still_owes_the_landed_one() {
+    let (mut h, sp) =
+        report_turn("Landed 1a2b3c4d..5e6f7a8b on main via https://github.com/o/r/pull/42; green.");
+    let s = sp.clone();
+    run(&mut h, move || {
+        s.send(SendCall {
+            text: Some("[Other fix](https://github.com/o/r/pull/421) is still red.".into()),
+            ..SendCall::default()
+        })
+    })
+    .expect("send posts");
+    let s = sp.clone();
+    run(&mut h, move || s.sleep(sleep_call())).expect_err("pull/421 is not pull/42");
 }

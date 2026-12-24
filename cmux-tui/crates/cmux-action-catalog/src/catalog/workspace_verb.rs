@@ -300,7 +300,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "textformat.abc",
         surfaces: PALETTE | KEYBOARD | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("sidebarBackground", "move", 100).folder("sort")], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("sidebarBackground", "organize", 100).folder("sort")], ..SurfacePlan::DEFAULT },
         targets: &["workspace"],
         cli_name: "workspace sort-by-name",
         ..Action::DEFAULT
@@ -313,7 +313,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "clock",
         surfaces: PALETTE | KEYBOARD | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("sidebarBackground", "move", 101).folder("sort")], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("sidebarBackground", "organize", 101).folder("sort")], ..SurfacePlan::DEFAULT },
         targets: &["workspace"],
         cli_name: "workspace sort-by-last-used",
         ..Action::DEFAULT
@@ -326,7 +326,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "folder",
         surfaces: PALETTE | KEYBOARD | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("sidebarBackground", "move", 102).folder("sort")], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("sidebarBackground", "organize", 102).folder("sort")], ..SurfacePlan::DEFAULT },
         targets: &["workspace"],
         cli_name: "workspace sort-by-directory",
         ..Action::DEFAULT
@@ -339,7 +339,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "rectangle.compress.vertical",
         surfaces: PALETTE | KEYBOARD | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("sidebarBackground", "organize", 103)], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("sidebarBackground", "organize", 200).folder("group")], ..SurfacePlan::DEFAULT },
         cli_name: "workspace-group collapse-all",
         ..Action::DEFAULT
     },
@@ -351,7 +351,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "rectangle.expand.vertical",
         surfaces: PALETTE | KEYBOARD | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("sidebarBackground", "organize", 104)], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("sidebarBackground", "organize", 201).folder("group")], ..SurfacePlan::DEFAULT },
         cli_name: "workspace-group expand-all",
         ..Action::DEFAULT
     },

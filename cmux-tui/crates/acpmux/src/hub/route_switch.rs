@@ -390,9 +390,7 @@ impl Hub {
         }
         let meta = session.meta();
         let config = self.config.read().await;
-        let Ok(profile) =
-            super::resolve::session_profile(&config, &meta.harness, &meta.cwd, meta.remote_origin)
-        else {
+        let Ok(profile) = super::resolve::session_profile_for_meta(&config, &meta) else {
             return false;
         };
         let (dir, home) = routes::places(&config);
@@ -412,12 +410,7 @@ impl Hub {
         let meta = session.meta();
         let (dir, home, profile) = {
             let config = self.config.read().await;
-            let Ok(profile) = super::resolve::session_profile(
-                &config,
-                &meta.harness,
-                &meta.cwd,
-                meta.remote_origin,
-            ) else {
+            let Ok(profile) = super::resolve::session_profile_for_meta(&config, &meta) else {
                 return None;
             };
             let family = crate::config::derive_family(&meta.harness, &profile);
@@ -463,13 +456,7 @@ impl Hub {
         let (dir, state, profile) = {
             let config = self.config.read().await;
             let (dir, state) = routes::places(&config);
-            let profile = super::resolve::session_profile(
-                &config,
-                &meta.harness,
-                &meta.cwd,
-                meta.remote_origin,
-            )
-            .ok();
+            let profile = super::resolve::session_profile_for_meta(&config, &meta).ok();
             (dir, state, profile)
         };
         let found = route
@@ -478,6 +465,12 @@ impl Hub {
             .transpose()
             .map_err(|e| route_error(&e))?;
         if let Some(found) = &found {
+            if found.file.disabled {
+                return Err(route_error(&routes::RouteError::BadParams(format!(
+                    "{} is turned off: turn it on before switching to it",
+                    found.id
+                ))));
+            }
             found.check_local_harness(profile.as_ref()).map_err(|e| route_error(&e))?;
         }
         if let (Some(found), Some(profile)) = (&found, &profile) {
@@ -492,16 +485,22 @@ impl Hub {
                 .map_err(|e| RpcError::internal(e.to_string()))?
                 .map_err(|e| route_error(&e))?;
         }
-        if let (Some(found), Some(profile)) = (&found, &profile)
+        if let Some(profile) = &profile
             && route_account::has_home(&meta)
         {
-            // Its conversation stays in its folder: another account's route
-            // would not move it there, so it is refused instead.
+            // Its conversation stays in its folder: switching to another
+            // isolated account home or back to a separate built-in CLI login
+            // cannot resume in place, so refuse with AccountHomeMismatch so
+            // callers can fork onto the target account instead.
             let family = crate::config::derive_family(&meta.harness, profile);
             let (_, env) = self.harness_env(&meta).await;
             let current = route_account::current_home(&meta, &family, &env);
-            route_account::switch_allowed(current.as_deref(), found)
-                .map_err(|e| route_error(&e))?;
+            match &found {
+                Some(found) => route_account::switch_allowed(current.as_deref(), found)
+                    .map_err(|e| route_error(&e))?,
+                None => route_account::switch_to_default_allowed(current.as_deref(), &family)
+                    .map_err(|e| route_error(&e))?,
+            }
         }
         let turn = session.turn_lock.try_lock().ok();
         let running = {
@@ -949,6 +948,7 @@ pub(crate) fn gated_route_error(e: &routes::RouteError, gate: &'static str) -> R
 fn route_gate(e: &routes::RouteError) -> Option<&'static str> {
     match e {
         routes::RouteError::Unavailable(_) => Some("route.binding.unavailable"),
+        routes::RouteError::AccountHomeMismatch(_) => Some("route.binding.account_home_mismatch"),
         routes::RouteError::NotFound(_) => Some("route.binding.not_found"),
         routes::RouteError::BadParams(_) => Some("route.binding.invalid"),
         _ => None,

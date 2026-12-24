@@ -4,6 +4,7 @@ import CmuxNextBrowser
 import CmuxNextDaemon
 import CmuxNextFocus
 import CmuxNextTabs
+import CmuxNextSettings
 
 /// Browser-category actions that act on the focused page or create browser
 /// panes. Back, forward, reload, zoom, and the address bar are bound in
@@ -45,6 +46,9 @@ enum BrowserHandlers {
         })
         // Any focused web view (WebInspectorTarget): disabled with the reason while none is.
         registry.bind("toggleBrowserDeveloperTools", unavailable: { DevToolsHandlers.noTargetReason(context) }, run: { invocation in
+            guard !ChromeBrowserPolicy.developerToolsDisabled(context.services.settings?.managedPolicy ?? [:]) else {
+                throw ActionFailure(message: "Developer tools are disabled by your organization.")
+            }
             let target = try DevToolsHandlers.target(invocation, context)
             target.toggle()
             // WebKit's inspector visibility is not observable; Chromium's is.
@@ -59,13 +63,6 @@ enum BrowserHandlers {
         // Classic's Design Mode (plans/cmux-next/design-mode-DESIGN.md): highlights become cards in
         // an agent chat. The toolbar shows the mode (BrowserPageModes); a new document starts with it off.
         registry.bindEffect("toggleBrowserDesignMode", requires: nil, effect: { invocation in
-            let entry = try context.page(invocation)
-            if let key = context.services.cache.key(of: entry.tab) { context.services.designMode.toggle(entry, key: key) }
-            return .done
-        })
-        // React Grab is part of Annotate Page now (its dock, hover and menu). The pinned app FFI still
-        // lists the old action until its re-pin, so it toggles Annotate Page; the re-pin takes it away.
-        registry.bindEffect("toggleReactGrab", requires: nil, effect: { invocation in
             let entry = try context.page(invocation)
             if let key = context.services.cache.key(of: entry.tab) { context.services.designMode.toggle(entry, key: key) }
             return .done

@@ -95,6 +95,19 @@ class Verdict(unittest.TestCase):
                 plan = {"layers": ["web"], "needs_build": True, "build": {"Swift, resources or manifests": [path]}}
                 self.assertFalse(hv.verdict(json.dumps(plan))["eligible"])
 
+    def test_a_bundled_helpers_source_looks_with_an_app_build(self) -> None:
+        # cmux#78616: only optchat-chief's inspector page, which the app's build compiles into the bundled helper.
+        build = {"Swift, resources or manifests": ["Native/OptChat/optchat-chief/inspector/index.html"]}
+        found = hv.verdict(json.dumps({"layers": [], "needs_build": True, "build": build}))
+        self.assertEqual((found["eligible"], found["layers"]), (True, ["app"]))
+        script = {"Swift, resources or manifests": ["Native/OptChat/build.sh"]}
+        self.assertFalse(hv.verdict(json.dumps({"layers": [], "needs_build": True, "build": script}))["eligible"])
+        # The engine's own answer decides when the plan carries it.
+        said = {"layers": [], "needs_build": True, "build": {"Swift": ["Package.swift"]}, "fleet_app": True}
+        self.assertTrue(hv.verdict(json.dumps(said))["eligible"])
+        said = {"layers": [], "needs_build": True, "build": build, "fleet_app": False}
+        self.assertFalse(hv.verdict(json.dumps(said))["eligible"])
+
     def test_other_builds_stay_build_required(self) -> None:
         for build in ({"Swift": ["Package.swift"]}, {"Swift": ["A.swift"], "web ABI": ["x"]},
                       {"strings": ["A.swift"]}, {}, {"Swift": []}):
@@ -566,8 +579,9 @@ class Workflow(unittest.TestCase):
             # As actions/checkout: the base branch alone, at depth 1.
             git(clone, "fetch", "-q", "--no-tags", "--depth=1", "origin",
                 "+refs/heads/feat-cmux-next:refs/remotes/origin/feat-cmux-next")
+            git(clone, "checkout", "-q", "--detach", "refs/remotes/origin/feat-cmux-next")
             subprocess.run(["bash", "-euo", "pipefail", "-c", fetch], cwd=clone, check=True, capture_output=True,
-                           env={**env, "BASE_REF": "feat-cmux-next", "PR": "7"})
+                           env={**env, "BASE_REF": "feat-cmux-next", "PR": "7", "HEAD_SHA": head})
             self.assertEqual(git(clone, "merge-base", "refs/remotes/pr/head", "refs/remotes/origin/feat-cmux-next"),
                              fork)
 
@@ -631,7 +645,8 @@ class Workflow(unittest.TestCase):
     def test_a_look_result_waits_for_one_runner_not_two(self) -> None:
         # 2026-11-19: every result run (the controller's look_result dispatch) queued for a shared 4 vCPU Linux runner
         # at `target`, then queued again for `publish` or `again`; 15 of 16 PRs without a receipt lost their look to
-        # runner queues (goals/hot-verify-share.md). The result run is one job with no needs.
+        # runner queues (goals/hot-verify-share.md). The result run is one job: the jobs it names in `needs`
+        # (#87319, #87878) are all skipped on a result run, so none takes a runner before it.
         lines = WORKFLOW.read_text().split("\njobs:\n", 1)[1].splitlines()
         jobs = [line.strip().rstrip(":") for line in lines if line.startswith("  ") and not line.startswith("   ")
                 and line.rstrip().endswith(":") and not line.lstrip().startswith("#")]
@@ -639,9 +654,12 @@ class Workflow(unittest.TestCase):
                 next(line for line in self.job_block(job) if line.strip().startswith("if:"))]
         self.assertEqual(runs, ["publish"])
         block = self.job_block("publish")
-        self.assertFalse(any(line.strip().startswith("needs:") for line in block), "\n".join(block))
-        target_if = next(line for line in self.job_block("target") if line.strip().startswith("if:"))
-        self.assertIn("inputs.look_result == ''", target_if)
+        listed = [line.strip() for line in block if line.strip().startswith("needs:")]
+        needs = re.findall(r"[\w-]+", " ".join(listed).replace("needs:", ""))
+        for job in {"target", *needs}:
+            with self.subTest(job=job):
+                condition = next(line for line in self.job_block(job) if line.strip().startswith("if:"))
+                self.assertIn("inputs.look_result == ''", condition)
 
     def test_a_look_lost_on_the_fleet_is_started_once_more_and_only_once(self) -> None:
         # 2026-11-16: run 43788086518's step failed on three lent Macs' disk declines, run 43788591989's worker
@@ -802,7 +820,10 @@ class Workflow(unittest.TestCase):
                     "PLAN_MODE": mode, "BASE_REF": "feat-cmux-next", "PR": "7", "HEAD_SHA": HEAD,
                     "MERGED": "true", "RUNNER_TEMP": str(scratch), "PATH": f"{tools}:{os.environ['PATH']}",
                 }, "Plan", cwd=scratch)
-                self.assertEqual(done.returncode, 0, done.stderr)
+                # A plan the engine could not make is red, not a green "no look" (cmux#82539: cmux/ui-proof sat
+                # pending 8 h behind a green skip); an output that is no plan is the verdict's to read.
+                failed = mode in ("timeout", "engine-error")
+                self.assertEqual(done.returncode, 1 if failed else 0, done.stderr)
                 self.assertIn(f"eligible={str(eligible).lower()}\n", out.read_text())
                 self.assertEqual((scratch / "attempts").read_text().splitlines(), attempts)
 
@@ -998,7 +1019,8 @@ class Workflow(unittest.TestCase):
         flaky = ('n=$(wc -l < "$RUNNER_TEMP/calls")\n'
                  'echo "::notice title=GitHub API budget::gh workflow run was refused for the API rate limit" >&2\n'
                  '[[ $n -ge 2 ]] && exit 0\necho "HTTP 500: Failed to run workflow dispatch" >&2; exit 1\n')
-        env = {"PR": "7", "HEAD_SHA": HEAD, "LAYERS": "rust", "EVENT_AT": "2026-11-25T00:00:00Z", "KIND": "head"}
+        env = {"PR": "7", "HEAD_SHA": HEAD, "LAYERS": "rust", "EVENT_AT": "2026-11-25T00:00:00Z", "KIND": "head",
+               "PROOF_BACKEND": "host-world-native"}
         done, calls, _ = self.fake_gh_run("plan", "Dispatch the look", flaky, env)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertEqual(len(calls.splitlines()), 2)
@@ -1112,9 +1134,12 @@ class PullRequestRead(unittest.TestCase):
     def test_workflow_reads_take_the_spare_and_target_caps_its_wait(self) -> None:
         text = WORKFLOW.read_text()
         self.assertEqual(text.count("- name: Mint the pull request read's spare token"), 2)
-        # plan's dispatch, web layer's dispatch, the two pull request reads, and publish's gallery read and
-        # one-more-look dispatch.
-        self.assertEqual(text.count("GH_TOKEN_SPARE: ${{ steps.cmux-bot-token.outputs.token }}"), 7)
+        # Every step that is given the pool's spares is given the App's spare as well. A count of them went stale
+        # with each step added (#87319, #87878).
+        spare = "GH_TOKEN_SPARE: ${{ steps.cmux-bot-token.outputs.token }}"
+        steps = [step for step in re.split(r"\n      - ", text) if "\n          GH_TOKEN_SPARES: " in step]
+        self.assertGreaterEqual(len(steps), 7)
+        self.assertEqual([step.splitlines()[0] for step in steps if spare not in step], [])
         target = text.split("  target:", 1)[1].split("\n  web:", 1)[0]
         self.assertIn("GH_BUDGET_WAIT_MAX_SECONDS: 120", target)
         self.assertIn("permission-pull-requests: read", target)

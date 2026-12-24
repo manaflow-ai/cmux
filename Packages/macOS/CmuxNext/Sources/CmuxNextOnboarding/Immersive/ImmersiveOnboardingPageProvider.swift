@@ -21,6 +21,10 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
     private var encodedIcons: [String: String] = [:]
     private let importImages = OnboardingPageImages()
     private let qrCode = ImmersiveOnboardingQRCode()
+    private let cachedMemberName = { $0.isEmpty ? "EXPLORER" : $0.uppercased() }(NSFullUserName().trimmingCharacters(in: .whitespacesAndNewlines))
+    private let cachedChromeStyles = ChromeStyle.allCases.map { ImmersivePagePayload.ChromeStyleItem(id: $0.rawValue, name: $0 == .flat ? "Flat" : ($0 == .shell ? "Shell" : "Tab sheet")) }
+    private lazy var cachedLanguages: [ImmersivePagePayload.LanguageItem] = state.appLanguageChoices.map { .init(id: $0.id, name: $0.name) }
+    private var spentAgentGesture: TimeInterval?
 
     init(state: ImmersiveOnboardingState, surface: Surface) {
         self.state = state
@@ -28,28 +32,13 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
     }
 
     private func payload() -> ImmersivePagePayload {
+        let isOverlay = surface == .overlay
         let agentsModel = state.model.agents
-        let allAgents = agentsModel.agents + agentsModel.installable
-        let agentPayloads = allAgents.map { agent -> ImmersivePagePayload.AgentItem in
-            let installState: String? = switch agentsModel.installs[agent.id] {
-            case .installing: "installing"
-            case .failed: "failed"
-            case nil: nil
-            }
-            let iconURI: String? = if let img = state.agentIcons[agent.id] {
-                dataURI(for: img, cacheKey: "agent:\(agent.id)", side: 48)
-            } else {
-                nil
-            }
-            return .init(
-                id: agent.id,
-                name: agent.name,
-                installed: agent.installed,
-                signedIn: state.isAgentSignedIn(agent),
-                installState: installState,
-                icon: iconURI
-            )
-        }
+        let shouldSendAgents = isOverlay && state.stage == .agents
+        let signIn = shouldSendAgents ? agentsModel.source?.onboardingSignIn?.state() : nil
+        let agents = shouldSendAgents
+            ? OnboardingPageState.agents(agentsModel, importImages, immersiveSignIn: state.isAgentSignedIn)
+            : nil
 
         let curatedBackdrops: [(id: String?, name: String)] = [
             (nil, "None"),
@@ -59,24 +48,25 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             ("friedrich-forest-moonlight", "Forest"),
             ("el-greco-view-of-toledo", "Toledo"),
         ]
-        let backdropPayloads = curatedBackdrops.map { item -> ImmersivePagePayload.BackdropItem in
-            let preview: String? = if let id = item.id, let thumb = state.backdropThumbnails[id] {
-                dataURI(for: thumb, cacheKey: "bg:\(id)", side: 180)
-            } else {
-                nil
+        let backdropPayloads: [ImmersivePagePayload.BackdropItem] = (isOverlay && state.stage == .personalize)
+            ? curatedBackdrops.map { item -> ImmersivePagePayload.BackdropItem in
+                let preview: String? = if let id = item.id, let thumb = state.backdropThumbnails[id] {
+                    dataURI(for: thumb, cacheKey: "bg:\(id)", side: 180)
+                } else {
+                    nil
+                }
+                return .init(id: item.id, name: item.name, preview: preview)
             }
-            return .init(id: item.id, name: item.name, preview: preview)
-        }
-
-        let name = NSFullUserName().trimmingCharacters(in: .whitespacesAndNewlines)
-        let memberName = name.isEmpty ? "EXPLORER" : name.uppercased()
+            : []
 
         let importerModel = state.model.importer
-        let shouldSendImporter = state.stage == .importData
-            || (state.stage == .permissions && importerModel.phase != .idle)
+        let shouldSendImporter = isOverlay
+            && (state.stage == .importData
+                || ((state.stage == .permissions || state.stage == .mobileQR) && importerModel.phase != .idle))
         let importerPayload: OnboardingPageState.Importer? = shouldSendImporter
-            ? OnboardingPageState.importer(importerModel, importImages, installedBrowsersOnly: true)
+            ? OnboardingPageState.importer(importerModel, importImages)
             : nil
+        let shouldSendPermissionIcons = isOverlay && state.stage == .permissions
 
         let surfaceHex: String = {
             let c = ThemeScope.app.tokens.surfaceBackground.withAlpha(1).nsColor.usingColorSpace(.sRGB)
@@ -87,6 +77,7 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             return String(format: "#%02x%02x%02x", r, g, b)
         }()
 
+        let mobileQRURL = ImmersiveOnboardingQRCode.validatedURL(state.featureFlags.mobileQRURL)
         return ImmersivePagePayload(
             immersive: true,
             surface: surface.rawValue,
@@ -95,6 +86,8 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             isExpandingFromSplash: state.isExpandingFromSplash,
             splashRealWindowReady: state.isSplashRealWindowReady,
             splashAudioReady: state.isSplashAudioReady,
+            splashNativeCues: SplashIntroTimeline.nativeCues,
+            splashLeadIn: state.splashIntro.leadInEpochMs != nil,
             beat: state.tourBeat.rawValue,
             tourCounter: state.tourBeat.counter,
             tourTitle: state.tourBeat.title,
@@ -108,7 +101,6 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             nudgeToken: state.nudgeToken,
             nudgeMessage: state.nudgeMessage,
             isMuted: state.isMuted,
-            showDevBar: state.showDevBar,
             safeInsets: .init(
                 top: Double(state.safeTopInset),
                 bottom: Double(state.safeBottomInset),
@@ -131,13 +123,14 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             splashSidebarMetrics: state.splashSidebarMetrics,
             splashTabBarHeight: Double(state.splashTabBarHeight),
             windowSurfaceColor: surfaceHex,
-            memberName: memberName,
+            memberName: cachedMemberName,
             detectedAgentCount: state.detectedAgentCount,
-            appIcon: dataURI(for: state.appIcon, cacheKey: "appIcon", side: 152),
-            computerUseIcon: state.computerUseIcon.flatMap { dataURI(for: $0, cacheKey: "cuIcon", side: 128) },
+            appIcon: shouldSendPermissionIcons ? dataURI(for: state.appIcon, cacheKey: "appIcon", side: 152) : nil,
+            computerUseIcon: shouldSendPermissionIcons ? state.computerUseIcon.flatMap { dataURI(for: $0, cacheKey: "cuIcon", side: 128) } : nil,
             splashReplayNonce: state.splashReplayNonce,
-            agentsLoaded: agentsModel.loaded,
-            agents: agentPayloads,
+            agents: agents,
+            signInAccounts: signIn?.accounts ?? .null,
+            signInReadiness: signIn?.readiness ?? .null,
             launchAtLogin: state.launchAtLogin,
             accessibilityGranted: state.effectiveAccessibilityGranted,
             screenRecordingGranted: state.effectiveScreenRecordingGranted,
@@ -145,40 +138,53 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             importer: importerPayload,
             importerCanStart: importerModel.canStart,
             importerFlowProgress: importerModel.explainerProgress,
-            classicImport: .init(state.classicImport),
+            classicImport: nil,
             workStyle: state.model.makeItYours.choices.workStyle.rawValue,
+            chromeStyle: state.model.makeItYours.choices.chromeStyle.rawValue,
+            chromeStyles: cachedChromeStyles,
             density: state.model.makeItYours.choices.density,
             densities: state.model.makeItYours.densities.map { .init(id: $0.id, name: $0.name) },
             textSize: state.model.makeItYours.choices.textSize,
             background: state.model.makeItYours.choices.background,
             backgrounds: backdropPayloads,
-            cues: OnboardingSoundEngine.Cue.allCases.map { .init(id: $0.rawValue, label: $0.label) },
+            cues: [],
             completedShortcuts: Array(state.completedShortcuts).sorted(),
             featureFlags: state.featureFlags,
             activeStages: state.activeStages.map { .init(stageIndex: $0.rawValue, label: $0.shortLabel) },
-            mobileQRDataURI: surface == .overlay && state.stage == .mobileQR ? qrCode.dataURI(for: ImmersiveOnboardingQRCode.mobileTestFlightURL) : nil,
-            mobileQRURL: ImmersiveOnboardingQRCode.mobileTestFlightURL,
+            mobileQRDataURI: surface == .overlay && state.stage == .mobileQR ? qrCode.dataURI(for: mobileQRURL) : nil,
+            mobileQRURL: mobileQRURL,
             isSignedInToCmux: state.isSignedInToCmux,
-            handoffWait: state.model.handoff.wait
+            handoffWait: state.model.handoff.wait,
+            language: state.appLanguageCode,
+            languageLabel: state.activeLanguageDisplayName,
+            languages: cachedLanguages
         )
     }
 
     func call(_ op: String, params: JSONValue, context: PageCallContext) async throws -> JSONValue {
+        if op == "cmux.onboarding.state", surface == .overlay { state.splashIntro.onPageBooted?() }
         if op == "cmux.onboarding.state" { return try Self.json(payload()) }
         if op == "cmux.onboarding.focused" {
             state.model.agents.refresh(recheck: true)
             state.loadAgentIcons()
+            state.refreshClaudeCLISignIn()
             state.onRefreshFeatureFlags?()
+            if state.stage == .agents { await state.model.agents.source?.onboardingSignIn?.refresh() }
             if state.stage == .importData, state.model.importer.needsFullDiskAccess {
                 state.model.importer.redetect()
             }
             return [:]
         }
+        if let reply = try await agentsCall(op, params, context: context) { return reply }
         guard op == "cmux.onboarding.immersive" else { throw PageError.unknownOp(op) }
         let action = params["action"]?.stringValue ?? ""
         switch action {
         case "splashIntroMounted":
-            state.notifySplashIntroMounted()
+            if let answer = state.splashIntro.pageMounted(cues: params["cues"]?.arrayValue, sound: state.sound) { return answer }
+        case "splashIntroShown": state.splashIntro.onShown?()
+        case "splashTypingFinished": state.notifySplashTypingFinished()
+        case "splashCtaReady": state.notifySplashGetStartedVisible()
+        case "splashSettled": state.splashIntro.pageSettled(params); state.notifySplashSettled()
         case "splashRevealWindow":
             let alpha = params["alpha"]?.doubleValue ?? 1
             let durationMs = params["durationMs"]?.doubleValue ?? 280
@@ -187,38 +193,20 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             let visible = params["visible"]?.boolValue ?? true
             let animated = params["animated"]?.boolValue ?? true
             state.setSplashSidebarVisible(visible, animated: animated)
-        case "scrubSplashTransition":
-            let active = params["active"]?.boolValue ?? false
-            let appVisible = params["appVisible"]?.boolValue ?? false
-            let scaleProgress = params["scaleProgress"]?.doubleValue ?? 0
-            let blankAlpha = params["blankAlpha"]?.doubleValue ?? 0
-            let hudAlpha = params["hudAlpha"]?.doubleValue ?? 0
-            let beat1Phase = params["beat1Phase"]?.intValue ?? -1
-            state.scrubSplashTransition(
-                active: active,
-                appVisible: appVisible,
-                scaleProgress: scaleProgress,
-                blankAlpha: blankAlpha,
-                hudAlpha: hudAlpha,
-                beat1Phase: beat1Phase
-            )
         case "beginTourFromSplash":
             state.beginTourFromSplash()
         case "goTo":
-            if let stageName = params["stage"]?.stringValue, let stage = ImmersiveStage(name: stageName) {
+            if let stageName = params["stage"]?.stringValue, let stage = ImmersiveStage(name: stageName), state.isStageEnabled(stage) {
                 let beat = params["beat"]?.intValue.flatMap(TourBeat.init(rawValue:))
                 state.goTo(stage: stage, beat: beat)
-            } else if let idx = params["stageIndex"]?.intValue, let stage = ImmersiveStage(rawValue: idx) {
+            } else if let idx = params["stageIndex"]?.intValue, let stage = ImmersiveStage(rawValue: idx), state.isStageEnabled(stage) {
                 let beat = params["beat"]?.intValue.flatMap(TourBeat.init(rawValue:))
                 state.goTo(stage: stage, beat: beat)
             }
         case "advance":
-            let force = params["force"]?.boolValue == true
-            state.advance(respectGate: !force)
+            state.advance(respectGate: true)
         case "nextStage": state.goToNextStage()
         case "refreshFeatureFlags": state.onRefreshFeatureFlags?()
-        case "openBilling": state.sound.play(.interact); state.onOpenBilling?(params["plan"]?.stringValue)
-        case "cmuxSignIn": state.sound.play(.interact); state.onSignInToCmux?()
         case "nudgeContinue":
             state.triggerContinueNudge()
         case "goBack":
@@ -227,27 +215,31 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             if let b = params["beat"]?.intValue, let beat = TourBeat(rawValue: b) {
                 state.setTourBeat(beat)
             }
-        case "replay":
-            state.replayCurrentBeat()
-        case "resetDemo":
-            state.resetDemoState()
-        case "toggleMute":
-            state.toggleMute()
-        case "toggleDevBar": state.showDevBar.toggle(); state.sound.play(.interact)
-        case "toggleAuto":
-            state.tourAutoAdvanceEnabled.toggle()
+        case "replay": state.replayCurrentBeat()
+        case "resetDemo": state.resetDemoState()
+        case "toggleMute": state.toggleMute()
+        case "minimizeTheater": state.onTheaterCommand?(.minimize)
+        case "armTheaterDrag": state.onTheaterCommand?(.armDrag)
+        case "openLanguageMenu":
+            let rectObj = params["rect"]?.objectValue
+            let rect = CGRect(
+                x: rectObj?["left"]?.doubleValue ?? 0,
+                y: rectObj?["top"]?.doubleValue ?? 0,
+                width: rectObj?["width"]?.doubleValue ?? 0,
+                height: rectObj?["height"]?.doubleValue ?? 0
+            )
+            state.requestOpenLanguageMenu(surface: surface.rawValue, cssRect: rect)
+        case "setLanguage":
+            if let value = params["value"]?.stringValue {
+                state.setAppLanguage(value)
+            }
         case "toggleLaunchAtLogin":
             state.toggleLaunchAtLogin()
-        case "agentSignIn":
-            if let id = params["id"]?.stringValue {
-                state.sound.play(.interact)
-                state.model.agents.signIn(id)
-            }
-        case "agentInstall":
-            if let id = params["id"]?.stringValue {
-                state.sound.play(.interact)
-                state.model.agents.install(id)
-            }
+        case "agentSignIn", "agentInstall":
+            let operation = action == "agentSignIn" ? "signIn" : "install"
+            _ = try await agentsCall("cmux.onboarding.agents.\(operation)", params, context: context)
+        case "setInlineSignInActive":
+            state.isAgentsInlineSignInActive = params["active"]?.boolValue == true
         case "allowPermission":
             if let raw = params["pane"]?.stringValue, let pane = ComputerUsePermissionPane(rawValue: raw) {
                 state.sound.play(.interact)
@@ -258,12 +250,21 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             if !state.model.computerUse.personAllowsNext() {
                 state.model.computerUse.personAllows(.accessibility)
             }
-        case "handoffReturn": state.model.handoff.returnToStage()
-        case "cmuxSignIn" where context.userGesture: state.sound.play(.interact); state.model.account.signInToCmux() // a click only
+        case "handoffReturn":
+            state.model.handoff.returnToStage()
+            if state.stage == .agents {
+                state.model.agents.refresh(recheck: true)
+                state.refreshClaudeCLISignIn()
+                // task-owner: one sign-in refresh on returning from handoff; ends with the read.
+                Task { [model = state.model] in await model.agents.source?.onboardingSignIn?.refresh() }
+            }
+        case "cmuxSignIn" where context.userGesture:
+            state.sound.play(.interact)
+            if let signIn = state.onSignInToCmux { signIn() } else { state.model.account.signInToCmux() }
         case "openBilling" where context.userGesture && [nil, "next_plus", "next_pro", "next_max"].contains(params["plan"]?.stringValue):
-            state.sound.play(.interact); state.model.account.openBilling(plan: params["plan"]?.stringValue)
-        case "simGrant":
-            state.simulatePermissionGrant()
+            let plan = params["plan"]?.stringValue
+            state.sound.play(.interact)
+            if let openBilling = state.onOpenBilling { openBilling(plan) } else { state.model.account.openBilling(plan: plan) }
         case "importDetect":
             state.sound.play(.interact)
             state.model.importer.redetect()
@@ -273,17 +274,6 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             if importer.explainingAccess != nil {
                 importer.continueAccess()
             } else {
-                if importer.canEditSelection {
-                    let apps = Dictionary(importer.sources.map { ($0.browser, $0.appURL) }, uniquingKeysWith: { first, _ in first })
-                    for profile in importer.profiles where importer.isSelected(profile) {
-                        let installed = profile.browser.listsForBookmarks
-                            && !profile.browser.isFoundOnDisk
-                            && importImages.installedBrowserURL(profile.browser, appURL: apps[profile.browser] ?? nil) != nil
-                        if !installed {
-                            importer.toggle(profile)
-                        }
-                    }
-                }
                 if importer.canStart {
                     importer.start()
                 }
@@ -328,11 +318,15 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
         case "importPasswordsCSV":
             state.sound.play(.interact)
             state.model.importer.importPasswordsFromCSV()
-        case "importClassic": state.startClassicImport()
         case "setWorkStyle":
             if let raw = params["value"]?.stringValue, let style = WorkStyle(rawValue: raw) {
                 state.model.makeItYours.setWorkStyle(style)
                 state.host?.previewWorkStyle(style)
+                state.sound.play(.interact)
+            }
+        case "setChromeStyle":
+            if let raw = params["value"]?.stringValue, let style = ChromeStyle(rawValue: raw) {
+                state.model.makeItYours.setChromeStyle(style)
                 state.sound.play(.interact)
             }
         case "setDensity":
@@ -354,6 +348,7 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             state.sound.play(.interact)
         case "resetMakeItYours":
             state.model.makeItYours.setWorkStyle(.gui)
+            state.model.makeItYours.setChromeStyle(ChromeStyleSetting.fallback)
             _ = state.model.makeItYours.setDensity(FirstRunChoices.defaultDensity)
             _ = state.model.makeItYours.setTextSize(nil)
             _ = state.model.makeItYours.setBackground(nil)
@@ -373,6 +368,48 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             throw PageError.invalidParams("unknown immersive action: \(action)")
         }
         return [:]
+    }
+
+    /// Gestures from the shared Agents list and the inline sign-in card.
+    private func agentsCall(_ op: String, _ params: JSONValue, context: PageCallContext) async throws -> JSONValue? {
+        let agents = state.model.agents
+        switch op {
+        case "cmux.onboarding.agents.signIn", "cmux.onboarding.agents.install":
+            try spendAgentGesture(op, context)
+            guard let id = params["id"]?.stringValue, !id.isEmpty else { throw PageError.invalidParams("id is required") }
+            state.sound.play(.interact)
+            if op.hasSuffix(".signIn") { agents.signIn(id) } else { agents.install(id) }
+            return [:]
+        case "cmux.onboarding.agents.openPage":
+            try spendAgentGesture(op, context)
+            guard let raw = params["url"]?.stringValue, let url = URL(string: raw),
+                  OnboardingAgent.installPages.values.contains(url) || raw == "https://chatgpt.com/settings/usage"
+            else { throw PageError.invalidParams("not an agent setup or account page") }
+            state.model.account.openExternal(url)
+            return [:]
+        case OnboardingSignIn.op:
+            guard surface == .overlay, state.stage == .agents, let signIn = agents.source?.onboardingSignIn
+            else { throw PageError.unknownOp(op) }
+            let action = params["action"]?.stringValue ?? ""
+            if !OnboardingSignIn.followUps.contains(action) { try spendAgentGesture(op, context) }
+            let reply = try await signIn.forward(params)
+            if action == "signInFinish", reply["finished"] != nil {
+                state.model.agents.refresh(recheck: true)
+                state.refreshClaudeCLISignIn()
+                state.sound.play(.granted)
+            }
+            return reply
+        default:
+            return nil
+        }
+    }
+
+    private func spendAgentGesture(_ op: String, _ context: PageCallContext) throws {
+        guard surface == .overlay, state.stage == .agents else { throw PageError.invalidParams("\(op) is the Agents stage's") }
+        guard context.userGesture, let event = context.gestureEvent, event != spentAgentGesture else {
+            throw PageError(code: PageNativeOp.userOnlyCode, message: "\(op) runs only on its own click or key in the window")
+        }
+        spentAgentGesture = event
     }
 
     func subscribe(_ stream: String, filter: JSONValue, context: PageCallContext,

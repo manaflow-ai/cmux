@@ -1,5 +1,4 @@
 public import CmuxAgentCursorKit
-import CmuxNextDesign
 import Foundation
 public import QuartzCore
 
@@ -21,11 +20,13 @@ public final class AgentCursorLayer {
     public internal(set) var lastGlideDuration: CFTimeInterval?
     /// The cursor has a name tag to show.
     let hasName: Bool
+    private let motion: AgentCursorMotionPolicy
 
     /// - Parameters:
     ///   - name: The name tag text; nil or empty shows no tag.
     ///   - scale: The pixel density to draw at.
-    public init(name: String? = nil, scale: CGFloat = 2) {
+    public init(name: String? = nil, scale: CGFloat = 2, motion: AgentCursorMotionPolicy = AgentCursorMotionPolicy()) {
+        self.motion = motion
         kite = AgentCursorKite(yDown: true, scale: scale)
         hasName = !(name ?? "").isEmpty
         kite.label = name ?? ""
@@ -139,7 +140,7 @@ public final class AgentCursorLayer {
     /// and holds the cursor hidden; every agent action arms it again, which shows the cursor at
     /// once. No timer.
     func armIdleHide(after delay: CFTimeInterval) {
-        root.add(Motion.cursor.scheduledFade(.cursorHide, "opacity", from: 1, to: 0, after: delay, on: root), forKey: Self.idleHideKey)
+        if let fade = motion.idleFade?(delay, root) { root.add(fade, forKey: Self.idleHideKey) }
     }
 
     public func markCompletedAndFadeOut() {

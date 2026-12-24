@@ -8,6 +8,8 @@
 // person's alone): it used to open by itself over the chat as soon as acpmux kept a frame, a picture
 // of the cmux window in a turn that customized the app (issue 73995). Off, nothing draws and the chat
 // never asks acpmux for a frame.
+import { observeElementResize } from "../../../ui/sharedResizeObserver";
+import { startVisibleInterval } from "../../../ui/visibleInterval";
 import {
   useCallback,
   useEffect,
@@ -77,10 +79,8 @@ function FramesDockWindow({ pane, latest, working, onOpen }: FramesDockProps) {
   }, [pane, dock]);
   useEffect(() => {
     const element = layer.current;
-    if (!element || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => dispatch({ type: "fit", pane: bounds() }));
-    observer.observe(element);
-    return () => observer.disconnect();
+    if (!element) return;
+    return observeElementResize(element, () => dispatch({ type: "fit", pane: bounds() }));
   }, [hasFrame]);
 
   // A new chat starts from its own frames.
@@ -105,16 +105,16 @@ function FramesDockWindow({ pane, latest, working, onOpen }: FramesDockProps) {
   // A turn starting brings a hidden window back as its pill.
   const wasWorking = useRef(false);
   useEffect(() => {
-    if (working && !wasWorking.current && dock.mode === "hidden") dispatch({ type: "mode", mode: "pill" });
+    if (working && !wasWorking.current && dock.mode === "hidden") {
+      dispatch({ type: "mode", mode: "pill", pane: bounds() });
+    }
     wasWorking.current = working;
   }, [working, dock.mode]);
   const visible = frame !== undefined && dock.mode !== "hidden";
-  // Live: poll only while a turn runs and the window shows.
+  // Live: poll only while a turn runs, the window shows, and the page is visible.
   useEffect(() => {
     if (!working || !visible) return;
-    const timer = setInterval(() => void pull(), POLL_MS);
-    void pull();
-    return () => clearInterval(timer);
+    return startVisibleInterval(() => void pull(), POLL_MS, { immediate: true });
   }, [working, visible, pull]);
 
   const drag = useRef<{ x: number; y: number; kind: "move" | "resize" }>(null);
@@ -142,7 +142,7 @@ function FramesDockWindow({ pane, latest, working, onOpen }: FramesDockProps) {
     if (event.currentTarget.hasPointerCapture(event.pointerId))
       event.currentTarget.releasePointerCapture(event.pointerId);
   };
-  const mode = (next: DockMode) => () => dispatch({ type: "mode", mode: next });
+  const mode = (next: DockMode) => () => dispatch({ type: "mode", mode: next, pane: bounds() });
 
   if (!latest || !frame || dock.mode === "hidden") return null;
   const title = t("header.preview");

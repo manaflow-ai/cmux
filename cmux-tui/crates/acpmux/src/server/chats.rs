@@ -114,6 +114,27 @@ use crate::rpc::{Message, RpcError};
 const PREFIX: &str = "_acpmux/chat";
 
 /// Answers the chat methods; every other method goes to `requests.rs`.
+/// Gates owner-only transfer fields (agent credentials, move secrets, and unguarded
+/// `_acpmux/transfer_receive` `vmBoundary`) against restricted local agent connections.
+pub(super) fn admit_transfer_params(
+    m: &str,
+    params: &Value,
+    caller: Option<&str>,
+) -> Result<(), RpcError> {
+    if params.get(crate::agent_credentials::FIELD).is_some()
+        || params.get(crate::chat_secrets::MOVE_FIELD).is_some()
+        || (m == "_acpmux/transfer_receive"
+            && (params.get(crate::hub::vm_boundary::FIELD).is_some()
+                || params
+                    .get("guard")
+                    .and_then(|g| g.get(crate::hub::vm_boundary::FIELD))
+                    .is_some()))
+    {
+        crate::agent_credentials::admit(true, caller)?;
+    }
+    Ok(())
+}
+
 pub(super) async fn route(
     hub: &Arc<Hub>,
     conn: &Arc<Conn>,
@@ -247,6 +268,9 @@ pub(super) async fn route(
     if let Some(reply) = super::goal::dispatch(hub, conn, m, &params) {
         return reply;
     }
+    if let Some(reply) = super::artifacts::dispatch(hub, conn, m, &params) {
+        return reply;
+    }
     if let Some(reply) = super::history::dispatch(hub, conn, m, &params).await {
         return reply;
     }
@@ -282,11 +306,7 @@ pub(super) async fn route(
         // A move's finish may carry the owner's login for the chat's agent (`transfer_in.rs`),
         // taken as `session/new` takes one: never from an agent's own connection.
         // So may values its person offers as the chat's secrets there (`chat_secrets.rs`).
-        if params.get(crate::agent_credentials::FIELD).is_some()
-            || params.get(crate::chat_secrets::MOVE_FIELD).is_some()
-        {
-            crate::agent_credentials::admit(true, conn.caller())?;
-        }
+        admit_transfer_params(m, &params, conn.caller())?;
         let reply = heap(|| hub.transfer_request(m, &params)).await;
         // The move this connection began ends soon after the connection does, unless its
         // client came back (`transfer_watch.rs`, `watch_move_client`).
@@ -331,8 +351,12 @@ pub(super) async fn route(
     }
     // Routing, moving and placing a chat belong to the request dispatcher, which checks the
     // caller's origin for each operation before running its handler.
-    let of_a_session =
-        matches!(m, crate::rpc::method::MUX_CHAT_ROUTE_SET | crate::rpc::method::MUX_CHAT_MOVE);
+    let of_a_session = matches!(
+        m,
+        crate::rpc::method::MUX_CHAT_ROUTE_SET
+            | crate::rpc::method::MUX_CHAT_MOVE
+            | crate::rpc::method::MUX_CHAT_SELECT
+    );
     if !m.starts_with(PREFIX) || of_a_session {
         return heap(|| super::requests::handle_request(hub, conn, m, params, sender_token)).await;
     }

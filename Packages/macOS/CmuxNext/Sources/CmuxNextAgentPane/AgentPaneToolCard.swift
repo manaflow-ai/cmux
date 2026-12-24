@@ -1,6 +1,6 @@
 public import CmuxNextCompat
-public import CmuxNextSettings
-public import Foundation
+import CmuxNextSettings
+import Foundation
 
 /// A card a cmux tool raises in a chat, above its composer, beside the chat's permission asks
 /// (cmuxterm-hq#1874 slice 5): an agent's Move to Cloud waits on it for the person's answer.

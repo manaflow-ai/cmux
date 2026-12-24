@@ -16,7 +16,6 @@ import contextlib
 import importlib.util
 import io
 import json
-import os
 import re
 import subprocess
 import sys
@@ -838,22 +837,6 @@ class NativeShapes(unittest.TestCase):
         code, out = tree.check()
         self.assertEqual(code, 0, out)
 
-    def test_a_sidebar_section_that_activates_its_rows_is_an_action(self):
-        """A sidebar section whose rows click through `activate(_ id: LayoutItemID)` (Mac HostsSidebar: a
-        Connecting row opens the workspace once connected) carries the person's action; a section without it does not."""
-        clicked = ("final class HostsSidebar {\n"
-                   "    static func caption() -> String { \"Connecting\u2026\" }\n"
-                   "    public func activate(_ id: LayoutItemID) -> Bool { true }\n}\n")
-        unclicked = ("final class PeersSidebar {\n"
-                     "    static func caption() -> String { \"Connecting\u2026\" }\n}\n")
-        tree = Tree(self)
-        tree.write(f"{MAC}/HostsSidebar.swift", clicked)
-        code, out = tree.check()
-        self.assertEqual(code, 0, out)
-        tree.write(f"{MAC}/PeersSidebar.swift", unclicked)
-        code, out = tree.check()
-        self.assertEqual(code, 1, out)
-        self.assertIn("PeersSidebar shows a connection state", out)
 
     def test_a_web_list_row_with_a_run_handler_is_an_action(self):
         """A picker row the person clicks through `run:` (the GitHub source row in SourcePicker: "GitHub offline"
@@ -953,6 +936,34 @@ class Allowlist(unittest.TestCase):
         self.assertEqual(code, 2, out)
         self.assertIn("cannot judge this tree", out)
         self.assertNotIn("stale row", out)
+
+    def test_sparse_missing_non_ui_and_verify_files_do_not_block_check(self):
+        # A sparse checkout that omits verification fixtures/scripts (e.g. !/cmux-next-ios/verify/) or non-source
+        # assets leaves every UI source file and string table on disk, so the check must still judge the tree.
+        tree = self.noisy()
+        tree.allow(self.NOTICE)
+        tree.write("cmux-next-ios/verify/.gitignore", "*.log\n")
+        tree.write("cmux-next-ios/verify/fixtures/sample.json", "{}\n")
+        tree.write("cmux-next-ios/verify/push-matrix/apns-from-capture.ts", "export const x = \"Reconnecting…\";\n")
+        tree.write(f"{WEB}/data.json", "{}\n")
+        tree.commit("base: UI file plus verify and non-source files")
+        tree.remove("cmux-next-ios/verify/.gitignore")
+        tree.remove("cmux-next-ios/verify/fixtures/sample.json")
+        tree.remove("cmux-next-ios/verify/push-matrix/apns-from-capture.ts")
+        tree.remove(f"{WEB}/data.json")
+        code, out = tree.check()
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("cannot judge this tree", out)
+
+    def test_a_tracked_string_table_missing_on_disk_is_still_not_judged(self):
+        tree = self.noisy()
+        tree.allow(self.NOTICE)
+        tree.write(f"{WEB}/Localizable.xcstrings", "{\"strings\": {}}\n")
+        tree.commit("base: includes string table")
+        tree.remove(f"{WEB}/Localizable.xcstrings")
+        code, out = tree.check()
+        self.assertEqual(code, 2, out)
+        self.assertIn("cannot judge this tree", out)
 
     def test_a_row_the_base_lacks_fails(self):
         tree = self.noisy()
@@ -1248,6 +1259,76 @@ class InputBlockedWhileConnecting(unittest.TestCase):
         self.assertEqual(ccn.report_input_blocks(tree.root, as_json=True, out=out), 0)
         self.assertEqual(json.loads(out.getvalue())["findings"][0]["unit"], "Page")
 
+
+class KeyTrieRegexTest(unittest.TestCase):
+    def test_two_char_and_single_char_suffix_pairs_match_exact_keys_only(self):
+        keys = {
+            "liveLine.retrying",
+            "liveLine.retryingIn",
+            "state.retry",
+            "state.retry2",
+            "state.retry-",
+            "state.retry.",
+            "net.off",
+            "net.offline",
+        }
+        key_re, other = ccn._compile_key_regex(keys)
+        self.assertEqual(other, ())
+        self.assertIsNotNone(key_re)
+        assert key_re is not None
+        for key in keys:
+            self.assertIsNotNone(key_re.fullmatch(key), f"missed key {key!r}")
+        for bogus in ("liveLine.retryingI", "liveLine.retryingInx", "net.offl", "state.retr"):
+            self.assertIsNone(key_re.fullmatch(bogus), f"falsely matched {bogus!r}")
+        self.assertEqual(ccn._match_line_indices('let a = "liveLine.retrying"\nlet b = "liveLine.retryingI"\n', key_re), {0})
+
+    def test_every_real_repo_connection_key_matches_compiled_trie_regex(self):
+        tree = ccn.Tree(ccn.ROOT)
+        keys = ccn.connection_keys(tree, tree.files())
+        key_re, other = ccn._compile_key_regex(keys)
+        self.assertEqual(other, ())
+        self.assertIsNotNone(key_re)
+        assert key_re is not None
+        missed = [k for k in sorted(keys) if key_re.fullmatch(k) is None]
+        self.assertEqual(missed, [], f"trie regex missed real repo keys: {missed}")
+
+
+    def test_input_blocks_out_of_order_two_round_derived_properties(self):
+        tree = Tree(self)
+        tree.write(
+            "Packages/macOS/CmuxNext/Sources/Feature/OutOfOrderView.swift",
+            """
+            import SwiftUI
+            struct OutOfOrderView: View {
+                var blocked: Bool { intermediate }
+                var down: Bool { !session.isLive }
+                var intermediate: Bool { down }
+                var body: some View {
+                    Button("Send") {}.disabled(blocked)
+                }
+            }
+            """,
+        )
+        found = ccn.input_blocks(ccn.Tree(tree.root))
+        self.assertEqual([f.unit for f in found], ["OutOfOrderView"])
+
+    def test_jsx_key_surrounded_by_nbsp_is_flagged(self):
+        tree = Tree(self)
+        tree.write(
+            "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Resources/Localizable.xcstrings",
+            json.dumps({
+                "strings": {
+                    "status.wait": {"localizations": {"en": {"stringUnit": {"value": "Connecting\u2026"}}}},
+                }
+            }),
+        )
+        tree.write(
+            "webviews/src/pages/NbspKey.tsx",
+            "export function NbspKey() { return <p>\u00a0status.wait\u00a0</p>; }\n",
+        )
+        code, out = tree.check()
+        self.assertEqual(code, 1, out)
+        self.assertIn("NbspKey", out)
 
 if __name__ == "__main__":
     unittest.main()

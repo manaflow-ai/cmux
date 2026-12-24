@@ -3,7 +3,7 @@ use crate::store::TurnUsage;
 
 #[test]
 fn bundled_table_parses_with_a_version() {
-    let t = PriceTable::parse(BUNDLED).expect("bundled prices.json");
+    let t = PriceTable::parse(&BUNDLED.inflate()).expect("bundled prices.json");
     assert!(!t.version.is_empty());
     assert_eq!(t.currency, "USD");
     assert!(t.entries.len() > 50);
@@ -89,7 +89,7 @@ fn hour_long_cache_writes_bill_at_their_tier() {
 
 #[test]
 fn bundled_entries_that_charge_no_writes_bill_no_hour_long_writes() {
-    let t = PriceTable::parse(BUNDLED).unwrap();
+    let t = PriceTable::parse(&BUNDLED.inflate()).unwrap();
     let free: Vec<&str> = t
         .entries
         .iter()

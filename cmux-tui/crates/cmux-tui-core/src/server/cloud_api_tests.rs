@@ -256,6 +256,44 @@ fn an_account_route_answers_its_status_and_body_through_the_daemon() {
     }
 }
 
+/// The app reads its flags before sign-in: `cloud.owner.flags` alone takes an empty access token
+/// and sends no Authorization; every other call still refuses one before any request.
+#[test]
+fn only_the_feature_flags_run_signed_out_and_send_no_authorization() {
+    let (origin, seen) = fake(|_| (200, r#"{"env":"production","flags":{}}"#.into()));
+    let daemon = Daemon::start("flags");
+    let mut signed_out = params(
+        &origin,
+        "owner",
+        json!({"route": "evaluate", "body_json": r#"{"installId":"i-1"}"#}),
+    );
+    signed_out["access_token"] = json!("");
+    let result = daemon.send("cloud.owner.flags", signed_out.clone(), Some("flags-1"));
+    assert_eq!(
+        result.unwrap()["value"],
+        json!({"status": 200, "body": r#"{"env":"production","flags":{}}"#})
+    );
+    let signed_in = params(&origin, "owner", json!({"route": "events", "body": {"events": []}}));
+    daemon.send("cloud.owner.flags", signed_in, Some("flags-2")).unwrap();
+    for operation in ["cloud.owner.account", "cloud.owner.handoffs", "cloud.owner.op"] {
+        let mut empty = signed_out.clone();
+        empty["args"] = json!({"method": "GET", "path": "v1/account/usage"});
+        let (code, _, _) = daemon.send(operation, empty, Some("empty-1")).unwrap_err();
+        assert_eq!(code, "validation.invalid", "{operation}");
+    }
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 2, "only the two flags calls reached the API");
+    assert!(seen[0].line.starts_with("POST /v1/flags/evaluate "));
+    assert_eq!(seen[0].header("authorization"), None);
+    assert_eq!(seen[0].body, br#"{"installId":"i-1"}"#);
+    assert!(seen[1].line.starts_with("POST /v1/flags/events "));
+    assert_eq!(seen[1].header("authorization").as_deref(), Some("Bearer secret-access"));
+    for request in seen.iter() {
+        assert_eq!(request.header("x-cmux-team"), None);
+        assert_eq!(request.header("x-stack-refresh-token"), None);
+    }
+}
+
 #[test]
 fn a_keyed_start_sends_the_decoded_key_as_the_body_only() {
     let (origin, seen) =
@@ -587,4 +625,58 @@ fn many_in_flight_handoff_waits_do_not_hit_busy_or_block_short_owner_calls() {
             handle.join().unwrap().unwrap_or_else(|err| panic!("handoff_wait {i} failed: {err:?}"));
         assert_eq!(wait_result["handoff"]["version"], 4);
     }
+}
+
+#[test]
+fn read_ops_keep_raw_body_for_default_and_non_vm_calls_even_with_backend_header() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut stream = stream;
+            let mut buf = [0u8; 4096];
+            let n = stream.read(&mut buf).unwrap_or(0);
+            let raw = String::from_utf8_lossy(&buf[..n]);
+            let line = raw.lines().next().unwrap_or_default();
+            let body = if line.contains("/v1/handoffs") {
+                r#"{"handoffs":[{"id":"h1"}],"nextCursor":null}"#
+            } else {
+                r#"{"team":"team_1","mesh":"mesh_1","ipv4_cidr":"10.0.0.0/24"}"#
+            };
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nx-cmux-resolved-cloud-backend: v3\r\nx-cmux-cloud-cohort-reason: header_override\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(reply.as_bytes());
+        }
+    });
+
+    let daemon = Daemon::start("read-op-contract");
+    let expected_net = json!([{
+        "id": "team_1",
+        "meshId": "mesh_1",
+        "cidr": "10.0.0.0/24",
+        "cidrV6": null,
+        "scope": "team",
+    }]);
+
+    // 1) Non-VM read op (`cloud.owner.handoffs`) returns raw JSON array even when `cloud_backend`
+    //    was passed AND upstream sets `X-Cmux-Resolved-Cloud-Backend: v3`.
+    let mut non_vm_params = params(&origin, "owner", json!({}));
+    non_vm_params["cloud_backend"] = json!("v3");
+    let non_vm = daemon.send("cloud.owner.handoffs", non_vm_params, None);
+    assert_eq!(non_vm, Ok(json!([{"id": "h1"}])));
+
+    // 2) Default VM read op (`cloud.vm.networks` with no `cloud_backend` override) returns raw
+    //    JSON body even when upstream sets `X-Cmux-Resolved-Cloud-Backend: v3`.
+    let default_vm = daemon.send("cloud.vm.networks", params(&origin, "worker", json!({})), None);
+    assert_eq!(default_vm, Ok(expected_net.clone()));
+
+    // 3) Debug non-prod VM read op with explicit `cloud_backend: "v3"` wraps with diagnostics.
+    let mut v3_vm_params = params(&origin, "worker", json!({}));
+    v3_vm_params["cloud_backend"] = json!("v3");
+    let v3_vm = daemon.send("cloud.vm.networks", v3_vm_params, None).unwrap();
+    assert_eq!(v3_vm["__cmux_cloud_api_envelope"], json!(true));
+    assert_eq!(v3_vm["value"], expected_net);
+    assert_eq!(v3_vm["cloud_backend_diagnostics"]["resolved_backend"], json!("v3"));
 }

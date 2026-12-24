@@ -62,6 +62,14 @@ use tokio::time::Instant;
 
 /// Queueing delay the window aims to add over the base delay.
 pub(crate) const TARGET: Duration = Duration::from_millis(5);
+/// The target on a direct LAN route ([`crate::Underlay::on_direct_lan`]).
+/// Wi-Fi delays a frame by up to tens of milliseconds while it waits for
+/// airtime or for a frame to aggregate with: under [`TARGET`] that jitter
+/// reads as a queue, and the window shrinks to a fraction of the path (a
+/// 116 MB video arrived at 3 Mbit/s over a home network). The LAN's own base
+/// is a few milliseconds, so this target still keeps a keystroke's echo
+/// within a frame or two of an idle link.
+pub(crate) const LAN_TARGET: Duration = Duration::from_millis(30);
 /// The smallest window: four full-size segments.
 const MIN_WINDOW: u32 = 4 * SEGMENT;
 /// The window before the first round is measured.
@@ -87,6 +95,9 @@ const MAX_DEPARTURES: usize = 4096;
 /// Minutes of base-delay history (RFC 6817's BASE_HISTORY).
 const BASE_BUCKETS: usize = 10;
 const BUCKET: Duration = Duration::from_secs(60);
+/// Measured rounds in a row, past slow start, that may show a queue over the target before it
+/// is taken for the path's own delay ([`DelayWindow::stuck`]).
+const REBASE_ROUNDS: u32 = 6;
 
 /// Whether bulk connections are held to a delay-based window:
 /// `CMUX_WG_DELAY_WINDOW=off` turns it off (to compare), read once.
@@ -115,6 +126,8 @@ struct Round {
 pub(crate) struct DelayWindow {
     /// Bytes the connection may have on the wire.
     window: u32,
+    /// The session is on a direct LAN route: [`DelayWindow::window`] holds nothing back.
+    lan: bool,
     slow_start: bool,
     /// Sequence end and departure of fresh segments not yet acknowledged.
     departures: VecDeque<(u32, Instant)>,
@@ -135,12 +148,19 @@ pub(crate) struct DelayWindow {
     ack_times: VecDeque<(Instant, u32)>,
     /// Largest delivery rate (bytes a second) of the round being measured.
     round_rate: f64,
+    /// Rounds in a row, past slow start, that showed a queue over the target, and the smallest
+    /// round trip among them ([`Self::stuck`]).
+    stuck: (u32, Option<Duration>),
+    /// The end of a segment that left with nothing else of the connection's on the wire: its
+    /// round trip met no queue of this connection's ([`Self::acked`]).
+    lone: Option<u32>,
 }
 
 impl Default for DelayWindow {
     fn default() -> Self {
         Self {
             window: INITIAL_WINDOW,
+            lan: false,
             slow_start: true,
             departures: VecDeque::new(),
             base: VecDeque::new(),
@@ -151,6 +171,8 @@ impl Default for DelayWindow {
             round_flight: 0,
             ack_times: VecDeque::new(),
             round_rate: 0.0,
+            stuck: (0, None),
+            lone: None,
         }
     }
 }
@@ -161,6 +183,12 @@ impl DelayWindow {
         enabled().then_some(self.window)
     }
 
+    /// On a direct LAN route the window aims at [`LAN_TARGET`]
+    /// ([`crate::Underlay::on_direct_lan`]).
+    pub(crate) fn set_lan(&mut self, lan: bool) {
+        self.lan = lan;
+    }
+
     /// The base delay: the smallest sample of the history.
     pub(crate) fn base(&self) -> Option<Duration> {
         self.base.iter().map(|(_, min)| *min).min()
@@ -169,6 +197,9 @@ impl DelayWindow {
     /// A fresh segment ending at `end` left at `now`, with `flight` bytes on
     /// the wire after it.
     pub(crate) fn departed(&mut self, end: u32, flight: u32, now: Instant) {
+        if self.departures.is_empty() && flight <= SEGMENT {
+            self.lone = Some(end);
+        }
         if self.departures.len() < MAX_DEPARTURES {
             self.departures.push_back((end, now));
         }
@@ -182,6 +213,7 @@ impl DelayWindow {
     pub(crate) fn resent(&mut self) {
         // Karn: an ACK after a resend may be for either copy.
         self.departures.clear();
+        self.lone = None;
         self.round_min = None;
         self.recent.clear();
         self.round = self.round.map(|round| Round { until: None, ..round });
@@ -198,7 +230,23 @@ impl DelayWindow {
             }
             self.departures.pop_front();
             newest = Some(departed);
+            // A segment that left alone waited behind nothing of ours, so a round trip far
+            // over the base is the path's now (a keystroke, or the first segment of a
+            // transfer, after the path got longer): the base, before a round reads it as a
+            // queue and cuts the window for it. A shorter sample lowers it again as always.
+            if self.lone == Some(end) {
+                let sample = now.saturating_duration_since(departed);
+                let limit = self.target() * OVERSHOOT;
+                if self.base().is_some_and(|base| sample.saturating_sub(base) > limit)
+                    && let Some(&(at, _)) = self.base.back()
+                {
+                    self.base.clear();
+                    self.base.push_back((at, sample));
+                    self.stuck = (0, None);
+                }
+            }
         }
+        self.lone = None;
         let Some(round) = self.round.as_mut() else { return };
         if let Some(departed) = newest {
             let sample = now.saturating_duration_since(departed);
@@ -275,18 +323,45 @@ impl DelayWindow {
             let scaled =
                 window * (base + self.target()).as_secs_f64() / rtt.as_secs_f64().max(1e-6);
             self.window = (scaled.clamp(window / 4.0, window) as u32).max(MIN_WINDOW);
+            self.stuck(rtt);
         }
         self.recent.clear();
         self.new_round(now);
+    }
+
+    /// A round past slow start (or a cut inside one) showed a queue over the target at `rtt`,
+    /// and the window was cut for it. A queue this connection's window built drains as the
+    /// window shrinks. One that is still there after [`REBASE_ROUNDS`] such rounds in a row is
+    /// not: the path's own delay grew and nobody reported a route change (a phone that went
+    /// from Wi-Fi to cellular on one tunnel, a path shaped after the connection opened).
+    /// Against the old base the window then sat at its floor, four to six segments a round
+    /// trip on an empty path, until the history forgot the short path minutes later (a 2.9 MB
+    /// upload: 352 s instead of 25 s). The smallest round trip of those rounds becomes the
+    /// base and the window grows again as a new connection's does. A shorter sample later
+    /// lowers the base as always.
+    fn stuck(&mut self, rtt: Duration) {
+        let (rounds, least) = self.stuck;
+        let least = least.map_or(rtt, |least| least.min(rtt));
+        if rounds + 1 < REBASE_ROUNDS {
+            self.stuck = (rounds + 1, Some(least));
+            return;
+        }
+        self.stuck = (0, None);
+        if let Some(&(at, _)) = self.base.back() {
+            self.base.clear();
+            self.base.push_back((at, least));
+            self.slow_start = true;
+        }
     }
 
     /// The queueing delay to aim at: [`TARGET`], or two full-size segments'
     /// time at the window's rate where that is longer (on a slow path one
     /// segment alone queues past [`TARGET`], so it could never be met).
     fn target(&self) -> Duration {
-        let Some(base) = self.base() else { return TARGET };
+        let floor = if self.lan { LAN_TARGET } else { TARGET };
+        let Some(base) = self.base() else { return floor };
         let rate = f64::from(self.window.max(1)) / base.as_secs_f64().max(1e-6);
-        TARGET.max(Duration::from_secs_f64(f64::from(2 * SEGMENT) / rate))
+        floor.max(Duration::from_secs_f64(f64::from(2 * SEGMENT) / rate))
     }
 
     /// A new connection on the same 4-tuple: same path, so the base stays.
@@ -348,6 +423,16 @@ impl DelayWindow {
             scaled.clamp(window / 2.0, window * 2.0)
         };
         self.window = (next as u32).max(MIN_WINDOW);
+        // At the floor the window cannot shrink for a queue any further, and a round's first
+        // segment meets no queue of this connection's four: half the target says as much
+        // there. (An excess of exactly the floor's target, half the base, would otherwise
+        // hover at the limit and never count six rounds in a row.)
+        let limit = if self.window == MIN_WINDOW { self.target() / 2 } else { self.target() };
+        if queueing > limit {
+            self.stuck(rtt);
+        } else {
+            self.stuck = (0, None);
+        }
     }
 }
 

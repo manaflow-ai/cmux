@@ -87,7 +87,7 @@ fn about_ok(free_gb: Option<u64>) -> RemoteDaemon {
 fn targets(names: &[&str]) -> Vec<Target> {
     names
         .iter()
-        .map(|n| Target { name: (*n).to_owned(), ssh: (*n).to_owned(), probed: None })
+        .map(|n| Target { name: (*n).to_owned(), ssh: (*n).to_owned(), ..Default::default() })
         .collect()
 }
 
@@ -299,7 +299,8 @@ fn local_names_this_machine_only() {
 
 #[test]
 fn this_machine_is_the_target_of_a_move_from_another_without_being_a_peer() {
-    let here = Target { name: "lawbook".into(), ssh: String::new(), probed: Some(about_ok(None)) };
+    let here =
+        Target { name: "lawbook".into(), probed: Some(about_ok(None)), ..Default::default() };
     let targets = Targets::with_here("local", &json!({"peers": []}), Some(here)).unwrap();
     assert_eq!(targets.named.as_deref(), Some("lawbook"));
     // Without --from, `local` is no peer.
@@ -320,7 +321,7 @@ fn a_folder_is_made_on_this_machine_for_a_move_here() {
 fn folder_failure_keeps_a_clear_reason_when_stderr_is_empty() {
     let error = folder_failure(
         "gcp-agent-lane-3",
-        &crate::cli::hosts::RemoteOut { ok: false, stdout: String::new(), stderr: String::new() },
+        &crate::hosts::RemoteOut { ok: false, stdout: String::new(), stderr: String::new() },
     );
     let text = error.to_string();
     assert!(text.contains("making the folder on gcp-agent-lane-3 failed"));
@@ -332,7 +333,7 @@ fn folder_failure_keeps_a_clear_reason_when_stderr_is_empty() {
 fn folder_failure_uses_stdout_when_stderr_is_empty() {
     let error = folder_failure(
         "gcp-agent-lane-3",
-        &crate::cli::hosts::RemoteOut {
+        &crate::hosts::RemoteOut {
             ok: false,
             stdout: "wt: worktree already exists\n".into(),
             stderr: String::new(),
@@ -394,8 +395,8 @@ async fn move_dry_run_reports_running_and_dirty_together_without_changing_the_ch
             let (stream, _) = target_listener.accept().await.unwrap();
             let (rd, mut wr) = stream.into_split();
             let mut lines = BufReader::new(rd).lines();
-            // The client's own initialize, then the move's (whose reply it keeps).
-            let asked = [method::INITIALIZE, method::INITIALIZE, "_acpmux/transfer_preflight"];
+            // One initialize (named `acpmux-move`, whose reply it keeps), then preflight.
+            let asked = [method::INITIALIZE, "_acpmux/transfer_preflight"];
             for expected in asked {
                 let line = lines.next_line().await.unwrap().unwrap();
                 let Message::Request { id, method: called, params } =
@@ -414,7 +415,7 @@ async fn move_dry_run_reports_running_and_dirty_together_without_changing_the_ch
         let client = Client::connect(&socket).await.unwrap();
         let about =
             RemoteDaemon { socket: target_socket.to_string_lossy().into_owned(), ..about_ok(None) };
-        let target = Target { name: "target".into(), ssh: String::new(), probed: Some(about) };
+        let target = Target { name: "target".into(), probed: Some(about), ..Default::default() };
         let mut targets =
             Targets::with_here("target", &json!({"peers": []}), Some(target)).unwrap();
         let args = MoveArgs {
@@ -441,13 +442,15 @@ async fn move_dry_run_reports_running_and_dirty_together_without_changing_the_ch
         assert_eq!(outcome.preflight.dirty, Some(true));
         assert!(!outcome.moved);
         assert_eq!(std::fs::read_to_string(file).unwrap(), "uncommitted work");
+        assert_eq!(outcome.error.is_some(), expected.is_some());
         if detached {
-            assert!(outcome.error.unwrap().contains("detached HEAD"));
-        } else {
-            assert_eq!(outcome.error.is_some(), expected.is_some());
+            assert!(
+                outcome.cwd.is_some(),
+                "detached checkout dry run should plan a target snapshot checkout"
+            );
         }
         server.await.unwrap();
-        if expected.is_none() && !detached {
+        if expected.is_none() {
             target_server.await.expect("the planned dry run asked the target");
         } else {
             // Refused before a plan: the target was never reached.
@@ -1088,6 +1091,12 @@ async fn a_move_to_an_offline_peer_does_not_wait_out_the_arrival_bound() {
         link_gone(&json!({"peers": [{"name": "x", "link": "authFailed"}]}), "x").as_deref(),
         Some("peer authFailed")
     );
+    // An idle link (nothing used it) is not dialed by the wait's lists: a Mac-to-Mac move to
+    // one waited the whole 5 s, every time (scripts/measure/mac-move-matrix.sh).
+    assert_eq!(
+        link_gone(&json!({"peers": [{"name": "x", "link": "idle"}]}), "x").as_deref(),
+        Some("peer idle")
+    );
     assert_eq!(link_gone(&json!({"peers": [{"name": "x", "link": "connecting"}]}), "x"), None);
     assert_eq!(link_gone(&json!({"peers": []}), "x"), None);
 }
@@ -1235,7 +1244,11 @@ fn from_a_hub_machine_names_its_chats_on_that_machine() {
         as_harness: None,
         send_env: Vec::new(),
     };
-    from_hub_machine(&mut args, "vm-b");
+    let machine = serde_json::json!({"daemonId": "d-b"});
+    assert_eq!(
+        from_hub_machine(&mut args, "vm-b".into(), machine.clone()),
+        ("vm-b".into(), machine)
+    );
     assert_eq!(args.sessions, vec!["vm-b/01a21a8f", "other-host/abc"]);
     assert_eq!(args.from, None);
 }
@@ -1427,4 +1440,30 @@ fn every_push_a_move_makes_for_the_chat_names_its_lane() {
     let lanes = std::fs::read_to_string(&log).unwrap();
     let lanes: Vec<&str> = lanes.lines().map(|l| l.split('|').next().unwrap_or("")).collect();
     assert_eq!(lanes.iter().filter(|l| **l == "lane-12").count(), 3, "{lanes:?}");
+}
+
+#[path = "session_move_roundtrip_tests.rs"]
+mod roundtrip_tests;
+
+#[test]
+fn targets_carry_initiating_daemons_vm_boundary_across_from_source_move() {
+    let initiating_peers = json!({
+        "peers": [
+            {"name": "src-a", "url": "ssh://src-a", "vmBoundary": false},
+            {"name": "vm-b", "url": "ssh://vm-b", "vmBoundary": true},
+            {"name": "plain-c", "url": "ssh://plain-c", "vmBoundary": false},
+        ]
+    });
+    let mut targets = Targets::with_here("vm-b", &initiating_peers, None).unwrap();
+    let src = Source::Peer {
+        name: "src-a".into(),
+        ssh: "src-a".into(),
+        socket: "/tmp/src-a.sock".into(),
+    };
+    targets.exclude_source(&src, None).unwrap();
+    assert!(targets.target("src-a").is_none(), "source must be excluded from targets");
+    let vm = targets.target("vm-b").unwrap();
+    assert!(vm.vm_boundary, "--from A --host B must carry initiating daemon's vmBoundary for B");
+    let plain = targets.target("plain-c").unwrap();
+    assert!(!plain.vm_boundary, "plain peer must keep vm_boundary: false");
 }

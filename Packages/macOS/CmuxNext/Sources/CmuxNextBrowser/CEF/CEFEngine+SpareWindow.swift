@@ -4,20 +4,16 @@ import Foundation
 /// The spare Chromium window and the page made ahead in it (`CEFSpareWindow`), for the warmup that
 /// makes them at idle moments (`ChromiumWarmup`) and for `debug.cef`.
 extension CEFEngine {
-    /// Builds the spare Chromium window once Chromium runs and no Chromium window is being built, so a
-    /// pane's first tab skips building one; with it up, makes the spare page in it instead (Debug Settings
-    /// `browserPage.sparePage`, off by default), so a new tab skips `tab_add`. Call at an idle moment:
-    /// either holds the main thread. True when it started.
-    @discardableResult
-    public func prepareSpareWindow() -> Bool {
-        adoptStores()
-        return CEFRuntime.shared.spareWindow.prepare(runtime: .shared)
+    /// Starts Chromium mapping and keychain prep ahead of the first frame for a restored Chromium page.
+    public func beginRestoredLaunch(prepareKeychain: Bool = true) {
+        guard layout != nil, unavailableReason == nil else { return }; adoptStores()
+        if prepareKeychain { _ = CEFRuntime.shared.prepareKeychain(environment: ProcessInfo.processInfo.environment) }
+        initializeAfter(nil); preload()
     }
-
-    /// The one off-the-record profile every cmux page shares (the App's page host), begun at the first
-    /// ask: a page keeps nothing on disk, and no profile of the person's touches it. From then on its
-    /// store keeps a spare Chromium window of its own (`CEFSpareWindow`), so each page after the first
-    /// joins a window made at an idle moment (`preparePageSpareWindow`) instead of building one.
+    /// Builds the spare Chromium window (or spare page when `browserPage.sparePage` is on) at an idle moment.
+    @discardableResult
+    public func prepareSpareWindow() -> Bool { adoptStores(); return CEFRuntime.shared.spareWindow.prepare(runtime: .shared) }
+    /// The shared off-the-record profile for cmux pages (keeps a spare Chromium window once started).
     public func cmuxPageProfile() -> BrowserProfileID {
         let runtime = CEFRuntime.shared
         if let pages = runtime.pageSpareWindow { return pages.profile }
@@ -45,6 +41,12 @@ extension CEFEngine {
     /// the spare costs). The next take-free idle moment does not make another; a warm start or a take does.
     public func dropSpareWindow() {
         CEFRuntime.shared.spareWindow.drop(runtime: .shared)
+    }
+
+    /// Releases the web spare window and page when a CEF tab is hibernated, even if another web page remains live.
+    /// A later CEF page registration or `webPageLikely()` signal rewarms it when useful.
+    public func releaseSpareForHibernation() {
+        CEFRuntime.shared.spareWindow.webPageHibernated(runtime: .shared)
     }
 
     /// Runs when no spare Chromium window or page is ready (a pane or a new tab took it, or a tab's own

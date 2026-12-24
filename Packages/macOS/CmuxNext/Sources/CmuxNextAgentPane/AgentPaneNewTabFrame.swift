@@ -293,6 +293,6 @@ extension AgentPagePicture {
     /// Whether a picture of `size` is one of a rectangle of `other`: within half a point, as one size comes from a
     /// view and the other from the picture's pixels.
     static func sameSize(_ size: CGSize, _ other: CGSize) -> Bool {
-        abs(size.width - other.width) < 0.5 && abs(size.height - other.height) < 0.5
+        abs(size.width - other.width) <= 0.5 && abs(size.height - other.height) <= 0.5
     }
 }

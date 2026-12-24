@@ -142,7 +142,7 @@ async fn a_finish_with_the_owners_login_starts_the_moved_chats_agent_signed_in()
     let dir = tempfile::tempdir().unwrap();
     let cwd = dir.path().join("app");
     std::fs::create_dir_all(&cwd).unwrap();
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"claude": {"argv": ["python3", fake], "family": "claude"}},
         "defaultHarness": "claude"
@@ -151,6 +151,8 @@ async fn a_finish_with_the_owners_login_starts_the_moved_chats_agent_signed_in()
     cfg.store.mode = StoreMode::Local;
     cfg.profile_sources = crate::config::ProfileSources::none();
     let hub = Hub::new(cfg.clone(), crate::store::open(&cfg.store, dir.path()).unwrap());
+    // A cmux Cloud VM: the one machine a finish may bring the owner's login to.
+    hub.cloud_vm_for_test.store(true, std::sync::atomic::Ordering::Relaxed);
     let new_id = uuid::Uuid::now_v7().to_string();
     let bundle = bundle_from_snapshot(&snapshot(&cwd.to_string_lossy()), &new_id, None, 7).unwrap();
     let receive = hub
@@ -215,7 +217,7 @@ async fn a_finish_rebinds_the_manifest_only_to_the_chats_own_folder() {
         let dir = tempfile::tempdir().unwrap();
         let cwd = dir.path().join("app");
         std::fs::create_dir_all(&cwd).unwrap();
-        let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+        let fake = crate::manifest_path("/tests/fake_agent.py");
         let mut cfg: Config = serde_json::from_value(json!({
             "harnesses": {"claude": {"argv": ["python3", fake], "family": "claude"}},
             "defaultHarness": "claude"
@@ -280,7 +282,7 @@ async fn a_finish_sets_an_offered_value_as_the_moved_chats_secret_only() {
     let dir = tempfile::tempdir().unwrap();
     let cwd = dir.path().join("app");
     std::fs::create_dir_all(&cwd).unwrap();
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"claude": {"argv": ["python3", fake], "family": "claude"}},
         "defaultHarness": "claude"
@@ -327,7 +329,7 @@ async fn a_finish_sets_an_offered_value_as_the_moved_chats_secret_only() {
     let launched = hub.started_env(&new_id).await.expect("its agent started");
     assert!(!json!(launched).to_string().contains(VALUE), "not in the recorded start env");
     let mut cmd = tokio::process::Command::new("true");
-    crate::chat_secrets::apply(&mut cmd, Some(&new_id));
+    crate::chat_secrets::apply_checked(&mut cmd, Some(&new_id), None).unwrap();
     let given = cmd.as_std().get_envs().find(|(k, _)| k.to_str() == Some("LINEAR_TOKEN"));
     assert_eq!(given.and_then(|(_, v)| v).and_then(|v| v.to_str()), Some(VALUE));
     let session = hub.resolve(&new_id).unwrap();

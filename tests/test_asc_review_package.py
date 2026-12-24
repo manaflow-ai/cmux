@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import http.server
 import json
+import multiprocessing
 import os
 import re
 import shutil
@@ -83,7 +84,7 @@ class FakeAsc:
 
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.005}, daemon=True).start()
 
     def close(self):
         self.server.shutdown()
@@ -122,6 +123,87 @@ def fake_env(fake: FakeAsc, extra: dict[str, str]) -> dict[str, str]:
     return values
 
 
+_FORK_CLASSES = {}
+_FORK_METHODS = []
+_FORK_RESULTS = {}
+_FORK_STARTED = False
+
+
+def _usable_cpus():
+    try:
+        return max(1, len(os.sched_getaffinity(0)))
+    except (AttributeError, OSError):
+        return max(1, os.cpu_count() or 1)
+
+
+def _fork_case(cls_name):
+    def decorator(fn):
+        _FORK_METHODS.append((cls_name, fn.__name__))
+
+        def wrapper(self):
+            if not getattr(self, "_running_in_pool", False):
+                key = (cls_name, fn.__name__)
+                if key in _FORK_RESULTS:
+                    outcome = _FORK_RESULTS[key]
+                    if outcome is None:
+                        return
+                    kind, detail = outcome
+                    if kind == "skip":
+                        self.skipTest(detail)
+                    self.fail(detail)
+            return fn(self)
+
+        wrapper.__name__ = fn.__name__
+        wrapper.__qualname__ = fn.__qualname__
+        wrapper.__doc__ = fn.__doc__
+        return wrapper
+
+    return decorator
+
+
+def _run_fork_case(item):
+    cls_name, method_name = item
+    cls = _FORK_CLASSES[cls_name]
+    inst = cls(methodName=method_name)
+    inst._running_in_pool = True
+    res = unittest.TestResult()
+    inst.run(res)
+    if res.skipped:
+        return item, ("skip", res.skipped[0][1])
+    problems = [f"{test}\n{tb}" for test, tb in (*res.failures, *res.errors)]
+    if problems:
+        return item, ("fail", "\n".join(problems))
+    return item, None
+
+
+def _ensure_fork_pool():
+    global _FORK_STARTED
+    if _FORK_STARTED or not _FORK_METHODS or sys.platform == "win32" or threading.active_count() != 1:
+        return
+    if getattr(sys.modules.get(__name__), "_run_fork_case", None) is not _run_fork_case:
+        return
+    workers = min(len(_FORK_METHODS), _usable_cpus())
+    if workers <= 1:
+        return
+    _FORK_STARTED = True
+    try:
+        ctx = multiprocessing.get_context("fork")
+        pool = ctx.Pool(processes=workers)
+        try:
+            results = pool.map(_run_fork_case, _FORK_METHODS)
+        except BaseException:
+            pool.terminate()
+            pool.join()
+            raise
+        else:
+            pool.close()
+            pool.join()
+    except (OSError, ValueError):
+        return
+    for key, outcome in results:
+        _FORK_RESULTS[key] = outcome
+
+
 class FakeAscCase(unittest.TestCase):
     def start(self, env=None, **kwargs) -> FakeAsc:
         fake = FakeAsc(**kwargs)
@@ -139,12 +221,18 @@ class FakeAscCase(unittest.TestCase):
 
 
 class NotesTests(FakeAscCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is NotesTests:
+            _ensure_fork_pool()
+
     TEMPLATE = pkg.DEFAULT_NOTES_TEMPLATE.read_text(encoding="utf-8")
     DETAIL = {"demoAccountName": "cmux-review@mailinator.com", "contactEmail": "c@example.com", "contactPhone": "1"}
 
     def rendered(self) -> str:
         return pkg.render_notes(self.TEMPLATE, self.DETAIL, LIVE_ENV)
 
+    @_fork_case("NotesTests")
     def test_template_names_only_screens_this_app_has(self):
         notes = self.rendered()
         # Classic screens and flows this app does not have.
@@ -164,16 +252,18 @@ class NotesTests(FakeAscCase):
             with self.subTest(label=label):
                 self.assertIn(label, strings, f"the notes quote {label!r}, which the app does not show")
 
+    @_fork_case("NotesTests")
     def test_template_walks_sign_in_chief_and_account_deletion(self):
         for label in ('"Continue with email"', '"Check your email"', '"Delete Account"',
                       '"Delete your cmux account?"', '"Settings"', '"Account"', '"Not now"', "Chief"):
             self.assertIn(label, self.TEMPLATE)
 
+    @_fork_case("NotesTests")
     def test_template_promises_no_purchase_while_billing_is_off(self):
         # Billing is off in v1 (BillingGate.billingEnabled = false, app_review_gate.py
         # iap.review-notes): the notes send the reviewer to no plan, purchase or restore.
         notes = self.rendered()
-        self.assertIn("this version sells nothing. The in-app purchases are removed from the app and from the submission", notes)
+        self.assertIn("There are no purchases or subscriptions.", notes)
         for phrase in ('"Plan"', '"Plans"', '"Subscribe"', '"Restore Purchases"', '"Manage Subscription"', "Sandbox",
                        "cmux Go", "cmux Pro", "cmux Max", "In-app purchases"):
             with self.subTest(phrase=phrase):
@@ -183,6 +273,7 @@ class NotesTests(FakeAscCase):
                              "contactEmail": "a-long-review-contact@example.com", "contactPhone": "+1 415 555 0100"},
                              LIVE_ENV)), pkg.NOTES_LIMIT)
 
+    @_fork_case("NotesTests")
     def test_template_explains_every_permission_in_project_yml(self):
         project = (ROOT / "cmux-next-ios/project.yml").read_text(encoding="utf-8")
         keys = set(re.findall(r"^\s*(NS\w+UsageDescription):", project, re.MULTILINE))
@@ -195,6 +286,7 @@ class NotesTests(FakeAscCase):
                 self.assertIn(f"- {PERMISSION_NAMES[key]}:", permissions)
         self.assertIn("- Notifications:", permissions)
 
+    @_fork_case("NotesTests")
     def test_the_review_demo_steps_spot_is_marked_and_dropped(self):
         self.assertEqual(self.TEMPLATE.count("## REVIEW DEMO STEPS: START"), 1)
         self.assertEqual(self.TEMPLATE.count("## REVIEW DEMO STEPS: END"), 1)
@@ -206,12 +298,14 @@ class NotesTests(FakeAscCase):
         self.assertNotIn("REVIEW DEMO STEPS", notes)
         self.assertIn("Review path (no Mac needed):", notes)
 
+    @_fork_case("NotesTests")
     def test_render_fills_live_values_and_derives_the_public_inbox(self):
         notes = self.rendered()
         self.assertNotIn("{{", notes)
         self.assertIn("https://www.mailinator.com/v4/public/inboxes.jsp?to=cmux-review", notes)
         self.assertLessEqual(len(notes), pkg.NOTES_LIMIT)
 
+    @_fork_case("NotesTests")
     def test_render_keeps_the_inbox_url_already_in_app_store_connect(self):
         notes = pkg.render_notes(self.TEMPLATE, {
             **self.DETAIL,
@@ -220,6 +314,7 @@ class NotesTests(FakeAscCase):
         }, LIVE_ENV)
         self.assertIn("https://www.mailinator.com/v4/public/inboxes.jsp?to=reviewer (no", notes)
 
+    @_fork_case("NotesTests")
     def test_a_new_mailinator_demo_account_gets_its_own_inbox(self):
         notes = pkg.render_notes(self.TEMPLATE, {
             **self.DETAIL,
@@ -229,16 +324,19 @@ class NotesTests(FakeAscCase):
         self.assertIn("inboxes.jsp?to=new-review", notes)
         self.assertNotIn("old-review", notes)
 
+    @_fork_case("NotesTests")
     def test_render_refuses_missing_review_information(self):
         with self.assertRaises(pkg.PackageError) as raised:
             pkg.render_notes(self.TEMPLATE, {**self.DETAIL, "contactEmail": ""}, LIVE_ENV)
         self.assertIn("REVIEW_CONTACT_EMAIL", str(raised.exception))
 
+    @_fork_case("NotesTests")
     def test_the_notes_need_no_environment_value(self):
         self.assertEqual(pkg.REVIEW_ENV_VALUES, {})
         self.assertNotIn("REVIEW_CHIEF_NAME", self.TEMPLATE)
         self.assertNotIn("{{", pkg.render_notes(self.TEMPLATE, self.DETAIL, {}))
 
+    @_fork_case("NotesTests")
     def test_a_named_review_chief_placeholder_is_refused(self):
         # The review path opens the Hosted Chief (#40831); a Chief named from a variable is gone.
         with self.assertRaises(pkg.PackageError) as raised:
@@ -246,6 +344,7 @@ class NotesTests(FakeAscCase):
                              {"CMUX_IOS_REVIEW_CHIEF_NAME": "Chief"})
         self.assertIn("REVIEW_CHIEF_NAME", str(raised.exception))
 
+    @_fork_case("NotesTests")
     def test_the_demo_steps_run_a_terminal_on_the_demo_mac(self):
         # The review path needs no Mac: the demo account is already paired with a demo Mac
         # (Aziz, 2026-12-04), whose terminal answers typed commands and whose browser tab opens a page.
@@ -267,15 +366,18 @@ class NotesTests(FakeAscCase):
         self.assertNotIn("Chief named", block)
         self.assertNotIn("replaces the earlier", self.TEMPLATE)
 
+    @_fork_case("NotesTests")
     def test_render_refuses_a_placeholder_with_no_source(self):
         with self.assertRaises(pkg.PackageError) as raised:
             pkg.render_notes(self.TEMPLATE + "\n{{REVIEW_MAC_HOST}}\n", self.DETAIL, LIVE_ENV)
         self.assertIn("REVIEW_MAC_HOST", str(raised.exception))
 
+    @_fork_case("NotesTests")
     def test_a_placeholder_only_in_a_comment_line_needs_no_value(self):
         notes = pkg.render_notes("## {{REVIEW_MAC_HOST}}\nHello\n", self.DETAIL, LIVE_ENV)
         self.assertEqual(notes, "Hello\n")
 
+    @_fork_case("NotesTests")
     def test_sync_writes_once_then_is_a_no_op(self):
         fake = self.start(notes="old notes with a Tailscale fallback")
         api = pkg.Api()
@@ -285,6 +387,7 @@ class NotesTests(FakeAscCase):
         self.assertFalse(pkg.sync_notes(api, APP, VERSION, pkg.DEFAULT_NOTES_TEMPLATE, dry_run=False))
         self.assertEqual(len(self.writes(fake, "PATCH")), 1)
 
+    @_fork_case("NotesTests")
     def test_sync_without_review_information_writes_nothing(self):
         fake = self.start(notes="old notes", detail={"demoAccountName": "", "contactEmail": "c@example.com",
                                                      "contactPhone": "1", "notes": "old notes"})
@@ -293,6 +396,7 @@ class NotesTests(FakeAscCase):
         self.assertEqual(self.writes(fake, "PATCH"), [])
         self.assertEqual(fake.detail["notes"], "old notes")
 
+    @_fork_case("NotesTests")
     def test_dry_run_reports_without_writing(self):
         fake = self.start(notes="old notes")
         self.assertTrue(pkg.sync_notes(pkg.Api(), APP, VERSION, pkg.DEFAULT_NOTES_TEMPLATE, dry_run=True))
@@ -300,35 +404,46 @@ class NotesTests(FakeAscCase):
 
 
 class ListingTests(FakeAscCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is ListingTests:
+            _ensure_fork_pool()
+
     def sync(self, dry_run=False):
         return pkg.sync_listing(pkg.Api(), APP, VERSION, LISTING, dry_run=dry_run)
 
+    @_fork_case("ListingTests")
     def test_the_listing_in_git_uses_the_support_page(self):
         self.assertEqual(LISTING["supportUrl"], SUPPORT)
 
+    @_fork_case("ListingTests")
     def test_every_store_locale_in_git_uses_the_support_page(self):
         paths = sorted((pkg.VERSION_METADATA_DIR / VERSION).glob("*.json"))
         self.assertEqual(len(paths), len(listing_text.PRODUCTION_LOCALES))
         for path in paths:
             self.assertEqual(json.loads(path.read_text(encoding="utf-8")).get("supportUrl"), SUPPORT, path)
 
+    @_fork_case("ListingTests")
     def test_a_locale_on_the_home_page_is_rewritten_and_read_back(self):
         fake = self.start(locales={"en-US": SUPPORT, "ja": "https://cmux.com", "de-DE": None})
         self.assertEqual(self.sync(), [])
         self.assertEqual(set(fake.locales.values()), {SUPPORT})
         self.assertEqual(len(self.writes(fake, "PATCH")), 2)
 
+    @_fork_case("ListingTests")
     def test_matching_locales_make_no_write(self):
         fake = self.start(locales={"en-US": SUPPORT, "fr-FR": SUPPORT})
         self.assertEqual(self.sync(), [])
         self.assertEqual(self.writes(fake, "PATCH"), [])
 
+    @_fork_case("ListingTests")
     def test_a_locale_that_keeps_the_wrong_url_fails(self):
         self.start(locales={"en-US": SUPPORT, "ko": "https://cmux.com"}, sticky={"ko"})
         wrong = self.sync()
         self.assertEqual(len(wrong), 1)
         self.assertIn("ko", wrong[0])
 
+    @_fork_case("ListingTests")
     def test_dry_run_reports_without_writing(self):
         fake = self.start(locales={"en-US": "https://cmux.com"})
         self.assertEqual(len(self.sync(dry_run=True)), 1)
@@ -336,6 +451,12 @@ class ListingTests(FakeAscCase):
 
 
 class ApiTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is ApiTests:
+            _ensure_fork_pool()
+
+    @_fork_case("ApiTests")
     def test_a_test_base_url_off_loopback_is_refused(self):
         old = os.environ.get("CMUX_ASC_API_BASE_URL")
         os.environ["CMUX_ASC_API_BASE_URL"] = "https://example.com"
@@ -344,6 +465,7 @@ class ApiTests(unittest.TestCase):
         with self.assertRaises(pkg.PackageError):
             pkg.Api()
 
+    @_fork_case("ApiTests")
     def test_a_missing_key_names_what_to_set(self):
         names = ("ASC_API_KEY_ID", "ASC_KEY_ID", "ASC_API_ISSUER_ID", "ASC_ISSUER_ID", "ASC_API_KEY_PATH",
                  "ASC_PRIVATE_KEY_PATH", "ASC_API_KEY_P8_BASE64")
@@ -353,6 +475,7 @@ class ApiTests(unittest.TestCase):
             pkg.asc_token()
         self.assertIn("ASC_API_KEY_ID", str(raised.exception))
 
+    @_fork_case("ApiTests")
     def test_der_signatures_become_raw_r_and_s(self):
         der = bytes([0x30, 0x08, 0x02, 0x02, 0x00, 0x81, 0x02, 0x02, 0x01, 0x02])
         raw = pkg._der_to_raw(der)
@@ -360,10 +483,12 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(raw[31], 0x81)
         self.assertEqual(raw[62:], b"\x01\x02")
 
+    @_fork_case("ApiTests")
     def test_the_default_version_is_project_yml_marketing_version(self):
         text = (ROOT / "cmux-next-ios/project.yml").read_text(encoding="utf-8")
         self.assertIn(f"MARKETING_VERSION: {VERSION}", text)
 
+    @_fork_case("ApiTests")
     def test_the_appstore_configuration_version_wins_over_the_base_one(self):
         with tempfile.TemporaryDirectory() as tmp:
             yml = Path(tmp) / "project.yml"
@@ -376,6 +501,7 @@ class ApiTests(unittest.TestCase):
                            "    AppStore:\n      CMUX_MOBILE_APP_BUNDLE_ID: com.cmux.app\n", encoding="utf-8")
             self.assertEqual(pkg.marketing_version(yml), "1.2.0")
 
+    @_fork_case("ApiTests")
     def test_cmux_internal_reads_the_testflight_configurations_version(self):
         # cmux INTERNAL (app 6791408425) ships the TestFlight configuration:
         # --config TestFlight reads its version, never the AppStore one.
@@ -396,13 +522,21 @@ class InternalNotesTests(FakeAscCase):
     """cmux INTERNAL (dev.cmux.app.internal, --config TestFlight) has no
     subscriptions: its plans screen is read-only, so its notes promise none."""
 
+    @classmethod
+    def setUpClass(cls):
+        if cls is InternalNotesTests:
+            _ensure_fork_pool()
+
+
     TEMPLATE = pkg.NOTES_TEMPLATES["TestFlight"].read_text(encoding="utf-8")
     DETAIL = NotesTests.DETAIL
 
+    @_fork_case("InternalNotesTests")
     def test_each_record_gets_its_own_template(self):
         self.assertEqual(pkg.NOTES_TEMPLATES["AppStore"], pkg.DEFAULT_NOTES_TEMPLATE)
         self.assertEqual(pkg.NOTES_TEMPLATES["TestFlight"].name, "review-notes-asc-internal.txt")
 
+    @_fork_case("InternalNotesTests")
     def test_the_notes_promise_no_purchase(self):
         # Billing is off in every build (BillingGate): no Plan row to name either.
         notes = pkg.render_notes(self.TEMPLATE, self.DETAIL, LIVE_ENV)
@@ -412,18 +546,34 @@ class InternalNotesTests(FakeAscCase):
         self.assertIn("Launch cmux INTERNAL", notes)
         self.assertLessEqual(len(notes), pkg.NOTES_LIMIT)
 
-    def test_everything_else_matches_the_app_store_notes(self):
-        # Only the App Store record carries the account-deletion screen recording (an App Review
-        # attachment on cmux 1.0.0, 2026-12-05), so only its notes say one is attached.
-        def body(text: str) -> str:
-            text = pkg.TEMPLATE_COMMENT.sub("", text).replace("Launch cmux INTERNAL", "Launch cmux")
-            text = text.replace(" A screen recording of the whole flow is attached.", "")
-            # Only the App Store notes say which agent Chief runs (Aziz, 2026-12-05): INTERNAL, with its own
-            # lines, has no room for it under App Store Connect's 4,000 characters. Every other line is the same.
-            text = text.replace(" Chief runs on the user's own Mac and uses the AI coding agent the user has set up there, by default their own signed-in Claude Code or Codex. The iPhone app contacts no AI model and holds no AI key.", "")
-            return re.sub(r"\n(In-app purchases|Purchases):\n(- [^\n]*\n)+\n?", "\n", text)
-        self.assertEqual(body(self.TEMPLATE), body(NotesTests.TEMPLATE))
+    @_fork_case("InternalNotesTests")
+    def test_records_keep_the_same_sign_in_and_deletion_steps(self):
+        # The App Store build offers a diagnostics choice that INTERNAL does not.
+        # Compare the shared reviewer instructions after rendering both templates.
+        public = NotesTests().rendered()
+        internal = pkg.render_notes(self.TEMPLATE, self.DETAIL, LIVE_ENV).replace("Launch cmux INTERNAL", "Launch cmux")
+        for start in ("Sign in (", "Account deletion (", "Contact during review:"):
+            with self.subTest(section=start):
+                def section(notes):
+                    return notes[notes.index(start):].split("\n\n", 1)[0].strip()
+                self.assertEqual(section(public), section(internal))
 
+    # test-category: guard why=reviewers need the public sharing control and current demo path
+    @_fork_case("InternalNotesTests")
+    def test_app_store_instructions_show_the_sharing_control_only_on_the_public_record(self):
+        public = NotesTests().rendered()
+        internal = pkg.render_notes(self.TEMPLATE, self.DETAIL, LIVE_ENV)
+        self.assertNotIn('"Share diagnostics"', internal)
+        self.assertIn('"Share diagnostics"', public)
+        self.assertIn("https://cmux.com/privacy-policy", public)
+        self.assertNotIn("What changed for submission", public)
+        self.assertNotIn("screen recording of the whole flow is attached", public)
+        for notes in (public, internal):
+            path = notes.split("Review path (no Mac needed):", 1)[1].split("\n\n", 1)[0]
+            for step in ('"Workspaces"', "git status", '"Tabs"', '"Chief"'):
+                self.assertIn(step, path)
+
+    @_fork_case("InternalNotesTests")
     def test_every_quoted_label_is_a_string_the_app_shows(self):
         strings = listing_text.app_strings()
         for label in re.findall(r'"([^"\n]+)"', pkg.TEMPLATE_COMMENT.sub("", self.TEMPLATE)):
@@ -431,6 +581,7 @@ class InternalNotesTests(FakeAscCase):
                 with self.subTest(label=label):
                     self.assertIn(label, strings)
 
+    @_fork_case("InternalNotesTests")
     def test_config_testflight_writes_the_internal_notes(self):
         fake = self.start(notes="old notes")
         self.assertEqual(pkg.main(["--app", APP, "--config", "TestFlight", "sync-notes", "--version", VERSION]), 0)
@@ -443,6 +594,13 @@ class InternalNotesTests(FakeAscCase):
 class CheckoutTests(unittest.TestCase):
     """A workflow on another branch runs the script from a feat-cmux-next checkout at any path."""
 
+    @classmethod
+    def setUpClass(cls):
+        if cls is CheckoutTests:
+            _ensure_fork_pool()
+
+
+    @_fork_case("CheckoutTests")
     def test_runs_from_a_copied_checkout_in_another_directory(self):
         fake = FakeAsc(locales={"en-US": SUPPORT, "it": "https://cmux.com"})
         self.addCleanup(fake.close)
@@ -501,7 +659,7 @@ class FakeReviewServices:
 
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.005}, daemon=True).start()
 
     def close(self):
         self.server.shutdown()
@@ -531,6 +689,12 @@ class PreflightTests(unittest.TestCase):
     answers are the recorded ones. 2026-12-05: a reviewer's Delete Account must not leave the next
     review without a demo account (T3 Code audit, precaution 3)."""
 
+    @classmethod
+    def setUpClass(cls):
+        if cls is PreflightTests:
+            _ensure_fork_pool()
+
+
     def run_preflight(self, fake: FakeReviewServices, *args: str) -> tuple[int, dict, str]:
         env = {k: v for k, v in os.environ.items() if not k.startswith("ASC_")}
         env.update({"CMUX_ASC_API_BASE_URL": fake.url, "CMUX_ASC_TEST_TOKEN": "test-token",
@@ -551,6 +715,7 @@ class PreflightTests(unittest.TestCase):
     def codes(self, body: dict) -> list[tuple[str, str]]:
         return [(i["code"], i["severity"]) for i in body.get("issues", [])]
 
+    @_fork_case("PreflightTests")
     def test_the_named_demo_account_signs_in_and_the_answers_match(self):
         fake = self.fake()
         code, body, err = self.run_preflight(fake)
@@ -566,6 +731,7 @@ class PreflightTests(unittest.TestCase):
         # Read-only in App Store Connect: nothing but GETs went there.
         self.assertEqual({r[0] for r in fake.requests}, {"GET", "POST"})
 
+    @_fork_case("PreflightTests")
     def test_a_demo_account_that_no_longer_signs_in_blocks(self):
         # Sign-up closed and the account deleted: production sends no code, so the reviewer is stuck.
         fake = self.fake(stack=(400, {"code": "SIGN_UP_NOT_ENABLED", "error": "echoed cmux-rev-0e6ba145@mailinator.com"}))
@@ -576,6 +742,7 @@ class PreflightTests(unittest.TestCase):
         self.assertIn("HTTP 400 (SIGN_UP_NOT_ENABLED)", message)
         self.assertNotIn("echoed", message)
 
+    @_fork_case("PreflightTests")
     def test_a_demo_account_the_app_does_not_know_blocks_before_any_code(self):
         fake = self.fake(demo="someone-else@mailinator.com")
         code, body, _ = self.run_preflight(fake)
@@ -585,6 +752,7 @@ class PreflightTests(unittest.TestCase):
         fake = self.fake(required=False)
         self.assertEqual(self.codes(self.run_preflight(fake)[1]), [("review.demo_account.missing", "error")])
 
+    @_fork_case("PreflightTests")
     def test_no_code_while_a_reviewer_may_be_signing_in_or_when_asked_not_to(self):
         # A new code would be the newest email in the inbox the notes send the reviewer to.
         for state in ("WAITING_FOR_REVIEW", "IN_REVIEW"):
@@ -597,6 +765,7 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual((code, self.codes(body)), (0, [("review.demo_account.sign_in", "info")]))
         self.assertEqual(fake.sign_in_codes(), [])
 
+    @_fork_case("PreflightTests")
     def test_age_rating_answers_that_differ_from_the_record_block(self):
         answers = json.loads((ROOT / "cmux-next-ios/AppStoreReview/age-rating.json").read_text())["answers"]
         fake = self.fake(answers=dict(answers, unrestrictedWebAccess=False, newQuestion=True))
@@ -605,6 +774,7 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual(self.codes(body), [("age_rating.unrecorded", "error"), ("age_rating.mismatch", "error")])
         self.assertIn("unrestrictedWebAccess=False", body["issues"][1]["message"])
 
+    @_fork_case("PreflightTests")
     def test_the_report_blocks_on_the_preflight_and_names_the_guidelines(self):
         import app_review_gate as gate
         with tempfile.TemporaryDirectory() as tmp:
@@ -618,6 +788,7 @@ class PreflightTests(unittest.TestCase):
                                  ("asc.age_rating.mismatch", "2.3.6", "blocker"),
                                  ("asc.review.demo_account.sign_in", "2.1", "info")])
 
+    @_fork_case("PreflightTests")
     def test_the_sign_in_constants_are_the_app_store_builds(self):
         auth = (ROOT / "Packages/Shared/CmuxAuthRuntime/Sources/CmuxAuthRuntime/Coordinator/AuthConfig.swift").read_text()
         self.assertIn(f'productionProjectId = "{pkg.STACK_PRODUCTION_PROJECT_ID}"', auth)
@@ -625,6 +796,7 @@ class PreflightTests(unittest.TestCase):
         self.assertIn(f'config.magicLinkCallbackURL == "{pkg.STACK_CALLBACK_URL}"', config_tests)
         self.assertEqual(pkg.app_demo_account(ROOT), "cmux-rev-0e6ba145@mailinator.com")
 
+    @_fork_case("PreflightTests")
     def test_a_stack_base_off_loopback_is_refused(self):
         old = os.environ.get("CMUX_STACK_API_BASE_URL")
         os.environ["CMUX_STACK_API_BASE_URL"] = "https://example.com"
@@ -636,6 +808,9 @@ class PreflightTests(unittest.TestCase):
                 os.environ.pop("CMUX_STACK_API_BASE_URL", None)
             else:
                 os.environ["CMUX_STACK_API_BASE_URL"] = old
+
+
+_FORK_CLASSES.update({"NotesTests": NotesTests, "ListingTests": ListingTests, "ApiTests": ApiTests, "InternalNotesTests": InternalNotesTests, "CheckoutTests": CheckoutTests, "PreflightTests": PreflightTests})
 
 
 if __name__ == "__main__":

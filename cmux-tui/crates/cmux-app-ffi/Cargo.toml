@@ -2,10 +2,11 @@
 name = "cmux-app-ffi"
 version = "0.1.0"
 edition = "2024"
+autotests = false
 rust-version = "1.91"
 license = "GPL-3.0-or-later"
 publish = false
-description = "The one Rust static library the cmux macOS app links: the C ABIs of the remote desktop core, the sidebar layout reducer, the palette ranker, cmux-motion, the agent pane policy, the action catalog, the daemon connection rules, the daemon launch rules, the staged-update pre-warm record, the app health model, the launch images, the pane pictures schedule, the chat markdown parser, the Screenshots pane rules, the cmux SDK daemon client, the agent list client, the Chrome cookie sync, live wallpapers, the background ready copy's decisions and the screen stream's protocol and policy"
+description = "The one Rust static library the cmux macOS app links: the C ABIs of the remote desktop core, the sidebar layout reducer, the palette ranker, cmux-motion, the agent pane policy, the action catalog, the daemon connection rules, the daemon launch rules, the staged-update pre-warm record, the app health model, the launch images, the pane pictures schedule, the chat markdown parser, the Screenshots pane rules, the cmux SDK daemon client, the agent list client, the Chrome cookie sync, live wallpapers, the background ready copy's decisions, the screen stream's protocol and policy and a bare launch's held message box"
 
 # The workspace of the app's C ABIs, with one Cargo.lock for all four: this
 # crate and the FFI crates it links, which name it in `package.workspace`.
@@ -14,7 +15,7 @@ description = "The one Rust static library the cmux macOS app links: the C ABIs 
 # dependency change in a crate they share needs one lock edit, not one per FFI
 # crate (#40883, #40898).
 [workspace]
-members = ["../cmux-background-ready", "../cmux-launch-record", "../cmux-launch-shell", "../cmux-layout-cache","../cmux-layout-reducer-ffi", "../cmux-rd-ffi", "../cmux-sdk-ffi"]
+members = ["../cmux-background-ready", "../cmux-launch-draft", "../cmux-launch-record", "../cmux-launch-shell", "../cmux-layout-cache","../cmux-layout-reducer-ffi", "../cmux-rd-ffi", "../cmux-sdk-ffi"]
 
 [lib]
 crate-type = ["staticlib"]
@@ -73,6 +74,8 @@ cmux-motion = { path = "../cmux-motion", default-features = false }
 # the app's connect, call, command and subscribe (include/cmux_sdk_ffi.h).
 cmux-sdk-ffi = { path = "../cmux-sdk-ffi" }
 cmux-launch-record = { path = "../cmux-launch-record" }
+# A bare launch's held message box (cmux-launch-draft src/ffi.rs: hold, resolve, cancel, the quit save).
+cmux-launch-draft = { path = "../cmux-launch-draft" }
 # The idle pass over leftover Chromium code-sign clones (src/sign_clone_sweep.rs).
 cmux-sign-clone-sweep = { path = "../cmux-sign-clone-sweep" }
 # Live wallpapers (src/wallpaper.rs, include/cmux_wallpaper_ffi.h): the program check
@@ -99,6 +102,9 @@ sha2 = "0.10"
 # src/updater/web_updates.rs).
 cmux-rollout = { path = "../cmux-rollout" }
 libc = "0.2"
+# The DEV build mark's build time in the app's time zone (src/dev_build_mark.rs).
+chrono = "0.4"
+chrono-tz = "0.10"
 # Text caps count grapheme clusters, as Swift does (src/system_calendar.rs).
 unicode-segmentation = "1"
 # The background ready copy's decisions (app.backgroundReady): the quit, the hidden plan, the login item, the
@@ -126,6 +132,11 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+# strip = false: this glob outranks build-override, and its debug = false makes cargo
+# strip debuginfo from proc-macro and build-script dylibs, which macOS 27 refuses
+# (E0463, rust-lang/rust#157750). Dependencies are rlibs: nothing shipped changes.
+strip = false
+codegen-units = 16
 
 [profile.release]
 # Size first, like the cmux-tui workspace: the FFI doubled 23 -> 44 MB in two
@@ -172,4 +183,18 @@ opt-level = 3
 opt-level = 3
 
 [profile.release.build-override]
+strip = false
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+
+# Unify external dependency flags across local dev, fill-kache, PR, nightly, RC, and Release:
+# external crates carry no DWARF line tables (keeping workspace symbolication intact) and pin
+# dev codegen-units = 16 so CARGO_INCREMENTAL=0 vs 1 never splits kache/sccache keys.
+[profile.release.package."*"]
+debug = false
+# strip = false: this glob outranks build-override, and its debug = false makes cargo
+# strip debuginfo from proc-macro and build-script dylibs, which macOS 27 refuses
+# (E0463, rust-lang/rust#157750). Dependencies are rlibs: nothing shipped changes.
 strip = false

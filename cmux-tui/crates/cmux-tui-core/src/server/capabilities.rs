@@ -10,6 +10,12 @@ use crate::server::agent_transfer::MuxAgentTransferExt;
 use crate::server::agent_transfer::agent_update::MuxAgentUpdateExt;
 use crate::server::page_listener::MuxPageListenerExt;
 
+/// The name a frontend's sidebar row shows for a workspace (its resolved auto-name: the front
+/// tab's chat, page or terminal title while the workspace keeps its default name):
+/// `set-workspace-label` and the `label` workspace field (mux/workspace_label.rs). In memory
+/// only; other clients (the iPhone app) show it as the workspace's name.
+pub const WORKSPACE_LABEL_CAPABILITY: &str = "workspace-label-v1";
+
 /// `tab.create_browser` takes `after`: a tab of the target pane the new tab goes right after
 /// (mux/browser_tab_create.rs). The CLI sends it only to a daemon that says so.
 pub const TAB_CREATE_BROWSER_AFTER_CAPABILITY: &str = "tab-create-browser-after-v1";
@@ -215,6 +221,8 @@ pub(super) fn identify_capabilities(mux: &Mux) -> Vec<&'static str> {
 pub(super) fn always_identified() -> Vec<&'static str> {
     let mut capabilities = advertised_capabilities(cfg!(unix));
     capabilities.push("machine-identity-v1");
+    capabilities.push(cmd_server::describe_api::API_DESCRIBE_CAPABILITY);
+    capabilities.push(cmd_server::api_list::API_LIST_CAPABILITY);
     // Receipts can outlive the acpmux configuration that prepared them.
     #[cfg(unix)]
     capabilities.push(agent_cli_job::CAPABILITY);
@@ -339,6 +347,7 @@ pub(super) fn advertised_capabilities(
         crate::LAYOUT_REVISION_FENCE_CAPABILITY,
         creating_input::TERMINAL_INPUT_WHILE_CREATING_CAPABILITY,
         creating_input::CREATING_INPUT_CANCEL_CAPABILITY,
+        cmd_terminal_io::SEND_INPUT_ID_CAPABILITY,
         cmd_terminal_io::SEND_EXPECT_FOREGROUND_CAPABILITY,
         cmd_terminal_io::SEND_EXPECT_AGENT_CAPABILITY,
         cmd_terminal_io::SEND_TYPED_SUBMIT_CAPABILITY,
@@ -431,6 +440,7 @@ pub(super) fn advertised_capabilities(
         AGENT_PRESENCE_CAPABILITY,
         WORKSPACE_PIN_CAPABILITY,
         WORKSPACE_KEEP_AWAKE_CAPABILITY,
+        WORKSPACE_LABEL_CAPABILITY,
         NOTIFICATION_MARK_UNREAD_CAPABILITY,
         TAB_MARK_UNREAD_CAPABILITY,
         TAB_ATTENTION_CAPABILITY,
@@ -462,6 +472,7 @@ pub(super) fn advertised_capabilities(
         SAVED_TAB_GROUPS_CAPABILITY,
         TERMINAL_ENV_CAPABILITY,
         LOOPBACK_FORWARD_CAPABILITY,
+        loopback_forward::REMOTE_EGRESS_CAPABILITY,
         SESSION_IDENTITY_CAPABILITY,
         PROFILES_CAPABILITY,
         personal::SESSION_ICON_CAPABILITY,
@@ -485,6 +496,9 @@ pub(super) fn advertised_capabilities(
         SCREEN_DEVICE_IDENTITY_CAPABILITY,
         AGENT_PRESENCE_REPLAY_CAPABILITY,
         TREE_SELECTION_DELTAS_CAPABILITY,
+        cmd_subscribe::SIDEBAR_DOC_DELTAS_CAPABILITY,
+        cmd_subscribe::PERSONAL_DELTAS_CAPABILITY,
+        personal::LIST_PERSONAL_KNOWN_CAPABILITY,
         conversations::CONVERSATION_THREADS_CAPABILITY,
         conversations::CONVERSATION_THREAD_READ_CAPABILITY,
         conversations::CONVERSATION_TREE_CAPABILITY,
@@ -521,6 +535,12 @@ pub(super) fn advertised_capabilities(
         LIST_WORKSPACES_KNOWN_CAPABILITY,
         LIST_WORKSPACES_LIMIT_CAPABILITY,
         LIST_WORKSPACES_PAGE_CAPABILITY,
+        LIST_WORKSPACES_OMIT_EMPTY_CAPABILITY,
+        LIST_WORKSPACES_SLIM_CAPABILITY,
+        LIST_WORKSPACES_SLIM_V2_CAPABILITY,
+        TERMINAL_BY_TAB_CAPABILITY,
+        LIST_WORKSPACES_HAVE_CAPABILITY,
+        LIST_WORKSPACES_SNAPSHOT_CAPABILITY,
         WORKSPACE_LIST_DELTA_CAPABILITY,
         STATE_RESOURCES_CAPABILITY,
         WINDOW_RECORDS_CAPABILITY,

@@ -1,5 +1,6 @@
 #if os(iOS)
 import AVFoundation
+import CmuxStreamingVideo
 import ImageIO
 import QuickLookThumbnailing
 import SwiftUI
@@ -96,7 +97,8 @@ enum ArtifactThumbnail: Equatable, @unchecked Sendable {
     }
 
     private static func videoFrame(_ url: URL) async -> UIImage? {
-        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+        // A streamed video reads only its index and the frame's bytes.
+        let generator = AVAssetImageGenerator(asset: StreamingVideo.asset(for: url))
         generator.appliesPreferredTrackTransform = true
         generator.maximumSize = pixelSize
         guard let image = try? await generator.image(at: CMTime(seconds: 0.5, preferredTimescale: 600)).image else { return nil }
@@ -269,6 +271,8 @@ extension ArtifactMemo where Value == ArtifactThumbnail {
 public enum ArtifactThumbnailCacheLifecycle {
     public static func clearForSignOut() {
         ArtifactThumbnail.cache.clear()
+        // Files kept from the signed-out account's Macs go with its thumbnails.
+        PreviewCopyCache.shared.clear()
     }
 }
 #endif

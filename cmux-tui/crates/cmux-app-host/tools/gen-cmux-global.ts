@@ -88,6 +88,7 @@ const CLOUD_API_CALLS = [
   "cloud.owner.slack",
   "cloud.owner.slack_awake",
   "cloud.owner.account",
+  "cloud.owner.flags",
   "cloud.owner.op",
   "cloud.owner.turn_checkpoint",
   "cloud.owner.turn_rewind",
@@ -119,8 +120,8 @@ const CLOUD_API_CALLS = [
   "cloud.vm.tunnel_rotate_key",
 ]
 
-/** Ops no app may call, whatever their risk (cloud.machine.link_token mints dial tokens). */
-export const NEVER_OPS = new Set(["cloud.machine.link_token", ...CLOUD_API_CALLS])
+/** Ops no app may call, whatever their risk (cloud.machine.link_token mints dial tokens; closed.lookup is the cmux app's own, for a helper's tabs). */
+export const NEVER_OPS = new Set(["cloud.machine.link_token", "closed.lookup", ...CLOUD_API_CALLS])
 
 const readJSON = (p: string) => JSON.parse(readFileSync(join(repo, p), "utf8"))
 
@@ -814,8 +815,10 @@ declare function radialGradient(colors: readonly string[]): CmuxGradient
 if (import.meta.main) {
   const files = generate()
   const check = process.argv.includes("--check")
+  const mergedIndexOnly = process.argv.includes("--write-merged-index")
   let stale = false
   for (const [name, content] of Object.entries(files)) {
+    if (mergedIndexOnly && name !== `${MERGED_DIR}/index.json`) continue
     const path = join(outDir, name)
     const current = existsSync(path) ? readFileSync(path, "utf8") : ""
     if (current === content) continue

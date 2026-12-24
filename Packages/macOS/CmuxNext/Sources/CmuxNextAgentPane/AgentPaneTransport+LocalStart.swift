@@ -5,7 +5,7 @@ extension AgentPaneTransport {
     /// un-gestured local `session/new` must never enter without an explicit gesture or workspace root.
     /// Includes parent folders `Library` and `.config` so starting in a parent cannot promote
     /// sensitive descendants (`Library/Keychains`, `.config/cmux`, `.config/gh`, etc.) into roots.
-    private nonisolated static let sensitiveHomeSubfolders: [String] = [
+    nonisolated static let sensitiveHomeSubfolders: [String] = [
         "Library", ".config",
         ".ssh", ".gnupg", ".aws", ".kube", ".azure", ".docker",
         ".acpmux", ".cmux", ".claude", ".codex",
@@ -29,11 +29,12 @@ extension AgentPaneTransport {
 
     /// Whether `canonicalPath` equals or lies inside one of ``sensitiveHomeSubfolders`` under `home`.
     nonisolated static func isSensitiveHomeFolder(_ canonicalPath: String, home: String?) -> Bool {
-        guard let home, let canonicalHome = AcpmuxPathPolicy.canonical(home) else { return false }
+        // Account folders, answered from memory on the main actor (#79960).
+        guard let home, let canonicalHome = AcpmuxPathPolicy.stableCanonical(home) else { return false }
         for relative in sensitiveHomeSubfolders {
             let blocked = canonicalHome + "/" + relative
             if AcpmuxPathPolicy.contains(root: blocked, path: canonicalPath) { return true }
-            if let canonicalBlocked = AcpmuxPathPolicy.canonical(blocked),
+            if let canonicalBlocked = AcpmuxPathPolicy.stableCanonical(blocked),
                AcpmuxPathPolicy.contains(root: canonicalBlocked, path: canonicalPath) {
                 return true
             }

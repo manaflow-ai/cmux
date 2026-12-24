@@ -166,8 +166,9 @@ impl Entry {
     /// Whether its cell is drawn blank: deleted by the user, not yet by the remote.
     fn is_blanked(&self) -> bool {
         self.is_glyph()
+            && self.is_displayed
             && !self.is_hidden
-            && (self.is_masked || (self.is_retracted && self.is_displayed))
+            && (self.is_masked || self.is_retracted)
     }
 
     /// Whether the overlay covers its cell at all.
@@ -229,7 +230,7 @@ pub struct TerminalPredictionEngine {
     /// Cells the cursor moved back over, nearest first. Until the remote
     /// printed them again, drawn offsets are measured from where the cursor
     /// will be once it has.
-    rewound: Vec<u8>,
+    rewound: std::collections::VecDeque<u8>,
     /// Set when output removed blanks from the overlay. The frame on screen was
     /// built before that output, so the host keeps the overlay where it is
     /// until the next presented frame (or `confirmation_hold`).
@@ -248,7 +249,7 @@ pub struct TerminalPredictionEngine {
     /// Printable keys sent untracked, with when: each one's echo may still be
     /// on its way for a settle period. Output matching the next tracked key
     /// is ambiguous while a key with its byte is here.
-    untracked_bytes: Vec<(u8, Duration)>,
+    untracked_bytes: std::collections::VecDeque<(u8, Duration)>,
     /// Until when output may come from a key whose effect is not modelled
     /// (Return, an editing key, a lost read): it can print anything.
     opaque_echo_until: Option<Duration>,
@@ -261,7 +262,7 @@ pub struct TerminalPredictionEngine {
     row: RowText,
     /// Rows the remote's line editor was seen echoing after, newest last:
     /// the shell's prompts.
-    known_prompts: Vec<Vec<u8>>,
+    known_prompts: std::collections::VecDeque<Vec<u8>>,
     /// The row as it stood when the first key of this line was typed, while
     /// it is not yet known to be a prompt.
     prompt_candidate: Option<Vec<u8>>,
@@ -296,18 +297,18 @@ impl TerminalPredictionEngine {
             has_observed_alternate_screen_switch: false,
             echo_streak: 0,
             line: Vec::new(),
-            rewound: Vec::new(),
+            rewound: std::collections::VecDeque::new(),
             layout_held_since: None,
             smoothed_echo_latency: None,
             recent_mispredictions: Vec::new(),
             suspended_until: None,
             untracked_echo_deadline: None,
             newest_untracked_keystroke: None,
-            untracked_bytes: Vec::new(),
+            untracked_bytes: std::collections::VecDeque::new(),
             opaque_echo_until: None,
             cancellable_key_at: None,
             row: RowText::new(),
-            known_prompts: Vec::new(),
+            known_prompts: std::collections::VecDeque::new(),
             prompt_candidate: None,
             newest_key_is_unmodelled: false,
             full_screen: FullScreenEcho::new(),
@@ -459,17 +460,6 @@ impl TerminalPredictionEngine {
         self.configuration.predict_in_full_screen_apps = on;
         self.full_screen = FullScreenEcho::new();
         drew
-    }
-
-    /// Seeds whether a full-screen application already owns the screen (the
-    /// host reads the terminal's mode before the first keystroke). Ignored once
-    /// a switch was seen in output, which may be newer than the read.
-    pub fn seed_alternate_screen(&mut self, is_active: bool) {
-        if !self.has_observed_alternate_screen_switch {
-            self.is_alternate_screen = is_active;
-            // The scanner's cursor saves are per screen; this is the screen.
-            self.scanner.seed_screen(is_active);
-        }
     }
 
     // Input
@@ -648,6 +638,7 @@ impl TerminalPredictionEngine {
         for entry in &mut self.entries {
             if entry.standing == Standing::Speculative
                 && entry.is_glyph()
+                && entry.is_displayed
                 && !entry.is_retracted
                 && !entry.is_masked
             {
@@ -718,27 +709,6 @@ impl TerminalPredictionEngine {
             }
         }
         changed || (moved_cursor && self.any_on_screen())
-    }
-
-    /// Output inside a full-screen application: the cursor model settles each
-    /// predicted cell. The main scanner still reads it all for the mode
-    /// switches and concealment, with nothing of its own in flight.
-    fn observed_full_screen_output(&mut self, bytes: &[u8], now: Duration) -> bool {
-        let expired = self.expire_full_screen(now);
-        let drew = !self.full_screen.glyphs().is_empty();
-        let reconciled = self.full_screen.observe(bytes, now);
-        for sample in &reconciled.confirmed {
-            self.record_echo_latency(*sample);
-        }
-        if reconciled.mismatched && reconciled.withdrew_displayed {
-            self.count_misprediction(now);
-        }
-        self.skim(bytes, now);
-        if !self.is_alternate_screen {
-            // Left mid-chunk: what follows belongs to the primary screen.
-            self.full_screen.withdraw_all();
-        }
-        expired || drew || reconciled.withdrew_displayed || !self.full_screen.glyphs().is_empty()
     }
 
     fn expire_full_screen(&mut self, now: Duration) -> bool {
@@ -923,8 +893,7 @@ impl TerminalPredictionEngine {
             return self.withdraw_all(false, now, false);
         }
         let start = self.line.len() - count;
-        let moved: Vec<u8> = self.line.drain(start..).collect();
-        self.rewound.splice(0..0, moved);
+        self.line.drain(start..).rev().for_each(|byte| self.rewound.push_front(byte));
         self.any_on_screen()
     }
 
@@ -948,12 +917,12 @@ impl TerminalPredictionEngine {
     }
 
     fn consume_printable(&mut self, byte: u8, now: Duration) -> bool {
-        if let Some(&rewritten) = self.rewound.first() {
+        if let Some(&rewritten) = self.rewound.front() {
             if rewritten != byte {
                 // Not a rewrite of what it moved back over: a redraw.
                 return self.withdraw_all(false, now, false);
             }
-            self.rewound.remove(0);
+            self.rewound.pop_front();
             self.remember(byte);
             return self.any_on_screen();
         }
@@ -1213,9 +1182,9 @@ impl TerminalPredictionEngine {
         }
         let prompt = candidate.to_vec();
         if self.known_prompts.len() >= MAXIMUM_KNOWN_PROMPTS {
-            self.known_prompts.remove(0);
+            self.known_prompts.pop_front();
         }
-        self.known_prompts.push(prompt);
+        self.known_prompts.push_back(prompt);
     }
 
     /// The remote answered the newest key sent with a row that reads exactly
@@ -1371,9 +1340,9 @@ impl TerminalPredictionEngine {
         let settle = self.untracked_echo_settle();
         self.untracked_bytes.retain(|&(_, sent)| now < sent + settle);
         if self.untracked_bytes.len() >= 64 {
-            self.untracked_bytes.remove(0);
+            self.untracked_bytes.pop_front();
         }
-        self.untracked_bytes.push((byte, sent_at));
+        self.untracked_bytes.push_back((byte, sent_at));
     }
 
     /// A key whose effect is not modelled was sent or answered now.
@@ -1467,3 +1436,6 @@ impl TerminalPredictionEngine {
         self.hide_all(true, now) || stale_confirmation
     }
 }
+
+#[path = "engine_alt_screen.rs"]
+mod alt_screen;

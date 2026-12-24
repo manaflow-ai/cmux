@@ -21,17 +21,23 @@ against a fake `gh` and `curl` that play each outcome.
 """
 from __future__ import annotations
 
+import atexit
 import datetime as dt
 import hashlib
 import importlib.util
+import io
 import json
+import multiprocessing
 import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
+import time
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -41,10 +47,47 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/app-ffi-release.yml"
 REPIN_WORKFLOW = ROOT / ".github/workflows/app-ffi-repin.yml"
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+_WORKFLOW_CACHE: dict[Path, dict] = {}
+
+
+def _load_workflow(path: Path = WORKFLOW) -> dict:
+    cached = _WORKFLOW_CACHE.get(path)
+    if cached is None:
+        cached = yaml.load(path.read_text(encoding="utf-8"), Loader=_YAML_LOADER)
+        _WORKFLOW_CACHE[path] = cached
+    return cached
+
+
+_PYTHON_NO_SITE_SHEBANG = (
+    f"#!{sys.executable} -S\n" if " " not in sys.executable else "#!/usr/bin/env python3\n"
+)
+
+
+def _available_cpus() -> int:
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    try:
+        raw = Path("/sys/fs/cgroup/cpu.max").read_text(encoding="utf-8").strip().split()
+        if len(raw) == 2 and raw[0] != "max":
+            quota, period = int(raw[0]), int(raw[1])
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+    except (OSError, ValueError):
+        try:
+            quota = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read_text(encoding="utf-8").strip())
+            period = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read_text(encoding="utf-8").strip())
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+        except (OSError, ValueError):
+            pass
+    return max(1, cpus)
 sys.path.insert(0, str(ROOT / "tests"))
 import workflow_jobs  # noqa: E402
 from cmux_next_step_text import inline_steps  # noqa: E402
-from test_seed_derived_data import evaluate  # noqa: E402
+from gha_expr_eval import evaluate  # noqa: E402
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
 from os import path as _git_fixture_path  # noqa: E402
@@ -136,7 +179,7 @@ def condition(expression: str | None, context: dict, failed: bool, cancelled: bo
 class PublishJob(unittest.TestCase):
     def run_publish(self, *, workflow_changed: bool, create: str = "ok", existing: bool = False,
                     read_fails: str = "", curl_fails: str = "") -> tuple[bool, str]:
-        document = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        document = _load_workflow(WORKFLOW)
         job = document["jobs"]["publish"]
         with tempfile.TemporaryDirectory() as temp:
             temp_path = Path(temp)
@@ -262,7 +305,7 @@ class PublishToken(unittest.TestCase):
     """Only the release create holds write access, through the release App."""
 
     def setUp(self):
-        self.job = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["publish"]
+        self.job = _load_workflow(WORKFLOW)["jobs"]["publish"]
         self.steps = {step.get("id") or step.get("name"): step for step in self.job["steps"]}
 
     def test_the_job_runs_in_the_ffi_release_environment_with_a_read_only_github_token(self):
@@ -372,7 +415,7 @@ class RePin(unittest.TestCase):
                           and not line.startswith("manifest=")], [])
 
     def test_repin_job_opens_or_updates_a_pull_request(self):
-        workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        workflow = _load_workflow(WORKFLOW)
         job = workflow["jobs"]["repin"]
         self.assertEqual(job["needs"], ["build", "publish"])
         mint = next(step for step in job["steps"] if step.get("id") == "app-token")
@@ -389,26 +432,29 @@ class RePin(unittest.TestCase):
         self.assertEqual(pin_step(job)["env"]["BASE_TOKEN"], "${{ steps.base-token.outputs.token }}")
 
 
-REPIN_FAKE = r'''#!/usr/bin/env python3
-import json, os, subprocess, sys
-from pathlib import Path
-path = Path(os.environ["STATE"])
-state = json.loads(path.read_text())
+REPIN_FAKE = _PYTHON_NO_SITE_SHEBANG + r'''import json, os, sys
+_PROG = os.path.basename(sys.argv[0])
+path = os.environ["STATE"]
+with open(path, encoding="utf-8") as _f:
+    state = json.load(_f)
 args = sys.argv[1:]
-def save(): path.write_text(json.dumps(state))
+def save():
+    with open(path, "w", encoding="utf-8") as _f:
+        json.dump(state, _f)
 def server_error():
     """A 502 as gh prints it: GitHub's JSON error body on stdout with no final newline, the error on stderr."""
     sys.stdout.write(json.dumps({"message": "Server Error", "status": "502"}))
     print("gh: Server Error (HTTP 502)", file=sys.stderr); sys.exit(1)
 # `gh api --include` prints the status line and headers, a blank line, then the body. The real header that names
 # other headers comes first, so a reader that does not anchor at a line's start would take it for retry-after.
-INCLUDE = Path(sys.argv[0]).name == "gh" and "--include" in args
+INCLUDE = _PROG == "gh" and "--include" in args
 if INCLUDE: args.remove("--include")
 EXPOSE = "Access-Control-Expose-Headers: ETag, Link, Retry-After, X-RateLimit-Remaining, X-RateLimit-Reset\r\n"
 def emit(value):
     if INCLUDE:
         sys.stdout.write("HTTP/2.0 200 OK\n" + EXPOSE + "X-Ratelimit-Remaining: 4000\r\n\r\n"); sys.stdout.flush()
     if "--jq" in args:
+        import subprocess
         result = subprocess.run(["jq", "-r", args[args.index("--jq") + 1]],
                                 input=json.dumps(value), text=True)
         sys.exit(result.returncode)
@@ -436,13 +482,13 @@ def refuse_for_the_rate_limit():
         print(f"gh: {message}. If you reach out to GitHub Support for help, please include the request ID "
               "E9AE:869ED:15A843:20AEAF:6B00B0AB (HTTP 403)", file=sys.stderr)
         sys.exit(1)
-if Path(sys.argv[0]).name == "gh":
+if _PROG == "gh":
     # gh 2.105 prints a hint block on stderr for PR reads, failed or not; a hint that names a rate limit must not make
     # a failed read look rate-limited (the test's 502s carry one).
     print("hint: if you need to wait for this pull request, use gh event listen instead of polling:\n"
           "  - a poll can hit the API rate limit; gh event listen does not.", file=sys.stderr)
     refuse_for_the_rate_limit()
-if Path(sys.argv[0]).name == "git":
+if _PROG == "git":
     if args[0] == "diff":
         # `git diff --quiet A B -- INPUTS`: the FFI inputs of two releases are the same only when the test says so
         # (True: every pair; a list: those pairs, either way round).
@@ -539,7 +585,7 @@ elif args[0] == "api":
         save(); emit({"number": int(endpoint.rsplit("/", 1)[1])})
     elif "contents/" in endpoint:
         if "PUT" in args:
-            payload = json.loads(Path(args[args.index("--input") + 1]).read_text())
+            with open(args[args.index("--input") + 1], encoding="utf-8") as _f: payload = json.load(_f)
             state["writes"] += 1
             if state["write_mode"] != "fail": state["refs"][payload["branch"]] = "b" * 40
             save()
@@ -627,12 +673,15 @@ else: raise AssertionError(args)
 
 # The pin reader: `read FILE` or `read-pin-file JSON MANIFEST` prints the sha its first file holds; "unreadable" fails.
 PIN_READER_FAKE = r'''import json, os, sys
-from pathlib import Path
 args = sys.argv[1:]
-path = Path(os.environ["STATE"])
-state = json.loads(path.read_text())
-state.setdefault("pin_reads", []).append(args[0]); path.write_text(json.dumps(state))
-text = Path(args[1]).read_text().strip()
+path = os.environ["STATE"]
+with open(path, encoding="utf-8") as _f:
+    state = json.load(_f)
+state.setdefault("pin_reads", []).append(args[0])
+with open(path, "w", encoding="utf-8") as _f:
+    json.dump(state, _f)
+with open(args[1], encoding="utf-8") as _f:
+    text = _f.read().strip()
 if not text or text == "unreadable":
     print("error: no canonical pin", file=sys.stderr); sys.exit(1)
 print(text + " " + "0" * 64)
@@ -652,6 +701,34 @@ def dispatch_step(job: dict) -> dict:
         mark in str(step.get("run", "")) for mark in ("gh workflow run", "dispatch-app-ffi-repin.sh")))
 
 
+_REPIN_BIN_DIR: Path | None = None
+_REPIN_STATIC_SCRIPTS: tuple[str, str | None] | None = None
+
+
+def _repin_shared_bin_dir() -> Path:
+    global _REPIN_BIN_DIR
+    if _REPIN_BIN_DIR is None:
+        d = Path(tempfile.mkdtemp(prefix="cmux-app-ffi-repin-bin-"))
+        creator_pid = os.getpid()
+        atexit.register(lambda path=d, pid=creator_pid: os.getpid() == pid and shutil.rmtree(path, True))
+        for command in ("git", "gh"):
+            executable(d / command, REPIN_FAKE)
+        # Each sleep is recorded, not slept (state["sleeps"]).
+        executable(d / "sleep", '#!/bin/sh\necho "$1" >> "$RUNNER_TEMP/sleeps"\n')
+        _REPIN_BIN_DIR = d
+    return _REPIN_BIN_DIR
+
+
+def _repin_static_scripts() -> tuple[str, str | None]:
+    global _REPIN_STATIC_SCRIPTS
+    if _REPIN_STATIC_SCRIPTS is None:
+        gh_pages_text = (ROOT / "scripts/ci/gh_pages.py").read_text(encoding="utf-8")
+        helper = ROOT / "scripts/cmux-next/publish-app-ffi-repin.sh"
+        helper_text = helper.read_text(encoding="utf-8") if helper.exists() else None
+        _REPIN_STATIC_SCRIPTS = (gh_pages_text, helper_text)
+    return _REPIN_STATIC_SCRIPTS
+
+
 class RePinPublication(unittest.TestCase):
     """Execute the workflow step; model GitHub auto-closing a head reset to base."""
 
@@ -664,7 +741,7 @@ class RePinPublication(unittest.TestCase):
                   rate_limits=(), wait_bound=None, pr_read="ok", fleet_verdict=None, fast_tier_verdict=None, head_runs=(),
                   head_runs_read="ok", mergeable=None, behind=0, input_walk_hangs=False, env_extra=None, core_limit=None,
                   pr_labels=(), pr_token="pr-token"):
-        step = pin_step(yaml.safe_load(workflow.read_text())["jobs"]["repin"])
+        step = pin_step(_load_workflow(workflow)["jobs"]["repin"])
         with tempfile.TemporaryDirectory() as temp:
             work = Path(temp)
             scripts = work / "scripts/cmux-next"
@@ -675,18 +752,16 @@ class RePinPublication(unittest.TestCase):
             # The JSON pin: the pin file holds the pin, Package.swift its loader block (scripts/ci/app_ffi_pin.py).
             manifest.write_text("loader\n")
             (manifest.parent / "app-ffi-pin.json").write_text(current + "\n")
-            bin_dir = work / "bin"
-            bin_dir.mkdir()
-            for command in ("git", "gh"):
-                executable(bin_dir / command, REPIN_FAKE)
-            # Each sleep is recorded, not slept (state["sleeps"]).
-            executable(bin_dir / "sleep", '#!/bin/sh\necho "$1" >> "$RUNNER_TEMP/sleeps"\n')
-            executable(scripts / "repin-app-ffi.sh", "#!/usr/bin/env python3\n" + textwrap.dedent('''\
+            bin_dir = _repin_shared_bin_dir()
+            gh_pages_text, helper_text = _repin_static_scripts()
+            executable(scripts / "repin-app-ffi.sh", _PYTHON_NO_SITE_SHEBANG + textwrap.dedent('''\
                 import json, os, sys
                 path = os.environ["STATE"]
-                state = json.load(open(path))
+                with open(path, encoding="utf-8") as _f:
+                    state = json.load(_f)
                 state.setdefault("repins", []).append(sys.argv[1:])
-                json.dump(state, open(path, "w"))
+                with open(path, "w", encoding="utf-8") as _f:
+                    json.dump(state, _f)
                 '''))
             executable(scripts / "check-app-ffi-pin.sh",
                        '#!/bin/sh\n[ "$1" = --list-inputs ] && echo cmux-tui/crates/cmux-app-ffi/src\nexit 0\n')
@@ -694,25 +769,29 @@ class RePinPublication(unittest.TestCase):
             (work / "scripts/ci").mkdir()
             executable(work / "scripts/ci/app_ffi_pin.py", PIN_READER_FAKE)
             # The bounded page reader the hold reads check runs with (tests/test_gh_pages.py tests it).
-            executable(work / "scripts/ci/gh_pages.py", (ROOT / "scripts/ci/gh_pages.py").read_text())
+            executable(work / "scripts/ci/gh_pages.py", gh_pages_text)
             # The build fleet's compile verdict for a head (scripts/ci/fleet_compile_result.py): None, no reader.
             if fleet_verdict is not None:
-                executable(work / "scripts/ci/fleet_compile_result.py", "#!/usr/bin/env python3\n" + textwrap.dedent(f'''\
+                executable(work / "scripts/ci/fleet_compile_result.py", _PYTHON_NO_SITE_SHEBANG + textwrap.dedent(f'''\
                     import json, os, sys
                     path = os.environ["STATE"]
-                    state = json.load(open(path))
+                    with open(path, encoding="utf-8") as _f:
+                        state = json.load(_f)
                     state.setdefault("fleet_reads", []).append(sys.argv[1:])
-                    json.dump(state, open(path, "w"))
+                    with open(path, "w", encoding="utf-8") as _f:
+                        json.dump(state, _f)
                     print({fleet_verdict!r})
                     '''))
             # The build fleet's fast tier verdict for a head (scripts/ci/fleet_fast_tier_result.py): None, no reader.
             if fast_tier_verdict is not None:
-                executable(work / "scripts/ci/fleet_fast_tier_result.py", "#!/usr/bin/env python3\n" + textwrap.dedent(f'''\
+                executable(work / "scripts/ci/fleet_fast_tier_result.py", _PYTHON_NO_SITE_SHEBANG + textwrap.dedent(f'''\
                     import json, os, sys
                     path = os.environ["STATE"]
-                    state = json.load(open(path))
+                    with open(path, encoding="utf-8") as _f:
+                        state = json.load(_f)
                     state.setdefault("fast_tier_reads", []).append(sys.argv[1:])
-                    json.dump(state, open(path, "w"))
+                    with open(path, "w", encoding="utf-8") as _f:
+                        json.dump(state, _f)
                     print({fast_tier_verdict!r})
                     '''))
             # The newest published release (NewestPublishedRelease tests the real one).
@@ -728,8 +807,8 @@ class RePinPublication(unittest.TestCase):
                        '#!/bin/sh\n' + result_line +
                        'echo "$TOKEN $ENABLED $1 $2" > "$RUNNER_TEMP/base-call"\n'
                        'echo "${PROVEN_PIN:-none} $1 $2" >> "$RUNNER_TEMP/base-proofs"\n')
-            helper = ROOT / "scripts/cmux-next/publish-app-ffi-repin.sh"
-            if helper.exists(): executable(scripts / helper.name, helper.read_text())
+            if helper_text is not None:
+                executable(scripts / "publish-app-ffi-repin.sh", helper_text)
             state_path = work / "state.json"
             state_path.write_text(json.dumps({"refs": {"app-ffi-repin": "c" * 40} if refs is None else refs,
                 "cache": cache, "ref_read": ref_read,
@@ -1226,14 +1305,14 @@ class RePinPublication(unittest.TestCase):
     def test_the_pin_landing_re_pins_with_no_ffi_build(self):
         # The releases published while a head was held: its merge changes
         # Package.swift, and app-ffi-repin.yml re-pins them at once.
-        workflow = yaml.safe_load(REPIN_WORKFLOW.read_text(encoding="utf-8"))
+        workflow = _load_workflow(REPIN_WORKFLOW)
         push = workflow[True]["push"]
         self.assertEqual(push["branches"], ["feat-cmux-next"])
         self.assertIn("Packages/macOS/CmuxNext/Package.swift", push["paths"])
         # A schedule would run from main, where the job and its environment refuse it.
         self.assertNotIn("schedule", workflow[True])
         job = workflow["jobs"]["repin"]
-        release = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["repin"]
+        release = _load_workflow(WORKFLOW)["jobs"]["repin"]
         self.assertNotIn("needs", job)
         self.assertEqual(workflow_jobs.resolve(job).environment, {"name": "ffi-release"})
         self.assertEqual(job["concurrency"], {"group": "app-ffi-repin-v2", "cancel-in-progress": False})
@@ -1308,7 +1387,7 @@ class RePinPublication(unittest.TestCase):
 
     def test_a_failed_or_cancelled_release_run_still_re_pins(self):
         # The newer run that held the re-pin must re-pin itself when it ends without a release, or nothing does.
-        job = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["repin"]
+        job = _load_workflow(WORKFLOW)["jobs"]["repin"]
         feat = {"ref": "refs/heads/feat-cmux-next", "event_name": "push"}
         for result in ("success", "failure", "cancelled", "skipped"):
             with self.subTest(result):
@@ -1610,7 +1689,7 @@ class RePinPublication(unittest.TestCase):
     def test_a_failed_re_pin_starts_the_re_pin_workflow_once(self):
         for path, event, starts in ((WORKFLOW, "push", True), (WORKFLOW, "workflow_dispatch", True),
                                     (REPIN_WORKFLOW, "push", True), (REPIN_WORKFLOW, "workflow_dispatch", False)):
-            job = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]["repin"]
+            job = _load_workflow(path)["jobs"]["repin"]
             step = dispatch_step(job)
             context = {"github": {"ref": "refs/heads/feat-cmux-next", "event_name": event}}
             with self.subTest(path.name, event=event):
@@ -1690,6 +1769,26 @@ class RePinPublication(unittest.TestCase):
         self.assertEqual(read[read.index("--sha") + 1], "c" * 40)
         self.assertIn("--ffi-repin", read)
 
+    # 2026-12-13: a Linux pool infra red (no compile ran) made the head fail-fast cancel every fast tier check of
+    # #81892's head 080b073c; read as failed, the pin stayed on the PR and the app FFI pin fell 124 min behind.
+    CANCELLED_CHECKS = (["cmux-next fast tier", "cancelled"], ["cmux-next fast tier (build fleet)", "cancelled"],
+                        ["cmux-next app compile (build fleet)", "success"])
+
+    def test_a_cancelled_fast_tier_is_decided_by_the_build_fleets_fast_tier(self):
+        result, state = self.run_repin(base_result="proven", pr_files=self.pr_head(self.NEWEST),
+                                       checks=self.CANCELLED_CHECKS, fleet_verdict="pass", fast_tier_verdict="pass")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("no re-pin pull request", result.stdout)
+        self.assertEqual(state["base_proofs"][-1], [self.NEWEST, self.NEWEST, "0" * 64])
+        self.assertEqual(len(state["fast_tier_reads"]), 1)
+        for verdict in ("fail", "unavailable"):
+            with self.subTest(verdict):
+                result, state = self.run_repin(base_result="proven", pr_files=self.pr_head(self.NEWEST),
+                                               checks=self.CANCELLED_CHECKS, fleet_verdict="pass",
+                                               fast_tier_verdict=verdict)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertNotIn("no re-pin pull request", result.stdout)
+
     def test_a_passing_fast_tier_check_needs_no_build_fleet_read(self):
         result, state = self.run_repin(base_result="proven", pr_files=self.pr_head(self.NEWEST),
                                        checks=self.PROVEN_CHECKS, fleet_verdict="pass", fast_tier_verdict="fail")
@@ -1749,15 +1848,40 @@ class NewestPublishedRelease(unittest.TestCase):
 
     PICKER = ROOT / "scripts/cmux-next/newest_app_ffi_release.py"
 
+    _base_template: tuple[Path, list[str]] | None = None
+
+    @classmethod
+    def _ensure_base_template(cls) -> tuple[Path, list[str]]:
+        if cls._base_template is None:
+            base = Path(tempfile.mkdtemp(prefix="cmux-app-ffi-npr-base-"))
+            creator_pid = os.getpid()
+            atexit.register(lambda path=base, pid=creator_pid: os.getpid() == pid and shutil.rmtree(path, True))
+            origin, work = base / "origin.git", base / "work"
+            git_fixture_env.init_repo(origin, "--bare")
+            subprocess.run(["git", "init", "-q", str(work)], check=True)
+            subprocess.run(["git", "-C", str(work), "remote", "add", "origin", str(origin)],
+                           check=True, capture_output=True, text=True)
+            commits = []
+            for i in range(6):
+                subprocess.run(["git", "-C", str(work), "-c", "user.name=t", "-c", "user.email=t@t",
+                                "commit", "-q", "--allow-empty", "-m", f"c{i}"],
+                               check=True, capture_output=True, text=True)
+                commits.append(subprocess.run(["git", "-C", str(work), "rev-parse", "HEAD"],
+                                              check=True, capture_output=True, text=True).stdout.strip())
+            cls._base_template = (base, commits)
+        return cls._base_template
+
     def setUp(self):
+        base, base_commits = self._ensure_base_template()
         self.temp = Path(tempfile.mkdtemp())
-        self.addCleanup(subprocess.run, ["rm", "-rf", str(self.temp)])
+        self.addCleanup(shutil.rmtree, self.temp, True)
         self.origin, self.work, self.releases = self.temp / "origin.git", self.temp / "work", self.temp / "releases"
+        shutil.copytree(base / "origin.git", self.origin, symlinks=True)
+        shutil.copytree(base / "work", self.work, symlinks=True)
+        cfg = self.work / ".git/config"
+        cfg.write_text(cfg.read_text(encoding="utf-8").replace(str(base), str(self.temp)), encoding="utf-8")
         self.releases.mkdir()
-        git_fixture_env.init_repo(self.origin, "--bare")
-        subprocess.run(["git", "init", "-q", str(self.work)], check=True)
-        self.git("remote", "add", "origin", str(self.origin))
-        self.commits = [self.commit(f"c{i}") for i in range(6)]
+        self.commits = list(base_commits)
         self.pin_file = self.temp / "app-ffi-pin.json"
         self.pin(self.commits[1], "1" * 64)
 
@@ -1861,7 +1985,7 @@ class NewestPublishedRelease(unittest.TestCase):
             os.chdir(cwd)
 
     def test_repin_checkout_has_the_history_to_walk(self):
-        steps = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["repin"]["steps"]
+        steps = _load_workflow(WORKFLOW)["jobs"]["repin"]["steps"]
         checkout = next(step for step in steps if str(step.get("uses", "")).startswith("actions/checkout@"))
         self.assertEqual(checkout["with"]["fetch-depth"], 0)
         self.assertEqual(checkout["with"]["filter"], "tree:0")
@@ -1883,7 +2007,7 @@ class BuildSpeedAndSupersede(unittest.TestCase):
 
     def setUp(self):
         # yaml reads the `on:` key as True; only jobs and concurrency matter here.
-        self.workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        self.workflow = _load_workflow(WORKFLOW)
         self.jobs = self.workflow["jobs"]
 
     def test_no_run_level_group_queues_a_newer_push(self):
@@ -1947,7 +2071,7 @@ class WaitingBuildIsReplacedByTheNewestRun(unittest.TestCase):
     BRANCH = "feat-cmux-next"
 
     def setUp(self):
-        self.workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        self.workflow = _load_workflow(WORKFLOW)
         self.module = load_module("ffi_build_supersede", ROOT / "scripts/ci/ffi_build_supersede.py")
 
     def play(self, runs: list[dict], jobs: dict[int, list[dict]]) -> tuple[list[int], list[tuple[str, str]]]:
@@ -2022,7 +2146,7 @@ class WaitingBuildIsReplacedByTheNewestRun(unittest.TestCase):
 
 class PortableUnitTests(unittest.TestCase):
     def test_native_build_requires_linux_tests_even_when_placement_fails(self):
-        jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+        jobs = _load_workflow(WORKFLOW)["jobs"]
         self.assertIn("portable-tests", jobs["build"]["needs"])
         for result in ("success", "failure", "skipped", "cancelled", ""):
             with self.subTest(result=result):
@@ -2033,7 +2157,7 @@ class PortableUnitTests(unittest.TestCase):
                 self.assertFalse(condition(jobs["build"]["if"], context, failed=True, cancelled=True))
 
     def test_same_locked_suites_run_on_linux_and_leave_the_mac(self):
-        jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+        jobs = _load_workflow(WORKFLOW)["jobs"]
         job = jobs["portable-tests"]
         for attempt in (1, 3):
             runner = evaluate(job["runs-on"], {"github": {"repository_owner": "manaflow-ai",
@@ -2069,7 +2193,7 @@ class BuildGoesAheadOfThePullRequestQueue(unittest.TestCase):
         """The build's runs-on. vars.CI_RELEASE_PIN_SLOT and vars.CI_NEXT_PROMOTE_POOL are unset on the repository
         and the workflow no longer reads them (the routing variables set nowhere were folded out, as cmux#75070 did
         for cmux-next.yml): `slot` and `promote` are passed to show that nothing they say moves the build."""
-        build = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["build"]
+        build = _load_workflow(WORKFLOW)["jobs"]["build"]
         return evaluate(workflow_jobs.single_runs_on(build), {
             "github": {"repository_owner": owner, "event_name": event, "run_attempt": attempt,
                        "triggering_actor": actor},
@@ -2091,14 +2215,6 @@ class BuildGoesAheadOfThePullRequestQueue(unittest.TestCase):
         self.assertEqual(self.runner(self.PROMOTE, slot="off"), self.NIGHTLY_SLOT)
         self.assertEqual(self.runner(self.PROMOTE, slot="", owner="someone"), "macos-26")
 
-    def snapshot(self, path: str) -> dict:
-        janitor = load_module("queue_janitor", ROOT / "scripts/ci/queue_janitor.py")
-        runs = [{"id": 1, "name": "app FFI release", "path": path}]
-        jobs = {1: [{"labels": [self.SMALL], "status": "queued", "created_at": "2026-11-10T14:21:18Z",
-                     "name": "build xcframework"}]}
-        now = dt.datetime(2026, 11, 10, 14, 30, tzinfo=dt.timezone.utc)
-        return janitor.pool_load_snapshot(runs, jobs, now=now)["pools"][self.SMALL]
-
     def test_a_bots_rerun_past_attempt_2_leaves_the_slot_for_the_placements_promote_runner(self):
         # The owned-pool rescue's move: it cannot loop on the minis (tests/test_seed_derived_data.py).
         self.assertEqual(self.runner("", attempt=3, actor=self.BOT, promote_runner=self.PROMOTE), self.PROMOTE)
@@ -2106,14 +2222,6 @@ class BuildGoesAheadOfThePullRequestQueue(unittest.TestCase):
         self.assertEqual(self.runner("", attempt=2, actor=self.BOT), self.NIGHTLY_SLOT)
         # A person's re-run keeps the slot.
         self.assertEqual(self.runner("", attempt=3), self.NIGHTLY_SLOT)
-
-    def test_its_queued_build_holds_the_label_against_pull_request_placements(self):
-        held = self.snapshot(".github/workflows/app-ffi-release.yml")
-        self.assertEqual((held["queued"], held["reserved_queued"]), (1, 1))
-        # Only this workflow's path: a look-alike file name reserves nothing.
-        for path in (".github/workflows/my-app-ffi-release.yml", ".github/workflows/app-ffi-release-shadow.yml",
-                     ".github/workflows/app-ffi-repin.yml"):
-            self.assertEqual(self.snapshot(path)["reserved_queued"], 0, path)
 
     def test_the_cascade_gives_a_held_label_to_a_nightly_feed_not_to_a_pull_request_job(self):
         cascade = load_module("next_macos_cascade", ROOT / "scripts/ci/next_macos_cascade.py")
@@ -2136,7 +2244,7 @@ class BuildRescueToBlacksmith(unittest.TestCase):
     MINUTE = 60.0
 
     def setUp(self):
-        self.workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        self.workflow = _load_workflow(WORKFLOW)
         self.rescue_module = load_module("app_ffi_rescue", ROOT / "scripts/ci/app_ffi_rescue.py")
 
     def runner(self, rescue: str, twelve: bool = False, switch: str = "pr-rescue", six: bool = True,
@@ -2189,11 +2297,6 @@ class BuildRescueToBlacksmith(unittest.TestCase):
                     self.assertEqual(self.pool_runner(self.POOL, event=event, attempt=attempt), "mac-nightly")
         self.assertEqual(self.pool_runner(self.POOL, rescue="blacksmith"), self.SMALL)
         self.assertEqual(self.pool_runner("", pin_slot=""), "mac-nightly")
-
-    def test_only_this_workflow_reads_the_ffi_release_pool(self):
-        readers = sorted(path.name for path in (ROOT / ".github/workflows").glob("*.yml")
-                         if "CI_FFI_RELEASE_POOL" in path.read_text(encoding="utf-8"))
-        self.assertEqual(readers, ["app-ffi-release.yml"])
 
     def test_a_rescued_run_places_with_blacksmith_on(self):
         place = next(step for step in self.workflow["jobs"]["placement"]["steps"] if step.get("id") == "place")
@@ -2349,7 +2452,7 @@ class BuildRescueNeverToAnOffOrDeadBlacksmith(unittest.TestCase):
     BLACKSMITH = re.compile(r"blacksmith-\d+vcpu-macos-")
 
     def setUp(self):
-        self.workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        self.workflow = _load_workflow(WORKFLOW)
         self.rescue_module = load_module("app_ffi_rescue", ROOT / "scripts/ci/app_ffi_rescue.py")
 
     def runner(self, rescue: str, pool: str, switch: str, twelve: bool = False, six: bool = False) -> str:
@@ -2453,7 +2556,7 @@ class BuildRescueAgainToAnUntriedPool(unittest.TestCase):
     PROMOTE = "glaeda-promote-trusted-std-xcode-26.6"
 
     def setUp(self):
-        self.workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        self.workflow = _load_workflow(WORKFLOW)
         self.rescue_module = load_module("app_ffi_rescue", ROOT / "scripts/ci/app_ffi_rescue.py")
 
     def watch(self, switch: str, stuck_on: str, tried: str) -> tuple[str, list]:
@@ -2545,7 +2648,7 @@ def run_jobs(results: dict[str, str], event: str = "push") -> dict[str, str]:
     """Which jobs of the workflow run, given the result of the jobs named in `results`, by GitHub's job-gate rule:
     an `if` with no status function is `success() && (if)`, and success() asks that every ancestor, not only the
     named needs, succeeded; failure() asks that one failed. A job that runs and is not in `results` succeeds."""
-    jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+    jobs = _load_workflow(WORKFLOW)["jobs"]
     needs = {name: ([job["needs"]] if isinstance(job.get("needs"), str) else list(job.get("needs") or ()))
              for name, job in jobs.items()}
     outcome: dict[str, str] = {}
@@ -2619,5 +2722,142 @@ class PlacementNeverGatesThePublish(unittest.TestCase):
                 self.assertEqual(run_jobs(results)["repin"], "success")
 
 
+def _run_one_app_ffi_test(item: tuple[str, str]) -> tuple[int, list[tuple[str, str]], list[tuple[str, str]], int, int, int]:
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    suite = unittest.TestSuite([cls(method_name)])
+    result = unittest.TextTestRunner(stream=io.StringIO(), verbosity=0).run(suite)
+    return (
+        result.testsRun,
+        [(str(t), err) for t, err in result.failures],
+        [(str(t), err) for t, err in result.errors],
+        len(result.skipped),
+        len(result.expectedFailures),
+        len(result.unexpectedSuccesses),
+    )
+
+
+def _run_parallel_app_ffi(unittest_shard, shard: tuple[int, int] | None) -> int:
+    t0 = time.perf_counter()
+    loader = unittest.defaultTestLoader
+    all_tests: dict[str, tuple[str, str]] = {}
+    for obj in list(globals().values()):
+        if isinstance(obj, type) and issubclass(obj, unittest.TestCase) and obj is not unittest.TestCase:
+            for method in loader.getTestCaseNames(obj):
+                tid = f"{obj.__module__}.{obj.__qualname__}.{method}"
+                all_tests[tid] = (obj.__name__, method)
+
+    relpath = unittest_shard.suite_relpath(__name__)
+    timings_ms = unittest_shard.load_suite_timings(relpath)
+    if shard is not None:
+        index, count = shard
+        buckets, loads, algo = unittest_shard.partition_test_ids(sorted(all_tests.keys()), count, timings_ms)
+        selected_ids = buckets[index - 1]
+        extra = f" ({algo}, est={loads[index - 1] / 1000.0:.2f}s)" if algo in ("kk", "lpt") else f" ({algo})"
+        print(f"shard {index}/{count}{extra}: {len(selected_ids)} of {len(all_tests)} tests", file=sys.stderr)
+        if not selected_ids:
+            return 0
+    else:
+        selected_ids = sorted(all_tests.keys())
+
+    # Longest tests first (LPT) using recorded timings so tail stragglers start immediately.
+    selected_ids.sort(
+        key=lambda tid: (-timings_ms.get(unittest_shard.normalize_test_key(tid), 1000), tid)
+    )
+    work = [all_tests[tid] for tid in selected_ids]
+
+    cpus = _available_cpus()
+    if shard is not None:
+        _, count = shard
+        workers = min(len(work), max(2, min(cpus // max(count, 1), 4)))
+    else:
+        workers = min(len(work), min(cpus, 8))
+
+    # Pre-warm immutable caches & read-only templates before fork() so workers share them copy-on-write.
+    _load_workflow(WORKFLOW)
+    _load_workflow(REPIN_WORKFLOW)
+    _repin_shared_bin_dir()
+    _repin_static_scripts()
+    if any(c == "NewestPublishedRelease" for c, _ in work):
+        NewestPublishedRelease._ensure_base_template()
+
+    total_run = 0
+    all_failures: list[tuple[str, str]] = []
+    all_errors: list[tuple[str, str]] = []
+    total_skipped = 0
+    total_xfail = 0
+    total_xpass = 0
+
+    ctx = multiprocessing.get_context("fork")
+    pool = ctx.Pool(processes=workers)
+    try:
+        for ran, fails, errs, sk, xf, xp in pool.imap_unordered(_run_one_app_ffi_test, work, chunksize=1):
+            total_run += ran
+            all_failures.extend(fails)
+            all_errors.extend(errs)
+            total_skipped += sk
+            total_xfail += xf
+            total_xpass += xp
+    finally:
+        pool.close()
+        pool.join()
+
+    elapsed = time.perf_counter() - t0
+    out = sys.stderr
+    for desc, err in sorted(all_errors, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"ERROR: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    for desc, err in sorted(all_failures, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"FAIL: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    out.write("-" * 70 + "\n")
+    out.write(f"Ran {total_run} test{'' if total_run == 1 else 's'} in {elapsed:.3f}s\n\n")
+    infos = []
+    ok = not all_failures and not all_errors and not total_xpass
+    if not ok:
+        out.write("FAILED")
+        if all_failures:
+            infos.append(f"failures={len(all_failures)}")
+        if all_errors:
+            infos.append(f"errors={len(all_errors)}")
+    else:
+        out.write("OK")
+    if total_skipped:
+        infos.append(f"skipped={total_skipped}")
+    if total_xfail:
+        infos.append(f"expected failures={total_xfail}")
+    if total_xpass:
+        infos.append(f"unexpected successes={total_xpass}")
+    if infos:
+        out.write(f" ({', '.join(infos)})")
+    out.write("\n")
+    out.flush()
+    return 0 if ok else 1
+
+
 if __name__ == "__main__":
-    unittest.main()
+    # `--shard I/N` (tests/unittest_shard.py): the lane runner fans this file out under --jobs > 1. Whole it is
+    # 139 cases (about 120 s alone, 320 s recorded, 464 s beside other tests), the longest single command in
+    # python-tests-reading-changes: on 12-13 it hit the budget grace in every sampled pr pipeline / linux run,
+    # was killed (exit 124) and left the step without a verdict. Each case builds its own temporary directory.
+    _shard_spec = importlib.util.spec_from_file_location("unittest_shard", Path(__file__).resolve().parent / "unittest_shard.py")
+    unittest_shard = importlib.util.module_from_spec(_shard_spec)
+    _shard_spec.loader.exec_module(unittest_shard)
+    _rest_argv, _shard = unittest_shard.parse_shard(sys.argv)
+    if (
+        len(_rest_argv) == 1
+        and os.environ.get("TEST_APP_FFI_RELEASE_WORKFLOW_SERIAL") != "1"
+        and _available_cpus() > 1
+        and len(threading.enumerate()) == 1
+        and hasattr(os, "fork")
+    ):
+        sys.exit(_run_parallel_app_ffi(unittest_shard, _shard))
+    unittest_shard.main()

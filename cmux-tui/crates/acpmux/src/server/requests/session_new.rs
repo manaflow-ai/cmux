@@ -110,6 +110,10 @@ pub(super) async fn create(
             .map(str::to_owned)
             .or_else(|| params.get(key).and_then(Value::as_str).map(str::to_owned))
     };
+    let service_tier = pick("serviceTier");
+    if web && service_tier.is_some() {
+        return Err(RpcError::invalid_params("serviceTier requires a local chat start"));
+    }
     let policy = pick("policy")
         .map(|p| p.parse::<PermissionPolicy>().map_err(RpcError::invalid_params))
         .transpose()?;
@@ -271,6 +275,19 @@ pub(super) async fn create(
             workspace: workspace_id.clone(),
         })
     });
+    // A script's create also names the program and the service unit that ran it, from the
+    // socket peer's process chain (`hub/created_by.rs`).
+    let created_by = match created_by {
+        Some(by) => {
+            let (pid, _) = crate::sender_harness::check_trust(
+                conn.socket_peer,
+                conn.origin == super::super::Origin::Local,
+                false,
+            );
+            Some(crate::hub::created_by::with_script_origin(by, pid).await)
+        }
+        None => None,
+    };
     // The owner's own daemon starts this machine's own chat, not a remote chain
     // (`remote_guard::owner_control`, cmux#50026): no remote start rule, no asking-mode
     // settle, the mode it asks as this machine's own start. A VM-boundary start stays one.
@@ -291,6 +308,7 @@ pub(super) async fn create(
         policy,
         model: copy.model.or_else(|| pick("model")),
         effort: copy.effort.or_else(|| pick("effort")),
+        service_tier,
         adopt,
         // The caller hears that the adopted chat reads (`_acpmux/adopt_shown`) when its past is
         // logged, not only in the reply once its harness runs.
@@ -331,6 +349,11 @@ pub(super) async fn create(
         require_asking: crate::hub::require_asking::asked(meta),
         credential,
         create_key,
+        start_mode_ask: if remote_start || adopting {
+            None
+        } else {
+            hub.start_mode_ask(conn.is_person(), conn.caller(), &params).await
+        },
         placed_by: pick("placedBy").filter(|p| p == crate::autocloud_enroll::PLACED_BY_AUTOCLOUD),
         priority: crate::subrouter_priority::asked_tag(meta), // fleet-only-ok: Cloud
     };

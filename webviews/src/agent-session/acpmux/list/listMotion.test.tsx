@@ -10,6 +10,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import { teardownDom } from "../../../../test/support/domTeardown";
 import type { AcpmuxRow } from "../model";
+import { actTurn, until } from "../../../../test/support/until";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",
@@ -362,6 +363,32 @@ for (const list of LISTS) {
       }
     });
 
+    test("a sent prompt's running worked header takes the send clock without delayed fade", async () => {
+      const view = mount("send-header-marker");
+      try {
+        const history = [old("h1", "user", "Earlier"), old("h2", "assistant", "Earlier reply")];
+        await view.render(history, { sends: 0 });
+        await view.render(history, { sends: 1 });
+        const prompt = live("header-prompt", "user", "New prompt");
+        const sentHeader = live(`worked-${prompt.id}`, "worked", "Working for", { turnPhase: "running" });
+        const otherHeader = live("worked-other", "worked", "Working for", { turnPhase: "running" });
+        await view.render(
+          [
+            ...history,
+            prompt,
+            sentHeader,
+            otherHeader,
+            live("header-thinking", "thinking", "Thinking", { verbKey: prompt.id, below: true }),
+          ],
+          { sends: 1 },
+        );
+        expect(view.node(sentHeader.id)?.getAttribute("data-send-thinking")).toBe("true");
+        expect(view.node(otherHeader.id)?.hasAttribute("data-send-thinking")).toBe(false);
+      } finally {
+        await view.unmount();
+      }
+    });
+
     test("rows that land after a blank first paint while the chat loads fade in once", async () => {
       const view = mount("load-blank");
       try {
@@ -568,6 +595,32 @@ for (const list of LISTS) {
       } finally {
         dom.window.localStorage.removeItem("cmux.layoutWatch");
         if (!hadStorage) delete scope.localStorage;
+        await view.unmount();
+      }
+    });
+
+    test("a shipped typed disclosure ask is canceled for both opening and closing", async () => {
+      const view = mount("typed-collapse");
+      try {
+        await view.render([
+          old("p1", "user", "First"),
+          old("r1", "assistant", "First reply"),
+          old("p2", "user", "Second"),
+        ]);
+        await until(() => view.node("r1") !== null, actTurn);
+        const inRow = view.node("r1")!.firstElementChild ?? view.node("r1")!;
+        for (const opening of [true, false]) {
+          const event = new dom.window.CustomEvent(ANCHORED_COLLAPSE_EVENT, {
+            bubbles: true,
+            cancelable: true,
+            detail: opening,
+          });
+          await act(async () => {
+            inRow.dispatchEvent(event);
+          });
+          if (list === "shipped") expect(event.defaultPrevented).toBe(true);
+        }
+      } finally {
         await view.unmount();
       }
     });

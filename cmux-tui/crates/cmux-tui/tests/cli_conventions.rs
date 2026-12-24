@@ -192,6 +192,51 @@ fn names_fix(line: &str) -> bool {
 }
 
 #[test]
+fn unknown_help_topics_suggest_visible_scope_names() {
+    let cli = Cli::new();
+    for (typo, expected) in [
+        ("comptuer-use", "computer-use"),
+        ("customzie", "customize"),
+        ("workfow", "workflow"),
+        ("wrkspace", "workspace"),
+    ] {
+        let out = cli.run(&["--json", "help", typo]);
+        let stderr = last_line(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{typo}: {stderr}");
+        assert!(out.stdout.is_empty(), "{typo}: help unexpectedly ran");
+        let value: Value = serde_json::from_str(&stderr).unwrap();
+        assert_eq!(value["code"], "usage.invalid", "{typo}: {stderr}");
+        assert!(
+            value["message"]
+                .as_str()
+                .is_some_and(|message| message.contains(&format!("`{expected}`"))),
+            "{typo}: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn prefix_help_matches_suffix_help_for_resource_verbs() {
+    let cli = Cli::new();
+    for words in
+        [&["daemon", "stats"][..], &["workspace", "rename"][..], &["tab", "current", "rename"][..]]
+    {
+        let prefix: Vec<&str> = std::iter::once("help").chain(words.iter().copied()).collect();
+        let suffix: Vec<&str> = words.iter().copied().chain(std::iter::once("--help")).collect();
+        let a = cli.run(&prefix);
+        let b = cli.run(&suffix);
+        assert!(
+            a.status.success() && b.status.success(),
+            "{words:?}: {:?} {:?}",
+            a.status,
+            b.status
+        );
+        assert!(!a.stdout.is_empty(), "{words:?}");
+        assert_eq!(a.stdout, b.stdout, "{words:?}");
+    }
+}
+
+#[test]
 fn every_scope_answers_help_on_stdout() {
     let cli = Cli::new();
     let mut failures = Vec::new();
@@ -512,6 +557,19 @@ fn completion_lists_every_scope() {
             "`cmux {scope} <Tab>` lacks `{verb}`: {verbs}"
         );
     }
+    for (args, expected) in [
+        (&["__complete", "--", "workspace", "--json", "li"][..], "list"),
+        (&["__complete", "--", "--json", "workspace", "li"][..], "list"),
+        (&["__complete", "--", "help", "work"][..], "workspace"),
+        (&["__complete", "--", "help", "star"][..], "start"),
+    ] {
+        let out = cli.run(args);
+        assert!(
+            out.status.success() && text(&out.stdout).lines().any(|line| line == expected),
+            "cmux {args:?}: expected {expected}, got {}",
+            text(&out.stdout)
+        );
+    }
     for shell in ["zsh", "bash", "fish"] {
         let out = cli.run(&["completion", shell]);
         assert!(out.status.success(), "cmux completion {shell}: {}", text(&out.stderr));
@@ -621,6 +679,19 @@ fn chat_follow_ups_need_no_session_id() {
     // `-w` is `--wait` in the chat help, so the short-option check holds it to that.
     let help = text(&cli.run(&["chat", "--help"]).stdout);
     assert!(short_options(&help).contains(&("-w".to_owned(), "--wait".to_owned())), "{help}");
+}
+
+#[test]
+fn read_and_wait_help_without_a_session_id_explains_how_to_find_one() {
+    let cli = Cli::new();
+    for verb in ["read", "wait"] {
+        let output = cli.run(&["chat", verb, "--help"]);
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        let help = text(&output.stdout);
+        assert!(help.contains(&format!("chat {verb} SESSION")), "{help}");
+        assert!(help.contains(&format!("chat {verb} [--to CHIEF]")), "{help}");
+        assert!(help.contains("agent who --workspace LINK --json"), "{help}");
+    }
 }
 
 /// A Tab only reads helps: completing a launcher's words (`cmux preview open`, which runs the

@@ -27,6 +27,25 @@ struct OverviewLayout: Equatable, Sendable {
     /// under it and nothing from under the Workspaces list or the side strip in it. Otherwise
     /// Safari's iPhone card, which shows the top of a taller page across its whole width.
     var wholePageCards = false
+    /// The page's leading points under an opaque column beside it (`TabsKitMetrics.leadingInsetCovered`:
+    /// the Workspaces list): never seen on the page. A zoom runs between what is seen of the page
+    /// (`seenMinX` on) and the card, so it never brings the empty page from under the list into
+    /// view at the list's edge. 0: the page is seen whole.
+    var coveredLeading: CGFloat = 0
+    /// The bottom of a host's navigation bar over the grid (`TabsKitTheme.Metrics.hostBar`), in
+    /// screen points; 0 without one. The grid keeps a top row of `topRow` points below `safeTop`
+    /// for its controls; a host bar sits in that row. Where the bar runs past it (iPhone Duo's
+    /// inner display in landscape: the window's top inset is 0, its status bar in the side strip,
+    /// and the bar with the workspace's title and subtitle ends at 82 pt), everything below the
+    /// row moves down by the overflow (`barOverflow`). On iPhone the bar ends within the row
+    /// (54 pt below the window's top in portrait), so nothing moves.
+    var barBottom: CGFloat = 0
+    /// On iPad the available detail width changes with the sidebar and the window.
+    var adaptiveColumns = false
+    /// The top row below `safeTop`: the grid's own top controls, or a host's bar.
+    static let topRow: CGFloat = 54
+    /// How far a host's bar runs past the top row (0 when it fits).
+    var barOverflow: CGFloat { max(0, barBottom - (safeTop + Self.topRow)) }
 
     static let pinnedHeight: CGFloat = 30
 
@@ -50,12 +69,25 @@ struct OverviewLayout: Equatable, Sendable {
         guard wholePageCards, size.width > 0 else { return Self.safariCardAspect }
         return cardPageHeight / size.width
     }
-    /// The page's span drawn into a rect `width` wide as the zoom moves it: the whole page full
-    /// screen, the card's `shownMinX`/`shownWidth` on the card, linear in between with the card's
-    /// content anchor, so the band lands on the card and nothing jumps on the way.
+    /// What is seen of the page: past `coveredLeading`, to its trailing edge (the zoom's page end).
+    var seenMinX: CGFloat { coveredLeading }
+    var seenWidth: CGFloat { size.width - coveredLeading }
+    var seenRect: CGRect { CGRect(x: seenMinX, y: 0, width: seenWidth, height: size.height) }
+    /// The page's span drawn into a zooming rect `width` wide: what is seen of the page (the whole
+    /// page unless `coveredLeading`) full screen, the card's `shownMinX`/`shownWidth` on the card,
+    /// linear in between with the card's content anchor, so the band lands on the card and nothing
+    /// jumps on the way.
     func pageSpan(forWidth width: CGFloat) -> (minX: CGFloat, width: CGFloat) {
-        let f = cardAnchorFraction(width)
-        return (f * shownMinX, size.width + f * (shownWidth - size.width))
+        Self.pageSpan(seenMinX: seenMinX, shownMinX: shownMinX, shownWidth: shownWidth, pageWidth: size.width,
+                      cardward: cardAnchorFraction(width))
+    }
+    /// The page's span `cardward` of the way from what is seen of the page (0: from `seenMinX` to its
+    /// trailing edge) to the card's band (1), each edge straight: the zoom's (`pageSpan(forWidth:)`)
+    /// and the dock's landing (`QuickSlideGeometry`).
+    static func pageSpan(seenMinX: CGFloat = 0, shownMinX: CGFloat, shownWidth: CGFloat, pageWidth: CGFloat,
+                         cardward f: CGFloat) -> (minX: CGFloat, width: CGFloat) {
+        let seenWidth = pageWidth - seenMinX
+        return (seenMinX + f * (shownMinX - seenMinX), seenWidth + f * (shownWidth - seenWidth))
     }
     /// The close button's distance from the card's top and trailing edges. Safari's iPhone card:
     /// 4 pt. A card whose corner is much rounder (`wholePageCards`, a card two or three times an
@@ -83,8 +115,21 @@ struct OverviewLayout: Equatable, Sendable {
     var bandWidth: CGFloat { bandMaxX - bandMinX }
     var bandMidX: CGFloat { (bandMinX + bandMaxX) / 2 }
 
-    /// Two-column card width: 177 pt on a 402 pt screen, 196 pt on 440.
-    var columnWidth: CGFloat { ((bandWidth - 3 * Self.gridInset) / 2).rounded(.down) }
+    /// Keep cards at least 224 pt wide before adding a third or later column. The phone
+    /// and Duo keep two columns and their original edge rounding at every size.
+    var columns: Int {
+        adaptiveColumns ? max(2, Int((bandWidth - Self.gridInset) / (224 + Self.gridInset))) : 2
+    }
+    var columnWidth: CGFloat {
+        ((bandWidth - CGFloat(columns + 1) * Self.gridInset) / CGFloat(columns)).rounded(.down)
+    }
+
+    private func columnX(_ column: Int) -> CGFloat {
+        // Keep both outside margins exact and share any rounding among the gutters.
+        let travel = bandWidth - 2 * Self.gridInset - columnWidth
+        if column == columns - 1 { return bandMaxX - Self.gridInset - columnWidth }
+        return bandMinX + Self.gridInset + (travel * CGFloat(column) / CGFloat(columns - 1)).rounded()
+    }
     /// The card width: two thirds of the screen for a lone tab, else the
     /// column width.
     var cardWidth: CGFloat { isLone ? (bandWidth * 2 / 3).rounded() : columnWidth }
@@ -92,42 +137,41 @@ struct OverviewLayout: Equatable, Sendable {
     /// Page points (from the page's top) a card shows.
     var cardPageHeight: CGFloat { shownWidth * cardAspect }
 
-    /// How far a rect `width` wide is from full screen (0) to a grid card
-    /// (1): a card's content anchor moves with the zoom, so it never jumps.
+    /// How far a rect `width` wide is from full screen (0: what is seen of the page, `seenWidth`)
+    /// to a grid card (1): a card's content anchor moves with the zoom, so it never jumps.
     func cardAnchorFraction(_ width: CGFloat) -> CGFloat {
-        guard size.width > cardWidth, cardWidth > 0 else { return 0 }
-        return min(1, max(0, (size.width - width) / (size.width - cardWidth)))
+        guard seenWidth > cardWidth, cardWidth > 0 else { return 0 }
+        return min(1, max(0, (seenWidth - width) / (seenWidth - cardWidth)))
     }
-    /// 18 pt at 177 pt wide, scaled with the card.
-    var cardRadius: CGFloat { Self.baseCardRadius * cardWidth / 177 }
+    /// On iPad Safari keeps the same corner on a lone tab and in every column.
+    /// Its 22 pt close and selection circles sit 4 pt in, concentric with the corner.
+    var cardRadius: CGFloat { adaptiveColumns ? 15 : Self.baseCardRadius * cardWidth / 177 }
     var pitch: CGFloat { cardHeight + Self.titleRow + Self.rowGap }
     /// Card top of the first row (122 on a 62 pt safe area).
     var top: CGFloat { pinnedTop + CGFloat(pinnedRows) * (Self.pinnedHeight + Self.rowGap) }
     /// The pinned area's first row (where the grid starts without pins).
-    var pinnedTop: CGFloat { safeTop + 60 }
-    var pinnedRows: Int { (pinned + 1) / 2 }
+    var pinnedTop: CGFloat { safeTop + 60 + barOverflow }
+    var pinnedRows: Int { (pinned + columns - 1) / columns }
     var barRect: CGRect {
         let bottom = size.height - max(safeBottom, 20) - 4
         return CGRect(x: 0, y: bottom - Self.control, width: size.width, height: Self.control)
     }
     var bottomPadding: CGFloat { size.height - barRect.minY + 12 }
-    var rows: Int { (count - pinned + 1) / 2 }
+    var rows: Int { (count - pinned + columns - 1) / columns }
     var contentHeight: CGFloat { top + CGFloat(rows) * pitch - Self.rowGap + bottomPadding }
     var maxOffset: CGFloat { max(0, contentHeight - size.height) }
 
     /// Card frame in content coordinates.
     func card(_ index: Int) -> CGRect {
         if index < pinned {
-            let col = index % 2, row = index / 2
-            let x = col == 0 ? bandMinX + Self.gridInset : bandMaxX - Self.gridInset - columnWidth
+            let x = columnX(index % columns), row = index / columns
             return CGRect(x: x, y: pinnedTop + CGFloat(row) * (Self.pinnedHeight + Self.rowGap), width: columnWidth, height: Self.pinnedHeight)
         }
         let index = index - pinned
         if isLone, index == 0 {
             return CGRect(x: bandMinX + (bandWidth - cardWidth) / 2, y: top, width: cardWidth, height: cardHeight)
         }
-        let col = index % 2, row = index / 2
-        let x = col == 0 ? bandMinX + Self.gridInset : bandMaxX - Self.gridInset - cardWidth
+        let x = columnX(index % columns), row = index / columns
         return CGRect(x: x, y: top + CGFloat(row) * pitch, width: cardWidth, height: cardHeight)
     }
 
@@ -215,8 +259,9 @@ struct OverviewLayout: Equatable, Sendable {
     /// top controls and the bottom bar.
     func isFullyVisible(_ index: Int, offset: CGFloat) -> Bool {
         let r = screenFrame(index, offset: offset)
-        // Below the top controls: 4 pt under the safe area, one bar control tall.
-        return r.minY >= safeTop + 4 + Self.control && r.maxY + Self.titleRow <= barRect.minY
+        // Below the top controls: 4 pt under the safe area, one bar control tall (and a host's
+        // bar where it runs past the top row).
+        return r.minY >= safeTop + 4 + Self.control + barOverflow && r.maxY + Self.titleRow <= barRect.minY
     }
 
     /// Scroll offset before zooming a page into card `index` (page -> grid,

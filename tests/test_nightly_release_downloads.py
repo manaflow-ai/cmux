@@ -29,6 +29,13 @@ import yaml
 import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind (Local Network prompt): tools/test_python_http_server_no_lookup.py
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/nightly.yml"
 DOWNLOAD = ROOT / "scripts/ci/github-release-download.sh"
@@ -86,7 +93,7 @@ class DownloadTest(unittest.TestCase):
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FakeGitHub)
         FakeGitHub.port = self.server.server_address[1]
         FakeGitHub.seen = []
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.005}, daemon=True).start()
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
         tmp = tempfile.TemporaryDirectory()
@@ -115,7 +122,7 @@ class DownloadTest(unittest.TestCase):
         self.assertEqual(reads.count("/repos/o/r/releases/tags/zig-packages"), 1, reads)
 
     def test_the_size_comes_from_the_api(self) -> None:
-        result = subprocess.run(["python3", str(RESOLVE), "--size", URL], capture_output=True, text=True, env=self.env)
+        result = subprocess.run(["python3", str(RESOLVE), "--size", URL], capture_output=True, text=True, env=self.env, stdin=subprocess.DEVNULL)
         self.assertEqual((result.returncode, result.stdout), (0, f"{len(BODY)}\n"), result.stderr)
 
     def test_no_api_route_without_a_token_or_for_another_url(self) -> None:
@@ -123,7 +130,7 @@ class DownloadTest(unittest.TestCase):
                          ("https://example.com/o/r/releases/download/zig-packages/pkg.tar.gz", {}),
                          ("https://github.com/o/r/archive/main.tar.gz", {})):
             result = subprocess.run(["python3", str(RESOLVE), url], capture_output=True, text=True,
-                                    env={**self.env, **env})
+                                    env={**self.env, **env}, stdin=subprocess.DEVNULL)
             self.assertEqual((result.returncode, result.stdout), (1, ""), url)
         self.assertEqual(FakeGitHub.seen, [])
 
@@ -144,12 +151,21 @@ class WiringTest(unittest.TestCase):
         wanted = {"helper-build.sh": "GH_DOWNLOAD_TOKEN", "helper-source-archive.sh": "GH_DOWNLOAD_TOKEN",
                   "ensure-gh.sh": "GH_PIN_TOKEN", "verify-final-dmg-bundle-size-budget.sh": "GH_DOWNLOAD_TOKEN"}
         seen = {name: 0 for name in wanted}
-        for job in yaml.safe_load(WORKFLOW.read_text())["jobs"].values():
+        for job in _safe_load_yaml(WORKFLOW.read_text())["jobs"].values():
             for step in job.get("steps") or []:
+                run = str(step.get("run") or "")
                 for name, env in wanted.items():
-                    if f"nightly-steps/{name}" in str(step.get("run") or ""):
-                        seen[name] += 1
-                        self.assertEqual((step.get("env") or {}).get(env), "${{ github.token }}", step.get("name"))
+                    if f"nightly-steps/{name}" not in run:
+                        continue
+                    # A cache probe makes no download. A published-feed budget reads its predecessor from R2.
+                    if name == "helper-build.sh" and run.rstrip().endswith('nightly-steps/helper-build.sh" --cache-only'):
+                        continue
+                    step_env = step.get("env") or {}
+                    if name == "verify-final-dmg-bundle-size-budget.sh" and step_env.get("BUNDLE_SIZE_PUBLISHED_FEED"):
+                        self.assertNotIn(env, step_env)
+                        continue
+                    seen[name] += 1
+                    self.assertEqual(step_env.get(env), "${{ github.token }}", step.get("name"))
         self.assertTrue(all(seen.values()), seen)
 
 

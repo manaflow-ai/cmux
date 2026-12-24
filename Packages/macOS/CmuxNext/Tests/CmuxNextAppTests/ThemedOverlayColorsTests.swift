@@ -4,7 +4,9 @@ import CmuxNextDesign
 @testable import CmuxNextHome
 @testable import CmuxNextHomeEngine
 @testable import CmuxNextRemoteBrowser
+@testable import CmuxNextTabs
 @testable import CmuxNextTerminal
+import CmuxTheme
 import Testing
 
 /// Home's Chief settings, the terminal's status pill and copy-mode badge, and Home's sheets draw
@@ -84,9 +86,13 @@ import Testing
 
         // The sheets' factory-made buttons keep the system's automatic style, so they are named.
         let found = views.flatMap(Self.pushButtons(in:))
-        // The Chief settings' Harness, Model, Effort and Speed pickers, its Reactions' Can Wake picker (a416), the
-        // Computer picker and the Edit Chief… and All Chief Settings… footers; its other buttons are links and disclosures.
-        #expect(Self.pushButtons(in: settings).count == 8)
+        // Chief's Harness, Model, Effort, Speed and memory summary controls are borderless custom-drawn pickers.
+        let quietPickers = Self.quietPickers(in: settings)
+        #expect(Set(quietPickers.map(ObjectIdentifier.init))
+            == Set([settings.harness, settings.model, settings.effort, settings.speed, settings.compactor].map(ObjectIdentifier.init)))
+        #expect(quietPickers.allSatisfy { !$0.isBordered })
+        // The remaining bordered push button is the card footer.
+        #expect(Self.pushButtons(in: settings).count == 1)
         #expect(found.count >= 4)
         let buttons = found + [invite.cancelButton]
         let fill = scope.perform { Palette.selectionFill }
@@ -111,6 +117,66 @@ import Testing
         }
     }
 
+    /// The Classic restore progress overlay sits on the shared themed overlay glass (`OverlaySurfaceView`),
+    /// adopts the host window's theme scope, and paints its label and dismiss button with theme controls.
+    @Test func classicRestoreProgressOverlayUsesThemedGlassAndInks() throws {
+        _ = NSApplication.shared
+        let scope = try Self.purpleRoom()
+        let host = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 480),
+                            styleMask: [.borderless], backing: .buffered, defer: false)
+        host.isReleasedWhenClosed = false
+        defer { host.close() }
+        scope.adopt(host)
+        let handle = ClassicRestoreProgressHandle(host: host)
+        defer { handle.dismiss() }
+        #expect(handle.panel.contentView is OverlaySurfaceView)
+        #expect(handle.panel.themeScope === scope)
+        handle.label.viewDidChangeEffectiveAppearance()
+        #expect(Self.isThemeInk(handle.label.textColor, scope), "Classic restore label uses unthemed ink: \(String(describing: handle.label.textColor))")
+        #expect(type(of: handle.dismissButton) == ThemedBezelButton.self)
+    }
+
+    /// Home's queued-agent pill card sits on menu glass and draws its title and status in the theme's
+    /// inks (`ThemedLabel`), never macOS's gray `.labelColor` / `.secondaryLabelColor`.
+    @Test func homeAgentPillCardDrawsThemedInksOnMenuGlass() throws {
+        _ = NSApplication.shared
+        let scope = try Self.purpleRoom()
+        let card = HomeAgentPillCard(peer: "a1", title: "Review PR", status: "Starts next", start: {})
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 280, height: 140),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = card.content
+        scope.adopt(window)
+        let labels = Self.labels(in: card.content)
+        #expect(labels.count >= 2)
+        for label in labels {
+            #expect(Self.isThemeInk(label.textColor, scope), "HomeAgentPillCard label \(label.stringValue) uses unthemed ink")
+        }
+    }
+
+    /// The link drag ghost pill follows `ThemeScope.app` with `ThemedLabel` ink and a live-tinted `GlassPanelView`.
+    @Test func linkDragGhostDrawsThemedInkAndLiveGlassTint() throws {
+        _ = NSApplication.shared
+        let saved = ThemeScope.app.store.input
+        defer { _ = ThemeScope.app.store.apply(saved) }
+        _ = ThemeScope.app.store.apply(ThemeInput(background: ThemeRGB(hex: 0x2B1650), foreground: ThemeRGB(hex: 0xF4E3FF)))
+        let ghost = LinkDragGhost(title: "github.com/manaflow-ai/cmux")
+        defer { ghost.close() }
+        #expect(ghost.panel.themeScope === ThemeScope.app)
+        let root = try #require(ghost.panel.contentView)
+        let labels = Self.labels(in: root)
+        #expect(labels.count == 1)
+        for label in labels {
+            #expect(Self.isThemeInk(label.textColor, ThemeScope.app), "LinkDragGhost label uses unthemed ink")
+        }
+        let glass = try #require(root.subviews.first(where: { $0 is GlassPanelView }) as? GlassPanelView)
+        #expect(glass.themeTintLevel == .chrome)
+        let expected = ThemeScope.app.perform { GlassLevel.chrome.tint(Palette.glassTint) }
+        let actual = try #require(glass.tintColor)
+        #expect(Self.same(actual, expected), "LinkDragGhost glass tint \(actual) != theme tint \(expected)")
+    }
+
     // MARK: Helpers
 
     /// Every bordered push button and pop-up under `view`, `view` included.
@@ -118,6 +184,14 @@ import Testing
         var found: [NSButton] = []
         if let button = view as? NSButton, button.isBordered, button.bezelStyle == .push { found.append(button) }
         for subview in view.subviews { found += pushButtons(in: subview) }
+        return found
+    }
+
+    /// Every Chief picker that uses its custom borderless control surface.
+    static func quietPickers(in view: NSView) -> [HomeChiefQuietPopUpButton] {
+        var found: [HomeChiefQuietPopUpButton] = []
+        if let picker = view as? HomeChiefQuietPopUpButton { found.append(picker) }
+        for subview in view.subviews { found += quietPickers(in: subview) }
         return found
     }
 

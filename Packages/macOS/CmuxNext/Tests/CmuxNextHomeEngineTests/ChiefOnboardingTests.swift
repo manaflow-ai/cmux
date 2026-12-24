@@ -353,6 +353,29 @@ import Testing
         #expect(chosen.model == "claude-sonnet-5-5" && chosen.modelChosen && chosen.modelTitle == "Sonnet 5.5")
     }
 
+    @Test func switchingHarnessKeepsItsResolvedModelAndAnUnlistedReleaseIsSelectable() throws {
+        let catalog = try JSONDecoder().decode(CmuxNextDaemon.JSONValue.self, from: Data(#"""
+        {"harnesses":[{"harness":"claude","models":[
+          {"id":"default","name":"Default","resolvedModel":"claude-sonnet-5-5"},
+          {"id":"claude-opus-5-5","name":"Opus 5.5"},
+          {"id":"claude-sonnet-5-5","name":"Sonnet 5.5"}
+        ]}]}
+        """#.utf8))
+        var snapshot = HomeChiefSnapshot(harness: "codex", model: nil, effort: nil, avatar: nil, turns: [])
+        let picked = HomeChiefOnboardingChief.Picks(harness: "claude", model: .some(nil), effort: nil)
+        let switched = HomeChiefOnboardingChief.engine(snapshot, picked: picked, catalog: catalog)
+        #expect(switched.model == "claude-sonnet-5-5")
+        #expect(!switched.modelChosen)
+        snapshot.harness = "claude"
+        snapshot.effective = ChiefEngineReport.Engine(harness: "claude", model: "claude-new")
+        let live = HomeChiefOnboardingChief.engine(snapshot, catalog: catalog)
+        #expect(live.model == "claude-new")
+        #expect(live.models.contains { $0.value == "claude-new" })
+        snapshot.effective = nil
+        let unknown = HomeChiefOnboardingChief.engine(snapshot)
+        #expect(unknown.model == nil && unknown.modelTitle == HomeEngineStrings.automaticModel)
+    }
+
     /// A chosen model's title keeps its parentheses: only a "Default (…)" item is cut.
     @Test func aChosenModelKeepsItsNameInTheAnswer() {
         let engine = HomeChiefOnboardingEngine(harnesses: HomeChiefOnboardingEngine.offered, harness: "claude", models: [],
@@ -360,23 +383,22 @@ import Testing
         #expect(HomeChiefOnboardingCard.shortModel(engine) == "Opus (1M context)")
     }
 
-    /// The harness step offers the lab's four cards; Particle-1 is free and shows its notice while picked.
-    @Test func particleIsOfferedFreeWithItsNotice() {
-        #expect(HomeChiefOnboardingEngine.offered.map(\.id) == ["claude", "codex", "antigravity", "cmux"])
+    /// The harness step offers the lab's four cards, OpenCode in Particle-1's old place, with no Free tag or notice.
+    @Test func openCodeIsOfferedInParticlesPlace() {
+        #expect(HomeChiefOnboardingEngine.offered.map(\.id) == ["claude", "codex", "antigravity", "opencode"])
         #expect(HomeChiefOnboardingEngine.card(for: "claude-cr") == "claude")
+        #expect(HomeChiefOnboardingEngine.card(for: "cmux") == nil)
         #expect(HomeChiefOnboardingEngine.card(for: "muse") == nil)
         var state = HomeChiefOnboardingState(step: .harness, index: 1, count: 3, mode: .bypass, canChooseMode: true, modeManaged: false,
                                              autoRoute: false, writeFailed: false)
-        state.engine = HomeChiefOnboardingEngine(harnesses: HomeChiefOnboardingEngine.offered, harness: "cmux", models: [],
-                                                 model: nil, modelTitle: "Particle-1", efforts: [], effort: nil)
+        state.engine = HomeChiefOnboardingEngine(harnesses: HomeChiefOnboardingEngine.offered, harness: "opencode", models: [],
+                                                 model: "opencode/kimi-k3", modelTitle: "Kimi K3", efforts: [], effort: nil)
         let card = HomeChiefOnboardingCard()
         card.apply(state)
-        #expect(card.tiles.map(\.id) == ["claude", "codex", "antigravity", "cmux"])
-        #expect(!card.notice.isHidden)
-        #expect(HomeChiefOnboardingCard.shortModel(state.engine) == HomeChiefOnboardingStrings.particleModel)
-        state.engine?.harness = "codex"
-        card.apply(state)
-        #expect(card.notice.isHidden)
+        #expect(card.tiles.map(\.id) == ["claude", "codex", "antigravity", "opencode"])
+        #expect(card.tiles.first { $0.id == "opencode" }?.isOn == true)
+        #expect(HomeChiefOnboardingCard.shortModel(state.engine) == "Kimi K3")
+        #expect(HomeChiefOnboardingStrings.harnessDetail("opencode") != nil)
     }
 
     /// The segmented track is round from the start (the lab's 8 point radius), not only after a scale change.
@@ -385,11 +407,33 @@ import Testing
         #expect(segments.layer?.cornerRadius == HomeChiefOnboardingSegments.radius)
     }
 
-    /// A typed answer names a harness by whole words: "feel free" or "octopus" never picks Particle-1 or Claude.
+    /// A typed answer names a harness by whole words: "open the code" or "octopus" never picks OpenCode or Claude.
     @Test func aTypedAnswerNamesAHarnessByWholeWords() {
         #expect(HomeChiefOnboardingCard.harness(named: "use codex please") == ChiefBackend.codex.id)
-        #expect(HomeChiefOnboardingCard.harness(named: "Particle-1") == HomeChiefOnboardingEngine.particle)
+        #expect(HomeChiefOnboardingCard.harness(named: "use OpenCode") == HomeChiefOnboardingEngine.opencode)
+        #expect(HomeChiefOnboardingCard.harness(named: "open the code") == nil)
+        #expect(HomeChiefOnboardingCard.harness(named: "particle") == nil)
         #expect(HomeChiefOnboardingCard.harness(named: "use claude, feel free to start") == ChiefBackend.claude.id)
         #expect(HomeChiefOnboardingCard.harness(named: "carefree octopus") == nil)
+    }
+
+    /// Chief onboarding bubbles reuse the transcript's iMessage bubble outline: the tail hangs below the bottom
+    /// corner inside the body's horizontal span (never jutting past the left or right edge), and the card gap
+    /// clears the hanging tail.
+    @Test(arguments: [(true, 1.0), (false, 1.0), (true, 1.25), (false, 1.25)] as [(Bool, CGFloat)])
+    func onboardingBubbleUsesTranscriptTailGeometry(outgoing: Bool, scale: CGFloat) {
+        let body = CGRect(x: 0, y: 0, width: 35 * scale, height: 30 * scale)
+        let plain = HomeChiefOnboardingBubble.path(body: body, outgoing: outgoing, tail: false, scale: scale).boundingBoxOfPath
+        let tailed = HomeChiefOnboardingBubble.path(body: body, outgoing: outgoing, tail: true, scale: scale).boundingBoxOfPath
+        #expect(abs(plain.maxY - body.maxY) < 0.05)
+        #expect(abs(tailed.minX - body.minX) < 0.05 && abs(tailed.maxX - body.maxX) < 0.05)
+        let drop = tailed.maxY - body.maxY
+        #expect(drop > 5.0 * scale && drop < 5.5 * scale)
+        #expect(HomeChiefOnboardingCard.cardGap > drop / scale)
+        let path = HomeChiefOnboardingBubble.path(body: body, outgoing: outgoing, tail: true, scale: scale)
+        let tailX = outgoing ? body.maxX - 7.5 * scale : body.minX + 7.5 * scale
+        let otherX = outgoing ? body.minX + 7.5 * scale : body.maxX - 7.5 * scale
+        #expect(path.contains(CGPoint(x: tailX, y: body.maxY + 2.5 * scale)))
+        #expect(!path.contains(CGPoint(x: otherX, y: body.maxY + 2.5 * scale)))
     }
 }

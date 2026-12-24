@@ -125,6 +125,12 @@ fn handle_frame(
     if let Some(keep_open) = agent_app_control::refuse_line(mux, client, message, writer) {
         return keep_open;
     }
+    // A helper app's line that its grant does not allow is refused before any owner sees it
+    // (server/origin_gate/helper_control.rs).
+    if let Some(keep_open) = origin_gate::helper_control::refuse_line(mux, client, message, writer)
+    {
+        return keep_open;
+    }
     // A host proxy's link for a teammate reaches the shared chat's verbs and nothing else the
     // daemon serves (agent_session_proxy.rs).
     #[cfg(unix)]
@@ -376,8 +382,16 @@ fn handle_request_uncounted(
     let (mut reason, mut retryable, mut details) = (None, None, None);
     let result = if matches!(
         cmd,
-        Command::ListWorkspaces { known: None, limit: None, after: None, since: None }
-    ) && reads_the_built_tree(mux, client)
+        Command::ListWorkspaces {
+            known: None,
+            limit: None,
+            after: None,
+            since: None,
+            snapshot: None,
+            have: None
+        }
+    ) && writer.row_shape() == tree_json::RowShape::Full
+        && reads_the_built_tree(mux, client)
     {
         // The readers of one build share its tree's text (tree_reply_text.rs). A `known` or
         // `limit` request answers from its own reply (cmd_workspaces::list_workspaces).

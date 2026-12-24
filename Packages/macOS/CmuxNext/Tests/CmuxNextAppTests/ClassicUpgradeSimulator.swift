@@ -125,9 +125,10 @@ final class ClassicUpgradeSimulator {
     ///   - documentRemote: wraps the home daemon's sidebar document remote (a test holds its replies).
     ///   - tap: relays the app's daemon connection and counts its commands (``Launch/treeReads``).
     ///   - shell: the daemon's `SHELL`, the program each terminal runs.
+    ///   - environment: the launch decision under test, resolved before the simulator starts.
     init(mac: Mac, ssh: (@MainActor (String) throws -> DaemonService)? = nil,
          documentRemote: (@MainActor (any SidebarDocRemote) -> any SidebarDocRemote)? = nil, tap: DaemonCommandTap? = nil,
-         shell: String = "/bin/sh") throws {
+         shell: String = "/bin/sh", environment: AppEnvironment = AppEnvironment.current([:])) throws {
         self.mac = mac
         self.tap = tap
         let binary = try #require(SameTreeDaemonBinary.url)
@@ -138,7 +139,7 @@ final class ClassicUpgradeSimulator {
                                  stateDirectory: mac.root.appendingPathComponent("state"), installKey: installKey),
             environment: { [home = mac.daemonHome] in home.daemonEnvironment(shell: shell) })
         _ = NSApplication.shared
-        services = AppServices(environment: AppEnvironment.current([:]))
+        services = AppServices(environment: environment)
         if let documentRemote {
             // `AppServices.sidebarLayout`'s own start, with the document's remote wrapped.
             let services = services
@@ -155,7 +156,6 @@ final class ClassicUpgradeSimulator {
         services.onboarding.classicMigrationConfirmation = { _ in .accepted }
         if let ssh { services.onboarding.classicSSH = ssh }
         else { services.onboarding.classicSSH = { destination in DaemonService(machineID: "ssh:\(destination)") } }
-        services.onboarding.classicChatPlan = { _, _ in nil }
     }
 
     /// The first launch after the update: restore, then the launch's own migration run.
@@ -421,6 +421,7 @@ final class ClassicUpgradeSimulator {
         // The daemon keeps classic's order and leaves out only Cloud VM workspaces and repeated keys,
         // so the profile's other workspaces line up with it, window by window.
         var expectedIDs: [[String]] = []
+        var expectedPinned = Set<String>()
         var planned = decoded.makeIterator()
         var seenStable = Set<String>()
         for window in profile.windows {
@@ -443,6 +444,7 @@ final class ClassicUpgradeSimulator {
                     continue
                 }
                 ids.append(id)
+                if !profile.legacyKeys, workspace.pinned { expectedPinned.insert(id) }
                 if let title = workspace.title?.trimmingCharacters(in: .whitespaces), !title.isEmpty {
                     let name = here.name.trimmingCharacters(in: .whitespaces)
                     // A title past the daemon's limit comes over cut.
@@ -471,12 +473,15 @@ final class ClassicUpgradeSimulator {
                 "\(label): \(made.count) workspaces, classic had \(profile.expectedCount): \(made.values.map(\.name).sorted())",
                 sourceLocation: sourceLocation)
         // Each classic window is one cmux-next window; in each of its sidebar
-        // containers (loose rows, a group) classic's workspaces show in classic's order.
+        // containers (loose rows, a group) pinned members list first, preserving
+        // classic's order within the pinned and unpinned partitions. Derive the
+        // pins from the saved profile, independently of the sidebar's output.
         for ids in expectedIDs {
             let window = windows.first { $0.joined().contains(ids[0]) } ?? []
             for container in window {
                 let shown = container.filter(Set(ids).contains)
-                let classic = ids.filter(Set(shown).contains)
+                let present = ids.filter(Set(shown).contains)
+                let classic = present.filter(expectedPinned.contains) + present.filter { !expectedPinned.contains($0) }
                 let check = {
                     #expect(shown == classic, "\(label): order differs: \(shown.compactMap { made[$0]?.name.prefix(20) }) for \(classic.compactMap { made[$0]?.name.prefix(20) })",
                             sourceLocation: sourceLocation)

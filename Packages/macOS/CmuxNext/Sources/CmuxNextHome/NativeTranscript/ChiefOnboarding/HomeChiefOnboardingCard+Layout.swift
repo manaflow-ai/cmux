@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextDesign
+import MessagesLabHome
 
 /// Meet Chief's layout, in the lab's numbers (outputs/2026-12-07-chief-onboarding, inline variant): the answered
 /// steps first (Chief's bubbles 3 points apart, then the person's answer on the trailing edge, 12 points between
@@ -8,10 +9,10 @@ import CmuxNextDesign
 /// Chief's side is no wider than ``maxWidth``. Every number is at the default text size and follows the interface
 /// scale.
 extension HomeChiefOnboardingCard {
-    static let cardGap: CGFloat = 5
-    /// Between two bubbles of one group (`.imsg-group` gap), and between groups (`.imsg-column` gap plus the sent
-    /// group's 2 point margin).
-    static let bubbleGap: CGFloat = 3
+    /// Gap between the last bubble's body and the attachment card: clears the hanging iMessage tail (~5.3 pt) with ~5 pt of air.
+    static let cardGap: CGFloat = 10
+    /// Between two bubbles of one group (measured 3 pt in `MessagesLabHome`), and between groups.
+    static let bubbleGap: CGFloat = HomeBubbleStyle.groupBubbleGap
     static let groupGap: CGFloat = 12
     static let cardRadius: CGFloat = 16
     static let sidePad: CGFloat = 12
@@ -42,8 +43,8 @@ extension HomeChiefOnboardingCard {
     /// The frames of everything the card shows, for a view `width` wide, from its top; `height` is the view's, and
     /// `lines` the card's hairlines.
     func frames(width: CGFloat) -> (height: CGFloat, place: [(NSView, CGRect)], lines: [CGRect]) {
-        let s = scale, reach = HomeChiefOnboardingBubble.tailReach * s, x0 = reach
-        let column = max(0, min(width, Self.maxWidth * s) - x0), pad = Self.sidePad * s, inner = max(0, column - 2 * pad), x = x0 + pad
+        let s = scale, x0: CGFloat = 0
+        let column = max(0, min(width, Self.maxWidth * s)), pad = Self.sidePad * s, inner = max(0, column - 2 * pad), x = x0 + pad
         var place: [(NSView, CGRect)] = []
         var lines: [CGRect] = []
         func line(_ y: CGFloat) { lines.append(CGRect(x: x0, y: y, width: column, height: hairline)) }
@@ -60,8 +61,8 @@ extension HomeChiefOnboardingCard {
             y += size.height
         }
         func sent(_ view: HomeChiefOnboardingBubble) {
-            let size = view.size(maxWidth: min(column, max(0, width - 2 * reach)))
-            place.append((view, CGRect(x: width - reach - size.width, y: y, width: size.width, height: size.height)))
+            let size = view.size(maxWidth: min(column, width))
+            place.append((view, CGRect(x: width - size.width, y: y, width: size.width, height: size.height)))
             y += size.height
         }
         for exchange in history {
@@ -110,13 +111,14 @@ extension HomeChiefOnboardingCard {
                 }
                 y += rowHeight
             }
-            if !notice.isHidden {
-                y += 8 * s
-                let height = notice.height(for: inner)
-                place.append((notice, CGRect(x: x, y: y, width: inner, height: height)))
+            y += Self.sectionPad * s
+            if !setupView.isHidden {
+                line(y)
+                let height = setupView.height(for: inner)
+                place.append((setupView, CGRect(x: x, y: y, width: inner, height: height)))
+                line(y + setupView.split(for: inner))
                 y += height
             }
-            y += Self.sectionPad * s
             if !modelPopup.isHidden {
                 line(y)
                 let h = HomeChiefOnboardingPopup.height * s, w = min(modelPopup.fittingWidth, inner * 0.6)
@@ -127,6 +129,7 @@ extension HomeChiefOnboardingCard {
                 y = settingRow(&place, label: effortLabel, control: effortSegments,
                                size: CGSize(width: effortSegments.fittingWidth, height: effortSegments.height), x: x, y: y, width: inner)
             }
+            if !autoRouteSwitch.isHidden {
             line(y)
             // Auto-route: its name and line, the switch at the end (`.setting-row-stack`).
             y += Self.rowPad * s
@@ -139,6 +142,7 @@ extension HomeChiefOnboardingCard {
             place.append((autoRouteSwitch, CGRect(x: x + inner - switchSize.width, y: top + (y - top - switchSize.height) / 2,
                                                   width: switchSize.width, height: switchSize.height)))
             y += Self.rowPad * s
+            }
         }
 
         // Customize: the photo and the name, then Permissions with its line.

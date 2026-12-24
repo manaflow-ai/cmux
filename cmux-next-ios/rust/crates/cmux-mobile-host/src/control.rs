@@ -13,6 +13,10 @@
 //! - `{"type":"devices","devices":[{"id","identity_key","approval_key"}],
 //!   "denied":[{"id","identity_key"}]}`: the phones the user approved, and those whose request
 //!   the user refused (`pairing.rs`). Sent at start and on every change.
+//! - `{"type":"pair_asking","requests":[{"id","identity_key","approval_key","kind"}]}`: the pairing
+//!   requests the app is putting before its person now (its prompt, or a row in Settings >
+//!   Mobile), the whole set each time it changes. Only those phones hear that they are asked;
+//!   every other waiting phone hears that it is held while the app decides (`pairing.rs`).
 //!
 //! - `{"type":"mac_identity","private_key":"<hex>","public_key":"<hex>"}`: this
 //!   Mac's identity key from the app's Keychain, which `auth` proves to phones
@@ -41,6 +45,8 @@
 //!   cmux-tui daemon while the app connects to it (a cold launch starts hostd before the daemon
 //!   answers): a phone's `daemon` channel waits for `ready` and hears each step
 //!   (`daemon_ready.rs`). An app that never sends it is ready from the start.
+//! - `{"type":"chief","socket":"<path>"|null}`: where the app's Chief owner listens, `null` while
+//!   the app is not connected to it; at start and on every change (`chief_place.rs`).
 //! - `{"type":"going_offline","reason":"quit|sleep|connections_off|signed_out"}`: the app is
 //!   about to let hostd go for that reason (cmux quits, the Mac goes to sleep, the person turned
 //!   iPhone connections off, or signed out). hostd says so on its signaling socket and answers
@@ -311,6 +317,13 @@ pub fn drops() -> broadcast::Receiver<String> {
     DROPS.get_or_init(|| broadcast::channel(16).0).subscribe()
 }
 
+/// The app removed `phone_device_id` (Settings > Devices > Remove): its folder grant goes, and
+/// every link of it ends ([`drops`], `host.rs` `close_on_removal`).
+fn drop_phone(phone_device_id: &str) {
+    crate::folders::forget_phone(phone_device_id);
+    let _ = DROPS.get_or_init(|| broadcast::channel(16).0).send(phone_device_id.to_lowercase());
+}
+
 /// Whether this process runs supervised (`CMUX_MOBILE_CONTROL=stdio`).
 pub fn enabled() -> bool {
     *ENABLED.get_or_init(|| std::env::var("CMUX_MOBILE_CONTROL").is_ok_and(|v| v.trim() == "stdio"))
@@ -380,6 +393,10 @@ pub enum Inbound {
         tab: String,
     },
     Devices(crate::pairing::DeviceTrust),
+    /// The pairing requests the app asks its person about, the whole set.
+    PairAsking {
+        requests: Vec<crate::pairing::AskingRequest>,
+    },
     DropPhone {
         phone_device_id: String,
     },
@@ -425,6 +442,10 @@ pub enum Inbound {
     /// and off forgets every phone's record of its folder alert.
     FolderAccess {
         enabled: bool,
+    },
+    /// The Chief owner's socket once the app is connected to it, `null` before (`chief_place.rs`).
+    Chief {
+        socket: Option<String>,
     },
     /// What the app read from a tab's store for `need_site_data` `request`. Never logged.
     SiteData {
@@ -616,6 +637,8 @@ pub struct Supplied {
     pub token: watch::Receiver<Option<String>>,
     pub acpmux: watch::Receiver<AcpmuxEndpoint>,
     pub devices: watch::Receiver<Option<crate::pairing::DeviceTrust>>,
+    /// The pairing requests the app asks its person about (`pair_asking`).
+    pub asking: watch::Receiver<Vec<crate::pairing::AskingRequest>>,
     /// This Mac's identity key (`mac_identity`), once the app sent it.
     pub identity: watch::Receiver<Option<crate::pairing::MacIdentity>>,
     /// Browser hosts the app starts for the `browser` service.
@@ -632,6 +655,7 @@ pub fn spawn_stdin_reader() -> Supplied {
     let (token_tx, token) = watch::channel(None);
     let (acpmux_tx, acpmux) = watch::channel(None);
     let (devices_tx, devices) = watch::channel(None);
+    let (asking_tx, asking) = watch::channel(Vec::new());
     let (identity_tx, identity) = watch::channel(None);
     let (exposure_tx, session_exposure) = watch::channel(load_session_exposure());
     let (standby_tx, standby) = watch::channel(None);
@@ -662,6 +686,9 @@ pub fn spawn_stdin_reader() -> Supplied {
                 }
                 Some(Inbound::Devices(trust)) => {
                     devices_tx.send_replace(Some(trust));
+                }
+                Some(Inbound::PairAsking { requests }) => {
+                    asking_tx.send_replace(requests);
                 }
                 Some(Inbound::PhoneCredentials { credentials }) => set_phone_credentials(credentials),
                 Some(Inbound::SessionExposure { session_id, allowed }) => {
@@ -717,12 +744,7 @@ pub fn spawn_stdin_reader() -> Supplied {
                 Some(Inbound::CloudLinks { request, paid, desktops, links }) => {
                     resolve_cloud_links(request, paid, desktops, links);
                 }
-                Some(Inbound::DropPhone { phone_device_id }) => {
-                    // A removed phone loses its folder grant with its links.
-                    crate::folders::forget_phone(&phone_device_id);
-                    let _ =
-                        DROPS.get_or_init(|| broadcast::channel(16).0).send(phone_device_id.to_lowercase());
-                }
+                Some(Inbound::DropPhone { phone_device_id }) => drop_phone(&phone_device_id),
                 Some(Inbound::Browser { request, addr, secret }) => {
                     broker.answer(request, Ok((addr, secret)));
                 }
@@ -737,6 +759,9 @@ pub fn spawn_stdin_reader() -> Supplied {
                 Some(Inbound::GoingOffline { reason }) => going_offline(reason),
                 Some(Inbound::SiteDataHandoff { enabled }) => crate::site_data::set_enabled(enabled),
                 Some(Inbound::FolderAccess { enabled }) => crate::folders::set_enabled(enabled),
+                Some(Inbound::Chief { socket }) => {
+                    crate::chief_place::set(socket.filter(|s| !s.is_empty()).map(Into::into));
+                }
                 Some(Inbound::SiteData { request, data }) => crate::site_data::answer(request, Ok(*data)),
                 Some(Inbound::SiteDataFailed { request, reason }) => {
                     crate::site_data::answer(request, Err(reason));
@@ -751,7 +776,7 @@ pub fn spawn_stdin_reader() -> Supplied {
         crate::size_release::stop_and_release(crate::size_release::EXIT_WAIT).await;
         std::process::exit(0);
     });
-    Supplied { token, acpmux, devices, identity, browser, surface, session_exposure, standby }
+    Supplied { token, acpmux, devices, asking, identity, browser, surface, session_exposure, standby }
 }
 
 /// The wire name of a transport.
@@ -776,6 +801,12 @@ pub fn path_name(path: cmux_mobile_link::dial::LinkPath) -> &'static str {
 
 fn is_phone(kind: &crate::peer::PeerKind) -> bool {
     *kind == crate::peer::PeerKind::Phone
+}
+
+/// [`drop_phone`]'s notice to the phone's links, without its folder-grant store (a test's).
+#[cfg(test)]
+pub(crate) fn drop_phone_for_test(phone_device_id: &str) {
+    let _ = DROPS.get_or_init(|| broadcast::channel(16).0).send(phone_device_id.to_lowercase());
 }
 
 #[cfg(test)]
@@ -882,6 +913,27 @@ mod tests {
             }))
         );
         assert_eq!(
+            Inbound::parse(
+                r#"{"type":"pair_asking","requests":[{"id":"p","identity_key":"04a","approval_key":"04b"},{"id":"m","identity_key":"04c","kind":"mac"}]}"#
+            ),
+            Some(Inbound::PairAsking {
+                requests: vec![
+                    crate::pairing::AskingRequest {
+                        id: "p".into(),
+                        identity_key: "04a".into(),
+                        approval_key: "04b".into(),
+                        kind: crate::peer::PeerKind::Phone,
+                    },
+                    crate::pairing::AskingRequest {
+                        id: "m".into(),
+                        identity_key: "04c".into(),
+                        approval_key: String::new(),
+                        kind: crate::peer::PeerKind::Mac,
+                    },
+                ]
+            })
+        );
+        assert_eq!(
             Inbound::parse(r#"{"type":"drop_phone","phone_device_id":"P"}"#),
             Some(Inbound::DropPhone { phone_device_id: "P".into() })
         );
@@ -913,6 +965,14 @@ mod tests {
         assert_eq!(
             Inbound::parse(r#"{"type":"folder_access","enabled":true}"#),
             Some(Inbound::FolderAccess { enabled: true })
+        );
+        assert_eq!(
+            Inbound::parse(r#"{"type":"chief","socket":"/t/cmux-chief-1.sock"}"#),
+            Some(Inbound::Chief { socket: Some("/t/cmux-chief-1.sock".into()) })
+        );
+        assert_eq!(
+            Inbound::parse(r#"{"type":"chief","socket":null}"#),
+            Some(Inbound::Chief { socket: None })
         );
         assert_eq!(
             Inbound::parse(r#"{"type":"daemon","state":"restoring","waited_ms":5000}"#),

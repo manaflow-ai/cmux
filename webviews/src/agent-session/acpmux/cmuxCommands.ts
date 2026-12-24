@@ -3,6 +3,7 @@ import { commandPlace } from "./commandPlace";
 import { cloudChatHome } from "./folderlessCloud";
 import type { StringKey } from "./i18n";
 import { goesAsText, type SlashCommand } from "./slashCommands";
+import { releaseFlagOn } from "../../experiments/releaseFlags";
 
 /** Commands owned by cmux and available in every harness chat. Their description is a pane string. */
 export type CmuxCommand = SlashCommand & {
@@ -234,6 +235,12 @@ const PASS_THROUGH_FALLBACKS: readonly CmuxCommand[] = [
   },
 ];
 
+/// A command's argument hint without `--on=cloud` while cmux Cloud is off by release flag (cmuxCommandRefusal refuses it).
+function withoutCloudHint(command: CmuxCommand): CmuxCommand {
+  if (releaseFlagOn("cloudRelease") || !command.hint?.includes("--on=cloud")) return command;
+  return { ...command, hint: command.hint.replace(/\[--on=cloud\]\s*/, "") };
+}
+
 /** cmux commands come first, while a harness keeps the order it advertised. A command of the
  *  harness's own with a cmux name gives way to cmux's; a skill or prompt with one stays: mid-prompt
  *  it is the only meaning (slashCommands.ts goesAsText), and at the start cmux's still runs. */
@@ -243,7 +250,7 @@ export function mergedCommands(
 ): SlashCommand[] {
   const seen = new Set<string>();
   const merged = [
-    ...CMUX_COMMANDS.filter((command) => enabledCmuxActions.has(command.action)),
+    ...CMUX_COMMANDS.filter((command) => enabledCmuxActions.has(command.action)).map(withoutCloudHint),
     ...(agent ?? []),
   ].filter((command) => {
     const name = command.name.trim().toLowerCase();
@@ -261,9 +268,37 @@ export function mergedCommands(
   return merged;
 }
 
+const WHITESPACE_CHAR_RE = /\s/;
+
 export function commandArgs(text: string, command: SlashCommand): string | undefined {
-  const match = new RegExp(`^\\/${escapeRegExp(command.name)}(?:\\s+(.*))?$`, "is").exec(text.trim());
-  return match ? (match[1]?.trim() ?? "") : undefined;
+  const trimmed = text.trim();
+  const name = command.name;
+  const end = 1 + name.length;
+  if (trimmed.length < end || trimmed.charCodeAt(0) !== 47) return undefined;
+  for (let i = 0; i < name.length; i += 1) {
+    const a = trimmed.charCodeAt(1 + i);
+    const b = name.charCodeAt(i);
+    if (a === b) continue;
+    if (a >= 128 || b >= 128) {
+      if (trimmed.slice(1, end).toLowerCase() !== name.toLowerCase()) return undefined;
+      break;
+    }
+    const al = a >= 65 && a <= 90 ? a | 32 : a;
+    const bl = b >= 65 && b <= 90 ? b | 32 : b;
+    if (al !== bl) return undefined;
+  }
+  if (trimmed.length === end) return "";
+  const sep = trimmed.charCodeAt(end);
+  const isSpace =
+    sep === 32 ||
+    sep === 9 ||
+    sep === 10 ||
+    sep === 13 ||
+    sep === 11 ||
+    sep === 12 ||
+    (sep >= 128 && WHITESPACE_CHAR_RE.test(trimmed[end]!));
+  if (!isSpace) return undefined;
+  return trimmed.slice(end + 1).trim();
 }
 
 export type HarnessTarget = { id: string; name: string };
@@ -294,14 +329,25 @@ export function continueTargets<T extends HarnessTarget>(
 /// every one but the chat's own that can run here, another account or launch profile of its own
 /// family too, since a switch forks the chat in place rather than handing it off (Leo 2026-11-11:
 /// "across any and all conditions of workspaces/folders/models/provides/harnesses").
+/// A harness whose last model probe went stale or failed but that still lists models is a target too: the
+/// picker shows those models, so a pick of one starts the harness and acpmux reports a start that fails
+/// (Leo 2026-12-11: "i cant switch to gemini right now": a Gemini 4 Neon pick under Antigravity drew
+/// its check, and the chat stayed on GPT-6.2 Sol because the stale Antigravity entry was no target).
 export function switchTargets<T extends HarnessTarget>(
-  catalog: readonly (T & { pickable?: boolean; unavailable?: string; probeFailed?: boolean })[],
+  catalog: readonly (T & {
+    pickable?: boolean;
+    unavailable?: string;
+    probeFailed?: boolean;
+    models?: readonly unknown[];
+  })[],
   currentHarness: string | undefined,
 ): T[] {
   if (!currentHarness) return [];
   return catalog.filter(
     (target) =>
-      target.id !== currentHarness && target.pickable !== false && (!target.unavailable || target.probeFailed === true),
+      target.id !== currentHarness &&
+      target.pickable !== false &&
+      (!target.unavailable || target.probeFailed === true || (target.models?.length ?? 0) > 0),
   );
 }
 
@@ -315,10 +361,6 @@ export function resolveHarnessTarget(
   return targets.find(
     (target) => target.id.toLocaleLowerCase() === needle || target.name.toLocaleLowerCase() === needle,
   );
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 /** Recognition is independent of menu availability: a disabled cmux command still belongs to cmux. */
@@ -378,6 +420,8 @@ export function cmuxCommandRefusal(
 ): StringKey | undefined {
   const placed = PLACED_ACTIONS.has(command.action) ? commandPlace(typedArgs) : undefined;
   if (placed && "refused" in placed) return "composer.cmuxOnPlace";
+  // cmux Cloud off by release flag: `--on cloud` starts nothing; the place it names is unknown here.
+  if (placed?.place === "cloud" && !state.inCloud && !releaseFlagOn("cloudRelease")) return "composer.cmuxOnPlace";
   if (placed?.place === "cloud" && !state.inCloud) {
     // `/cd --on cloud`: a chat with no turn yet picks the folder and Cloud in this composer; a
     // started one opens New Cloud Chat in the folder. `/side --on cloud` opens New Cloud Chat with the

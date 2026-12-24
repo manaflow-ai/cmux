@@ -9,6 +9,7 @@ import type { RetryState } from "./retryState";
 import { cloudHost, listed, type AcpmuxSessionEntry, type SessionWaiting } from "../sessionList";
 import { replacedSince, sessionIndex } from "../sessionIndex";
 import { resolveSenderIdentity, type SenderIdentity, type SenderReference } from "../senderIdentity";
+import { sameJson } from "../sameJson";
 import type { HarnessIconSpec } from "../../shared/harnessIcons";
 
 /// What a sub-session is doing: running, waiting on the person, failed (or its agent left), or done.
@@ -269,8 +270,6 @@ export function subsessionRows(sessions: readonly AcpmuxSessionEntry[], chatId: 
 /// One listed chat as the name index holds it: what it added to each map, so a change removes exactly that.
 type NameRow = {
   entry: AcpmuxSessionEntry;
-  /// What the index read of the entry (``nameFields``); the same value changes nothing.
-  sig: string;
   /// Names it answers to (``nameLabels``), and whether it counts as archived for them.
   labels: readonly string[];
   /// Former names (acpmux `formerNames`, "fka"): each names it only where no chat has it now.
@@ -282,8 +281,6 @@ type NameRow = {
   place?: SenderPlace;
   /// Its line in its machine's menu, when it has one.
   machine?: MachineChat;
-  /// What readers see of it: an equal key tells no name reader.
-  key: string;
 };
 
 /// Names a listed chat answers to: its name, given name ("Mango", acpmux `displayName`, which signs its messages), short name, and a peer chat's bare name (listed `<peer>/<name>` but may sign bare).
@@ -303,19 +300,145 @@ function nameLabels(entry: AcpmuxSessionEntry): string[] {
 
 /// A listed chat's former names, trimmed, each once.
 function formerLabels(entry: AcpmuxSessionEntry): string[] {
+  const formers = entry.formerNames;
+  if (!formers?.length) return [];
   const labels: string[] = [];
-  for (const former of entry.formerNames ?? []) {
-    const label = former.trim();
+  if (formers.length > 8) {
+    const seen = new Set<string>();
+    for (let i = 0; i < formers.length; i += 1) {
+      const label = formers[i]!.trim();
+      if (label && !seen.has(label)) {
+        seen.add(label);
+        labels.push(label);
+      }
+    }
+    return labels;
+  }
+  for (let i = 0; i < formers.length; i += 1) {
+    const label = formers[i]!.trim();
     if (label && !labels.includes(label)) labels.push(label);
   }
   return labels;
+}
+
+function sameStrings(a: readonly string[] | undefined, b: readonly string[] | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+function sameIcon(a: AcpmuxSessionEntry["icon"], b: AcpmuxSessionEntry["icon"]): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.kind !== b.kind) return false;
+  switch (a.kind) {
+    case "image": {
+      const bi = b as typeof a;
+      return (
+        a.mime === bi.mime &&
+        a.data.length === bi.data.length &&
+        (a.data === bi.data || a.data.slice(-24) === bi.data.slice(-24))
+      );
+    }
+    case "brand":
+      return a.brand === (b as typeof a).brand;
+    case "symbol": {
+      const bs = b as typeof a;
+      return a.name === bs.name && a.text === bs.text && a.hue === bs.hue;
+    }
+    case "emoji":
+    case "monogram":
+      return a.text === (b as typeof a).text;
+    case "glyph":
+      return a.name === (b as typeof a).name;
+  }
+}
+
+function sameNameFields(a: AcpmuxSessionEntry, b: AcpmuxSessionEntry): boolean {
+  if (
+    a.name !== b.name ||
+    a.displayName !== b.displayName ||
+    a.shortName !== b.shortName ||
+    a.peer !== b.peer ||
+    a.harness !== b.harness ||
+    a.host !== b.host ||
+    a.hostKind !== b.hostKind ||
+    a.startedBy !== b.startedBy ||
+    a.spawnedBy !== b.spawnedBy ||
+    (a.archived ?? false) !== (b.archived ?? false) ||
+    a.model !== b.model ||
+    a.effort !== b.effort ||
+    a.cwd !== b.cwd
+  ) {
+    return false;
+  }
+  const hostA = cloudHost(a);
+  const hostB = cloudHost(b);
+  if (hostA !== hostB || listed(a) !== listed(b)) return false;
+  const titleA = hostA && !a.name?.trim() ? a.displayTitle : undefined;
+  const titleB = hostB && !b.name?.trim() ? b.displayTitle : undefined;
+  if (titleA !== titleB) return false;
+  return sameStrings(a.formerNames, b.formerNames) && sameIcon(a.icon, b.icon);
+}
+
+function sameNameRowKey(before: NameRow, row: NameRow): boolean {
+  const a = before.entry;
+  const b = row.entry;
+  return (
+    before.harness === row.harness &&
+    before.host === row.host &&
+    before.run === row.run &&
+    before.place === row.place &&
+    before.machine?.name === row.machine?.name &&
+    a.name === b.name &&
+    a.displayName === b.displayName &&
+    a.shortName === b.shortName &&
+    a.peer === b.peer &&
+    a.host === b.host &&
+    a.hostKind === b.hostKind &&
+    a.startedBy === b.startedBy &&
+    a.spawnedBy === b.spawnedBy &&
+    sameStrings(a.formerNames, b.formerNames) &&
+    sameIcon(a.icon, b.icon)
+  );
+}
+
+function sameRun(a: SenderRun, b: SenderRun): boolean {
+  return a.model === b.model && a.effort === b.effort;
+}
+
+function samePlace(a: SenderPlace, b: SenderPlace): boolean {
+  return a.cwd === b.cwd && a.host === b.host;
+}
+
+function sameSubsessionInfo(a: SubsessionInfo, b: SubsessionInfo): boolean {
+  return (
+    a.sessionId === b.sessionId &&
+    a.harness === b.harness &&
+    a.name === b.name &&
+    a.title === b.title &&
+    a.state === b.state &&
+    a.unread === b.unread &&
+    a.queued === b.queued &&
+    a.doing === b.doing &&
+    a.slot === b.slot &&
+    a.model === b.model &&
+    a.effort === b.effort &&
+    a.parent === b.parent &&
+    a.lastMessage === b.lastMessage &&
+    a.retryDeciding === b.retryDeciding &&
+    a.error === b.error &&
+    a.stoppedAt === b.stoppedAt &&
+    sameJson(a.waiting, b.waiting) &&
+    sameJson(a.retry, b.retry)
+  );
 }
 
 /// A machine menu's order: by name, then id.
 const byMachineName = (a: MachineChat, b: MachineChat) =>
   a.name.localeCompare(b.name) || (a.sessionId < b.sessionId ? -1 : a.sessionId > b.sessionId ? 1 : 0);
 
-function nameRow(entry: AcpmuxSessionEntry, sig: string, before: NameRow | undefined): NameRow {
+function nameRow(entry: AcpmuxSessionEntry, before: NameRow | undefined): NameRow {
   const id = entry.sessionId;
   const host = cloudHost(entry);
   const cwd = entry.cwd?.trim();
@@ -331,43 +454,22 @@ function nameRow(entry: AcpmuxSessionEntry, sig: string, before: NameRow | undef
     const name = full.startsWith(`${host}/`) && full.length > host.length + 1 ? full.slice(host.length + 1) : full;
     machine = { sessionId: id, name };
   }
-  const key = JSON.stringify([
-    entry.harness,
-    host,
-    run,
-    place,
-    machine?.name,
-    entry.name,
-    entry.displayName,
-    entry.formerNames,
-    iconKey(entry.icon),
-    entry.shortName,
-    entry.peer,
-    entry.host,
-    entry.hostKind,
-    entry.startedBy,
-    entry.spawnedBy,
-  ]);
-  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
   return {
     entry,
-    sig,
     labels: nameLabels(entry),
     formers: formerLabels(entry),
     archived: Boolean(entry.archived),
     ...(entry.harness && { harness: entry.harness }),
     ...(host && { host }),
     // An unchanged value keeps its object, so readers don't redraw.
-    ...(run && { run: before?.run && same(before.run, run) ? before.run : run }),
-    ...(place && { place: before?.place && same(before.place, place) ? before.place : place }),
+    ...(run && { run: before?.run && sameRun(before.run, run) ? before.run : run }),
+    ...(place && { place: before?.place && samePlace(before.place, place) ? before.place : place }),
     ...(machine && { machine: before?.machine?.name === machine.name ? before.machine : machine }),
-    key,
   };
 }
 
 export class SubsessionStore {
   private infos = new Map<string, SubsessionInfo>();
-  private keys = new Map<string, string>();
   private readonly listeners = new Set<() => void>();
 
   private entries = new Map<string, AcpmuxSessionEntry>();
@@ -476,38 +578,34 @@ export class SubsessionStore {
         renamed = true;
       }
       if (this.infos.delete(id)) changed = true;
-      this.keys.delete(id);
       this.entries.delete(id);
     }
     for (const entry of upserts) {
       const id = entry.sessionId;
       const before = rows.get(id);
       if (before?.entry === entry) continue;
-      const sig = nameFields(entry);
-      if (before?.sig === sig) before.entry = entry;
+      if (before && sameNameFields(before.entry, entry)) before.entry = entry;
       else {
         // The senders map hands out entries only when names change.
         this.senders.set(id, entry);
-        const row = nameRow(entry, sig, before);
+        const row = nameRow(entry, before);
         if (before) drop(before);
         else this.ids.add(id);
         add(row);
         rows.set(id, row);
-        if (row.key !== before?.key) renamed = true;
+        if (!before || !sameNameRowKey(before, row)) renamed = true;
       }
       if (!entry.startedBy) {
         if (this.infos.delete(id)) changed = true;
-        this.keys.delete(id);
         this.entries.delete(id);
         continue;
       }
-      if (this.entries.get(id) === entry && this.infos.has(id)) continue;
+      const prevInfo = this.infos.get(id);
+      if (this.entries.get(id) === entry && prevInfo) continue;
       const next = subsessionInfo(entry);
-      const key = JSON.stringify(next);
       this.entries.set(id, entry);
-      if (this.keys.get(id) === key) continue;
+      if (prevInfo && sameSubsessionInfo(prevInfo, next)) continue;
       this.infos.set(id, next);
-      this.keys.set(id, key);
       changed = true;
     }
     // A name resolves only when exactly one live session has it (across peers two live chats can share one; opening the first would show the wrong chat); archived chats are the fallback. Aliases of one session count once. A former name counts only where no chat has it now.
@@ -536,6 +634,24 @@ export class SubsessionStore {
     if (!rows) return undefined;
     const replaced = replacedSince(last, sessions);
     if (replaced) return { removed: [], upserts: replaced.map((at) => sessions[at]!) };
+    // A purge usually removes one entry while preserving every other object and its order. The
+    // general path allocates an id set and scans both lists, so recognize that shape without the
+    // temporary set. A duplicate id cannot reach this path because `rows` is undefined for such a
+    // list.
+    if (last && rows.size === last.length && sessions.length + 1 === last.length) {
+      let at = 0;
+      while (at < sessions.length && sessions[at] === last[at]) at++;
+      if (at < last.length) {
+        let shifted = true;
+        for (let next = at; next < sessions.length; next++) {
+          if (sessions[next] !== last[next + 1]) {
+            shifted = false;
+            break;
+          }
+        }
+        if (shifted) return { removed: [last[at]!.sessionId], upserts: [] };
+      }
+    }
     // Chats listed after the last list (new ones): the earlier ones are the same objects.
     if (last && sessions.length > last.length && rows.size === last.length) {
       let at = 0;
@@ -614,7 +730,6 @@ export class SubsessionStore {
   private setTwice(sessions: readonly AcpmuxSessionEntry[]): void {
     this.rows = undefined;
     const infos = new Map<string, SubsessionInfo>();
-    const keys = new Map<string, string>();
     const entries = new Map<string, AcpmuxSessionEntry>();
     let changed = false;
     // Rebuilt only when a chat changed what it reads (``nameFields``): status, unread, title or cost changes, most of what the pane sends, cost one entry's fields, not the list.
@@ -753,23 +868,18 @@ export class SubsessionStore {
       const id = entry.sessionId;
       const before = this.infos.get(id);
       let info: SubsessionInfo;
-      let key: string;
       if (before && this.entries.get(id) === entry) {
         info = before;
-        key = this.keys.get(id)!;
       } else {
         const next = subsessionInfo(entry);
-        key = JSON.stringify(next);
-        info = before && this.keys.get(id) === key ? before : next;
+        info = before && sameSubsessionInfo(before, next) ? before : next;
         if (info !== before) changed = true;
       }
       infos.set(id, info);
-      keys.set(id, key);
       entries.set(id, entry);
     }
     if (infos.size !== this.infos.size) changed = true;
     this.infos = infos;
-    this.keys = keys;
     this.entries = entries;
     if (changed) this.notify(this.listeners);
   }
@@ -783,7 +893,6 @@ export class SubsessionStore {
     this.pending = this.last;
     this.released = true;
     this.infos = new Map();
-    this.keys = new Map();
     this.entries = new Map();
     this.senders = new Map();
     this.sendersView = undefined;

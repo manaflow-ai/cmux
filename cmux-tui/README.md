@@ -29,6 +29,18 @@ cd cmux-tui
 cargo build -p cmux-tui
 ```
 
+## Linux packages
+
+Published Linux builds for x86_64 and arm64 are available as signed `.deb` and
+`.rpm` packages. The static installer can configure the package-manager source,
+stage the archive keyring, and install the exact package named by the signed
+release file with `--system`; without it, the installer keeps the binary in the
+user's `~/.cmux/bin` directory.
+
+```bash
+curl -fsSL https://cmux.com/tui/install-static.sh | sh -s -- --system
+```
+
 ## Run
 
 `machine-agent` is available only on Unix platforms.
@@ -45,9 +57,15 @@ cargo run -p cmux-tui -- attach --session agents --terminal <terminal-id>
 cargo run -p cmux-tui -- machine-agent --session agents
 ```
 
-The default session is `main`. Default sockets live at `$TMPDIR/cmux-tui-<uid>/<session>.sock`; use `--socket <path>` for an explicit path. Detach from an attached TUI with prefix `d`, which is `Ctrl-b d` by default.
+The default session is `main`. A normal interactive run starts or reuses a
+detached owner, so detaching the TUI with prefix `d` (`Ctrl-b d` by default)
+keeps the session alive. See [session and socket selection](docs/getting-started.md#sessions-and-sockets)
+for the default path and `--socket <path>`.
 
-`daemon start` is the canonical durable headless session command. The older
+`daemon start` runs a headless owner in the foreground. `daemon ensure`
+starts or reuses a detached owner without attaching a TUI. The source binary
+`cmux-tui` also accepts `server` for this lifecycle (as in the examples above);
+use `daemon` with packaged `cmux`, where `server` manages machines. The older
 `--headless` spelling remains a compatibility alias.
 
 `attach --terminal <id>` attaches one PTY terminal by its stable ID from `cmux terminal list`. It uses the full host terminal without the sidebar, status bar, pane border, or other tabs.
@@ -75,8 +93,8 @@ Use `daemon stop` for a listener owned by `daemon start`; it also stops the
 local owner and its workspaces. Start the owning process with `daemon start`
 and explicit remote-listener flags.
 The old top-level remote commands and `remote-stop` remain compatibility
-aliases for one release cycle. Detached local startup is deferred until cmux
-has an explicit supervisor and readiness contract.
+aliases for one release cycle. Set `server.detached_owner` to `false` to use
+an in-process interactive owner; see [configuration](docs/configuration.md).
 
 Cloud links can share one user-space WireGuard peer through `cmux wg hub`.
 The hub reads an owner-only WireGuard config, exposes an owner-only Unix SOCKS5
@@ -109,6 +127,26 @@ cmux-browser starts its bundled TUI with the upstream Vercel `agent-browser` pro
 
 ## Development
 
+### Source and test ownership
+
+The Rust package name and the source directory differ. Start from the
+package manifests rather than guessing a test target from the file path.
+
+| Change | Start here | Focused test (from `cmux-tui/`) |
+|---|---|---|
+| CLI grammar and commands | [`cli.rs`](crates/cmux-tui/src/cli.rs), [`cli/command.rs`](crates/cmux-tui/src/cli/command.rs) in the [`cmux-tui-lib` package](crates/cmux-tui-lib/Cargo.toml) | `cargo test -p cmux-tui-lib --lib -- <filter>` |
+| Executable and CLI integration | [`src/bin/cmux-tui.rs`](crates/cmux-tui/src/bin/cmux-tui.rs), [`tests/it/main.rs`](crates/cmux-tui/tests/it/main.rs) in the [`cmux-tui` package](crates/cmux-tui/Cargo.toml) | `cargo test -p cmux-tui --test it -- cli::` |
+| Terminal tree, PTYs and daemon | [`cmux-tui-core`](crates/cmux-tui-core/src/lib.rs) | `cargo test -p cmux-tui-core -- <filter>` |
+| Agent session runtime | [`acpmux`](crates/acpmux/src/lib.rs) | `cargo test -p acpmux -- <filter>` |
+
+The program's library root is [`crates/cmux-tui/src/main.rs`](crates/cmux-tui/src/main.rs),
+even though its Cargo package is `cmux-tui-lib`. Most files in
+`crates/cmux-tui/tests/` are modules of the single integration target `it`;
+filter by the module name (for example `cli::`). Tests explicitly declared
+as separate `[[test]]` targets in the binary package's manifest keep their
+own target names. For a particular change, use the matching package and test
+filter before running the wider suite.
+
 ```bash
 cd cmux-tui
 cargo test
@@ -125,14 +163,8 @@ python3 scripts/smoke-attach.py
 
 ### Try a CLI change without an app build
 
-A cmux-tui change needs no new app, DEV build or nightly. Run the binary you built straight from your
-checkout (`./target/debug/cmux-tui link sync push ...`, or `cargo run -p cmux-tui -- ...`). To make the
-installed cmux NEXT use it too, for its own CLI calls (Start Chat in Cloud, Move to Cloud, Bring Back Local,
-machine IO, Automations) and as its daemon, point `CMUX_NEXT_TUI_BIN` at it and restart the app:
-
-```bash
-cargo build -p cmux-tui
-launchctl setenv CMUX_NEXT_TUI_BIN "$PWD/target/debug/cmux-tui"
-# Quit cmux NEXT and open it again. To go back to the bundled binary:
-# launchctl unsetenv CMUX_NEXT_TUI_BIN, then restart the app.
-```
+Run the binary you built straight from your checkout (`./target/debug/cmux-tui`,
+or `cargo run -p cmux-tui --bin cmux-tui -- <args>`). To try the CLI or daemon
+change in the app, run `cmux app try .` from your checkout: it uses an isolated
+copy of NEXT rather than replacing or restarting the person's installed app.
+See the [root verification rules](../AGENTS.md#the-loop-use-it-first-then-test).

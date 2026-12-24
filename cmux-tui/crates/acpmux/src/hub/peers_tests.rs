@@ -1,6 +1,54 @@
 use super::*;
 use serde_json::json;
 
+#[test]
+fn live_session_count_does_not_read_closed_session_metadata() {
+    let mut cfg = crate::config::Config::default();
+    cfg.store.mode = crate::config::StoreMode::Memory;
+    let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
+    let hub = Hub::new(cfg, store);
+    let session = hub.insert_test_session(
+        serde_json::from_value(json!({
+            "schema": crate::store::META_SCHEMA,
+            "id": "closed",
+            "name": "closed",
+            "harness": "codex",
+            "cwd": "/tmp",
+            "status": "closed",
+            "createdAt": 1,
+            "updatedAt": 2
+        }))
+        .unwrap(),
+    );
+    let held = session.meta.lock().unwrap();
+    let (done, result) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn({
+        let hub = hub.clone();
+        move || done.send(hub.live_session_count()).unwrap()
+    });
+    let observed = result.recv_timeout(std::time::Duration::from_millis(100));
+    drop(held);
+    worker.join().unwrap();
+    assert_eq!(observed.unwrap(), 0);
+
+    let idle = hub.insert_test_session(
+        serde_json::from_value(json!({
+            "schema": crate::store::META_SCHEMA,
+            "id": "idle",
+            "name": "idle",
+            "harness": "codex",
+            "cwd": "/tmp",
+            "status": "idle",
+            "createdAt": 1,
+            "updatedAt": 2
+        }))
+        .unwrap(),
+    );
+    assert_eq!(hub.live_session_count(), 0);
+    hub.set_status(&idle, crate::hub::NotWaiting::Ready);
+    assert_eq!(hub.live_session_count(), 1);
+}
+
 /// Reviews of #24797 at d703168 and 828f855: a reload applied the lending it read to
 /// whatever peer had the name by then, and a reload whose file read came before a
 /// `peer_add` brought back what that add took away.
@@ -31,7 +79,7 @@ async fn a_reload_lends_only_to_the_machine_and_the_add_it_read() {
             hub.reload_saved_peers(&mut current, &next, read);
         }
     };
-    hub.add_peer_lending("m", url, None, None, Some(false), false).await.unwrap();
+    hub.add_peer_lending("m", url, None, None, Some(false), None, false).await.unwrap();
 
     // The file names `m` at another url: neither the saved peer nor the running one lends.
     let read = hub.peer_read_gen().await;
@@ -40,7 +88,7 @@ async fn a_reload_lends_only_to_the_machine_and_the_add_it_read() {
 
     // The reload read the file, then `peer_add` took lending away (same url): it holds.
     let read = hub.peer_read_gen().await;
-    hub.add_peer_lending("m", url, None, None, Some(false), false).await.unwrap();
+    hub.add_peer_lending("m", url, None, None, Some(false), None, false).await.unwrap();
     reload(file(lent(url)), read).await;
     assert!(!peer().github_broker(), "a later add takes it away for good");
     assert!(!hub.config.read().await.peers["m"].github_broker);
@@ -61,7 +109,9 @@ async fn a_wait_that_runs_out_says_it_did_not_settle() {
     cfg.store.mode = crate::config::StoreMode::Memory;
     let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
     let hub = Hub::new(cfg, store);
-    hub.add_peer_lending("m", "ws://127.0.0.1:9/m", None, None, Some(false), false).await.unwrap();
+    hub.add_peer_lending("m", "ws://127.0.0.1:9/m", None, None, Some(false), None, false)
+        .await
+        .unwrap();
     // An attempt that never settles.
     let (_never, mut settled) = tokio::sync::watch::channel(0);
     let budget = std::time::Duration::from_millis(50);
@@ -90,7 +140,7 @@ async fn a_reload_or_reconnect_waits_for_a_peer_change_in_progress() {
     let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
     let hub = Hub::new(cfg, store);
     let url = "ws://127.0.0.1:9/m";
-    hub.add_peer_lending("m", url, None, None, Some(true), false).await.unwrap();
+    hub.add_peer_lending("m", url, None, None, Some(true), None, false).await.unwrap();
     let wait = std::time::Duration::from_millis(200);
 
     // A change in progress: counted, not yet saved (what `peer_add` does under the lock).
@@ -118,7 +168,9 @@ async fn a_removed_peer_is_never_started_again_by_a_reconnect_in_progress() {
     cfg.store.mode = crate::config::StoreMode::Memory;
     let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
     let hub = Hub::new(cfg, store);
-    hub.add_peer_lending("m", "ws://127.0.0.1:9/m", None, None, Some(true), false).await.unwrap();
+    hub.add_peer_lending("m", "ws://127.0.0.1:9/m", None, None, Some(true), None, false)
+        .await
+        .unwrap();
 
     // A reconnect in progress: it read the config and holds it through its start.
     let held = hub.config.read().await;
@@ -167,7 +219,7 @@ fn compact_remote_change_keeps_the_cached_tool_inventory() {
         "toolsMutable": true,
     });
     let compact = json!({"sessionId": "mux-1", "status": "running"});
-    let retained = Hub::retain_summary_tools(compact, Some(&PeerRow::new(&previous)));
+    let retained = PeerRow::new(&compact).keeping_tools(Some(&PeerRow::new(&previous))).value();
     assert_eq!(retained["tools"], previous["tools"]);
     assert_eq!(retained["toolsMutable"], true);
 }
@@ -460,7 +512,7 @@ async fn a_removed_peer_cannot_be_reinserted_by_a_paused_notice() {
                 "builder",
                 generation,
                 crate::peer::PeerNotice::SessionChanged {
-                    session: changed,
+                    session: std::sync::Arc::new(changed),
                     kind: "status".into(),
                     seq: 2,
                 },
@@ -497,7 +549,7 @@ async fn a_removed_peer_cannot_be_reinserted_by_a_paused_notice() {
                 "builder",
                 generation,
                 crate::peer::PeerNotice::SessionChanged {
-                    session: changed,
+                    session: std::sync::Arc::new(changed),
                     kind: "status".into(),
                     seq: 3,
                 },
@@ -583,7 +635,11 @@ fn a_chat_attached_again_without_history_tells_only_its_clients_they_lagged() {
     let mut lagged = Vec::new();
     while let Ok(ev) = events.try_recv() {
         if ev.record.kind == PEER_LAGGED {
-            lagged.push((ev.session_id.clone(), ev.record.msg.clone(), ev.remote.map(|r| r.peer)));
+            lagged.push((
+                ev.session_id.as_str().to_owned(),
+                ev.record.msg.clone(),
+                ev.remote.map(|r| r.peer),
+            ));
         }
     }
     assert_eq!(
@@ -723,7 +779,9 @@ async fn every_peer_row_carries_its_group() {
     cfg.store.mode = crate::config::StoreMode::Memory;
     let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
     let hub = Hub::new(cfg, store);
-    hub.add_peer_lending("m", "ws://127.0.0.1:9/m", None, None, Some(false), false).await.unwrap();
+    hub.add_peer_lending("m", "ws://127.0.0.1:9/m", None, None, Some(false), None, false)
+        .await
+        .unwrap();
     let group =
         |hub: &Hub| hub.peers().into_iter().find(|p| p["name"] == "m").unwrap()["group"].clone();
     assert_eq!(group(&hub), "own");
@@ -732,4 +790,87 @@ async fn every_peer_row_carries_its_group() {
     hub.peer_by_name("m").unwrap().set_group_override(Some("own".into()));
     assert_eq!(group(&hub), "own", "the person's placing wins");
     hub.peer_by_name("m").unwrap().stop();
+}
+
+#[tokio::test]
+async fn add_peer_from_sets_vm_boundary_when_requested_and_preserves_on_omission() {
+    let mut cfg = crate::config::Config::default();
+    cfg.store.mode = crate::config::StoreMode::Memory;
+    let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
+    let hub = Hub::new(cfg, store);
+
+    hub.add_peer_from(&json!({
+        "name": "home-vm",
+        "url": "ws://127.0.0.1:9/home-vm",
+        "vmBoundary": true,
+        "wait": false
+    }))
+    .await
+    .unwrap();
+    assert!(hub.config.read().await.peers["home-vm"].vm_boundary);
+    assert!(hub.peer_by_name("home-vm").unwrap().vm_boundary());
+    assert_eq!(hub.peer_by_name("home-vm").unwrap().summary()["vmBoundary"], true);
+
+    hub.add_peer_from(&json!({
+        "name": "home-vm",
+        "url": "ws://127.0.0.1:9/home-vm",
+        "wait": false
+    }))
+    .await
+    .unwrap();
+    assert!(hub.config.read().await.peers["home-vm"].vm_boundary);
+
+    hub.add_peer_from(&json!({
+        "name": "home-vm",
+        "url": "ws://127.0.0.1:9/home-vm",
+        "vmBoundary": false,
+        "wait": false
+    }))
+    .await
+    .unwrap();
+    assert!(!hub.config.read().await.peers["home-vm"].vm_boundary);
+    assert!(!hub.peer_by_name("home-vm").unwrap().vm_boundary());
+    assert_eq!(hub.peer_by_name("home-vm").unwrap().summary()["vmBoundary"], false);
+    hub.peer_by_name("home-vm").unwrap().stop();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn default_machine_is_exposed_in_status_and_peers_over_rpc() {
+    let mut cfg = crate::config::Config::default();
+    cfg.store.mode = crate::config::StoreMode::Memory;
+    let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
+    let hub = Hub::new(cfg, store);
+    let dir = cmux_unix_socket::short_test_dir("acpmux-dm");
+    let sock = dir.path().join("acpmux.sock");
+    let listener = tokio::net::UnixListener::bind(&sock).unwrap();
+    let server = tokio::spawn({
+        let hub = hub.clone();
+        async move {
+            let _ = crate::server::serve_unix(hub, listener).await;
+        }
+    });
+    let client = crate::client::Client::connect(&sock).await.unwrap();
+
+    // Unset: _acpmux/status reports null and _acpmux/peers omits defaultMachine.
+    let status = client.request(crate::rpc::method::MUX_STATUS, json!({})).await.unwrap();
+    assert!(status["defaultMachine"].is_null(), "{status}");
+    let peers = client.request("_acpmux/peers", json!({})).await.unwrap();
+    assert!(peers.get("defaultMachine").is_none(), "{peers}");
+
+    // Set defaultMachine in config + hub snapshot and confirm both _acpmux/status and _acpmux/peers report it.
+    let mut next = crate::config::Config::default();
+    next.set("defaultMachine", "home-vm").unwrap();
+    {
+        let mut guard = hub.config.write().await;
+        guard.default_machine = next.default_machine.clone();
+        *hub.default_machine.lock().unwrap_or_else(|e| e.into_inner()) =
+            next.default_machine.clone();
+    }
+    let status = client.request(crate::rpc::method::MUX_STATUS, json!({})).await.unwrap();
+    assert_eq!(status["defaultMachine"], "home-vm", "{status}");
+    let peers = client.request("_acpmux/peers", json!({})).await.unwrap();
+    assert_eq!(peers["defaultMachine"], "home-vm", "{peers}");
+
+    server.abort();
 }

@@ -53,11 +53,16 @@ public struct ConversationRunPlan: Sendable, Equatable {
         public var arrival: Arrival?
         /// The next row continues this block, so the line runs on below.
         public var continuesBelow: Bool
+        /// A reply of mine whose block goes on to a reply of theirs: the line
+        /// loops once beside this bubble before it stops above theirs
+        /// (simulator Messages, iOS 27.2).
+        public var loopsBelow: Bool
 
-        public init(showsQuote: Bool, arrival: Arrival?, continuesBelow: Bool) {
+        public init(showsQuote: Bool, arrival: Arrival?, continuesBelow: Bool, loopsBelow: Bool = false) {
             self.showsQuote = showsQuote
             self.arrival = arrival
             self.continuesBelow = continuesBelow
+            self.loopsBelow = loopsBelow
         }
     }
 
@@ -98,22 +103,27 @@ public struct ConversationRunPlan: Sendable, Equatable {
     ///
     /// `threadBlocks` lays inline replies out in thread blocks (`ReplyThread`);
     /// without it every reply is a run of its own and carries no block.
-    public init(messages: [ConversationMessage], meID: String?, typingParticipantIDs: [String] = [], limit: Int? = nil, threadBlocks: Bool = false) {
+    ///
+    /// `tapbacksSplitRuns`: a reacted message is a run of its own, as in
+    /// Messages. False where tapbacks are not shown (the iPhone,
+    /// `ConversationFeatures.iOSTapbacks`): a reaction nobody sees leaves the
+    /// run alone.
+    public init(messages: [ConversationMessage], meID: String?, typingParticipantIDs: [String] = [], limit: Int? = nil, threadBlocks: Bool = false, tapbacksSplitRuns: Bool = true) {
         let firstScheduled = messages.firstIndex(where: \.isScheduled) ?? messages.count
-        self.init(messages: messages, meID: meID, typingParticipantIDs: typingParticipantIDs, range: 0..<min(limit ?? messages.count, messages.count), firstScheduled: firstScheduled, threadBlocks: threadBlocks)
+        self.init(messages: messages, meID: meID, typingParticipantIDs: typingParticipantIDs, range: 0..<min(limit ?? messages.count, messages.count), firstScheduled: firstScheduled, threadBlocks: threadBlocks, tapbacksSplitRuns: tapbacksSplitRuns)
     }
 
     /// Plans only `range` (`entries[k]` is message `range.lowerBound + k`),
     /// reading the transcript from its end: a live change rebuilds the rows
     /// at the bottom of a long transcript without walking all of it. Send
     /// Later messages must trail the others, as the store keeps them.
-    public init(messages: [ConversationMessage], meID: String?, typingParticipantIDs: [String] = [], range: Range<Int>, threadBlocks: Bool = false) {
+    public init(messages: [ConversationMessage], meID: String?, typingParticipantIDs: [String] = [], range: Range<Int>, threadBlocks: Bool = false, tapbacksSplitRuns: Bool = true) {
         var firstScheduled = messages.count
         while firstScheduled > 0, messages[firstScheduled - 1].isScheduled { firstScheduled -= 1 }
-        self.init(messages: messages, meID: meID, typingParticipantIDs: typingParticipantIDs, range: range.clamped(to: 0..<messages.count), firstScheduled: firstScheduled, threadBlocks: threadBlocks)
+        self.init(messages: messages, meID: meID, typingParticipantIDs: typingParticipantIDs, range: range.clamped(to: 0..<messages.count), firstScheduled: firstScheduled, threadBlocks: threadBlocks, tapbacksSplitRuns: tapbacksSplitRuns)
     }
 
-    private init(messages: [ConversationMessage], meID: String?, typingParticipantIDs: [String], range: Range<Int>, firstScheduled: Int, threadBlocks: Bool) {
+    private init(messages: [ConversationMessage], meID: String?, typingParticipantIDs: [String], range: Range<Int>, firstScheduled: Int, threadBlocks: Bool, tapbacksSplitRuns: Bool) {
         // Status sits under the newest delivered/read message of mine; it moves
         // only once a newer one is delivered, never while that one is in flight.
         var lastAckedOutgoing = messages.lastIndex { message in
@@ -151,14 +161,14 @@ public struct ConversationRunPlan: Sendable, Equatable {
             let hasPrevious = index > 0
             let hasNext = index + 1 < firstScheduled
             let showsTimestamp = hasPrevious ? message.sentAt.timeIntervalSince(messages[index - 1].sentAt) >= Self.timestampGap : true
-            let firstInRun = showsTimestamp || !(hasPrevious && Self.sameRun(messages[index - 1], message, threadBlocks: threadBlocks, joined: link))
+            let firstInRun = showsTimestamp || !(hasPrevious && Self.sameRun(messages[index - 1], message, threadBlocks: threadBlocks, joined: link, tapbacksSplitRuns: tapbacksSplitRuns))
             let lastInRun: Bool
             if !hasNext {
                 lastInRun = !typingParticipantIDs.contains(message.senderID)
             } else if messages[index + 1].sentAt.timeIntervalSince(message.sentAt) >= Self.timestampGap {
                 lastInRun = true
             } else {
-                lastInRun = !Self.sameRun(message, messages[index + 1], threadBlocks: threadBlocks, joined: nextThread.link)
+                lastInRun = !Self.sameRun(message, messages[index + 1], threadBlocks: threadBlocks, joined: nextThread.link, tapbacksSplitRuns: tapbacksSplitRuns)
             }
             let status: Status
             if message.delivery?.isFailed == true {
@@ -179,7 +189,9 @@ public struct ConversationRunPlan: Sendable, Equatable {
             if link == .quoted || link == .continued {
                 let nextLink = nextThread.link
                 let arrival: ReplyThread.Arrival? = link == .quoted ? nil : (messages[index - 1].senderID == meID ? .line : .belowLeading)
-                replyThread = ReplyThread(showsQuote: link == .quoted, arrival: arrival, continuesBelow: nextLink == .continued)
+                let continues = nextLink == .continued
+                let loops = continues && message.senderID == meID && messages[index + 1].senderID != meID
+                replyThread = ReplyThread(showsQuote: link == .quoted, arrival: arrival, continuesBelow: continues, loopsBelow: loops)
             }
             // A status row under a bubble ends its visual run (Messages keeps
             // the tail there until the status moves to a newer message).
@@ -189,7 +201,7 @@ public struct ConversationRunPlan: Sendable, Equatable {
     }
 
     /// `joined` is the thread link of `b` under `a` (thread blocks only).
-    static func sameRun(_ a: ConversationMessage, _ b: ConversationMessage, threadBlocks: Bool, joined: ThreadLink = .none) -> Bool {
+    static func sameRun(_ a: ConversationMessage, _ b: ConversationMessage, threadBlocks: Bool, joined: ThreadLink = .none, tapbacksSplitRuns: Bool = true) -> Bool {
         // An unsent message or a group status row renders as a centered
         // notice, which ends the run above it (that bubble regains its tail)
         // and starts a new one below (sender name and all).
@@ -204,7 +216,7 @@ public struct ConversationRunPlan: Sendable, Equatable {
         // loses its tail), as do replies under a reply right under its message.
         !a.isUnsent && !b.isUnsent && !a.isSystemEvent && !b.isSystemEvent && a.senderID == b.senderID && b.sentAt.timeIntervalSince(a.sentAt) < runGap
             && (threadBlocks && a.replyToID != nil && (joined == .continued || joined == .adjacent) || a.replyToID == nil && b.replyToID == nil)
-            && a.reactions.isEmpty && b.reactions.isEmpty
+            && (!tapbacksSplitRuns || a.reactions.isEmpty && b.reactions.isEmpty)
     }
 
     /// The message the thread of a reply to `id` started from. Messages keeps
@@ -219,6 +231,34 @@ public struct ConversationRunPlan: Sendable, Equatable {
             root = parent
         }
         return nil
+    }
+
+    /// The message a reply thread opened from `opened` starts at: the oldest loaded message up its
+    /// chain of replies, itself when what it answers is not loaded.
+    public static func loadedThreadRoot(of opened: ConversationMessage, message: (String) -> ConversationMessage?) -> ConversationMessage {
+        var root = opened
+        // A chain of replies is short; the bound stops a cycle in bad data.
+        for _ in 0..<64 {
+            guard let parent = root.replyToID.flatMap(message) else { return root }
+            root = parent
+        }
+        return opened
+    }
+
+    /// The messages of the thread under `rootID`, in the order of `messages`: the root and every
+    /// message that answers it, directly or through another reply. Threads are flat, but each
+    /// message records the one it answers, so a reply to a reply names the reply and not the root.
+    public static func threadMessages(rootID: String, in messages: [ConversationMessage], message: (String) -> ConversationMessage?) -> [ConversationMessage] {
+        messages.filter { candidate in
+            if candidate.id == rootID { return true }
+            var next = candidate.replyToID
+            for _ in 0..<64 {
+                guard let id = next else { return false }
+                if id == rootID { return true }
+                next = message(id)?.replyToID
+            }
+            return false
+        }
     }
 
     /// The thread state of `message` under `previous`, given the state of

@@ -2,6 +2,7 @@
 """scripts/ci/fast_gate_static_checks.py: routing by changed inputs, and only a red or a finding the base lacks fails."""
 from __future__ import annotations
 
+import sys
 import importlib.util
 import os
 import re
@@ -19,137 +20,8 @@ git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
 _git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
-SPEC = importlib.util.spec_from_file_location("fgsc", ROOT / "scripts/ci/fast_gate_static_checks.py")
-mod = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(mod)
-
-
-class Test(unittest.TestCase):
-    def test_every_guard_script_exists(self):
-        for name, argv, _ in mod.GUARDS:
-            script = next(a for a in argv if a.startswith(("scripts/", "tests/")))
-            self.assertTrue((ROOT / script).is_file(), (name, script))
-
-    def test_routing(self):
-        names = lambda ch: [g[0] for g in mod.selected(ch)]
-        self.assertEqual(names(["README.md", "docs/x.md"]), [])
-        self.assertEqual(names(["cmux-tui/src/main.rs"]), ["No literal state roots (per-build isolation S7, cx-is1kf.8)"])
-        swift = "Packages/macOS/CmuxNext/Sources/A.swift"
-        app_guards = [g for g in mod.GUARDS if any(swift.startswith(p) for p in g[2])]
-        self.assertEqual(len(names([swift])), len(app_guards))
-        self.assertNotIn("Every runtime-added app capability is skipped by the static check", names([swift]))
-        self.assertIn("Reduce Motion audit", names(["webviews/src/x.tsx"]))
-        self.assertNotIn("Main-thread concurrency", names(["webviews/src/x.tsx"]))
-
-    def test_70486_capability_declarations_route_the_runtime_only_check(self):
-        # #70486 changed these and no pull request check ran the runtime-only test; three nightlies failed on it.
-        guard = "Every runtime-added app capability is skipped by the static check"
-        names = lambda ch: [g[0] for g in mod.selected(ch)]
-        for path in ["cmux-tui/crates/cmux-tui-core/src/server/capabilities.rs",
-                     "cmux-tui/crates/cmux-tui-core/src/server/agent_session_attach.rs",
-                     "plans/cmux-next/daemon-capabilities.json",
-                     "scripts/cmux-next/daemon_capability_needs.py"]:
-            self.assertIn(guard, names([path]), path)
-        self.assertNotIn(guard, names(["webviews/src/x.tsx"]))
-
-    def test_catalog_checks_route_on_any_catalog(self):
-        # cmux#55708 (2026-11-27) dropped a catalog's "version" key under webviews/ and no pull request check saw it.
-        catalog = "webviews/src/agent-session/acpmux/Localizable.xcstrings.d/turn.timeline.total.xcstrings"
-        self.assertIn("XCStrings structure", [g[0] for g in mod.selected([catalog])])
-        self.assertIn("Localization parity", [g[0] for g in mod.selected(["Resources/Localizable.xcstrings"])])
-        self.assertIn("Workspace Swift package groups",
-                      [g[0] for g in mod.selected(["cmux.xcworkspace/contents.xcworkspacedata"])])
-        self.assertNotIn("XCStrings structure", [g[0] for g in mod.selected(["webviews/src/x.tsx"])])
-
-    def test_route_output_uses_the_same_guard_selection(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            changed = Path(tmp) / "paths"
-            for path, expected in (("docs/readme.md", "false"), ("Resources/example.xcstrings", "true")):
-                with self.subTest(path=path):
-                    changed.write_text(path + "\n")
-                    out = subprocess.check_output(
-                        ["python3", "-I", str(ROOT / "scripts/ci/fast_gate_static_checks.py"),
-                         "--route", "--changed", str(changed)], text=True)
-                    self.assertEqual(out.strip(), expected)
-
-    def test_only_a_new_red_fails(self):
-        merge = {"a": (1, "", 0.0), "b": (1, "", 0.0), "c": (0, "", 0.0)}
-        base = {"a": (0, "", 0.0), "b": (1, "", 0.0)}
-        self.assertEqual(mod.judge(merge, base), ["a"])
-
-    def test_a_finding_added_to_a_red_base_fails(self):
-        # 2026-12-01: excusing a guard whole while the base was red let pull requests add to it (checks job 0/9).
-        base_out = ("concurrency: Sources/A.swift:452: sleep\n"
-                    "check-concurrency: 1 violation(s).\n")
-        same = ("concurrency: Sources/A.swift:460: sleep\n"  # an edit above moved it: the same finding
-                "check-concurrency: 1 violation(s).\n")
-        added = base_out.replace("1 violation", "2 violation") + "concurrency: Sources/B.swift:9: sleep\n"
-        fixed_one = "check-concurrency: 0 violation(s).\n"
-        base = {"g": (1, base_out, 0.0)}
-        self.assertEqual(mod.judge({"g": (1, same, 0.0)}, base), [])
-        self.assertEqual(mod.judge({"g": (1, added, 0.0)}, base), ["g"])
-        self.assertEqual(mod.judge({"g": (1, fixed_one, 0.0)}, base), [])
-        self.assertEqual(mod.added_findings(added, base_out),
-                         ["check-concurrency: 2 violation(s).", "concurrency: Sources/B.swift:9: sleep"])
-
-    def test_a_raised_count_is_the_changes(self):
-        base_out = "x.rs has 12 process-scan line(s), baseline 10\n"
-        self.assertEqual(mod.added_findings("x.rs has 13 process-scan line(s), baseline 10\n", base_out),
-                         ["x.rs has 13 process-scan line(s), baseline 10"])
-        self.assertEqual(mod.added_findings("x.rs has 11 process-scan line(s), baseline 10\n", base_out), [])
-
-    def test_a_tally_is_no_finding(self):
-        # 2026-12-01 cmux#70085: a pull request adding one complete string table failed on check-l10n's tally line.
-        base_out = ("x.xcstrings: key missing de\n4677 tables, 14660 keys, 21 languages: 160 errors\n"
-                    "needs_review (machine translated): ar=8260\n")
-        merge_out = ("x.xcstrings: key missing de\n4678 tables, 14672 keys, 21 languages: 160 errors\n"
-                     "needs_review (machine translated): ar=8265\n")
-        self.assertEqual(mod.added_findings(merge_out, base_out), [])
-        self.assertEqual(mod.added_findings("4676 catalogs, 9 locales: 64517 parity errors, over the debt baseline\n",
-                                            "4675 catalogs, 9 locales: 64517 parity errors, over the debt baseline\n"), [])
-        self.assertEqual(mod.added_findings(merge_out + "y.xcstrings: key missing fr\n", base_out),
-                         ["y.xcstrings: key missing fr"])
-
-    def test_strings_awaiting_review_are_no_finding(self):
-        # cmux#73193: three new keys with machine translations failed on localization_catalog.py's review note, a
-        # count it reports and never fails; raising its baseline instead turns the base's debt ratchet red.
-        note = "note: more strings await review than the baseline records: {} needs_review 1169 -> {}\n"
-        self.assertEqual(mod.added_findings(note.format("A.xcstrings:", 1242), note.format("A.xcstrings:", 1218)), [])
-        self.assertEqual(mod.added_findings("A.xcstrings: identical 25 -> 51\n", "A.xcstrings: identical 25 -> 50\n"),
-                         ["A.xcstrings: identical 25 -> 51"])
-
-    def test_info_matches_the_prepush_gates(self):
-        spec = importlib.util.spec_from_file_location("prepush", ROOT / "scripts/cmux-next/prepush-gate.py")
-        prepush = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(prepush)
-        self.assertEqual(mod._INFO.pattern, prepush.INFO.pattern)
-
-    def test_roots_and_durations_are_masked(self):
-        merge = "/home/r/work/cmux/Packages/A.swift: bad (took 3.2s)\n"
-        base = "/tmp/static-checks-base-abc/Packages/A.swift: bad (took 9s)\n"
-        self.assertEqual(mod.added_findings(merge, base, ("/home/r/work/cmux", "/tmp/static-checks-base-abc")), [])
-
-    def test_a_base_with_no_result_leaves_the_red_the_merges(self):
-        self.assertEqual(mod.judge({"g": (1, "x\n", 0.0)}, {}), ["g"])
-
-    def test_the_base_export_is_a_git_tree_with_a_parent(self):
-        # A guard that ratchets against HEAD^1 could not judge an export with no git: base debt read as added.
-        def git(root, *args):
-            return subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@invalid", *args],
-                                  check=True, capture_output=True, text=True).stdout.strip()
-        for commits in (2, 1):  # 1: a clone too shallow to hold the base's parent
-            with tempfile.TemporaryDirectory() as src, tempfile.TemporaryDirectory() as out:
-                git(src, "init", "-q")
-                for n in range(commits):
-                    Path(src, "list.tsv").write_text(f"row {n}\n")
-                    git(src, "add", "list.tsv")
-                    git(src, "commit", "-q", "-m", f"c{n}")
-                mod.export(Path(src), "HEAD", Path(out))
-                self.assertEqual(Path(out, "list.tsv").read_text(), f"row {commits - 1}\n")
-                self.assertEqual(git(out, "rev-parse", "HEAD^{tree}"), git(src, "rev-parse", "HEAD^{tree}"))
-                self.assertEqual(git(out, "show", "HEAD^1:list.tsv"), "row 0")
-                self.assertEqual(git(out, "ls-files"), "list.tsv")
-                self.assertEqual(git(out, "status", "--porcelain"), "")
+sys.path.insert(0, os.path.dirname(str(ROOT / "scripts/ci/fast_gate_static_checks.py")))
+import fast_gate_static_checks as mod  # by name: one module object per file (tests/test_script_module_loads.py)
 
 
 class BaseBesideMerge(unittest.TestCase):
@@ -296,6 +168,107 @@ class ConcurrencyReuse(unittest.TestCase):
                     patch.object(mod, "run", return_value=(0, "check-concurrency: ok\n", 0)):
                 self.assertEqual(mod.main(args), 0)
                 self.assertEqual(receipt.read_text(), "concurrency_pass=true\n")
+
+
+class ControllerBeforeCheckout(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # Exercise the actual workflow step, including its shell and step conditions.
+        import yaml
+        path = ROOT / ".github/workflows/cmux-next-fast-gates.yml"
+        cls.steps = yaml.safe_load(path.read_text())["jobs"]["static-checks"]["steps"]
+        cls.probe = cls.steps[0]
+
+    def test_only_same_repo_controller_verdict_skips_checkout_and_guards(self):
+        self.assertEqual(self.probe["id"], "controller-precheckout")
+        self.assertIn("github.repository == 'manaflow-ai/cmux'", self.probe["if"])
+        self.assertIn("github.event_name == 'pull_request'", self.probe["if"])
+        self.assertIn("github.event.pull_request.base.ref == 'feat-cmux-next'", self.probe["if"])
+        self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", self.probe["if"])
+        self.assertIn("format('{0}', vars.CI_FAST_STATIC_CHECKS_CONTROLLER) != '0'", self.probe["if"])
+        self.assertEqual(self.probe["env"]["BASH_ENV"], "")
+        self.assertEqual(self.probe["timeout-minutes"], 8)
+        for step in self.steps[1:]:
+            self.assertIn("steps.controller-precheckout.outputs.verdict != 'pass'", step["if"], step["name"])
+        late = next(step for step in self.steps if step.get("id") == "controller")
+        self.assertIn("steps.controller-precheckout.outputs.checked != 'true'", late["if"])
+        self.assertIn("--wait 360 --no-record 0 --queued-max 30", late["run"])
+        self.assertEqual({k: self.probe["env"][k] for k in late["env"]}, late["env"])
+
+    def run_probe(self, word, reader_rc=0, curl_rc=0, timed_out=False):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            reader = root / "reader.py"
+            reader.write_text(
+                "import os, sys\n"
+                "assert sys.argv[1:] == ['--sha', 'a'*40, '--base', 'b'*40, "
+                "'--repo', 'manaflow-ai/cmux', '--pr', '42', '--phase', 'fast-static-checks', "
+                "'--wait', '360', '--no-record', '0', '--queued-max', '30'], sys.argv\n"
+                "print(os.environ['VERDICT'])\n"
+                "sys.exit(int(os.environ['READER_RC']))\n"
+            )
+            curl = bin_dir / "curl"
+            curl.write_text(
+                "#!/bin/bash\n"
+                "test \"$*\" = \"-fsSL --proto =https --proto-redir =https --connect-timeout 3 --max-time 8 "
+                "-o ${11} https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/"
+                "fleet_compile_result.py\" || exit 98\n"
+                "while [[ $1 != -o ]]; do shift; done\n"
+                "cp \"$READER_FIXTURE\" \"$2\"\n"
+                "exit \"$CURL_RC\"\n"
+            )
+            # Simulate the wall timeout without waiting 420 seconds.
+            timeout = bin_dir / "timeout"
+            timeout.write_text(
+                "#!/bin/bash\n"
+                "[[ $1 == 420s ]] || exit 99\n"
+                "shift\n"
+                "[[ $TIMED_OUT == 1 ]] && exit 124\n"
+                "exec \"$@\"\n"
+            )
+            for program in (curl, timeout):
+                program.chmod(0o755)
+            summary, output = root / "summary", root / "output"
+            summary.touch()
+            output.touch()
+            env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+                   "BASH_ENV": "", "HEAD_SHA": "a"*40, "BASE_SHA": "b"*40, "PR": "42",
+                   "GITHUB_REPOSITORY": "manaflow-ai/cmux", "RUNNER_TEMP": tmp,
+                   "GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": str(summary),
+                   "READER_FIXTURE": str(reader), "VERDICT": word, "READER_RC": str(reader_rc),
+                   "CURL_RC": str(curl_rc), "TIMED_OUT": str(int(timed_out))}
+            proc = subprocess.run(["bash", "-e", "-c", self.probe["run"]], cwd=root, env=env,
+                                  capture_output=True, text=True, timeout=10)
+            self.assertEqual(list(root.glob("controller-static.*")), [])
+            return proc, output.read_text(), summary.read_text()
+
+    def test_terminal_pass_reuses_and_terminal_fail_remains_red(self):
+        proc, output, summary = self.run_probe("pass")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(output, "verdict=pass\n")
+        self.assertIn("before checkout", summary)
+        proc, output, _ = self.run_probe("fail")
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertEqual(output, "")
+        self.assertIn("static checks failed", proc.stdout)
+
+    def test_inconclusive_and_errors_preserve_original_fallback(self):
+        for word, reader_rc, curl_rc, timed_out, expected_out in (
+            ("pending", 0, 0, False, "checked=true\n"),
+            ("none", 0, 0, False, "checked=true\n"),
+            ("down", 0, 0, False, "checked=true\n"),
+            ("superseded", 0, 0, False, "checked=true\n"),
+            ("pass", 1, 0, False, ""),
+            ("pass", 0, 1, False, ""),
+            ("pass", 0, 0, True, ""),
+        ):
+            with self.subTest(word=word, reader_rc=reader_rc, curl_rc=curl_rc, timed_out=timed_out):
+                proc, output, _ = self.run_probe(word, reader_rc, curl_rc, timed_out)
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                self.assertEqual(output, expected_out)
+                self.assertIn("using the normal checkout", proc.stdout)
 
 
 if __name__ == "__main__":

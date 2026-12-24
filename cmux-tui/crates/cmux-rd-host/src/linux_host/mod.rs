@@ -1207,39 +1207,36 @@ fn hold_socket(
 ) -> Res<Link> {
     let mut ws = hub.user_socket()?;
     let pausing = std::path::Path::new(pause_quiet::PAUSING_FILE);
-    let mut last_ping = Instant::now();
-    let mut last_consent = Instant::now();
-    let mut last_identity = Instant::now();
+    let mut schedule = pause_quiet::HostLoop::new(
+        pausing,
+        dir,
+        serving_as.acpmux_home(),
+        PING_EVERY,
+        CONSENT_EVERY,
+        serving::WATCH_EVERY,
+    );
     loop {
-        if last_identity.elapsed() >= serving::WATCH_EVERY {
-            // No longer this desktop's identity: `run` stops the session and exits.
-            if serving_as.changed(dir).is_some() {
-                return Ok(Link::Ended);
-            }
-            last_identity = Instant::now();
+        let serving = current.lock().unwrap_or_else(|e| e.into_inner()).is_some();
+        if schedule.identity_due() && serving_as.changed(dir).is_some() {
+            return Ok(Link::Ended);
         }
-        if last_consent.elapsed() >= CONSENT_EVERY {
-            // `enable --view-only` while this runs: a control session stops now.
-            let consent = LocalConsent::load(dir);
-            if let Some(id) = withdraw_unconsented(current, consent, applies_input) {
+        if schedule.consent_due(serving) {
+            if let Some(id) = withdraw_unconsented(current, LocalConsent::load(dir), applies_input)
+            {
                 eprintln!(
                     "linux-host: this desktop's consent no longer allows the session; stopped"
                 );
                 end_later(hub, &id, "host_stopped");
             }
-            last_consent = Instant::now();
         }
-        // About to pause: close now, so the close is done before the guest freezes.
-        if pause.closes(pausing, current.lock().unwrap_or_else(|e| e.into_inner()).is_some()) {
+        if schedule.pause_due() && pause.closes(pausing, serving) {
             ws.close();
             return Ok(Link::Paused);
         }
-        if last_ping.elapsed() >= PING_EVERY {
-            // Exactly these bytes: the hub's auto-response matches them.
+        if schedule.ping_due() {
             ws.send_text(r#"{"type":"ping"}"#)?;
-            last_ping = Instant::now();
         }
-        match ws.recv(pause_quiet::LOOK_EVERY)? {
+        match schedule.recv(&mut ws, serving)? {
             None => {}
             Some(Message::Closed(code, reason)) => {
                 return match code {
@@ -1300,7 +1297,7 @@ fn on_ticket(push: &Value, admit: impl Fn(&str) -> Option<bool>) -> OnTicket {
             return match push["sessionId"].as_str().filter(|id| !id.is_empty()) {
                 Some(id) => OnTicket::End(id.to_owned(), "failed", format!("ticket refused: {e}")),
                 None => OnTicket::Drop(e.to_string()),
-            }
+            };
         }
     };
     if let Some(view_only) = admit(&ticket.scope) {
@@ -1348,7 +1345,7 @@ fn handle_push(
         Some("session.ticket") if push["role"].as_str() == Some("host") => {
             match on_ticket(push, |scope| admit(dir, scope, applies_input)) {
                 OnTicket::Serve(ticket, view_only) => {
-                    start_session(hub, ticket, view_only, serve_args, current);
+                    start_session(hub, ticket, view_only, serve_args, current, dir);
                 }
                 OnTicket::End(id, reason, why) => {
                     eprintln!("linux-host: {why}; ended");
@@ -1377,6 +1374,7 @@ fn start_session(
     view_only: bool,
     serve_args: &ServeCommand,
     current: &Current,
+    dir: &std::path::Path,
 ) {
     let stop = Arc::new(AtomicBool::new(false));
     {
@@ -1395,7 +1393,13 @@ fn start_session(
         });
     }
     let (hub, args, current) = (hub.clone(), serve_args.clone(), current.clone());
+    let dir = dir.to_owned();
     let spawned = std::thread::Builder::new().name("linux-host-session".into()).spawn(move || {
+        // Held for the share's life: the acpmux daemon does not restart this host for a new
+        // cmux-rd build while it is (review F1 of #49079).
+        let _sharing = cmux_hub_host::host_process::hold_share(&dir)
+            .map_err(|e| eprintln!("linux-host: the live share is not recorded: {e}"))
+            .ok();
         eprintln!(
             "linux-host: serving a {} session for {}",
             if view_only { "view" } else { "control" },

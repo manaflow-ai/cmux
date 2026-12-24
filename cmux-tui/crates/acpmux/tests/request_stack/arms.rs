@@ -47,6 +47,10 @@ pub fn table() -> Vec<(&'static str, Ask)> {
         (method::MUX_TASKS, Run(json!({"all": true}))),
         // A topic passes the query check for any caller; `peers: false` asks no peer (network).
         (method::MUX_WHO_ELSE, Run(json!({"topic": "lso", "peers": false}))),
+        (
+            method::MUX_WORKSPACE_ROSTER,
+            Run(json!({"workspace":"ws_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","tabs":[]})),
+        ),
         (method::MUX_RESOLVE, Run(json!({"query": "$S"}))),
         (method::INITIALIZE, Run(json!({"protocolVersion": 1}))),
         (method::AUTHENTICATE, Run(json!({}))),
@@ -501,11 +505,32 @@ pub fn table() -> Vec<(&'static str, Ask)> {
         (method::MUX_SESSIONS_RESTART_HARNESS, Run(json!({"sessions": ["$S"]}))),
         (method::MUX_ROUTE_LIST, Run(json!({}))),
         (method::MUX_ROUTE_SHOW, Run(json!({"id": "lso-route"}))),
-        (method::MUX_ROUTE_ADD, Run(json!({"id": "lso-route", "kind": "direct-subscription"}))),
-        (method::MUX_ROUTE_EDIT, Run(json!({"id": "lso-route", "notes": "edited"}))),
-        (method::MUX_ROUTE_REMOVE, Run(json!({"id": "lso-route"}))),
-        (method::MUX_ROUTE_RESTORE, Run(json!({"backup": "lso-route.toml"}))),
-        (method::MUX_ROUTE_TEST, Run(json!({"id": "lso-route"}))),
+        (
+            method::MUX_ROUTE_ADD,
+            Any(
+                json!({"id": "lso-route", "kind": "direct-subscription"}),
+                "the person check refuses this connection",
+            ),
+        ),
+        (
+            method::MUX_ROUTE_EDIT,
+            Any(
+                json!({"id": "lso-route", "notes": "edited"}),
+                "the person check refuses this connection",
+            ),
+        ),
+        (
+            method::MUX_ROUTE_REMOVE,
+            Any(json!({"id": "lso-route"}), "the person check refuses this connection"),
+        ),
+        (
+            method::MUX_ROUTE_RESTORE,
+            Any(json!({"backup": "lso-route.toml"}), "the person check refuses this connection"),
+        ),
+        (
+            method::MUX_ROUTE_TEST,
+            Any(json!({"id": "lso-route"}), "the person check refuses this connection"),
+        ),
         (method::MUX_ROUTE_DEFAULT_SET, Run(json!({"scope": "global"}))),
         (method::MUX_CHAT_ROUTE_SET, Run(json!({"sessionId": "$S"}))),
         (method::MUX_ACCOUNTS, Run(json!({}))),
@@ -515,6 +540,9 @@ pub fn table() -> Vec<(&'static str, Ask)> {
             Skip("starts the account's `codex app-server`, which asks ChatGPT"),
         ),
         (method::MUX_ACCOUNT_READINESS, Run(json!({}))),
+        (method::MUX_ACCOUNTS_STATE, Run(json!({"families": ["codex", "claude"]}))),
+        (method::MUX_ACCOUNTS_MODELS, Run(json!({"account": "claude-login"}))),
+        (method::MUX_CHAT_SELECT, Run(json!({"sessionId": "$S", "model": "default"}))),
         (method::MUX_ACCOUNT_SIGN_IN, Run(json!({"account": "lso-no-such-account"}))),
         (method::MUX_ACCOUNT_SWITCH, Run(json!({"account": "lso-no-such-account"}))),
         (method::MUX_ACCOUNT_REMOVE, Run(json!({"account": "lso-no-such-account"}))),

@@ -20,7 +20,6 @@
   --onb-footer-gap: var(--ds-space-4);
   /* Row heights: an agent card 60, an import row 44, a grant card 84. */
   --onb-agent-card: 60px;
-  --onb-agent-row: 52px;
   --onb-agent-compact: 44px;
   --onb-import-row: 44px;
   --onb-import-gap: 2px;
@@ -31,7 +30,6 @@
   --onb-avatar-bottom: -3px;
   --onb-grant-icon: 56px;
   --onb-helper-icon: 96px;
-  --onb-agent-icon: 24px;
   /* The card tint and its one light rim (OnboardingCardView: the card fill over the glass, the text
      color at the card rim's share). */
   --onb-card-fill: color-mix(in srgb, var(--ds-color-fg) 5%, transparent);
@@ -167,6 +165,8 @@
 
 /* Agents */
 .onb-agents {
+  --onb-agent-row: 52px;
+  --onb-agent-icon: 24px;
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -221,8 +221,15 @@
 .onb-agent-detail {
   color: var(--page-text-2);
 }
-.onb-agent-detail.is-error {
-  color: var(--ds-color-danger);
+/* "More agents": the heading over the agents cmux can install that are not on this Mac. */
+.onb-agents-more {
+  margin: var(--ds-space-4) 0 var(--ds-space-2);
+  padding-inline: var(--ds-space-4);
+  color: var(--page-text-2);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  letter-spacing: var(--text-caption--letter-spacing);
+  font-weight: var(--weight-emphasis);
 }
 .onb-agent-trailing {
   display: inline-flex;
@@ -232,7 +239,7 @@
 }
 
 /* A provider signing in (logins done right): the row grows and the device card sits under its name. */
-.onb-agent-list[data-look] .onb-agent[data-signing] {
+.onb-agent-list[data-look] .onb-agent[data-inline-card] {
   flex-wrap: wrap;
   height: auto;
   min-height: var(--onb-agent-row);
@@ -714,7 +721,7 @@
 .onb-progress {
   width: 50%;
   height: var(--ds-space-1);
-  margin-bottom: var(--ds-space-2);
+  margin: 0 auto var(--ds-space-2);
   overflow: hidden;
   border-radius: var(--ds-radius-full, 999px);
   background: var(--ds-color-hover);

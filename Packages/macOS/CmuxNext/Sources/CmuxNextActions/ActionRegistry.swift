@@ -43,24 +43,22 @@ public final class ActionRegistry {
     /// global hot keys re-register. `SettingsApplier` sets it.
     public var matchesQwertyPositions = false
 
+    /// Settings > General > Work style is Terminals: Cmd-T and Cmd-N open a terminal, so Ctrl-` opens the other kind,
+    /// the New Tab page (``WorkStyleKeys``). `SettingsApplier` sets it.
+    public var terminalsWorkStyle = false { didSet { if oldValue != terminalsWorkStyle { shortcutIndex = nil } } }
+
     /// User shortcut overrides (from `cmux.json` `shortcuts`). A stored nil
     /// removes the default shortcut.
-    public internal(set) var shortcutOverrides: [ActionID: Shortcut?] = [:] {
-        didSet { shortcutIndex = nil }
-    }
+    public internal(set) var shortcutOverrides: [ActionID: Shortcut?] = [:] { didSet { shortcutIndex = nil } }
 
     /// User chords (`["ctrl+b", "c"]` in cmux.json); an action with one has
     /// no single-key shortcut.
-    public internal(set) var chordOverrides: [ActionID: ShortcutChord] = [:] {
-        didSet { shortcutIndex = nil }
-    }
+    public internal(set) var chordOverrides: [ActionID: ShortcutChord] = [:] { didSet { shortcutIndex = nil } }
 
     /// More keys for an action than its override (`{"any": [...]}` in
     /// cmux.json): each one key or a two-key chord, all running it too. The
     /// override stays the key menus show; replacing it clears these.
-    public internal(set) var alternateShortcuts: [ActionID: [[Shortcut]]] = [:] {
-        didSet { shortcutIndex = nil }
-    }
+    public internal(set) var alternateShortcuts: [ActionID: [[Shortcut]]] = [:] { didSet { shortcutIndex = nil } }
 
     /// App and keybindings.json entries, after the defaults and cmux.json (`KeyBindingLoader`).
     public internal(set) var keyBindingLayers = KeyBindingLayers() { didSet { shortcutIndex = nil } }
@@ -428,7 +426,7 @@ public final class ActionRegistry {
     /// Removes the handler for `id`. The descriptor stays in the catalog.
     public func unbind(_ id: ActionID) {
         let id = canonicalID(for: id)
-        placeholders.remove(id)
+        if placeholders.contains(id) { placeholders.remove(id) }
         guard let index = indexByID[id] else { return }
         actions.remove(at: index)
         indexByID = Dictionary(uniqueKeysWithValues: actions.enumerated().map { ($1.id, $0) })

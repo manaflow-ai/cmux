@@ -5,15 +5,17 @@ import QuartzCore
 
 /// Pixel-faithful macOS Tahoe Dark Calculator floating demo window for Beat 3 (`@computer-use`),
 /// driven by the shared `AgentCursorKite` (`CmuxAgentCursorKit`) pointer used by Browser Use and
-/// desktop Computer Use, with critically damped CoreAnimation glides, comet trail, click ripples,
-/// tactile key presses, live readout updates, and synced `mouse-click.wav` SFX. Completely
+/// desktop Computer Use, with critically damped CoreAnimation motion, click ripples,
+/// tactile key presses, live readout updates, and synced `mouse-click.m4a` SFX. Completely
 /// self-contained (zero real OS permissions or real Calculator.app side effects).
 @MainActor
 final class OnboardingCalculatorDemoController {
-    private var window: NSWindow?
+    var window: ImmersiveStageWindow?
     private var cardView: OnboardingCalculatorDemoCardView?
     private var cursorOverlay: CalculatorCursorOverlayView?
     private var runTask: Task<Void, Never>?
+
+    var demoWindow: NSWindow? { window }
 
     static let cardWidth: CGFloat = 254
     static let cardHeight: CGFloat = 436
@@ -59,31 +61,22 @@ final class OnboardingCalculatorDemoController {
 
     func presentAndRun(
         anchoredTo appRect: NSRect,
+        parentWindow: ImmersiveStageWindow? = nil,
         level: NSWindow.Level,
         onClick: @escaping @MainActor () -> Void
     ) async -> Bool {
         dismiss(animated: false)
-
         let winSize = Self.windowSize
-        // Place the Calculator gracefully over the right-side workspace area of the showcase window
-        // so the user watches Agent Chat on the left and native macOS Calculator on the right side by side.
-        let cardTargetX = round(appRect.minX + appRect.width * 0.69 - Self.cardWidth * 0.5)
-        let cardTargetY = round(appRect.midY - Self.cardHeight * 0.5 + 4)
-        let frame = NSRect(
-            x: cardTargetX - Self.padX,
-            y: cardTargetY - Self.padY,
-            width: winSize.width,
-            height: winSize.height
-        )
+        let frame = Self.targetFrame(anchoredTo: appRect)
 
-        let win = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        let win = ImmersiveStageWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false, acceptsKey: false)
         win.isOpaque = false
         win.backgroundColor = .clear
         win.hasShadow = false
         win.ignoresMouseEvents = true
         win.isReleasedWhenClosed = false
         win.level = level
-        win.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        win.collectionBehavior = OnboardingWindowLock.collectionBehavior
 
         let bounds = NSRect(origin: .zero, size: winSize)
         let container = CalculatorFlippedContainerView(frame: bounds)
@@ -101,9 +94,8 @@ final class OnboardingCalculatorDemoController {
         overlay.autoresizingMask = [.width, .height]
         container.addSubview(overlay)
 
-        win.contentView = container
-        win.alphaValue = 1
-        win.orderFrontRegardless()
+        win.contentView = container; win.alphaValue = 1
+        orderIntoTheater(win, parent: parentWindow)
         window = win
         cardView = card
         cursorOverlay = overlay
@@ -120,43 +112,37 @@ final class OnboardingCalculatorDemoController {
         overlay.place(at: CGPoint(x: 24, y: Self.padY + 158))
         overlay.setCursorOpacity(1, duration: reduced ? 0 : 0.18) // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
 
-        // Exact calculation matching the macOS Tahoe Calculator screenshot: 1,283 × 213 = 273,279
-        let steps: [(key: String, display: String, expr: String, op: String?, dwellMs: Int)] = [
-            ("1", "1",         "",          nil, 110),
-            ("2", "12",        "",          nil, 105),
-            ("8", "128",       "",          nil, 110),
-            ("3", "1,283",     "",          nil, 125),
-            ("×", "1,283×",    "",          "×", 165),
-            ("2", "1,283×2",   "",          nil, 110),
-            ("1", "1,283×21",  "",          nil, 110),
-            ("3", "1,283×213", "",          nil, 210),
-            ("=", "273,279",   "1,283×213", nil, 180),
+        // Calm, human-paced 1,283 × 213 = 273,279 with smooth glides and deliberate beats on operators.
+        let steps: [(key: String, display: String, expr: String, op: String?, speed: ClosedRange<Double>, press: ClosedRange<Int>, pause: ClosedRange<Int>)] = [
+            ("1", "1",         "",          nil, 0.90...1.05, 58...76,   95...140),
+            ("2", "12",        "",          nil, 1.25...1.45, 52...68,   80...120),
+            ("8", "128",       "",          nil, 1.05...1.25, 56...74,  110...155),
+            ("3", "1,283",     "",          nil, 0.95...1.15, 62...80,  185...245),
+            ("×", "1,283×",    "",          "×", 0.88...1.05, 68...88,  210...275),
+            ("2", "1,283×2",   "",          nil, 0.95...1.15, 54...70,   80...120),
+            ("1", "1,283×21",  "",          nil, 1.25...1.45, 52...68,   95...135),
+            ("3", "1,283×213", "",          nil, 1.05...1.25, 62...80,  195...260),
+            ("=", "273,279",   "1,283×213", nil, 0.88...1.05, 74...92,  210...260),
         ]
 
         let animated = !reduced
         for step in steps {
             guard !Task.isCancelled, window === win else { return false }
-            let target = Self.keyCenters[step.key] ?? CGPoint(x: Self.padX + 120, y: Self.padY + 260)
-            let glideSec = overlay.glide(to: target, animated: animated, speed: 1.15)
-            let waitMs = animated ? max(120, Int(round(glideSec * 1000))) : 90
-            await OnboardingClock.pause(milliseconds: waitMs)
+            let center = Self.keyCenters[step.key] ?? CGPoint(x: Self.padX + 120, y: Self.padY + 260)
+            let jitter = animated ? CGPoint(x: .random(in: -4.5...4.5), y: .random(in: -4.5...4.5)) : .zero
+            let glideSec = overlay.glide(to: CGPoint(x: center.x + jitter.x, y: center.y + jitter.y), animated: animated, speed: .random(in: step.speed))
+            await OnboardingClock.pause(milliseconds: animated ? max(110, Int(round(glideSec * 1000))) + Int.random(in: 24...48) : 70)
             guard !Task.isCancelled, window === win else { return false }
-
-            // Press key + trigger real AgentCursorKite ripple & squish + play real mouse-click.wav SFX
             card.setKeyState(pressedKeyID: step.key, activeOperatorID: card.activeOperatorID)
-            overlay.pulseClick(animated: animated)
-            onClick()
-
-            await OnboardingClock.pause(milliseconds: 55)
+            overlay.pulseClick(animated: animated); onClick()
+            await OnboardingClock.pause(milliseconds: Int.random(in: step.press))
             guard !Task.isCancelled, window === win else { return false }
             card.setReadout(display: step.display, expression: step.expr)
             card.setKeyState(pressedKeyID: step.key, activeOperatorID: step.op)
-
-            await OnboardingClock.pause(milliseconds: 65)
+            await OnboardingClock.pause(milliseconds: Int.random(in: 36...56))
             guard !Task.isCancelled, window === win else { return false }
             card.setKeyState(pressedKeyID: nil, activeOperatorID: step.op)
-
-            await OnboardingClock.pause(milliseconds: step.dwellMs)
+            await OnboardingClock.pause(milliseconds: Int.random(in: step.pause))
         }
 
         guard !Task.isCancelled, window === win else { return false }
@@ -184,19 +170,13 @@ final class OnboardingCalculatorDemoController {
         cursorOverlay = nil
         cardView = nil
         if !animated {
-            overlay?.invalidate()
-            win.orderOut(nil)
-            window = nil
-            return
+            overlay?.invalidate(); removeFromTheater(win)
+            window = nil; return
         }
         window = nil
         overlay?.setCursorOpacity(0, duration: 0.14) // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
         card?.setPresentation(opacity: 0, scale: 0.94, duration: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.18) // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
-        Task {
-            await OnboardingClock.pause(milliseconds: 190)
-            overlay?.invalidate()
-            win.orderOut(nil)
-        }
+        Task { await OnboardingClock.pause(milliseconds: 190); overlay?.invalidate(); self.removeFromTheater(win) }
     }
 }
 
@@ -239,7 +219,7 @@ private final class OnboardingCalculatorDemoCardView: NSView {
         hostLayer.shadowColor = NSColor.black.cgColor
         hostLayer.shadowOpacity = 0.62
         hostLayer.shadowRadius = 28
-        hostLayer.shadowOffset = CGSize(width: 0, height: 18)
+        hostLayer.shadowOffset = CGSize(width: 0, height: 18); let sr = min(28, min(frame.width, frame.height) / 2); hostLayer.shadowPath = frame.width > 0 && frame.height > 0 ? CGPath(roundedRect: CGRect(origin: .zero, size: frame.size), cornerWidth: sr, cornerHeight: sr, transform: nil) : nil
         layer = hostLayer
 
         // Top macOS Tahoe titlebar: red/yellow/disabled-green dots + circular glass sidebar & mode buttons
@@ -392,8 +372,11 @@ private final class OnboardingCalculatorDemoCardView: NSView {
     func setKeyState(pressedKeyID: String?, activeOperatorID: String?) {
         self.activeOperatorID = activeOperatorID
         for (id, entry) in keyLayers {
-            let active = (id == pressedKeyID) || (entry.kind == .op && id == activeOperatorID)
-            entry.view.layer?.backgroundColor = Self.color(for: entry.kind, active: active).cgColor
+            let pressed = (id == pressedKeyID)
+            entry.view.layer?.backgroundColor = Self.color(for: entry.kind, active: pressed || (entry.kind == .op && id == activeOperatorID)).cgColor
+            let b = entry.view.bounds
+            // pressed-state: allow simulated macOS Calculator keypad depression in onboarding demo
+            entry.view.layer?.transform = pressed ? CATransform3DTranslate(CATransform3DScale(CATransform3DTranslate(CATransform3DIdentity, b.midX, b.midY, 0), 0.92, 0.92, 1), -b.midX, -b.midY, 0) : CATransform3DIdentity
         }
     }
 
@@ -447,7 +430,7 @@ private final class CalculatorCursorOverlayView: NSView {
         host.contentsScale = scale
         layer = host
 
-        kite.label = "cmux"
+        kite.label = ""
         kite.root.opacity = 0
         host.addSublayer(kite.root)
     }
@@ -476,7 +459,7 @@ private final class CalculatorCursorOverlayView: NSView {
 
     @discardableResult
     func glide(to target: CGPoint, animated: Bool, speed: Double) -> CFTimeInterval {
-        kite.glide(to: target, animated: animated, speed: speed)
+        kite.glide(to: target, animated: animated, speed: speed, trail: false)
     }
 
     func pulseClick(animated: Bool) {

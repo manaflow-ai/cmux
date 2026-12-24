@@ -8,20 +8,111 @@ new id, HOME=NAME/home (the account's login PATH, so installed agent CLIs stay f
 again. PlistBuddy, codesign, xattr, defaults, security and tccutil are stand-ins.
 """
 
-import importlib.util
+import functools
+import multiprocessing
+import os
 import plistlib
 import subprocess
+import sys
+import threading
+import traceback
 import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-_spec = importlib.util.spec_from_file_location("remake", HERE / "test_side_instance_remake_clears_old_identity.py")
-remake = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(remake)
+sys.path.insert(0, os.path.dirname(str(HERE / "test_side_instance_remake_clears_old_identity.py")))
+import test_side_instance_remake_clears_old_identity as remake  # noqa: E402  # by name: one module object per file (tests/test_script_module_loads.py)
+
+
+def _usable_cpus() -> int:
+    try:
+        return len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return os.cpu_count() or 1
+
+
+def _fork_case(fn):
+    @functools.wraps(fn)
+    def wrapper(self):
+        if getattr(self, "_running_in_pool", False):
+            return fn(self)
+        outcome = self._case_results[fn.__name__]
+        if outcome is not None:
+            kind, detail = outcome
+            if kind == "skip":
+                self.skipTest(detail)
+            self.fail(detail)
+
+    wrapper._is_fork_case = True
+    return wrapper
+
+
+_FORK_CLS = None
+
+
+def _run_fork_case(name: str):
+    assert _FORK_CLS is not None
+    inst = _FORK_CLS(methodName=name)
+    inst._running_in_pool = True
+    try:
+        try:
+            inst.setUp()
+            try:
+                getattr(inst, name)()
+            finally:
+                inst.tearDown()
+        finally:
+            inst.doCleanups()
+        return name, None
+    except unittest.SkipTest as exc:
+        return name, ("skip", str(exc))
+    except BaseException:
+        return name, ("fail", traceback.format_exc())
+
+
+def _run_cases_in_fork_pool(cls, case_names, max_workers: int):
+    global _FORK_CLS
+    prev = _FORK_CLS
+    _FORK_CLS = cls
+    try:
+        workers = min(_usable_cpus(), len(case_names), max_workers)
+        if (
+            workers >= 2
+            and threading.active_count() == 1
+            and getattr(sys.modules.get(__name__), "_run_fork_case", None) is _run_fork_case
+        ):
+            try:
+                ctx = multiprocessing.get_context("fork")
+                pool = ctx.Pool(processes=workers)
+                try:
+                    items = pool.map(_run_fork_case, case_names)
+                    pool.close()
+                    pool.join()
+                except BaseException:
+                    pool.terminate()
+                    pool.join()
+                    raise
+                return dict(items)
+            except (OSError, ValueError):
+                pass
+        return dict(_run_fork_case(name) for name in case_names)
+    finally:
+        _FORK_CLS = prev
 
 
 class SideInstanceFreshTests(remake.SideInstanceRemakeTests):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        case_names = sorted(
+            name for name, val in cls.__dict__.items()
+            if getattr(val, "_is_fork_case", False)
+        )
+        cls._case_results = _run_cases_in_fork_pool(cls, case_names, max_workers=3)
+
     def setUp(self):
+        if not getattr(self, "_running_in_pool", False):
+            return
         super().setUp()
         bin_dir = self.tmp / "bin"
         log = self.tmp / "tcc.log"
@@ -47,10 +138,11 @@ class SideInstanceFreshTests(remake.SideInstanceRemakeTests):
 
     def make_fresh(self, app: Path) -> dict:
         subprocess.run(["bash", str(remake.SCRIPT), "make", "pr-1", "--from", str(app), "--fresh", "--label", "cmux fresh"],
-                       env=self.env, check=True, capture_output=True, text=True)
+                       env=self.env, check=True, capture_output=True, text=True, timeout=60)
         marker = self.tmp / "side/pr-1/.side-instance"
         return dict(line.split("=", 1) for line in marker.read_text().splitlines())
 
+    @_fork_case
     def test_each_fresh_make_is_a_new_identity_with_its_own_helper_and_home(self):
         app = self.nightly_with_helper()
         first = self.make_fresh(app)
@@ -83,6 +175,7 @@ class SideInstanceFreshTests(remake.SideInstanceRemakeTests):
         self.assertNotEqual(first["helper"], second["helper"])
         self.assertIn(f"delete {first['bundle']}", (self.tmp / "defaults.log").read_text())
 
+    @_fork_case
     def test_fresh_never_restores_a_kept_session(self):
         app = self.nightly_with_helper()
         self.make(app)
@@ -94,6 +187,7 @@ class SideInstanceFreshTests(remake.SideInstanceRemakeTests):
         self.assertFalse(config.exists())
         self.assertFalse((self.tmp / "side/.kept-sign-in/pr-1").exists())
 
+    @_fork_case
     def test_remove_resets_the_fresh_copys_tcc_rows(self):
         ident = self.make_fresh(self.nightly_with_helper())
         (self.tmp / "tcc.log").write_text("")

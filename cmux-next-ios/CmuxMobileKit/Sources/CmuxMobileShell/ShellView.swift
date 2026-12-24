@@ -119,14 +119,18 @@ struct ShellView: View {
             // The container hosts the tabs in their own hosting controller: pass the
             // root's objects across it (Settings → Plan reads the billing model).
             content: ShellTabs(shell: shell).environment(shell.store).environment(billing)
+                // A screen outside this module (Chief's failed turn) shows the app's top toast below.
+                .environment(\.cmuxMobileToastSlot, $shell.toast)
         )
         .ignoresSafeArea()
         #if DEBUG
         .modifier(BillingDemoSheet(billing: billing))
         .modifier(LinkOverlayHost(store: shell.store))
         #endif
-        .cmuxMobileToast($shell.toast)
+        .cmuxMobileToast($shell.toast, screen: shell.toastScreen)
         .modifier(LiveCallHost(shell: shell))
+        // A share from the Share extension on its way: progress, Retry, Open (ShareDeliveries).
+        .modifier(ShareDeliveryHost(shell: shell))
         .sheet(item: $shell.shareURL) { item in
             ShareSheet(url: item.url).presentationDetents([.medium, .large])
         }
@@ -163,6 +167,7 @@ struct ShellView: View {
             shell.toast = CmuxMobileToast(symbol: "desktopcomputer", text: "\(followed.macName) is in \(followed.teamName). Switched to it.")
         }
         .modifier(LinkSettingsObserver(shell: shell))
+        .modifier(FolderTrustAlert(shell: shell))
         // A chat pushed outside Workspaces (Home, Feed) whose tab closed went back: its screen
         // says what closed in the app's top toast, once (Workspaces shows it in its own slot).
         .onChange(of: shell.store.closeNotice?.id) { _, _ in
@@ -214,6 +219,8 @@ struct ShellView: View {
             LaunchMarks.shared.markNextFrame("shell_frame")
             // The terminal engine starts when the main thread first idles, not in the first terminal tap.
             TerminalEngineWarmup.shared.schedule()
+            // And the process's first text view (about 95 ms, once): not in the first open of the Chief tab.
+            TextInputWarmup.shared.schedule()
             NotificationRouter.shared.isShowing = { [weak shell] route in shell?.isShowing(route) ?? false }
             // On the model SwiftUI keeps (init also builds throwaway ones).
             FeedRouting.shared.openTerminal = { [weak shell] item in shell?.openTerminal(item) }
@@ -242,13 +249,14 @@ struct ShellView: View {
             // Settings > Developer > Performance: the monitor, its dashboard and the stress bench.
             PerfHub.attach(shell)
             // The mock Mac's live tab changes for the paged strip's UI tests (CMUX_MOBILE_MOCK_STRIP=1).
-            MockStripMac.start(shell.store)
+            MockStripMac.start(shell.store, creation: shell.mockCreation)
             #endif
             if options.sidebarOpen { shell.sidebar.open() }
             #if DEBUG
             if let demo = options.demo { await DemoDriver(shell: shell).run(demo) }
             await ListStressRig.runIfConfigured(shell: shell)
             MockGroupsLiveTicker.runIfConfigured(store: shell.store)
+            MockAgentsWorkingTicker.runIfConfigured(store: shell.store)
             // `CMUX_MOBILE_DEBUG_TABBAR_PRESS=open|openprompt`: a page opens under a press held on the tab bar.
             TabBarPressRig.attach(shell)
             // `-cmux-mobile-mock-mac-standby starts|refuses|never`: Start cmux on an offline Mac (StartMacFromPhoneUITests).
@@ -257,6 +265,8 @@ struct ShellView: View {
             StressCodexLink.install()
             // `CMUX_MOBILE_STRESS_MOCK=N`: N workspaces of Codex chats, kept busy (Settings > Developer > Stress).
             StressMockFleet.shared.seedFromEnvironment(into: shell.store)
+            // `CMUX_MOBILE_TABS_STRESS_*`: the tab grid's stress bench's busy Mac and working chats.
+            await TabsStressFixture.runIfConfigured(shell: shell)
             // `CMUX_MOBILE_CHAT_BENCH=1`: the first stress chat opens by itself (the chat scroll bench runs in it).
             ChatBenchLaunch.openIfRequested(shell)
             await DebugLaunch.run(selectTab: { if $0 == .feed { shell.showFeedForDemo() } else { shell.tab = $0 } })
@@ -358,6 +368,8 @@ private struct LinkSettingsObserver: ViewModifier {
                     shell.live?.foreground()
                     // The content extension's replies, and those waiting for the app.
                     PushReplies.shared.drainOutbox()
+                    // What the Share extension handed over while the app was away.
+                    ShareDeliveries.shared.drain()
                 }
                 // Inactive (Control Center, a banner, the app switcher's first
                 // moment) still shows the page: only the background hides it.
@@ -371,6 +383,8 @@ private struct LinkSettingsObserver: ViewModifier {
                 if phase == .background {
                     shell.live?.background()
                     Task { await PushSnapshots().save() }
+                    // The Share extension's list of chats and terminals, for a share from another app.
+                    ShareSnapshots.save(shell: shell)
                 }
             }
     }
@@ -456,6 +470,14 @@ private struct LiveCallHost: ViewModifier {
                 ChiefMessenger.shared.compose = nil
                 ChiefMessenger.shared.composeText = nil
             }
+    }
+}
+
+extension ShellModel {
+    /// What the shell shows under its top toast: the tab and each tab's stack depth. A toast that
+    /// stays up moves under the new screen's bar when it changes (``View/cmuxMobileToast(_:screen:)``).
+    var toastScreen: AnyHashable {
+        [tab.rawValue, String(chiefPath.count), String(workspacesPath.count), String(feedPath.count), String(settingsPath.count)]
     }
 }
 #endif

@@ -111,7 +111,7 @@ const FROZEN_NAME: &str = "journal-frozen";
 const UNAPPLIED_DIR: &str = "journal-unapplied";
 const CHECKPOINT_EVERY: Duration = Duration::from_secs(30);
 /// Journal bytes past the last checkpoint that wake the checkpointer at once.
-const CHECKPOINT_BYTES: u64 = 64 * 1024 * 1024;
+pub(crate) const CHECKPOINT_BYTES: u64 = 64 * 1024 * 1024;
 /// The end of a repair file's name in `journal-unapplied/` ([`Inner::keep_for_repair`]).
 const REPAIR_SUFFIX: &str = ".repair.ndjson";
 /// In the name of a kept file's temporary copy, before its rename (`Inner::write_kept`).
@@ -492,10 +492,16 @@ impl JournalStore {
     ) -> Result<Self> {
         remove_checkpoint_temporaries(home);
         let local = LocalStore::new(home.join("sessions"), config.segment_bytes)?;
+        if let Some(min_bytes) = config.blob_offload_min_bytes {
+            local.set_blob_offload_min_bytes(min_bytes);
+        }
         let from = read_checkpoint(home)?;
         let marker = frozen_marker(home);
         let (journal, report, mut replay) =
             open_journal(storage, &home.join(JOURNAL_DIR), journal_config, from)?;
+        // Where a big home's store open goes, in `daemon status` (`gauges.rs`): the journal's
+        // read and replay, then its apply to the chats' logs below.
+        crate::gauges::global().mark("journal replayed");
         for damage in &report.damage {
             match damage {
                 // The checkpoint is never past the journal's durable end, so only a journal that
@@ -571,6 +577,7 @@ impl JournalStore {
         // The lines of chats whose repair failed at an earlier open, journaled again first.
         inner.take_repairs(&mut replay);
         inner.apply(replay)?;
+        crate::gauges::global().mark("journal applied");
         // The checkpoint after replay runs on the checkpointer's thread at once, not here: its
         // syncs must not hold up store open and request handling (6.1 s for 300 chats on a loaded
         // Mac, fleet 59175d6b). The daemon already bound its socket before opening this store.
@@ -606,83 +613,13 @@ impl JournalStore {
         *store.checkpointer.lock_or_recover() = Some(checkpointer);
         Ok(store)
     }
-
-    /// What the journal's open reported.
-    #[cfg(test)]
-    pub(super) fn opened(&self) -> &cmux_journal::OpenReport {
-        &self.opened
-    }
-
-    /// Tests: the written-back segments listed for the next checkpoint (`Order::read_segments`):
-    /// how many the open keeps open, and how many it closed.
-    #[cfg(test)]
-    pub(super) fn written_back(&self) -> (usize, usize) {
-        let order = self.inner.order.lock_or_recover();
-        let held = order
-            .read_segments
-            .values()
-            .filter(|written| matches!(written, repair::WrittenBack::Held(_)))
-            .count();
-        (held, order.read_segments.len().saturating_sub(held))
-    }
 }
 
-/// [`super::open`] with the journal on `storage` (a simulated file system in the crash tests) and
-/// its own limits.
+mod open_helpers;
+pub(super) use open_helpers::catch_up;
+use open_helpers::open_journal;
 #[cfg(test)]
-pub(crate) fn open_with_journal(
-    config: &StoreConfig,
-    root: &Path,
-    storage: Arc<dyn cmux_journal::Storage>,
-    journal: cmux_journal::Config,
-) -> Result<Box<dyn Store>> {
-    Ok(Box::new(JournalStore::open(config, root, storage, journal)?))
-}
-
-/// Opens the journal, replaying the records after `from`; waits up to [`LOCK_WAIT`] while another
-/// process holds it (the daemon before a restart, still exiting).
-fn open_journal(
-    storage: Arc<dyn cmux_journal::Storage>,
-    dir: &Path,
-    config: cmux_journal::Config,
-    from: Lsn,
-) -> Result<(Journal, cmux_journal::OpenReport, Replay)> {
-    let deadline = Instant::now().checked_add(LOCK_WAIT);
-    loop {
-        let mut replay = Replay::default();
-        let opened =
-            Journal::open(Arc::clone(&storage), dir, config.clone(), from, &mut |record| {
-                replay.take(record)
-            });
-        match opened {
-            Ok((journal, report)) => return Ok((journal, report, replay)),
-            Err(OpenError::Locked)
-                if deadline.is_some_and(|deadline| Instant::now() < deadline) =>
-            {
-                std::thread::sleep(Duration::from_millis(50));
-            }
-            Err(error) => anyhow::bail!("open the event journal: {error}"),
-        }
-    }
-}
-
-/// A journal a run left behind is replayed into the logs, checkpointed and retired, so the home's
-/// `sessions/` hold every acknowledged change on their own (`store::catch_up_journal`; DESIGN.md
-/// 3.3c, the catch-up of 3.6). Nothing to do when there is no journal.
-pub(super) fn catch_up(config: &StoreConfig, home: &Path) -> Result<()> {
-    if crate::home_fs::symlink_metadata(home.join(JOURNAL_DIR)).is_err() {
-        return Ok(());
-    }
-    let store = JournalStore::open(
-        config,
-        home,
-        Arc::new(FencedStorage::daemon()),
-        cmux_journal::Config::default(),
-    )?;
-    store.inner.checkpoint()?;
-    Store::seal(&store);
-    Ok(())
-}
+pub(crate) use open_helpers::open_with_journal;
 
 mod record_codec;
 #[cfg(test)]
@@ -690,15 +627,6 @@ pub(super) use record_codec::decode_log_for_test;
 use record_codec::{decode_log, encode_log, line_seq};
 
 // ---------------------------------------------------------------- the store
-
-impl JournalStore {
-    fn journal_error(error: AppendError) -> anyhow::Error {
-        if error == AppendError::Closed {
-            tracing::error!("the event journal is closed: no event is stored");
-        }
-        anyhow::anyhow!("the event journal: {error}")
-    }
-}
 
 impl Store for JournalStore {
     fn list(&self) -> Result<Vec<SessionMeta>> {
@@ -741,17 +669,16 @@ impl Store for JournalStore {
     /// stripe lock, not a store-wide one: the journal's room is reserved first (so the record
     /// is taken once its line is written), and `order` is taken only for the bookkeeping after.
     fn append(&self, id: &str, record: &EventRecord) -> Result<()> {
-        let mut line = serde_json::to_string(record)?;
-        line.push('\n');
-        super::note_write_budget(record, line.len());
         let kind = record_class(record);
         let class = if kind == RecordClass::Acked { Class::Ack } else { Class::Stream };
-        let payload = encode_log(id, line.as_bytes());
         let inner = &self.inner;
         let _chat = inner.chat(id).lock_or_recover();
         let _appending = inner.appending.read().unwrap_or_else(std::sync::PoisonError::into_inner);
         // A full disk: refused before anything is written ([`space`]).
         inner.space.refuse()?;
+        let line = inner.local.encode_record_line(id, record)?;
+        super::note_write_budget(record, line.len());
+        let payload = encode_log(id, line.as_bytes());
         // The record's room in the journal's queue, held until its append: refused here, before
         // the log write, never after it unless the writer stops in between.
         let room = inner.journal.reserve(payload.len()).map_err(JournalStore::journal_error)?;
@@ -821,6 +748,23 @@ impl Store for JournalStore {
     // (`Hub::scan_events`).
     fn events(&self, id: &str, after: u64, limit: usize) -> Result<Vec<EventRecord>> {
         self.inner.fenced(id, || Store::events(&self.inner.local, id, after, limit))
+    }
+    fn scan_preview(
+        &self,
+        id: &str,
+        after: u64,
+        visit: &mut dyn FnMut(EventRecord) -> bool,
+    ) -> Result<()> {
+        self.inner.fenced(id, || Store::scan_preview(&self.inner.local, id, after, visit))
+    }
+    fn events_preview(&self, id: &str, after: u64, limit: usize) -> Result<Vec<EventRecord>> {
+        self.inner.fenced(id, || Store::events_preview(&self.inner.local, id, after, limit))
+    }
+    fn read_blob(&self, id: &str, blake3_hex: &str) -> Result<String> {
+        self.inner.fenced(id, || Store::read_blob(&self.inner.local, id, blake3_hex))
+    }
+    fn hydrate_record(&self, id: &str, record: &mut EventRecord) -> Result<usize> {
+        self.inner.fenced(id, || Store::hydrate_record(&self.inner.local, id, record))
     }
     fn read_log(
         &self,
@@ -946,6 +890,16 @@ impl Store for JournalStore {
         self.inner
             .fenced(id, || Store::turn_offsets_before(&self.inner.local, id, before, max_turns))
     }
+    fn warm_turn_offsets_before(
+        &self,
+        id: &str,
+        before: u64,
+        max_turns: usize,
+    ) -> Result<Option<Vec<TurnOffset>>> {
+        self.inner.fenced(id, || {
+            Store::warm_turn_offsets_before(&self.inner.local, id, before, max_turns)
+        })
+    }
     fn turn_offset_at_or_before(&self, id: &str, seq: u64) -> Result<Option<TurnOffset>> {
         self.inner.fenced(id, || Store::turn_offset_at_or_before(&self.inner.local, id, seq))
     }
@@ -998,6 +952,15 @@ impl Store for JournalStore {
     }
     fn tail_after(&self, id: &str, after: u64) -> Result<(u64, u64)> {
         self.inner.fenced(id, || Store::tail_after(&self.inner.local, id, after))
+    }
+    fn tail_after_cancelled(
+        &self,
+        id: &str,
+        after: u64,
+        cancelled: &mut dyn FnMut() -> bool,
+    ) -> Result<Option<(u64, u64)>> {
+        self.inner
+            .fenced(id, || Store::tail_after_cancelled(&self.inner.local, id, after, cancelled))
     }
     fn newest_window(&self, id: &str, before: u64, n: u64) -> Result<NewestWindow> {
         self.inner.fenced(id, || Store::newest_window(&self.inner.local, id, before, n))
@@ -1372,6 +1335,24 @@ impl Store for JournalStore {
     }
     fn on_log_grown(&self, hook: SealHook) {
         Store::on_log_grown(&self.inner.local, hook)
+    }
+    fn forget_evicted(&self, id: &str) {
+        let keep_fp = {
+            let mut order = self.inner.order.lock_or_recover();
+            if let Some(pending) = order.metas.get_mut(id) {
+                pending.evicted = true;
+                !matches!(pending.parts, meta::PendingParts::Written(_))
+            } else {
+                order.images.remove(id);
+                false
+            }
+        };
+        if keep_fp {
+            self.inner.local.parts.release_handles(id);
+        } else {
+            self.inner.local.parts.forget(id);
+        }
+        self.inner.local.forget_stamp(id);
     }
     /// The `forget` record under the appends' lock, then the folder's removal off it, without a
     /// wait for the record: the replay never makes a folder that is gone again. Then the chat's

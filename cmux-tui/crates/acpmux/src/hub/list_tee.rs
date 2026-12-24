@@ -325,6 +325,16 @@ impl Expiries {
             || self.stalled_ordered.first().is_some_and(|(at, _)| *at <= now)
     }
 
+    /// Earliest scheduled expiry or stalled-turn deadline (Unix ms), or `None` when no deadline is
+    /// pending.
+    fn next_due(&self) -> Option<u64> {
+        match (self.ordered.first(), self.stalled_ordered.first()) {
+            (Some((a, _)), Some((b, _))) => Some((*a).min(*b)),
+            (Some((a, _)), None) | (None, Some((a, _))) => Some(*a),
+            (None, None) => None,
+        }
+    }
+
     fn mark_due(&mut self, state: &TeeState, now: u64) {
         for _ in 0..BATCH {
             if self.ordered.first().is_none_or(|(at, _)| *at > now) {
@@ -640,6 +650,36 @@ async fn reconcile_remote(v1: &Hub, v2: &V2, state: &TeeState) {
     }
 }
 
+/// Recheck cadence for already-fired stalled turns, armed ONLY while `stalled_fired` is non-empty.
+const STALLED_RECHECK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Next dynamic timer deadline for `start_v2_tee` plus whether waking there is a stalled recheck.
+fn next_tee_wake(
+    expiries: &Expiries,
+    now_ms: u64,
+    now_inst: tokio::time::Instant,
+    stalled_recheck_at: Option<tokio::time::Instant>,
+    rebuild_retry_at: Option<std::time::Instant>,
+) -> Option<(tokio::time::Instant, bool)> {
+    let mut best: Option<(tokio::time::Instant, bool)> = None;
+    let mut pick = |d: tokio::time::Instant, tick: bool| match best {
+        None => best = Some((d, tick)),
+        Some((c, _)) if d < c => best = Some((d, tick)),
+        Some((c, ct)) if d == c => best = Some((c, ct || tick)),
+        Some(_) => {}
+    };
+    if let Some(at) = expiries.next_due() {
+        pick(now_inst + std::time::Duration::from_millis(at.saturating_sub(now_ms)), false);
+    }
+    if let Some(d) = stalled_recheck_at {
+        pick(d, true);
+    }
+    if let Some(d) = rebuild_retry_at {
+        pick(d.into(), false);
+    }
+    best
+}
+
 pub(crate) fn start_v2_tee(
     v1: Arc<Hub>,
     v2: Arc<V2>,
@@ -666,9 +706,8 @@ pub(crate) fn start_v2_tee(
         if !v2.allows_surfaces(&["list", "peers"]) {
             write_off_mirror_marks(&v1, &v2).await;
         }
-        let mut tick = tokio::time::interval(std::time::Duration::from_secs(1));
         let mut remote_reconciled = false;
-        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut stalled_recheck_at: Option<tokio::time::Instant> = None;
         loop {
             let rebuild_ready = v2.hub.rebuild_count() != rebuild_seen
                 && rebuild_retry_at.is_none_or(|deadline| std::time::Instant::now() >= deadline);
@@ -677,6 +716,7 @@ pub(crate) fn start_v2_tee(
                 let (next_expiries, complete) = reconcile(&v1, &v2, &state).await;
                 if complete {
                     expiries = next_expiries;
+                    stalled_recheck_at = None;
                     rebuild_seen = rebuild;
                     rebuild_retry_at = None;
                     rebuild_retry_secs = 1;
@@ -712,20 +752,31 @@ pub(crate) fn start_v2_tee(
                     reconcile_remote(&v1, &v2, &state).await;
                 }
             }
+            let now_ms = crate::store::now_ms();
+            let now_inst = tokio::time::Instant::now();
+            if expiries.stalled_fired.is_empty() {
+                stalled_recheck_at = None;
+            } else if stalled_recheck_at.is_none() {
+                stalled_recheck_at = Some(now_inst + STALLED_RECHECK_INTERVAL);
+            }
+            let next_wake =
+                next_tee_wake(&expiries, now_ms, now_inst, stalled_recheck_at, rebuild_retry_at);
             let clock_tick = tokio::select! {
                 biased;
-                _ = tick.tick() => true,
-                _ = state.notify.notified() => false,
-                _ = v1.link_v2.handed_back_ready.notified() => false,
                 _ = async {
-                    if let Some(deadline) = rebuild_retry_at {
-                        tokio::time::sleep_until(deadline.into()).await;
+                    if let Some((deadline, _)) = next_wake {
+                        tokio::time::sleep_until(deadline).await;
                     } else {
                         std::future::pending::<()>().await;
                     }
-                } => false,
+                } => next_wake.is_some_and(|(_, is_clock_tick)| is_clock_tick),
+                _ = state.notify.notified() => false,
+                _ = v2.hub.tee_notify().notified() => false,
+                _ = v1.link_v2.handed_back_ready.notified() => false,
                 _ = std::future::ready(()), if state.has_pending()
-                    || expiries.has_due(crate::store::now_ms())
+                    || expiries.has_due(now_ms)
+                    || v2.hub.origins_refused() != refusals_seen
+                    || v2.hub.origin_slots_freed() != slots_seen
                     || (v2.hub.rebuild_count() != rebuild_seen
                         && rebuild_retry_at.is_none_or(|deadline| std::time::Instant::now() >= deadline)) => false,
             };
@@ -758,6 +809,10 @@ pub(crate) fn start_v2_tee(
             // marked change. A large set of stalled turns must not multiply
             // the work of draining a single row's mark.
             let mut fired_left = if clock_tick { expiries.stalled_fired.len() } else { 0 };
+            if clock_tick {
+                stalled_recheck_at = (!expiries.stalled_fired.is_empty())
+                    .then(|| tokio::time::Instant::now() + STALLED_RECHECK_INTERVAL);
+            }
             while fired_left > 0 {
                 let batch = expiries.fired_for_recheck();
                 if batch.is_empty() {

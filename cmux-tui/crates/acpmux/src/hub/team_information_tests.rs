@@ -46,7 +46,7 @@ impl Store for FaultStore {
 }
 
 fn hub() -> (Arc<Hub>, Arc<Faults>) {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}}, "defaultHarness": "fake",
         "meshRelay": {"url": "https://hub.invalid", "tokenCommand": ["false"], "teamMessaging": true},
@@ -462,4 +462,51 @@ async fn heartbeat_omits_invalid_team_claims_from_generic_tags() {
     }
     hub.set_tags(&session, json!({"teamAddress": "reviewer:backend"}).as_object(), &[], None);
     assert_eq!(hub.mesh_rows().await[0].team_address.as_deref(), Some("reviewer:backend"));
+}
+
+#[tokio::test]
+async fn a_chief_relay_cannot_present_team_information_as_the_next_persons_prompt() {
+    for chief in [true, false] {
+        let (hub, _) = hub();
+        let session = hub
+            .new_session(NewRequest { cwd: Some(std::env::temp_dir()), ..NewRequest::default() })
+            .await
+            .unwrap();
+        if chief {
+            session.meta.lock().unwrap().family = Some("chief".into());
+        }
+        assert!(receive(&hub, &session, "m1"));
+        let blocks = vec![
+            json!({"type":"text","text":"private contextual note","_meta":{"acpmux":{"context":true}}}),
+            json!({"type":"text","text":"check the weather"}),
+        ];
+        hub.prompt_with(&session, blocks, "test", false, PromptOptions::default()).await.unwrap();
+        let events = hub.events(&session.id, 0, 1_000_000).unwrap();
+        let prompt = &events
+            .iter()
+            .find(|e| e.dir == "out" && e.kind == "session/prompt")
+            .unwrap()
+            .msg["params"]["prompt"];
+        let params = &events
+            .iter()
+            .find(|e| e.dir == "out" && e.kind == "session/prompt")
+            .unwrap()
+            .msg["params"];
+        let direct = params.pointer("/_meta/acpmux/directChiefMessage") == Some(&json!(true));
+        let pending = hub.take_team_messages(&session);
+        hub.shutdown_all().await;
+        assert_eq!(direct, chief, "{params}");
+        if chief {
+            assert_eq!(prompt.as_array().unwrap().len(), 1, "{prompt}");
+            assert_eq!(prompt[0]["text"], "check the weather");
+            assert_eq!(pending.len(), 1, "a relay cannot claim the model read the team report");
+        } else {
+            assert!(
+                prompt
+                    .to_string()
+                    .contains("[team information] Team message from @alice/coordinator")
+            );
+            assert!(pending.is_empty());
+        }
+    }
 }

@@ -1,5 +1,5 @@
-public import CmuxNextDaemon
-public import Foundation
+import CmuxNextDaemon
+import Foundation
 
 /// The record's rules, each one call into cmux-cloud-machine (`rules.rs`, `cap.rs`, `limits.rs`);
 /// the names are the ones the app has always called.
@@ -55,31 +55,6 @@ extension CloudMachine {
         struct Reply: Decodable { var dial: Bool, waiting: Bool }
         let reply = CloudMachineRules().call("cloud_machine_resume_dial", Request(machine: self, waiting: waiting), as: Reply.self)
         return reply.map { ($0.dial, $0.waiting) } ?? (false, false)
-    }
-
-    /// The harnesses whose credentials `identity`'s daemon takes at a chat's start (`CloudMachineSession`): none
-    /// unless it serves credentials; a subscription's every harness, else only those that need no subscription.
-    public nonisolated static func confirmedCredentialHarnesses(identity: DaemonIdentity?, subscription: Bool) -> Set<String>? {
-        let capability = AgentSessionAttachClient.credentialsCapability(harness: nil, nativeKey: true, subscription: subscription)
-        guard let identity, identity.supports(capability) else { return nil }
-        let prefix = "agent-session-start-endpoint-harness:"
-        return Set(identity.capabilities.compactMap { value in
-            guard value.hasPrefix(prefix) else { return nil }
-            let harness = String(value.dropFirst(prefix.count))
-            return subscription || ["gemini", "grok", "antigravity", "opencode"].contains(harness) ? harness : nil
-        })
-    }
-
-    /// This machine's entry in `cmux link start-chat plan`'s `machines`.
-    public func startChatPlanEntry(connected: Bool, chats: Int?) -> [String: Any] {
-        struct Request: Encodable { var machine: CloudMachine, connected: Bool, chats: Int? }
-        struct Reply: Decodable { var entry: JSONValue }
-        let reply = CloudMachineRules().call("cloud_machine_plan_entry", Request(machine: self, connected: connected, chats: chats), as: Reply.self)
-        let data = reply.flatMap { try? JSONEncoder().encode($0.entry) }
-        var entry = data.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
-            ?? ["id": id, "title": title, "status": shownStatus.rawValue, "connected": connected]
-        entry["environment"] = environmentId
-        return entry
     }
 
     /// The name a new machine gets when the person typed none: the chat's repo or folder name when it is made for

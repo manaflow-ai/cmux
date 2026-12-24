@@ -80,7 +80,8 @@
 {"file":"agent-session/acpmux/conversation/BackgroundMark.tsx","kind":"title-attribute","count":1}
 {"file":"agent-session/acpmux/conversation/BackgroundTaskNote.tsx","kind":"raw-button","count":3}
 {"file":"agent-session/acpmux/conversation/BlockParts.tsx","kind":"raw-button","count":1}
-{"file":"agent-session/acpmux/conversation/CloudSignIn.tsx","kind":"raw-button","count":14}
+{"file":"agent-session/acpmux/conversation/CloudSignIn.tsx","kind":"raw-button","count":13}
+{"file":"agent-session/acpmux/conversation/CloudSignInDeviceCard.tsx","kind":"raw-button","count":1}
 {"file":"agent-session/acpmux/conversation/CommandRow.tsx","kind":"raw-button","count":1}
 {"file":"agent-session/acpmux/conversation/conversation.css","kind":"own-shell","count":20}
 {"file":"agent-session/acpmux/conversation/CopyButton.tsx","kind":"raw-button","count":1}
@@ -125,7 +126,7 @@
 {"file":"agent-session/acpmux/conversation/OpenPreview.tsx","kind":"raw-button","count":1}
 {"file":"agent-session/acpmux/conversation/OpenPreview.tsx","kind":"title-attribute","count":1}
 {"file":"agent-session/acpmux/conversation/PendingSteer.tsx","kind":"raw-button","count":2}
-{"file":"agent-session/acpmux/conversation/PendingSteer.tsx","kind":"title-attribute","count":3}
+{"file":"agent-session/acpmux/conversation/PendingSteer.tsx","kind":"title-attribute","count":2}
 {"file":"agent-session/acpmux/conversation/PresetApprovalCard.tsx","kind":"raw-button","count":2}
 {"file":"agent-session/acpmux/conversation/PresetApprovalCard.tsx","kind":"title-attribute","count":2}
 {"file":"agent-session/acpmux/conversation/PromptDelivery.tsx","kind":"raw-button","count":2}
@@ -184,8 +185,6 @@
 {"file":"agent-session/acpmux/dotGrid/AgentDotGrid.tsx","kind":"raw-button","count":1}
 {"file":"agent-session/acpmux/dotGrid/AgentDotGrid.tsx","kind":"title-attribute","count":1}
 {"file":"agent-session/acpmux/EffortPicker.tsx","kind":"title-attribute","count":2}
-{"file":"agent-session/acpmux/EnvironmentPicker.tsx","kind":"raw-button","count":2}
-{"file":"agent-session/acpmux/EnvironmentPicker.tsx","kind":"title-attribute","count":1}
 {"file":"agent-session/acpmux/ExtraFolderList.tsx","kind":"raw-button","count":1}
 {"file":"agent-session/acpmux/ExtraFolderList.tsx","kind":"title-attribute","count":1}
 {"file":"agent-session/acpmux/FastToggle.tsx","kind":"raw-button","count":2}
@@ -193,8 +192,6 @@
 {"file":"agent-session/acpmux/FloatingChat.tsx","kind":"raw-button","count":6}
 {"file":"agent-session/acpmux/FloatingChat.tsx","kind":"title-attribute","count":7}
 {"file":"agent-session/acpmux/FolderChoice.tsx","kind":"raw-button","count":1}
-{"file":"agent-session/acpmux/FolderPopover.tsx","kind":"raw-button","count":2}
-{"file":"agent-session/acpmux/FolderPopover.tsx","kind":"title-attribute","count":4}
 {"file":"agent-session/acpmux/handoff/ReviewMessage.tsx","kind":"raw-button","count":4}
 {"file":"agent-session/acpmux/handoff/ReviewMessage.tsx","kind":"title-attribute","count":1}
 {"file":"agent-session/acpmux/harnesses/harnesses.css","kind":"own-shell","count":1}
@@ -203,7 +200,6 @@
 {"file":"agent-session/acpmux/harnessStatus.css","kind":"own-shell","count":1}
 {"file":"agent-session/acpmux/HarnessStatusCard.tsx","kind":"raw-button","count":3}
 {"file":"agent-session/acpmux/HarnessUpdates.tsx","kind":"raw-button","count":3}
-{"file":"agent-session/acpmux/HarnessUpdates.tsx","kind":"title-attribute","count":1}
 {"file":"agent-session/acpmux/header/ChatHeaderStatus.tsx","kind":"title-attribute","count":1}
 {"file":"agent-session/acpmux/header/ChatHeaderTools.tsx","kind":"raw-button","count":2}
 {"file":"agent-session/acpmux/header/header.css","kind":"own-shell","count":2}
@@ -281,8 +277,6 @@
 {"file":"agent-session/acpmux/place/EvacuateControl.tsx","kind":"raw-button","count":4}
 {"file":"agent-session/acpmux/place/EvacuateControl.tsx","kind":"title-attribute","count":2}
 {"file":"agent-session/acpmux/place/MoveProgress.tsx","kind":"raw-button","count":2}
-{"file":"agent-session/acpmux/place/PlaceControl.tsx","kind":"raw-button","count":2}
-{"file":"agent-session/acpmux/place/PlaceControl.tsx","kind":"title-attribute","count":3}
 {"file":"agent-session/acpmux/planBuild/PlanBuildCard.tsx","kind":"raw-button","count":2}
 {"file":"agent-session/acpmux/PlanUsageCard.tsx","kind":"raw-button","count":2}
 {"file":"agent-session/acpmux/PlanUsageCard.tsx","kind":"title-attribute","count":1}
@@ -307,9 +301,6 @@
 {"file":"agent-session/acpmux/replay/ReplayScreen.tsx","kind":"raw-button","count":6}
 {"file":"agent-session/acpmux/replay/ReplayScreen.tsx","kind":"title-attribute","count":3}
 {"file":"agent-session/acpmux/repoTour/TourCard.tsx","kind":"raw-button","count":1}
-{"file":"agent-session/acpmux/repoTour/TourOffer.tsx","kind":"raw-button","count":2}
-{"file":"agent-session/acpmux/repoTour/TourOffer.tsx","kind":"title-attribute","count":1}
-{"file":"agent-session/acpmux/repoTour/TourOfferDesigns.tsx","kind":"raw-button","count":1}
 {"file":"agent-session/acpmux/RulesNotice.tsx","kind":"raw-button","count":1}
 {"file":"agent-session/acpmux/run-board/RunBoard.tsx","kind":"raw-button","count":5}
 {"file":"agent-session/acpmux/run-board/variants/compare/CompareRunBoard.tsx","kind":"raw-button","count":7}
@@ -403,7 +394,7 @@
 {"file":"agent-session/acpmux/summary/SubagentStatusList.tsx","kind":"raw-button","count":3}
 {"file":"agent-session/acpmux/summary/SubagentStatusList.tsx","kind":"title-attribute","count":2}
 {"file":"agent-session/acpmux/summary/SummaryBody.tsx","kind":"raw-button","count":5}
-{"file":"agent-session/acpmux/summary/SummaryCard.tsx","kind":"raw-button","count":6}
+{"file":"agent-session/acpmux/summary/SummaryCardPanel.tsx","kind":"raw-button","count":6}
 {"file":"agent-session/acpmux/summary/SummaryTasks.tsx","kind":"raw-button","count":2}
 {"file":"agent-session/acpmux/summary/WorkflowCard.tsx","kind":"raw-button","count":2}
 {"file":"agent-session/acpmux/summary/WorkflowCard.tsx","kind":"title-attribute","count":2}
@@ -618,7 +609,8 @@
 {"file":"pages/markdown/OutlineRail.tsx","kind":"raw-button","count":2}
 {"file":"pages/markdown/styles.css","kind":"own-shell","count":2}
 {"file":"pages/markdown/WidthField.tsx","kind":"title-attribute","count":1}
-{"file":"pages/onboarding/AgentsStep.tsx","kind":"title-attribute","count":2}
+{"file":"pages/onboarding/AgentsStep.tsx","kind":"title-attribute","count":1}
+{"file":"pages/onboarding/immersive/immersive.css","kind":"own-shell","count":14}
 {"file":"pages/onboarding/ImportStep.tsx","kind":"title-attribute","count":1}
 {"file":"pages/onboarding/MakeItYoursStep.tsx","kind":"title-attribute","count":1}
 {"file":"pages/onboarding/styles.css","kind":"own-shell","count":2}

@@ -1,4 +1,5 @@
 import CmuxEgress
+import CmuxNextCompat
 import CmuxNextPages
 import CmuxNextSettings
 import Foundation
@@ -18,27 +19,79 @@ final class AgentPaneMediaGrants {
         "mp4": "video/mp4", "m4v": "video/x-m4v", "mov": "video/quicktime", "webm": "video/webm",
         "mp3": "audio/mpeg", "m4a": "audio/mp4", "aac": "audio/aac", "wav": "audio/wav", "flac": "audio/flac",
     ]
-    /// Most files granted at once; the oldest grant goes first.
-    static let maximumGrants = 256
     static let pathPrefix = "/__media/"
+    /// Generous LRU cap for local/web file grants and link mappings: comfortably preserves >1024 active
+    /// grants in a session (`#33448`) while preventing unbounded growth across multi-day runs.
+    nonisolated static let defaultCapacity = 2048
+    /// LRU cap for remote media handles (each retains up to 256 KiB of prefetched header bytes).
+    nonisolated static let defaultRemoteCapacity = 512
+
+    struct BoundedMap<Key: Hashable, Value> {
+        let capacity: Int
+        private var values: [Key: Value] = [:]
+        private var order: [Key] = []
+
+        init(capacity: Int) { self.capacity = max(1, capacity) }
+        var count: Int { values.count }
+
+        mutating func value(for key: Key) -> Value? {
+            guard let value = values[key] else { return nil }
+            touch(key)
+            return value
+        }
+
+        @discardableResult
+        mutating func set(_ value: Value, for key: Key) -> (key: Key, value: Value)? {
+            if values.updateValue(value, forKey: key) != nil {
+                touch(key)
+                return nil
+            }
+            order.append(key)
+            guard order.count > capacity else { return nil }
+            let oldest = order.removeFirst()
+            return values.removeValue(forKey: oldest).map { (oldest, $0) }
+        }
+
+        mutating func removeAll(where shouldRemove: (Key, Value) -> Bool) {
+            let dropped = Set(values.compactMap { shouldRemove($0.key, $0.value) ? $0.key : nil })
+            guard !dropped.isEmpty else { return }
+            order.removeAll { dropped.contains($0) }
+            for key in dropped { values.removeValue(forKey: key) }
+        }
+
+        private mutating func touch(_ key: Key) {
+            if let index = order.firstIndex(of: key) { order.remove(at: index) }
+            order.append(key)
+        }
+    }
 
     private let cache: AgentPaneMediaCache
 
-    init(cache: AgentPaneMediaCache = AgentPaneMediaCache(root: FileManager.default.temporaryDirectory.appending(path: "cmux-agent-media", directoryHint: .isDirectory))) {
+    init(
+        cache: AgentPaneMediaCache = AgentPaneMediaCache(root: FileManager.default.temporaryDirectory.appending(path: "cmux-agent-media", directoryHint: .isDirectory)),
+        capacity: Int = defaultCapacity,
+        remoteCapacity: Int = defaultRemoteCapacity
+    ) {
         self.cache = cache
+        files = BoundedMap(capacity: capacity)
+        remotes = BoundedMap(capacity: remoteCapacity)
+        links = BoundedMap(capacity: capacity)
     }
 
-    private var files: [String: URL] = [:]
-    private var tokens: [URL: String] = [:]
+    private(set) var files: BoundedMap<String, URL>
+    private(set) var tokens: [URL: String] = [:]
     /// The videos of chats on other machines each token plays, read there in ranges.
-    private var remotes: [String: AgentPaneRemoteMedia] = [:]
-    private var order: [String] = []
+    private(set) var remotes: BoundedMap<String, AgentPaneRemoteMedia>
     /// The URL each web link already plays by.
-    private var links: [URL: String] = [:]
+    private(set) var links: BoundedMap<URL, String>
 
     /// The URL a web link already plays by, if it was fetched.
     func fetched(_ link: URL) -> String? {
-        links[link]
+        guard let src = links.value(for: link) else { return nil }
+        if let grantedURL = URL(string: src), let token = name(of: grantedURL) {
+            _ = files.value(for: token)
+        }
+        return src
     }
 
     /// Web fetches running now, by link and by whether each is held to click-free hops: the same
@@ -61,21 +114,20 @@ final class AgentPaneMediaGrants {
     /// Grants the copy of web `link` at `file`.
     func grant(_ file: URL, for link: URL) -> String {
         let src = grant(file)
-        links[link] = src
+        links.set(src, for: link)
         return src
     }
 
     /// The URL the page plays `remote` (a video of a chat on another machine) by.
     func grant(_ remote: AgentPaneRemoteMedia) -> String {
         let name = Self.token() + "." + remote.ext
-        remotes[name] = remote
-        remember(name)
+        remotes.set(remote, for: name)
         return url(name)
     }
 
     /// The video of a chat on another machine a media URL names, on either page origin.
     func remote(for url: URL) -> AgentPaneRemoteMedia? {
-        name(of: url).flatMap { remotes[$0] }
+        name(of: url).flatMap { remotes.value(for: $0) }
     }
 
     private static func token() -> String {
@@ -86,30 +138,20 @@ final class AgentPaneMediaGrants {
         "\(AgentPaneSource.bundledScheme)://\(AgentPaneSource.bundledHost)\(Self.pathPrefix)\(name)"
     }
 
-    /// Keeps `name` among the newest ``maximumGrants``; the oldest grant goes.
-    private func remember(_ name: String) {
-        order.append(name)
-        guard order.count > Self.maximumGrants, let oldest = order.first else { return }
-        order.removeFirst()
-        remotes[oldest] = nil
-        if let gone = files.removeValue(forKey: oldest) {
-            tokens[gone] = nil
-            links = links.filter { !$0.value.hasSuffix("/" + oldest) }
-            // task-owner: finite eviction; the cache rejects files it does not own.
-            Task { await cache.remove(gone) }
-        }
-    }
-
     /// The URL the page plays `file` (canonical, already checked) by; the same file keeps its URL.
     func grant(_ file: URL) -> String {
         let name: String
         if let known = tokens[file] {
             name = known
+            _ = files.value(for: known)
         } else {
             name = Self.token() + "." + file.pathExtension.lowercased()
-            files[name] = file
             tokens[file] = name
-            remember(name)
+            if let evicted = files.set(file, for: name) {
+                tokens.removeValue(forKey: evicted.value)
+                let evictedSrc = url(evicted.key)
+                links.removeAll { _, src in src == evictedSrc }
+            }
         }
         return url(name)
     }
@@ -130,7 +172,25 @@ final class AgentPaneMediaGrants {
     /// The granted file a media URL names, on either page origin (the pane's own or the page
     /// host's), nil for any other URL.
     func file(for url: URL) -> URL? {
-        name(of: url).flatMap { files[$0] }
+        name(of: url).flatMap { files.value(for: $0) }
+    }
+
+    /// The URL the page plays the private snapshot `copy` by, or nil, with `copy` removed, when it
+    /// is refused: a reference movie (``AgentPaneVideoInfo/isSelfContained(_:)``, as Quick Look
+    /// refuses it) is refused before any URL exists, so the page gets `mediaRefused`, never a URL
+    /// that 404s later. `wanted` (the chat still here) is read after the check, in the same
+    /// main-actor turn as the grant, so nothing moves between the check and the grant. The copy's
+    /// removal is owned here, by the snapshot: every refusal removes it, whatever the chat did.
+    /// `selfContained` stands in for the track check in tests; nil runs the real one.
+    func grant(
+        snapshot copy: URL, wanted: () -> Bool, selfContained: (@Sendable (URL) async -> Bool)? = nil
+    ) async -> String? {
+        let passed = if let selfContained { await selfContained(copy) } else { await AgentPaneVideoInfo.isSelfContained(copy) }
+        guard passed, wanted() else {
+            await AgentPaneVideoInfo.discard(copy)
+            return nil
+        }
+        return grant(copy)
     }
 
     /// The token a media URL names, on either page origin.
@@ -165,12 +225,19 @@ extension AgentPaneModel {
         // named, or a composer chip's upload there) streams from that machine instead.
         if remoteChat { return await loadRemoteVideo(src) }
         guard !chatIsElsewhere else { return Self.replyFailure(.pathOutsideRoots) }
-        let paths = replyPaths()
-        let inRoots = paths.resolve(src)
-        // An attached video (a screen recording on the Desktop, outside the project) plays inline
-        // from the same read-only scope its poster and Quick Look read (``AgentPaneReplyPaths/resolveVideo(_:)``).
-        let attached = inRoots?.place == .root ? nil : paths.resolveVideo(src).flatMap { $0.place == .root && !$0.isFolder ? $0 : nil }
-        guard let resolved = attached ?? inRoots else { return Self.replyFailure(.pathInvalid) }
+        // Resolved off the main actor, with whether the file is a regular file (#79960).
+        let found = await offMainReplyPaths { paths -> (resolved: AgentPaneReplyPaths.Resolved, attached: Bool, regular: Bool)? in
+            let inRoots = paths.resolve(src)
+            // An attached video (a screen recording on the Desktop, outside the project) plays inline
+            // from the same read-only scope its poster and Quick Look read (``AgentPaneReplyPaths/resolveVideo(_:)``).
+            let attached = inRoots?.place == .root ? nil : paths.resolveVideo(src).flatMap { $0.place == .root && !$0.isFolder ? $0 : nil }
+            guard let resolved = attached ?? inRoots else { return nil }
+            let regular = resolved.place == .root
+                && (try? URL(fileURLWithPath: resolved.path).blockingResourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true
+            return (resolved, attached != nil, regular)
+        }
+        guard let found else { return Self.replyFailure(.pathInvalid) }
+        let (resolved, attached, regular) = found
         switch resolved.place {
         case .root: break
         case .denied: return Self.replyFailure(.pathDenied)
@@ -179,20 +246,17 @@ extension AgentPaneModel {
         }
         let file = URL(fileURLWithPath: resolved.path)
         // No size cap: the scheme handler serves the player byte ranges, never the whole file.
-        guard AgentPaneMediaGrants.types[file.pathExtension.lowercased()] != nil,
-              let values = try? file.resourceValues(forKeys: [.isRegularFileKey]), values.isRegularFile == true
-        else { return Self.replyFailure(.mediaRefused) }
+        guard AgentPaneMediaGrants.types[file.pathExtension.lowercased()] != nil, regular else { return Self.replyFailure(.mediaRefused) }
         // Outside the roots the pane plays a private snapshot (a clone, free on APFS), as Quick Look
         // does, never the path: every range request reopens what it was granted, so a file rewritten
         // or a folder swapped for a link after this check never reaches the player. A reference
         // movie is refused, as Quick Look refuses it: the player would play the media it points at.
-        if attached != nil {
-            guard let copy = await videoSnapshot(src) else { return Self.replyFailure(.mediaRefused) }
-            guard await AgentPaneVideoInfo.isSelfContained(copy), !chatIsElsewhere else {
-                await AgentPaneVideoInfo.discard(copy)
-                return Self.replyFailure(.mediaRefused)
-            }
-            return mediaReply(AgentPaneMediaGrants.shared.grant(copy))
+        // The snapshot's grant owns its removal (``AgentPaneMediaGrants/grant(snapshot:wanted:selfContained:)``).
+        if attached {
+            guard let copy = await videoSnapshot(src),
+                  let granted = await AgentPaneMediaGrants.shared.grant(snapshot: copy, wanted: { !chatIsElsewhere })
+            else { return Self.replyFailure(.mediaRefused) }
+            return mediaReply(granted)
         }
         return mediaReply(AgentPaneMediaGrants.shared.grant(file))
     }

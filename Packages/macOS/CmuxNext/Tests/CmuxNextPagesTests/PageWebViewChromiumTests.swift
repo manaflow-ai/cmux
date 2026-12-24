@@ -7,9 +7,9 @@ import Testing
 
 /// A ``PageWebView`` in Chromium mode, with a fake Chromium host: it sets the page up, loads the
 /// document there, takes the page's messages, and falls back to WebKit when Chromium fails.
-@MainActor @Suite(.closesItsWindows)
+@MainActor @Suite(.serialized, .closesItsWindows)
 struct PageWebViewChromiumTests {
-    private let root: URL
+    let root: URL
     private let descriptor = PageDescriptor(id: "test.chromium-page", resource: "chromium-page", namespaces: [])
 
     init() throws {
@@ -18,7 +18,7 @@ struct PageWebViewChromiumTests {
         try Data("<!doctype html><title>Page</title>".utf8).write(to: root.appendingPathComponent("index.html"))
     }
 
-    private func makeView(_ hosting: FakeChromiumHosting) throws -> PageWebView {
+    func makeView(_ hosting: FakeChromiumHosting) throws -> PageWebView {
         try #require(PageWebView(descriptor: descriptor, root: root, routes: [], route: "#/start", chromium: hosting))
     }
 
@@ -337,26 +337,6 @@ struct PageWebViewChromiumTests {
         view.close()
     }
 
-    @Test func aLinkToAnotherOriginOpensOutsideThePage() async throws {
-        defer { try? FileManager.default.removeItem(at: root) }
-        let hosting = FakeChromiumHosting()
-        let view = try makeView(hosting)
-        view.chromiumClock = PageTestClock.never
-        await view.chromiumStart?.value
-        let page = try #require(hosting.made.first)
-        let opened: URL? = await PageTestWait.value("open") { done in
-            view.onOpenExternal = { done($0) }
-            page.onEvent?(.devTools(FakeChromiumPage.bindingCall([
-                "name": PageChromiumDocumentScripts.navigateHandler,
-                "body": ["url": "https://example.com/a", "command": true],
-            ])))
-        }
-        #expect(opened == URL(string: "https://example.com/a"))
-        #expect(view.externalLinkModifiers.contains(.command))
-        #expect(page.loaded.count == 1)
-        view.close()
-    }
-
     /// A video in a Chromium page asks one byte range at a time: a ranged source gets the request's
     /// Range header and its 206 reaches Chromium with only Content-Range and Accept-Ranges (#34726).
     @Test func aChromiumPageGetsByteRangesFromARangedSource() async throws {
@@ -399,70 +379,6 @@ struct PageWebViewChromiumTests {
         #expect(await resources(try #require(URL(string: "cmux-page://other.page/asset/a.png")), nil).status == 404)
         #expect(source.asked.map(\.path) == [["a.png"], ["b.json"], ["none.png"]])
         view.close()
-    }
-}
-
-extension PageWebViewChromiumTests {
-    /// A file dragged in from outside onto a Chromium page goes to the host's ``PageWebView/fileDrop``
-    /// as it does on the WebKit page: the shim names the drag's files, the host tells the page to
-    /// hand the drop over, and the page's drop message opens the first file once.
-    @Test func aFileDraggedInFromOutsideOpensInTheHostWhenDropped() async throws {
-        defer { try? FileManager.default.removeItem(at: root) }
-        let hosting = FakeChromiumHosting()
-        let view = try makeView(hosting)
-        view.chromiumClock = PageTestClock.never
-        var opened: [URL] = []
-        view.fileDrop = PageFileDrop(accepts: { $0.pathExtension == "png" }) { opened.append($0) }
-        await view.chromiumStart?.value
-        let page = try #require(hosting.made.first)
-        let image = URL(fileURLWithPath: "/tmp/a.png")
-        let drop = FakeChromiumPage.bindingCall(["name": PageChromiumDocumentScripts.hostDropHandler, "body": [String: String]()])
-
-        let told: Bool? = await PageTestWait.value("host drop on") { done in
-            page.onCall = { if Self.hostDrop(in: page) == true { done(true) } }
-            page.onEvent?(.filesDragged([image, URL(fileURLWithPath: "/tmp/b.png")]))
-        }
-        #expect(told == true)
-        let first: URL? = await PageTestWait.value("drop") { done in
-            view.fileDrop = PageFileDrop(accepts: { $0.pathExtension == "png" }) { opened.append($0); done($0) }
-            page.onEvent?(.devTools(drop))
-        }
-        #expect(first == image)
-        // The same drag drops once: a second message (page script can send one) opens nothing.
-        page.onEvent?(.devTools(drop))
-        await Self.barrier(view, page)
-        #expect(opened == [image])
-
-        // A drag the host does not take tells the page to keep it, and its drop message opens nothing.
-        let off: Bool? = await PageTestWait.value("host drop off") { done in
-            page.onCall = { if Self.hostDrop(in: page) == false { done(true) } }
-            page.onEvent?(.filesDragged([URL(fileURLWithPath: "/tmp/a.txt")]))
-        }
-        #expect(off == true)
-        page.onEvent?(.devTools(drop))
-        await Self.barrier(view, page)
-        #expect(opened == [image])
-        view.close()
-    }
-
-    /// Returns once the page's messages sent so far reached the host: they are handled in order, so
-    /// a link click sent last opens after them.
-    private static func barrier(_ view: PageWebView, _ page: FakeChromiumPage) async {
-        let opened: URL? = await PageTestWait.value("barrier") { done in
-            view.onOpenExternal = { done($0) }
-            page.onEvent?(.devTools(FakeChromiumPage.bindingCall([
-                "name": PageChromiumDocumentScripts.navigateHandler, "body": ["url": "https://example.com/barrier"],
-            ])))
-        }
-        view.onOpenExternal = nil
-        #expect(opened == URL(string: "https://example.com/barrier"))
-    }
-
-    /// The last `__cmuxHostDrop(...)` value the host evaluated in `page`, nil when none.
-    private static func hostDrop(in page: FakeChromiumPage) -> Bool? {
-        let scripts = page.calls.filter { $0.method == "Runtime.evaluate" }.compactMap { $0.params["expression"] as? String }
-        guard let last = scripts.last(where: { $0.contains("__cmuxHostDrop") }) else { return nil }
-        return last.contains("(true)")
     }
 }
 
@@ -553,30 +469,6 @@ extension PageWebViewChromiumTests {
         }
         #expect(await rightClick(selection: "hello") == [PageWebView.copyTitle, "Quote"])
         #expect(finished == 3)
-        view.close()
-    }
-
-    /// Leo, 2026-11-09: "feel like this should have a copy link button". A right-click on a link in
-    /// the Chromium page offers Copy Link, as WebKit's page menu keeps it, and it copies the href.
-    @Test func aRightClickOnALinkInTheChromiumPageOffersCopyLink() async throws {
-        defer { try? FileManager.default.removeItem(at: root) }
-        let hosting = FakeChromiumHosting()
-        let view = try makeView(hosting)
-        view.chromiumClock = PageTestClock.never
-        await view.chromiumStart?.value
-        let page = try #require(hosting.made.first)
-        var shown: NSMenu?
-        view.chromiumMenuPresenter = { menu, _, _ in shown = menu }
-        let link = try #require(URL(string: "https://github.com/manaflow-ai/cmux/commit/50a4e17d"))
-        page.onEvent?(.contextMenu(PageChromiumContextMenu(location: .zero, selection: "", isEditable: false, link: link) {}))
-        await PageMenuCallout.drain { shown != nil }
-        #expect(shown?.items.map(\.title) == [PageWebView.copyLinkTitle])
-        #expect(shown?.items.first?.identifier?.rawValue == PageSelectionMenu.copyLinkItem)
-
-        let pasteboard = NSPasteboard(name: NSPasteboard.Name("cmux.test.copyLink.\(UUID().uuidString)"))
-        defer { pasteboard.releaseGlobally() }
-        PageWebView.copyLink(link, to: pasteboard)
-        #expect(pasteboard.string(forType: .string) == link.absoluteString)
         view.close()
     }
 }

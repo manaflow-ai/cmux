@@ -2,8 +2,13 @@ import CmuxAgentQuestion
 import CmuxConversationCore
 import CmuxMobileArtifacts
 import CmuxMobileTransport
+import CmuxStreamingVideo
 import Foundation
 import ImageIO
+#if canImport(CmuxConversationUI)
+import AVFoundation
+import CmuxConversationUI
+#endif
 
 // The mock Chief is DEBUG and Demo only: never compiled into Production.
 #if DEBUG
@@ -12,10 +17,13 @@ import ImageIO
 /// asked, and tapbacks on messages that thank or praise it. The real Chief
 /// is `ChiefDaemonBackend` (cmux-tui `conversation-*` over the link); both
 /// sit behind `ConversationBackend`, so the screen does not change.
-public final class ChiefMockBackend: ConversationFileBackend, ConversationVideoBackend, ChiefLiveSource, @unchecked Sendable {
+public final class ChiefMockBackend: ConversationFileBackend, ConversationVideoRangeBackend, ChiefLiveSource, ChiefFailureSource, @unchecked Sendable {
     public typealias Sleep = @Sendable (Duration) async -> Void
     let engine: Engine
     public let liveFeed = ChiefLiveFeed()
+    /// Chief's failed replies: `-cmux-mobile-chief-fail-next-reply` fails the first one, as the
+    /// Mac's brain posts a failed turn (ChiefFailedReplyTryAgainUITests).
+    public let failureLog = ChiefFailureLog()
     /// The conversation every mock Chief opens: its session's id once it has opened, and the Mac
     /// Chief's row in New Message's demo (``MacHomeFeed/seedNewMessageRows(macID:macChief:moreChiefs:)``).
     public static let conversationID = "conv_chief_local"
@@ -27,7 +35,9 @@ public final class ChiefMockBackend: ConversationFileBackend, ConversationVideoB
                 sleep: @escaping Sleep = { try? await Task.sleep(for: $0) }, quiet: Bool = false) {
         let showsLiveDemo = ProcessInfo.processInfo.arguments.contains("-cmux-mobile-chief-live")
         engine = Engine(identity: identity, now: now, sleep: sleep, showsLiveDemo: showsLiveDemo, quiet: quiet,
-                        linkDrill: quiet ? nil : LinkDrill(arguments: ProcessInfo.processInfo.arguments))
+                        linkDrill: quiet ? nil : LinkDrill(arguments: ProcessInfo.processInfo.arguments),
+                        failsNextReply: !quiet && ProcessInfo.processInfo.arguments.contains("-cmux-mobile-chief-fail-next-reply"),
+                        failureLog: failureLog)
         self.sleep = sleep
         if !showsLiveDemo, !quiet {
             questionFeed.update([ChiefMockScript.question], seq: ChiefMockScript.questionSeq)
@@ -111,6 +121,30 @@ public final class ChiefMockBackend: ConversationFileBackend, ConversationVideoB
                                                    localData: data, file: info, video: video))
     }
 
+    /// The streaming demo's received videos (`-cmux-mobile-video-stream-demo`, ``ChiefMockScript/streamVideos``)
+    /// read whole through the demo link: the path a small one, or any one before streaming, takes.
+    public func videoData(for attachment: ConversationAttachment) async throws -> Data {
+        #if os(iOS) && DEBUG
+        guard let url = try await ChiefMockScript.streamVideoURL(attachment.id) else { throw ConversationVideoUnavailable() }
+        let data = try Data(contentsOf: url)
+        try await StreamingVideoDemo.wholeRead(byteCount: Int64(data.count))
+        return data
+        #else
+        throw ConversationVideoUnavailable()
+        #endif
+    }
+
+    /// The same videos in parts through the demo link (a streamed play).
+    public func videoBytes(for attachment: ConversationAttachment, offset: Int64, length: Int) async throws -> ConversationVideoRange {
+        #if os(iOS) && DEBUG
+        guard let url = try await ChiefMockScript.streamVideoURL(attachment.id) else { throw ConversationVideoUnavailable() }
+        let source = StreamingVideoDemo.ThrottledFileSource(url: url)
+        return ConversationVideoRange(data: try await source.read(offset: offset, length: length), byteCount: source.byteCount)
+        #else
+        throw ConversationVideoUnavailable()
+        #endif
+    }
+
     public func close() {
         liveFeed.update(nil)
         Task { await engine.close() }
@@ -168,10 +202,15 @@ public final class ChiefMockBackend: ConversationFileBackend, ConversationVideoB
         private var linkDrill: LinkDrill?
         /// The drill's link is down: sends find it closed.
         private var linkDown = false
+        /// The next reply ends in a failed turn instead (``ChiefMockBackend/failureLog``).
+        private var failsNextReply: Bool
+        private let failureLog: ChiefFailureLog
 
         init(identity: ChiefIdentity, now: Date, sleep: @escaping Sleep, showsLiveDemo: Bool = false, quiet: Bool = false,
-             linkDrill: LinkDrill? = nil) {
+             linkDrill: LinkDrill? = nil, failsNextReply: Bool = false, failureLog: ChiefFailureLog = ChiefFailureLog()) {
             self.identity = identity
+            self.failsNextReply = failsNextReply
+            self.failureLog = failureLog
             self.sleep = sleep
             self.quiet = quiet
             self.linkDrill = linkDrill
@@ -200,6 +239,8 @@ public final class ChiefMockBackend: ConversationFileBackend, ConversationVideoB
 
         /// Whether `-cmux-mobile-chief-mac-video` added its lines yet.
         private var addedMacVideo = false
+        /// Whether `-cmux-mobile-video-stream-demo` added its videos yet.
+        private var addedStreamVideos = false
 
         func history(beforeSeq: Int?, limit: Int) async -> ConversationHistoryPage {
             // `-cmux-mobile-chief-mac-video`: Chief sends a recording of the Mac's on a line of its own, through the
@@ -211,6 +252,12 @@ public final class ChiefMockBackend: ConversationFileBackend, ConversationVideoB
                 messages += await ChiefMockScript.macVideo(identity: identity, after: headSeq,
                                                            reads: !arguments.contains("-cmux-mobile-chief-mac-video-before"))
             }
+            #if os(iOS) && DEBUG
+            if beforeSeq == nil, !addedStreamVideos, StreamingVideoDemo.isEnabled {
+                addedStreamVideos = true
+                messages += await ChiefMockScript.streamVideos(identity: identity, after: headSeq)
+            }
+            #endif
             let eligible = messages.filter { message in beforeSeq.map { (message.seq ?? 0) < $0 } ?? true }
             let page = Array(eligible.suffix(limit))
             return ConversationHistoryPage(messages: page, hasMore: eligible.count > page.count)
@@ -313,6 +360,18 @@ public final class ChiefMockBackend: ConversationFileBackend, ConversationVideoB
             let typing = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHIEF_TYPING_SECONDS"].flatMap(Double.init)
             await sleep(typing.map { .seconds($0) } ?? .milliseconds(min(2600, 900 + reply.count * 12)))
             let seq = headSeq + 1
+            if failsNextReply {
+                // The turn failed, as the brain posts it: the phone shows the plain sentence and keeps the detail.
+                failsNextReply = false
+                let failure = ChiefTurnFailure(kind: .other, reply: "", detail: "the agent stopped before it answered")
+                failureLog.record(failure, messageID: "msg_local_\(seq)")
+                let failed = ConversationMessage(id: "msg_local_\(seq)", seq: seq, clientMessageID: "chief-\(seq)",
+                                                 senderID: identity.chiefID, sentAt: Date(), text: failure.displayText)
+                store(failed)
+                emit(failed)
+                continuation?.yield(.typing(participantID: identity.chiefID, isTyping: false))
+                return
+            }
             // Markdown links and tables as the real Chief's arrive (``ChiefWire``).
             let linked = ConversationMarkdownLinks.extract(reply)
             let tabled = ConversationMarkdownTables.extract(linked.text, links: linked.links)
@@ -571,7 +630,17 @@ struct ChiefMockScript {
         let path = "/tmp/cmux-record/sidebar-fix.mp4"
         var movies: [String: ChiefMacMovie] = [:]
         #if os(iOS)
-        if reads, let url = try? await MockArtifactSource.recordingURL(), let movie = await ChiefMacMovie.read(url) {
+        if reads, StreamingVideoDemo.isEnabled, let url = try? await StreamingVideoDemoFiles.largeRecordingURL() {
+            // The streaming runs: the 30 MB recording over the demo link, streamed when the policy streams it.
+            let source = StreamingVideoDemo.ThrottledFileSource(url: url)
+            if StreamingVideoPolicy.streams(byteCount: source.byteCount) {
+                let stream = StreamingVideo.register(source, chunkBytes: 1 << 20)
+                let head = (try? await source.read(offset: 0, length: 12)) ?? Data()
+                movies[path] = await ChiefMacMovie.streamed(stream, byteCount: source.byteCount, head: head)
+            } else if (try? await StreamingVideoDemo.wholeRead(byteCount: source.byteCount)) != nil {
+                movies[path] = await ChiefMacMovie.read(url)
+            }
+        } else if reads, let url = try? await MockArtifactSource.recordingURL(), let movie = await ChiefMacMovie.read(url) {
             movies[path] = movie
         }
         #endif
@@ -592,6 +661,53 @@ struct ChiefMockScript {
             return wire.message(object, peerReadSeq: line.me ? seq : 0, movies: movies)
         }
     }
+
+    #if os(iOS) && DEBUG
+    /// The streaming demo's received videos, by attachment id: a 30 MB recording (it streams) and
+    /// the 3 s clip (small: read whole, as before).
+    static func streamVideoURL(_ id: String) async throws -> URL? {
+        switch id {
+        case "att:stream-demo-large": try await StreamingVideoDemoFiles.largeRecordingURL()
+        case "att:stream-demo-small": try await MockArtifactSource.recordingURL()
+        default: nil
+        }
+    }
+
+    /// `-cmux-mobile-video-stream-demo`: Chief sends a large and a small video, held by the owner
+    /// (no bytes on the phone, as a received video), each with its poster and length.
+    static func streamVideos(identity: ChiefIdentity, after count: Int) async -> [ConversationMessage] {
+        // Each run starts with no copy read whole by an earlier launch (the viewer plays a kept
+        // copy from disk), so the before and after runs each take their own path.
+        let kept = FileManager.default.temporaryDirectory.appendingPathComponent("ConversationAttachments", isDirectory: true)
+        for id in ["att:stream-demo-large", "att:stream-demo-small"] {
+            try? FileManager.default.removeItem(at: kept.appendingPathComponent(id.replacingOccurrences(of: ":", with: "_")))
+        }
+        var attachments: [ConversationAttachment] = []
+        for (id, name) in [("att:stream-demo-large", "sidebar-walkthrough.mp4"), ("att:stream-demo-small", "button-press.mp4")] {
+            guard let url = try? await streamVideoURL(id) else { continue }
+            let size = ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.int64Value ?? 0
+            #if canImport(CmuxConversationUI)
+            let video = await ConversationVideoInfo.describe(AVURLAsset(url: url))
+            #else
+            let video = ConversationVideoInfo(durationMs: 0, width: 0, height: 0)
+            #endif
+            attachments.append(ConversationAttachment(
+                id: id, kind: .video, width: video.width, height: video.height, url: nil,
+                file: ConversationFileInfo(name: name, uti: "public.mpeg-4", byteCount: size), video: video
+            ))
+        }
+        let now = Date()
+        let ask = ConversationMessage(id: "msg_local_\(count + 1)", seq: count + 1, clientMessageID: "seed-\(count + 1)",
+                                      senderID: identity.meID, sentAt: now.addingTimeInterval(-60),
+                                      text: "send me both recordings", delivery: .read(nil))
+        let answers = attachments.enumerated().map { index, attachment in
+            ConversationMessage(id: "msg_local_\(count + 2 + index)", seq: count + 2 + index, clientMessageID: "seed-\(count + 2 + index)",
+                                senderID: identity.chiefID, sentAt: now.addingTimeInterval(Double(index - 30)), text: "",
+                                attachments: [attachment])
+        }
+        return [ask] + answers
+    }
+    #endif
 
     static func tapback(for text: String) -> ConversationReaction? {
         let lower = text.lowercased()

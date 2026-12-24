@@ -15,7 +15,9 @@ fn wire_helpers_match_the_contract() {
     );
     assert_eq!(terminal_sizing_reason_wire(TerminalSizingReason::Held), "held");
     assert_eq!(terminal_device_kind_from_wire("quantum".into()), TerminalDeviceKind::Unknown);
+    assert_eq!(terminal_device_kind_from_wire("android".into()), TerminalDeviceKind::Android);
     assert_eq!(terminal_device_kind_wire(TerminalDeviceKind::Iphone), "iphone");
+    assert_eq!(terminal_device_kind_wire(TerminalDeviceKind::Android), "android");
     let policy = terminal_sizing_policy(
         TerminalSizingMode::Fixed,
         Vec::new(),

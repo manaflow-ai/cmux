@@ -1,3 +1,4 @@
+import { observeElementsResize } from "../../../ui/sharedResizeObserver";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { SessionInfoCloudControl } from "../hybrid/SessionInfoCloud";
 import { createPortal, flushSync } from "react-dom";
@@ -41,6 +42,7 @@ import {
   chatContentOverflow,
   SIDE_PANEL,
   sessionInfoTopOffset,
+  nativeSessionInfoTop,
   type PaneRoom,
   paneRoom,
   DISMISS_KEEPERS,
@@ -48,7 +50,10 @@ import {
   openOutputFile,
   inlines,
 } from "./sessionInfoModel";
-import { MemoSessionInfoPanel, MemoSessionInfoSections } from "./SessionInfo";
+import {
+  LazySessionInfoPanel as MemoSessionInfoPanel,
+  LazySessionInfoSections as MemoSessionInfoSections,
+} from "./LazySessionInfo";
 import type { ResumeActions } from "../subagents/ResumeControl";
 import { useCountedRender } from "../perfRender";
 import { useChangeCounts, type ReadChanges } from "./changeCounts";
@@ -75,11 +80,9 @@ const columnSliding = (shell: HTMLElement) => {
 };
 
 /// AppKit's top in page CSS pixels, below the same header or shared tab row as the web panel.
-function nativeTop(shell: HTMLElement | null | undefined, tabRowHeight: number): number {
-  const shellTop = Math.max(0, shell?.getBoundingClientRect().top ?? 0);
-  if (tabRowHeight > 0) return shellTop + tabRowHeight;
+function nativeTop(shell: HTMLElement | null | undefined, tabRowHeight: number, nativeRowTools = false): number {
   const header = shell ? Number.parseFloat(getComputedStyle(shell).getPropertyValue("--acpmux-header-height")) : NaN;
-  return shellTop + (Number.isFinite(header) ? header : 28);
+  return nativeSessionInfoTop(shell?.getBoundingClientRect().top ?? 0, tabRowHeight, header, nativeRowTools);
 }
 
 /// Composer stack height (`.acpmux-dock` in `shell`) while `on`: from its highest child's top to the
@@ -107,11 +110,10 @@ function useDockHeight(shell: HTMLElement | null | undefined, on: boolean): numb
       last = next;
       flushSync(() => setHeight(next));
     };
-    const resize = new ResizeObserver(read);
+    let stopResize = () => {};
     const observe = () => {
-      resize.disconnect();
-      resize.observe(dock);
-      for (const child of dock.children) resize.observe(child);
+      stopResize();
+      stopResize = observeElementsResize([dock, ...Array.from(dock.children)], read);
     };
     observe();
     setHeight(last);
@@ -122,13 +124,14 @@ function useDockHeight(shell: HTMLElement | null | undefined, on: boolean): numb
     children.observe(dock, { childList: true });
     return () => {
       children.disconnect();
-      resize.disconnect();
+      stopResize();
     };
   }, [shell, on]);
   return height;
 }
 
 const UNMEASURED: PaneRoom = { width: 0, side: 0, height: 0 };
+const samePaneRoom = (a: PaneRoom, b: PaneRoom) => a.width === b.width && a.side === b.side && a.height === b.height;
 /// The chat's room, followed as the pane resizes and the side panel changes (`beside`); width 0 until
 /// measured. A resize draws in the frame with the new width (observer runs after layout, before paint;
 /// `flushSync`): plain state drew later, the panel floating over the narrowed transcript ("WHY DOES IT FLICKER").
@@ -136,19 +139,15 @@ function usePaneRoom(shell: HTMLElement | null | undefined, live: boolean, besid
   const [room, setRoom] = useState<PaneRoom>(UNMEASURED);
   useLayoutEffect(() => {
     if (!shell || !live) return;
-    const measure = () => {
-      const next = paneRoom(shell);
-      setRoom((current) =>
-        current.width === next.width && current.side === next.side && current.height === next.height ? current : next,
-      );
-    };
-    measure();
-    if (typeof ResizeObserver !== "function") return;
-    const observer = new ResizeObserver(() => flushSync(measure));
-    observer.observe(shell);
+    let last = paneRoom(shell);
+    setRoom((current) => (samePaneRoom(current, last) ? current : last));
     const side = shell.querySelector<HTMLElement>(SIDE_PANEL);
-    if (side) observer.observe(side);
-    return () => observer.disconnect();
+    return observeElementsResize([shell, side], () => {
+      const next = paneRoom(shell);
+      if (samePaneRoom(next, last)) return;
+      last = next;
+      flushSync(() => setRoom((current) => (samePaneRoom(current, next) ? current : next)));
+    });
   }, [shell, live, beside]);
   return room;
 }
@@ -360,8 +359,15 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
   // (one ResizeObserver on the dock, disconnected otherwise). Its foot animates to it (sessionInfo.css).
   const stopsAboveComposer = overChat && !popover;
   const dockHeight = useDockHeight(shell, drawn && stopsAboveComposer);
-  const tabRowHeight = useTabRow().height;
-  const sessionInfoTop = sessionInfoTopOffset(tabRowHeight);
+  const tabRow = useTabRow();
+  const tabRowHeight = tabRow.height;
+  const sessionInfoTop = sessionInfoTopOffset(tabRowHeight, tabRow.nativeRowTools === true);
+  const [measuredNativeTop, setMeasuredNativeTop] = useState(() =>
+    nativeTop(shell, tabRowHeight, tabRow.nativeRowTools === true),
+  );
+  useLayoutEffect(() => {
+    setMeasuredNativeTop(nativeTop(shell, tabRowHeight, tabRow.nativeRowTools === true));
+  }, [shell, tabRowHeight, tabRow.nativeRowTools, drawn]);
   // The column slides only as the panel enters or leaves (sessionInfo.css data-session-info-sliding);
   // resizes or width-driven stage changes move it at once, in the new-size frame
   // (agent-pane-running-layout.test.ts).
@@ -643,7 +649,7 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
           key={scope ? `${snapshot.sessionId}:subagent:${scope.agent.id}` : snapshot.sessionId}
           shown={drawn && !gallery}
           width={panelWidth}
-          top={nativeTop(shell, tabRowHeight)}
+          top={measuredNativeTop}
           side={side}
           foot={stopsAboveComposer ? dockHeight : undefined}
           overChat={overChat}

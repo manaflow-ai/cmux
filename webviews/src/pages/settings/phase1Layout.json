@@ -15,7 +15,7 @@
     {
       "id": "tools",
       "label": "Tools",
-      "categories": ["terminal", "editor", "browser"]
+      "categories": ["terminal", "editor", "browser", "extensions"]
     },
     {
       "id": "ai",
@@ -25,7 +25,7 @@
     {
       "id": "system",
       "label": "System",
-      "categories": ["notifications", "keyboard", "import", "developer", "development", "updates"]
+      "categories": ["notifications", "keyboard", "import", "developer", "updates"]
     }
   ],
   "conditionals": {
@@ -279,6 +279,11 @@
               "summary": "Minimal hides the title strip and lets you drag the window from the top row."
             },
             {
+              "key": "tabs.newTabTemplate",
+              "title": "Work style",
+              "summary": "Choose what opens in a new workspace or tab."
+            },
+            {
               "key": "window.titlebarButtons",
               "title": "Titlebar buttons",
               "summary": "Choose when window buttons appear while the sidebar is hidden."
@@ -377,6 +382,11 @@
               "summary": "Language used for menus, settings and system messages."
             },
             {
+              "key": "updates.showFeatureTips",
+              "title": "Show feature tips",
+              "summary": "Show short inline tips highlighting features you have not tried."
+            },
+            {
               "key": "general.storage",
               "title": "Local storage",
               "summary": "Manage archived workspaces, worktree cleanup and build caches."
@@ -419,6 +429,11 @@
           "leadWidget": "updateHero",
           "rows": [
             {
+              "key": "updates.showWhatsNew",
+              "title": "Show What's New after updates",
+              "summary": "Open release notes once after cmux installs a new version."
+            },
+            {
               "key": "updates.channel",
               "title": "Update channel",
               "summary": "Choose how early you receive new builds and features."
@@ -427,21 +442,6 @@
               "key": "updates.automatic",
               "title": "Automatic updates",
               "summary": "Download updates in the background and install them on restart."
-            },
-            {
-              "key": "updates.changelog",
-              "title": "Changelog",
-              "summary": "Read what changed in recent cmux releases."
-            },
-            {
-              "key": "updates.showWhatsNew",
-              "title": "Show What's New after updates",
-              "summary": "Open release notes once after cmux installs a new version."
-            },
-            {
-              "key": "updates.showFeatureTips",
-              "title": "Show feature tips",
-              "summary": "Show short inline tips highlighting features you have not tried."
             }
           ]
         }
@@ -480,6 +480,11 @@
               "key": "appearance.mode",
               "title": "Interface theme",
               "summary": "Follow macOS appearance or lock cmux to Light or Dark."
+            },
+            {
+              "key": "app.appIcon",
+              "title": "App icon",
+              "summary": "Follow macOS or choose a fixed Dock icon."
             },
             {
               "key": "appearance.theme",
@@ -1882,9 +1887,34 @@
               "summary": "Enable Inspect Element and ⌥⌘I in chats, Home, Markdown, and Settings."
             },
             {
+              "key": "developerTools.pointAtElement",
+              "title": "Point at Element in Menus",
+              "summary": "Show Point at Element… in right-click menus."
+            },
+            {
               "key": "app.internalDeveloperMode",
               "title": "Internal Developer Mode",
               "summary": "Show Debug commands in the Command Palette."
+            }
+          ]
+        },
+        {
+          "id": "internal",
+          "title": "Internal",
+          "visibleWhen": {
+            "parent": "app.internalDeveloperMode",
+            "equals": true
+          },
+          "rows": [
+            {
+              "key": "macScreen.debug.relayOnly",
+              "title": "Relay Only",
+              "summary": "Screen Sharing streams only through the TURN relay, skipping direct paths. DEV builds only."
+            },
+            {
+              "key": "deviceHub.url",
+              "title": "Device Hub Address",
+              "summary": "The hub Screen Sharing and Your Devices connect through. Empty uses cmux's. DEV builds only."
             }
           ]
         }
@@ -1962,6 +1992,17 @@
               "key": "home.clipboardHistory",
               "title": "Clipboard history in + menu",
               "summary": "Keep recent text and images in memory for quick attachment, skipping passwords."
+            }
+          ]
+        },
+        {
+          "id": "helpers",
+          "title": "Helpers",
+          "rows": [
+            {
+              "key": "helpers.allowedSources",
+              "title": "Helpers: Allowed Sources",
+              "summary": "Choose which signed helpers may start in cmux panes."
             }
           ]
         },

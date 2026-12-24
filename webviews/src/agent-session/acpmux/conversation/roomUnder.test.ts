@@ -202,6 +202,29 @@ describe("roomUnder", () => {
     expect(rowsMoved({ openedAtLatest: true, sessionSwitched: false, rowsGrew: 0.5 })).toBe(false);
     expect(rowsMoved({ openedAtLatest: false, sessionSwitched: false, rowsGrew: 10 })).toBe(false);
     expect(rowsMoved({ openedAtLatest: true, sessionSwitched: true, rowsGrew: 10 })).toBe(false);
+    expect(rowsMoved({ openedAtLatest: true, sessionSwitched: false, rowsGrew: 10, folding: true })).toBe(false);
+  });
+
+  test("folding: a disclosure toggle never releases trayHold, cardHold or noticeHold mid-toggle", () => {
+    const heldState = pass({
+      dockTray: 120,
+      dockCard: 130,
+      dockNotice: 0,
+      bases: { tray: 40, trayToggled: true, card: 100, cardRest: 0, notice: 25 },
+    });
+    const whileFolding = roomUnder({ ...heldState, rowsGrew: 60, folding: true });
+    expect(whileFolding.released).toBe(false);
+    expect(whileFolding.trayHold).toBe(80);
+    expect(whileFolding.cardHold).toBe(30);
+    expect(whileFolding.noticeHold).toBe(-25);
+    expect(whileFolding.next.trayTaken).toBe(false);
+    // Once the fold ends, ordinary row growth releases the holds as before.
+    const afterFold = roomUnder({ ...heldState, rowsGrew: 60, folding: false });
+    expect(afterFold.released).toBe(true);
+    expect(afterFold.trayHold).toBe(0);
+    expect(afterFold.cardHold).toBe(0);
+    expect(afterFold.noticeHold).toBe(0);
+    expect(afterFold.next.trayTaken).toBe(true);
   });
 
   test("lifted: a composer that grows while lifting draws the rows up instead of taking room", () => {
@@ -287,5 +310,22 @@ describe("tailHoldFor (issue 66758)", () => {
   test("the room held stays after the turn ends until growth fills it", () => {
     const ended = tailHoldFor({ ...running, running: false }, { prompt: "p", tail: 272, hold: 128 }, 272);
     expect(ended.hold).toBe(128);
+  });
+  test("a user disclosure collapse while running (`folding: true`) never accumulates tailHold blank room", () => {
+    const base = { prompt: "p", tail: 1000, hold: 0 };
+    const collapsed = tailHoldFor({ ...running, folding: true }, base, 300);
+    expect(collapsed.hold).toBe(0);
+    expect(collapsed.next).toEqual({ prompt: "p", tail: 300, hold: 0 });
+    // Once the fold settles (`folding: false`), `tail` already moved so no phantom hold appears.
+    const after = tailHoldFor({ ...running, folding: false }, collapsed.next, 300);
+    expect(after.hold).toBe(0);
+    // An ordinary streaming shrink after the fold still holds room as before.
+    const streaming = tailHoldFor({ ...running, folding: false }, after.next, 220);
+    expect(streaming.hold).toBe(80);
+    // Any pre-existing streaming hold is not inflated by a collapse, and still drains on growth.
+    const kept = tailHoldFor({ ...running, folding: true }, { prompt: "p", tail: 1000, hold: 60 }, 400);
+    expect(kept.hold).toBe(60);
+    const grown = tailHoldFor({ ...running, folding: true }, kept.next, 440);
+    expect(grown.hold).toBe(20);
   });
 });

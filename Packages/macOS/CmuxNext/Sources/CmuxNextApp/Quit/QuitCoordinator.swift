@@ -9,6 +9,7 @@ import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextDesign
 import CmuxNextHomeEngine
+import CmuxNextOnboarding
 import CmuxNextSettings
 import CmuxNextTerminal
 import os
@@ -44,12 +45,12 @@ final class QuitCoordinator {
     /// Ends the process if the engine stop never returns (cx-ccjnn), recording the agent panes' state
     /// files still saving then (`AgentPaneStateLoss`). Tests replace it.
     var deadline: QuitDeadline
-    /// Holds each quit step to its limit and marks its end in the launch marks.
-    let steps = QuitStepLimiter(mark: { DebugTimings.markLaunch($0) })
+    /// Holds each quit step to its limit and marks its end in the launch marks (tests replace it).
+    var steps = QuitStepLimiter(mark: { DebugTimings.markLaunch($0) })
     /// Chromium's close, the quit's last engine step (tests replace it). An app quit closes every page
     /// without its beforeunload (`cmux_shim_close_all` answers any question with Leave), then `engineWillStop`.
     lazy var closeEngines: @MainActor () async -> Void = { [weak self] in
-        await self?.services.cache.cef.shutdown(timeout: QuitDeadline.engineCloseWait, stopsEngine: self?.services.updater.relaunchingForUpdate != true, beforeEngineStop: { await self?.engineWillStop() }) // an update's relaunch skips CefShutdown (ask-ad4a68e740)
+        await self?.services.cache.cef.shutdown(timeout: QuitDeadline.boundedEngineCloseWait(remaining: self?.deadline.timeLeft(margin: QuitDeadline.replyMargin)), stopsEngine: self?.services.updater.relaunchingForUpdate != true, beforeEngineStop: { await self?.engineWillStop() }) // an update's relaunch skips CefShutdown (ask-ad4a68e740)
     }
 
     /// Right before CefShutdown, which never returned before the 4 s deadline in the quit hang files (cmuxterm-hq#8608, #11994): the windows
@@ -77,7 +78,10 @@ final class QuitCoordinator {
     /// Whether this run of Quit waits instead (`QuitShortcutGuard.holds`): the shortcut's first press
     /// asks "Quit cmux?" in the active window (Quit, Cancel, "Don't ask again").
     func holdsShortcutQuit(_ invocation: ActionInvocation) -> Bool {
-        let enabled = !isQuitting && (services.settings?.snapshot.warnBeforeQuitShortcut ?? CmuxConfigSnapshot.warnBeforeQuitShortcutDefault)
+        let target = services.inputDispatch.event?.window ?? NSApp?.keyWindow
+        let inTour = target.map { services.onboarding.immersiveController?.isLockingWindow($0) == true } ?? false
+        let enabled = !isQuitting && !inTour
+            && (services.settings?.snapshot.warnBeforeQuitShortcut ?? CmuxConfigSnapshot.warnBeforeQuitShortcutDefault)
         return shortcutGuard.holds(invocation, event: services.inputDispatch.event, enabled: enabled,
                                     qwerty: services.registry.matchesQwertyPositions) { [weak self] in self?.askShortcutQuit($0) ?? false }
     }
@@ -173,7 +177,8 @@ final class QuitCoordinator {
 
     /// The unsaved step for `origin` (`QuitUnsavedStep.resolve`).
     private func resolveUnsaved(_ origin: QuitOrigin) async -> Bool {
-        let window = sheetWindow()
+        // A window-scoped dialog would appear inside the tour's covered workspace.
+        let window = services.onboarding.immersiveController?.isPresented == true ? nil : sheetWindow()
         return await QuitUnsavedStep.resolve(origin, registry: unsaved, scope: window.map { .window($0) } ?? .app,
                                              writeDrafts: { [drafts = services.recoveryDrafts] in await drafts.writePending() })
     }
@@ -195,7 +200,11 @@ final class QuitCoordinator {
         // a quit the user asked for, not a crash. Awaited (500 ms bound) so `quitting` is on disk first; written off main.
         await services.crashRecovery.quitBegan()
         DebugTimings.markLaunch("quit.marked")
+        // Share the quit budget with saving the windows and daemon state.
+        let helperPanes = (services.pages.provider(.remoteLayer) as? RemoteLayerPageService)?.panes
+        async let helpersFinished: Void? = helperPanes?.prepareForQuit()
         await quitSteps(choice).run(ends: choice.ends)
+        _ = await helpersFinished
         await steps.run("output", limit: .milliseconds(250)) { await services.environment.output.settled() } // the last lines for standard error (a confirmation's answer, a note) reach it before the reply; past the limit the quit goes on without them
         DebugTimings.markLaunch("quit.replied")
         reply.send(true)
@@ -267,7 +276,7 @@ final class QuitCoordinator {
                 // The agent panes' and paired phones' queued saves, before the engines stop (Chromium's shutdown watchdog can end
                 // the process; held to the time their close does not need) and after (a closing agent page saves its draft): that
                 // wait has no limit of its own; the deadline bounds it and records what was still saving.
-                let spare = deadline.timeLeft(margin: QuitDeadline.replyMargin + QuitDeadline.engineCloseWait) ?? .zero
+                let spare = deadline.timeLeft(margin: QuitDeadline.replyMargin + QuitDeadline.engineCloseWait + QuitDeadline.cookieFlushReserve) ?? .zero
                 await steps.run("state_files", limit: spare) { await services.stateFilesDrained() }
                 await closeEngines()
                 DebugTimings.markLaunch("quit.engines_stopped")

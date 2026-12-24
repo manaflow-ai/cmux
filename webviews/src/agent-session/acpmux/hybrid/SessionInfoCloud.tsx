@@ -14,6 +14,8 @@ import { Menu, MenuButton, MenuItem, MenuPopup, MenuRadioGroup, MenuRadioItem, M
 import { WithFacts } from "../chips/FactsHoverCard";
 import { MoveProgress } from "../place/MoveProgress";
 import type { MoveView } from "../place/placeModel";
+import { KeepRunningCount } from "../keep-count/KeepRunningCount";
+import type { KeepCount } from "../keep-count/keepCount";
 import { gateAction } from "./blockedAction";
 import { CloudToggle } from "./CloudToggle";
 import type { HybridBlocked, HybridLook, HybridPin, HybridView } from "./hybridModel";
@@ -35,6 +37,9 @@ export type SessionInfoCloudLook = "switch" | "where" | "button";
 
 export type SessionInfoCloudControl = {
   view: HybridView;
+  /// The validated Rust count, only while the keep-running-count experiment is on and its native
+  /// reply is valid. Absent keeps the established `hybrid.slots` row.
+  keepCount?: KeepCount;
   /// Absent while high priority has no wire: the Keep Running row is not drawn.
   setLit?(on: boolean): void;
   setPin(pin: HybridPin): void;
@@ -212,38 +217,49 @@ export function SessionInfoCloudRows({
   const help = view.waiting ? t("hybrid.waiting") : t(view.lit ? "hybrid.keepRunning.help" : "hybrid.auto.help");
   const count = t("hybrid.slots", { used: view.used, total: view.total });
   const setLit = control.setLit;
-  // Runs On's choices: no Auto while AutoCloud's feature flag (`labs.autoCloud`, autoCloudLab.ts) is off.
+  // Runs On's choices come from the app's offered list. AutoCloud is a normal placement choice.
   const pins = gatedPlaceModes(PINS, useAutoCloudLab());
   return (
     <>
-      {setLit && (
-        <li className="acpmux-session-info-row acpmux-hybrid-row" data-testid="session-info-keep-running">
-          <Icon name="cloud" size={ROW_ICON} row fit />
-          {look === "button" ? (
-            <>
-              <span className="acpmux-session-info-row__name">{name}</span>
-              <span className="acpmux-hybrid-row__count">{count}</span>
-              <CloudToggle view={view} look={toggleLook} form="icon" onChange={setLit} />
-            </>
-          ) : (
-            <WithFacts facts={[{ value: help }]}>
-              {(facts) => (
-                <label {...facts} className="acpmux-session-info-switch">
-                  <span className="acpmux-session-info-row__name">{name}</span>
-                  <span className="acpmux-hybrid-row__count">{count}</span>
-                  <Switch
-                    className="acpmux-session-info-switch__input"
-                    size="md"
-                    aria-label={name}
-                    checked={on}
-                    onCheckedChange={setLit}
-                  />
-                </label>
-              )}
-            </WithFacts>
-          )}
-        </li>
-      )}
+      {setLit &&
+        (control.keepCount ? (
+          <li className="acpmux-session-info-row acpmux-hybrid-row" data-testid="session-info-keep-running">
+            <Icon name="cloud" size={ROW_ICON} row fit />
+            <KeepRunningCount
+              count={control.keepCount}
+              look={look === "button" ? "inline" : "stack"}
+              on={on}
+              onChange={setLit}
+            />
+          </li>
+        ) : (
+          <li className="acpmux-session-info-row acpmux-hybrid-row" data-testid="session-info-keep-running">
+            <Icon name="cloud" size={ROW_ICON} row fit />
+            {look === "button" ? (
+              <>
+                <span className="acpmux-session-info-row__name">{name}</span>
+                <span className="acpmux-hybrid-row__count">{count}</span>
+                <CloudToggle view={view} look={toggleLook} form="icon" onChange={setLit} />
+              </>
+            ) : (
+              <WithFacts facts={[{ value: help }]}>
+                {(facts) => (
+                  <label {...facts} className="acpmux-session-info-switch">
+                    <span className="acpmux-session-info-row__name">{name}</span>
+                    <span className="acpmux-hybrid-row__count">{count}</span>
+                    <Switch
+                      className="acpmux-session-info-switch__input"
+                      size="md"
+                      aria-label={name}
+                      checked={on}
+                      onCheckedChange={setLit}
+                    />
+                  </label>
+                )}
+              </WithFacts>
+            )}
+          </li>
+        ))}
       {runsOn && (look === "where" || !setLit) && !control.modes?.length && (
         // The row itself opens the menu, as the Environment list's other action rows (the folder,
         // Share Screen) are whole-row buttons; the choice is its muted end value, as the machine

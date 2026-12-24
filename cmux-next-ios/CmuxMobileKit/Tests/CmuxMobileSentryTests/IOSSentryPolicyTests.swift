@@ -60,10 +60,20 @@ import Testing
         #expect(IOSSentryConfig.allCases.map(\.rawValue) == ["Debug", "Production", "TestFlight", "AppStore"])
     }
 
+    /// A stored Share diagnostics choice decides on every build and for every audience.
+    @Test func aStoredChoiceDecidesOnEveryBuild() {
+        for config in IOSSentryConfig.allCases {
+            for audience in [ConnectivityAudience.everyone, .team] {
+                #expect(IOSSentryPolicy(config: config, audience: audience, appStoreShares: false, userChoice: true).allowsSentry)
+                #expect(!IOSSentryPolicy(config: config, audience: audience, appStoreShares: true, userChoice: false).allowsSentry)
+            }
+        }
+    }
+
     @Test func anAppStoreBuildWithNoChoiceFollowsTheOneDefaultConstant() throws {
         let defaults = try #require(UserDefaults(suiteName: "IOSSentryPolicyTests.\(UUID().uuidString)"))
         #expect(TelemetryPreference.userChoice(defaults) == nil)
-        #expect(TelemetryPreference.appStoreShares(defaults) == TelemetryPreference.appStoreDefaultOn)
+        #expect(!TelemetryPreference.appStoreShares(defaults))
         TelemetryPreference.setUserChoice(true, defaults: defaults)
         #expect(TelemetryPreference.appStoreShares(defaults))
         TelemetryPreference.setUserChoice(false, defaults: defaults)

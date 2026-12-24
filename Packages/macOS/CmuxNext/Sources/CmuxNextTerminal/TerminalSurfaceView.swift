@@ -161,9 +161,9 @@ public final class TerminalSurfaceView: NSView {
     var trackingArea: NSTrackingArea?
     var cursor: NSCursor = .iBeam
 
-    // Keyboard state (see TerminalSurfaceView+Keyboard.swift).
-    var markedText = NSMutableAttributedString()
-    var keyTextAccumulator: [String]?
+    // Keyboard state (TerminalSurfaceView+Keyboard.swift); markedSelection is the IME's caret in markedText.
+    var markedText = NSMutableAttributedString(), markedSelection = NSRange()
+    var keyInput: TerminalKeyInput?
     /// A UTF-16 lead surrogate an input method inserted alone (UnicodeHexInput); the next
     /// insertText brings its trail (upstream Ghostty #13737).
     var leadSurrogate: UTF16.CodeUnit?
@@ -264,7 +264,12 @@ public final class TerminalSurfaceView: NSView {
         TerminalFontScale(self).installCallback()
         GhosttyRuntime.shared.registerColorScheme(of: self)
         let outputLane = TerminalOutputLane(surface: surface, label: "com.cmuxterm.next.terminal.output",
-                                            frameLayer: layer.map(ObjectIdentifier.init), prediction: bridge.takeUnretainedValue().prediction)
+                                            frameLayer: layer.map(ObjectIdentifier.init), prediction: bridge.takeUnretainedValue().prediction,
+                                            afterSurfaceChange: { [weak self] in
+                                                MainDelivery().later { [weak self] in
+                                                    self?.linkPointer.viewportMoved()
+                                                }
+                                            })
         lane = outputLane
         teardownSlot.set(teardown: TerminalSurfaceTeardown(surface: surface, bridge: bridge), lane: outputLane, viewID: ObjectIdentifier(self))
         registerForDraggedTypes([.fileURL, .URL, .string, .png, .tiff])

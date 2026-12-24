@@ -246,7 +246,15 @@ public nonisolated struct WebDevOverride: Sendable, Equatable {
     /// The override `data` (the file's bytes) describes: nil fields for a missing or invalid
     /// value, an empty override for invalid JSON or `"enabled": false`. `server` and `gallery` must pass
     /// ``PageDevServer/loopbackURL(_:)``; `overlay` is an absolute path or one under `~`.
-    public static func parse(_ data: Data, home: URL) -> WebDevOverride {
+    ///
+    /// `sharedFor`: this app's bundle id when `data` is the shared `~/.config/cmux-next/web-dev.json`
+    /// every installed build (NIGHTLY, NEXT, release) reads (``isSharedFile(_:home:)``), nil for a file
+    /// of this build's own (a DEV build's or a `cmux app try` side copy's config folder). In the shared
+    /// file a `server` is followed only when its `apps` names this bundle id: any checkout's dev server
+    /// writes that file, and on a Mac many lanes share, every installed app loaded whichever lane wrote
+    /// it last (2026-12-10: a NIGHTLY served another checkout's Vite server). The overlay
+    /// (Customization Library, hand installs) is not keyed: it is ABI-checked and falls back on its own.
+    public static func parse(_ data: Data, home: URL, sharedFor bundleID: String? = nil) -> WebDevOverride {
         guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               (object["enabled"] as? Bool) ?? true
         else { return WebDevOverride() }
@@ -254,7 +262,8 @@ public nonisolated struct WebDevOverride: Sendable, Equatable {
         // A server without its token is ignored: any local process could hold a port a stale file
         // names (``PageDevServer/token``). `web-overlay.sh` writes one.
         if let server = object["server"] as? String, let root = PageDevServer.loopbackURL(server),
-           let token = (object["token"] as? String).flatMap(validToken) {
+           let token = (object["token"] as? String).flatMap(validToken),
+           serverIsFor(object["apps"], sharedFor: bundleID) {
             value.server = PageDevServer(root: root, token: token)
         }
         if let overlay = object["overlay"] as? String, let url = overlayURL(overlay, home: home) {
@@ -263,6 +272,22 @@ public nonisolated struct WebDevOverride: Sendable, Equatable {
         if let gallery = object["gallery"] as? String { value.gallery = PageDevServer.loopbackURL(gallery) }
         value.background = (object["trigger"] as? String) == "background"
         return value
+    }
+
+    /// Whether this app follows the file's `server`: always in a file of its own (`sharedFor` nil);
+    /// in the shared file only when `apps` (bundle ids, `web-overlay.sh` writes it) lists `sharedFor`.
+    /// A shared file with no `apps` (a writer from before the key) points no installed app anywhere.
+    static func serverIsFor(_ apps: Any?, sharedFor bundleID: String?) -> Bool {
+        guard let bundleID else { return true }
+        return (apps as? [String])?.contains(bundleID) ?? false
+    }
+
+    /// Whether `file` is the shared `web-dev.json` in `~/.config/cmux-next`, the folder every build
+    /// without its own state reads (``BuildStatePaths/configDirectory``).
+    public static func isSharedFile(_ file: URL, home: URL) -> Bool {
+        let shared = home.appending(path: ".config/cmux-next", directoryHint: .isDirectory)
+        return file.deletingLastPathComponent().standardizedFileURL.resolvingSymlinksInPath().path
+            == shared.standardizedFileURL.resolvingSymlinksInPath().path
     }
 
     /// `raw` as a dev server token: at least 32 characters of `[A-Za-z0-9_-]`, else nil.
@@ -282,9 +307,11 @@ public nonisolated struct WebDevOverride: Sendable, Equatable {
 
     /// Reads `file` and the overlay's manifest (blocking file reads: call it off the main actor).
     /// A missing file is an empty override. `appABI` is the native interface this app's pages need.
-    static func read(file: URL, home: URL, appABI: Int? = bundledABI()) -> WebDevOverride {
+    /// `bundleID` is this app's; it is asked only of the shared file (``parse(_:home:sharedFor:)``).
+    static func read(file: URL, home: URL, appABI: Int? = bundledABI(),
+                     bundleID: String? = Bundle.main.bundleIdentifier) -> WebDevOverride {
         guard let data = try? Data(contentsOf: file) else { return WebDevOverride() }
-        var value = parse(data, home: home)
+        var value = parse(data, home: home, sharedFor: isSharedFile(file, home: home) ? (bundleID ?? "") : nil)
         if let overlay = value.overlay {
             value.stamp = try? Data(contentsOf: overlay.appending(path: manifestName))
             value.refusal = value.stamp.flatMap { abiRefusal(manifest: $0, appABI: appABI) }

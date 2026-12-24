@@ -24,8 +24,10 @@ public struct TerminalDemoRoot: View {
                 accent: "blue")), keep: false)
         }
         let session: any TerminalSession = TerminalHostGridDemoSession.requestedSpec
-            .flatMap(TerminalHostGridDemoSession.init(spec:)) ?? MockTerminalSession(macResize: Self.macResize,
-                                                                           rowCodes: CommandLine.arguments.contains("-CmuxMobileTerminalDemoRowCodes"))
+            .flatMap(TerminalHostGridDemoSession.init(spec:)) ?? MockTerminalSession(
+            // `-CmuxMobileTerminalDemoNoIntro`: only the login line and a prompt (nothing referenced yet).
+            playsIntro: !CommandLine.arguments.contains("-CmuxMobileTerminalDemoNoIntro"), macResize: Self.macResize,
+            rowCodes: CommandLine.arguments.contains("-CmuxMobileTerminalDemoRowCodes"))
         let model = TerminalModel(session: session, artifactSource: MockArtifactSource(), title: "zsh — cmux-next")
         _model = State(initialValue: model)
         _host = State(initialValue: TerminalTabHost(model: model))
@@ -56,6 +58,9 @@ public struct TerminalDemoRoot: View {
                 }
             }
         }
+        // `-CmuxMobileTerminalDemoLight` also draws the key row's glass light, on a simulator
+        // whose own appearance stays dark (the knob look captures).
+        .preferredColorScheme(CommandLine.arguments.contains("-CmuxMobileTerminalDemoLight") ? .light : nil)
         .overlay(alignment: .topLeading) {
             // The driver's last step, for UI tests (`kbtui`).
             Text(model.demoNote)
@@ -124,11 +129,53 @@ final class TerminalDemoDriver {
         await wait(seconds)
     }
 
+    /// The `knob` phase: each `JoystickLook` (`-CmuxMobileTerminalDemoKnobLooks dot,dial,...`,
+    /// default all) at rest, pressed, dragged right at the middle speed and up at the top speed,
+    /// `-CmuxMobileTerminalDemoKnobHold` seconds each (default 1.4). With
+    /// `-CmuxMobileTerminalDemoKnobPose rest|pressed|right|up` it holds that one pose of the stored
+    /// look instead, for stills.
+    private func knobLooks() async {
+        let engine = model.joystickEngine
+        let defaults = UserDefaults.standard
+        let hold = defaults.double(forKey: "CmuxMobileTerminalDemoKnobHold")
+        let seconds = hold > 0 ? hold : 1.4
+        func pose(_ name: String) async {
+            switch name {
+            case "pressed":
+                engine.touching = true
+                engine.update(.zero)
+            case "right":
+                engine.touching = true
+                await joystick(20, 0, seconds: 0)
+            case "up":
+                engine.touching = true
+                await joystick(0, -28, seconds: 0)
+            default:
+                engine.release()
+            }
+            mark("knob \(JoystickLook(stored: defaults.string(forKey: JoystickLook.defaultsKey)).rawValue) \(name)")
+        }
+        if let pinned = defaults.string(forKey: "CmuxMobileTerminalDemoKnobPose") {
+            await pose(pinned)
+            return
+        }
+        let looks = defaults.string(forKey: "CmuxMobileTerminalDemoKnobLooks")?
+            .split(separator: ",").compactMap { JoystickLook(rawValue: String($0)) } ?? JoystickLook.allCases
+        for look in looks {
+            defaults.set(look.rawValue, forKey: JoystickLook.defaultsKey)
+            for name in ["rest", "pressed", "right", "up", "rest"] {
+                await pose(name)
+                await wait(seconds)
+            }
+        }
+    }
+
     func run(phases: [String]?) async {
         let all = ["scroll", "keyboard", "tui", "vim", "attachments", "artifacts", "follow", "kbcodex", "rowprobe"]
         let selected = phases ?? all
         mark("start")
-        for _ in 0..<10 {
+        // The knob looks need no settled terminal, only its key row.
+        for _ in 0..<(selected == ["knob"] ? 2 : 10) {
             await wait(1)
             mark("state " + (model.controller?.debugState ?? "-"))
         }
@@ -149,6 +196,8 @@ final class TerminalDemoDriver {
             await wait(1)
             mark("state " + (model.controller?.debugState ?? "-"))
         }
+        // Opt-in only (not in `all`): every cursor knob look at rest, pressed and dragged.
+        if selected.contains("knob") { await knobLooks() }
         // Opt-in only (not in `all`): the keyboard reversed mid-animation.
         if selected.contains("kbinterrupt") { await keyboardInterrupt() }
         if selected.contains("kbtui") { await keyboardOverTUI() }
@@ -164,6 +213,12 @@ final class TerminalDemoDriver {
         if selected.contains("historyfling") { await historyFling() }
         if selected.contains("photos") { await photoLibrary(keyboard: false) }
         if selected.contains("photoskb") { await photoLibrary(keyboard: true) }
+        // Files and Links opened over the page and left open, for UI tests to measure.
+        if selected.contains("filesopen") {
+            model.showArtifacts = true
+            await wait(1.5)
+            model.demoNote = "files open"
+        }
         mark("end")
         if let log = model.controller?.presentLog, !log.isEmpty,
            let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {

@@ -20,25 +20,13 @@ public struct DaemonLauncher: Sendable {
         public var stateDirectory: URL?
         /// Optional daemon config file (`CMUX_TUI_CONFIG`).
         public var configFile: URL?
-        /// Base of the owner's socket directory, sent as `TMPDIR` (cmux-tui
-        /// puts sockets under `$XDG_RUNTIME_DIR` or `$TMPDIR`). The owner's
-        /// identity is the state directory, so the socket must not move with
-        /// whatever `TMPDIR` the app happened to be launched with: an app
-        /// launched with another `TMPDIR` would miss the live owner, spawn a
-        /// second one that cannot take the session lock, and never connect.
-        /// Defaults to the user's Darwin temp directory, which is fixed per user.
+        /// Stable per-user TMPDIR. A different socket root would miss the owner
+        /// and start a second daemon that cannot acquire the session lock.
         public var runtimeBase: URL
-        /// `server ensure --terminal-reap-grace-seconds`: how long the owner
-        /// keeps a terminal with no tab before it ends it (`keep` exempts
-        /// one). cmux-tui reaps only when started with the option; the app
-        /// keeps a closed tab's terminal 30 s for Reopen Closed Tab and a
-        /// closed workspace, then ends it so closed tabs never leak PTYs.
-        /// An owner that is already running keeps the grace it started with.
+        /// Grace for reopening closed tabs before the owner reaps orphan terminals.
+        /// Running owners retain their initial value. Kept terminals are exempt.
         public var terminalReapGraceSeconds: UInt32
-        /// The socket the last connection used (`DaemonSocketMemory`). The
-        /// first endpoint request returns it when it accepts a connection,
-        /// skipping the `server status` spawn; later ones (reconnects) run
-        /// `ensure`, which restarts a crashed daemon.
+        /// Last working socket. Only the first attempt can skip owner discovery.
         public var rememberedSocket: String?
         /// The app's install key (P8 3b-2): handed on stdin to an owner that
         /// `ensure` spawns, and proved by `client-hello` on each connection.
@@ -48,6 +36,8 @@ public struct DaemonLauncher: Sendable {
         /// which can time out on a loaded machine and start an owner that never reaps. An external binary
         /// (`CMUX_NEXT_TUI_BIN`) is still probed, and never gets `webSocketPageOrigins` (``pageListenerArguments(_:)``).
         public var binaryIsBundled: Bool
+        /// A copy launched beside the instance holding the app lock may only attach.
+        public var attachOnly = false
         public var webSocketPageOrigins: [String] // the page origins the owner's loopback WebSocket admits; empty: no listener
         /// `server ensure --exit-with-pid`: an owner `ensure` spawns ends its terminals and stops when this process
         /// exits. For test harnesses (`getpid()`), so a crashed or cancelled run leaves no owner behind; the app
@@ -100,21 +90,16 @@ public struct DaemonLauncher: Sendable {
     public let configuration: Configuration
     /// App health's sink for each ensure's facts (``DaemonHealthSink``); nil: not reported.
     public var health: DaemonHealthSink?
-    /// `configuration.rememberedSocket` until the first endpoint request of
-    /// any provider of this launcher takes it: the startup loop's retries
-    /// and every reconnect then ask the owner (`ensure`), so a hung daemon
-    /// behind a live socket cannot keep a retry loop away from `ensure`.
+    /// Only the first connection may skip ensure and reuse a remembered socket.
     private let rememberedSocket: RememberedSocket
     /// Version handoff state (`handOffIfStale`).
-    let handoff = DaemonHandoffState()
+    let handoff: DaemonHandoffState
     /// How the last endpoint `ensure` ended: the gate of Restart cmux-tui (DaemonLauncher+Replace).
     public let ensureOutcome = EnsureOutcome()
     let clock: any Clock<Duration>
     private let ensureTimeout: Duration
-    /// Hard cap on one `server ensure` from a binary that reports no restore
-    /// progress. A bundled binary has none: the daemon ends its wait once the
-    /// owner made no progress for 2 minutes (`server.restore_timeout`), and an
-    /// owner that restores a large registry for longer is awaited, never cut off.
+    /// Only binaries without restore progress need a hard cap. Bundled owners
+    /// enforce a two-minute silence limit while allowing longer active restores.
     static let ensureRestoreCap: Duration = .seconds(150)
     private let environmentProvider: @Sendable () async -> [String: String]
 
@@ -125,18 +110,15 @@ public struct DaemonLauncher: Sendable {
         clock: any Clock<Duration> = ContinuousClock()
     ) {
         self.configuration = configuration
+        handoff = DaemonHandoffState(enabled: !configuration.attachOnly)
         rememberedSocket = RememberedSocket(configuration.rememberedSocket)
         self.environmentProvider = environment
         self.ensureTimeout = ensureTimeout
         self.clock = clock
     }
 
-    /// The standard app launcher: bundled binary, session and state of the app's own
-    /// build (``appNames(build:applicationSupport:)``; never an inherited `CMUX_TAG`), login-shell environment captured
-    /// once per launch and remembered for the next (`LoginEnvironmentCache`). `terminalEnvironment` (the app's `CMUX_SOCKET_PATH`,
-    /// `CMUX_BUNDLE_ID`, `CMUX_TAG`) and the bundled `cmux` (`<Resources>/bin` first) reach every shell it spawns;
-    /// `daemonEnvironment` joins only `server ensure`; every cmux-tui process takes `CMUX_APPS_FIRST_PARTY_DIR` out of its
-    /// environment at startup and honors it only inside its own app bundle, so no child inherits it (bead cx-e0cs).
+    /// The build selects the session, never an inherited CMUX_TAG. Spawned shells
+    /// get the bundled CLI and terminal environment. Only ensure gets daemonEnvironment.
     public static func forApp(
         build: BuildIdentity,
         terminalEnvironment: [String: String],
@@ -145,32 +127,33 @@ public struct DaemonLauncher: Sendable {
         processEnvironment: [String: String] = ProcessInfo.processInfo.environment,
         socketMemory: DaemonSocketMemory = DaemonSocketMemory(),
         applicationSupport: URL = DaemonLauncher.applicationSupportDirectory(),
-        health: DaemonHealthSink? = nil
+        health: DaemonHealthSink? = nil, secondCopy: Bool = false
     ) throws -> DaemonLauncher {
         let binary = try resolveBinary(bundle: bundle, environment: processEnvironment)
         DaemonLaunchTimings.shared.mark("daemon.binary_resolved")
         let (session, stateDirectory) = appNames(build: build, applicationSupport: applicationSupport, log: true)
         let keyStore = FrontendInstallKeyStores.forApp(stateDirectory: stateDirectory, session: session, nextSupport: nextSupport(applicationSupport))
-        let configuration = Configuration(binary: binary, session: session, stateDirectory: stateDirectory,
+        var configuration = Configuration(binary: binary, session: session, stateDirectory: stateDirectory,
                                           rememberedSocket: socketMemory.socket(session: session).flatMap {
                                               DaemonLaunchRules.rememberedSocketFits($0, home: processEnvironment["HOME"]) ? $0 : nil
                                           },
                                           installKey: keyStore?.loadOrCreate(),
                                           binaryIsBundled: isBundledBinary(binary, bundle: bundle), webSocketPageOrigins: webSocketPageOrigins)
+        configuration.attachOnly = secondCopy
         var overrides = terminalEnvironment
         if let stateDirectory { overrides["CMUX_TUI_STATE_DIR"] = stateDirectory.path }
         // A terminal the daemon starts with no caller env gets this env; its
         // shell integration keeps the bundled `cmux` first (cmux-tui `cli_path`).
         let cli = bundle.resourceURL.map { BundledCLIEnvironment(binDirectory: $0.path + "/bin", pathIntegration: nil) }
         let environment = appEnvironment(cache: .shared, base: processEnvironment, overrides: overrides, cli: cli)
-        // A DEV build runs the owner under "cmux Files (dev)" (docs/cmux-files-host.md), so its
-        // terminals' Files and Folders checks are one identity's for every DEV build.
-        // The helper check reads the disk, so it runs with the ensure, not here.
+        // A DEV build runs the owner under "cmux Files (dev)" (docs/cmux-files-host.md), so its terminals' Files and Folders
+        // checks are one identity's for every DEV build. The helper check reads the disk, so it runs with the ensure, not here.
         let bundleURL = bundle.bundleURL, bundleIdentifier = bundle.bundleIdentifier
         var launcher = DaemonLauncher(configuration: configuration, environment: {
             let ownerEnvironment = filesHostEnvironment(bundleURL: bundleURL, bundleIdentifier: bundleIdentifier,
                                                         processEnvironment: processEnvironment)
                 .merging(daemonEnvironment) { _, given in given }
+                .merging(DaemonAcpmuxHome.environment(build: build, processEnvironment: processEnvironment)) { given, _ in given }
             return await environment().merging(ownerEnvironment) { _, owner in owner }
         })
         launcher.health = health
@@ -407,6 +390,10 @@ public struct DaemonLauncher: Sendable {
     /// `ensure`, or with `takingOverFrom` a new owner that takes the session over warm from that
     /// running owner (`--take-over-from`, RFD 0082 path 4): never the running owner as the answer.
     func ensure(takingOverFrom takeOver: DaemonIdentity?) async throws -> EnsureResult {
+        if configuration.attachOnly {
+            guard takeOver == nil, let running = await runningOwner() else { throw DaemonError.notConnected }
+            return running
+        }
         if let stateDirectory = configuration.stateDirectory {
             try FileManager.default.createDirectory(at: stateDirectory, withIntermediateDirectories: true,
                                                     attributes: [.posixPermissions: 0o700])
@@ -496,13 +483,9 @@ public struct DaemonLauncher: Sendable {
         return parsed
     }
 
-    /// Starts capturing the login environment now, so the first terminals
-    /// have it as early as possible and the next launch remembers it. Call
-    /// at the top of `main`; the capture runs off the main thread.
-    public static func prewarmLoginEnvironment() {
-        // task-owner: one-shot fill of the process-lifetime login-env cache; ends with the capture's own timeout.
-        Task.detached(priority: .userInitiated) { await LoginEnvironmentCache.shared.start() }
-    }
+    /// Prewarms login env in `main` if uncached, and refreshes it at utility priority after launch settles.
+    public static func prewarmLoginEnvironment() { Task.detached(priority: .userInitiated) { await LoginEnvironmentCache.shared.start() } } // task-owner: one-shot fill of the process-lifetime login-env cache; ends with the capture's own timeout.
+    public static func refreshLoginEnvironment() { Task.detached(priority: .utility) { await LoginEnvironmentCache.shared.refresh() } } // task-owner: one-shot background refresh of the process-lifetime login-env cache; ends with the capture's own timeout.
 
     static func parseEnsure(_ result: ProcessResult) throws -> EnsureResult {
         // The JSON object is the last non-empty stdout line.
@@ -553,16 +536,6 @@ public struct DaemonLauncher: Sendable {
         }
     }
 
-    /// Asks the running owner to exit (version handoff), then ensures a new
-    /// one from this binary. PTY hosts survive and are adopted. An owner with
-    /// `daemon-takeover-v1` is taken over warm instead, with no stop.
-    public func restartDaemon(identity: DaemonIdentity, using connection: DaemonConnection) async throws -> EnsureResult {
-        if configuration.binaryIsBundled, identity.supports(Self.takeOverCapability) {
-            return try await ensure(takingOverFrom: identity)
-        }
-        _ = try await connection.request(ShutdownDaemonRequest(pid: identity.pid, generation: identity.generation))
-        return try await ensure()
-    }
 }
 
 /// A remembered socket path that is handed out once.

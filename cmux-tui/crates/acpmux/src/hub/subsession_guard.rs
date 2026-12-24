@@ -135,6 +135,12 @@ pub(super) fn is_family(provenance: Option<&Value>) -> bool {
     is_family_prompt(provenance) || is_family_retry(provenance) || continuation
 }
 
+/// The family sender a prompt of `provenance` speaks for ([`is_family`]), whose continuation
+/// speaks for it too (`auto_resume.rs` `CutTurn::from`).
+pub(super) fn family_from(provenance: Option<&Value>) -> Option<&str> {
+    provenance.filter(|p| is_family(Some(p))).and_then(|p| p["from"].as_str())
+}
+
 /// The refusal of a child that would ask less than its caller.
 pub(super) fn asks_less(why: &str) -> RpcError {
     refusal(
@@ -506,6 +512,10 @@ impl Hub {
                 )
             }
         };
+        let (_, home) = crate::routes::places(&*self.config.read().await);
+        if let Err(binding) = crate::routes::remove_chat_binding(&home, &probe.id) {
+            tracing::warn!(session = %probe.id, "could not remove refused fork route binding: {binding}");
+        }
         let message = format!("{}; {closed}", e.message);
         RpcError { message, ..e }
     }
@@ -633,9 +643,18 @@ impl Hub {
         harness: &str,
         cwd: &Path,
         remote: bool,
+        vm_boundary: bool,
     ) -> Option<(String, Option<std::path::PathBuf>, Value)> {
         let cfg = self.config.read().await;
-        let r = self.resolve_new(&cfg, Some(harness.to_owned()), &None, None, remote, Some(cwd));
+        let r = self.resolve_new_with_boundary(
+            &cfg,
+            Some(harness.to_owned()),
+            &None,
+            None,
+            remote,
+            vm_boundary,
+            Some(cwd),
+        );
         let r = r.ok()?;
         Some((r.agent, r.folder_root, serde_json::to_value(&r.profile).ok()?))
     }
@@ -647,8 +666,16 @@ impl Hub {
         if self.config.read().await.profile(&m.harness).is_some() {
             return false;
         }
-        let theirs = self.profile_identity(&m.harness, &m.cwd, m.remote_origin).await;
-        let own = self.profile_identity(&caller.harness, &caller.cwd, caller.remote_origin).await;
+        let theirs =
+            self.profile_identity(&m.harness, &m.cwd, m.remote_origin, m.vm_boundary).await;
+        let own = self
+            .profile_identity(
+                &caller.harness,
+                &caller.cwd,
+                caller.remote_origin,
+                caller.vm_boundary,
+            )
+            .await;
         !(theirs.is_some() && theirs == own && m.harness_argv == caller.harness_argv)
     }
 
@@ -774,18 +801,20 @@ impl Hub {
         self.rediscover_head(Some(harness), None).await;
         let resolved = {
             let cfg = self.config.read().await;
-            self.resolve_new(
+            self.resolve_new_with_boundary(
                 &cfg,
                 Some(harness.to_owned()),
                 &None,
                 model,
                 pm.remote_origin,
+                pm.vm_boundary,
                 Some(cwd),
             )
         };
         let Ok(r) = resolved else { return Ok(()) };
         // The caller's own harness: the very profile it runs, from the same folder.
-        let own = self.profile_identity(&pm.harness, &pm.cwd, pm.remote_origin).await;
+        let own =
+            self.profile_identity(&pm.harness, &pm.cwd, pm.remote_origin, pm.vm_boundary).await;
         let this = serde_json::to_value(&r.profile)
             .ok()
             .map(|p| (r.agent.clone(), r.folder_root.clone(), p));

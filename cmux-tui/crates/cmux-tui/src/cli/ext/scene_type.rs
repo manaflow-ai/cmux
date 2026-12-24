@@ -11,7 +11,8 @@ use std::sync::OnceLock;
 
 use serde::Deserialize;
 
-const TABLE: &str = include_str!("../../../../../../schemas/type-scale/scene-type.json");
+static TABLE: cmux_embed::PackedStr =
+    cmux_embed::packed_str!(include_str!("../../../../../../schemas/type-scale/scene-type.json"));
 
 /// One name in the table.
 #[derive(Debug, Deserialize)]
@@ -38,7 +39,8 @@ fn table() -> &'static Table {
     // The file is built in and read by the tests below, so a table that does not read is caught
     // there; at run time it leaves the check with no roles rather than ending the CLI.
     PARSED.get_or_init(|| {
-        serde_json::from_str(TABLE).unwrap_or(Table { roles: Vec::new(), styles: Vec::new() })
+        serde_json::from_str(&TABLE.inflate())
+            .unwrap_or(Table { roles: Vec::new(), styles: Vec::new() })
     })
 }
 

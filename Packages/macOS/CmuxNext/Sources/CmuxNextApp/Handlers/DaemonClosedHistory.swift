@@ -43,20 +43,20 @@ enum DaemonClosedHistory {
     }
 
     /// Owner facts for Cmd-Shift-T window scoping (reopen-closed.md 4).
-    private static func ownerFacts(_ entry: Entry, installs: [String], in services: AppServices) -> WindowRules.OwnerFacts {
+    private static func ownerFacts(_ entry: Entry, installs: [String], shown: String?, in services: AppServices) -> WindowRules.OwnerFacts {
         let registry = services.windows.registry.value
         let recorded = entry.daemon.isLocal ? entry.item.window.flatMap { CloudInstallIDs.windowID($0, installs: installs) } : nil
         let workspace = entry.item.workspaceID.flatMap { entry.daemon.store.workspace(resourceID: $0) }
         return WindowRules.OwnerFacts(kind: entry.item.kind, local: entry.daemon.isLocal, recordedWindow: recorded,
                                       recordedOpen: recorded.flatMap { registry.window($0) }.map(\.isOpen),
-                                      workspaceWindow: workspace.flatMap { registry.owner(of: $0.id) })
+                                      workspaceWindow: workspace.flatMap { registry.owner(of: $0.id) }, shownHere: workspace.map { $0.id == shown } ?? false)
     }
 
     /// Cmd-Shift-T's newest unclaimed group owned by `window` (or no live window).
     static func newest(for window: String?, in services: AppServices) -> Entry? {
         let all = entries(allKinds, in: services, excludingClaimed: true), installs = services.cloud.installIDs.all()
-        guard !all.isEmpty else { return nil }
-        let index = WindowRules().newestClosed(all.map { ownerFacts($0, installs: installs, in: services) }, window: window)
+        let shown = window.flatMap { services.windows.controller(for: $0)?.state.workspaceID } // a view-only window has no record (closed::owner)
+        let index = WindowRules().newestClosed(all.map { ownerFacts($0, installs: installs, shown: shown, in: services) }, window: window)
         return index.flatMap { all.indices.contains($0) ? all[$0] : nil }
     }
 
@@ -213,18 +213,21 @@ enum DaemonClosedHistory {
         for entry in entries([.window], in: services) where sinceMs.map({ entry.item.closedAtMs >= $0 }) ?? true {
             releaseWindow(of: entry.item, daemon: entry.daemon, services: services)
         }
-        for daemon in services.machines.daemons where daemon.store.servesStateResources {
-            services.registry.track(Task { @MainActor in
-                guard let connection = daemon.connection else { return ActionWorkFailure(MiscHandlerStrings.daemonOffline) }
-                do {
-                    try await connection.state.deleteAllClosed(sinceMs: sinceMs); if daemon.isLocal { emptyAgentHomeTrash() }
-                    return nil
-                } catch {
-                    daemon.logger.error("closed.delete all failed: \(String(describing: error), privacy: .public)")
-                    return "closed.delete: \(error)"
+        let daemons = services.machines.daemons.filter { $0.store.servesStateResources }, offline = ActionWorkFailure(MiscHandlerStrings.daemonOffline)
+        guard !daemons.isEmpty else { return }
+        services.registry.track(Task {
+            await withTaskGroup(of: ActionWorkFailure?.self) { group in
+                for daemon in daemons {
+                    let connection = daemon.connection, isLocal = daemon.isLocal, logger = daemon.logger
+                    group.addTask {
+                        guard let connection else { return offline }
+                        do { try await connection.state.deleteAllClosed(sinceMs: sinceMs); if isLocal { await emptyAgentHomeTrash() }; return nil }
+                        catch { logger.error("closed.delete all failed: \(String(describing: error), privacy: .public)"); return "closed.delete: \(error)" }
+                    }
                 }
-            })
-        }
+                var first: ActionWorkFailure?; for await failure in group where first == nil { first = failure }; return first
+            }
+        })
     }
 
     /// Shows a reopened item once the store has it.

@@ -61,68 +61,42 @@ function FoldedThought({
   const head = useMemo(() => thoughtHead(text), [text]);
   const bodyId = useId();
   const line = useRef<HTMLSpanElement>(null);
-  const { open } = fold;
+  // Read off the hook's result once: `ref={fold.headerRef}` makes the compiler treat `fold` as a ref.
+  const { open, headerRef } = fold;
   // Whether the closed line holds more words than it shows; kept while open (an open line is whole).
   const [cut, setCut] = useState(false);
   // A row that opens is a button and one that does not is not: the line is a new node when that
   // flips, so the watch follows it.
   const opens = head.rest !== "" || cut || open;
-  // Read by the ResizeObserver only, never in the commit (Leo, 2026-11-26: "Why should non visible
-  // thing even affect the renderer thread anyways?"): a read here forced style and layout on the
-  // main thread for every folded row the commit mounted, off-screen ones too (208 ms in a traced
-  // replay under load). The observer reports each line once after the frame's own layout, before
-  // its paint, where the read costs nothing more; a change it finds renders at once (flushSync),
-  // so a cut line draws its chevron in that same first frame. A page with no ResizeObserver reads
-  // in the commit, as before.
-  useLayoutEffect(() => {
-    const node = line.current;
-    if (!node || open) return;
-    const Observer = node.ownerDocument.defaultView?.ResizeObserver;
-    if (!Observer) {
-      setCut(thoughtLayout.cut(node));
-      return;
-    }
-    let was: boolean | undefined;
-    const observer = new Observer(() => {
-      const now = thoughtLayout.cut(node);
-      if (now === was) return;
-      was = now;
-      flushSync(() => setCut(now));
-    });
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [head.line, open, opens]);
-  // Closed and cut, the line wraps at a word and shows its first line only, so its box ran past
-  // that line's last word and the chevron after it stood 12 to 28px off the words, where every
-  // other row's stands --cv-chevron-gap (Leo, 2026-11-25: "chevron spacing bad"). The box takes
-  // the first line's own width: the same words on it, broken at the same place, and opened it gets
-  // its whole width back, so opening moves none of them. test/transcript-chevron-after-label.test.ts.
+  // Measure cut state and tighten the first-line box width in one shared per-window ResizeObserver
+  // (batched reads before writes, zero per-row observer allocations, zero forced layouts in commit).
+  // When `head.rest !== ""` the row is already an expandable button with its chevron, so tightening
+  // `maxWidth` updates the DOM directly without triggering a synchronous `flushSync` React re-render.
+  // Only single-line thoughts (`head.rest === ""`) need a state flip when overflow changes `opens`.
+  const hasRest = head.rest !== "";
   useLayoutEffect(() => {
     const node = line.current;
     if (!node) return;
-    if (open || !cut) {
+    if (open) {
       node.style.maxWidth = "";
       return;
     }
-    const fit = () => {
-      node.style.maxWidth = "";
-      const width = firstLineWidth(node);
-      if (width !== null) node.style.maxWidth = `${Math.ceil(width) + 1}px`;
-    };
-    fit();
-    const row = node.parentElement;
-    const Observer = node.ownerDocument.defaultView?.ResizeObserver;
-    if (!row || !Observer) return;
-    let width = row.getBoundingClientRect().width;
-    const observer = new Observer(() => {
-      const now = row.getBoundingClientRect().width;
-      if (now === width) return;
-      width = now;
-      fit();
-    });
-    observer.observe(row);
-    return () => observer.disconnect();
-  }, [head.line, open, cut]);
+    const view = node.ownerDocument.defaultView;
+    const Observer = view?.ResizeObserver;
+    if (!view || !Observer) {
+      const now = thoughtLayout.cut(node);
+      if (!hasRest) setCut(now);
+      if (now) {
+        node.style.maxWidth = "";
+        const width = firstLineWidth(node);
+        if (width !== null) node.style.maxWidth = `${Math.ceil(width) + 1}px`;
+      } else {
+        node.style.maxWidth = "";
+      }
+      return;
+    }
+    return watchFoldedThoughtLine(view, Observer, node, !hasRest ? setCut : undefined);
+  }, [head.line, hasRest, open, opens]);
   // The line takes its open or closed height in one frame (no height is animated, cmuxterm-hq
   // docs/design/transcript-motion-model.md rule 7): the transcript places the rows under it once.
   const words = head.line || t("tools.thought");
@@ -153,7 +127,7 @@ function FoldedThought({
         aria-expanded={open}
         aria-label={thoughtName(words)}
         aria-controls={open && head.rest ? bodyId : undefined}
-        ref={fold.headerRef}
+        ref={headerRef}
         onClick={(event) => {
           fold.toggle(event);
         }}
@@ -181,6 +155,142 @@ function FoldedThought({
       )}
     </>
   );
+}
+
+type ThoughtWatchEntry = {
+  node: HTMLSpanElement;
+  row: HTMLElement | null;
+  setCut: ((value: boolean) => void) | undefined;
+  wasCut: boolean | undefined;
+  lastRowWidth: number | undefined;
+  appliedMaxWidth: string;
+};
+
+type SharedThoughtObserver = {
+  ctor: typeof ResizeObserver;
+  observer: ResizeObserver;
+  byTarget: Map<Element, ThoughtWatchEntry>;
+};
+
+const sharedThoughtObservers = new WeakMap<Window, SharedThoughtObserver>();
+
+function getSharedThoughtObserver(view: Window, Observer: typeof ResizeObserver): SharedThoughtObserver {
+  let shared = sharedThoughtObservers.get(view);
+  if (shared && shared.ctor === Observer) return shared;
+  const byTarget = new Map<Element, ThoughtWatchEntry>();
+  const observer = new Observer((entries) => {
+    const affected = new Set<ThoughtWatchEntry>();
+    const rowWidths = new Map<ThoughtWatchEntry, number>();
+    if (!entries || entries.length === 0) {
+      for (const watch of byTarget.values()) {
+        if (watch.node.isConnected) affected.add(watch);
+      }
+    } else {
+      for (let i = 0; i < entries.length; i += 1) {
+        const roEntry = entries[i]!;
+        const watch = byTarget.get(roEntry.target);
+        if (!watch || !watch.node.isConnected) continue;
+        if (roEntry.target === watch.row) {
+          const w = roEntry.contentBoxSize?.[0]?.inlineSize ?? roEntry.contentRect?.width;
+          if (w === undefined) {
+            affected.add(watch);
+            continue;
+          }
+          if (watch.lastRowWidth !== undefined && Math.abs(w - watch.lastRowWidth) <= 0.5) continue;
+          rowWidths.set(watch, w);
+          affected.add(watch);
+        } else {
+          // Ignore self-triggered resizes caused solely by tightening `maxWidth` on the span itself.
+          if (watch.appliedMaxWidth !== "" && watch.wasCut !== undefined) continue;
+          affected.add(watch);
+        }
+      }
+    }
+    if (affected.size === 0) return;
+
+    // Sub-phase 1: clear stale maxWidth only for rows whose container width changed, all before reads.
+    for (const watch of affected) {
+      const nextRowWidth = rowWidths.get(watch);
+      if (nextRowWidth !== undefined) {
+        watch.lastRowWidth = nextRowWidth;
+        if (watch.appliedMaxWidth !== "") {
+          watch.node.style.maxWidth = "";
+          watch.appliedMaxWidth = "";
+        }
+      }
+    }
+
+    // Sub-phase 2: pure batched reads (no interleaved DOM writes).
+    const plan: Array<{ watch: ThoughtWatchEntry; nowCut: boolean; nextMaxWidth: string }> = [];
+    for (const watch of affected) {
+      const nowCut = thoughtLayout.cut(watch.node);
+      let nextMaxWidth = "";
+      if (nowCut) {
+        const width = firstLineWidth(watch.node);
+        if (width !== null) nextMaxWidth = `${Math.ceil(width) + 1}px`;
+      }
+      plan.push({ watch, nowCut, nextMaxWidth });
+    }
+
+    // Sub-phase 3: pure batched writes, plus at most one flushSync if any single-line thought flipped.
+    const flips: Array<() => void> = [];
+    for (let i = 0; i < plan.length; i += 1) {
+      const { watch, nowCut, nextMaxWidth } = plan[i]!;
+      if (watch.appliedMaxWidth !== nextMaxWidth) {
+        watch.node.style.maxWidth = nextMaxWidth;
+        watch.appliedMaxWidth = nextMaxWidth;
+      }
+      if (nowCut !== watch.wasCut) {
+        watch.wasCut = nowCut;
+        if (watch.setCut) {
+          const setCut = watch.setCut;
+          flips.push(() => setCut(nowCut));
+        }
+      }
+    }
+    if (flips.length > 0) {
+      flushSync(() => {
+        for (let i = 0; i < flips.length; i += 1) flips[i]!();
+      });
+    }
+  });
+  shared = { ctor: Observer, observer, byTarget };
+  sharedThoughtObservers.set(view, shared);
+  return shared;
+}
+
+function watchFoldedThoughtLine(
+  view: Window,
+  Observer: typeof ResizeObserver,
+  node: HTMLSpanElement,
+  setCut: ((value: boolean) => void) | undefined,
+): () => void {
+  const shared = getSharedThoughtObserver(view, Observer);
+  const row = node.parentElement;
+  // Reset any stale inline cap when text changes before the next layout pass observes it.
+  if (node.style.maxWidth !== "") node.style.maxWidth = "";
+  const entry: ThoughtWatchEntry = {
+    node,
+    row,
+    setCut,
+    wasCut: undefined,
+    lastRowWidth: undefined,
+    appliedMaxWidth: "",
+  };
+  shared.byTarget.set(node, entry);
+  shared.observer.observe(node);
+  if (row) {
+    shared.byTarget.set(row, entry);
+    shared.observer.observe(row);
+  }
+  return () => {
+    shared.observer.unobserve(node);
+    shared.byTarget.delete(node);
+    if (row) {
+      shared.observer.unobserve(row);
+      if (shared.byTarget.get(row) === entry) shared.byTarget.delete(row);
+    }
+  };
 }
 
 /// The width of a wrapped line's first line, from its words' own boxes (null when it draws none).

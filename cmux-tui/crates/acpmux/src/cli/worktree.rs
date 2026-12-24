@@ -24,7 +24,7 @@ use cmux_worktree_care::policy::{Action, Pressure, Settings};
 use cmux_worktree_care::restore::restore;
 use serde_json::json;
 
-use crate::cli::output::print_json;
+use crate::output::print_json;
 
 #[derive(Subcommand, Debug, PartialEq, Eq)]
 pub enum WorktreeCmd {
@@ -157,6 +157,8 @@ fn sweep(scope: &Scope, apply: bool, store: &Store, json_out: bool) -> Result<()
         }),
         only: scope.only.clone(),
         measure: !apply,
+        // Asked for by name: every worktree under the roots is considered.
+        made: None,
     };
     // Acting takes the machine's pass (`schedule`), which a daemon's pass
     // may hold: two passes over the same worktrees would archive one twice.

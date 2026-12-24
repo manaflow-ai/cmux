@@ -138,6 +138,8 @@ public final class DesignSettings {
     private static func cssNumber(_ value: Double) -> String { String(format: "%g", value) }
     /// `agentPane.zoom`, the focused agent chat's own display scale.
     public var agentPaneZoom: CGFloat = 1
+    /// `home.chiefZoom`, the Chief transcript's own display scale.
+    public var chiefZoom: CGFloat = 1
     /// `ui.animationSpeed`: how fast chrome animates (see `Motion`). A change posts
     /// `Motion.speedDidChange` and tells `motionChanges`, for hosts outside Observation (a video
     /// wallpaper's player).
@@ -171,13 +173,12 @@ public final class DesignSettings {
     /// read it resolved through `ColorTransition.current`). Web pages take a new value with their
     /// next theme payload.
     public var colorTransition = ColorTransition()
-    /// `appearance.inactiveWindowDim`: how much more of the theme color covers a window that is
-    /// not key (``WindowMaterialView``); 0, the default, keeps its look. Posts
-    /// `WindowMaterialView.inactiveDimDidChange`.
+    /// Only windows displaying material need updates to `appearance.inactiveWindowDim`.
+    let dimFollowers = NSHashTable<WindowKeyFamily>.weakObjects()
     public var inactiveWindowDim = 0.0 {
         didSet {
             guard inactiveWindowDim != oldValue else { return }
-            NotificationCenter.default.post(name: WindowMaterialView.inactiveDimDidChange, object: nil)
+            for family in dimFollowers.allObjects { family.inactiveDimChanged() }
         }
     }
     /// `appearance.agentGlow`: the backdrop answers the agents (``BackdropAgentGlow``). Off by
@@ -289,17 +290,17 @@ public final class DesignSettings {
     /// The desktop picture's color (and its bands) while the Wallpaper or Pictorial group palette is chosen; nil under
     /// any other palette or until the first sample lands. Observed, so the sidebar's groups repaint when the picture changes.
     public var groupWallpaperTint: WallpaperTint?
-    /// `sidebar.hoverCards.enabled`: off, no hover card opens on hover (sidebar rows, tabs, and a
-    /// user's custom card). A change posts `hoverCardsDidChange` so a shown card goes at once.
+    /// `sidebar.hoverCards.enabled`: off, no hover card opens (rows, tabs, custom cards); a change posts `hoverCardsDidChange`.
     public var hoverCardsEnabled = true {
         didSet {
             guard hoverCardsEnabled != oldValue else { return }
             NotificationCenter.default.post(name: Self.hoverCardsDidChange, object: nil)
         }
     }
-    /// `developerTools.appPages`: cmux's own pages (an agent chat, Home, Markdown, Settings) offer
-    /// Inspect Element and open developer tools. On by default; browser tabs keep theirs either way.
+    /// `developerTools.appPages`: cmux's own pages offer Inspect Element and developer tools (on by default; browser tabs
+    /// keep theirs). `developerTools.pointAtElement`: menus offer Point at Element…, off by default (Leo 2026-12-10).
     public var pageDeveloperTools = true
+    public var pointAtElementInMenus = false
     /// `ui.calm` (``CalmMode``): Reduce Motion behavior, no hover cards and no hover fills, and
     /// with `still` no animation at all. A change posts the motion, Reduce Motion and hover-card
     /// notifications, so cached motion values re-read and a shown card goes at once.
@@ -537,7 +538,7 @@ public final class DesignSettings {
 
     public func setOverride(_ key: MetricKey, _ value: CGFloat?) {
         guard let value else {
-            overrides[key] = nil
+            if overrides[key] != nil { overrides[key] = nil }
             return
         }
         let range = Self.allowedRange(key)

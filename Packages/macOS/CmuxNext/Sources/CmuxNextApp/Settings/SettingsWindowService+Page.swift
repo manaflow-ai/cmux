@@ -4,6 +4,7 @@ import CmuxNextActions
 import CmuxNextCloud
 import CmuxNextDesign
 import CmuxNextImportCards
+import CmuxNextMobileHost
 import CmuxNextPages
 import CmuxNextSettings
 import CmuxNextServer
@@ -33,9 +34,7 @@ extension SettingsWindowService {
             // harness_placement: raw legacy preference; the web shares its fallback policy with the model picker.
             section("build") { _ in ["dev_build": .bool(DevTools.isEnabled), "harness_placement": .string(AgentPaneTunables.harnessPlacement.value.rawValue)] },
             section("rooms") { $0.rooms.map { ["rooms": .array($0.map(\.hostJSON))] } ?? ["rooms": .null] },
-            section("machines") { window in
-                ["machines": .array(window.machines.map(\.machineHostJSON))]
-            },
+            section("machines") { ["machines": .array($0.machines.map(\.machineHostJSON))] },
             // Settings > Devices (plans/cmux-next/add-device-DESIGN.md 2.4): every device, one remove.
             section("devices") { ["devices": (try? JSONValue.parse($0.services.devices.pageData(phones: $0.services.iphone.devicePhones))) ?? .null] },
             // This Mac's one-line join consent (labs.machineJoin): null unless joined.
@@ -53,6 +52,7 @@ extension SettingsWindowService {
                      ["name": .string(color.rawValue), "swatch": .string(SettingsListRow.hex(color.markColor)), "fill": .string(SettingsListRow.hex(color.chipFill))]
                  })]
             },
+            section("browser_webkit_sites") { ["browser_webkit_sites": ($0.services.settings?.snapshot.browserSiteEngines ?? .fallback).webKitSitesJSON] }, // Browser > Sites Moved to WebKit: the router's WebKit rules
             section("theme") { window in
                 // The app scope and the Ghostty runtime are not observable; reading the store's
                 // generation makes this section re-send the Ghostty config preview, the terminal
@@ -87,6 +87,8 @@ extension SettingsWindowService {
             // Computer Use Setup (Agents): the helper's grants, the same state as the palette action.
             section("computer_use") { ["computer_use": $0.services.onboarding.computerUseSetup.pageJSON] },
             section("iphone") { ["iphone": $0.services.iphone.pageJSON] },
+            // Settings > Mobile's "Allow Everything Your iPhone Needs": the Files & Folders grants, read without prompting.
+            section("phone_access") { ["phone_access": PhoneAccessPageRoute.json($0.services.agentPermissions.phoneAccess.pageCard())] },
             // Settings > Server: status, version line, Restart Recommended, socket and tailnet address.
             section("server") { ["server": $0.services.serverUpdates.settingsPageJSON] },
             section("import_suggestions") { _ in ["import_suggestions": ImportSuggestionsCenter.shared.settingsJSON] },

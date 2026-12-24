@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// A check after an update failed: what the notice card offers and what the report files (Leo
 /// 2026-11-21: "we ought to have good recovery and bisecting either automatically or agents being
@@ -70,18 +70,28 @@ extension UpdaterService {
             log.append("health check: no report (no app answered, or the check timed out)")
             return
         }
-        guard !report.ok else {
-            log.append("health check: passed (\(report.checks.map(\.name).joined(separator: ", ")))")
+        let kept: (KeptVersion, String?)?
+        if report.ok {
+            kept = nil
+        } else {
+            kept = await Task.detached(priority: .utility) { [keptVersions] in
+                keptVersions.list().first { $0.build == previous }.map { ($0, UpdateHealthCheck.commit(of: $0.bundle)) }
+            }.value
+        }
+        guard let decision = UpdateHealthCheck.decide(report, previousKept: kept != nil,
+                                                      runsPickedBuild: runsPickedBuild) else {
+            log.append("health check: no verdict")
             return
         }
-        let kept = await Task.detached(priority: .utility) { [keptVersions] in
-            keptVersions.list().first { $0.build == previous }.map { ($0, UpdateHealthCheck.commit(of: $0.bundle)) }
-        }.value
+        guard !decision.failed.isEmpty else {
+            log.append("health check: passed (\(report.checks.map(\.name).joined(separator: ", ")))" )
+            return
+        }
         let failure = UpdateHealthFailure(previousBuild: previous, previousCommit: kept?.1, build: identity.build,
-                                          commit: report.commit, checks: report.failed, canGoBack: kept != nil)
+                                          commit: report.commit, checks: decision.failed, canGoBack: decision.canGoBack)
         log.append("health check: failed (\(failure.summary)); previous \(previous)\(kept == nil ? " is not kept" : " is kept")")
         if let healthCheckFile { failure.file(with: healthCheckFile) }
-        guard failure.canGoBack, !runsPickedBuild else { return }
+        guard decision.offerGoBack else { return }
         healthFailure = failure
         followCardExpiry()
     }

@@ -18,6 +18,7 @@ fn config(home: &Path, apply: bool) -> Config {
             only: Vec::new(),
             measure: true,
             guarded: Arc::new(|_: &Path| false),
+            made: None,
         },
         home: home.to_path_buf(),
         store: Store::open(home.join("store")).unwrap(),
@@ -103,6 +104,7 @@ fn a_family_filtered_pass_reads_no_worktree_from_sessions() {
     std::fs::create_dir_all(&repo).unwrap();
     let git = |dir: &Path, args: &[&str]| {
         let out = std::process::Command::new("git")
+            .args(["-c", "maintenance.auto=false", "-c", "gc.auto=0"])
             .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"])
             .args(args)
             .current_dir(dir)

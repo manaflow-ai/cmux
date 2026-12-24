@@ -23,7 +23,12 @@ pub(super) struct Stages {
 impl Stages {
     /// Stage `name` ran from `since` until now. A stage that runs twice is summed.
     pub(super) fn add(&mut self, name: &'static str, since: Instant) {
-        let ms = u64::try_from(since.elapsed().as_millis()).unwrap_or(u64::MAX);
+        self.add_duration(name, since.elapsed());
+    }
+
+    /// Stage `name` ran for `elapsed`. A stage that runs twice is summed.
+    pub(super) fn add_duration(&mut self, name: &'static str, elapsed: std::time::Duration) {
+        let ms = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX);
         match self.rows.iter_mut().find(|(n, _)| *n == name) {
             Some((_, total)) => *total = total.saturating_add(ms),
             None => self.rows.push((name, ms)),

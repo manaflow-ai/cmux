@@ -6,6 +6,7 @@
 // it do anything when a reply is streaming"): the rows above the reply draw once, the reply's place is
 // a placeholder with a shimmer (chatMinimap.css), and it draws once when the reply ends. The box then
 // moves only for the person's own scrolling, never for the transcript following the reply. Every listener, observer and timer goes on unmount.
+import { observeRootAttributes } from "../../../ui/rootAttributeObserver";
 import React, { memo, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { layoutGeometry, transcriptColumn, type AcpmuxRow, type TranscriptLayout } from "../model";
 import { useT } from "../i18n";
@@ -75,6 +76,12 @@ function ChatMinimapOn(props: Props) {
   const sizing = useChatSizing();
   const column = chatColumnOf(useChatDisplay(), sizing.scale);
   const width = minimapWidth(transcriptColumn(props.width, column, props.endReserve).insetEnd);
+  if (!width || !props.scrolls || track < MIN_TRACK) return null;
+  return <VisibleChatMinimap props={props} track={track} width={width} />;
+}
+
+/// Only the visible map owns the row projection and its retained history.
+function VisibleChatMinimap({ props, track, width }: { props: Props; track: number; width: number }) {
   // The rows reach the map through a ref: a token renders nothing in it.
   const source = useRef<Source>({ rows: props.rows, layout: props.layout });
   source.current = { rows: props.rows, layout: props.layout };
@@ -84,7 +91,6 @@ function ChatMinimapOn(props: Props) {
   const found = useRef<{ rows: readonly AcpmuxRow[]; index: number } | undefined>(undefined);
   const streaming = streamingRow(rows, found.current, props.change);
   found.current = { rows, index: streaming };
-  if (!width || !props.scrolls || track < MIN_TRACK) return null;
   return (
     <Minimap
       source={source}
@@ -340,15 +346,11 @@ const Minimap = memo(function Minimap({
       boxFrame ||= requestAnimationFrame(follow);
     };
     valueFrame.current = () => void (boxFrame ||= requestAnimationFrame(follow));
-    const theme = new MutationObserver(recolor);
-    theme.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ["class", "style", "data-theme"],
-    });
+    const stopTheme = observeRootAttributes(document, ["class", "style", "data-theme"], recolor);
     window.addEventListener("resize", resize);
     node?.addEventListener("scroll", scrolled, { passive: true });
     return () => {
-      theme.disconnect();
+      stopTheme();
       window.removeEventListener("resize", resize);
       node?.removeEventListener("scroll", scrolled);
       if (state.frame) cancelAnimationFrame(state.frame);

@@ -30,7 +30,7 @@ public final class AgentTurnStateFeed {
         params["kind"] as? String == "purged" && params["peer"] == nil && params["replaced"] as? Bool != true
     }
 
-    private let socket: String
+    let socket: String
     private let turns: AgentTurnStateStore
     /// The store's source of this watch (``AgentTurnStateStore/localSource`` for the app's
     /// own acpmux, else the mirrored host).
@@ -42,10 +42,15 @@ public final class AgentTurnStateFeed {
     /// (`DaemonUpdates.peerSessionChanged`). Called once per such change: keep it O(1).
     private let peerSessionChanged: (@MainActor (_ peer: String, _ stale: Bool) -> Void)?
     private var subscription: AgentActivityLineConnection?
-    private var directoryWatch: (any DispatchSourceFileSystemObject)?
-    private var watchedDirectory: String?
-    private var reconnect: Task<Void, Never>?
-    private var backoff = Backoff(initial: .milliseconds(250), maximum: .seconds(30))
+    var directoryWatch: (any DispatchSourceFileSystemObject)?
+    var watchedDirectory: String?
+    var reconnect: Task<Void, Never>?
+    var backoff = Backoff(initial: .milliseconds(250), maximum: .seconds(30))
+    var refusedSocket: SocketIdentity?
+    var refusedAttempts = 0
+    var parkedStaleSocket: SocketIdentity?
+    var maxRefusedAttempts = 3
+    var connectAttempts = 0
     /// This connection's usage read (``usageRequest(cursor:)``): its numbers until the watch's page
     /// arrives (the page would replace them), whether the page did, and the pages it read.
     private var usageRead: (numbers: [String: AgentChatDetail], paged: Bool, pages: Int) = ([:], false, 0)
@@ -72,7 +77,7 @@ public final class AgentTurnStateFeed {
     /// opened): a follow then lays only the rows it changed (``applyPage(_:keeping:keepingPeers:only:)``).
     /// A closed watch clears the live states (``lost(_:)``), so its first follow lays every row.
     private var storeWhole = false
-    private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "agent-turn-states")
+    let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "agent-turn-states")
 
     /// - Parameters:
     ///   - socketPath: The acpmux socket to watch.
@@ -123,9 +128,10 @@ public final class AgentTurnStateFeed {
 
     // MARK: Watch
 
-    private func connect() {
+    func connect() {
         reconnect = nil
-        guard FileManager.default.fileExists(atPath: socket) else { return watchForSocket() }
+        guard prepareConnectOnSocket() else { return }
+        connectAttempts += 1
         directoryWatch?.cancel()
         directoryWatch = nil
         watchedDirectory = nil
@@ -322,14 +328,14 @@ public final class AgentTurnStateFeed {
         turns.replaceStartedBy(page.startedBy, source: source, keeping: keeping, only: only)
         storeWhole = true
         if let only {
-            for id in only where lanes.lanes[id] != page.lanes[id] { lanes.set(id, page.lanes[id]) }
+            for id in only { lanes.setIfChanged(id, page.lanes[id]) }
             return
         }
         // A session's lane is one per id, whichever row pushed it last: a push of this Mac's
         // session or of a peer's row is newer than the page, a purge's missing lane included.
         var lanes = page.lanes
-        for id in keeping.union(keepingPeers.keys) { lanes[id] = self.lanes.lanes[id] }
-        if self.lanes.lanes != lanes { self.lanes.lanes = lanes }
+        if !keeping.isEmpty || !keepingPeers.isEmpty { for id in keeping.union(keepingPeers.keys) { lanes[id] = self.lanes.lanes[id] } }
+        self.lanes.replaceIfChanged(lanes)
     }
 
     func handle(_ message: Message) {
@@ -412,7 +418,7 @@ public final class AgentTurnStateFeed {
             // A purge that leaves the record blank drops it.
             if let peerRow, peerRow.row == nil { turns.removePeerRow(peerRow.name, session: session) }
             turns.setStartedBy(startedBy, session: session, source: source)
-            if lanes.lanes[session] != lane { lanes.set(session, lane) }
+            lanes.setIfChanged(session, lane)
             if deleted { turns.sessionEnded(session) } // the chat is gone: its record goes too
             if deleted, !isMirror { Self.purged?(session) }
             if let peer, !isMirror { peerSessionChanged?(peer.name, peer.stale) }
@@ -480,6 +486,8 @@ public final class AgentTurnStateFeed {
         lanes.lanes = [:]
         logger.info("agent turn states: watch closed")
         reconnect?.cancel()
+        reconnect = nil
+        if parkIfSocketUnavailable(connectError: connection.connectError) { return }
         reconnect = Task { [weak self] in
             guard var backoff = self?.backoff else { return }
             // concurrency-allow: Backoff.wait is an async sleep after a failure, not a blocking wait.
@@ -487,29 +495,5 @@ public final class AgentTurnStateFeed {
             self?.backoff = backoff
             self?.connect()
         }
-    }
-
-    /// Waits for the socket to appear: watches the nearest directory on its
-    /// path that exists (the daemon's home, else the folder it will be made
-    /// in) and connects on each change there. An event, not a poll.
-    private func watchForSocket() {
-        var directory = (socket as NSString).deletingLastPathComponent
-        while !FileManager.default.fileExists(atPath: directory), directory != "/" {
-            directory = (directory as NSString).deletingLastPathComponent
-        }
-        guard directory != watchedDirectory else { return }
-        logger.info("agent turn states: waiting for the socket in \(directory, privacy: .public)")
-        directoryWatch?.cancel()
-        directoryWatch = nil
-        let fd = open(directory, O_EVTONLY)
-        guard fd >= 0 else { return }
-        let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .rename, .delete], queue: .main)
-        source.setEventHandler { [weak self] in
-            Task { @MainActor in self?.connect() }
-        }
-        source.setCancelHandler { close(fd) }
-        directoryWatch = source
-        watchedDirectory = directory
-        source.resume()
     }
 }

@@ -53,6 +53,8 @@ export type OlderRoomInput = {
   rose: number;
   /// The reader drags the scrollbar's thumb.
   dragging: boolean;
+  /// The reader is actively scrolling (defers downward reserve refinement until rest).
+  scrolling?: boolean;
   viewHeight: number;
   /// The content's height with no room above the rows, and how far the view's top lies under its top.
   content: number;
@@ -60,10 +62,25 @@ export type OlderRoomInput = {
 };
 
 /// The room above `input`'s rows, after the frame before held `previous`. Reads only.
+/// Loaded content shorter than one viewport (with no newer reserve below) makes `olderRoom`
+/// unreachable (`domMaxTop = olderRoom + content - viewHeight < olderRoom`), trapping the top of
+/// the viewport in a blank spacer. Drop the room so `footRoom` seats the short tail cleanly.
+function shortUnreachable(input: OlderRoomInput): boolean {
+  return input.loadsOlder && !input.loadsNewer && input.viewHeight > 0 && input.content < input.viewHeight;
+}
+
 export function olderRoom(previous: OlderRoom | undefined, input: OlderRoomInput): OlderRoom {
   const { rows, before } = input;
   const first = rows[0]?.id;
-  if (previous?.gone !== undefined && previous.gone === first && input.loadsOlder) return previous;
+  if (previous?.gone !== undefined && input.loadsOlder) {
+    if (previous.gone === first) return previous;
+    // A page landed above a `gone` first row: never violently re-seed from 0 to a huge reserve
+    // mid-scroll or while loaded content still qualifies to give the room up.
+    if (first !== undefined && !input.dragging && (input.scrolling || shortUnreachable(input) || givesRoom(input)))
+      return { room: 0, reserve: undefined, gone: first };
+  }
+  if (first !== undefined && !input.dragging && shortUnreachable(input))
+    return { room: 0, reserve: undefined, gone: first };
   let state = previous?.reserve;
   if (state && before) {
     // Another window of the chat (a rail jump): no row is the last frame's, the room is estimated anew.
@@ -83,16 +100,17 @@ export function olderRoom(previous: OlderRoom | undefined, input: OlderRoomInput
     promptCount: input.promptCount,
     rose: input.rose,
     dragging: input.dragging,
+    scrolling: input.scrolling,
   });
   const room = next.reserve;
-  if (first !== undefined && room > 0.5 && !input.dragging && givesRoom(input))
+  if (first !== undefined && room > 0.5 && !input.dragging && !input.scrolling && givesRoom(input))
     return { room: 0, reserve: undefined, gone: first };
   return { room, reserve: next.state };
 }
 
 /// Whether a view this near the top of rows this short gives the room up (the shipped list's `giveRoomNearTop`).
 function givesRoom(input: OlderRoomInput): boolean {
-  if (!input.loadsOlder || input.viewHeight <= 0) return false;
+  if (!input.loadsOlder || input.loadsNewer || input.viewHeight <= 0) return false;
   if (input.content >= input.viewHeight * OLDER_KEEP_ROOM_VIEWPORTS) return false;
   return input.under < input.viewHeight * OLDER_LATE_VIEWPORTS;
 }

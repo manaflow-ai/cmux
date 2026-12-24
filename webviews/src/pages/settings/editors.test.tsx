@@ -6,6 +6,8 @@ import { DENSITY_ROWS } from "./density";
 import { rowsByKey, type SchemaRow } from "./schema";
 import type { LooksRun } from "./ops";
 import { installDom } from "./testDom";
+import { queryTerms, rowMatches } from "./search";
+import { locale, setLocale, t } from "./strings";
 import { labsGateOf } from "./labsGates";
 import type { Rendered } from "./testing";
 
@@ -36,6 +38,10 @@ function editorProblem(row: SchemaRow, control: Element): string | null {
         return has("[data-transparency-picker]") ? null : "no transparency picker";
       return has("[role=switch]") ? null : "no switch";
     case "choice": {
+      if (row.key === "tabs.newTabTemplate")
+        return has('[data-work-style-picker] input[type="radio"]', 2) ? null : "no work style picker";
+      if (row.key === "app.appIcon")
+        return has('[data-app-icon-picker] input[type="radio"]', choices) ? null : "no icon picker";
       if (row.key === "appearance.accent") return has("[data-accent-swatches]") ? null : "no accent swatches";
       if (row.key === "appearance.mode") return has("[data-mode-select] select") ? null : "no mode menu";
       const unsetOption = row.default === null && row.key !== "appearance.backgroundBlur" ? 1 : 0;
@@ -101,7 +107,13 @@ describe("editors", () => {
   for (const category of shownCategories(true))
     test(`every schema row renders the editor for its kind: ${category.id}`, async () => {
       const failures: string[] = [];
-      page = await renderPage({ path: `/settings/${category.id}` });
+      // A card shown only while a setting has a value (Developer > Internal) is drawn with it set.
+      const shownWhen = Object.fromEntries(
+        (PHASE1_PAGES[category.id] ?? []).flatMap((section) =>
+          section.visibleWhen?.equals !== undefined ? [[section.visibleWhen.parent, section.visibleWhen.equals]] : [],
+        ),
+      );
+      page = await renderPage({ path: `/settings/${category.id}`, mock: { values: shownWhen } });
       const phase1 = PHASE1_PAGES[category.id];
       const phase1Cards = PHASE1_CARDS[category.id];
       const cards: readonly string[] = phase1Cards
@@ -206,6 +218,41 @@ describe("editors", () => {
       page = null;
       expect(failures).toEqual([]);
     });
+
+  test("Appearance lets a light interface keep a dark Dock icon", async () => {
+    page = await renderPage({ path: "/settings/appearance", mock: { values: { "appearance.mode": "light" } } });
+    const row = rowElement(page.container, "app.appIcon");
+    expect(row.textContent).toContain("Follow macOS or choose a fixed Dock icon.");
+    expect(row.closest("[data-group]")?.getAttribute("data-group")).toBe("appearance.theme");
+    const picker = row.querySelector('[data-app-icon-picker][role="radiogroup"]')!;
+    expect(row.querySelector("select")).toBeNull();
+    const icons = [...picker.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
+    expect(icons.map((icon) => icon.value)).toEqual([
+      "automatic",
+      "light",
+      "dark",
+      "mono",
+      "tinted",
+      "tintedDark",
+      "clear",
+      "clearDark",
+    ]);
+    const artwork = icons.map((icon) => [...icon.closest("label")!.querySelectorAll("img")].map((img) => img.src));
+    expect(artwork.map((images) => images.length)).toEqual([2, 1, 1, 1, 1, 1, 1, 1]);
+    expect(artwork[0]).toEqual([artwork[1]![0], artwork[2]![0]]);
+    expect(artwork.slice(1).every((images) => images[0])).toBe(true);
+    const selected = () => icons.filter((icon) => icon.checked).map((icon) => icon.value);
+    expect(selected()).toEqual(["automatic"]);
+    const changes: { key: string; value: string }[] = [];
+    for (const icon of [...icons.slice(1), icons[0]!]) {
+      const value = icon.value;
+      await click(icon);
+      changes.push({ key: "app.appIcon", value });
+      expect(ops(page.provider, "cmux.settings.set")).toEqual(changes);
+      expect(selected()).toEqual([value]);
+    }
+    expect(rowElement(page.container, "appearance.mode").querySelector("select")?.value).toBe("light");
+  });
 
   test("the window material is a material choice, never a radius slider", async () => {
     // Appearance draws the background rows in its picker.
@@ -364,9 +411,38 @@ describe("editors", () => {
     expect(row().querySelector("input.number")).toBeNull();
   });
 
-  // Lucas 2026-11-12: segments in a card read as "containers inside containers"; every choice is a
-  // menu, a short one too.
-  test("every choice row is a menu, a short one too", async () => {
+  test("search finds either Work style label in the current language", () => {
+    const row = rowsByKey.get("tabs.newTabTemplate")!;
+    const previous = locale();
+    try {
+      for (const language of ["fr", "km"]) {
+        setLocale(language);
+        expect(rowMatches(row, "terminal", queryTerms(t("settings.category.chat")))).toBe(true);
+        expect(rowMatches(row, "minimal", queryTerms(t("settings.section.terminal")))).toBe(true);
+      }
+    } finally {
+      setLocale(previous);
+    }
+  });
+
+  test("Work style thumbnails save Terminal or restore Chat", async () => {
+    const key = "tabs.newTabTemplate";
+    page = await renderPage({ path: "/settings/general" });
+    const row = rowElement(page.container, key);
+    const option = (value: string) => row.querySelector<HTMLInputElement>(`input[value="${value}"]`)!;
+    expect(option("minimal").checked).toBe(true);
+    await click(option("terminal"));
+    expect(option("terminal").checked).toBe(true);
+    expect(ops(page.provider, "cmux.settings.set")).toEqual([{ key, value: "terminal" }]);
+    row.focus();
+    await fire(row, "keydown", { key: "Enter" });
+    expect(document.activeElement).toBe(option("terminal"));
+    await click(option("minimal"));
+    expect(option("minimal").checked).toBe(true);
+    expect(ops(page.provider, "cmux.settings.reset")).toEqual([{ key }]);
+  });
+
+  test("ordinary choice rows use menus even for short lists", async () => {
     for (const key of ["app.quitBehavior", "diff.layout"]) {
       const choice = rowsByKey.get(key)!;
       page = await renderPage({ path: `/settings/${homes.get(choice.key)?.category ?? choice.section}` });

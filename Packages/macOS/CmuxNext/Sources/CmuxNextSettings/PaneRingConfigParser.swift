@@ -1,4 +1,4 @@
-public import CmuxNextDesign
+import CmuxNextDesign
 import CoreGraphics
 
 /// `focusRing.*` and `notifications.attention.*` in cmux.json. A bad value

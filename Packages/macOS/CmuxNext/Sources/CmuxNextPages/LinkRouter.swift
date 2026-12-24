@@ -61,7 +61,11 @@ public final class LinkRouter {
     public var recorded: [String] = []
     #endif
 
-    public init() {}
+    private let openSystemURL: (URL) -> Void
+
+    public init(openSystemURL: ((URL) -> Void)? = nil) {
+        self.openSystemURL = openSystemURL ?? { NSWorkspace.shared.openInBackground($0) }
+    }
 
     /// How a link was clicked (``open(_:otherTarget:explicit:background:source:)``'s arguments), kept
     /// for an app link whose open falls back to the link's web page.
@@ -84,6 +88,13 @@ public final class LinkRouter {
     /// Shift-Command on a click: open the link in the browser the setting does not pick.
     public static func isOtherTarget(_ flags: NSEvent.ModifierFlags) -> Bool {
         flags.intersection(.deviceIndependentFlagsMask).isSuperset(of: [.command, .shift])
+    }
+
+    /// A plain middle click (button 2) reads as Command, as Chrome reads it, so it opens the
+    /// link's tab in the background. Shift-middle keeps Shift without synthesizing Command, while
+    /// an explicitly held Command+Shift still selects the other browser.
+    public static func clickFlags(_ flags: NSEvent.ModifierFlags, button: Int) -> NSEvent.ModifierFlags {
+        button == 2 && !flags.contains(.shift) ? flags.union(.command) : flags
     }
 
     /// Command without Shift on a click: the link's tab opens in the background, as Chrome's
@@ -149,7 +160,7 @@ public final class LinkRouter {
         }
         if recordsInstead("system:" + url.absoluteString) { return }
         // Never the blocking open: a click handler may hold a renderer lock.
-        NSWorkspace.shared.openInBackground(url)
+        openSystemURL(url)
     }
 
     /// Opens a link a terminal program asked a browser for (`browser.open_link`) in cmux: in a cmux
@@ -161,10 +172,16 @@ public final class LinkRouter {
     /// browser profile (#29224). With no `terminal` the focused pane is meant.
     public func openTerminalLink(_ url: URL, terminal: String?, source: String?, explicit: Bool,
                                  background: Bool) -> LinkRouting.Target? {
-        if terminal != nil, source == nil, routing().browserEnabled, explicit || target(for: url) == .cmuxBrowser { return nil }
+        if terminal != nil, source == nil, opensInCmux(url, explicit: explicit) { return nil }
         guard explicit else { return open(url, otherTarget: false, explicit: false, background: background, source: source, program: true) ?? .cmuxBrowser }
         open(url, in: .cmuxBrowser, background: background, source: source, program: true)
         return routing().browserEnabled ? .cmuxBrowser : .system
+    }
+
+    /// Whether a terminal program's link opens in a cmux browser tab (``openTerminalLink``): the cmux browser is
+    /// on, and a rule or `target` names cmux (`explicit`) or the link rules send `url` there.
+    public func opensInCmux(_ url: URL, explicit: Bool) -> Bool {
+        routing().browserEnabled && (explicit || target(for: url) == .cmuxBrowser)
     }
 
     /// Opens `file` (or a web link) with the app at `app`.

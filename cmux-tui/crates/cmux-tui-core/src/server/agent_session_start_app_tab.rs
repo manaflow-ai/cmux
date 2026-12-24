@@ -10,6 +10,7 @@ use std::time::Instant;
 
 use serde_json::{Value, json};
 
+use super::super::agent_session_link::AcpmuxSocket;
 use super::super::{MessageWriter, Refusal, SurfaceId, ok, refuse, refuse_with_data};
 use super::{
     AgentSessionStarts, START_PATIENCE, StartParams, StartRefused, StartTimings,
@@ -18,6 +19,9 @@ use super::{
 };
 use crate::mux::Mux;
 use crate::state::conversation_tabs_store::{ConversationTabRecord, validate_harness};
+
+/// `_meta.acpmux` of a chat opened for the person (acpmux `session_new.rs` `OPENED_FOR_PERSON`).
+const OPENED_FOR_PERSON: &str = "openedForPerson";
 
 /// `install:` and a short id of the app's: what `app_host` may name (also on
 /// `agent-session-trust`, agent_session_trust.rs).
@@ -131,7 +135,7 @@ pub(super) fn start_app_tab(
     mux: &Arc<Mux>,
     client: u64,
     id: Option<Value>,
-    socket: std::path::PathBuf,
+    socket: AcpmuxSocket,
     mut params: StartParams,
     writer: &MessageWriter,
 ) -> bool {
@@ -164,6 +168,9 @@ pub(super) fn start_app_tab(
             Err((refusal, data)) => return refuse_or_data(writer, id, refusal, data),
         };
     params.cwd = Some(cwd);
+    // A paired phone's daemon lane only (the link names the phone to acpmux, which serves it by
+    // that phone's own Full access); never another machine's remote connection or a script's.
+    let phone = socket.names_phone();
     let Some(slot) = AgentSessionStarts::reserve(mux, params.surface) else {
         return refuse(writer, id, Refusal::Limit);
     };
@@ -175,7 +182,7 @@ pub(super) fn start_app_tab(
         .spawn(move || {
             let began = Instant::now();
             let mut timings = StartTimings::default();
-            let result = run(&worker_mux, client, &socket, &params, &app_host, &mut timings);
+            let result = run(&worker_mux, client, &socket, &params, &app_host, phone, &mut timings);
             drop(slot);
             timings.total = Some(ms_since(began));
             match result {
@@ -216,9 +223,10 @@ fn refuse_or_data(
 fn run(
     mux: &Arc<Mux>,
     client: u64,
-    socket: &Path,
+    socket: &AcpmuxSocket,
     params: &StartParams,
     app_host: &str,
+    phone: bool,
     timings: &mut StartTimings,
 ) -> Result<Value, (Refusal, Option<Value>)> {
     let began = Instant::now();
@@ -232,7 +240,7 @@ fn run(
     let (mut link, catalog) = ready_catalog(socket, link, cwd, params.harness.as_deref(), until)
         .map_err(|refusal| (refusal, None))?;
     let result = start_and_bind(
-        mux, client, socket, &mut link, &catalog, params, app_host, checks, until, timings,
+        mux, client, socket, &mut link, &catalog, params, app_host, phone, checks, until, timings,
     );
     link.close();
     result.map_err(|StartRefused(refusal, data)| (refusal, data))
@@ -242,11 +250,12 @@ fn run(
 fn start_and_bind(
     mux: &Arc<Mux>,
     client: u64,
-    socket: &Path,
+    socket: &AcpmuxSocket,
     link: &mut Arc<super::AcpmuxLink>,
     catalog: &Value,
     params: &StartParams,
     app_host: &str,
+    phone: bool,
     checks: Instant,
     until: Instant,
     timings: &mut StartTimings,
@@ -273,6 +282,12 @@ fn start_and_bind(
     }
     if let Some(workspace) = mux.surface_workspace_key(params.surface) {
         meta.insert("workspaceId".into(), json!(workspace));
+    }
+    // A paired phone's start is the person's chat, as the Mac pane's is: this unix socket proves no
+    // person to acpmux, so without it the chat was a script's (`not_person`), never took the warm
+    // agent the Mac keeps for its next chat (`hub/pool/spare.rs`) and started cold every time.
+    if phone {
+        meta.insert(OPENED_FOR_PERSON.into(), json!(true));
     }
     let new = json!({"cwd": cwd, "mcpServers": [], "_meta": {"acpmux": meta}});
     timings.checks = Some(ms_since(checks));

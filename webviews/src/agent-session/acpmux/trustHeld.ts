@@ -20,7 +20,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ComposerAttachment } from "./attachments";
 import type { SendGesture } from "./heldPrompt";
-import { attachedImages } from "./direct";
+import { attachedImages, queuedInlineParts } from "./direct";
+import { inlinePlainText, inlinePrompt } from "./inlinePrompt";
 import type { QueueEdit, QueuedPrompt } from "./model";
 import type { StartingSend } from "./startingSends";
 
@@ -60,10 +61,13 @@ export function whereHeldGoes(
   const composer: TrustHeldPrompt[] = [];
   const drafts = new Map<string, TrustHeldPrompt[]>();
   const later: TrustHeldPrompt[] = [];
-  for (const entry of entries) {
-    if (entry.chat !== undefined && (entry.chat !== shownChat || !composerShows))
-      drafts.set(entry.chat, [...(drafts.get(entry.chat) ?? []), entry]);
-    else if (composerShows && entry.chat === shownChat) composer.push(entry);
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i]!;
+    if (entry.chat !== undefined && (entry.chat !== shownChat || !composerShows)) {
+      const list = drafts.get(entry.chat);
+      if (list) list.push(entry);
+      else drafts.set(entry.chat, [entry]);
+    } else if (composerShows && entry.chat === shownChat) composer.push(entry);
     else later.push(entry);
   }
   return { composer, drafts, later };
@@ -86,12 +90,14 @@ export function heldQueueRows(
     .filter((entry) => sentIn(entry, chat, cwd))
     .map((entry) => {
       const images = attachedImages(entry.attachments);
+      const inlineParts = queuedInlineParts(entry.attachments, inlinePrompt(entry.text, entry.attachments)?.parts);
       return {
         id: entry.id,
-        prompt: entry.text,
+        prompt: inlinePlainText(entry.text, entry.attachments),
         held: true,
         ...(entry.waking ? { waking: true as const } : {}),
         ...(images.length ? { images } : {}),
+        ...(inlineParts?.length ? { inlineParts } : {}),
       };
     });
 }

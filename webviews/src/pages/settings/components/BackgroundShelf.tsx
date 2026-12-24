@@ -3,6 +3,7 @@
 // fused popover (`0px-split-lock` layout). Opening `View more` or any custom source locks
 // `Show less` and `[Upload | Link | Folder]` 0.0 px over the closed shelf footer and aligns
 // flush with the card's left and right edges.
+import { hasIntersectionObserver, observeElementIntersection } from "../../../ui/sharedIntersectionObserver";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "../../../ui/Button";
@@ -10,7 +11,8 @@ import { focusRoute } from "../../../ui/focusRoute";
 import { Input } from "../../../ui/Input";
 import { Select, type SelectOption } from "../../../ui/Select";
 import { Tooltip } from "../../../ui/Tooltip";
-import { useSettingsState, useStore } from "../context";
+import { useWindowColorScheme } from "../colorScheme";
+import { deepEqual, shallowEqual, useSettingsSelector, useStore } from "../context";
 import { Icon } from "../icons";
 import { rowsByKey } from "../schema";
 import { text } from "../strings";
@@ -25,7 +27,7 @@ import { BackdropLink } from "./BackdropLink";
 
 const BACKGROUND_KEY = "appearance.background";
 const BACKGROUND_OPACITY_KEY = "appearance.backgroundOpacity";
-const DEFAULT_WALLPAPER_OPACITY = 0.8;
+const DARK_WALLPAPER_OPACITY = 0.8;
 const LAST_WALLPAPER_OPACITY_STORAGE_KEY = "cmux.settings.lastWallpaperOpacity";
 const DESKTOP_ID = "desktop";
 const DAILY_ID = "daily";
@@ -204,7 +206,18 @@ function offsetTopWithin(el: HTMLElement, ancestor: HTMLElement): number {
 
 export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
   const store = useStore();
-  const state = useSettingsState();
+  const hostBackdrops = useSettingsSelector((state) => state.host?.backdrops ?? EMPTY_BACKDROPS, deepEqual);
+  const { current, currentOpacity, opacityCustomized, disabled } = useSettingsSelector((state) => {
+    const bgRow = state.rows.get(BACKGROUND_KEY);
+    const opacityRow = state.rows.get(BACKGROUND_OPACITY_KEY);
+    const rawOpacity = opacityRow?.value ?? state.host?.derived?.[BACKGROUND_OPACITY_KEY] ?? opacityRow?.default;
+    return {
+      current: ((bgRow?.value ?? bgRow?.default) as string | undefined) ?? "none",
+      currentOpacity: typeof rawOpacity === "number" && Number.isFinite(rawOpacity) ? rawOpacity : 1,
+      opacityCustomized: Boolean(opacityRow?.customized),
+      disabled: !state.connected || !state.readable,
+    };
+  }, shallowEqual);
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<PopoverTab>("gallery");
   const [collection, setCollection] = useState("all");
@@ -228,22 +241,16 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
-  const hostBackdrops = state.host?.backdrops ?? EMPTY_BACKDROPS;
   const hasHostBackdrops = hostBackdrops.length > 0;
-  const bgRow = state.rows.get(BACKGROUND_KEY);
-  const current = ((bgRow?.value ?? bgRow?.default) as string | undefined) ?? "none";
-  const opacityRow = state.rows.get(BACKGROUND_OPACITY_KEY);
-  const rawOpacity = opacityRow?.value ?? state.host?.derived?.[BACKGROUND_OPACITY_KEY] ?? opacityRow?.default;
-  const currentOpacity = typeof rawOpacity === "number" && Number.isFinite(rawOpacity) ? rawOpacity : 1;
   const lastWallpaperOpacityRef = useRef<number | null>(readLastWallpaperOpacity());
-  const disabled = !state.connected || !state.readable;
+  const windowColorScheme = useWindowColorScheme();
 
   useEffect(() => {
-    if (current !== "none" && currentOpacity > 0 && currentOpacity < 1) {
+    if (current !== "none" && opacityCustomized && currentOpacity > 0 && currentOpacity < 1) {
       lastWallpaperOpacityRef.current = currentOpacity;
       writeLastWallpaperOpacity(currentOpacity);
     }
-  }, [current, currentOpacity]);
+  }, [current, currentOpacity, opacityCustomized]);
 
   // Build normalized catalog from real host backdrops, falling back to schema choices in bare mock mode.
   const catalog = useMemo<BackdropChoice[]>(() => {
@@ -390,20 +397,18 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
   // Lazy load more tiles as the user scrolls inside the bounded popover grid.
   useEffect(() => {
     if (!open || (tab !== "gallery" && tab !== "live") || remainingCount === 0) return;
-    if (typeof IntersectionObserver === "undefined") return;
     const node = sentinelRef.current;
     const root = scrollRef.current;
-    if (!node) return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
+    if (!node || !hasIntersectionObserver(node)) return;
+    return observeElementIntersection(
+      node,
+      (entry) => {
+        if (entry.isIntersecting) {
           setVisibleCount((count) => Math.min(filteredItems.length, count + GALLERY_STEP));
         }
       },
       { root, rootMargin: "320px 0px" },
     );
-    observer.observe(node);
-    return () => observer.disconnect();
   }, [open, tab, remainingCount, visibleCount, filteredItems.length]);
 
   const activeLabel =
@@ -573,6 +578,16 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
     };
   }, [open, closePopover]);
 
+  const wallpaperOpacityToRestore = useCallback(
+    () =>
+      lastWallpaperOpacityRef.current ??
+      readLastWallpaperOpacity() ??
+      // When selecting art from None, the host clears the opaque override.
+      // Let the light theme's own tint show through on a fresh pick.
+      (windowColorScheme === "dark" ? DARK_WALLPAPER_OPACITY : null),
+    [windowColorScheme],
+  );
+
   const restoreOpacityIfOpaque = useCallback(async () => {
     const snap = store.getSnapshot();
     const bg =
@@ -583,9 +598,9 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
     const opRaw = opRow?.value ?? snap.host?.derived?.[BACKGROUND_OPACITY_KEY] ?? opRow?.default;
     const op = typeof opRaw === "number" && Number.isFinite(opRaw) ? opRaw : 1;
     if (op < 0.999) return;
-    const target = lastWallpaperOpacityRef.current ?? readLastWallpaperOpacity() ?? DEFAULT_WALLPAPER_OPACITY;
-    await store.set(BACKGROUND_OPACITY_KEY, target);
-  }, [store]);
+    const target = wallpaperOpacityToRestore();
+    if (target !== null) await store.set(BACKGROUND_OPACITY_KEY, target);
+  }, [store, wallpaperOpacityToRestore]);
 
   const choose = async (item: BackdropChoice) => {
     if (disabled) return;
@@ -601,7 +616,7 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
     const opRaw = opRow?.value ?? snap.host?.derived?.[BACKGROUND_OPACITY_KEY] ?? opRow?.default;
     const op = typeof opRaw === "number" && Number.isFinite(opRaw) ? opRaw : currentOpacity;
     if (item.id === "none") {
-      if (bg !== "none" && op > 0 && op < 1) {
+      if (bg !== "none" && opRow?.customized && op > 0 && op < 1) {
         lastWallpaperOpacityRef.current = op;
         writeLastWallpaperOpacity(op);
       }
@@ -609,14 +624,10 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
       if (op < 0.999) await store.set(BACKGROUND_OPACITY_KEY, 1);
       return;
     }
-    const wasOpaque = op >= 0.999;
-    await store.set(BACKGROUND_KEY, item.id);
-    if (wasOpaque) {
-      const target = lastWallpaperOpacityRef.current ?? readLastWallpaperOpacity() ?? DEFAULT_WALLPAPER_OPACITY;
-      await store.set(BACKGROUND_OPACITY_KEY, target);
-    } else {
-      await restoreOpacityIfOpaque();
-    }
+    const target = op >= 0.999 ? wallpaperOpacityToRestore() : null;
+    if (!(await store.set(BACKGROUND_KEY, item.id)).ok) return;
+    if (target !== null) await store.set(BACKGROUND_OPACITY_KEY, target);
+    else await restoreOpacityIfOpaque();
   };
 
   const runAction = async (fn: () => Promise<unknown>) => {

@@ -3,7 +3,9 @@
 # open, after Escape and a reopen, a second subagent and after a relaunch (Leo, 2026-12-08: "whats the deal with me not
 # being able to load in subagents in gui?" / "only parent chat"). Builds a tagged cmux-next app at this checkout (bench
 # configuration: the debug.* control methods kept), runs the proof, and with --before=SHA does the same for that commit
-# first (this checkout's proof for both), so one step shows before and after. Screenshots and JSON go to
+# first (this checkout's proof for both), so one step shows before and after. A reload build takes about 20 min on a
+# fleet mini, and the controller stops an exclusive step at 3x its class p90 (about 36 min): run --before as its own
+# step. Screenshots and JSON go to
 # artifacts/subagent-open-proof/ and artifacts/subagent-open-proof.tgz:
 # --after=SHA builds that commit instead of this checkout (a pull request's head, with this checkout's proof), so the
 # proof runs on a change before it lands:
@@ -13,6 +15,8 @@ set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 root="$(pwd)"
 . scripts/measure/remove-scratch.sh
+# shellcheck source=fetch-commit.sh
+. scripts/measure/fetch-commit.sh
 out="$(mktemp -d)"
 cleanup_out() {
   git -C "$root" worktree remove --force "$out/before" 2>/dev/null || true
@@ -49,7 +53,7 @@ mkdir -p artifacts/subagent-open-proof
 status=0
 if [[ -n "$before" ]]; then
   [[ "$before" =~ ^[0-9a-f]{40}$ ]] || { echo "subagent-open-proof: --before takes a full SHA" >&2; exit 2; }
-  git cat-file -e "$before^{commit}" 2>/dev/null || git fetch --quiet --recurse-submodules=no origin "$before"
+  measure_fetch_commit "$root" "$before" || { echo "subagent-open-proof: cannot fetch $before" >&2; exit 2; }
   git worktree add --detach "$out/before" "$before" >/dev/null
   before_app="$(build_app "$out/before" sapb)"
   CMUX_BENCH_LAUNCH=direct python3 scripts/cmux-next/subagent-open-proof.py --app "$before_app" --label before \
@@ -58,7 +62,7 @@ fi
 after_root="$root"
 if [[ -n "$after" ]]; then
   [[ "$after" =~ ^[0-9a-f]{40}$ ]] || { echo "subagent-open-proof: --after takes a full SHA" >&2; exit 2; }
-  git cat-file -e "$after^{commit}" 2>/dev/null || git fetch --quiet --recurse-submodules=no origin "$after"
+  measure_fetch_commit "$root" "$after" || { echo "subagent-open-proof: cannot fetch $after" >&2; exit 2; }
   git worktree add --detach "$out/after" "$after" >/dev/null
   after_root="$out/after"
 fi

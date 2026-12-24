@@ -27,14 +27,15 @@ import { MATCH_LIMIT, type FindRange, type FindTarget } from "./editorFind";
 import { DARK_THEME, LIGHT_THEME, SyntaxEngine, editorThemes } from "./syntax";
 import { analyzeText, LineEndings, lineEndingLabel } from "./textCodec";
 import {
-  MONACO_THEME_VARIABLES,
   isLargeFile,
   modelOptions,
   monacoOptions,
+  resolveEditorChromeColors,
   settingsForLanguage,
   type EditorSettings,
 } from "./settings";
-import { cssColorToHex } from "./colors";
+import { DEFAULT_OPAQUE_DARK_HEX, DEFAULT_OPAQUE_LIGHT_HEX, cssColorToHex } from "./colors";
+import { installStickyScrollClip } from "./stickyScrollClip";
 import type { VimHandle } from "./vimMode";
 import { markScrolling, onScrollerStyleChange, scrollerStyle } from "../../scrollers";
 
@@ -126,11 +127,12 @@ const LINE_COMMENT: Record<string, string> = {
   viml: '"',
 };
 
-const canonicalId = new Map<string, string>();
-for (const info of bundledLanguagesInfo) {
-  canonicalId.set(info.id, info.id);
-  for (const alias of info.aliases ?? []) canonicalId.set(alias, info.id);
-}
+const canonicalId: ReadonlyMap<string, string> = new Map(
+  bundledLanguagesInfo.flatMap((info) => [
+    [info.id, info.id] as const,
+    ...(info.aliases ?? []).map((alias) => [alias, info.id] as const),
+  ]),
+);
 
 async function languageConfiguration(id: string): Promise<monaco.languages.LanguageConfiguration> {
   const canonical = canonicalId.get(id) ?? id;
@@ -341,6 +343,9 @@ export class MonacoView implements CodeView {
       theme: this.themeName(),
     } as monaco.editor.IStandaloneEditorConstructionOptions);
     this.disposables.push(
+      // Hide scrolled lines and gutter numbers behind the sticky header via clip-path instead of
+      // painting an opaque slab, so wallpaper/glass backdrops stay seamless through sticky scroll.
+      { dispose: installStickyScrollClip(this.editor.getContainerDomNode()) },
       monaco.editor.registerLinkOpener({
         open: (uri) => {
           this.callbacks.openLink(uri.toString(true));
@@ -528,13 +533,15 @@ export class MonacoView implements CodeView {
    * `--cmux-editor-*` properties (so theme.css changes the editor too). Token rules come from Shiki.
    */
   private defineChromeThemes(): void {
-    const chrome: Record<string, string> = {};
     const style = getComputedStyle(this.container);
-    for (const [variable, keys] of MONACO_THEME_VARIABLES) {
-      const color = cssColorToHex(style.getPropertyValue(variable), this.container);
-      if (color) for (const key of keys) chrome[key] = color;
-    }
-    this.chrome = chrome;
+    const dark = this.themeName() === DARK_THEME;
+    const fallbackSurface =
+      cssColorToHex("var(--cmux-surface-solid, var(--cmux-app-content, Canvas))", this.container) ??
+      (dark ? DEFAULT_OPAQUE_DARK_HEX : DEFAULT_OPAQUE_LIGHT_HEX);
+    this.chrome = resolveEditorChromeColors(
+      (variable) => cssColorToHex(style.getPropertyValue(variable), this.container),
+      fallbackSurface,
+    );
   }
   private chrome: Record<string, string> = {};
 
@@ -644,7 +651,7 @@ export class MonacoView implements CodeView {
   /** The look changed: options, theme, languages. */
   setLook(look: ViewLook): void {
     const themesKey = editorThemesKey(look);
-    const languagesChanged = JSON.stringify(look.languages ?? null) !== JSON.stringify(this.look.languages ?? null);
+    const languagesChanged = !sameJsonValue(look.languages ?? null, this.look.languages ?? null);
     this.look = look;
     if (languagesChanged) this.syntax.installLanguages(look.languages);
     this.editor.updateOptions(this.editorOptions());
@@ -860,4 +867,95 @@ const TOGGLE_WORD_WRAP = "editor.action.toggleWordWrap";
 /// and the host's terminal theme (literal colors in Monaco, so a palette change rebuilds them).
 function editorThemesKey(look: ViewLook): string {
   return JSON.stringify([look.syntaxTheme ?? null, look.appearance ?? null, hostTerminalTheme()]);
+}
+
+function isOmittedJsonProp(value: unknown): boolean {
+  return value === undefined || typeof value === "function" || typeof value === "symbol";
+}
+
+function normalizeJsonValue(value: unknown, key: string): unknown {
+  if (value === null) return null;
+  const t = typeof value;
+  if (t !== "object" && t !== "bigint") return value;
+  let current = value;
+  const toJSON = (current as { toJSON?: unknown }).toJSON;
+  if (typeof toJSON === "function") current = toJSON.call(current, key);
+  if (typeof current === "object" && current !== null) {
+    if (current instanceof Number) return Number(current);
+    if (current instanceof String) return String(current);
+    if (current instanceof Boolean) return current.valueOf();
+  }
+  return current;
+}
+
+function sameNormalizedJsonValue(a: unknown, b: unknown, inArray: boolean): boolean {
+  if (typeof a === "bigint" || typeof b === "bigint") {
+    throw new TypeError("Do not know how to serialize a BigInt");
+  }
+  if (a === b) return true;
+  if (!inArray && (isOmittedJsonProp(a) || isOmittedJsonProp(b))) {
+    return isOmittedJsonProp(a) && isOmittedJsonProp(b);
+  }
+  const aNullish = a === null || (typeof a === "number" && !Number.isFinite(a)) || (inArray && isOmittedJsonProp(a));
+  const bNullish = b === null || (typeof b === "number" && !Number.isFinite(b)) || (inArray && isOmittedJsonProp(b));
+  if (aNullish || bNullish) return aNullish && bNullish;
+  if (typeof a !== "object" || typeof b !== "object") return false;
+  const aIsArr = Array.isArray(a);
+  if (aIsArr !== Array.isArray(b)) return false;
+  if (aIsArr) {
+    const arrA = a as readonly unknown[];
+    const arrB = b as readonly unknown[];
+    if (arrA.length !== arrB.length) return false;
+    for (let i = 0; i < arrA.length; i += 1) {
+      const rawA = arrA[i];
+      const rawB = arrB[i];
+      if (rawA === rawB && (rawA === null || (typeof rawA !== "object" && typeof rawA !== "bigint"))) continue;
+      if (!sameNormalizedJsonValue(normalizeJsonValue(rawA, String(i)), normalizeJsonValue(rawB, String(i)), true)) {
+        return false;
+      }
+    }
+    return true;
+  }
+  const objA = a as Record<string, unknown>;
+  const objB = b as Record<string, unknown>;
+  let aCount = 0;
+  for (const key in objA) {
+    if (!Object.hasOwn(objA, key)) continue;
+    const rawA = objA[key];
+    const tA = typeof rawA;
+    if (rawA === null || tA === "string" || tA === "number" || tA === "boolean") {
+      aCount += 1;
+      if (!Object.hasOwn(objB, key)) return false;
+      const rawB = objB[key];
+      if (rawA === rawB) continue;
+      const vb = normalizeJsonValue(rawB, key);
+      if (isOmittedJsonProp(vb) || !sameNormalizedJsonValue(rawA, vb, false)) return false;
+      continue;
+    }
+    const va = normalizeJsonValue(rawA, key);
+    if (isOmittedJsonProp(va)) continue;
+    aCount += 1;
+    if (!Object.hasOwn(objB, key)) return false;
+    const vb = normalizeJsonValue(objB[key], key);
+    if (isOmittedJsonProp(vb) || !sameNormalizedJsonValue(va, vb, false)) return false;
+  }
+  let bCount = 0;
+  for (const key in objB) {
+    if (!Object.hasOwn(objB, key)) continue;
+    const rawB = objB[key];
+    const tB = typeof rawB;
+    if (rawB === null || tB === "string" || tB === "number" || tB === "boolean") {
+      bCount += 1;
+    } else {
+      const vb = normalizeJsonValue(rawB, key);
+      if (typeof vb === "bigint") throw new TypeError("Do not know how to serialize a BigInt");
+      if (!isOmittedJsonProp(vb)) bCount += 1;
+    }
+  }
+  return aCount === bCount;
+}
+
+function sameJsonValue(a: unknown, b: unknown, key = "", inArray = false): boolean {
+  if (a === b && (a === null || (typeof a !== "object" && typeof a !== "bigint"))) return true;
+  return sameNormalizedJsonValue(normalizeJsonValue(a, key), normalizeJsonValue(b, key), inArray);
 }

@@ -46,6 +46,13 @@ test("the web page draws every row on the page the schema layout homes it on", (
   expect(drift).toEqual([]);
 });
 
+test("helper source trust is visible under Privacy and Security without developer mode", () => {
+  const helpers = PHASE1_LAYOUT.pages.privacy?.sections.find((section) => section.id === "helpers");
+  expect(helpers?.visibleWhen).toBeUndefined();
+  expect(helpers?.rows.map((row) => row.key)).toContain("helpers.allowedSources");
+  expect(homes.get("helpers.allowedSources")?.category).toBe("privacy");
+});
+
 // User 2026-12-08: "move Borders to the Panes and Splits area at the bottom".
 test("Borders is the last row of Panes and Splits on Tabs and Panes", () => {
   expect(homes.get("appearance.borders")?.category).toBe("tabs");
@@ -124,7 +131,6 @@ test("the categories are the approved ones, in order", () => {
     "privacy",
     "advanced",
     "experimental",
-    "development",
   ]);
 });
 
@@ -138,21 +144,20 @@ test("Mobile opens its own page, and old Server links open Devices", () => {
   expect(categoryOf("server")).toBe("devices");
 });
 
-test("a route to the Development category opens the default category outside DEV builds", () => {
-  expect(shownSection("development", false)).toBe(defaultCategory);
-  expect(shownSection("development", true)).toBe("development");
+test('the Development page is cut: its links and rows open Developer (Leo 2026-12-08: "agree development/developer")', () => {
+  expect(categoryOf("development")).toBe("developer");
   expect(shownSection("advanced", false)).toBe("advanced");
-  // The relay key's own focus link lands in Development, which a non-DEV build does not show.
-  expect(shownSection(parseLocation("/settings/development?focus=macScreen.debug.relayOnly").section, false)).toBe(
-    defaultCategory,
-  );
-});
-
-test("the Development category shows only in DEV builds", () => {
+  expect(homes.get("macScreen.debug.relayOnly")?.category).toBe("developer");
+  expect(homes.get("deviceHub.url")?.category).toBe("developer");
+  expect(homes.get("app.internalDeveloperMode")?.category).toBe("developer");
   const ids = (devBuild: boolean) => shownCategories(devBuild).map((category) => category.id);
   expect(ids(false)).not.toContain("development");
-  expect(ids(true)).toContain("development");
-  expect(categories.filter((category) => category.devOnly).map((category) => category.id)).toEqual(["development"]);
+  expect(ids(true)).not.toContain("development");
+  expect(categories.filter((category) => category.devOnly).map((category) => category.id)).toEqual([]);
+});
+
+test('Show Feature Tips lives on General, not Updates (Leo 2026-12-08: "agreed updates")', () => {
+  expect(homes.get("updates.showFeatureTips")?.category).toBe("general");
 });
 
 test("the Customize category is hidden from Settings navigation and redirects to General", () => {

@@ -52,8 +52,8 @@
 use super::move_end::{MoveEnd, Reach};
 use super::*;
 use crate::cli::session_move_carry::{self as carry, Carry};
-use crate::cli::session_move_plan::{self as plan, Checkout, Folder};
 use crate::placement::move_targets::ranked;
+use crate::session_move_plan::{self as plan, Checkout, Folder};
 use crate::ssh_forward::Forward;
 #[cfg(test)]
 use crate::ssh_forward::forward_argv;
@@ -112,7 +112,7 @@ use steps::move_steps;
 mod target_ask;
 
 /// `--timeout`'s default: the longest an `--after-turn` move waits for the running turn.
-pub(crate) const DEFAULT_TURN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
+pub(crate) use crate::mesh_control::DEFAULT_TURN_TIMEOUT;
 
 /// How often a move that waits on something says what (`waiting`).
 const PROGRESS_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
@@ -201,8 +201,9 @@ fn after_turn_failed(name: &str, bound: std::time::Duration) -> String {
 /// target (`await_arrival`), and how often it asks. The row is there within a poll or two of
 /// the commit while the link is up; the bound is for a link on its way back (connecting,
 /// reconnecting, degraded). A link that is offline (never reached and its attempts failed,
-/// removed, or its token refused) ends the wait at once (`link_gone`): no row comes from it
-/// within the bound, and waiting it out cost every such move the whole 5 s.
+/// removed, or its token refused) or idle (no link open, and the wait's own reads are lists,
+/// which never dial one, `peer_demand_wait.rs`) ends the wait at once (`link_gone`): no row
+/// comes from it within the bound, and waiting it out cost every such move the whole 5 s.
 const ARRIVAL_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 const ARRIVAL_POLL: std::time::Duration = std::time::Duration::from_millis(50);
 
@@ -242,8 +243,9 @@ fn arrived(reply: &Value, id: &str) -> Result<(), String> {
 }
 
 /// Why the peer `name` in a `_acpmux/peers` answer will not list a moved chat within the
-/// arrival bound: its link is offline (never reached and its attempts failed, or removed), or
-/// a person must act (its token refused, the peer too old). None while it is up or on its way.
+/// arrival bound: its link is offline (never reached and its attempts failed, or removed), idle
+/// (nothing opened it; this wait only lists, and a list never dials), or a person must act (its
+/// token refused, the peer too old). None while it is up or on its way.
 fn link_gone(peers: &Value, name: &str) -> Option<String> {
     let peer = peers
         .get("peers")
@@ -251,7 +253,7 @@ fn link_gone(peers: &Value, name: &str) -> Option<String> {
         .iter()
         .find(|p| p.get("name").and_then(Value::as_str) == Some(name))?;
     let link = peer.get("link").or_else(|| peer.get("state")).and_then(Value::as_str)?;
-    if !matches!(link, "offline" | "authFailed" | "updateRequired") {
+    if !matches!(link, "offline" | "idle" | "authFailed" | "updateRequired") {
         return None;
     }
     Some(match peer.get("error").and_then(Value::as_str) {
@@ -450,15 +452,16 @@ pub(super) async fn run(mut args: MoveArgs, json_out: bool) -> Result<()> {
     super::move_end::reclaim_dead_moves(&super::move_end::journal_dir()).await;
     let peers = local.request("_acpmux/peers", json!({})).await?;
     let here = crate::pairing::machine_name();
-    // `--from MACHINE` of a machine this one reaches only through the team hub: its chats move
-    // as `MACHINE/ID` does, asked of the machine that holds them (`hub::ask_holder`).
+    // `--from MACHINE` of a machine reached only through the team hub: its chats move as
+    // `MACHINE/ID` does, asked of its holder (`hub::ask_holder`), resolved once (`hub::holder`).
+    let mut resolved = None;
     if let Some(from) = args.from.clone()
         && !args.all_idle
         && !names_here(&from, &here)
         && peer_ssh(&peers, &from).is_none()
-        && hub::resolve(&local, &from).await.is_ok()
+        && let Ok(machine) = hub::resolve(&local, &from).await
     {
-        from_hub_machine(&mut args, &from);
+        resolved = Some(from_hub_machine(&mut args, from, machine));
     }
     // `--from`: the chats' daemon is the peer's, reached through a forward of its local socket.
     let (mut src, source, home, _src_forward) = match &args.from {
@@ -485,14 +488,14 @@ pub(super) async fn run(mut args: MoveArgs, json_out: bool) -> Result<()> {
             (client, source, PathBuf::from(&about.home), Some(forward))
         }
     };
-    let ids = if args.all_idle { idle_chats(&src).await? } else { args.sessions.clone() };
+    let ids = if args.all_idle { idle_chats(&src).await? } else { target_ask::own(&args.sessions) };
     if ids.is_empty() {
-        bail!("no chat to move: name one or more, or pass --all-idle");
+        bail!("no chat to move: name one or more, run inside a chat, or pass --all-idle");
     }
     let mut holders = Vec::with_capacity(ids.len());
     for key in &ids {
         holders.push(if matches!(source, Source::Here) && !args.all_idle {
-            hub::holder(&local, key, &here, &peers).await?
+            hub::holder(&local, key, &here, &peers, resolved.as_ref()).await?
         } else {
             None
         });
@@ -531,6 +534,7 @@ pub(super) async fn run(mut args: MoveArgs, json_out: bool) -> Result<()> {
             Source::Peer { .. } if names_here(&args.host, &here) => Some(Target {
                 name: here.clone(),
                 ssh: String::new(),
+                vm_boundary: false,
                 probed: Some(local_daemon()?),
             }),
             _ => None,
@@ -556,7 +560,7 @@ pub(super) async fn run(mut args: MoveArgs, json_out: bool) -> Result<()> {
         } else if let Some(target) = &hub_target {
             // Always this machine's daemon (`hub_target` needs `Source::Here`): a restart of
             // it is dialed again, and the chats after it move on the next one.
-            let redial = crate::cli::output::reconnect_after_update;
+            let redial = crate::output::reconnect_after_update;
             let row = hub::one_across_restart(&mut src, key, &args, &home, target, redial).await;
             local = src.clone();
             row
@@ -614,7 +618,7 @@ pub(super) async fn run(mut args: MoveArgs, json_out: bool) -> Result<()> {
 /// The error a move ends with when any chat did not move: each such chat and why, in its message
 /// (text output) and as `data.failed` (`--json`'s error envelope), so a caller that reads only the
 /// last line still learns the reason. A move once ended with only "1 of 1 chats did not move".
-fn not_moved(outcomes: &[Outcome]) -> Option<crate::cli::errors::AppError> {
+fn not_moved(outcomes: &[Outcome]) -> Option<crate::errors::AppError> {
     let failed: Vec<&Outcome> = outcomes.iter().filter(|o| o.error.is_some()).collect();
     if failed.is_empty() {
         return None;
@@ -639,9 +643,9 @@ fn not_moved(outcomes: &[Outcome]) -> Option<crate::cli::errors::AppError> {
         if incomplete { "have incomplete moves" } else { "did not move" },
         reasons.join("; ")
     );
-    let code = crate::cli::errors::Code::Runtime;
+    let code = crate::errors::Code::Runtime;
     Some(
-        crate::cli::errors::AppError::new(
+        crate::errors::AppError::new(
             code,
             if incomplete { "move_incomplete" } else { "not_moved" },
             message,
@@ -908,7 +912,7 @@ pub(crate) fn parse_checkout(stdout: &str) -> Result<Option<Checkout>> {
     let top = top.ok_or_else(|| anyhow!("the source answered no checkout folder"))?;
     let text = top.to_string_lossy();
     if !(text.starts_with('/')
-        && crate::cli::hosts::plain_path(&text)
+        && crate::hosts::plain_path(&text)
         && !text.split('/').any(|c| c == ".."))
     {
         bail!("the source's checkout folder is not a plain path");
@@ -933,8 +937,8 @@ fn snapshot_ref() -> String {
 /// The git checkout `cwd` is in on the ssh host `ssh`, if any.
 fn checkout_on(ssh: &str, cwd: &Path) -> Result<Option<Checkout>> {
     let input = format!("{}\n", cwd.display());
-    let out = crate::cli::hosts::Remote::exec(
-        &crate::cli::hosts::SshRemote(ssh),
+    let out = crate::hosts::Remote::exec(
+        &crate::hosts::SshRemote(ssh),
         CHECKOUT_SCRIPT,
         Some(input.as_bytes()),
     )?;
@@ -986,8 +990,8 @@ fn drop_ref(top: &Path, dest: &str, lane: Option<&str>) {
 /// [`drop_ref`] on the ssh host `ssh`.
 fn drop_ref_on(ssh: &str, top: &Path, dest: &str, lane: Option<&str>) {
     let input = script_input(top, dest, lane);
-    let _ = crate::cli::hosts::Remote::exec(
-        &crate::cli::hosts::SshRemote(ssh),
+    let _ = crate::hosts::Remote::exec(
+        &crate::hosts::SshRemote(ssh),
         DROP_REF_SCRIPT,
         Some(input.as_bytes()),
     );
@@ -997,8 +1001,8 @@ fn drop_ref_on(ssh: &str, top: &Path, dest: &str, lane: Option<&str>) {
 fn push_branch_on(ssh: &str, top: &Path, dest: &str, lane: Option<&str>) -> Result<String> {
     let branch = dest.strip_prefix("refs/heads/").unwrap_or(dest);
     let input = script_input(top, dest, lane);
-    let out = crate::cli::hosts::Remote::exec(
-        &crate::cli::hosts::SshRemote(ssh),
+    let out = crate::hosts::Remote::exec(
+        &crate::hosts::SshRemote(ssh),
         PUSH_SCRIPT,
         Some(input.as_bytes()),
     )?;
@@ -1017,8 +1021,8 @@ fn apply_carry(host: &str, there: &str, carry: &Carry) -> Result<()> {
     let out = if host.is_empty() {
         run_here(carry::APPLY_SCRIPT, &input)?
     } else {
-        crate::cli::hosts::Remote::exec(
-            &crate::cli::hosts::SshRemote(host),
+        crate::hosts::Remote::exec(
+            &crate::hosts::SshRemote(host),
             carry::APPLY_SCRIPT,
             Some(&input),
         )?
@@ -1039,7 +1043,7 @@ cd -- "$top" || exit 2
 git rev-parse --verify -q HEAD || { echo "it has no commit to carry" >&2; exit 3; }
 s=$(mktemp -d) || exit 2
 trap 'rm -rf -- "$s"' EXIT
-git bundle create "$s/b" --branches --tags 2>"$s/err" || { cat -- "$s/err" >&2; exit 3; }
+git bundle create "$s/b" HEAD --branches --tags 2>"$s/err" || { cat -- "$s/err" >&2; exit 3; }
 base64 <"$s/b" | tr -d '\n'
 echo"#;
 
@@ -1049,7 +1053,7 @@ echo"#;
 /// new one beside it (never into anything already there). Prints the chat's folder.
 pub(crate) const UNBUNDLE_SCRIPT: &str = r#"read -r d || exit 2; read -r branch || exit 2; read -r at || exit 2; read -r sub
 case "$d" in /*) ;; *) exit 2;; esac
-case "$branch" in ""|-*) exit 2;; esac
+case "$branch" in -*) exit 2;; esac
 if [ -e "$d" ] && [ -n "$(ls -A -- "$d" 2>/dev/null)" ]; then
   d=$(mktemp -d "$d.moved.XXXXXX") || exit 1
 else
@@ -1059,9 +1063,9 @@ b=$(mktemp) || exit 1
 trap 'rm -f -- "$b"' EXIT
 cat >"$b" || exit 1
 git init -q -- "$d" >/dev/null || exit 1
-git -C "$d" symbolic-ref HEAD "refs/heads/$branch" || exit 1
 git -C "$d" fetch -q --update-head-ok "$b" '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*' || exit 1
-git -C "$d" reset -q --hard || exit 1
+if [ -n "$branch" ]; then git -C "$d" symbolic-ref HEAD "refs/heads/$branch" && git -C "$d" reset -q --hard || exit 1
+else git -C "$d" fetch -q "$b" HEAD && git -C "$d" -c advice.detachedHead=false checkout -q --detach "$at" || exit 1; fi
 head=$(git -C "$d" rev-parse HEAD) || exit 1
 if [ "$head" != "$at" ]; then echo "the new repository is at $head, not $at" >&2; exit 4; fi
 if [ -n "$sub" ]; then mkdir -p -- "$d/$sub" || exit 1; fi
@@ -1073,8 +1077,8 @@ fn read_bundle(ssh: Option<&str>, top: &Path) -> Result<(String, Vec<u8>)> {
     let input = format!("{}\n", top.display());
     let out = match ssh {
         None => run_here(BUNDLE_SCRIPT, input.as_bytes())?,
-        Some(ssh) => crate::cli::hosts::Remote::exec(
-            &crate::cli::hosts::SshRemote(ssh),
+        Some(ssh) => crate::hosts::Remote::exec(
+            &crate::hosts::SshRemote(ssh),
             BUNDLE_SCRIPT,
             Some(input.as_bytes()),
         )?,
@@ -1083,7 +1087,7 @@ fn read_bundle(ssh: Option<&str>, top: &Path) -> Result<(String, Vec<u8>)> {
 }
 
 /// [`BUNDLE_SCRIPT`]'s answer: HEAD, then the bundle in base64.
-fn parse_bundle(out: &crate::cli::hosts::RemoteOut) -> Result<(String, Vec<u8>)> {
+fn parse_bundle(out: &crate::hosts::RemoteOut) -> Result<(String, Vec<u8>)> {
     use base64::Engine as _;
     if !out.ok {
         let last = out.stderr.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("").trim();
@@ -1118,8 +1122,8 @@ fn unbundle_folder(
         run_here(UNBUNDLE_SCRIPT, &input)?
     } else {
         progress::begin("the checkout's bundle", input.len() as u64);
-        let out = crate::cli::hosts::Remote::exec(
-            &crate::cli::hosts::SshRemote(host),
+        let out = crate::hosts::Remote::exec(
+            &crate::hosts::SshRemote(host),
             UNBUNDLE_SCRIPT,
             Some(&input),
         );
@@ -1131,7 +1135,7 @@ fn unbundle_folder(
         return Err(folder_failure(host, &out));
     }
     let path = out.stdout.lines().last().unwrap_or_default().trim().to_owned();
-    if !(path.starts_with('/') && crate::cli::hosts::plain_path(&path)) {
+    if !(path.starts_with('/') && crate::hosts::plain_path(&path)) {
         bail!("{host} answered no plain folder path for the chat");
     }
     Ok(path)
@@ -1270,7 +1274,7 @@ fn parse_about(stdout: &str) -> Result<RemoteDaemon> {
         serde_json::from_str(lines.next().unwrap_or_default()).unwrap_or(Value::Null);
     // The daemon says where it listens: a socket path is never guessed (per-build state roots).
     let socket = status.get("socket").and_then(Value::as_str).unwrap_or_default().to_owned();
-    let plain = |p: &str| p.starts_with('/') && crate::cli::hosts::plain_path(p);
+    let plain = |p: &str| p.starts_with('/') && crate::hosts::plain_path(p);
     if !plain(&home) {
         bail!("the target's home is not a plain absolute path");
     }
@@ -1357,11 +1361,7 @@ fn prepare_folder(host: &str, folder: &Folder, at: Option<(&str, &str)>) -> Resu
     let out = if host.is_empty() {
         run_here(script, input.as_bytes())?
     } else {
-        crate::cli::hosts::Remote::exec(
-            &crate::cli::hosts::SshRemote(host),
-            script,
-            Some(input.as_bytes()),
-        )?
+        crate::hosts::Remote::exec(&crate::hosts::SshRemote(host), script, Some(input.as_bytes()))?
     };
     let host = if host.is_empty() { "this machine" } else { host };
     if !out.ok {
@@ -1371,7 +1371,7 @@ fn prepare_folder(host: &str, folder: &Folder, at: Option<(&str, &str)>) -> Resu
         eprintln!("move: {host}: {}", note.trim());
     }
     let path = out.stdout.lines().last().unwrap_or_default().trim().to_owned();
-    if !(path.starts_with('/') && crate::cli::hosts::plain_path(&path)) {
+    if !(path.starts_with('/') && crate::hosts::plain_path(&path)) {
         bail!("{host} answered no plain folder path for the chat");
     }
     Ok(path)
@@ -1386,7 +1386,7 @@ pub(crate) fn prepare_folder_here(folder: &Folder) -> Result<String> {
 /// Explain a remote folder command failure without dropping the only useful diagnostic. SSH
 /// wrappers occasionally leave stderr empty while the script writes its reason to stdout, and a
 /// quiet non-zero exit must still be distinguishable from a successful empty answer.
-fn folder_failure(host: &str, out: &crate::cli::hosts::RemoteOut) -> anyhow::Error {
+fn folder_failure(host: &str, out: &crate::hosts::RemoteOut) -> anyhow::Error {
     let detail = out
         .stderr
         .lines()
@@ -1399,7 +1399,7 @@ fn folder_failure(host: &str, out: &crate::cli::hosts::RemoteOut) -> anyhow::Err
 }
 
 /// Runs one of the fixed scripts on this machine, `input` on its stdin.
-fn run_here(script: &str, input: &[u8]) -> Result<crate::cli::hosts::RemoteOut> {
+fn run_here(script: &str, input: &[u8]) -> Result<crate::hosts::RemoteOut> {
     use std::io::Write as _;
     let mut child = StdCommand::new("/bin/sh")
         .arg("-c")
@@ -1413,7 +1413,7 @@ fn run_here(script: &str, input: &[u8]) -> Result<crate::cli::hosts::RemoteOut> 
         stdin.write_all(input)?;
     }
     let out = child.wait_with_output()?;
-    Ok(crate::cli::hosts::RemoteOut {
+    Ok(crate::hosts::RemoteOut {
         ok: out.status.success(),
         stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
         stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
@@ -1422,10 +1422,11 @@ fn run_here(script: &str, input: &[u8]) -> Result<crate::cli::hosts::RemoteOut> 
 
 /// A chosen target: its peer name and ssh destination, and its discovery answer when the
 /// pick already asked (`auto` asks each host it tries).
-#[derive(Clone)]
+#[derive(Clone, Default)]
 struct Target {
     name: String,
     ssh: String,
+    vm_boundary: bool,
     probed: Option<RemoteDaemon>,
 }
 
@@ -1438,11 +1439,8 @@ impl Target {
 
 /// Asks the ssh host `ssh` for [`RemoteDaemon`] over a fresh ssh, the way the move reaches it.
 fn about(ssh: &str) -> Result<RemoteDaemon> {
-    let out = crate::cli::hosts::Remote::exec(
-        &crate::cli::hosts::SshRemote(ssh),
-        &peer::about_script(ssh)?,
-        None,
-    )?;
+    let out =
+        crate::hosts::Remote::exec(&crate::hosts::SshRemote(ssh), &peer::about_script(ssh)?, None)?;
     if !out.ok {
         let why = out.stderr.lines().filter(|l| !l.trim().is_empty()).collect::<Vec<_>>();
         bail!("ssh to {ssh} failed: {}", why.join("; ").trim());
@@ -1454,7 +1452,7 @@ fn about(ssh: &str) -> Result<RemoteDaemon> {
 /// host per checkout, spread by the chats this run placed.
 struct Targets {
     named: Option<String>,
-    peers: Vec<(String, String)>,
+    peers: Vec<(String, String, bool)>,
     by_group: HashMap<PathBuf, Target>,
     placed: HashMap<String, f64>,
     /// Hosts `auto` found it could not reach in this run, and why: not asked again.
@@ -1473,19 +1471,7 @@ impl Targets {
     /// [`Targets::new`]; `here` is this machine as the named target (`--machine local` on a move
     /// `--from` another machine).
     fn with_here(host: &str, peers: &Value, here: Option<Target>) -> Result<Self> {
-        let peers: Vec<(String, String)> = peers
-            .get("peers")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(|p| {
-                let name = p.get("name").and_then(Value::as_str)?;
-                let url = p.get("url").and_then(Value::as_str)?;
-                let t = crate::peer::ssh_target(url).ok()?;
-                // The daemon's own socket is reached as the ssh login, not another user.
-                Some((name.to_owned(), t.destination))
-            })
-            .collect();
+        let peers = steps::parse_peer_targets(peers);
         if let Some(t) = here {
             return Ok(Self {
                 named: Some(t.name.clone()),
@@ -1499,7 +1485,7 @@ impl Targets {
         }
         let named = (host != "auto").then(|| host.to_owned());
         if let Some(n) = &named
-            && !peers.iter().any(|(p, _)| p.eq_ignore_ascii_case(n))
+            && !peers.iter().any(|(p, _, _)| p.eq_ignore_ascii_case(n))
         {
             bail!("{n} is not an ssh peer of this daemon (`acpmux machine ls`)");
         }
@@ -1523,21 +1509,19 @@ impl Targets {
             identity(registry, peer) == source_id || endpoint.eq_ignore_ascii_case(ssh)
         };
         if let Some(named) = &self.named
-            && self.peers.iter().any(|(peer, endpoint)| {
+            && self.peers.iter().any(|(peer, endpoint, _)| {
                 peer.eq_ignore_ascii_case(named) && is_source(peer, endpoint)
             })
         {
             bail!("the chats are on {name} already: name another machine");
         }
-        self.peers.retain(|(peer, endpoint)| !is_source(peer, endpoint));
+        self.peers.retain(|(peer, endpoint, _)| !is_source(peer, endpoint));
         Ok(())
     }
 
     fn target(&self, name: &str) -> Option<Target> {
-        self.peers.iter().find(|(p, _)| p.eq_ignore_ascii_case(name)).map(|(p, ssh)| Target {
-            name: p.clone(),
-            ssh: ssh.clone(),
-            probed: None,
+        self.peers.iter().find(|(p, _, _)| p.eq_ignore_ascii_case(name)).map(|(p, ssh, vm)| {
+            Target { name: p.clone(), ssh: ssh.clone(), vm_boundary: *vm, probed: None }
         })
     }
 
@@ -1557,18 +1541,7 @@ impl Targets {
         if let Some(t) = &self.here {
             return Ok(t.clone());
         }
-        // A machine a person works at is never a target: a move off one avoids it
-        // (`server/place.rs`). A named one is the caller's choice.
-        let observer = self.observer.as_deref().unwrap_or(src);
-        let verdict = observer
-            .request(
-                "_acpmux/place",
-                json!({"work":"agent","offInteractive":true,"outdatedOk":true,"harness":harness}),
-            )
-            .await?;
-        let hosts = verdict.get("hosts").and_then(Value::as_array).cloned().unwrap_or_default();
-        // The registry's one reader of holds and reservations (`placement::held`); placement
-        // already refuses such a host, and a named one is checked the same way.
+        // Named targets only check registry holds (`placement::held`), skipping `_acpmux/place`.
         let registry = crate::placement::load_registry();
         let held = |name: &str| crate::placement::held(registry.as_ref(), name);
         let target = match &self.named {
@@ -1580,6 +1553,16 @@ impl Targets {
                 t
             }
             None => {
+                // A machine a person works at is never a target (`server/place.rs`).
+                let observer = self.observer.as_deref().unwrap_or(src);
+                let verdict = observer
+                    .request(
+                        "_acpmux/place",
+                        json!({"work":"agent","offInteractive":true,"outdatedOk":true,"harness":harness}),
+                    )
+                    .await?;
+                let hosts =
+                    verdict.get("hosts").and_then(Value::as_array).cloned().unwrap_or_default();
                 let (order, mut skipped) = ranked(&hosts, &self.placed, |n| {
                     auto_refusal(n, self.target(n).is_some(), registry.as_ref())
                 });
@@ -1688,13 +1671,12 @@ fn outdated_lines(hosts: &[Value], order: &[String]) -> Vec<String> {
 }
 
 /// `--from FROM` as `FROM/ID` keys, for a source machine reached through the team hub.
-fn from_hub_machine(args: &mut MoveArgs, from: &str) {
-    for key in &mut args.sessions {
-        if !key.contains('/') {
-            *key = format!("{from}/{key}");
-        }
+fn from_hub_machine(args: &mut MoveArgs, from: String, machine: Value) -> (String, Value) {
+    for key in args.sessions.iter_mut().filter(|key| !key.contains('/')) {
+        *key = format!("{from}/{key}");
     }
     args.from = None;
+    (from, machine)
 }
 
 /// What [`walk`] found: the target (with its answer), the hosts it passed over and why, the

@@ -17,7 +17,8 @@ private let loadingLogger = Logger(subsystem: "com.cmuxterm.app.next", category:
 public final class AgentPaneLoadingView: NSView {
     /// The shared busy mark (`appearance.statusIndicator.style`; `none` draws only the background).
     let indicator = StatusIndicatorView.spinner()
-    static let markSide: CGFloat = 18
+    /// Every pane's loading mark (``PaneLoadingMark``): the terminal beside it shows the same one.
+    static var markSide: CGFloat { PaneLoadingMark.side }
     /// How long the mark waits: a page that paints sooner shows only its background before it
     /// fades in, never a mark that pops up and goes. Longer than a pane's hold on the chat it
     /// showed (`PanePaintHold.limit`), so the mark never shows the moment a hold gives up.
@@ -141,6 +142,7 @@ public final class AgentPaneLoadingView: NSView {
     /// newest delay, with no ``hideMark()`` after it, puts the mark in.
     func markDelayEnded(_ turn: Int) {
         guard turn == markTurn, marksLoading() else { return }
+        PaneLoadingMark.style(indicator)
         addSubview(indicator)
     }
 
@@ -358,10 +360,12 @@ extension AgentPaneView {
     }
 
     func themeLoadingState(_ tokens: ThemeTokens) {
-        guard loadingView.superview != nil else { return }
+        guard loadingView.superview != nil || documentCover.isShown else { return }
         // In this view's scope: over its workspace's picture the loading state stays clear (#28867), and over the chat's own
         // background (`appearance.surfaces` of this scope, which ``AgentPaneGround`` paints under it) too.
-        loadingView.paint(performWithTheme { AgentPaneTheme.pageColor(tokens, surface: surfaceKind, backgrounds: themeScope.surfaceBackgrounds) }.nsColor)
+        let color = performWithTheme { AgentPaneTheme.pageColor(tokens, surface: surfaceKind, backgrounds: themeScope.surfaceBackgrounds) }.nsColor
+        documentCover.applyTheme(color: color, appearance: launchImageAppearance, in: self)
+        if loadingView.superview != nil { loadingView.paint(color) }
     }
 }
 

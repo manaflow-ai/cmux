@@ -2,13 +2,12 @@ import "../shared/desktop";
 import "../shared/transientMaterial";
 import { createRoot } from "react-dom/client";
 import { UiProvider, languageDirection } from "../../ui/UiProvider";
-import { createPageClient, type PageClient } from "../shared/pageClient";
+import { holdFirstPaint } from "../shared/paintGate";
+import { createPageClient } from "../shared/pageClient";
 import { renderLocalized } from "../shared/localizedRoot";
-import type { StringTable } from "../shared/i18n";
-import { MockOnboardingProvider } from "./mockProvider";
-import { OnboardingPage } from "./Onboarding";
-import { OnboardingStore } from "./store";
-import { ImmersiveOnboardingRoot, type ImmersivePayload } from "./immersive/ImmersiveOnboarding";
+import { createStrings, type Strings, type StringTable } from "../shared/i18n";
+import { ImmersiveSplashEntry } from "./immersive/ImmersiveSplashEntry";
+import type { ImmersivePayload } from "./immersive/ImmersiveOnboarding";
 import "../../ui/ui.css";
 import "../shared/pageBase.css";
 import "./styles.css";
@@ -19,33 +18,67 @@ import "./walkArms.css";
 // table (about 470 KB, most of a first launch's startup JS) is not in app.js. The dev server, tests
 // and a shipped page whose locale script failed load the whole table as a chunk of its own.
 const shipped = (globalThis as { __cmuxStrings?: StringTable }).__cmuxStrings;
-const table: StringTable = shipped?.en ? shipped : ((await import("./generated/strings.json")).default as StringTable);
+const loadStrings = async (): Promise<StringTable> =>
+  shipped?.en ? shipped : ((await import("./generated/strings.json")).default as StringTable);
 
-export function mountOnboarding(root: HTMLElement, client: PageClient | null = defaultClient()): OnboardingStore {
-  const store = new OnboardingStore(client);
-  renderLocalized(createRoot(root), table, (strings) => (
-    <UiProvider container={root} dir={languageDirection(strings.language)}>
-      <OnboardingPage store={store} strings={strings} />
-    </UiProvider>
-  ));
-  void store.start();
-  return store;
+async function onboardingClient() {
+  const host = createPageClient();
+  if (host) return host;
+
+  // Local preview only. The host bridge always takes precedence over the mock query.
+  const mock = new URLSearchParams(location.search).get("mock");
+  if (mock === null) return null;
+  const { MockOnboardingProvider } = await import("./mockProvider");
+  return new MockOnboardingProvider(mock || "agents");
 }
 
-/** `?mock` (optionally `?mock=importData` or `?mock=computerUse`) runs the page on fixtures. */
-function defaultClient(): PageClient | null {
-  const params = new URLSearchParams(location.search);
-  return createPageClient(
-    params.has("mock") ? () => new MockOnboardingProvider(params.get("mock") || "agents") : undefined,
-  );
-}
 const root = document.getElementById("root");
 if (root && document.documentElement.dataset.cmuxPage === "onboarding") {
-  const client = defaultClient();
+  // Register before the first await. The native paint probe must wait for
+  // setup's dynamic import and, on a Classic upgrade, the three previews.
+  let ready!: () => void;
+  void holdFirstPaint(
+    new Promise<void>((resolve) => {
+      ready = resolve;
+    }),
+    2500,
+  );
+  const client = await onboardingClient();
   const probe = client ? await client.call("cmux.onboarding.state", {}).catch(() => null) : null;
-  if (client && probe && typeof probe === "object" && (probe as { immersive?: boolean }).immersive === true) {
-    createRoot(root).render(<ImmersiveOnboardingRoot client={client} initial={probe as ImmersivePayload} />);
+  const isSetup =
+    client && probe && typeof probe === "object" && (probe as { setupModal?: boolean }).setupModal === true;
+  if (!isSetup) ready();
+  if (client && isSetup) {
+    const [{ SetupModalApp }, table] = await Promise.all([import("./setupModal/SetupModalApp"), loadStrings()]);
+    renderLocalized(createRoot(root), table, (strings) => (
+      <UiProvider container={root} dir="ltr">
+        <SetupModalApp
+          strings={strings}
+          client={client}
+          initial={probe as import("./setupModal/types").SetupModalPayload}
+          onReady={ready}
+        />
+      </UiProvider>
+    ));
+  } else if (client && probe && typeof probe === "object" && (probe as { immersive?: boolean }).immersive === true) {
+    const reactRoot = createRoot(root);
+    const drawImmersive = (strings: Strings) => (
+      <UiProvider container={root} dir={languageDirection(strings.language)}>
+        <ImmersiveSplashEntry client={client} initial={probe as ImmersivePayload} strings={strings} />
+      </UiProvider>
+    );
+    if (shipped?.en) {
+      renderLocalized(reactRoot, shipped, drawImmersive);
+    } else {
+      // Mount Splash immediately without waiting for the 407 KB locale table; hydrate
+      // strings in the background well before Stage 2 (Agents) reads them.
+      reactRoot.render(drawImmersive(createStrings({ en: {} })));
+      void loadStrings().then((loaded) => {
+        renderLocalized(reactRoot, loaded, drawImmersive);
+      });
+    }
   } else {
-    mountOnboarding(root, client);
+    const [{ mountClassicOnboarding }, table] = await Promise.all([import("./mountClassicOnboarding"), loadStrings()]);
+    mountClassicOnboarding(root, client, table);
   }
 }

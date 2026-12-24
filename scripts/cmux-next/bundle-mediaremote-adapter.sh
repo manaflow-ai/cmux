@@ -34,7 +34,39 @@ sources=(
 
 mkdir -p "$work"
 stamp="$work/stamp"
-key="$( { echo "${archs[*]} $minimum ${EXPANDED_CODE_SIGN_IDENTITY:--}"; (cd "$src" && find . -type f -print0 | sort -z | xargs -0 shasum -a 256); } | shasum -a 256 | cut -d' ' -f1)"
+# Single-process input key: replaces find/sort/xargs/sh/2x shasum/cut forks
+# on every warm incremental build with one python3 -I pass.
+key="$(
+  python3 -I - "${archs[*]} $minimum ${EXPANDED_CODE_SIGN_IDENTITY:--}" "$src" <<'PY'
+import hashlib
+import os
+import sys
+
+header, src = sys.argv[1], sys.argv[2]
+files = []
+stack = [("", src)]
+while stack:
+    rel_dir, abs_dir = stack.pop()
+    with os.scandir(abs_dir) as it:
+        for entry in it:
+            rel = f"{rel_dir}/{entry.name}" if rel_dir else entry.name
+            if entry.is_dir(follow_symlinks=False):
+                stack.append((rel, entry.path))
+            elif entry.is_file(follow_symlinks=False):
+                files.append((f"./{rel}", entry.path))
+files.sort()
+
+h = hashlib.sha256()
+h.update((header + "\n").encode("utf-8", "surrogateescape"))
+for rel_dot, full_path in files:
+    fh = hashlib.sha256()
+    with open(full_path, "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            fh.update(chunk)
+    h.update(f"{fh.hexdigest()}  {rel_dot}\n".encode("utf-8", "surrogateescape"))
+print(h.hexdigest())
+PY
+)"
 if [[ -f "$stamp" && "$(cat "$stamp")" == "$key" && -f "$framework/Versions/A/MediaRemoteAdapter" \
       && -f "$resources/mediaremote-adapter.pl" ]]; then
   echo "note: MediaRemote adapter unchanged"
@@ -43,15 +75,36 @@ fi
 rm -f "$stamp"
 
 slices=()
-for arch in "${archs[@]}"; do
-  out="$work/MediaRemoteAdapter-$arch"
-  xcrun clang -arch "$arch" -mmacosx-version-min="$minimum" -dynamiclib -O2 -fobjc-arc -fvisibility=default \
-    -I"$src/include" -I"$src/src" \
-    -install_name @rpath/MediaRemoteAdapter.framework/Versions/A/MediaRemoteAdapter \
-    -framework Foundation -framework AppKit -framework UniformTypeIdentifiers \
-    "${sources[@]/#/$src/}" -o "$out"
-  slices+=("$out")
-done
+if (( ${#archs[@]} <= 1 )); then
+  for arch in "${archs[@]}"; do
+    out="$work/MediaRemoteAdapter-$arch"
+    xcrun clang -arch "$arch" -mmacosx-version-min="$minimum" -dynamiclib -O2 -fobjc-arc -fvisibility=default \
+      -I"$src/include" -I"$src/src" \
+      -install_name @rpath/MediaRemoteAdapter.framework/Versions/A/MediaRemoteAdapter \
+      -framework Foundation -framework AppKit -framework UniformTypeIdentifiers \
+      "${sources[@]/#/$src/}" -o "$out"
+    slices+=("$out")
+  done
+else
+  compile_pids=()
+  for arch in "${archs[@]}"; do
+    out="$work/MediaRemoteAdapter-$arch"
+    slices+=("$out")
+    xcrun clang -arch "$arch" -mmacosx-version-min="$minimum" -dynamiclib -O2 -fobjc-arc -fvisibility=default \
+      -I"$src/include" -I"$src/src" \
+      -install_name @rpath/MediaRemoteAdapter.framework/Versions/A/MediaRemoteAdapter \
+      -framework Foundation -framework AppKit -framework UniformTypeIdentifiers \
+      "${sources[@]/#/$src/}" -o "$out" &
+    compile_pids+=("$!")
+  done
+  compile_rc=0
+  for pid in "${compile_pids[@]}"; do
+    wait "$pid" || compile_rc=$?
+  done
+  if (( compile_rc != 0 )); then
+    exit "$compile_rc"
+  fi
+fi
 
 rm -rf "$framework"
 mkdir -p "$framework/Versions/A/Resources"
@@ -72,9 +125,9 @@ cat > "$framework/Versions/A/Resources/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
-ln -sfh A "$framework/Versions/Current"
-ln -sfh Versions/Current/MediaRemoteAdapter "$framework/MediaRemoteAdapter"
-ln -sfh Versions/Current/Resources "$framework/Resources"
+ln -sfn A "$framework/Versions/Current"
+ln -sfn Versions/Current/MediaRemoteAdapter "$framework/MediaRemoteAdapter"
+ln -sfn Versions/Current/Resources "$framework/Resources"
 
 mkdir -p "$resources"
 cp "$src/bin/mediaremote-adapter.pl" "$resources/mediaremote-adapter.pl"

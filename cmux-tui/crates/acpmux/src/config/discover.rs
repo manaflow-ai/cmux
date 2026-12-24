@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use super::{HarnessKind, HarnessProfile, which};
+use super::{HarnessKind, HarnessProfile, cursor_agent_launcher, which};
 
 /// Look for agent adapters in the acpx config and on PATH.
 pub fn discover_harnesses() -> BTreeMap<String, HarnessProfile> {
@@ -26,6 +26,8 @@ pub fn discover_harnesses() -> BTreeMap<String, HarnessProfile> {
             &cli,
             cmux_cloud_client::backend::platform_origin_env(),
         );
+        #[cfg(unix)]
+        super::chief_builtins::handoff::restore_model(&mut found);
     }
     found
 }
@@ -193,9 +195,6 @@ pub fn discoverable(head: &str) -> bool {
         .contains(head)
 }
 
-/// The Muse Code ACP adapter's program (cmux-muse-acp).
-pub const MUSE_ACP: &str = "muse-acp";
-
 /// Muse Code in a terminal tab, when `muse` itself is the ACP harness.
 pub const MUSE_TERMINAL: &str = "muse-terminal";
 
@@ -347,6 +346,7 @@ pub fn discover_harnesses_from(
         ("claude", "claude"),
         ("gemini", "gemini"),
         ("opencode", "opencode"),
+        ("github-copilot-cli", "copilot"),
         ("opencode-v2", "opencode2"),
         ("deepseek", "dsh"),
         // pi (earendil-works/pi) speaks ACP through the pi-acp adapter,
@@ -389,6 +389,18 @@ pub fn discover_harnesses_from(
             continue;
         }
         if let Some(path) = which(bin) {
+            // Grok installs a cursor-agent compatibility link. It still answers
+            // ACP as Grok (grok.com), not as Cursor (cursor_login).
+            if name == "cursor"
+                && std::fs::canonicalize(&path).ok().is_some_and(|target| {
+                    target
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .is_some_and(|name| name == "agent-host" || name.starts_with("agent-host-"))
+                })
+            {
+                continue;
+            }
             if reserved && agents.contains_key(name) {
                 tracing::info!(
                     agent = name,
@@ -398,6 +410,7 @@ pub fn discover_harnesses_from(
             let (kind, argv) = match bin {
                 "claude" => (HarnessKind::ClaudeStdio, vec![path]),
                 "sr" => (HarnessKind::ClaudeStdio, vec![path, "claude".into(), "proxy".into()]),
+                "copilot" => (HarnessKind::Acp, vec![path, "--acp".into()]),
                 "omp" => (HarnessKind::Acp, vec![path, "acp".into()]),
                 "prime-agent" => (HarnessKind::Acp, vec![path, "--mode".into(), "acp".into()]),
                 "grok" => (HarnessKind::Acp, vec![path, "agent".into(), "stdio".into()]),
@@ -469,16 +482,10 @@ pub fn discover_harnesses_from(
             },
         );
     }
-    // Muse Code (Meta's `muse`) has no ACP mode of its own: it speaks its own
-    // session protocol (`muse serve`). The cmux-muse-acp adapter
-    // (manaflow-ai/cmux-muse-acp, a fork of BrokkAi/muse-acp) bridges it to
-    // ACP, so with `muse-acp` on PATH `muse` is an ACP harness: chats, the
-    // Chief engine, the model picker (its `configOptions`) and modes. The
-    // adapter gets the `muse` it found as `MUSE_CLI`, so a daemon PATH that
-    // lacks it still starts Muse. Without the adapter `muse` stays a terminal
-    // harness (`cmux harness run muse`); with it the terminal one is
-    // `muse-terminal`. Its chats come from the chat index (`muse resume <id>`)
-    // either way, and its status from its hooks.
+    // Muse Code 1.4+ speaks ACP natively (`muse acp`). Prefer that command so
+    // an ordinary Muse install works in agent chats without a separately
+    // installed adapter. Keep the older cmux-muse-acp bridge as a fallback for
+    // older Muse releases, and retain a terminal profile for every install.
     if let Some(muse) = which("muse") {
         let terminal = HarnessProfile {
             kind: HarnessKind::Terminal,
@@ -492,24 +499,21 @@ pub fn discover_harnesses_from(
             effort: None,
             policy: None,
         };
-        match which(MUSE_ACP) {
-            Some(adapter) if !agents.contains_key("muse") => {
-                agents.insert(
-                    "muse".to_owned(),
-                    HarnessProfile {
-                        kind: HarnessKind::Acp,
-                        argv: vec![adapter],
-                        env: BTreeMap::from([("MUSE_CLI".to_owned(), muse)]),
-                        description: Some("Muse Code through the muse-acp adapter".into()),
-                        ..terminal.clone()
-                    },
-                );
-                agents.entry(MUSE_TERMINAL.to_owned()).or_insert(terminal);
-            }
-            Some(_) => {}
-            None => {
-                agents.entry("muse".to_owned()).or_insert(terminal);
-            }
+        if !agents.contains_key("muse") {
+            agents.insert(
+                "muse".to_owned(),
+                HarnessProfile {
+                    kind: HarnessKind::Acp,
+                    argv: vec![muse.clone(), "acp".into()],
+                    env: BTreeMap::from([("MUSE_EXPERIMENTAL_ACP".to_owned(), "1".to_owned())]),
+                    description: Some("Muse Code through its native ACP server".into()),
+                    ..terminal.clone()
+                },
+            );
+        }
+        // Native ACP and the legacy adapter both leave a terminal fallback.
+        if agents.get("muse").is_some_and(|p| p.kind == HarnessKind::Acp) {
+            agents.entry(MUSE_TERMINAL.to_owned()).or_insert(terminal);
         }
     }
     // Codex through `codex app-server`, bridged in process (cmux-codex-acp,
@@ -548,7 +552,43 @@ pub fn discover_harnesses_from(
         agents.entry(CODEX_ACP.to_owned()).or_insert_with(|| bridge(alias));
         agents.insert("codex".to_owned(), bridge("Codex through codex app-server, in process"));
     }
+    add_codex_sr2(&mut agents, which);
     agents
+}
+
+/// The profile name of Codex through the sr2 gateway: `sr2 codex app-server`.
+pub const CODEX_SR2: &str = "codex-sr2";
+
+/// Adds `codex-sr2` when `sr2` is on PATH and `codex` is here: the same in-process bridge
+/// as `codex`, launched by sr2's CLI (`codex_app_server::is_launcher`), which picks the codex
+/// binary and the gateway route itself, so no route is kept in a profile or in the person's
+/// own `~/.codex/config.toml`. It joins the `codex` family but is never its default: without
+/// `acpmux defaults codex prefer=codex-sr2,codex`, `-m codex` still runs the plain bridge
+/// (`Config::resolve_harness`), so a stock Codex setup stays stock. A profile file of that
+/// name wins.
+fn add_codex_sr2(
+    agents: &mut BTreeMap<String, HarnessProfile>,
+    which: &dyn Fn(&str) -> Option<String>,
+) {
+    if agents.contains_key(CODEX_SR2) || !agents.contains_key("codex") {
+        return;
+    }
+    let Some(sr2) = which("sr2") else { return };
+    agents.insert(
+        CODEX_SR2.to_owned(),
+        HarnessProfile {
+            kind: HarnessKind::Acp,
+            argv: vec![sr2, "codex".into(), "app-server".into()],
+            env: BTreeMap::new(),
+            description: Some("Codex through the sr2 gateway (sr2 codex app-server)".into()),
+            fallback: None,
+            family: Some("codex".into()),
+            models: vec![],
+            model: None,
+            effort: None,
+            policy: None,
+        },
+    );
 }
 
 /// The harness name of the Codex ACP adapter once `codex` is the bridge.
@@ -556,15 +596,6 @@ pub const CODEX_ACP: &str = "codex-acp";
 
 /// The bridge's name before the flip (kept for what recorded it).
 pub const CODEX_APP_SERVER: &str = "codex-app-server";
-
-/// True when the program at `path` resolves (through links) to Cursor's
-/// `cursor-agent` binary.
-fn cursor_agent_launcher(path: &str) -> bool {
-    std::fs::canonicalize(path)
-        .ok()
-        .and_then(|real| real.file_name().map(|n| n == "cursor-agent"))
-        .unwrap_or(false)
-}
 
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "discover_uniichat_tests.rs"]
@@ -605,3 +636,7 @@ mod kiro_tests;
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "discover_discoverable_tests.rs"]
 mod discoverable_tests;
+
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "discover_pi_tests.rs"]
+mod pi_tests;

@@ -3,7 +3,7 @@ import AppKit
 import Testing
 
 /// `sidebar.profileMenu.style: "account"` (ask-aad661801e: the Claude Code and Codex apps' account menus): the person
-/// and their teams first, then Settings, Help and Sign Out; none of the app menu's rows.
+/// and their teams first, then Settings, Help and Sign Out (no Usage, #77827); none of the app menu's rows.
 @MainActor
 struct ProfileMenuAccountStyleTests {
     @Test func signedInLeadsWithThePersonThenTheTeamsThenSettingsHelpSignOut() throws {
@@ -41,7 +41,10 @@ struct ProfileMenuAccountStyleTests {
         let menu = Self.builder().makeAccount(who: nil)
         #expect(menu.items.first?.identifier?.rawValue == "cmux.action.accounts.show")
         #expect(!menu.items.contains { $0.identifier?.rawValue == "profileMenu.team" })
-        #expect(menu.items.last?.identifier?.rawValue == "cmux.action.palette.auth.signIn")
+        let signIn = menu.items.last
+        #expect(signIn?.identifier?.rawValue == "cmux.action.palette.auth.signIn")
+        if #available(macOS 14.4, *) { #expect(signIn?.subtitle == nil) }
+        #expect(!menu.items.contains { $0.identifier?.rawValue == "profileMenu.signInBackend" })
     }
 
     /// The app menu's rows stay in the app menu.
@@ -63,9 +66,10 @@ struct ProfileMenuAccountStyleTests {
         #expect(menu.items.first?.identifier?.rawValue == "profileMenu.person")
     }
 
-    /// Usage is not an account menu row, also in a build that can open it: the palette and the Chief's menu do.
-    @Test func usageIsNotARow() {
+    /// Usage is not in the account menu (#77827, #86137), even where an action named `usage.open` is bound.
+    @Test func usageIsNotInTheAccountMenu() {
         let ids = Self.builder().makeAccount(who: ["Sample User"]).items.compactMap { $0.identifier?.rawValue }
+        #expect(!ids.contains("cmux.action.usage.open"))
         #expect(!ids.contains("cmux.action.chief.openUsage"))
         #expect(ids.contains("cmux.action.openSettings"))
     }
@@ -74,10 +78,11 @@ struct ProfileMenuAccountStyleTests {
 
     private static func registry() -> ActionRegistry {
         let registry = ActionRegistry.standard()
-        let ids: [ActionID] = ["openSettings", "chief.openUsage", "accounts.show", "openTeamPicker", "palette.auth.signOut",
+        let ids: [ActionID] = ["openSettings", "accounts.show", "openTeamPicker", "palette.auth.signOut",
                                "palette.auth.signIn", "help.documentation", "palette.searchShortcuts", "updates.whatsNew",
                                "sendFeedback", "newTab", "newWindow", "palette.openCloudPane", "palette.checkForUpdates"]
         for id in ids { registry.bind(id) {} }
+        ProfileMenuBuilderTests.registerUsage(registry)
         registry.argumentSuggestions = { source in
             guard source == ActionSuggestions.cloudTeams else { return [] }
             return [ActionEnumCase(value: "cmux", title: "cmux", subtitle: "Team", symbol: "person.2"),

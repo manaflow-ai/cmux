@@ -114,8 +114,100 @@
           ]
         },
         {
+          "key": "app.appIcon",
+          "note": "The Dock icon. Automatic follows macOS. The remaining choices pin one of the light, dark, mono, tinted or clear variants.",
+          "title": {
+            "key": "settings.app.appIcon",
+            "text": "App icon"
+          },
+          "help": {
+            "key": "settings.app.appIcon.help",
+            "text": "Follow macOS or choose a fixed Dock icon."
+          },
+          "summary": {
+            "key": "settings.app.appIcon.help",
+            "text": "Follow macOS or choose a fixed Dock icon."
+          },
+          "kind": "choice",
+          "choices": [
+            {
+              "value": "automatic",
+              "title": {
+                "key": "settings.choice.appIcon.automatic",
+                "text": "Automatic"
+              }
+            },
+            {
+              "value": "light",
+              "title": {
+                "key": "settings.choice.appearanceMode.light",
+                "text": "Light"
+              }
+            },
+            {
+              "value": "dark",
+              "title": {
+                "key": "settings.choice.appearanceMode.dark",
+                "text": "Dark"
+              }
+            },
+            {
+              "value": "mono",
+              "title": {
+                "key": "settings.choice.appIcon.mono",
+                "text": "Mono"
+              }
+            },
+            {
+              "value": "tinted",
+              "title": {
+                "key": "settings.choice.appIcon.tinted",
+                "text": "Tinted"
+              }
+            },
+            {
+              "value": "tintedDark",
+              "title": {
+                "key": "settings.choice.appIcon.tintedDark",
+                "text": "Tinted Dark"
+              }
+            },
+            {
+              "value": "clear",
+              "title": {
+                "key": "settings.choice.appIcon.clear",
+                "text": "Clear"
+              }
+            },
+            {
+              "value": "clearDark",
+              "title": {
+                "key": "settings.choice.appIcon.clearDark",
+                "text": "Clear Dark"
+              }
+            }
+          ],
+          "swift_enum": {
+            "name": "AppIconMode"
+          },
+          "swift_owner": "AppIconMode",
+          "default": "automatic",
+          "keywords": [
+            "dock",
+            "icon",
+            "light",
+            "dark",
+            "mono",
+            "tinted",
+            "tinted dark",
+            "clear",
+            "clear dark",
+            "system"
+          ]
+        },
+        {
           "key": "appearance.theme",
-          "note": "cmux's terminal theme: a Ghostty theme name or a light/dark pair; unset is the Ghostty config's theme.",
+          "note": "cmux's color scheme: one light and one dark scheme, stored as light:<Light>,dark:<Dark>; the resolved Interface theme (appearance.mode, System following macOS) picks the slot. A single name is placed in the slot its luminance says (cmux-config theme_sides.rs); unset is the Ghostty config's theme.",
           "title": {
             "key": "settings.appearance.theme",
             "text": "Theme"

@@ -28,7 +28,8 @@ import Security
 ///
 /// One identity per channel: every DEV build's helper is `com.cmuxterm.app.debug.screen-sharing`
 /// (bundle-screen-sharing-helper.sh), and a NIGHTLY side build's carries NIGHTLY's, so the folder is
-/// named by the source helper's own bundle id, never the app's. Copies of the old per-app layout
+/// named by the source helper's own bundle id; a build other than the channel's own app (a side build,
+/// a tagged DEV build) stages in its own folder inside it (``screenSharing(bundleID:helperBundleID:home:)``). Copies of the old per-app layout
 /// (`cmux-next/screen-sharing/<16 hex>/`, one per build, never removed) and of per-tag DEV helper
 /// ids are removed once they are an hour old, and a per-tag DEV id's privacy rows are reset
 /// (`tccutil reset All <id>`), so System Settings keeps one row per channel.
@@ -47,14 +48,16 @@ nonisolated struct SignedHelperStaging: Sendable {
         var stamp: @Sendable (URL) -> Stamp?
         /// Whether `copy` passes the signature check that `source` passed.
         var verify: @Sendable (_ copy: URL, _ source: URL) -> Bool
+        var scan: @Sendable (URL) async -> Void = { _ in }
         /// Drops every privacy row of a helper bundle id no build uses any more (System Settings
         /// lists one row per id).
         var forget: @Sendable (_ bundleID: String) async -> Void = { _ in }
 
-        /// Copies with ditto, and checks a copy against its source's own designated requirement.
+        /// Copies with ditto, checks its signature, and pre-warms Gatekeeper.
         static let system = Operations(copy: { await SignedHelperStaging.ditto($0, $1) },
                                        stamp: { SignedHelperStaging.readStamp($0) },
                                        verify: { copy, source in SignedHelperStaging.satisfiesDesignatedRequirement(copy, of: source) },
+                                       scan: { await SignedHelperStaging.prewarmGatekeeper($0) },
                                        forget: { await SignedHelperStaging.tccReset($0) })
     }
 
@@ -87,7 +90,7 @@ nonisolated struct SignedHelperStaging: Sendable {
         }
     }
 
-    /// The private folder that holds the copy (one per helper bundle id, the same for every build).
+    /// The private folder that holds the copy (one per helper bundle id, and per build for any but the channel's own app).
     let folder: URL
     let operations: Operations
     let home: URL
@@ -135,12 +138,11 @@ nonisolated struct SignedHelperStaging: Sendable {
             && id.utf8.allSatisfy { (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 46 || $0 == 45 }
     }
 
-    /// The Screen Sharing helper's copy (plans/cmux-next/screen-sharing-helper.md):
-    /// `~/Library/Application Support/cmux-next/helper/<helper bundle id>/<its name>` (NEXT's own
-    /// folder, ``NextSupport``), checked against the source's own designated requirement.
-    /// `helperBundleID` is the bundled helper's own id (a NIGHTLY side build carries NIGHTLY's);
-    /// without one, the channel's (``channelHelperBundleID(forApp:)``). The folder builds before
-    /// kept it in, `cmux-next/screen-sharing/<scope>`, is removed, and so are other builds' ones.
+    /// The Screen Sharing helper's copy (plans/cmux-next/screen-sharing-helper.md), checked against the source's own
+    /// designated requirement: `<NextSupport>/helper/<helper id>/<its name>` for the channel's own app, any other build's in
+    /// `<helper id>/<app id>/` (Rust's `cmux_signed_bundle::build_helper_folder`), so two builds never swap one copy.
+    /// `helperBundleID` is the bundled helper's own id (a side build carries NIGHTLY's); without one, the channel's.
+    /// The folder builds before kept it in, `cmux-next/screen-sharing/<scope>`, is removed, and so are other builds' ones.
     static func screenSharing(bundleID: String = Bundle.main.bundleIdentifier ?? "com.cmuxterm.app.next",
                               helperBundleID: String? = nil,
                               home: URL = FileManager.default.homeDirectoryForCurrentUser) -> SignedHelperStaging {
@@ -149,7 +151,8 @@ nonisolated struct SignedHelperStaging: Sendable {
         let legacy = support.folder.appending(path: "screen-sharing", directoryHint: .isDirectory)
             .appending(path: NextSupport.computerUseScope(bundleID), directoryHint: .isDirectory)
         let id = helperBundleID.flatMap { isPlainBundleID($0) ? $0 : nil } ?? channelHelperBundleID(forApp: bundleID)
-        return SignedHelperStaging(folder: root.appending(path: id, directoryHint: .isDirectory),
+        let shared = "\(bundleID).screen-sharing" == id || !isPlainBundleID(bundleID) || isLegacyScopeName(bundleID)
+        return SignedHelperStaging(folder: root.appending(path: shared ? id : "\(id)/\(bundleID)", directoryHint: .isDirectory),
                                    home: home, root: root, legacy: legacy)
     }
 
@@ -202,6 +205,7 @@ nonisolated struct SignedHelperStaging: Sendable {
             logger.error("helper copy: the copy of \(source.path, privacy: .public) did not pass its signature check")
             return nil
         }
+        await operations.scan(copy)
         // Swap the new copy in, so a launch never sees a half-written helper;
         // the old copy then sits in the staging folder, which the defer removes.
         // Anything else in the way (a symlink, a file) is unlinked, never followed.
@@ -298,7 +302,7 @@ nonisolated struct SignedHelperStaging: Sendable {
     /// copy of gets its privacy rows reset, so System Settings stops listing a row per build. Only
     /// `*.app` and `.staging-*` directories of this user are removed; a folder that holds anything
     /// else keeps it, and stays.
-    private func removeOtherBuildsCopies(logger: Logger) async {
+    @concurrent private func removeOtherBuildsCopies(logger: Logger) async {
         var folders: [URL] = []
         if let legacy {
             let layout = legacy.deletingLastPathComponent()
@@ -416,14 +420,6 @@ nonisolated struct SignedHelperStaging: Sendable {
         let request = ProcessRequest(URL(fileURLWithPath: "/usr/bin/tccutil"), ["reset", "All", bundleID],
                                      environment: ["PATH": "/usr/bin:/bin"], timeout: .seconds(10))
         _ = try? await AsyncProcess().run(request)
-    }
-
-    /// `/usr/bin/ditto --noqtn`: a bundle copy that keeps the signature and drops quarantine.
-    static func ditto(_ source: URL, _ destination: URL) async -> Bool {
-        let request = ProcessRequest(URL(fileURLWithPath: "/usr/bin/ditto"), ["--noqtn", source.path, destination.path],
-                                     environment: ["PATH": "/usr/bin:/bin"], timeout: .seconds(60))
-        guard let outcome = try? await AsyncProcess().run(request) else { return false }
-        return outcome.succeeded
     }
 
     static func readStamp(_ bundle: URL) -> Stamp? {

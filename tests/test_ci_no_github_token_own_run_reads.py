@@ -24,12 +24,20 @@ must leave it too, so the list stays the true set. Adding to it needs a reason i
 
 from __future__ import annotations
 
+import functools
 import re
 import sys
 import unittest
 from pathlib import Path
 
 import yaml
+
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
@@ -43,7 +51,9 @@ RUN_ID = (r"(?:\$\{?GITHUB_RUN_ID\}?|\$\{\{\s*github\.run_id\s*\}\}|\{os\.enviro
 # A REST path under repos/OWNER/REPO (a run's web URL, $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/..., is
 # not one), or gh's run commands, which call the same endpoints.
 # A cancel or force-cancel of this run is a write only REST can make, not a state read: it is not one either.
-STEP_READ = re.compile(r"repos/(?:\$\{\{[^}]*\}\}|[^\s\"'])*/actions/runs/" + RUN_ID + r"(?!\}?/(?:force-)?cancel\b)"
+# An expression in the path is skipped whole: a quoted literal (`''` escapes a quote) may hold `}}`.
+EXPR_IN_PATH = r"\$\{\{(?:[^'}]|'(?:[^']|'')*')*\}\}"
+STEP_READ = re.compile(r"repos/(?:" + EXPR_IN_PATH + r"|[^\s\"'])*/actions/runs/" + RUN_ID + r"(?!\}?/(?:force-)?cancel\b)"
                        + r"|gh\s+run\s+(?:view|download|watch)\s+[\"']?" + RUN_ID)
 # A script that takes the run id from its env and builds the jobs path from it.
 SCRIPT_RUN_ID = re.compile(r"[\"']GITHUB_RUN_ID[\"']")
@@ -55,9 +65,7 @@ BASELINE: set[str] = {
     "auto-resume-nightly-notarization.yml: Download exact stapled-app recovery artifact",
     "auto-resume-nightly-notarization.yml: Download outer polling metadata",
     "auto-resume-nightly-notarization.yml: Download stapled-app polling metadata",
-    "backend.yml: Cloud journey after the promote (model stub)",
     "ci-macos.yml: Wait for routed Linux preflight",
-    "cmux-next.yml: Place the fast tier's re-run",
     "nightly.yml: Reuse a successful primary preparation",
     "screen-stream-eval.yml: a fail naming the last step reached",
     "screen-stream-eval.yml: the eval job's artifact",
@@ -87,6 +95,11 @@ BASELINE: set[str] = {
     # pipeline was skipped, after fast-gates ended (a needs), failing open to "unnamed". Its name is the failed job of
     # a reusable workflow, which no output carries yet; a candidate for an output of cmux-next-fast-gates.yml.
     "pr-router.yml: Post the verdict",
+    # Added 2026-12-12 (cmux#80524 landed while this check was red elsewhere): qcow2-grant and qcow2 run at once and
+    # swap a one-time public key and the encrypted URLs as artifacts, so the waiter reads the other job's upload while
+    # it runs; no needs output can carry it. The read goes out on a CI pool token first (pool-token-pick.sh).
+    "cloud-vm-image-qcow2.yml: Encrypt the URLs to the qcow2 job's one-time public key",
+    "cloud-vm-image-qcow2.yml: Receive the presigned URLs from qcow2-grant",
     # The same post, kept identical to pr-router.yml's (tests/test_ci_ios_fast_dispatch.py); FAST_GATES is '' here,
     # so the read never runs.
     "ios-fast-verdict-dispatch.yml: Post the verdict",
@@ -100,6 +113,11 @@ BASELINE: set[str] = {
     # Added 2026-12-04: place-nightly-next-hedge waits for nightly-next-one's runner while that job runs, so no needs
     # output carries it. About 2 reads a run (one per 15 s, 10 min at most); a failed read is no hedge, never red.
     "scripts/ci/nightly_next_hedge_place.py",
+    # Added 2026-12-08: nightly_golden.py watch-primary (cmux#74202) is the hedge asking whether nightly-next-one, a
+    # sibling still running, failed on a compile error; no needs output or artifact exists until that job ends. One
+    # read every 20 s while the hedge compiles; a refused read is "not failed" and names GitHub's reason
+    # (github_refusal).
+    "scripts/ci/nightly_golden.py",
 }
 
 
@@ -122,11 +140,22 @@ def script_reads_own_run(text: str) -> bool:
     return bool(SCRIPT_RUN_ID.search(text) and SCRIPT_READ.search(text) and SCRIPT_TOKEN.search(text))
 
 
+@functools.lru_cache(maxsize=1)
+def _repo_readers() -> frozenset[str]:
+    return frozenset(_scan_readers(ROOT))
+
+
 def readers(root: Path = ROOT) -> set[str]:
+    if root == ROOT:
+        return set(_repo_readers())
+    return _scan_readers(root)
+
+
+def _scan_readers(root: Path) -> set[str]:
     found: set[str] = set()
     scripts = Scripts(root)
     for path in sorted((root / ".github" / "workflows").glob("*.y*ml")):
-        workflow = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        workflow = _safe_load_yaml(path.read_text(encoding="utf-8")) or {}
         if not isinstance(workflow, dict):
             continue
         for job in (workflow.get("jobs") or {}).values():

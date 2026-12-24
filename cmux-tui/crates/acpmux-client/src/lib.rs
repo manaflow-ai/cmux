@@ -3,6 +3,7 @@
 pub mod chat;
 pub mod ffi;
 pub mod page;
+pub mod sender_token;
 pub mod tokio_list;
 pub mod wire;
 
@@ -162,6 +163,18 @@ struct MirrorState {
     internal_wanted: HashSet<(String, String)>,
     caller_wanted: HashSet<(String, String)>,
     origin_states: HashMap<String, OriginState>,
+}
+
+impl MirrorState {
+    /// Release parent bookkeeping after the last child leaves, keeping caller-owned wants.
+    fn release_empty_parent(&mut self, parent: &(String, String)) {
+        self.parent_children.remove(parent);
+        self.parent_facts.remove(parent);
+        if self.internal_wanted.remove(parent) && !self.caller_wanted.contains(parent) {
+            self.wanted.remove(parent);
+            self.pending_wanted_ids.remove(parent);
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -1059,12 +1072,7 @@ where
             false
         };
         if parent_empty {
-            mirror.parent_children.remove(&parent);
-            mirror.parent_facts.remove(&parent);
-            if mirror.internal_wanted.remove(&parent) && !mirror.caller_wanted.contains(&parent) {
-                mirror.wanted.remove(&parent);
-                mirror.pending_wanted_ids.remove(&parent);
-            }
+            mirror.release_empty_parent(&parent);
         }
     }
 
@@ -1092,12 +1100,7 @@ where
             .filter_map(|(parent, children)| children.is_empty().then_some(parent.clone()))
             .collect();
         for parent in empty_parents {
-            mirror.parent_children.remove(&parent);
-            mirror.parent_facts.remove(&parent);
-            if mirror.internal_wanted.remove(&parent) && !mirror.caller_wanted.contains(&parent) {
-                mirror.wanted.remove(&parent);
-                mirror.pending_wanted_ids.remove(&parent);
-            }
+            mirror.release_empty_parent(&parent);
         }
         mirror.parent_facts.retain(|id, _| {
             mirror.held.contains_key(id) || mirror.parent_children.contains_key(id)

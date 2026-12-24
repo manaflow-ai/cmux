@@ -1,0 +1,45 @@
+# Run the computer-use engine's library tests before landing. Without this no
+# PR or base job ran them on Linux, so five tests went red on base unnoticed.
+[step.cmux-computer-use-lib]
+job = "linux"
+tier = "push"
+land_gate = true
+pr_scope = false
+alone = true
+timeout = 900
+title = "Computer use: library tests"
+about = "run the cmux-computer-use library tests and require a nonempty passing test result"
+needs = ["rust"]
+# reads_diff = false: pure cargo test on cmux-computer-use + cmux-process and lockfile tree, never the diff.
+reads_diff = false
+ignore = ["**/*.md"]
+inputs = [
+  "ci/steps.d/cmux-computer-use-lib.toml",
+  "cmux-tui/crates/cmux-computer-use/**",
+  "cmux-tui/crates/cmux-process/**",
+  "cmux-tui/Cargo.toml",
+  "cmux-tui/Cargo.lock",
+  "cmux-tui/rust-toolchain.toml",
+  "cmux-tui/.cargo/**",
+  ".cargo/**",
+  "scripts/ci/cargo-mem-env.sh",
+  "scripts/ci/cargo-mem-jobs.sh",
+  "scripts/ci/cargo-giant-lock.sh",
+  "scripts/ci/cmux-tui-test-target.sh",
+]
+run = '''
+set -euo pipefail
+root="$PWD"
+export CARGO_INCREMENTAL=0 CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120
+[ -f "$root/scripts/ci/cargo-mem-env.sh" ] && source "$root/scripts/ci/cargo-mem-env.sh"
+[ -f "$root/scripts/ci/cmux-tui-test-target.sh" ] && { bash "$root/scripts/ci/cmux-tui-test-target.sh" restore || true; }
+cd cmux-tui
+export CARGO_TERM_COLOR=never
+log="$(mktemp)"
+trap 'rm -f "$log"' EXIT
+cargo test --locked -p cmux-computer-use --lib 2>&1 | tee "$log"
+if ! grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$log"; then
+  echo "::error::cmux-computer-use did not execute a nonempty passing library test suite"
+  exit 1
+fi
+'''

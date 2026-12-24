@@ -164,6 +164,10 @@ HEAVY_GOMEMLIMIT = "6GiB"
 HEAVY_NODE_HEAP_MB = 4096
 # One type-aware check's peak (the type-aware lint, above): heavy_slots() starts one per this much free memory.
 HEAVY_PEAK_GIB = 9.0
+# macOS's free figure counts inactive pages and does not see swap or compressor pressure: a Mac deep in swap still
+# shows room. The free-memory gate also refuses at this much swap in use, or when the kernel's memory pressure level
+# (what memory_pressure prints) is not normal.
+HEAVY_SWAP_MAX_GIB = 2.0
 # The type-aware tools: `vp lint` and `vp check` (tsgolint, #27177). Started together with the other vp checks on a
 # 4 vCPU CI runner, the web lint took 185 to 698 s over four fast-gates dispatches and once outgrew the job's 15 min;
 # with them sharing heavy_slots() it took 99.9 and 135.8 s (#39782). The runner was not short of memory or CPU then
@@ -406,6 +410,8 @@ def under(path: str, prefixes: tuple[str, ...]) -> bool:
 def fold(path: str) -> str:
     """PATH as a case-insensitive, normalization-insensitive file system (macOS) sees it: two paths with one fold
     are one file there, so the trust checks compare folds."""
+    if path.isascii():
+        return path.lower()
     normal = unicodedata.normalize("NFC", path)
     # HFS+ ignores some format characters (U+200C, U+FEFF ...) in names: drop every one of that category.
     return "".join(char for char in normal if unicodedata.category(char) != "Cf").casefold()
@@ -447,7 +453,8 @@ def above_package(path: str, directories: tuple[str, ...]) -> bool:
 def in_node_modules(path: str) -> bool:
     """PATH, folded, has a node_modules folder in it: whatever it holds, tools run (a package's .bin/eslint, a module a
     bare import finds walking up), so a node_modules a push carries is check code wherever it is."""
-    return "node_modules" in fold(path).split("/")[:-1] or fold(path).split("/")[-1] == "node_modules"
+    folded_path = fold(path)
+    return "node_modules" in folded_path and "node_modules" in folded_path.split("/")
 
 
 # Config modules the build and lint tools find by name in any folder of a package, and run as code: vite-plus 1.3's
@@ -586,22 +593,70 @@ def executed_symlinks(repo: Path, sha: str, executed: tuple[str, ...], sources: 
     return sorted(found)
 
 
-_LISTINGS: dict[tuple[str, str], tuple[list[str], list[str]]] = {}
+@dataclass(frozen=True)
+class _TreeIndex:
+    symlinks: list[str]
+    node_modules: list[str]
+    blobs: dict[str, str]
+    regular_blobs: list[str]
+    special: list[str]
+
+
+_TREE_INDEXES: dict[tuple[str, str], _TreeIndex] = {}
+
+
+def _tree_index(repo: Path, sha: str) -> _TreeIndex:
+    """Single-pass index of commit SHA from one `git ls-tree -r -z` kept per commit: symlinks, node_modules paths,
+    all blob paths (including symlinks, matching CommitFiles.read()), regular non-symlink blobs, and special entries
+    (symlinks/submodules). Raises when git fails: an empty list must mean none, never that the listing failed."""
+    key = (str(repo), sha)
+    cached = _TREE_INDEXES.get(key)
+    if cached is not None:
+        return cached
+    listed = subprocess.run(["git", "-C", str(repo), "ls-tree", "-r", "-z", sha], capture_output=True)
+    if listed.returncode in (-9, -15, 137, 143):
+        raise SystemExit(137)
+    if listed.returncode != 0:
+        raise SystemExit(f"web-lint: git ls-tree {sha} failed: {listed.stderr.decode(errors='replace').strip()}")
+    symlinks: list[str] = []
+    node_modules: list[str] = []
+    blobs: dict[str, str] = {}
+    regular_blobs: list[str] = []
+    special: list[str] = []
+    for entry in listed.stdout.decode("utf-8", "surrogateescape").split("\0"):
+        if not entry:
+            continue
+        meta, _, path = entry.partition("\t")
+        mode, kind, oid = meta.split(" ", 2)
+        if mode == SYMLINK_MODE:
+            symlinks.append(path)
+        if in_node_modules(path):
+            node_modules.append(path)
+        if kind == "blob":
+            blobs[path] = oid
+            if mode == SYMLINK_MODE:
+                special.append(path)
+            else:
+                regular_blobs.append(path)
+        else:
+            special.append(path)
+    idx = _TreeIndex(
+        symlinks=symlinks,
+        node_modules=node_modules,
+        blobs=blobs,
+        regular_blobs=regular_blobs,
+        special=special,
+    )
+    _TREE_INDEXES[key] = idx
+    return idx
 
 
 def tree_listing(repo: Path, sha: str) -> tuple[list[str], list[str]]:
     """(every symlink, every path in a node_modules) of commit SHA, from one `git ls-tree -r` of the whole tree kept
     per commit: git's pathspecs can't match a folder whose case differs, so the trust checks filter the full list
     with fold(). Raises when git fails: an empty list must mean none, never that the listing failed."""
-    key = (str(repo), sha)
-    if key not in _LISTINGS:
-        listed = subprocess.run(["git", "-C", str(repo), "ls-tree", "-r", "-z", sha], capture_output=True)
-        if listed.returncode != 0:
-            raise SystemExit(f"web-lint: git ls-tree {sha} failed: {listed.stderr.decode(errors='replace').strip()}")
-        entries = [entry for entry in listed.stdout.decode("utf-8", "surrogateescape").split("\0") if entry]
-        _LISTINGS[key] = ([entry.partition("\t")[2] for entry in entries if entry.split(" ", 1)[0] == SYMLINK_MODE],
-                          [entry.partition("\t")[2] for entry in entries if in_node_modules(entry.partition("\t")[2])])
-    return _LISTINGS[key]
+    idx = _tree_index(repo, sha)
+    return idx.symlinks, idx.node_modules
 
 
 def tree_symlinks(repo: Path, sha: str) -> list[str]:
@@ -645,21 +700,23 @@ class CommitFiles:
                                         stdout=subprocess.PIPE)
         self.cache: dict[str, bytes | None] = {}
 
-    def read(self, path: str) -> bytes | None:
-        """PATH's content in the commit, or None when it is no file there (through a symlinked folder neither)."""
+    def read(self, path: str, oid: str | None = None) -> bytes | None:
+        """PATH's content in the commit, or None when it is no file there (through a symlinked folder neither).
+        When OID is already known from ls-tree, look up the blob directly without re-walking git trees."""
         if path not in self.cache:
-            self.process.stdin.write(f"{self.sha}:{path}\n".encode("utf-8", "surrogateescape"))
+            query = f"{oid}\n" if oid is not None else f"{self.sha}:{path}\n"
+            self.process.stdin.write(query.encode("utf-8", "surrogateescape"))
             self.process.stdin.flush()
             line = self.process.stdout.readline()
             if not line:  # git died: never read that as "no such file"
                 raise SystemExit(f"web-lint: git cat-file stopped while reading {self.sha}; nothing was linted")
             header = line.split()
-            if len(header) == 3 and header[1] == b"blob":
+            if len(header) == 3 and header[1] == b"blob" and header[2].isdigit():
                 data = self.process.stdout.read(int(header[2]))
                 self.process.stdout.read(1)
                 self.cache[path] = data
             else:
-                if len(header) == 3:  # a tree or commit: skip its body
+                if len(header) == 3 and header[1] in (b"tree", b"commit", b"tag") and header[2].isdigit():
                     self.process.stdout.read(int(header[2]) + 1)
                 self.cache[path] = None
         return self.cache[path]
@@ -697,8 +754,9 @@ def module_candidates(importer: str, spec: str) -> list[str]:
     """The repository paths a relative SPEC in IMPORTER may load: every file Node, bun, Vite or TypeScript may try
     (a folder's package.json is read for the files it names)."""
     path = posixpath.normpath(posixpath.join(posixpath.dirname(importer), spec.split("?", 1)[0]))
-    found = [path, *(path + ext for ext in JS_EXTENSIONS), f"{path}/package.json",
-             *(f"{path}/index{ext}" for ext in JS_EXTENSIONS)]
+    prefix = "" if path == "." else f"{path}/"
+    found = [path, *(path + ext for ext in JS_EXTENSIONS), f"{prefix}package.json",
+             *(f"{prefix}index{ext}" for ext in JS_EXTENSIONS)]
     for js, typed in ((".js", (".ts", ".tsx")), (".mjs", (".mts",)), (".cjs", (".cts",)), (".jsx", (".tsx",))):
         if path.endswith(js):
             found += [path[:-len(js)] + ext for ext in typed]
@@ -716,7 +774,8 @@ def executed_sources(repo: Path, sha: str, package: ScriptPackage, scripts: dict
         entries.update(named_scripts(package, scripts, script))
     top = git(repo, "ls-tree", "-z", "--name-only", sha, "--", f"{package.directory}/")
     entries.update(name for name in top.split("\0") if re.search(r"\.config\.[cm]?[jt]s$", name))
-    files = CommitFiles(repo, sha)
+    blobs = _tree_index(repo, sha).blobs
+    files: CommitFiles | None = None
     reached, problems, unresolved = set(), [], set()
     todo = sorted(e for e in entries if e.endswith(JS_EXTENSIONS + (".json",)))
     try:
@@ -724,13 +783,20 @@ def executed_sources(repo: Path, sha: str, package: ScriptPackage, scripts: dict
             path = todo.pop()
             if path in reached:
                 continue
-            data = files.read(path)
+            lookup = path[2:] if path.startswith("./") else path
+            oid = blobs.get(lookup)
+            if oid is None:
+                unresolved.add(path)
+                continue
+            if files is None:
+                files = CommitFiles(repo, sha)
+            data = files.read(path, oid)
             if data is None:
                 unresolved.add(path)
                 continue
             reached.add(path)
             text = data.decode("utf-8", "replace")
-            if path.endswith("/package.json"):
+            if path == "package.json" or path.endswith("/package.json"):
                 specs = package_entry_points(text)
             elif path.endswith(".json"):
                 specs = JSON_MODULE.findall(text)
@@ -739,7 +805,9 @@ def executed_sources(repo: Path, sha: str, package: ScriptPackage, scripts: dict
                 # literal that looks like a comment opener can't blank code). An import() whose argument is not one
                 # literal refuses the package, unless its line is all comment.
                 specs = [match.group(2) for match in IMPORT_SPEC.finditer(text)]
-                if any(COMPUTED_IMPORT.search(line) and not COMMENT_LINE.match(line) for line in text.splitlines()):
+                if (("import" in text or "require" in text)
+                        and any(COMPUTED_IMPORT.search(line) and not COMMENT_LINE.match(line)
+                                for line in text.splitlines())):
                     problems.append(f"{path} (loads a module whose name is computed)")
             for spec in specs:
                 if spec.startswith("#"):
@@ -748,14 +816,15 @@ def executed_sources(repo: Path, sha: str, package: ScriptPackage, scripts: dict
                     # Every candidate that exists, not only the first: resolvers try them in different orders (Vite
                     # .mjs before .ts), so a file a push adds beside the one this walk would pick is reached too.
                     candidates = module_candidates(path, spec)
-                    hits = [c for c in candidates if files.read(c) is not None]
+                    hits = [c for c in candidates if (c[2:] if c.startswith("./") else c) in blobs]
                     todo += hits
                     if not hits:
                         unresolved.add(candidates[0])
         if todo:
             problems.append(f"{package.directory} (its check code loads more than {MAX_CLOSURE} modules)")
     finally:
-        files.close()
+        if files is not None:
+            files.close()
     # A module that is a symlink, or a path that resolves to no file because a folder above it is one.
     wanted = {fold(p) for p in reached | unresolved}
     wanted |= {"/".join(p.split("/")[:n]) for p in wanted for n in range(1, p.count("/") + 1)}
@@ -805,6 +874,44 @@ def named_scripts(package: ScriptPackage, scripts: dict, script: str = "check") 
     return sorted(set(found))
 
 
+def _batch_read_blobs(repo: Path, sha: str, paths: list[str]) -> dict[str, bytes | None]:
+    """Read PATHS from commit SHA in one `git cat-file --batch` call (no lingering process)."""
+    if not paths:
+        return {}
+    if any("\n" in path or "\r" in path for path in paths):
+        out: dict[str, bytes | None] = {}
+        for path in paths:
+            r = subprocess.run(["git", "-C", str(repo), "cat-file", "blob", f"{sha}:{path}"], capture_output=True)
+            if r.returncode in (-9, -15, 137, 143):
+                raise SystemExit(137)
+            out[path] = r.stdout if r.returncode == 0 else None
+        return out
+    req = "".join(f"{sha}:{path}\n" for path in paths).encode("utf-8", "surrogateescape")
+    proc = subprocess.run(["git", "-C", str(repo), "cat-file", "--batch"], input=req, capture_output=True)
+    if proc.returncode in (-9, -15, 137, 143):
+        raise SystemExit(137)
+    if proc.returncode != 0:
+        raise SystemExit(f"web-lint: git cat-file {sha} failed: {proc.stderr.decode(errors='replace').strip()}")
+    out: dict[str, bytes | None] = {}
+    buf = proc.stdout
+    pos = 0
+    for path in paths:
+        nl = buf.find(b"\n", pos)
+        if nl < 0:
+            raise SystemExit(f"web-lint: git cat-file stopped while reading {sha}; nothing was linted")
+        header = buf[pos:nl].split()
+        pos = nl + 1
+        if len(header) == 3 and header[1] == b"blob" and header[2].isdigit():
+            size = int(header[2])
+            out[path] = buf[pos:pos + size]
+            pos += size + 1
+        else:
+            if len(header) == 3 and header[1] in (b"tree", b"commit", b"tag") and header[2].isdigit():
+                pos += int(header[2]) + 1
+            out[path] = None
+    return out
+
+
 def snapshot(repo: Path, sha: str | None):
     """(exists, read) for repository paths in commit `sha`, from git objects, so a plan needs no checkout;
     the working tree for None."""
@@ -812,7 +919,24 @@ def snapshot(repo: Path, sha: str | None):
         return (lambda rel: (repo / rel).is_file()), (lambda rel: (repo / rel).read_text(encoding="utf-8"))
     directories = [p.directory for p in SCRIPT_PACKAGES] + [p.directory for p in ESLINT_PACKAGES]
     names = set(git(repo, "ls-tree", "-r", "--name-only", sha, "--", *directories).splitlines())
-    return names.__contains__, (lambda rel: git(repo, "show", f"{sha}:{rel}"))
+    raw_cache: dict[str, bytes | None] = {}
+
+    def prefetch(rels: list[str]) -> None:
+        missing = [rel for rel in dict.fromkeys(rels) if rel not in raw_cache]
+        if missing:
+            raw_cache.update(_batch_read_blobs(repo, sha, missing))
+
+    def read(rel: str) -> str:
+        if rel not in raw_cache:
+            raw_cache.update(_batch_read_blobs(repo, sha, [rel]))
+        raw = raw_cache[rel]
+        if raw is None:
+            raise SystemExit(f"web-lint: git show {sha}:{rel} failed: missing blob")
+        text = raw.decode("utf-8")
+        return text.replace("\r\n", "\n").replace("\r", "\n") if "\r" in text else text
+
+    read.prefetch = prefetch  # type: ignore[attr-defined]
+    return names.__contains__, read
 
 
 # The module-level name a source-check script declares the repository paths it reads under.
@@ -914,6 +1038,16 @@ def input_pieces(repo: Path, package: ScriptPackage, files: list[str], read) -> 
     if not files or not scripts:
         return []
     leaves, _ = light_leaves(package, script_chain(scripts, "check"), scripts)
+    prefetch = getattr(read, "prefetch", None)
+    if callable(prefetch):
+        to_fetch = []
+        for piece in leaves:
+            argv = light_argv(piece)
+            if argv and argv[0] == "python3" and light_script(package, argv):
+                script = next(word for word in argv[1:] if not word.startswith("-"))
+                to_fetch.append(posixpath.normpath(posixpath.join(package.directory, script)))
+        if to_fetch:
+            prefetch(to_fetch)
     chosen = []
     for piece in leaves:
         inputs = piece_inputs(package, piece, read)
@@ -923,10 +1057,11 @@ def input_pieces(repo: Path, package: ScriptPackage, files: list[str], read) -> 
 
 
 def untrusted_check_code(repo: Path, package: ScriptPackage, trusted_files: list[str], sha: str | None,
-                         read) -> list[str]:
+                         read, *, include_js_sources: bool = True) -> list[str]:
     """Why PACKAGE's check code in commit SHA is not the reviewed code ([] when it is): TRUSTED_FILES (every path
-    changed since trust_base()) change it, or SHA holds a symlink or a node_modules at it, or it loads a module the
-    change touches or that can't be told (executed_sources())."""
+    changed since trust_base()) change it, or SHA holds a symlink or a node_modules at it, or (when INCLUDE_JS_SOURCES
+    is True, i.e. the package's JS/TS check itself will run) it loads a module the change touches or that can't be
+    told (executed_sources())."""
     risky = executed_changes(package, trusted_files)
     if sha:
         sources = tuple(f"{package.directory}/{d}" for d in SOURCE_DIRS)
@@ -934,8 +1069,9 @@ def untrusted_check_code(repo: Path, package: ScriptPackage, trusted_files: list
                   executed_symlinks(repo, sha, package.executed, sources, package_directories(package))]
         risky += [f"{path} (a tracked node_modules)" for path in
                   tracked_node_modules(repo, sha, package_directories(package)) if path not in risky]
-        loaded, problems = executed_sources(repo, sha, package, package_scripts(repo, package, read))
-        risky += [f for f in trusted_files if fold(f) in loaded and f not in risky] + problems
+        if include_js_sources:
+            loaded, problems = executed_sources(repo, sha, package, package_scripts(repo, package, read))
+            risky += [f for f in trusted_files if fold(f) in loaded and f not in risky] + problems
     return risky
 
 
@@ -1121,9 +1257,25 @@ def make_plan(repo: Path, files: list[str], guard_executed: bool, exists=None, t
         pieces = [] if triggered else input_pieces(repo, package, files, read)
         if not triggered and not pieces:
             continue
+        # Lone python3 source-check pieces never invoke bun/node/vite/oxlint or JS/TS modules; they only run reviewed
+        # scripts under scripts/ (guarded by executed_changes, executed_symlinks, tracked_node_modules, and
+        # refuse_escapes). Skipping the JS/TS module-closure walk avoids scanning 1,500+ webviews modules on
+        # Swift-only pushes and avoids falsely refusing Python pieces over dynamic JS imports in webviews.
+        python_pieces_only = (
+            not triggered
+            and bool(pieces)
+            and all(
+                (argv := light_argv(piece)) is not None
+                and argv[0] == "python3"
+                and light_script(package, argv)
+                for piece in pieces
+            )
+        )
         # The same trust checks hold for both: check code changed since the reviewed base (an earlier push of the
         # branch included), reached through a symlink or a tracked node_modules, or loaded as a module.
-        risky = untrusted_check_code(repo, package, trusted_files, sha, read) if guard_executed else []
+        risky = (untrusted_check_code(repo, package, trusted_files, sha, read,
+                                      include_js_sources=not python_pieces_only)
+                 if guard_executed else [])
         if risky:
             plan.untrusted.append((package.directory, risky))
             run, skipped = trusted_pieces(repo, package, files, risky, trusted, read)
@@ -1254,12 +1406,18 @@ def light_pieces(repo: Path, package: ScriptPackage, script: str, mode: str, rea
 def local_heavy_checks(mode: str = "web lint") -> bool:
     """False when the host said it runs no heavy piece (CMUX_LOCAL_HEAVY_CHECKS=0), unless it also set
     CMUX_LOCAL_HEAVY_WHEN_FREE_GB and free_memory_heavy() lets it. CI always runs every piece: a runner that inherits
-    the host setting still runs the full type-aware check."""
+    the host setting still runs the full type-aware check. "1" (true/yes/on) runs them whatever the memory. Unset:
+    only with free memory for the type-aware lint's peak (HEAVY_PEAK_GIB) and one such push per host (HEAVY_LOCK):
+    a push whose shell never set the variable ran tsgolint at 5.8 GB on a 16 GB Mac already deep in swap, and the
+    Mac reset (2026-12-13). Where free memory cannot be read it runs, as before."""
     if in_ci():
         return True
-    if os.environ.get(LOCAL_HEAVY_ENV, "").strip().lower() not in ("0", "false", "no", "off", "skip"):
+    value = os.environ.get(LOCAL_HEAVY_ENV, "").strip().lower()
+    if value in ("0", "false", "no", "off", "skip"):
+        return free_memory_heavy(mode)
+    if value:
         return True
-    return free_memory_heavy(mode)
+    return free_memory_heavy(mode, default_floor=HEAVY_PEAK_GIB)
 
 
 def cgroup_headroom_gib(proc_cgroup: str = "/proc/self/cgroup", root: str = "/sys/fs/cgroup") -> float | None:
@@ -1290,9 +1448,65 @@ def cgroup_headroom_gib(proc_cgroup: str = "/proc/self/cgroup", root: str = "/sy
     return None if best is None else max(0.0, best)
 
 
+def vm_stat_text() -> str:
+    """vm_stat's output on macOS, or "" (no vm_stat, or it failed)."""
+    if sys.platform != "darwin":
+        return ""
+    try:
+        return subprocess.run(["vm_stat"], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def vm_stat_available_gib(text: str) -> float | None:
+    """Free memory on macOS in GiB from vm_stat's output: free, inactive and speculative pages (what the kernel hands
+    out before it compresses or swaps), times its page size; None when the text is not vm_stat's."""
+    size = re.search(r"page size of (\d+) bytes", text)
+    if not size:
+        return None
+    pages = 0
+    for name in ("free", "inactive", "speculative"):
+        found = re.search(rf"^Pages {name}:\s+(\d+)\.", text, re.M)
+        if not found:
+            return None
+        pages += int(found.group(1))
+    return pages * int(size.group(1)) / (1024 ** 3)
+
+
+def sysctl_text(name: str) -> str:
+    """`sysctl -n NAME` on macOS, or "" (not macOS, no sysctl, or it failed)."""
+    if sys.platform != "darwin":
+        return ""
+    try:
+        return subprocess.run(["sysctl", "-n", name], capture_output=True, text=True, timeout=5).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def swap_used_gib(text: str) -> float | None:
+    """Swap in use in GiB from `sysctl vm.swapusage` ("total = ...M  used = 6144.00M  free = ...M"), or None."""
+    found = re.search(r"used = ([0-9.]+)([KMG])", text)
+    if not found:
+        return None
+    return float(found.group(1)) / {"K": 1024 ** 2, "M": 1024, "G": 1}[found.group(2)]
+
+
+def mac_memory_pressure() -> str:
+    """Why this Mac has no room for the type-aware lint even when vm_stat shows free pages ("" when it has, or
+    nothing can be read): swap in use at HEAVY_SWAP_MAX_GIB or more, or a kernel memory pressure level other than
+    normal (1; 2 is warn, 4 critical)."""
+    swap = swap_used_gib(sysctl_text("vm.swapusage"))
+    if swap is not None and swap >= HEAVY_SWAP_MAX_GIB:
+        return f"swap in use {swap:.1f} GiB is at or over {HEAVY_SWAP_MAX_GIB:g} GiB"
+    level = sysctl_text("kern.memorystatus_vm_pressure_level")
+    if level.isdigit() and int(level) != 1:
+        return f"memory pressure is {({2: 'warn', 4: 'critical'}).get(int(level), level)}, not normal"
+    return ""
+
+
 def available_gib(meminfo: str = "/proc/meminfo", cgroup: bool = True) -> float | None:
-    """MemAvailable in GiB, or the cgroup's headroom when that is less (cgroup_headroom_gib()); None where neither
-    can be read (macOS, no /proc)."""
+    """MemAvailable in GiB, or the cgroup's headroom when that is less (cgroup_headroom_gib()); where there is no
+    /proc/meminfo, macOS's vm_stat (vm_stat_available_gib()); None where none can be read."""
     free = None
     try:
         with open(meminfo) as handle:
@@ -1302,6 +1516,8 @@ def available_gib(meminfo: str = "/proc/meminfo", cgroup: bool = True) -> float 
                     break
     except (OSError, ValueError, IndexError):
         free = None
+    if free is None:
+        free = vm_stat_available_gib(vm_stat_text())
     room = cgroup_headroom_gib() if cgroup else None
     if room is None:
         return free
@@ -1351,6 +1567,38 @@ def memory_cap(proc_cgroup: str = "/proc/self/cgroup", root: str = "/sys/fs/cgro
 HEAVY_POOL_DIR_ENV = "CMUX_HEAVY_POOL_DIR"
 
 
+# A host with no cgroup limit (macOS minis, where /proc/meminfo is absent too) had no pool and no memory bound:
+# heavy_slots() went by cores alone, so a 16 GiB Mac ran a lane's `vp lint` and `vp check` side by side, two
+# tsgolint at 6 GB each, and swap (on the same APFS container as the data volume) took free disk from 17 to 8 GiB in
+# 60 s, a 4-to-29 GiB swing. Outside CI such a host pools on its physical memory, one pool per host.
+HOST_POOL = "host"
+
+
+def host_memory_bytes() -> int | None:
+    """Physical memory in bytes, or None where sysconf can't say."""
+    try:
+        return int(os.sysconf("SC_PAGE_SIZE")) * int(os.sysconf("SC_PHYS_PAGES"))
+    except (ValueError, OSError, AttributeError):
+        return None
+
+
+def pool_caps() -> list[tuple[str, int]]:
+    """The limits a weighty check takes a slot of: memory_caps(), or outside CI with no cgroup limit, the host's
+    physical memory (HOST_POOL)."""
+    caps = memory_caps()
+    if caps or in_ci():
+        return caps
+    memory = host_memory_bytes()
+    return [(HOST_POOL, memory)] if memory else []
+
+
+def pool_directory(where: str) -> Path:
+    """The slot files of WHERE's pool. The host pool is under /tmp, never TMPDIR: each lane on a Mac has its own
+    TMPDIR, and a pool under it bounds that lane alone."""
+    base = os.environ.get(HEAVY_POOL_DIR_ENV) or ("/tmp" if where == HOST_POOL else tempfile.gettempdir())
+    return Path(base) / f"cmux-heavy-pool-{os.getuid()}" / hashlib.sha1(where.encode()).hexdigest()[:16]
+
+
 def pool_slots(limit_bytes: int) -> int:
     """How many weighty checks run at once under a cgroup limit of LIMIT_BYTES, across every process: one per
     HEAVY_PEAK_GIB of the limit and one per two cores, at least one."""
@@ -1362,7 +1610,7 @@ def heavy_pool_slot(what: str = "", cap: tuple[str, int] | None | bool = True, p
     """Hold one slot (pool_slots()) of every cgroup limit over this process (memory_caps(), outermost first, so two
     holders never wait on each other in opposite orders) for the with-block; CAP names one limit instead, None none.
     With no limit there is no pool and it holds nothing."""
-    caps = memory_caps() if cap is True else [cap] if cap else []
+    caps = pool_caps() if cap is True else [cap] if cap else []
     with contextlib.ExitStack() as stack:
         for one in caps:
             stack.enter_context(one_pool_slot(what, one, poll))
@@ -1375,8 +1623,7 @@ def one_pool_slot(what: str, cap: tuple[str, int], poll: float):
     however it exits. Says once when it waits."""
     where, limit = cap
     slots = pool_slots(limit)
-    directory = (Path(os.environ.get(HEAVY_POOL_DIR_ENV) or tempfile.gettempdir())
-                 / f"cmux-heavy-pool-{os.getuid()}" / hashlib.sha1(where.encode()).hexdigest()[:16])
+    directory = pool_directory(where)
     directory.mkdir(parents=True, exist_ok=True)
     said = False
     while True:
@@ -1441,23 +1688,31 @@ def crash_note(what: str) -> str:
             "memory, not a finding of this change; free memory or rerun the gate")
 
 
-def free_memory_heavy(mode: str, meminfo: str = "/proc/meminfo") -> bool:
-    """True when CMUX_LOCAL_HEAVY_WHEN_FREE_GB names a floor this host's free memory meets and no other push on the
-    host holds HEAVY_LOCK; this process then holds it until it exits. Says which way it went, either way."""
+def free_memory_heavy(mode: str, meminfo: str = "/proc/meminfo", default_floor: float | None = None) -> bool:
+    """True when CMUX_LOCAL_HEAVY_WHEN_FREE_GB (else DEFAULT_FLOOR, the unset default's) names a floor this host's
+    free memory meets and no other push on the host holds HEAVY_LOCK; this process then holds it until it exits.
+    With DEFAULT_FLOOR, memory that cannot be read does not stop it. Says which way it went, either way."""
     global _heavy_lock
+    if _heavy_lock is not None:
+        return True
     raw = os.environ.get(LOCAL_HEAVY_FREE_ENV, "").strip()
-    if not raw:
+    if not raw and default_floor is None:
         return False
     try:
-        floor = float(raw)
+        floor = float(raw) if raw else default_floor
     except ValueError:
         print(f"{mode}: {LOCAL_HEAVY_FREE_ENV}={raw!r} is not a number of GiB; type check left to CI.", file=sys.stderr)
         return False
     free = available_gib(meminfo)
-    if free is None or free < floor:
+    # Unread memory stops only a floor the host named; the unset default (not raw) runs, as before.
+    if (free is None and raw) or (free is not None and free < floor):
         shown = "unknown" if free is None else f"{free:.1f} GiB"
         print(f"{mode}: free memory {shown} is under {floor:g} GiB; the type check and Oxlint are left to CI.",
               file=sys.stderr)
+        return False
+    pressure = mac_memory_pressure()
+    if pressure:
+        print(f"{mode}: {pressure}; the type check and Oxlint are left to CI.", file=sys.stderr)
         return False
     path = Path(os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()) / HEAVY_LOCK
     try:
@@ -1468,7 +1723,8 @@ def free_memory_heavy(mode: str, meminfo: str = "/proc/meminfo") -> bool:
               file=sys.stderr)
         return False
     _heavy_lock = handle
-    print(f"{mode}: {free:.1f} GiB free (floor {floor:g}): running the type check and Oxlint here.", file=sys.stderr)
+    shown = "free memory unknown" if free is None else f"{free:.1f} GiB free"
+    print(f"{mode}: {shown} (floor {floor:g}): running the type check and Oxlint here.", file=sys.stderr)
     return True
 
 
@@ -1612,7 +1868,7 @@ def ensure_deps(repo: Path, directory: str, force: bool = False) -> Result | Non
     if command is None:
         return None
     if shutil.which(command[0]) is None:  # a relative PATH entry (node_modules/.bin/bun) is a real bun
-        return Result(directory, "bun install", 127, "bun is not on PATH; install bun 1.4 to run the web lint.", 0)
+        return Result(directory, "bun install", 127, f"{NO_BUN}; install bun 1.4 to run the web lint.", 0)
     started = time.monotonic()
     with phase(f"{directory}: bun install"):
         result = run_leaving_no_lockfile(command, repo / directory)
@@ -1678,12 +1934,15 @@ def setup_steps(repo: Path, plan: Plan, state: TreeState | None = None) -> list[
         stale = package is not None and any(state.installed(directory, build) != digests[build]
                                             for build in package.builds)
         command = deps_command(repo, directory, force=stale, state=state)
-        if command:
+        if command and shutil.which(command[0]) is None:  # ensure_deps() refuses it and the run stops after setup
+            steps.append((directory, f"{NO_BUN}: refused, no check runs"))
+        elif command:
             steps.append((directory, command))
     return steps
 
 
 NO_BUILD_TOOL = "neither npm nor bun is on PATH"
+NO_BUN = "bun is not on PATH"
 
 
 def ensure_build(repo: Path, build: LocalBuild, dependents: list[str]) -> tuple[str | None, Result | None]:
@@ -1853,7 +2112,7 @@ def plan_steps(repo: Path, plan: Plan, fix: bool, cache: bool, heavy: bool, mode
         setup = setup_steps(repo, plan, state)
     else:
         plan, setup = light_plan(repo, plan, mode, state.has_modules), []
-    if any(isinstance(step[1], str) for step in setup):  # a build that can't run stops the run (ensure_build)
+    if any(isinstance(step[1], str) for step in setup):  # a refused build or install stops the run before checks
         return plan, setup, [], []
     fixes = check_jobs(repo, plan, "check:fix", True, cache, heavy, mode, read) if fix else []
     return plan, setup, fixes, check_jobs(repo, plan, "check", False, cache, heavy, mode, read)
@@ -1931,6 +2190,10 @@ def heavy_slots(free_gib: float | None = None) -> int:
     never makes it fail."""
     slots = max(1, usable_cores() // 2)
     free = available_gib() if free_gib is None else free_gib
+    if free is None and not in_ci():
+        # macOS: no /proc/meminfo. Bound by physical memory instead of not at all (HOST_POOL).
+        memory = host_memory_bytes()
+        free = memory / 1024 ** 3 if memory else None
     if free is not None:
         slots = min(slots, max(1, int(free // HEAVY_PEAK_GIB)))
     return slots
@@ -2017,24 +2280,13 @@ def piece_tree_paths(repo: Path, sha: str | None, plan: Plan, read) -> list[str]
                     return None
                 patterns += inputs
             patterns += [f"{directory}/package.json", *(path for path in package.executed if path != f"{directory}/")]
-    listed = subprocess.run(["git", "-C", str(repo), "ls-tree", "-r", "-z", sha], capture_output=True)
-    if listed.returncode != 0:
-        raise SystemExit(f"web-lint: git ls-tree {sha} failed: {listed.stderr.decode(errors='replace').strip()}")
+    idx = _tree_index(repo, sha)
     # Where each pattern reads: the folder a `DIR/**/GLOB` walks, or the path itself.
     roots = [pattern.split("**/", 1)[0] if "**/" in pattern else pattern.rstrip("/") + "/" for pattern in patterns]
-    paths = []
-    for entry in listed.stdout.decode("utf-8", "surrogateescape").split("\0"):
-        if not entry:
-            continue
-        meta, _, path = entry.partition("\t")
-        mode, kind = meta.split(" ")[:2]
-        if kind != "blob" or mode == SYMLINK_MODE:
-            if any(f"{path}/".startswith(root) or root.startswith(f"{path}/") for root in roots):
-                return None
-            continue
-        if any(input_matches(path, pattern) for pattern in patterns):
-            paths.append(path)
-    return paths
+    for path in idx.special:
+        if any(f"{path}/".startswith(root) or root.startswith(f"{path}/") for root in roots):
+            return None
+    return [path for path in idx.regular_blobs if any(input_matches(path, pattern) for pattern in patterns)]
 
 
 def export_files(repo: Path, sha: str, paths: list[str], tree: Path, work: Path) -> None:
@@ -2266,9 +2518,12 @@ def shares_deps(repo: Path, sha: str, directory: str) -> bool:
 def load_compare():
     import importlib.util  # noqa: PLC0415  (only --new-only needs it; the hook's trusted copy never does)
     path = Path(__file__).resolve().parent / "ci" / "fast_gate_webviews_checks.py"
-    spec = importlib.util.spec_from_file_location("fast_gate_webviews_checks", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    module = sys.modules.get("fast_gate_webviews_checks")  # one module object per file, whichever loads it first (tests/test_script_module_loads.py)
+    if module is None:
+        spec = importlib.util.spec_from_file_location("fast_gate_webviews_checks", path)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules["fast_gate_webviews_checks"] = module
+        spec.loader.exec_module(module)
     return module
 
 

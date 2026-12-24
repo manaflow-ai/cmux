@@ -15,7 +15,9 @@ origin/feat-cmux-next. A marker whose total is above its baseline fails and name
 below asks for `--update-baseline` (a note, never a failure, so a fix never waits on this file). A marker moved
 between files is net zero and passes. `--update-baseline` only lowers totals; it never raises one.
 
-The count is a `git grep` over tracked source (MARKERS' paths), so it has no noise: it blocks.
+The count is a `git grep` over tracked source (MARKERS' paths), so it has no noise: it blocks. main-actor-ok has no
+comment any more (RFD 0226 piece 3): its count is the rows of scripts/cmux-next/main-actor-exemptions.toml per file,
+a row without a ui_type counting the code lines it covers (`lines`, 1 unless it says more).
 Override (a reviewed new exemption that cannot move off the hot path): a PR body line
 `exemption-raise: <marker> <reason>` (read from --pr-body-file or $PR_BODY) lets that marker grow in this PR;
 the run prints the reason so the reviewer sees it.
@@ -26,17 +28,27 @@ Usage: scripts/cmux-next/check-exemption-ratchet.py [--root <repo>] [--update-ba
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+
+try:
+    from toml_compat import load as load_toml
+except ModuleNotFoundError:
+    # `python -I script.py` omits the script directory from sys.path.
+    sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+    from toml_compat import load as load_toml
 
 BASELINE = "scripts/cmux-next/exemption-ratchet-baseline.json"
 SOURCE = ["Packages", "webviews/src", "cmux-tui/crates", "cmux-next-ios"]
 # Checker fixtures and tests quote markers on purpose.
 EXCLUDE = [":(exclude,glob)**/Tests/**", ":(exclude,glob)**/tests/**", ":(exclude,glob)**/test/**",
-           ":(exclude,glob)**/__fixtures__/**"]
+           ":(exclude,glob)**/__fixtures__/**", ":(exclude,glob)**/*.test.ts", ":(exclude,glob)**/*.test.tsx",
+           ":(exclude,glob)**/*.test.mjs", ":(exclude,glob)**/*.spec.ts", ":(exclude,glob)**/*.spec.tsx"]
 # marker -> the check whose exemption it is. retry-prompt-ok is not here: its rule keeps real prompts (a paid
 # re-send, a sign-in code) by design, so new reviewed sites are expected (check-retry-prompts.py).
 MARKERS = {
@@ -46,28 +58,204 @@ MARKERS = {
     "scroll-writer-ok": "webviews scroll-writer check",
     "whole-list-ok": "webviews/scripts whole-list-rows check",
 }
+# RFD 0226 piece 3: main-actor-ok exemptions are rows of one owned file, not comments.
+ROW_FILES = {"main-actor-ok": "scripts/cmux-next/main-actor-exemptions.toml"}
 RAISE = re.compile(r"^\s*exemption-raise:\s*(?P<marker>[a-z-]+)\s+(?P<reason>\S.*)$", re.M)
 
 
-def counts(root: str, marker: str) -> dict[str, int]:
-    """{file: number of `// MARKER: <reason>` comments} over tracked source."""
-    pattern = rf"(//|#|/\*|\*)\s*{re.escape(marker)}:\s*\S"
-    out = subprocess.run(["git", "-C", root, "grep", "-cE", pattern, "--", *SOURCE, *EXCLUDE],
-                         capture_output=True, text=True)
+def rows(root: str, marker: str) -> list[dict]:
+    """MARKER's rows in its ROW_FILES file ([] when it has none)."""
+    path = os.path.join(root, ROW_FILES[marker])
+    if not os.path.exists(path):
+        return []
+    with open(path, "rb") as handle:
+        return load_toml(handle).get("exemption", [])
+
+
+_MARKER_RE_CACHE: dict[str, re.Pattern[str]] = {}
+
+
+def _marker_re(marker: str) -> re.Pattern[str]:
+    pat = _MARKER_RE_CACHE.get(marker)
+    if pat is None:
+        # Matches POSIX ERE `(//|#|/\*|\*)[[:space:]]*<marker>:[[:space:]]*[^[:space:]]` on a line.
+        pat = _MARKER_RE_CACHE[marker] = re.compile(
+            rf"(?://|#|/\*|\*)[ \t\r\f\v]*{re.escape(marker)}:[ \t\r\f\v]*[^ \t\r\f\v]"
+        )
+    return pat
+
+
+_EXCLUDE_RE = re.compile(
+    r"(?:^|/)(?:Tests|tests|test|__fixtures__)/"
+    r"|\.(?:test\.(?:ts|tsx|mjs)|spec\.(?:ts|tsx))$"
+)
+
+
+def _rg_comment_markers(
+    root: str, markers: list[str]
+) -> tuple[dict[str, dict[str, int]], dict[str, list[str]]] | None:
+    """Fast ripgrep fixed-string scan verified against git ls-files; returns None to fall back to git grep."""
+    if shutil.which("rg") is None or not os.path.isdir(root):
+        return None
+    existing_sources = [s for s in SOURCE if os.path.isdir(os.path.join(root, s))]
+    if not existing_sources:
+        try:
+            chk = subprocess.run(
+                ["git", "-C", root, "rev-parse", "--git-dir"],
+                capture_output=True,
+                timeout=30,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        if chk.returncode != 0:
+            return None
+        return {m: {} for m in markers}, {m: [] for m in markers}
+    cmd = [
+        "rg", "--no-config", "--no-ignore", "--hidden", "--case-sensitive",
+        "-n", "--no-heading", "--color=never", "-F",
+        "-g", "!Tests/**", "-g", "!**/Tests/**",
+        "-g", "!tests/**", "-g", "!**/tests/**",
+        "-g", "!test/**", "-g", "!**/test/**",
+        "-g", "!__fixtures__/**", "-g", "!**/__fixtures__/**",
+        "-g", "!*.test.ts", "-g", "!*.test.tsx", "-g", "!*.test.mjs",
+        "-g", "!*.spec.ts", "-g", "!*.spec.tsx",
+        "-g", "!node_modules/**", "-g", "!**/node_modules/**",
+        "-g", "!.git/**", "-g", "!**/.git/**",
+        "-g", "!.build/**", "-g", "!**/.build/**",
+        "-g", "!target/**", "-g", "!**/target/**",
+    ]
+    for m in markers:
+        cmd.extend(["-e", f"{m}:"])
+    cmd.extend(["--", *existing_sources])
+    try:
+        res = subprocess.run(cmd, cwd=root, capture_output=True, text=True, errors="replace", timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if res.returncode not in (0, 1):
+        return None
+    if res.returncode == 1 or not res.stdout:
+        try:
+            chk = subprocess.run(
+                ["git", "-C", root, "rev-parse", "--git-dir"],
+                capture_output=True,
+                timeout=30,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        if chk.returncode != 0:
+            return None
+        return {m: {} for m in markers}, {m: [] for m in markers}
+
+    parsed: list[tuple[str, int, str]] = []
+    matched_paths: set[str] = set()
+    for line in res.stdout.splitlines():
+        rel, sep, rest = line.partition(":")
+        if not sep:
+            continue
+        if rel.startswith("./"):
+            rel = rel[2:]
+        if _EXCLUDE_RE.search(rel):
+            continue
+        lineno_s, sep2, content = rest.partition(":")
+        if not sep2 or not lineno_s.isdigit():
+            continue
+        parsed.append((rel, int(lineno_s), content))
+        matched_paths.add(rel)
+
+    if not matched_paths:
+        try:
+            chk = subprocess.run(
+                ["git", "-C", root, "rev-parse", "--git-dir"],
+                capture_output=True,
+                timeout=30,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        if chk.returncode != 0:
+            return None
+        return {m: {} for m in markers}, {m: [] for m in markers}
+
+    try:
+        ls_res = subprocess.run(
+            ["git", "-c", "core.quotePath=false", "-C", root, "ls-files", "-z", "--", *sorted(matched_paths)],
+            capture_output=True,
+            timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if ls_res.returncode != 0:
+        return None
+    tracked_set = {p for p in ls_res.stdout.decode("utf-8", errors="surrogateescape").split("\0") if p}
+
+    counts_by: dict[str, dict[str, int]] = {m: {} for m in markers}
+    listings_by: dict[str, list[str]] = {m: [] for m in markers}
+    compiled = [(m, f"{m}:", _marker_re(m)) for m in markers]
+    parsed.sort(key=lambda item: (item[0], item[1]))
+    for rel, lineno, content in parsed:
+        if rel not in tracked_set:
+            continue
+        formatted = f"{rel}:{lineno}:{content}"
+        for m, needle, pat in compiled:
+            if needle in content and pat.search(content):
+                per_file = counts_by[m]
+                per_file[rel] = per_file.get(rel, 0) + 1
+                listings_by[m].append(formatted)
+    return {m: dict(sorted(per_file.items())) for m, per_file in counts_by.items()}, listings_by
+
+
+def _grep_comment_markers(
+    root: str, markers: list[str], *, strict: bool = True
+) -> tuple[dict[str, dict[str, int]], dict[str, list[str]]]:
+    """One fixed-string pass for all comment markers, filtered by the exact comment regex."""
+    counts_by: dict[str, dict[str, int]] = {m: {} for m in markers}
+    listings_by: dict[str, list[str]] = {m: [] for m in markers}
+    if not markers:
+        return counts_by, listings_by
+    rg_hit = _rg_comment_markers(root, markers)
+    if rg_hit is not None:
+        return rg_hit
+    cmd = ["git", "-c", "core.quotePath=false", "-C", root, "grep", "-nF"]
+    for m in markers:
+        cmd.extend(["-e", f"{m}:"])
+    cmd.extend(["--", *SOURCE, *EXCLUDE])
+    out = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
     if out.returncode not in (0, 1):
-        raise SystemExit(f"check-exemption-ratchet: git grep failed: {out.stderr.strip()}")
-    result: dict[str, int] = {}
+        if strict:
+            raise SystemExit(f"check-exemption-ratchet: git grep failed: {out.stderr.strip()}")
+        return counts_by, listings_by
+    compiled = [(m, f"{m}:", _marker_re(m)) for m in markers]
     for line in out.stdout.splitlines():
-        path, _, n = line.rpartition(":")
-        result[path] = int(n)
-    return dict(sorted(result.items()))
+        path, sep, rest = line.partition(":")
+        if not sep:
+            continue
+        _, sep2, content = rest.partition(":")
+        if not sep2:
+            continue
+        for m, needle, pat in compiled:
+            if needle in content and pat.search(content):
+                per_file = counts_by[m]
+                per_file[path] = per_file.get(path, 0) + 1
+                listings_by[m].append(line)
+    return {m: dict(sorted(per_file.items())) for m, per_file in counts_by.items()}, listings_by
+
+
+def counts(root: str, marker: str) -> dict[str, int]:
+    """{file: number of `// MARKER: <reason>` comments} over tracked source, or of MARKER's rows."""
+    if marker in ROW_FILES:
+        result: dict[str, int] = {}
+        # A typed row (ui_type, Lawrence's rule) was never counted here: `main-actor-ok(NSView):` did not match.
+        for row in rows(root, marker):
+            if row.get("ui_type"):
+                continue
+            result[row["file"]] = result.get(row["file"], 0) + int(row.get("lines", 1))
+        return dict(sorted(result.items()))
+    return _grep_comment_markers(root, [marker], strict=True)[0][marker]
 
 
 def listing(root: str, marker: str) -> list[str]:
-    pattern = rf"(//|#|/\*|\*)\s*{re.escape(marker)}:\s*\S"
-    out = subprocess.run(["git", "-C", root, "grep", "-nE", pattern, "--", *SOURCE, *EXCLUDE],
-                         capture_output=True, text=True)
-    return out.stdout.splitlines()
+    if marker in ROW_FILES:
+        return [f"{row['file']}: {row['site']}" for row in rows(root, marker)]
+    return _grep_comment_markers(root, [marker], strict=False)[1][marker]
 
 
 def main() -> int:
@@ -81,7 +269,7 @@ def main() -> int:
                              " else origin/feat-cmux-next); unreadable: warn and skip")
     args = parser.parse_args()
     root = args.root or subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True,
-                                       check=True).stdout.strip()
+                                       check=True, timeout=30).stdout.strip()
     baseline_path = os.path.join(root, BASELINE)
     baseline: dict = {}
     if os.path.exists(baseline_path):
@@ -93,7 +281,27 @@ def main() -> int:
             body = handle.read()
     raises = {m.group("marker"): m.group("reason").strip() for m in RAISE.finditer(body)}
 
-    now = {marker: counts(root, marker) for marker in MARKERS}
+    comment_markers = [m for m in MARKERS if m not in ROW_FILES]
+    base_ref = args.base_ref or f"origin/{os.environ.get('GITHUB_BASE_REF') or 'feat-cmux-next'}"
+    shown: subprocess.CompletedProcess[str] | None = None
+    if not args.update_baseline:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as tp:
+            f_grep = tp.submit(_grep_comment_markers, root, comment_markers, strict=True)
+            f_show = tp.submit(
+                subprocess.run,
+                ["git", "-C", root, "show", f"{base_ref}:{BASELINE}"],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            grepped_counts, grepped_listings = f_grep.result()
+            shown = f_show.result()
+    else:
+        grepped_counts, grepped_listings = _grep_comment_markers(root, comment_markers, strict=True)
+    now = {
+        marker: (counts(root, marker) if marker in ROW_FILES else grepped_counts[marker])
+        for marker in MARKERS
+    }
     if args.update_baseline:
         written = {}
         for marker, files in now.items():
@@ -113,15 +321,23 @@ def main() -> int:
               + ", ".join(f"{m} {w['total']}" for m, w in sorted(written.items())))
         return 0
 
+    def marker_listing(marker: str) -> list[str]:
+        return listing(root, marker) if marker in ROW_FILES else grepped_listings[marker]
+
     if args.list:
         for marker in MARKERS:
-            for line in listing(root, marker):
+            for line in marker_listing(marker):
                 print(f"{marker}: {line}")
 
     failures, lowered = 0, []
     # A hand-raised baseline row is a raise too: the committed totals may not exceed the base branch's.
-    base_ref = args.base_ref or f"origin/{os.environ.get('GITHUB_BASE_REF') or 'feat-cmux-next'}"
-    shown = subprocess.run(["git", "-C", root, "show", f"{base_ref}:{BASELINE}"], capture_output=True, text=True)
+    if shown is None:
+        shown = subprocess.run(
+            ["git", "-C", root, "show", f"{base_ref}:{BASELINE}"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
     if shown.returncode != 0:
         print(f"check-exemption-ratchet: warn: no baseline at {base_ref}; the committed one is not compared to it")
     else:
@@ -151,10 +367,12 @@ def main() -> int:
             failures += 1
             print(f"exemption-ratchet violation: {marker} ({entry['check']}): {total} marker(s), baseline "
                   f"{entry['total']}")
+            lines_for_marker = marker_listing(marker)
             for f, n, was in grew:
                 print(f"    {f}: {was} -> {n}")
-                for line in listing(root, marker):
-                    if line.startswith(f + ":"):
+                prefix = f + ":"
+                for line in lines_for_marker:
+                    if line.startswith(prefix):
                         print(f"        {line}")
         elif total < entry["total"]:
             lowered.append(f"{marker} {entry['total']} -> {total}")

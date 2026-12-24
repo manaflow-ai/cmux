@@ -1,6 +1,7 @@
 import AppKit
 @testable import CmuxNextAgentPane
 @testable import CmuxNextApp
+@testable import CmuxNextBrowser
 import CmuxNextDesign
 import Testing
 
@@ -63,5 +64,15 @@ import Testing
         view.topBar.set(NSView(), height: { 34 }, focus: { focused += 1 })
         view.focusLocation()
         #expect(focused == 1, "Cmd-L skipped the New Tab page's omnibar row")
+    }
+
+    @Test func aNewTabPageInstallsTheSharedOmnibarFaviconSource() throws {
+        let services = AppServices(environment: AppEnvironment.current([:]))
+        let view = try Self.page(newTab: true)
+        defer { view.close() }
+        view.attachOmnibarRow(key: "tab-new", machine: nil, services: services)
+        let row = try #require(view.topBar.view as? NewTabOmnibarRow)
+        #expect(row.chrome.addressBar.rowFavicon != nil,
+                "New Tab rows must receive the same favicon source as browser-tab rows")
     }
 }

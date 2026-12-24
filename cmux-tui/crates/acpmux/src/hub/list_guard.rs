@@ -12,10 +12,17 @@
 //! at its page's bytes ([`bounded`]), and a follow builds the rows that changed. A request never
 //! waits for its turn and is never refused for its cost; it costs its own page.
 
+#[path = "control_bus.rs"]
+mod control_bus;
 use super::list_tee::TeeHandle;
 use super::session_pages::PageRow;
 use super::*;
 use cmux_json::JsonSet as _;
+#[cfg(test)]
+pub(crate) use control_bus::is_control_event;
+pub(crate) use control_bus::{
+    ControlBus, STREAM_TELL_EVERY, StreamedRows, reaches_other_rows, streamed_chunk,
+};
 use std::collections::HashSet;
 #[cfg(test)]
 use std::ops::Range;
@@ -23,6 +30,8 @@ use std::ops::Range;
 /// The hub's event channel. Every send is a change some list shows.
 pub(crate) struct Events {
     tx: broadcast::Sender<HubEvent>,
+    /// Control-plane broadcast channel carrying non-streaming-chunk events (`control_bus.rs`).
+    pub(super) control: ControlBus,
     /// Changes that may reach any closed row: a send with no session of its own
     /// ([`Events::send`], [`Events::changed`]), a parent's tags, a session coming or going.
     /// Closed summary bytes carry this generation and their own session's
@@ -47,8 +56,8 @@ pub(crate) struct Events {
     /// This run's id for list positions: a cursor of another run is no cursor here.
     epoch: String,
     tee: std::sync::OnceLock<Arc<TeeHandle>>,
-    /// Which connections' fan-outs each event wakes (`server/interest.rs`): every send is routed
-    /// as it is broadcast, under the router's lock, so each connection's events keep their order.
+    /// Which connections' fan-outs each event wakes (`server/interest.rs`): snapshots targets
+    /// under a shared read lock and drops it before pushing to inboxes or broadcasting.
     router: Arc<crate::server::interest::Router>,
 }
 
@@ -57,6 +66,7 @@ impl Events {
         Self {
             router: Arc::new(crate::server::interest::Router::new(capacity)),
             tx: broadcast::channel(capacity).0,
+            control: ControlBus::new(capacity),
             summary_generation: Arc::new(AtomicU64::new(0)),
             rows: Default::default(),
             untold: Default::default(),
@@ -117,7 +127,10 @@ impl Events {
     /// Broadcasts `event` and routes it to the connections that want it (`server/interest.rs`).
     /// Every send goes through here.
     fn broadcast(&self, event: HubEvent) -> Result<usize, broadcast::error::SendError<HubEvent>> {
-        self.router.send(event, |event| self.tx.send(event))
+        self.router.send(event, |event| {
+            self.control.publish(&event);
+            self.tx.send(event)
+        })
     }
 
     /// The connections' routing table (`server/interest.rs`).
@@ -144,34 +157,6 @@ impl Events {
     pub(super) fn stream_waiting(&self) -> Vec<String> {
         let streamed = self.streamed.lock().unwrap_or_else(|e| e.into_inner());
         streamed.waiting.iter().cloned().collect()
-    }
-
-    /// Tells a streamed row at most once per `every` (a test's short window).
-    #[cfg(test)]
-    pub(super) fn set_stream_tell_every(&self, every: std::time::Duration) {
-        self.streamed.lock().unwrap_or_else(|e| e.into_inner()).every = every;
-    }
-
-    /// Stops the window's clock at now: from here only [`Self::advance_stream_clock`] moves it,
-    /// so a test's window passes when the test says, never because the runner was slow.
-    #[cfg(test)]
-    pub(super) fn freeze_stream_clock(&self) {
-        self.streamed.lock().unwrap_or_else(|e| e.into_inner()).frozen =
-            Some(std::time::Instant::now());
-    }
-
-    /// Moves the window's clock on by `by`, from now when it was not frozen, and stops it there.
-    #[cfg(test)]
-    pub(super) fn advance_stream_clock(&self, by: std::time::Duration) {
-        let mut streamed = self.streamed.lock().unwrap_or_else(|e| e.into_inner());
-        let at = streamed.frozen.unwrap_or_else(std::time::Instant::now);
-        streamed.frozen = Some(at + by);
-    }
-
-    /// Whether `session`'s row waits to be told for its agent's stream.
-    #[cfg(test)]
-    pub(super) fn stream_untold(&self, session: &str) -> bool {
-        self.streamed.lock().unwrap_or_else(|e| e.into_inner()).waiting.contains(session)
     }
 
     /// Stamps and tells every row changed with no notice since the last read: a follow after
@@ -292,7 +277,7 @@ impl Events {
             let _ = self.broadcast(event);
         }
         let _ = self.broadcast(HubEvent {
-            session_id: String::new(),
+            session_id: SharedSessionId::default(),
             record: Arc::new(EventRecord {
                 seq: 0,
                 at: crate::store::now_ms(),
@@ -376,89 +361,6 @@ impl Events {
             }
         }
     }
-}
-
-/// How often, at most, a row its agent's stream changed is told to the watchers.
-///
-/// A row only its stream changed is told at the next list read, not at each chunk. On a busy
-/// daemon something reads the list several times a second (pages, `acpmux ls`, peers, tools),
-/// and each read sent every streaming chat's whole row (4 to 6 KB) to every watching connection:
-/// the app's and the iPhone host's, with nobody using either (Leo's Mac, 2026-11-19: 312 MB in
-/// 90 s from acpmux, 45 MB of it to the iPhone host). What a watcher hears now is bounded by the
-/// chats that stream, not by how often anything reads. The stream's end (`turn_result`, `status`)
-/// is a record watchers hear at once, with the row as it is then.
-pub(crate) const STREAM_TELL_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
-
-/// The rows waiting to be told for their agent's stream, and when each row was last told.
-pub(crate) struct StreamedRows {
-    pub(super) waiting: HashSet<String>,
-    /// Rows told less than `every` ago; older entries go at each read, so it holds at most the
-    /// rows told in the last `every`.
-    told: std::collections::HashMap<String, std::time::Instant>,
-    pub(super) every: std::time::Duration,
-    /// A test's stopped clock (`Events::freeze_stream_clock`).
-    #[cfg(test)]
-    frozen: Option<std::time::Instant>,
-}
-
-impl StreamedRows {
-    fn new(every: std::time::Duration) -> Self {
-        Self {
-            waiting: HashSet::new(),
-            told: Default::default(),
-            every,
-            #[cfg(test)]
-            frozen: None,
-        }
-    }
-
-    fn now(&self) -> std::time::Instant {
-        #[cfg(test)]
-        if let Some(at) = self.frozen {
-            return at;
-        }
-        std::time::Instant::now()
-    }
-
-    /// At a read: the waiting rows to tell now (none told within `every`), beside `telling`, the
-    /// rows told now for another change, whose rows carry the stream too. A row told within
-    /// `every` keeps waiting for a later read, so a cursor is never past it: it takes a later
-    /// position when told (#42091 F1).
-    fn due(&mut self, telling: &HashSet<String>, now: std::time::Instant) -> Vec<String> {
-        let every = self.every;
-        self.told.retain(|_, at| now.saturating_duration_since(*at) < every);
-        let mut due = Vec::new();
-        let told = &self.told;
-        self.waiting.retain(|id| {
-            if telling.contains(id) {
-                return false;
-            }
-            if told.contains_key(id) {
-                return true;
-            }
-            due.push(id.clone());
-            false
-        });
-        for id in telling.iter().chain(&due) {
-            self.told.insert(id.clone(), now);
-        }
-        due
-    }
-}
-
-/// A streamed text chunk from the agent: what [`Events::send_live_stream`] sends for a live chat.
-pub(super) fn streamed_chunk(dir: &str, kind: &str) -> bool {
-    dir == "in"
-        && matches!(kind, "agent_message_chunk" | "agent_thought_chunk" | "user_message_chunk")
-}
-
-/// Whether a record may change another session's row: `tags` (a parent's `archived` and
-/// `spawnedBy` tags decide whether its children fold under it, `Hub::spawned_by`), and a session
-/// that comes or goes (a child names it as its parent). Every other record of a session changes
-/// its own row only; a child's count in its parent follows its status
-/// (`subsession_index::Index::generation`).
-pub(super) fn reaches_other_rows(dir: &str, kind: &str) -> bool {
-    dir == "mux" && matches!(kind, "tags" | "created" | "purged" | "reopened")
 }
 
 /// Where each row of a list's text is, and the paging keys of each (`at` its place).
@@ -865,6 +767,8 @@ impl Hub {
 pub(crate) struct ListGuard {
     /// A test's hold on requests (`Hub::hold_requests_for_tests`); unset in a daemon.
     pub(crate) hold: std::sync::OnceLock<RequestHold>,
+    /// Concurrent reads of one list reply, sharing its build (`list_flight.rs`).
+    pub(crate) flights: super::list_flight::ListFlights,
 }
 
 #[cfg(all(test, acpmux_tests_hub))]

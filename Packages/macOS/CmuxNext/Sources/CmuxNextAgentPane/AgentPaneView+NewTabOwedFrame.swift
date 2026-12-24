@@ -14,6 +14,56 @@ struct AgentPaneNewTabOwedFrame {
     var limit: Duration = .seconds(2)
     /// The page's word that its folder's trust question is in place; a test's own instead of the page's.
     var trustRead: ((@escaping () -> Void) -> Void)?
+    /// Runs once the owed frame is paid so a WebKit move cover waits for the new screen before revealing.
+    var onPaid: (@MainActor () -> Void)?
+
+    mutating func takePaid() -> (@MainActor () -> Void)? {
+        let paid = onPaid
+        onPaid = nil
+        return paid
+    }
+
+    /// Keeps `view`'s page clear until its next presentation frame (or owed screen frame + presentation frame),
+    /// running `revealMovedPage()` and `drawn()` atomically once on either frame or `limit`.
+    @MainActor
+    static func hideMovedPage(on view: AgentPaneView, limit: Duration, overPicture: Bool, requiringFrame: Bool, rethemed: Bool = false, until drawn: @escaping () -> Void) {
+        view.pageContent.alphaValue = 0
+        if overPicture { view.ground.isHidden = true }
+        let deadline = DemandTimer(owner: "newTab.moveCover.deadline")
+        var finished = false
+        let finish: @MainActor () -> Void = { [weak view] in
+            guard !finished else { return }
+            finished = true
+            deadline.cancel()
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            view?.revealMovedPage()
+            drawn()
+            CATransaction.commit()
+        }
+        deadline.schedule(after: limit) { @MainActor in
+            withExtendedLifetime(deadline) {}
+            finish()
+        }
+        let waitNextFrame: @MainActor () -> Void = { [weak view] in
+            guard !finished else { return }
+            guard let view else { return finish() }
+            guard rethemed else { return view.redraw.afterNextFrame(finish) }
+            view.redraw.afterNextFrame { [weak view] in
+                guard !finished else { return }
+                guard let view else { return finish() }
+                // In its pane by now: the theme of where it is goes to the page (nothing when the move sent it already).
+                view.applyTheme()
+                view.redraw.afterNextFrame(finish)
+            }
+        }
+        if requiringFrame, view.owesNewTabFrame {
+            let previous = view.model.newTabOwedFrame.onPaid
+            view.model.newTabOwedFrame.onPaid = { previous?(); waitNextFrame() }
+        } else {
+            waitNextFrame()
+        }
+    }
 }
 
 /// A New Tab page out of sight keeps the frame it drew last and draws no other until something waits for one
@@ -78,6 +128,7 @@ extension AgentPaneView {
         guard model.newTabOwedFrame.serial == serial, model.newTabOwedFrame.owed else { return }
         model.newTabOwedFrame.owed = false
         PagePictureJournal.note("new-tab owed-frame end by=\(how) ms=\(Int(AgentPaneSpareOpening.milliseconds(since: began)))")
+        model.newTabOwedFrame.takePaid()?()
         owedFrameDrew()
     }
 
@@ -87,7 +138,7 @@ extension AgentPaneView {
         if let trustRead = model.newTabOwedFrame.trustRead { return trustRead(body) }
         // task-owner: one question to the page per owed frame; ends with the page's answer, or at once without a page
         Task { [weak self] in
-            _ = try? await self?.callPageScript("await window.cmuxAcpmuxTrustRead?.();", timeout: .seconds(2))
+            _ = try? await self?.callPageScript("await window.cmuxAcpmuxTrustRead?.();", timeout: .seconds(2)) // timeout: best-effort trust read before drawing the owed frame
             body()
         }
     }

@@ -6,7 +6,6 @@
 //! peer that cannot read them are checked. An upload past the old 1 GiB cap begins.
 #![cfg(unix)]
 
-use crate::daemon_env;
 // This process runs stand-in agents (the fake agents under tests/).
 
 use acpmux::config::{Config, StoreMode};
@@ -29,13 +28,7 @@ const CHUNK: usize = 512 << 10;
 
 fn home() -> &'static Path {
     static HOME: OnceLock<PathBuf> = OnceLock::new();
-    HOME.get_or_init(|| {
-        let home =
-            std::env::temp_dir().join(format!("acpmux-prompt-uploads-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&home);
-        acpmux::config::set_home_override(home.clone());
-        home
-    })
+    HOME.get_or_init(crate::daemon_env::process_home)
 }
 
 fn hub() -> Arc<Hub> {

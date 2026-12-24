@@ -858,6 +858,9 @@
         "list-personal": {
           "name": "ListPersonalRequest",
           "order": [],
+          "omit": [
+            "known"
+          ],
           "response": "PersonalState"
         },
         "set-profile-follows": {
@@ -1663,6 +1666,9 @@
         },
         "list-workspaces": {
           "name": "ListWorkspacesRequest",
+          "omit": [
+            "have"
+          ],
           "fields": {
             "known": {
               "type": "JSONValue"
@@ -1767,6 +1773,15 @@
             "dry_run"
           ],
           "response": "JSONValue"
+        },
+        "machine-listening-tcp": {
+          "name": "MachineListeningTCPRequest",
+          "doc": [
+            "`machine-listening-tcp` (cmux-tui protocol 12, `machine-listening-tcp-v1`): the host's `ss -H -ltn`",
+            "table, read over the machine's own link."
+          ],
+          "allow_unadvertised_capability": "machine-listening-tcp-v1",
+          "response": "hand-written"
         }
       },
       "objects": {
@@ -2266,6 +2281,31 @@
           "omit": [
             "sizing"
           ]
+        },
+        "move-tab-to-workspace": {
+          "name": "MoveTabToWorkspaceRequest",
+          "doc": [
+            "Move into an existing workspace's active pane, or a new workspace when `workspace` is nil",
+            "(`tab-workspace-move-v1`)."
+          ],
+          "allow_unadvertised_capability": "tab-workspace-move-v1",
+          "order": [
+            "surface",
+            "workspace",
+            "transaction"
+          ],
+          "fields": {
+            "surface": {
+              "type": "SurfaceID"
+            },
+            "workspace": {
+              "type": "WorkspaceHandle"
+            },
+            "transaction": {
+              "type": "ClientTransactionID"
+            }
+          },
+          "response": "TabMoveResult"
         }
       }
     },
@@ -3353,6 +3393,19 @@
             }
           },
           "response": "WorkspaceMetadataResult"
+        },
+        "set-workspace-label": {
+          "name": "SetWorkspaceLabelRequest",
+          "doc": [
+            "The name the workspace's sidebar row shows (`workspace-label-v1`), so other clients name it the same way.",
+            "In memory on the daemon; nil or blank clears it. Emits `workspace-presentation-changed` when it changes."
+          ],
+          "workspace_ref": true,
+          "order": [
+            "workspace",
+            "label"
+          ],
+          "response": "ChangedResponse"
         },
         "put-blob": {
           "name": "PutBlobRequest",
@@ -5503,6 +5556,7 @@
             "color",
             "icon",
             "title",
+            "label",
             "pinned",
             "marked_unread",
             "unread_count",
@@ -5571,6 +5625,12 @@
             "title": {
               "doc": [
                 "Custom sidebar title that overrides `name` for display (`workspace-metadata-v1`)."
+              ]
+            },
+            "label": {
+              "doc": [
+                "The name the sidebar row shows, as the app published it (`workspace-label-v1`, `set-workspace-label`);",
+                "nil until it does. `WorkspaceLabelPublisher` compares against it, so an unchanged label is never sent again."
               ]
             },
             "pinned": {

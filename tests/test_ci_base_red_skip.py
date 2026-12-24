@@ -89,7 +89,7 @@ class BaseRedSkip(unittest.TestCase):
     def test_workflows_pass_a_fallback_token(self):
         # name: (decide sites, of which mint the routing App as the 403 fallback while BASE_RED_READ_TOKEN is unset)
         sites = {"cmux-next-guards.yml": (1, 1), "cloud-journey-pr.yml": (1, 1), "cmux-next.yml": (2, 2),
-                 "pr-pipeline.yml": (1, 0), "cmux-next-pr-pipeline-linux-batch.yml": (1, 0)}
+                 "pr-pipeline.yml": (0, 0), "cmux-next-pr-pipeline-linux-batch.yml": (1, 0)}
         for name, (count, mints) in sites.items():
             with open(os.path.join(WORKFLOWS, name), encoding="utf-8") as fh:
                 text = fh.read()
@@ -256,6 +256,26 @@ class BaseRedSkip(unittest.TestCase):
         self.assertEqual(len(calls), 3)
         self.assertTrue(all(s <= brs.READ_S for s in calls), calls)  # one slow read cannot eat the whole budget
         self.assertEqual(pauses, [2.0, 4.0])
+
+    def test_a_bad_token_401_moves_to_the_fallback(self):
+        # cmux#78558 (run 48386417719): BASE_RED_READ_TOKEN answered 401 and github.token was never tried.
+        saved = brs.deadline_http.request
+        brs.deadline_http.request = lambda req, deadline: (401, b'{"message": "Bad credentials"}', {})
+        try:
+            with self.assertRaises(brs.Refused):
+                brs.get_json("/x", "t", brs.deadline_http.Deadline(90.0), sleep=lambda s: None)
+        finally:
+            brs.deadline_http.request = saved
+        used = []
+
+        def get(path, token, deadline):
+            used.append(token)
+            if token == "stale":
+                raise brs.Refused(f"GET {path}: HTTP 401")
+            return {"ok": 1}
+        read = brs.token_reader(["stale", "github"], brs.deadline_http.Deadline(90.0), get=get)
+        self.assertEqual(read("/x"), {"ok": 1})
+        self.assertEqual(used, ["stale", "github"])
 
     def test_get_json_gives_up_after_its_tries_and_on_a_hard_status(self):
         def request(req, deadline):

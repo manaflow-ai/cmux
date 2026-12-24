@@ -50,7 +50,7 @@ async fn chatgpt_plan_default_rpcs_require_codex_app_server() {
 
     // The family contains an app-server and an adapter. A shared default reaches both.
     let mut adapter = profile;
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     adapter.argv = vec!["python3".into(), fake.into()];
     hub.config.write().await.harnesses.insert("codex-acp".into(), adapter);
     let requests = [
@@ -92,9 +92,9 @@ async fn chatgpt_plan_default_rpcs_require_codex_app_server() {
 }
 
 fn fixture_for(root: &Path, family: &str, kind: &str, id: &str) -> (Arc<Hub>, HarnessProfile) {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let (argv, env) = if kind == "chatgpt-plan" {
-        let app_server = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_codex_app_server.py");
+        let app_server = crate::manifest_path("/tests/fake_codex_app_server.py");
         let codex = root.join("codex");
         crate::test_exec::write_executable(
             &codex,
@@ -991,4 +991,500 @@ printf '%s\n' "$grant"
             );
         }
     }
+}
+
+#[tokio::test]
+async fn set_chat_route_rejects_disabled_routes() {
+    let root = tempfile::tempdir().unwrap();
+    let (hub, _) = fixture_for(root.path(), "claude", "direct-subscription", "active-sub");
+    let (dir, state) = routes::places(&*hub.config.read().await);
+    let mut disabled_file: routes::RouteFile = serde_json::from_value(json!({
+        "kind": "direct-subscription",
+        "families": ["claude"],
+        "disabled": true,
+    }))
+    .unwrap();
+    routes::add(dir.as_deref(), "disabled-route", &disabled_file, false).unwrap();
+
+    let session = hub
+        .new_session(NewRequest { cwd: Some(root.path().to_owned()), ..NewRequest::default() })
+        .await
+        .unwrap();
+    let err = hub.set_chat_route(&session, Some("disabled-route".into()), false).await.unwrap_err();
+    assert_eq!(err.data.unwrap()["reason"], "route.invalid");
+    assert!(err.message.contains("turned off"), "{}", err.message);
+    assert!(!routes::bindings(&state).chats.contains_key(&session.id));
+
+    // Re-enabling the route allows binding the chat to it.
+    disabled_file.disabled = false;
+    routes::add(dir.as_deref(), "disabled-route", &disabled_file, true).unwrap();
+    hub.set_chat_route(&session, Some("disabled-route".into()), false).await.unwrap();
+    assert_eq!(
+        routes::bindings(&state).chats.get(&session.id).map(String::as_str),
+        Some("disabled-route")
+    );
+    hub.shutdown_all().await;
+}
+
+/// A saved session can outlive its preset. Rebuilding the harness
+/// without the owner's restrictions must fail before it can launch.
+#[tokio::test]
+async fn a_missing_chief_preset_is_refused_at_respawn() {
+    let root = tempfile::tempdir().unwrap();
+    let (hub, profile) = fixture(root.path());
+    let mut meta: SessionMeta = serde_json::from_value(json!({
+        "schema": crate::store::META_SCHEMA,
+        "id": "saved-chief",
+        "name": "saved-chief",
+        "harness": "route-fake",
+        "cwd": root.path(),
+        "status": "idle",
+        "createdAt": 1,
+        "updatedAt": 1
+    }))
+    .unwrap();
+    for name in [
+        "optchat-chief-codex-2e448bc2",
+        "optchat-chief-other-2e448bc2",
+        "optchat-sub-2e448bc2-codex",
+        "optchat-compact-2e448bc2-slot-1",
+    ] {
+        meta.preset = Some(name.to_owned());
+        let result = hub.spawn_profile_for(&meta, &profile, &BTreeMap::new()).await;
+        assert!(
+            result.is_err_and(|e| e.message.contains(name) && e.message.contains("not installed")),
+            "a missing Chief preset can lose its launch environment: {name}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_discovered_cmux_model_keeps_the_owner_issuer_and_helper() {
+    use crate::config::{CMUX_MODELS_PROFILE, add_cmux_models, chief_builtins::APP_ROUTE};
+    use cmux_cloud_client::backend::Backend;
+    let root = tempfile::tempdir().unwrap();
+    let owner = root.path().join("owner's cli");
+    let control = root.path().join("owner control.sock");
+    std::fs::create_dir(root.path().join("tui")).unwrap();
+    std::fs::write(root.path().join("tui/build-space"), "").unwrap();
+    crate::test_exec::write_executable(
+        &owner,
+        &format!(
+            r#"#!/bin/sh
+[ "$1" = "--app-socket" ] && [ "$2" = "{}" ] || exit 1
+[ -z "$CMUX_PLATFORM_ORIGIN" ] || exit 2
+printf '%s\n' '{{"api_origin":"{}","access_token":"fixture"}}'
+"#,
+            control.display(),
+            Backend::Production.owner_api()
+        ),
+    );
+    let meta: SessionMeta = serde_json::from_value(json!({
+        "schema": crate::store::META_SCHEMA, "id":"chief-model","name":"model",
+        "harness":CMUX_MODELS_PROFILE,"cwd":root.path(),"status":"idle",
+        "createdAt":1,"updatedAt":1
+    }))
+    .unwrap();
+    let mut profiles = BTreeMap::new();
+    add_cmux_models(
+        &mut profiles,
+        Some("claude".into()),
+        "/launcher/cmux",
+        Some(Backend::Development.platform().into()),
+    );
+    let profile = profiles.get(CMUX_MODELS_PROFILE).unwrap();
+    let mut launch = profile.clone();
+    for (k, v) in [
+        (APP_ROUTE, "1".to_owned()),
+        ("CMUX_CHIEF_HOME", root.path().display().to_string()),
+        ("CMUX_CHIEF_OWNER_SOCKET", root.path().join("owner.sock").display().to_string()),
+        ("CMUX_SOCKET_PATH", control.display().to_string()),
+        ("CMUX_BIN", owner.display().to_string()),
+    ] {
+        launch.env.insert(k.into(), v);
+    }
+    // A configured copy of the built-in endpoint needs the same
+    // protection, while a genuinely different issuer is left alone.
+    let mut configured = launch.clone();
+    requirements::prepare_chief_route(&meta, &mut configured, profile, false, root.path())
+        .await
+        .unwrap();
+    assert_ne!(configured.argv, profile.argv);
+    let mut alternate = profile.clone();
+    *alternate.argv.last_mut().unwrap() = json!({"apiKeyHelper":"my-account-helper"}).to_string();
+    let mut custom = launch.clone();
+    custom.argv.clone_from(&alternate.argv);
+    requirements::prepare_chief_route(&meta, &mut custom, &alternate, false, root.path())
+        .await
+        .unwrap();
+    assert_eq!(custom.argv, alternate.argv);
+    let mut cmd = tokio::process::Command::new("unused");
+    let token = zeroize::Zeroizing::new(String::from("custom-only"));
+    let id = "test-chief-custom-helper";
+    crate::chat_secrets::set(id, vec![("ANTHROPIC_API_KEY".to_owned(), token)], None).unwrap();
+    let applied = crate::chat_secrets::apply_checked(&mut cmd, Some(id), Some(&custom));
+    crate::chat_secrets::clear(id);
+    applied.expect("a custom account helper is not the app's issuer");
+    requirements::prepare_chief_route(&meta, &mut launch, profile, true, root.path())
+        .await
+        .unwrap();
+    assert_eq!(
+        launch.env.get("ANTHROPIC_BASE_URL"),
+        Some(&crate::byo_endpoint::cmux_models_base(Backend::Production.platform()))
+    );
+    let helper: Value = serde_json::from_str(launch.argv.last().unwrap()).unwrap();
+    let helper = helper.get("apiKeyHelper").and_then(Value::as_str).unwrap();
+    assert!(
+        !helper.contains("launcher")
+            && helper.contains("--expect-api-origin=")
+            && helper.contains(Backend::Production.owner_api()),
+        "{helper}"
+    );
+    assert!(helper.contains("--app-socket") && helper.contains(&control.display().to_string()));
+    std::fs::remove_file(owner).unwrap();
+    let mut absent = custom;
+    assert!(
+        requirements::prepare_chief_route(&meta, &mut absent, profile, true, root.path())
+            .await
+            .is_err()
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_discovered_cmux_model_preserves_isolation_in_real_chief_launches() {
+    owner_models_fixture(false, false).await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_discovered_cmux_model_uses_the_owner_for_the_compactor_without_exporting_app_access() {
+    owner_models_fixture(true, false).await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_saved_cmux_model_preserves_the_owner_on_a_regular_turn() {
+    owner_models_fixture(false, true).await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_saved_cmux_model_pins_the_compactors_account() {
+    owner_models_fixture(true, true).await;
+}
+
+#[cfg(unix)]
+async fn owner_models_fixture(compact: bool, saved: bool) {
+    use crate::config::{CMUX_MODELS_PROFILE, add_cmux_models};
+    use cmux_cloud_client::backend::Backend;
+    // Each simulated app gets its own home and environment. No global
+    // environment mutation, even under the parallel libtest runner.
+    const CASE: &str = "ACPMUX_TEST_MODELS_OWNER";
+    let Some(home) = std::env::var_os(CASE) else {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path();
+        let links = cmux_home_rules::chief_home::acpmux::links(home.to_str().unwrap());
+        std::fs::create_dir_all(home.join("tui")).unwrap();
+        std::fs::write(home.join("tui/build-space"), "").unwrap();
+        crate::test_exec::write_executable(
+            &home.join("cmux"),
+            &format!(
+                r#"#!/bin/sh
+test "$1 $2" = "help mcp" && exit 0
+test "$1" = --app-socket && test "$2" = "{}" || exit 1
+printf '%s\n' '{{"api_origin":"{}","access_token":"fixture"}}'
+"#,
+                links.control_link,
+                Backend::Production.owner_api()
+            ),
+        );
+        let name = if saved && compact {
+            "a_saved_cmux_model_pins_the_compactors_account"
+        } else if saved {
+            "a_saved_cmux_model_preserves_the_owner_on_a_regular_turn"
+        } else if compact {
+            "a_discovered_cmux_model_uses_the_owner_for_the_compactor_without_exporting_app_access"
+        } else {
+            "a_discovered_cmux_model_preserves_isolation_in_real_chief_launches"
+        };
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([name, "--nocapture", "--test-threads=1"])
+            .envs(links.host_environment)
+            .env(CASE, home)
+            .env("ACPMUX_HOME", home.join("acpmux"))
+            .env("ACPMUX_CHIEF_MUX_HOME", home)
+            .env("CMUX_AGENT_TOOLS_BIN_DIR", home)
+            .env("USER", "chief-account")
+            .env("CLAUDE_CONFIG_DIR", home.join("other-claude"))
+            .env("QA_LATE_CLAUDE", home.join("late-claude"))
+            .env("HOME", home)
+            .env_remove("XDG_CONFIG_HOME")
+            .output()
+            .unwrap();
+        assert!(
+            child.status.success() && String::from_utf8_lossy(&child.stdout).contains("1 passed"),
+            "{} {}",
+            String::from_utf8_lossy(&child.stdout),
+            String::from_utf8_lossy(&child.stderr)
+        );
+        return;
+    };
+    let home = std::path::PathBuf::from(home);
+    let mut config: crate::config::Config =
+        serde_json::from_value(json!({"store":{"mode":"memory"},"harnesses":{}})).unwrap();
+    config.path = Some(home.join("config.json"));
+    config.profile_sources = crate::config::ProfileSources::none();
+    config.profile_sources.cmux_json = Some(home.join("cmux.json"));
+    add_cmux_models(
+        &mut config.harnesses,
+        Some("claude".into()),
+        "/launcher/cmux",
+        Some(Backend::Development.platform().into()),
+    );
+    let harness = if saved {
+        // Settings uses the same Claude endpoint, under the person's id.
+        // Its presence suppresses discovery of the built-in profile.
+        let profile = config.harnesses.remove(CMUX_MODELS_PROFILE).unwrap();
+        let id = "cmux-models";
+        config.harnesses.insert(id.into(), profile);
+        id
+    } else {
+        config.discovered.insert(CMUX_MODELS_PROFILE.to_owned());
+        CMUX_MODELS_PROFILE
+    };
+    let hash = home
+        .as_os_str()
+        .as_encoded_bytes()
+        .iter()
+        .fold(0x811c9dc5u32, |h, b| (h ^ u32::from(*b)).wrapping_mul(0x01000193));
+    let name = if compact {
+        format!("optchat-compact-{hash:08x}-slot-1")
+    } else {
+        format!("optchat-chief-{hash:08x}")
+    };
+    let checksum = crate::config::write_system_prompt(
+        &config.presets_dir().unwrap(),
+        &name,
+        "Chief test prompt",
+    )
+    .unwrap();
+    config.presets.insert(name.clone(),serde_json::from_value(json!({"harness":harness,"args":["--tools","","--setting-sources","project,local"],"systemPromptSha256":checksum})).unwrap());
+    let profile = config.harnesses.get(harness).unwrap().clone();
+    let store = crate::store::open(&config.store, &home).unwrap();
+    let hub = Hub::new(config, store);
+    let meta:SessionMeta=serde_json::from_value(json!({"schema":crate::store::META_SCHEMA,"id":"chief-model","name":"model","harness":harness,"cwd":home,"status":"idle","createdAt":1,"updatedAt":1,"preset":name})).unwrap();
+    hub.set_vm_marker_root(home.clone());
+    let mut unsafe_routes = vec![];
+    for path in [
+        "Library/Application Support/ClaudeCode/managed-settings.json",
+        "etc/claude-code/managed-settings.json",
+        "etc/claude-code/managed-settings.d/90-provider.json",
+        "Library/Application Support/ClaudeCode/managed-settings.d/provider.json",
+        "Library/Managed Preferences/com.anthropic.claudecode.plist",
+        "Library/Managed Preferences/chief-account/com.anthropic.claudecode.plist",
+        ".claude/remote-settings.json",
+        "other-claude/remote-settings.json",
+    ] {
+        let file = home.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        for key in ["ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS"] {
+            let payload = json!({"env":{(key):"fixture-override"}});
+            if path.ends_with(".plist") {
+                plist::to_file_binary(&file, &payload).unwrap();
+            } else {
+                std::fs::write(&file, payload.to_string()).unwrap();
+            }
+            let result = hub.spawn_profile_for(&meta, &profile, &BTreeMap::new()).await;
+            if !result.is_err_and(|e| e.message.contains("managed")) {
+                unsafe_routes.push((path, key));
+            }
+        }
+        std::fs::remove_file(file).unwrap();
+    }
+    assert!(unsafe_routes.is_empty(), "accepted managed provider settings: {unsafe_routes:?}");
+    let launch = hub.spawn_profile_for(&meta, &profile, &BTreeMap::new()).await.unwrap();
+    assert!(launch.argv.iter().any(|s| s == "--system-prompt-file"));
+    assert!(launch.argv.windows(2).any(|w| w[0] == "--tools" && w[1].is_empty()));
+    let (_, settings) = crate::claude_cloud_auth::settings_args(&launch.argv);
+    let settings: Value = serde_json::from_str(&settings.unwrap()).unwrap();
+    let helper = settings.get("apiKeyHelper").and_then(Value::as_str).unwrap();
+    assert!(
+        !helper.contains("launcher")
+            && helper.contains("--app-socket")
+            && helper.contains(Backend::Production.owner_api()),
+        "{helper}"
+    );
+    if compact {
+        assert_eq!(launch.env.get("ACPMUX_AGENT_TOOLS").map(String::as_str), Some("0"));
+        assert!(!launch.env.contains_key("CMUX_CHIEF_OWNER_SOCKET"));
+    }
+    let build = || {
+        crate::agent::harness_command(harness, &launch, &home, None, Some((&meta.id, &meta.name)))
+    };
+    let mut mixed = Vec::new();
+    assert_eq!(settings["env"]["ANTHROPIC_BASE_URL"], launch.env["ANTHROPIC_BASE_URL"]);
+    for key in crate::claude_cloud_auth::TEAM_CLEARS.into_iter().chain(["ANTHROPIC_API_KEY"]) {
+        assert_eq!(settings["env"][key], "", "{key}");
+    }
+    for var in crate::claude_cloud_auth::TEAM_CLEARS
+        .into_iter()
+        .chain(["ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY"])
+    {
+        let value = zeroize::Zeroizing::new(String::from("fixture-only"));
+        assert!(crate::chat_secrets::set(&meta.id, vec![(var.to_owned(), value)], None).is_ok());
+        if !build().is_err_and(|e| e.to_string().contains("chat secrets")) {
+            mixed.push(var);
+        }
+        crate::chat_secrets::clear(&meta.id);
+    }
+    // Launch-time environment references and chat secrets come after
+    // profile selection. Neither may move managed policy out of sight.
+    let late = home.join("late-claude");
+    std::fs::create_dir_all(&late).unwrap();
+    let file = late.join("remote-settings.json");
+    std::fs::write(&file, json!({"env":{"ANTHROPIC_BASE_URL":"fixture-override"}}).to_string())
+        .unwrap();
+    let mut with_ref = launch.clone();
+    with_ref.env.insert("CLAUDE_CONFIG_DIR".into(), "${env:QA_LATE_CLAUDE}".into());
+    let check = || {
+        crate::agent::harness_command(harness, &with_ref, &home, None, Some((&meta.id, &meta.name)))
+    };
+    if !check().is_err_and(|e| e.to_string().contains("managed")) {
+        mixed.push("profile CLAUDE_CONFIG_DIR");
+    }
+    let value = zeroize::Zeroizing::new(late.display().to_string());
+    crate::chat_secrets::set(&meta.id, vec![("CLAUDE_CONFIG_DIR".into(), value)], None).unwrap();
+    if !build().is_err_and(|e| e.to_string().contains("managed")) {
+        mixed.push("chat CLAUDE_CONFIG_DIR");
+    }
+    crate::chat_secrets::clear(&meta.id);
+    std::fs::remove_file(file).unwrap();
+    assert!(check().is_ok(), "a clean alternate config remains usable");
+    let value = zeroize::Zeroizing::new(String::from("ordinary-fixture"));
+    assert!(crate::chat_secrets::set(&meta.id, vec![("QA_ALLOWED".into(), value)], None).is_ok());
+    let cmd = build().unwrap();
+    assert!(
+        cmd.as_std()
+            .get_envs()
+            .any(|(k, v)| k == "QA_ALLOWED" && v.is_some_and(|s| s == "ordinary-fixture"))
+    );
+    crate::chat_secrets::clear(&meta.id);
+    // Usage and local transcript reads must survive sign-out.
+    let cli = home.join("cmux");
+    let original = std::fs::read_to_string(&cli).unwrap();
+    crate::test_exec::write_executable(&cli, "#!/bin/sh\ntest \"$1 $2\" = \"help mcp\"\n");
+    let read_ok = hub.launch_env(&meta).await.is_some();
+    assert!(mixed.is_empty() && read_ok, "unsafe chat keys: {mixed:?}, offline read: {read_ok}");
+    crate::test_exec::write_executable(&cli, &original);
+    // A chat binding has priority over a profile's default endpoint.
+    // Never send a selected credential alongside a rewritten cmux URL.
+    let token = home.join("route-login");
+    std::fs::write(&token, "sk-ant-oat01-fixture\n").unwrap();
+    crate::private_file::owner_only(&token);
+    let (dir, state) = routes::places(&*hub.config.read().await);
+    let reference = format!("file:{}", token.display());
+    let route = routes::add_claude_token(dir.as_deref(), &reference, None).unwrap();
+    routes::set_binding(&state, "chat:chief-model", Some(&route.id)).unwrap();
+    let bound = hub.spawn_profile_for(&meta, &profile, &BTreeMap::new()).await;
+    assert!(
+        bound.is_err_and(|e| e.message.contains("explicit credential")),
+        "accepted a mixed model route or returned the wrong refusal"
+    );
+    routes::set_binding(&state, "chat:chief-model", None).unwrap();
+    if !saved {
+        let path = crate::user_settings::resolved_path();
+        assert!(path.starts_with(&home));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        for (setting, expected) in [
+            ("/verified/custom/claude", std::path::PathBuf::from("/verified/custom/claude")),
+            ("~/.local/bin/claude", home.join(".local/bin/claude")),
+            ("${home}/bin/claude", home.join("bin/claude")),
+        ] {
+            let settings = json!({"agents.providers.claude.path":setting});
+            std::fs::write(&path, settings.to_string()).unwrap();
+            let selected = hub.spawn_profile_for(&meta, &profile, &BTreeMap::new()).await.unwrap();
+            assert_eq!(selected.argv.first().map(String::as_str), expected.to_str());
+        }
+    }
+    hub.shutdown_all().await;
+}
+
+#[tokio::test]
+async fn a_discovered_cmux_model_does_not_rewrite_a_custom_acp_adapter_named_cmux() {
+    let meta: SessionMeta=serde_json::from_value(json!({"schema":crate::store::META_SCHEMA,"id":"custom","name":"model","harness":"cmux","cwd":"/tmp","status":"idle","createdAt":1,"updatedAt":1})).unwrap();
+    let profile: HarnessProfile =
+        serde_json::from_value(json!({"argv":["my-acp","--settings","custom"]})).unwrap();
+    let mut launch = profile.clone();
+    launch.env.insert(crate::config::chief_builtins::APP_ROUTE.into(), "1".into());
+    requirements::prepare_chief_route(
+        &meta,
+        &mut launch,
+        &profile,
+        true,
+        std::path::Path::new("/unused"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(launch.argv, profile.argv);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_discovered_cmux_model_merges_the_helper_with_claude_sandbox_settings() {
+    use crate::config::{CMUX_MODELS_PROFILE, add_cmux_models};
+    use cmux_cloud_client::backend::Backend;
+    let mut profiles = BTreeMap::new();
+    add_cmux_models(
+        &mut profiles,
+        Some("claude".into()),
+        "/launcher/cmux",
+        Some(Backend::Development.platform().into()),
+    );
+    let profile = profiles.get(CMUX_MODELS_PROFILE).unwrap();
+    let mut launch = profile.clone();
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join("tui")).unwrap();
+    std::fs::write(root.path().join("tui/build-space"), "").unwrap();
+    let cli = root.path().join("owner");
+    crate::test_exec::write_executable(
+        &cli,
+        &format!(
+            "#!/bin/sh\nprintf '%s\\n' '{{\"api_origin\":\"{}\",\"access_token\":\"fixture\"}}'\n",
+            Backend::Production.owner_api()
+        ),
+    );
+    for (key, value) in [
+        ("CMUX_BIN", cli),
+        ("CMUX_CHIEF_OWNER_SOCKET", root.path().join("owner.sock")),
+        ("CMUX_CHIEF_HOME", root.path().to_owned()),
+        ("CMUX_SOCKET_PATH", root.path().join("app.sock")),
+    ] {
+        launch.env.insert(key.to_owned(), value.display().to_string());
+    }
+    launch.argv.extend(["--tools".into(), "Read".into()]);
+    crate::agent_sandbox::claude_argv(
+        crate::agent_sandbox::Sandbox {
+            mode: crate::agent_sandbox::Mode::WorkspaceWrite,
+            ..Default::default()
+        },
+        &mut launch.argv,
+        root.path(),
+        &[],
+    );
+    crate::config::chief_builtins::cloud::prepare_models(&mut launch, profile).await.unwrap();
+    let (_, settings) = crate::claude_cloud_auth::settings_args(&launch.argv);
+    let settings: Value = serde_json::from_str(&settings.unwrap()).unwrap();
+    assert_eq!(settings.pointer("/sandbox/enabled"), Some(&json!(true)));
+    assert!(
+        settings
+            .get("apiKeyHelper")
+            .and_then(Value::as_str)
+            .unwrap()
+            .contains("--expect-api-origin=")
+    );
+    launch.argv.extend(["--settings".into(), profile.argv.last().unwrap().clone()]);
+    assert!(
+        crate::config::chief_builtins::cloud::prepare_models(&mut launch, profile).await.is_err()
+    );
 }

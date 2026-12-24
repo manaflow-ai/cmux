@@ -26,7 +26,8 @@ use std::sync::LazyLock;
 
 use serde::Deserialize;
 
-const BUNDLED: &str = include_str!("pricing/prices.json");
+static BUNDLED: cmux_embed::PackedStr =
+    cmux_embed::packed_str!(include_str!("pricing/prices.json"));
 
 /// USD per million tokens.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
@@ -84,7 +85,7 @@ pub struct PriceTable {
 }
 
 static TABLE: LazyLock<PriceTable> = LazyLock::new(|| {
-    PriceTable::parse(BUNDLED).unwrap_or_else(|e| {
+    PriceTable::parse(&BUNDLED.inflate()).unwrap_or_else(|e| {
         // A test guards the bundled file; an unreadable one prices nothing.
         tracing::error!("bundled price table: {e}");
         PriceTable {
@@ -188,3 +189,14 @@ fn matches_id(model: &str, id: &str) -> bool {
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "pricing_tests.rs"]
 mod tests;
+
+/// Freestyle's list prices (freestyle.sh/docs/vms/pricing-and-limits, as of 2026-10-21): USD per
+/// vCPU hour and per GiB of memory per hour while a VM runs. Disk bills whether or not it runs, so
+/// a turn adds none.
+pub const CPU_USD_PER_HOUR: f64 = 0.04032;
+pub const GIB_MEMORY_USD_PER_HOUR: f64 = 0.0129;
+
+/// USD per second for a machine of `cpus` vCPUs and `memory_gib` GiB, at list price.
+pub fn compute_usd_per_second(cpus: f64, memory_gib: f64) -> f64 {
+    (cpus.max(0.0) * CPU_USD_PER_HOUR + memory_gib.max(0.0) * GIB_MEMORY_USD_PER_HOUR) / 3600.0
+}

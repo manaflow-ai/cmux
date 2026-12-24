@@ -229,6 +229,24 @@ pub(crate) enum ProviderClientError {
 
 #[cfg(unix)]
 impl ProviderClientError {
+    fn from_hello_decode(frame: &[u8], error: serde_json::Error) -> Self {
+        use cmux_tui_machine_protocol::{ProtocolRange, VersionPeek};
+
+        #[derive(serde::Deserialize)]
+        struct HelloVersion {
+            negotiated_version: u16,
+        }
+
+        if let Ok(ResponseEnvelope { response: ProviderResponse::Success(hello), .. }) =
+            serde_json::from_slice::<ResponseEnvelope<HelloVersion>>(frame)
+            && let Some(refusal) = (VersionPeek { version: hello.negotiated_version })
+                .check(ProtocolRange::OURS, "machine provider")
+        {
+            return Self::VersionIncompatible(refusal, None);
+        }
+        Self::Json(error)
+    }
+
     /// A hello the provider refused for its version, as the typed refusal. Providers from before
     /// RFD 0224 answer `unsupported_version`; newer ones `version.incompatible`.
     fn from_hello_refusal(error: ProviderError) -> Self {
@@ -361,6 +379,7 @@ pub(crate) struct ReceivedProviderEvent {
 struct ProviderEventQueueState {
     events: VecDeque<ReceivedProviderEvent>,
     disconnected: bool,
+    closed: bool,
 }
 
 #[cfg(unix)]
@@ -379,6 +398,9 @@ impl ProviderEventQueue {
         let Ok(mut state) = self.state.lock() else {
             return Err(());
         };
+        if state.closed {
+            return Ok(());
+        }
         if state.disconnected {
             return Err(());
         }
@@ -455,6 +477,14 @@ impl ProviderEventQueue {
         }
         self.ready.notify_all();
     }
+
+    fn close_subscriber(&self) {
+        if let Ok(mut state) = self.state.lock() {
+            state.closed = true;
+            state.events.clear();
+        }
+        self.ready.notify_all();
+    }
 }
 
 #[cfg(unix)]
@@ -464,31 +494,56 @@ pub(crate) struct ProviderEventReceiver {
 
 #[cfg(unix)]
 impl ProviderEventReceiver {
+    pub(crate) fn closer(&self) -> impl FnOnce() + Send + 'static {
+        let queue = Arc::clone(&self.queue);
+        move || queue.close_subscriber()
+    }
+
+    pub(crate) fn recv(&self) -> Option<ReceivedProviderEvent> {
+        self.recv_opt(None).ok()
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn recv_timeout(
         &self,
         timeout: Duration,
     ) -> Result<ReceivedProviderEvent, RecvTimeoutError> {
-        let deadline = Instant::now() + timeout;
+        self.recv_opt(Some(timeout))
+    }
+
+    fn recv_opt(
+        &self,
+        timeout: Option<Duration>,
+    ) -> Result<ReceivedProviderEvent, RecvTimeoutError> {
+        let deadline = timeout.map(|t| Instant::now() + t);
         let mut state = self.queue.state.lock().map_err(|_| RecvTimeoutError::Disconnected)?;
         loop {
+            if state.closed {
+                return Err(RecvTimeoutError::Disconnected);
+            }
             if let Some(event) = state.events.pop_front() {
                 return Ok(event);
             }
             if state.disconnected {
                 return Err(RecvTimeoutError::Disconnected);
             }
-            let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-                return Err(RecvTimeoutError::Timeout);
+            state = match deadline {
+                None => self.queue.ready.wait(state).map_err(|_| RecvTimeoutError::Disconnected)?,
+                Some(dl) => {
+                    let Some(rem) = dl.checked_duration_since(Instant::now()) else {
+                        return Err(RecvTimeoutError::Timeout);
+                    };
+                    let (next, res) = self
+                        .queue
+                        .ready
+                        .wait_timeout(state, rem)
+                        .map_err(|_| RecvTimeoutError::Disconnected)?;
+                    if res.timed_out() && next.events.is_empty() {
+                        return Err(RecvTimeoutError::Timeout);
+                    }
+                    next
+                }
             };
-            let (next, timed_out) = self
-                .queue
-                .ready
-                .wait_timeout(state, remaining)
-                .map_err(|_| RecvTimeoutError::Disconnected)?;
-            state = next;
-            if timed_out.timed_out() && state.events.is_empty() {
-                return Err(RecvTimeoutError::Timeout);
-            }
         }
     }
 }
@@ -1233,7 +1288,13 @@ impl ProviderClient {
             }
             Err(RecvTimeoutError::Disconnected) => return Err(ProviderClientError::Disconnected),
         };
-        let decoded = serde_json::from_slice(&frame);
+        let decoded = serde_json::from_slice(&frame).map_err(|error| {
+            if matches!(envelope.request, ProviderRequest::Hello(_)) {
+                ProviderClientError::from_hello_decode(&frame, error)
+            } else {
+                ProviderClientError::Json(error)
+            }
+        });
         frame.zeroize();
         let response: ResponseEnvelope<T> = decoded?;
         if response.id != id {

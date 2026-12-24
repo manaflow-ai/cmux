@@ -55,16 +55,6 @@ public struct ChiefTurnFailure: Equatable, Sendable {
         }
     }
 
-    /// The bar over the conversation while this is Chief's newest message.
-    public var barTitle: String {
-        switch kind {
-        case .modelUnreachable: String(localized: "Chief couldn't reach its model")
-        case .modelBusy: String(localized: "Chief's model was too busy")
-        case .modelSignIn: String(localized: "Chief's model sign-in failed")
-        case .other: String(localized: "Chief didn't finish")
-        }
-    }
-
     /// The message as the phone shows it: the reply, then the plain sentence.
     public var displayText: String {
         reply.isEmpty ? friendlyText : "\(reply)\n\n\(friendlyText)"
@@ -265,6 +255,12 @@ public enum ChiefEngineProblem: Equatable, Sendable {
     }
 }
 
+/// A backend that knows which of Chief's messages ended in a failed turn (``ChiefTurnFailure``):
+/// the Mac's Chief, and the DEBUG mock Chief when a launch asks it to fail a reply.
+public protocol ChiefFailureSource: AnyObject {
+    var failureLog: ChiefFailureLog { get }
+}
+
 /// The failed turns of the Chief conversation by message id, each with the
 /// brain's raw error text: the conversation shows the plain sentence, and
 /// this keeps the detail for the diagnostics view and Try Again.
@@ -284,13 +280,18 @@ public final class ChiefFailureLog: @unchecked Sendable {
     }
 }
 
-/// What the bar over the Chief conversation shows: Try Again for Chief's
-/// newest turn when it failed, why Chief is unavailable, or the Mac away.
+/// Chief's newest message, a failed turn that Try Again can send again (``ChiefSession/failedTurnToRetry``).
+public struct ChiefFailedTurn: Equatable, Sendable {
+    /// The failed message's id.
+    public var id: String
+    public var failure: ChiefTurnFailure
+}
+
+/// What the bar over the Chief conversation shows: why Chief is unavailable, or the Mac away.
 /// Chief's open questions get no bar (Aziz 2026-11-10: "get rid of this
 /// toast"): Chief asks in its message, and a reply in the chat answers it.
+/// A failed turn offers Try Again under its reply in the transcript (``ChiefSession/failedTurnToRetry``).
 public enum ChiefBarItem: Equatable, Sendable {
-    /// `id` is the failed message's id.
-    case failure(id: String, ChiefTurnFailure)
     /// The Mac's Chief can't be reached: why, and whether Try Again is running.
     case unavailable(reason: String, retrying: Bool)
     /// The Mac is away and Chief reads its cloud copy: messages wait for the

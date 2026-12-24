@@ -1,3 +1,4 @@
+import { observeRootAttributes } from "../../ui/rootAttributeObserver";
 // The virtual stack reads the same lengths as the generated CSS grid tokens.
 import grid from "../../../../schemas/layout-grid/layout-grid.json";
 
@@ -124,7 +125,8 @@ export function gridScale(): number {
 }
 
 const INTERFACE_SCALE_VAR = "--cmux-interface-scale";
-/// Computed `--cmux-interface-scale` of a page with no inline one, while <html> holds still.
+const SCALE_ROOT_ATTRIBUTES = ["style", "class"] as const;
+/// Computed `--cmux-interface-scale` of a page with no inline one, while <html>'s style/class hold still.
 let computed: { root: Element; value: string } | undefined;
 const computedScale = (root: Element): string => {
   // A stand-in root (a test's plain object) has no attributes to watch: read every time.
@@ -134,13 +136,14 @@ const computedScale = (root: Element): string => {
   const value = getComputedStyle(root).getPropertyValue(INTERFACE_SCALE_VAR);
   const kept = { root, value };
   computed = kept;
+  let stopWatch: (() => void) | undefined;
   const forget = () => {
     if (computed === kept) computed = undefined;
-    watch.disconnect();
+    stopWatch?.();
+    stopWatch = undefined;
     root.ownerDocument.defaultView?.removeEventListener("cmux-ui-scale-change", forget);
   };
-  const watch = new MutationObserver(forget);
-  watch.observe(root, { attributes: true });
+  stopWatch = observeRootAttributes(root.ownerDocument, SCALE_ROOT_ATTRIBUTES, forget);
   root.ownerDocument.defaultView?.addEventListener("cmux-ui-scale-change", forget);
   return value;
 };
@@ -225,6 +228,8 @@ type MarkedRow = {
   githubConnect?: unknown;
   /// What the live line says the turn does (model.ts `liveState`).
   liveState?: string;
+  /// A footer the turn that just ended keeps at the live line's slot (conversation/turnEndKeep.ts).
+  turnEndKept?: true;
 };
 export function rowMark(row: MarkedRow): number {
   if (row.kind === "user" && !row.incoming && !row.received) return MARK_PROMPT;
@@ -242,11 +247,12 @@ export function rowMark(row: MarkedRow): number {
   if (row.kind === "working" || row.kind === "thinking" || (row.kind === "worked" && row.turnPhase === "running"))
     return MARK_INDICATOR;
   if (row.kind === "turnSummary")
-    // Inverse of turns.ts isEmptyFooter, inline to stay import-free.
+    // Inverse of turns.ts isEmptyFooter, inline to stay import-free (a kept footer, turnEndKeep.ts,
+    // is never empty).
     return row.status !== "failed" &&
       row.status !== "error" &&
       !row.githubConnect &&
-      ((row.text?.length ?? 0) > 0 || (row.turnCopy?.length ?? 0) > 0)
+      (row.turnEndKept === true || (row.text?.length ?? 0) > 0 || (row.turnCopy?.length ?? 0) > 0)
       ? MARK_FOOTER_ROW
       : MARK_FOOTER;
   return MARK_OTHER;

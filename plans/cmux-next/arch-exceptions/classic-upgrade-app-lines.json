@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-16",
+  "row": "app_lines",
+  "allow": 29,
+  "why": "An update from classic skips onboarding and restores unasked: the decision and settings writes live in CmuxNextOnboarding (FirstLaunchOnboarding) and CmuxNextSettings (ClassicUpgradeDefaults); the App keeps only the wiring that reads AppEnvironment and the launch's migration run (AppEnvironment.openFirstLaunchOnboarding, AppOnboardingServices.migrateClassicAtLaunch, OnboardingService's card and first-chat gates), which use App types.",
+  "author": "claude session for austin (classic-upgrade-skip-onboarding)",
+  "owner": "austin (moves migrateClassicAtLaunch's gating out with the Onboarding row of the destination map)",
+  "receipt": "Review (independent read-only subagent reviewer, not the author): SHIP at 9c15b320f5eaf6fb9ebbc86285b4bed513aafb9a",
+  "expiry": "2027-03-16"
+}

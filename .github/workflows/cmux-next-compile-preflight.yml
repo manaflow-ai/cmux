@@ -98,8 +98,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux's ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   web:
@@ -112,31 +112,79 @@ jobs:
     if: ${{ inputs.web != 'false' || inputs.force_web }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     # Budget: a cache hit or an unchanged web source is under 30 s; a cold build on a warm runner about 2 min
-    # (bun install from the runner's own package cache, then the four bundles).
-    timeout-minutes: 8
+    # (bun install from the runner's own package cache, then the four bundles). On a shared owned host it is more:
+    # cmux#75859 run 47697346686 job 146255478816 (a shared runner host, beside a cargo clippy) spent 248 s making the root
+    # checkout's worktree and 115 s building, and the 8 min bound ended it as cancelled at 8m19s with no verdict, 2
+    # min before it would have finished. 12 min keeps the bound a backstop, not the verdict.
+    timeout-minutes: 12
     outputs:
       key: ${{ steps.web-bundle-key.outputs.key }}
-      transport: ${{ steps.artifact-transport.outputs.transport }}
+      transport: ${{ steps.r2-upload.outputs.failure_kind == 'infrastructure' && 'github' || steps.artifact-transport.outputs.transport }}
       artifact: ${{ steps.artifact-name.outputs.name }}
     env:
-      GH_HTTP_DEADLINE_S: "420"  # timeout-minutes less 60 s: gh_http never waits past the job (scripts/ci/gh_http.py)
+      GH_HTTP_DEADLINE_S: "660"  # timeout-minutes less 60 s: gh_http never waits past the job (scripts/ci/gh_http.py)
       CI_CACHE_R2_BUCKET: cmux-ci-cache-next
       CMUX_WEB_BUN_VERSION: "1.4.4"
       # publish false (pr-router.yml when no job reads the bundles): the live base is the one build, so the root
       # checkout is the source and the web-source worktree is not written (see that step).
-      WEB_SOURCE_ROOT: ${{ inputs.source_ref != '' && (inputs.publish || inputs.source_ref != github.sha) && format('{0}/web-source', github.workspace) || github.workspace }}
+      # A forced build of the event SHA with no live-base validation neither moves nor overlays the root.
+      # Use that checkout directly. A different ref always gets its own checkout.
+      WEB_SOURCE_ROOT: ${{ inputs.source_ref != '' && (inputs.publish || inputs.source_ref != github.sha) && (inputs.source_ref != github.sha || inputs.validate_live_base || !inputs.force_web) && format('{0}/web-source', github.workspace) || github.workspace }}
     steps:
       # The merge commit (pull_request's default ref) and its first parent, the base it merged onto.
+      # Blobless sparse checkout of web bundle inputs (~31% of repo files, skipping Swift/Rust/iOS/docs/vendor)
+      # cuts checkout from 55-71 s to ~15 s and speeds up the web-source worktree. A step below verifies
+      # web-bundle-key.py --inputs and expands the sparse set if a PR adds a new cross-directory import.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         timeout-minutes: 6
         with:
           fetch-depth: 2
           persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: &web-bundle-sparse |
+            /*
+            !/*/
+            /.github/actions/ci-infra-lay/
+            /.github/actions/cache-restore/
+            /.github/actions/r2-artifact/
+            /cmux-tui/crates/cmux-github-refs/
+            /cmux-tui/crates/acpmux/spec/
+            /cmux-tui/crates/cmux-pane-protocol/spec/
+            /cmux-tui/rust-toolchain.toml
+            /cmux-tui/frontends/web/bun.lock
+            /webviews/
+            /scripts/
+            /schemas/
+            /web/data/
+            /web/services/
+            /web/bun.lock
+            /agent-chat/bun.lock
+            /backend/bun.lock
+            /config/
+            /clients/
+            /examples/
+            /Resources/markdown-viewer/
+            /release-notes/
+            /Packages/Shared/
+            /Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageDescriptor.swift
+            /Packages/macOS/CmuxNext/Sources/**/*.xcstrings
+            /first-party-apps/
+            /design/icons/neko-candidates/
+            /Native/OptChat/optchat-chief/inspector/
+            /tests/test_webviews_no_duplicate_import_names.py
 
       # The job-level web input skips changes whose paths cannot reach a bundle before allocating a runner.
       # The caller is independent of the general tier/carry route: unknown diffs and possible web inputs still
       # reach this live-base check. never-web-check verifies that the ignored paths exclude every bundle input.
 
+      # The live-base helper detaches the root checkout below. Keep the artifact outside the checkout until that
+      # reset finishes, because laying it over tracked scripts/ci first makes Git refuse the detach.
+      - name: Stage the ci-stable overlay outside the checkout for the live-base reset
+        if: "github.event_name == 'pull_request' && inputs.source_ref != '' && inputs.source_ref == github.sha && !inputs.force_web"
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: "${{ runner.temp }}/ci-infra-overlay"
       # pr-router.yml passes source_ref: github.sha, the merge commit the checkout above already holds, so the
       # answer the touched step below reads from web-source is this tree's. Asking it here skips a second checkout of
       # the same commit on a head that reaches no web bundle: 11-18 s of a 32-61 s no-op run (jobs 140780388922,
@@ -145,8 +193,11 @@ jobs:
         id: touched-early
         if: github.event_name == 'pull_request' && inputs.source_ref != '' && inputs.source_ref == github.sha && !inputs.force_web
         run: |
+          # The lay step soft-fails (RFD 0284) when ci-infra/stable does not resolve; read the checkout's own copy then.
+          preflight="$RUNNER_TEMP/ci-infra-overlay/compile_preflight.py"
+          [ -f "$preflight" ] || preflight="$PWD/$(printf 'scripts/%s/compile_preflight.py' ci)"
           if git rev-parse -q --verify HEAD^2 >/dev/null; then
-            python3 -I scripts/ci/compile_preflight.py web-touched . HEAD^1 HEAD >> "$GITHUB_OUTPUT"
+            python3 -I "$preflight" web-touched . HEAD^1 HEAD >> "$GITHUB_OUTPUT"
           fi
 
       # Keep the current transport/manifest code at the workspace root when building an older base.
@@ -171,6 +222,10 @@ jobs:
             exit 1
           fi
           git worktree prune
+          if [ "$WEB_SOURCE_ROOT" = "$GITHUB_WORKSPACE" ]; then
+            echo "Using the verified root checkout for the fixed web bundle"
+            exit 0
+          fi
           git worktree add --force --detach web-source "$SOURCE_REF"
 
       - name: Checkout the requested bundle source
@@ -182,7 +237,15 @@ jobs:
           path: web-source
           fetch-depth: 2
           persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: *web-bundle-sparse
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "github.event_name == 'pull_request' && (inputs.source_ref == '' || inputs.validate_live_base) && steps.touched-early.outputs.web != 'false'"
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: "web-source/scripts/ci"
       # Leo, 2026-11-27: "shouldn't a build check fail beforehand fast like fast-fail is useful ci all stuff".
       # cmux#51044 passed this job at 06:36Z and landed at 07:03Z, then broke feat-cmux-next: the merge commit above was
       # GitHub's, built on base 2dae74e007e (05:23Z), 73 min and two web PRs (#46544, #60849: the second
@@ -197,7 +260,19 @@ jobs:
           GIT_AUTH_TOKEN: ${{ github.token }}
           BASE_REF: ${{ github.event.pull_request.base.ref }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: python3 -I scripts/ci/compile_preflight.py merge-live-base . "$BASE_REF" "$PR_NUMBER"
+        run: |
+          preflight="$RUNNER_TEMP/ci-infra-overlay/compile_preflight.py"
+          if [ ! -f "$preflight" ]; then
+            preflight="$(git rev-parse --show-toplevel)/$(printf 'scripts/%s/compile_preflight.py' ci)"
+          fi
+          python3 -I "$preflight" merge-live-base . "$BASE_REF" "$PR_NUMBER"
+
+      # The root is clean after merge-live-base. Restore the stable helper for the remaining steps that read scripts/ci.
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "github.event_name == 'pull_request' && inputs.source_ref != '' && inputs.source_ref == github.sha && !inputs.force_web && steps.touched-early.outputs.web != 'false'"
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
 
       - name: Does this change reach a web bundle
         id: touched
@@ -235,6 +310,39 @@ jobs:
         if: steps.touched.outputs.web == 'true'
         run: python3 -I tests/test_webviews_no_duplicate_import_names.py
 
+      # Guarantee every web-bundle-key.py --inputs path is materialized even if a PR adds a new
+      # cross-directory import outside &web-bundle-sparse (mirrors cmux-next-web-bundle-publish.yml).
+      - name: Ensure all web bundle inputs are materialized
+        if: steps.touched.outputs.web == 'true'
+        run: |
+          set -euo pipefail
+          expand_tree() {
+            local dir="$1"
+            [ -d "$dir" ] || return 0
+            local before="" pass inputs missing now
+            for pass in 1 2 3 4; do
+              mapfile -t inputs < <(python3 "$dir/scripts/cmux-next/web-bundle-key.py" "$dir" --inputs 2>/dev/null)
+              [ "${#inputs[@]}" -gt 0 ] || return 0
+              missing="$(git -C "$dir" ls-files -t -- "${inputs[@]}" | grep -c '^S ' || true)"
+              now="$(printf '%s\n' "${inputs[@]}")"
+              if [ "$missing" = 0 ] && { [ "$pass" = 1 ] || [ "$now" = "$before" ]; }; then
+                return 0
+              fi
+              printf '%s\n' "${inputs[@]}" | python3 -c 'import sys
+          for line in sys.stdin:
+              p = line.strip().removeprefix(":(glob)")
+              if p:
+                  print("/" + p)
+                  if not any(c in p for c in "*?["):
+                      print("/" + p + ".*")' | git -C "$dir" sparse-checkout add --stdin
+              before="$now"
+            done
+          }
+          expand_tree "$WEB_SOURCE_ROOT"
+          if [ "$WEB_SOURCE_ROOT" != "$GITHUB_WORKSPACE" ]; then
+            expand_tree "$GITHUB_WORKSPACE"
+          fi
+
       - name: Source key of the web bundles
         id: web-bundle-key
         if: steps.touched.outputs.web == 'true'
@@ -271,12 +379,24 @@ jobs:
           enableCrossOsArchive: true
           lookup-only: true
 
+      - name: Look up the live-base web sources' same-tree receipt
+        id: live-web-receipt
+        if: steps.live-web-key.outputs.differs == 'true' && steps.live-web-cache.outputs.cache-hit != 'true'
+        timeout-minutes: 2
+        continue-on-error: true
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: .same-tree/web-bundle-receipt
+          key: cmux-next-web-bundles-receipt-v1-${{ steps.live-web-key.outputs.key }}
+          enableCrossOsArchive: true
+          lookup-only: true
+
       - name: Does the live-base tree still need a build
         id: live-web
         if: steps.live-web-key.outputs.differs == 'true'
         env:
           KEY: ${{ steps.live-web-key.outputs.key }}
-          HIT: ${{ steps.live-web-cache.outputs.cache-hit }}
+          HIT: ${{ steps.live-web-cache.outputs.cache-hit == 'true' || steps.live-web-receipt.outputs.cache-hit == 'true' }}
         run: |
           echo "key=$KEY" >> "$GITHUB_OUTPUT"
           if [ "$HIT" = true ]; then
@@ -316,32 +436,47 @@ jobs:
           key: cmux-next-web-bundles-v1-${{ steps.web-bundle-key.outputs.key }}
           enableCrossOsArchive: true
 
+      # When inputs.publish is false (validation-only compile preflight), no downstream consumer reads web-bundles-out,
+      # so a ~100-byte same-tree receipt saved by an earlier strict build of this exact source key on the PR suffices
+      # without writing multi-MB bundles to the 10 GB GitHub cache store.
+      - name: Look up this pull request's web bundle build receipt
+        id: web-bundle-receipt
+        if: steps.touched.outputs.web == 'true' && !inputs.publish && !inputs.strings_best_effort && steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true'
+        timeout-minutes: 2
+        continue-on-error: true
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: .same-tree/web-bundle-receipt
+          key: cmux-next-web-bundles-receipt-v1-${{ steps.web-bundle-key.outputs.key }}
+          enableCrossOsArchive: true
+          lookup-only: true
+
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
-        if: steps.touched.outputs.web == 'true' && ((steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true') || steps.live-web.outputs.build == 'true')
+        if: steps.touched.outputs.web == 'true' && ((steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true' && steps.web-bundle-receipt.outputs.cache-hit != 'true' && (inputs.publish || steps.live-web-key.outputs.differs != 'true')) || steps.live-web.outputs.build == 'true')
         shell: bash
         continue-on-error: true
         env: { TOOLCHAIN_R2_ALL: "1" }
         run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
 
       - name: Setup Bun
-        if: steps.touched.outputs.web == 'true' && ((steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true') || steps.live-web.outputs.build == 'true')
+        if: steps.touched.outputs.web == 'true' && ((steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true' && steps.web-bundle-receipt.outputs.cache-hit != 'true' && (inputs.publish || steps.live-web-key.outputs.differs != 'true')) || steps.live-web.outputs.build == 'true')
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: "1.4.4"
           no-cache: true
 
       - name: Give this job its own bun
-        if: steps.touched.outputs.web == 'true' && ((steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true') || steps.live-web.outputs.build == 'true')
+        if: steps.touched.outputs.web == 'true' && ((steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true' && steps.web-bundle-receipt.outputs.cache-hit != 'true' && (inputs.publish || steps.live-web-key.outputs.differs != 'true')) || steps.live-web.outputs.build == 'true')
         run: scripts/cmux-next/private-bun.sh
 
       - name: Restore pinned Node from the CI cache bucket
-        if: steps.touched.outputs.web == 'true' && ((steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true') || steps.live-web.outputs.build == 'true')
+        if: steps.touched.outputs.web == 'true' && ((steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true' && steps.web-bundle-receipt.outputs.cache-hit != 'true' && (inputs.publish || steps.live-web-key.outputs.differs != 'true')) || steps.live-web.outputs.build == 'true')
         shell: bash
         continue-on-error: true
         run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "$(tr -d '[:space:]' < .node-version)" || true
 
       - name: Setup Node
-        if: steps.touched.outputs.web == 'true' && ((steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true') || steps.live-web.outputs.build == 'true')
+        if: steps.touched.outputs.web == 'true' && ((steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true' && steps.web-bundle-receipt.outputs.cache-hit != 'true' && (inputs.publish || steps.live-web-key.outputs.differs != 'true')) || steps.live-web.outputs.build == 'true')
         timeout-minutes: 5
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
@@ -351,10 +486,17 @@ jobs:
       # web-bundles job already run. A pool runner keeps its own Bun cache across jobs, and this job unpacked the
       # 1.1 GB archive over it anyway: 30 s median of a 205 s build job (27 builds sampled 11-27 05:30-11:36Z), about
       # 220 of the job's 2,041 runner-min in those 6 h. bun install fetches only what a warm cache lacks.
+      - name: Use the VM runner guest Bun cache
+        id: fsr-bun-cache
+        timeout-minutes: 2
+        if: steps.touched.outputs.web == 'true' && ((steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true' && steps.web-bundle-receipt.outputs.cache-hit != 'true' && (inputs.publish || steps.live-web-key.outputs.differs != 'true')) || steps.live-web.outputs.build == 'true') && startsWith(runner.name, 'fsr-')
+        working-directory: .
+        run: bash scripts/ci/fsr-bun-cache.sh check bun-webviews webviews/bun.lock
+
       - name: Is this runner's own Bun package cache warm
         id: bun-warm
         timeout-minutes: 1
-        if: steps.touched.outputs.web == 'true' && ((steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true') || steps.live-web.outputs.build == 'true')
+        if: steps.touched.outputs.web == 'true' && ((steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true' && steps.web-bundle-receipt.outputs.cache-hit != 'true' && (inputs.publish || steps.live-web-key.outputs.differs != 'true')) || steps.live-web.outputs.build == 'true')
         shell: bash
         run: |
           d="${BUN_INSTALL_CACHE_DIR:-$HOME/.bun/install/cache}"
@@ -368,7 +510,7 @@ jobs:
       # Restore only: a pull request never writes the shared Bun cache (cmux-next.yml's web-bundles job saves it on
       # the base branches).
       - name: Restore the webviews Bun package cache
-        if: steps.touched.outputs.web == 'true' && ((steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true') || steps.live-web.outputs.build == 'true') && steps.bun-warm.outputs.warm != 'true'
+        if: steps.touched.outputs.web == 'true' && ((steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true' && steps.web-bundle-receipt.outputs.cache-hit != 'true' && (inputs.publish || steps.live-web-key.outputs.differs != 'true')) || steps.live-web.outputs.build == 'true') && steps.fsr-bun-cache.outputs.hit != 'true' && steps.bun-warm.outputs.warm != 'true'
         timeout-minutes: 3
         continue-on-error: true
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
@@ -382,7 +524,7 @@ jobs:
       # above reads import lists alone, so `import { a }` beside `const a`, or `const a` beside `let a`, passed it
       # (paneSends, #51093 after #61160, 2026-11-27). The install is the build script's own (no-op there after this).
       - name: Fast fail - no webviews module binds a name twice
-        if: steps.touched.outputs.web == 'true' && ((steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true') || steps.live-web.outputs.build == 'true')
+        if: steps.touched.outputs.web == 'true' && ((steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true' && steps.web-bundle-receipt.outputs.cache-hit != 'true' && (inputs.publish || steps.live-web-key.outputs.differs != 'true')) || steps.live-web.outputs.build == 'true')
         working-directory: ${{ env.WEB_SOURCE_ROOT }}/webviews
         run: |
           bun install --frozen-lockfile >/dev/null
@@ -391,7 +533,7 @@ jobs:
       # Without a consumer (inputs.publish false), a live base whose sources differ is the one build: it is the
       # tree that lands, and nothing reads the consumer tree's bytes.
       - name: Build the web bundles (the build NIGHTLY runs)
-        if: steps.touched.outputs.web == 'true' && steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true' && (inputs.publish || steps.live-web.outputs.build != 'true')
+        if: steps.touched.outputs.web == 'true' && steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true' && steps.web-bundle-receipt.outputs.cache-hit != 'true' && (inputs.publish || steps.live-web.outputs.build != 'true') && (inputs.publish || steps.live-web-key.outputs.differs != 'true')
         env:
           CMUX_WEB_SOURCE_KEY: ${{ steps.web-bundle-key.outputs.key }}
           CMUX_STRINGS_BEST_EFFORT: ${{ inputs.strings_best_effort && '1' || '' }}
@@ -433,6 +575,24 @@ jobs:
           mv "$RUNNER_TEMP/web-bundles-out" "$RUNNER_TEMP/live-web-bundles-out"
           if [ -d "$RUNNER_TEMP/consumer-web-bundles-out" ]; then mv "$RUNNER_TEMP/consumer-web-bundles-out" "$RUNNER_TEMP/web-bundles-out"; fi
 
+      - name: Write the web bundle build receipt
+        id: web-bundle-receipt-write
+        if: steps.touched.outputs.web == 'true' && !inputs.strings_best_effort && ((steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true' && steps.web-bundle-receipt.outputs.cache-hit != 'true' && (inputs.publish || steps.live-web-key.outputs.differs != 'true')) || steps.live-web.outputs.build == 'true')
+        env:
+          KEY: ${{ steps.live-web.outputs.build == 'true' && steps.live-web.outputs.key || steps.web-bundle-key.outputs.key }}
+        run: |
+          mkdir -p .same-tree/web-bundle-receipt
+          printf '{"key":"%s"}\n' "$KEY" > .same-tree/web-bundle-receipt/receipt.json
+      - name: Save the web bundle build receipt
+        if: steps.web-bundle-receipt-write.outcome == 'success'
+        timeout-minutes: 2
+        continue-on-error: true
+        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: .same-tree/web-bundle-receipt
+          key: cmux-next-web-bundles-receipt-v1-${{ steps.live-web.outputs.build == 'true' && steps.live-web.outputs.key || steps.web-bundle-key.outputs.key }}
+          enableCrossOsArchive: true
+
       - name: Bind the artifact to its source key and output bytes
         if: steps.touched.outputs.web == 'true' && inputs.publish
         env:
@@ -440,7 +600,7 @@ jobs:
         run: python3 -I scripts/ci/compile_preflight.py web-artifact write "$RUNNER_TEMP/web-bundles-out" "$KEY"
 
       # Run-scoped artifacts never write the trusted base-branch cache. Forks without an Actions identity
-      # use GitHub; a failed R2 upload with an identity is an error, not a silent second transport.
+      # use GitHub; an exhausted R2 store outage falls back to GitHub, while artifact errors remain fatal.
       - name: Select the run artifact transport
         id: artifact-transport
         if: steps.touched.outputs.web == 'true' && inputs.publish
@@ -455,6 +615,7 @@ jobs:
         if: steps.touched.outputs.web == 'true' && inputs.publish
         run: echo "name=${{ inputs.artifact_prefix || 'pr-web-bundles' }}-${{ steps.web-bundle-key.outputs.key }}-${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
       - name: Publish this run's web bundles to R2
+        id: r2-upload
         if: steps.artifact-transport.outputs.transport == 'r2'
         uses: ./.github/actions/r2-artifact/upload
         with:
@@ -464,7 +625,7 @@ jobs:
           include-hidden-files: true
           retention-days: 3  # retention-class: report
       - name: Publish this run's web bundles without a fleet identity
-        if: steps.artifact-transport.outputs.transport == 'github'
+        if: steps.artifact-transport.outputs.transport == 'github' || steps.r2-upload.outputs.failure_kind == 'infrastructure'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: ${{ steps.artifact-name.outputs.name }}
@@ -478,6 +639,8 @@ jobs:
           WEB: ${{ steps.touched.outputs.web }}
           HIT: ${{ steps.web-bundle-r2.outputs.cache-hit }}
           GITHUB_HIT: ${{ steps.web-bundle-cache.outputs.cache-hit }}
+          RECEIPT_HIT: ${{ steps.web-bundle-receipt.outputs.cache-hit }}
+          LIVE_REUSED: ${{ !inputs.publish && steps.live-web-key.outputs.differs == 'true' && steps.live-web.outputs.build != 'true' }}
         run: |
           if [ "$WEB" != true ]; then
             echo "no web bundle source changed: nothing to build" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -485,6 +648,10 @@ jobs:
             echo "this merged tree's web sources already built (R2 cache hit)" | tee -a "$GITHUB_STEP_SUMMARY"
           elif [ "$GITHUB_HIT" = true ]; then
             echo "this merged tree's web sources already built (GitHub cache hit)" | tee -a "$GITHUB_STEP_SUMMARY"
+          elif [ "$RECEIPT_HIT" = true ]; then
+            echo "this merged tree's web sources already built (same-tree receipt hit)" | tee -a "$GITHUB_STEP_SUMMARY"
+          elif [ "$LIVE_REUSED" = true ]; then
+            echo "the live-base web sources already built (cache/receipt hit)" | tee -a "$GITHUB_STEP_SUMMARY"
           else
             echo "the web bundles built from this merged tree" | tee -a "$GITHUB_STEP_SUMMARY"
           fi

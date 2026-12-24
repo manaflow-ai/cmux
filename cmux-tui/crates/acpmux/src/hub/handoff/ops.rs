@@ -256,7 +256,7 @@ impl Hub {
         };
         // A target tagged with this key whose record was never saved (the
         // daemon stopped in between) is adopted, not created twice.
-        let target = match self.handoff_orphan(key, &profile, &sm.cwd) {
+        let (target, created) = match self.handoff_orphan(key, &profile, &sm.cwd) {
             Some(t) => {
                 let current = self.policy_for(&t, default_policy);
                 // Adopting a target never makes it run more without asking
@@ -275,7 +275,7 @@ impl Hub {
                 if current != policy {
                     self.set_policy(&t, policy).await;
                 }
-                t
+                (t, false)
             }
             None => {
                 let t = self
@@ -308,7 +308,7 @@ impl Hub {
                 let mut tag = serde_json::Map::new();
                 tag.insert(TARGET_TAG.into(), Value::String(key.to_owned()));
                 self.set_tags(&t, Some(&tag), &[], None);
-                t
+                (t, true)
             }
         };
         let at = now();
@@ -332,12 +332,14 @@ impl Hub {
             turn_id: None,
             created_at: at.clone(),
             updated_at: at,
-            drafts: Vec::new(),
+            drafts: std::collections::VecDeque::new(),
             web: false,
             cloud_mobile: false,
         };
         if let Err(e) = self.handoffs.put(&record) {
-            let _ = self.kill(&target, true).await;
+            if created {
+                let _ = self.kill(&target, true).await;
+            }
             return Err(e);
         }
         Ok(self.handoff_view(&record))
@@ -404,6 +406,7 @@ impl Hub {
         self: &Arc<Self>,
         p: &Value,
         control: crate::hub::Control,
+        device: Option<String>,
         sender: Option<crate::prompt_provenance::HandoffSender>,
     ) -> Result<Value, RpcError> {
         let id = required(p, "handoffId")?;
@@ -444,7 +447,7 @@ impl Hub {
                     r.cloud_mobile |= cloud_mobile;
                     self.handoffs.put(&r)?;
                 }
-                return self.handoff_deliver(r, true, sender).await;
+                return self.handoff_deliver(r, true, device, sender).await;
             }
             State::Draft => {}
         }
@@ -477,7 +480,7 @@ impl Hub {
         // Recorded before the send, so a lost reply or a restart is
         // reconciled by promptId instead of sent again.
         self.handoffs.put(&r)?;
-        self.handoff_deliver(r, false, sender).await
+        self.handoff_deliver(r, false, device, sender).await
     }
 
     /// `_acpmux/handoff_discard`: close the never-prompted target. The
@@ -541,6 +544,7 @@ impl Hub {
         self: &Arc<Self>,
         mut r: Record,
         retry: bool,
+        device: Option<String>,
         sender: Option<crate::prompt_provenance::HandoffSender>,
     ) -> Result<Value, RpcError> {
         let prompt_id = r.prompt_id.clone().unwrap_or_else(|| r.handoff_id.clone());
@@ -553,7 +557,7 @@ impl Hub {
         let (turn_id, outcome) = match found {
             Some(t) => (Some(t), "already_started"),
             None if retry && r.state == State::Started => (None, "already_started"),
-            None => match self.handoff_send(&target, &r, &prompt_id, sender).await {
+            None => match self.handoff_send(&target, &r, &prompt_id, device, sender).await {
                 Ok(t) => (t, "started"),
                 Err(e) => {
                     // The target never recorded the prompt: back to draft,
@@ -597,6 +601,7 @@ impl Hub {
         target: &Arc<Session>,
         r: &Record,
         prompt_id: &str,
+        device: Option<String>,
         sender: Option<crate::prompt_provenance::HandoffSender>,
     ) -> Result<Option<String>, RpcError> {
         let mut blocks = vec![json!({"type": "text", "text": r.text})];
@@ -635,9 +640,13 @@ impl Hub {
             fired: None,
             supersede: None,
             display_parts: None,
-            full_access_device: None,
+            // A Local start's sender: the phone served as the app, if it was
+            // (`Hub::phone_as_app_ended`); a Web one names none.
+            full_access_device: device.filter(|_| !r.web),
             no_queue: false,
             admitted: false,
+            fallback_steer_seq: None,
+            from_queue_turn: None,
             send_now: false,
             thread: None,
             wake_or_fail: false,
@@ -713,3 +722,7 @@ impl Hub {
         found
     }
 }
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "ops_tests.rs"]
+mod tests;

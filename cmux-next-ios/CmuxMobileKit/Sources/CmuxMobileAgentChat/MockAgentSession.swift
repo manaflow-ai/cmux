@@ -2,6 +2,7 @@
 #if DEBUG
 import CmuxAgentQuestion
 import CmuxMobileModel
+import CmuxMobileTransport
 import Foundation
 
 /// An offline `AgentSessionSource` that streams a realistic Claude Code style
@@ -12,6 +13,9 @@ import Foundation
 @MainActor
 public final class MockAgentSession: AgentSessionSource {
     public let summary: AgentSessionSummary
+    /// The demo Mac's `upload` service (`CMUX_MOBILE_DEMO_UPLOAD_BPS`, `CMUX_MOBILE_DEMO_ATTACH`):
+    /// the app's own upload over an in-process link at that rate (``ThrottledUploadLink``).
+    public var attachmentUploader: AttachmentUploads.Uploader? = DemoUploadPlan.uploaderFromEnvironment()
     let sleep: @Sendable (Duration) async throws -> Void
     private var continuation: AsyncStream<AgentSessionEvent>.Continuation?
     private var running: Task<Void, Never>?
@@ -87,8 +91,9 @@ public final class MockAgentSession: AgentSessionSource {
 
     public func send(_ intent: AgentClientIntent) {
         switch intent {
-        case .prompt(let text, let attachments, let steer, _, _):
-            let promptID = UUID().uuidString
+        case .prompt(let text, let attachments, let steer, let promptID, _):
+            // The prompt keeps the id it was sent under, as a Mac's record of it does: the chat finds
+            // its sent message by it (`AgentChatSurface.sentPromptID`).
             if running != nil, !steer {
                 queued.append((promptID, text, attachments))
                 emit(.queued(text: text, promptId: promptID, position: queued.count))
@@ -131,8 +136,8 @@ public final class MockAgentSession: AgentSessionSource {
         case .setModel(let id):
             currentModel = id
             emit(.modelsAvailable(modelList, current: id))
-        case .setHarness:
-            // A started chat keeps its agent (the composer opens a new chat on the other).
+        case .setHarness, .setFolder:
+            // A started chat keeps its agent (the composer opens a new chat on the other) and its folder.
             break
         case .retryWithModel(let model, let text, let attachments, let promptID):
             send(.setModel(model))
@@ -219,7 +224,10 @@ public final class MockAgentSession: AgentSessionSource {
             ACPAvailableCommand(name: "init", description: "Create a CLAUDE.md for this project"),
             ACPAvailableCommand(name: "test", description: "Run the test suite", hint: "filter"),
         ])))
-        emit(.update(.usage(used: history ? 48_000 : 0, size: 200_000)))
+        // `CMUX_MOBILE_MOCK_CONTEXT_USED=TOKENS` (of 200K): Session Info's context row at another
+        // reading, e.g. 176000 for a nearly full window (SessionInfoContextUITests).
+        let used = ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_CONTEXT_USED"].flatMap(Int.init)
+        emit(.update(.usage(used: used ?? (history ? 48_000 : 0), size: 200_000)))
         guard history else { return }
         // The demo chat's title, as acpmux names a chat on attach (`AcpmuxSession.chatName`).
         if !summary.name.isEmpty { emit(.update(.sessionInfo(title: summary.name))) }
@@ -286,8 +294,15 @@ public final class MockAgentSession: AgentSessionSource {
             // `LIST_TALL_ANSWER=1`: the last turn's answer is the 240-line log (the shared block
             // builder's tall-row check, as on a subagent's transcript).
             let tall = ListStressSettings.shared.tallAnswer && index == count - 1
-            let answer = (tall ? MockStressContent.giantPrompt(index) : MockStressContent.answer(index))
+            var answer = (tall ? MockStressContent.giantPrompt(index) : MockStressContent.answer(index))
                 + (ListStressSettings.shared.screen == "artifacts" ? "\n\n" + MockStressContent.artifacts(index) : "")
+            // `LIST_TALL_PARAGRAPH=N`, `LIST_TALL_CODE=N`: the last answer is one paragraph of N words, or
+            // one code block of N lines (text taller than one label draws, `ChatTallText`).
+            if index == count - 1, let words = ListStressSettings.shared.tallParagraph {
+                answer = MockStressContent.paragraph(words: words)
+            } else if index == count - 1, let lines = ListStressSettings.shared.tallCode {
+                answer = "```swift\n" + MockStressContent.code(lines: lines, seed: 3) + "\n```"
+            }
             emit(.update(.agentMessageChunk(text: answer, messageId: "\(turnID)-m")))
             emit(.turnResult(turnId: turnID, status: .completed, errorText: nil, at: at.addingTimeInterval(1)))
         }

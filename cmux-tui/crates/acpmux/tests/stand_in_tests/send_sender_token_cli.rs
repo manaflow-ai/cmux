@@ -23,7 +23,7 @@ fn scratch(tag: &str) -> PathBuf {
     // Short: the socket path must stay under the macOS limit.
     let dir = std::env::temp_dir().join(format!("amx-tok-{tag}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(dir.join("p")).unwrap();
+    crate::daemon_env::make_chat_folder(&dir);
     // The daemon refuses a state folder others may write to.
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
     let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
@@ -44,7 +44,10 @@ fn cli(dir: &Path, args: &[&str], token: Option<&str>) -> Output {
 
 fn cli_from(dir: &Path, args: &[&str], token: Option<&str>, from_env: Option<&str>) -> Output {
     let mut cmd = daemon_env::command(dir, daemon_env::Agents::StandIn, &[]);
-    cmd.args(args).env("ACPMUX_HOME", dir).env("ACPMUX_LOGIN_ENV", "0").current_dir(dir.join("p"));
+    cmd.args(args)
+        .env("ACPMUX_HOME", dir)
+        .env("ACPMUX_LOGIN_ENV", "0")
+        .current_dir(crate::daemon_env::chat_folder(dir));
     cmd.env_remove("ACPMUX_SENDER_TOKEN").env_remove("ACPMUX_FROM");
     if let Some(token) = token {
         cmd.env("ACPMUX_SENDER_TOKEN", token);
@@ -189,4 +192,113 @@ fn a_named_send_with_the_host_token_is_a_verified_sender_in_the_inbox() {
     );
     assert!(!shown.contains(&token), "the token was shown: {shown}");
     assert!(!shown.contains("\"senderToken\""), "the token's key was shown: {shown}");
+}
+
+/// A named send from a shell whose own acpmux home is not the daemon's: a Chief's turn runs with
+/// its home's `ACPMUX_HOME` and reaches the app's daemon (`cmux agents chat new` from a Chief's
+/// shell, or `ACPMUX_SOCKET` naming another daemon). It presents the token of the daemon it
+/// reached, from the home that daemon names at `initialize`, never its own home's, which that
+/// daemon would not match: the first prompt drew as "Unverified sender". Its caller token, for
+/// another daemon, proves nothing here either.
+#[test]
+fn a_named_send_from_another_home_presents_the_reached_daemons_token() {
+    let dir = scratch("x");
+    let _shutdown = Shutdown(&dir);
+    let made = cli(&dir, &["run", "-n", "lane", "warm up"], None);
+    assert!(made.status.success(), "the session: {}", text(&made));
+    let socket = dir.join("acpmux.sock");
+    assert!(socket.exists(), "the daemon's socket is in its home");
+    // The Chief's own home, with a token of its own the app's daemon does not know.
+    let chief = dir.join("chief-home");
+    fs::create_dir_all(&chief).unwrap();
+    fs::set_permissions(&chief, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(chief.join("sender-token"), "c".repeat(64)).unwrap();
+    fs::set_permissions(chief.join("sender-token"), fs::Permissions::from_mode(0o600)).unwrap();
+    let chief_arg = chief.to_string_lossy().into_owned();
+    let socket_arg = socket.to_string_lossy().into_owned();
+
+    let mut cmd = daemon_env::command(&dir, daemon_env::Agents::StandIn, &[]);
+    cmd.env("ACPMUX_HOME", &chief_arg)
+        .env("ACPMUX_SOCKET", &socket_arg)
+        .env("ACPMUX_LOGIN_ENV", "0")
+        // The Chief turn's own caller token, issued by its own daemon.
+        .env("ACPMUX_SESSION_ID", "0199aaaa-0000-7000-8000-00000000c4ef")
+        .env("ACPMUX_SESSION_TOKEN", "b".repeat(64))
+        .env("ACPMUX_SESSION_TOKEN_SOCKET", chief.join("acpmux.sock"))
+        .env_remove("ACPMUX_SENDER_TOKEN")
+        .env_remove("ACPMUX_FROM")
+        .current_dir(crate::daemon_env::chat_folder(&dir))
+        .args(["--json", "send", "--no-wait", "--from", "Chief", "lane", "status: from a chief"]);
+    let sent = cmd.output().unwrap();
+    assert!(sent.status.success(), "{}", text(&sent));
+    let thread = (0..100).find_map(|_| {
+        thread_from(&dir, "Chief").or_else(|| {
+            std::thread::sleep(Duration::from_millis(100));
+            None
+        })
+    });
+    let thread = thread.unwrap_or_else(|| {
+        panic!("no thread: {}", text(&cli(&dir, &["--json", "session", "inbox", "lane"], None)))
+    });
+    let sender = &thread["sender"];
+    assert_eq!(
+        (&sender["verification"], &sender["verifiedBy"]),
+        (&json!("verified"), &json!("host-token")),
+        "{thread}"
+    );
+}
+
+/// `cmux agents chat new`'s first prompt (`acpmux::deliver::deliver_from`, what the cmux CLI
+/// links): named, it proves its sender with the reached daemon's token by itself, whatever this
+/// process's own home is; unnamed (the person's own terminal), it names and presents nothing.
+#[test]
+fn a_first_prompt_the_cmux_cli_names_presents_the_daemons_token_by_itself() {
+    let dir = scratch("n");
+    let _shutdown = Shutdown(&dir);
+    let made = cli(&dir, &["--json", "new", "-n", "fresh", "-d"], None);
+    assert!(made.status.success(), "the session: {}", text(&made));
+    let created: Value = serde_json::from_slice(&made.stdout).unwrap();
+    let session = created["sessionId"].as_str().expect("sessionId").to_owned();
+    let socket = dir.join("acpmux.sock");
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let first = runtime.block_on(async {
+        let client = acpmux::client::Client::connect(&socket).await.unwrap();
+        let none: &[PathBuf] = &[];
+        acpmux::deliver::deliver_from(
+            client.clone(),
+            &session,
+            "first work from a chief",
+            "p-first",
+            false,
+            None,
+            Some("Chief"),
+            none,
+            &|_| {},
+        )
+        .await
+        .unwrap();
+        for _ in 0..100 {
+            let page = client
+                .request("_acpmux/events", json!({"sessionId": session, "kinds": ["user_message"]}))
+                .await
+                .unwrap();
+            let found = page["events"].as_array().and_then(|events| {
+                events.iter().map(|e| e["msg"].clone()).find(|m| {
+                    m["text"].as_str().is_some_and(|t| t.contains("first work from a chief"))
+                })
+            });
+            if let Some(found) = found {
+                return found;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("no user_message for the first prompt");
+    });
+    let provenance = &first["_meta"]["provenance"];
+    assert_eq!(
+        (&provenance["fromName"], &provenance["verified"], &provenance["verifiedBy"]),
+        (&json!("Chief"), &json!(true), &json!("host-token")),
+        "{first}"
+    );
+    assert!(!first.to_string().contains("senderToken"), "the token was kept: {first}");
 }

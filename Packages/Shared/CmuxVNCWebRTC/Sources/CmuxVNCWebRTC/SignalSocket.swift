@@ -1,5 +1,5 @@
 import CmuxEgress
-import Foundation
+public import Foundation
 
 /// One signaling message, relayed by the room between host and viewer.
 struct SignalMessage: Codable, Sendable {

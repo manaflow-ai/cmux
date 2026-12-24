@@ -118,6 +118,8 @@ final class MacSession {
 
     struct WeakTerminal {
         weak var session: DaemonTerminalSession?
+        /// The tab the session was made for (what the list is asked about, `terminalsListed`).
+        var tabID: String?
     }
 
     init(macID: String, name: String, link: LinkController, deviceID: String, deviceName: String, feedStore: FeedStore,
@@ -128,6 +130,7 @@ final class MacSession {
         workspaces = WorkspaceSync(deviceID: deviceID, deviceName: deviceName)
         feed = LiveFeed(store: feedStore, hub: nil, place: { _ in nil })
         feed.macID = macID.isEmpty ? nil : macID
+        feed.macName = name
         feed.cardsOverride = feedOverride
         terminalFeed = TerminalFeed(store: feedStore)
         needsYou = MacNeedsYouFeed(store: feedStore)
@@ -136,6 +139,17 @@ final class MacSession {
         feed.terminal = terminalFeed
         creation.attach(acpmux: acpmux)
         workspaces.onLineGoing = { [weak self] in self?.runPendingSync() }
+        // The open chat's older pages are read ahead only when nothing else wants this Mac's link:
+        // never during the Workspaces list's full read, nor on a slow round trip.
+        acpmux.prefetchSignals = { [weak self] in
+            var now = ChatPrefetchConditions()
+            guard let self else { return now }
+            now.workspacesListRead = self.workspaces.readsWholeList
+            let reading = self.currentLink?.linkReading
+            now.rttMillis = reading?.rttMillis
+            now.rttP50Millis = reading?.rttP50Millis
+            return now
+        }
     }
 
     /// Maps the sessions' asks and titles into the workspace rows at the next display frame,

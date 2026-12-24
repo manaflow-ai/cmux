@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "pack-nightly-dmg-kit",
+  "step": "Pack create-dmg for the signer",
+  "plumbing": true
+}

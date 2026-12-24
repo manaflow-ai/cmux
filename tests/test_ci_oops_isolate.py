@@ -6,7 +6,7 @@ optional unit that alone fails to compile, reports it as a CI_OOPS soft fail, an
 """
 from __future__ import annotations
 
-import importlib.util
+import os
 import json
 import re
 import sys
@@ -46,9 +46,8 @@ CARGO_CORE = CARGO_OPTIONAL + "error: could not compile `acpmux` (lib test) due 
 
 
 def load_fast_gate():
-    spec = importlib.util.spec_from_file_location("fast_gate", ROOT / "scripts/ci/fast_gate_webviews_checks.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    sys.path.insert(0, os.path.dirname(str(ROOT / "scripts/ci/fast_gate_webviews_checks.py")))
+    import fast_gate_webviews_checks as module  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
     return module
 
 
@@ -80,16 +79,25 @@ class Allowlist(unittest.TestCase):
         src = ROOT / "webviews/src"
         if not (src / "pages/settings").is_dir():
             self.skipTest("sparse checkout without webviews")
-        for unit in isolate.load():
-            if unit["kind"] != "webview-page":
+        pages = [unit for unit in isolate.load() if unit["kind"] == "webview-page"]
+        if not pages:
+            return
+        by_name = {unit["name"]: unit["id"] for unit in pages}
+        names_alt = "|".join(re.escape(name) for name in sorted(by_name, key=len, reverse=True))
+        needle = re.compile(
+            rf"""(?:from\s+["'][./]*(?:pages/)?|import\s*\(\s*["'][./]*(?:pages/)?)(?P<page>{names_alt})/"""
+        )
+        needles_b = tuple((name + "/").encode("utf-8") for name in by_name)
+        for path in src.rglob("*.ts*"):
+            rel = path.relative_to(ROOT).as_posix()
+            if isolate.unit_of_path(rel) is not None or ".test." in path.name:
                 continue
-            needle = re.compile(rf"""from\s+["'][./]*(?:pages/)?{re.escape(unit['name'])}/|import\s*\(\s*["'][./]*(?:pages/)?{re.escape(unit['name'])}/""")
-            for path in src.rglob("*.ts*"):
-                rel = path.relative_to(ROOT).as_posix()
-                if isolate.unit_of_path(rel) is not None or ".test." in path.name:
-                    continue
-                if needle.search(path.read_text(errors="replace")):
-                    self.fail(f"{rel} (core) imports {unit['id']}: it is not optional")
+            raw = path.read_bytes()
+            if not any(token in raw for token in needles_b):
+                continue
+            match = needle.search(raw.decode("utf-8", errors="replace"))
+            if match:
+                self.fail(f"{rel} (core) imports {by_name[match.group('page')]}: it is not optional")
 
 
 class Allowed(unittest.TestCase):

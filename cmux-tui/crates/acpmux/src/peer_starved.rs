@@ -56,10 +56,12 @@ impl Starved {
         }
         let second = self.second(at);
         let i = (second % KEPT as u64) as usize;
-        if self.epochs[i].swap(second, Relaxed) != second {
-            self.millis[i].store(0, Relaxed);
+        if let (Some(epoch), Some(ms)) = (self.epochs.get(i), self.millis.get(i)) {
+            if epoch.swap(second, Relaxed) != second {
+                ms.store(0, Relaxed);
+            }
+            ms.fetch_add(late.as_millis() as u64, Relaxed);
         }
-        self.millis[i].fetch_add(late.as_millis() as u64, Relaxed);
     }
 
     /// The time this process was starved in the `window` before `now` (to the second, one
@@ -70,8 +72,10 @@ impl Starved {
         let mut millis = 0;
         for second in last.saturating_sub(seconds)..=last {
             let i = (second % KEPT as u64) as usize;
-            if self.epochs[i].load(Relaxed) == second {
-                millis += self.millis[i].load(Relaxed);
+            if let (Some(epoch), Some(ms)) = (self.epochs.get(i), self.millis.get(i))
+                && epoch.load(Relaxed) == second
+            {
+                millis += ms.load(Relaxed);
             }
         }
         Duration::from_millis(millis).min(window)
@@ -170,6 +174,118 @@ pub async fn canary(meter: &'static Starved, gate: &'static Gate) {
         gate.ticks.fetch_add(1, Relaxed);
         let now = Instant::now();
         meter.record(now, now.saturating_duration_since(asked).saturating_sub(TICK));
+    }
+}
+
+/// How long the canary stays armed after a link stops showing stress, so bursty load spikes
+/// do not flap the canary on and off.
+pub const CALM_HOLD: Duration = Duration::from_secs(10);
+
+/// One link loop's on-demand hold on the process starvation canary ([`watch`]).
+///
+/// A healthy link whose ticks run on time and whose pings are answered within their interval
+/// holds no [`Watch`], so the 100 ms canary parks completely (0 wakeups/s) while all peer links
+/// are healthy or idle. On the first sign of stress — a tick late past [`SLACK`], an unanswered
+/// ping still out at the next tick, or an active silence/wake/replacement countdown — it arms
+/// the canary immediately and keeps it armed for [`CALM_HOLD`] after stress clears.
+pub struct DemandWatch {
+    gate: &'static Gate,
+    spawn: bool,
+    held: Option<Watch>,
+    hold_until: Option<tokio::time::Instant>,
+}
+
+impl Default for DemandWatch {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl DemandWatch {
+    pub fn new() -> Self {
+        Self { gate: gate(), spawn: true, held: None, hold_until: None }
+    }
+
+    #[cfg(all(test, acpmux_tests_rest))]
+    pub(crate) fn with_gate(gate: &'static Gate) -> Self {
+        Self { gate, spawn: false, held: None, hold_until: None }
+    }
+
+    #[cfg(all(test, acpmux_tests_rest))]
+    pub(crate) fn is_armed(&self) -> bool {
+        self.held.is_some()
+    }
+
+    /// Arms the canary (or extends its hold window) until `now + CALM_HOLD`.
+    pub fn arm(&mut self, now: tokio::time::Instant) {
+        self.hold_until = Some(now + CALM_HOLD);
+        if self.held.is_none() {
+            self.held = Some(if self.spawn { watch() } else { self.gate.watch() });
+        }
+    }
+
+    /// Updates the hold on each `ping.tick()`: arms on any late tick, unanswered ping, or active
+    /// probe/replacement/silence deadline; disarms once calm past [`CALM_HOLD`].
+    pub fn on_ping_tick(
+        &mut self,
+        now: tokio::time::Instant,
+        late: Duration,
+        unanswered_pings: bool,
+        active_probe: bool,
+    ) {
+        if late > SLACK || unanswered_pings || active_probe {
+            self.arm(now);
+        } else if self.hold_until.is_some_and(|until| now >= until) {
+            self.held = None;
+            self.hold_until = None;
+        }
+    }
+
+    /// Releases the hold on a settled pong once [`CALM_HOLD`] has elapsed since the last stress.
+    pub fn on_settled(&mut self, now: tokio::time::Instant, settled: bool) {
+        if settled && self.hold_until.is_some_and(|until| now >= until) {
+            self.held = None;
+            self.hold_until = None;
+        }
+    }
+}
+
+/// Whether a peer link needs an extra [`crate::peer_link::SleepWatch::EVERY`] timer alongside its
+/// `ping` interval.
+///
+/// `ping.tick()` runs `SleepWatch::check()` on every tick. The worst-case gap between two
+/// `ping.tick()` calls is `ping_every` when `quiet_ping_every` is unset, or
+/// `quiet_ping_every + ping_every` if an incoming frame ends a quiet rest right before its tick
+/// and resets `ping` to `ping_every`. Only when that bound exceeds `SleepWatch::EVERY` is a
+/// separate `wake_check` timer needed.
+pub fn needs_wake_check(ping_every: Duration, quiet_ping_every: Option<Duration>) -> bool {
+    let worst_gap = match quiet_ping_every {
+        Some(quiet) => quiet.saturating_add(ping_every),
+        None => ping_every,
+    };
+    worst_gap > crate::peer_link::SleepWatch::EVERY
+}
+
+/// Creates the periodic `SleepWatch::EVERY` interval only when `ping` itself cannot guarantee
+/// a sleep check within `SleepWatch::EVERY`.
+pub fn wake_check_interval(
+    timings: &crate::peer_link::LinkTimings,
+) -> Option<tokio::time::Interval> {
+    needs_wake_check(timings.ping_every, timings.quiet_ping_every).then(|| {
+        let every = crate::peer_link::SleepWatch::EVERY;
+        let mut iv = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
+        iv.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        iv
+    })
+}
+
+/// Awaits the next `wake_check` tick, or parks forever when `ping.tick()` covers `SleepWatch`.
+pub async fn next_wake_check(iv: Option<&mut tokio::time::Interval>) {
+    match iv {
+        Some(iv) => {
+            iv.tick().await;
+        }
+        None => std::future::pending().await,
     }
 }
 

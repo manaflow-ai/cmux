@@ -35,7 +35,7 @@ pub(super) fn quote(s: &str) -> String {
 pub(super) fn command(ssh: Option<&str>, script: &str) -> Result<Command> {
     let mut cmd = if let Some(ssh) = ssh.filter(|s| !s.is_empty()) {
         let mut cmd = Command::new("ssh");
-        cmd.args(crate::cli::hosts::ssh_argv(ssh, script)?);
+        cmd.args(crate::hosts::ssh_argv(ssh, script)?);
         cmd
     } else {
         let mut cmd = Command::new("sh");
@@ -210,16 +210,13 @@ fn secret_reason(_top: &Path, _relative: &[u8]) -> Option<&'static str> {
 }
 
 fn check_path(top: &Path, relative: &[u8]) -> Result<()> {
-    for part in relative.split(|b| *b == b'/') {
-        if [b".git".as_slice(), b".ssh", b".aws", b".gnupg", b".docker"].contains(&part) {
+    for part in relative.split(|b| *b == b'/').chain([relative]) {
+        if matches!(part, b".git" | b".ssh" | b".aws" | b".gnupg" | b".docker" | b".codex") {
             bail!("lane-data contains repository metadata or a credential directory");
         }
         if let Some(why) = secret_reason(top, part) {
             bail!("lane-data contains a path excluded by the secret-file rule: {why}");
         }
-    }
-    if let Some(why) = secret_reason(top, relative) {
-        bail!("lane-data contains a path excluded by the secret-file rule: {why}");
     }
     Ok(())
 }
@@ -500,7 +497,22 @@ rsync --protocol=29 -rlptc --delete --blocking-io -e {relay} -- relay:/ {path}/ 
     Endpoint::spawn(cmd, local_bridge)
 }
 
-async fn copy(source: Option<&str>, target: &str, from: &str, to: &str) -> Result<u64> {
+async fn wait_cancel(cancel: Option<&mut tokio::sync::watch::Receiver<bool>>) {
+    match cancel {
+        Some(rx) => {
+            let _ = rx.wait_for(|v| *v).await;
+        }
+        None => std::future::pending().await,
+    }
+}
+
+async fn copy(
+    source: Option<&str>,
+    target: &str,
+    from: &str,
+    to: &str,
+    cancel: Option<&mut tokio::sync::watch::Receiver<bool>>,
+) -> Result<u64> {
     let mut sender = endpoint(source, from, true)?;
     let mut receiver = match endpoint(Some(target), to, false) {
         Ok(receiver) => receiver,
@@ -568,10 +580,13 @@ async fn copy(source: Option<&str>, target: &str, from: &str, to: &str) -> Resul
         )?;
         Ok::<_, anyhow::Error>(sent)
     };
-    let result = tokio::time::timeout(COPY_BOUND, work)
-        .await
-        .context("lane-data copy timed out")
-        .and_then(|result| result);
+    let result = tokio::select! {
+        biased;
+        () = wait_cancel(cancel) => Err(anyhow!("lane-data copy cancelled")),
+        timed = tokio::time::timeout(COPY_BOUND, work) => {
+            timed.context("lane-data copy timed out").and_then(|r| r)
+        }
+    };
     let (left, right) = tokio::join!(sender.shutdown(), receiver.shutdown());
     left?;
     right?;
@@ -592,17 +607,58 @@ d=$(pwd -P)
 mktemp -d "$d/lane-data.XXXXXXXX"
 "#;
 
+#[cfg(test)]
 pub(super) async fn precopy(
     source_ssh: Option<&str>,
     target_ssh: &str,
     top: &Path,
 ) -> Result<Option<Data>> {
+    let (_tx, rx) = tokio::sync::watch::channel(false);
+    precopy_in(source_ssh, target_ssh, top, None, rx).await
+}
+
+/// Pre-copies registered lane data with cooperative cancellation: if `cancel` flips to `true`
+/// mid-copy, active rsync/SSH endpoints are shut down and any created stage dir is cleaned up.
+pub(super) async fn precopy_cancelable(
+    source_ssh: Option<&str>,
+    target_ssh: &str,
+    top: &Path,
+    cancel: tokio::sync::watch::Receiver<bool>,
+) -> Result<Option<Data>> {
+    precopy_in(source_ssh, target_ssh, top, None, cancel).await
+}
+
+async fn precopy_in(
+    source_ssh: Option<&str>,
+    target_ssh: &str,
+    top: &Path,
+    stage_dir: Option<&Path>,
+    mut cancel: tokio::sync::watch::Receiver<bool>,
+) -> Result<Option<Data>> {
     let top = plain_top(top)?;
-    let Some(bytes) = manifest(source_ssh, top).await? else { return Ok(None) };
-    let roots = parse_manifest(&bytes)?;
-    validate(source_ssh, top, &roots).await?;
-    output(source_ssh, "command -v rsync >/dev/null").await?;
-    let stage = output(Some(target_ssh), CREATE_STAGE_SCRIPT).await?;
+    let prep = async {
+        let Some(bytes) = manifest(source_ssh, top).await? else { return Ok(None) };
+        let roots = parse_manifest(&bytes)?;
+        validate(source_ssh, top, &roots).await?;
+        output(source_ssh, "command -v rsync >/dev/null").await?;
+        Ok::<_, anyhow::Error>(Some((bytes, roots)))
+    };
+    let Some((bytes, roots)) = (tokio::select! {
+        biased;
+        () = wait_cancel(Some(&mut cancel)) => bail!("lane-data pre-copy cancelled"),
+        res = prep => res?,
+    }) else {
+        return Ok(None);
+    };
+    let create_script = match stage_dir {
+        Some(dir) => {
+            format!("ACPMUX_MOVE_STAGE_DIR={} {CREATE_STAGE_SCRIPT}", quote(&dir.to_string_lossy()))
+        }
+        None => CREATE_STAGE_SCRIPT.to_owned(),
+    };
+    // Run stage creation to completion so any directory it created is tracked in `data` and
+    // cleaned up below if `cancel` fired while it was in flight.
+    let stage = output(Some(target_ssh), &create_script).await?;
     let stage = String::from_utf8(stage)?.trim_end().to_owned();
     plain_top(Path::new(&stage))?;
     let mut data = Data {
@@ -614,11 +670,20 @@ pub(super) async fn precopy(
         extra_stages: Vec::new(),
     };
     let result = async {
+        if *cancel.borrow() {
+            bail!("lane-data pre-copy cancelled");
+        }
         for (i, root) in data.roots.iter().enumerate() {
             let to = format!("{}/{i}", data.stage);
-            output(Some(target_ssh), &format!("mkdir -- {}", quote(&to))).await?;
+            let mkdir = format!("mkdir -- {}", quote(&to));
+            tokio::select! {
+                biased;
+                () = wait_cancel(Some(&mut cancel)) => bail!("lane-data pre-copy cancelled"),
+                res = output(Some(target_ssh), &mkdir) => { res?; }
+            }
             data.bytes_copied +=
-                copy(source_ssh, target_ssh, &format!("{top}/{root}"), &to).await?;
+                copy(source_ssh, target_ssh, &format!("{top}/{root}"), &to, Some(&mut cancel))
+                    .await?;
         }
         Ok::<_, anyhow::Error>(())
     }
@@ -929,6 +994,7 @@ impl Data {
         let source_top = plain_top(source_top)?;
         let target_top = plain_top(target_top)?;
         if manifest(source_ssh, source_top).await?.as_deref() != Some(self.manifest.as_slice()) {
+            // retry-prompt-ok: a lane move copies data between hosts; re-running it is the operator's choice
             bail!("lane-data registration changed before the freeze; retry the move");
         }
         validate(source_ssh, source_top, &self.roots).await?;
@@ -939,6 +1005,7 @@ impl Data {
                 target_ssh,
                 &format!("{source_top}/{root}"),
                 &format!("{}/{i}", self.stage),
+                None,
             )
             .await?;
         }
@@ -969,162 +1036,3 @@ impl Data {
 #[cfg(all(test, acpmux_tests_cli))]
 #[path = "session_move_data_tests.rs"]
 mod tests;
-
-#[cfg(all(test, acpmux_tests_cli, unix))]
-mod endpoint_lifecycle_tests {
-    use super::*;
-
-    async fn blocked_endpoint(
-        parent: &Path,
-    ) -> (Endpoint, tokio::process::ChildStdout, std::path::PathBuf) {
-        let path = parent.join(format!(".acpmux-rsync-{}", uuid::Uuid::now_v7()));
-        let bridge = LocalBridge::create(&path).unwrap();
-        // The background child holds stdout while blocked opening the FIFO. EOF
-        // after cancellation therefore proves the entire owned group was ended.
-        let script = format!(
-            "mkfifo {p}/from-source {p}/to-source; cat < {p}/from-source & printf ready; wait",
-            p = quote(path.to_str().unwrap())
-        );
-        let mut cmd = command(None, &script).unwrap();
-        cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::inherit());
-        let mut endpoint = Endpoint::spawn(cmd, Some(bridge)).unwrap();
-        let mut stdout = endpoint.child.stdout.take().unwrap();
-        let mut ready = [0; 5];
-        tokio::time::timeout(Duration::from_secs(2), stdout.read_exact(&mut ready))
-            .await
-            .expect("fixture starts within its bound")
-            .unwrap();
-        assert_eq!(&ready, b"ready");
-        (endpoint, stdout, path)
-    }
-
-    async fn assert_ended(mut stdout: tokio::process::ChildStdout, bridge: &Path) {
-        let mut remaining = Vec::new();
-        tokio::time::timeout(Duration::from_secs(2), stdout.read_to_end(&mut remaining))
-            .await
-            .expect("no descendant may retain the endpoint pipe")
-            .unwrap();
-        assert!(!bridge.exists(), "owned bridge must be reclaimed after cancellation");
-    }
-
-    #[tokio::test]
-    async fn cancellation_kills_owned_fifo_waiters_and_reclaims_the_bridge() {
-        let parent = tempfile::tempdir().unwrap();
-        let (endpoint, stdout, bridge) = blocked_endpoint(parent.path()).await;
-        let result = tokio::time::timeout(Duration::from_millis(10), async move {
-            let _endpoint = endpoint;
-            std::future::pending::<()>().await;
-        })
-        .await;
-        assert!(result.is_err());
-        assert_ended(stdout, &bridge).await;
-    }
-
-    #[test]
-    fn runtime_shutdown_does_not_abandon_endpoint_descendants() {
-        use std::io::Read as _;
-        use std::os::fd::OwnedFd;
-        let parent = tempfile::tempdir().unwrap();
-        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-        let (endpoint, stdout, bridge) = runtime.block_on(blocked_endpoint(parent.path()));
-        let pipe: OwnedFd = stdout.into_owned_fd().unwrap();
-        drop(runtime);
-        let (done, receipt) = std::sync::mpsc::channel();
-        let reader = std::thread::spawn(move || {
-            let mut file = std::fs::File::from(pipe);
-            let mut tail = Vec::new();
-            let _ = done.send(file.read_to_end(&mut tail));
-        });
-        drop(endpoint);
-        assert_eq!(
-            receipt
-                .recv_timeout(Duration::from_secs(3))
-                .expect("cleanup survives the async runtime")
-                .unwrap(),
-            0
-        );
-        reader.join().unwrap();
-        assert!(!bridge.exists(), "owned bridge is reclaimed without a runtime");
-    }
-
-    #[tokio::test]
-    async fn receiver_spawn_failure_also_ends_the_already_started_sender() {
-        let parent = tempfile::tempdir().unwrap();
-        let (sender, stdout, bridge) = blocked_endpoint(parent.path()).await;
-        let result = {
-            let _sender = sender;
-            Endpoint::spawn(Command::new(parent.path().join("absent-executable")), None)
-        };
-        assert!(result.is_err());
-        assert_ended(stdout, &bridge).await;
-    }
-
-    #[tokio::test]
-    async fn a_completed_endpoint_cleanup_accepts_independent_writer_exit() {
-        use tokio::io::AsyncReadExt;
-
-        for diagnostics in ["", "buffered diagnostics"] {
-            let cmd = command(None, &format!("printf %s {} >&2", quote(diagnostics))).unwrap();
-            let mut endpoint = Endpoint::spawn(cmd, None).unwrap();
-            assert!(
-                tokio::time::timeout(Duration::from_secs(2), endpoint.child.wait())
-                    .await
-                    .expect("fixture exit is bounded")
-                    .unwrap()
-                    .success()
-            );
-            assert!(endpoint.child.id().is_none());
-            // Observe writer closure even with unread diagnostics and after
-            // Darwin refuses a repeated signal to the already-ended group.
-            tokio::time::timeout(Duration::from_secs(2), endpoint.shutdown())
-                .await
-                .expect("completed endpoint cleanup is bounded")
-                .unwrap();
-            let mut observed = Vec::new();
-            tokio::time::timeout(
-                Duration::from_secs(2),
-                endpoint.child.stderr.as_mut().unwrap().read_to_end(&mut observed),
-            )
-            .await
-            .expect("diagnostics reach EOF")
-            .unwrap();
-            assert_eq!(observed, diagnostics.as_bytes());
-        }
-    }
-
-    #[test]
-    fn bridge_cleanup_preserves_unexpected_files_and_symlink_targets() {
-        use std::os::unix::fs::symlink;
-        let parent = tempfile::tempdir().unwrap();
-        let outside = parent.path().join("outside");
-        std::fs::write(&outside, b"keep outside").unwrap();
-        let path = parent.path().join("bridge");
-        let bridge = LocalBridge::create(&path).unwrap();
-        std::fs::write(path.join("from-source"), b"unexpected file").unwrap();
-        symlink(&outside, path.join("to-source")).unwrap();
-        drop(bridge);
-        assert_eq!(std::fs::read(path.join("from-source")).unwrap(), b"unexpected file");
-        assert!(path.join("to-source").symlink_metadata().unwrap().file_type().is_symlink());
-        assert_eq!(std::fs::read(outside).unwrap(), b"keep outside");
-    }
-    #[tokio::test]
-    async fn copy_accepts_source_and_bridge_paths_with_spaces_and_apostrophes() {
-        // The sender exits first; completion must not wait for the client to close stdin.
-        let source = tempfile::Builder::new().prefix("source with ' quote ").tempdir().unwrap();
-        let target = tempfile::Builder::new().prefix("target with ' quote ").tempdir().unwrap();
-        let from = std::fs::canonicalize(source.path()).unwrap();
-        let parent = std::fs::canonicalize(target.path()).unwrap();
-        let to = parent.join("destination with ' quote");
-        std::fs::create_dir(&to).unwrap();
-        std::fs::write(from.join("payload"), b"quoted paths").unwrap();
-        tokio::time::timeout(
-            Duration::from_secs(10),
-            copy(None, "", from.to_str().unwrap(), to.to_str().unwrap()),
-        )
-        .await
-        .expect("quoted-path fixture is bounded")
-        .unwrap();
-        assert_eq!(std::fs::read(to.join("payload")).unwrap(), b"quoted paths");
-        assert_eq!(std::fs::read_dir(parent).unwrap().count(), 1, "bridge was reclaimed");
-    }
-}

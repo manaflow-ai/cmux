@@ -22,12 +22,20 @@ Why: docs/ci/cmux-next-workflow-notes/2026-11-27-cargo-delta-matched-entry.md
 
 from __future__ import annotations
 
+import functools
 import subprocess
 import sys
 import unittest
 from pathlib import Path
 
 import yaml
+
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
@@ -39,17 +47,18 @@ BASE = "cmux-tui-cargo-ws-v1-x86_64-unknown-linux-musl-thin-1a2b3c4d-"
 
 
 def prefix(*args: str) -> str:
-    out = subprocess.run(["bash", str(SCRIPT), *args], check=True, capture_output=True, text=True).stdout
+    out = subprocess.run(["bash", str(SCRIPT), *args], check=True, capture_output=True, text=True, stdin=subprocess.DEVNULL).stdout
     lines = out.splitlines()
     assert len(lines) == 1 and lines[0].startswith("prefix="), out
     return lines[0].removeprefix("prefix=")
 
 
+@functools.lru_cache(maxsize=1)
 def delta_steps() -> list[tuple[str, str, list[dict]]]:
     """(workflow, job, steps) for every job with a step running cargo-target-delta.sh apply."""
     found = []
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
-        doc = yaml.safe_load(path.read_text()) or {}
+        doc = _safe_load_yaml(path.read_text()) or {}
         for name, job in (doc.get("jobs") or {}).items():
             steps = (job or {}).get("steps") or []
             # #73893 moved cmux-next.yml's "Apply the workspace delta" body to scripts/ci/cmux-next-steps/.

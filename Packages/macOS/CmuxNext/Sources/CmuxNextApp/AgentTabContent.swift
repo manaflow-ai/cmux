@@ -48,10 +48,11 @@ struct AgentTabContent {
             return pane.services.registry.openAgentFile(path: url.path, target: target, pane: pane.paneKey, machineID: machine, line: line)
         }
         view.model.onEditorsList = { [weak pane] in pane?.services.editorCatalog.pageList() ?? ["default": NSNull(), "others": [Any]()] }; view.onDropFocus = { [weak pane] in pane?.focusContent(source: .mouse) } // a drop on the chat focuses its pane (AgentPaneView+DropFocus.swift)
-        view.model.onOpenMachineFile = { [weak pane] path in guard let pane, case let tabs = pane.services.agentTabs, tabs.remoteMachineID(of: chat, machine: machine) != nil, let daemon = tabs.daemon(for: tabs.resolvedKey(tabs.tabKey(chat, machine: machine))), !daemon.isLocal, case let link = pane.services.agentGit.link(for: daemon), await !link.reachesThroughLink(path) else { return false }
+        if let peer = services.agentTabs.peerName(of: chat, machine: machine) { (view.model.remotePeer, view.model.remoteChat) = (peer, true) }
+        view.model.onOpenMachineFile = { [weak pane] path, line in guard let pane, let daemon = pane.services.machines.remoteDaemon(forChat: chat, machine: machine, tabs: pane.services.agentTabs), case let link = pane.services.agentGit.link(for: daemon), await !link.reachesThroughLink(path) else { return false }
             if (try? await link.stat(path))?.isFolder == true { pane.services.viewers.fileTrees.openBeside(folder: URL(fileURLWithPath: path, isDirectory: true), chat: chat, target: nil, link: link, machine: daemon); return true }
-            return pane.services.linkOpener.openFile(URL(fileURLWithPath: path, isDirectory: false), on: daemon, from: pane, noFollow: true) }
-        view.model.shell.machine = { [weak pane] in guard let pane, case let tabs = pane.services.agentTabs, tabs.remoteMachineID(of: chat, machine: machine) != nil, let daemon = tabs.daemon(for: tabs.resolvedKey(tabs.tabKey(chat, machine: machine))), !daemon.isLocal else { return nil }; return pane.services.agentGit.link(for: daemon) } // a Cloud or SSH chat's `!` commands run on its machine
+            return pane.services.linkOpener.openFile(URL(fileURLWithPath: path, isDirectory: false), on: daemon, from: pane, at: line.map { FilePosition(line: $0) }, noFollow: true) }
+        view.model.shell.machine = { [weak pane] in guard let pane, let daemon = pane.services.machines.remoteDaemon(forChat: chat, machine: machine, tabs: pane.services.agentTabs) else { return nil }; return pane.services.agentGit.link(for: daemon) } // a Cloud, SSH, or peer chat's `!` commands run on its machine
         view.model.onOpenPreview = { [weak pane] url in
             guard let pane else { return false }
             // A clicked link's tab, the hover card's Open: as a link clicked in the chat (LinkOpener.openWeb).
@@ -59,6 +60,7 @@ struct AgentTabContent {
             if url.scheme == "http" || url.scheme == "https" { return pane.services.linkOpener.openWeb(url, from: pane, background: false, reusesTab: true) }
             return pane.services.registry.openAgentPreview(url, pane: pane.paneKey, machineID: machine)
         }
+        view.model.onOpenMachinePreview = { [weak pane] url in guard let pane, url.isAgentPanePreview, let daemon = pane.services.machines.remoteDaemon(forChat: chat, machine: machine, tabs: pane.services.agentTabs) else { return false }; return await pane.services.chatSignIn.openPreview(url, daemon: daemon, agentTab: chat, chatMachine: machine, from: pane) }
         // A chat's Claude sign-in page, in a tab whose localhost is the chat's machine.
         view.model.onOpenSignInOnMachine = { [weak pane] url in pane.flatMap { $0.services.chatSignIn.opener(for: url, callbackPort: AgentPaneSignInPage.callbackPort(url), agentTab: chat, from: $0) } }
         if !view.model.hasPainted { drawLastPage(key, until: view) }
@@ -89,22 +91,15 @@ struct AgentTabContent {
         let newTabFrame = { (view?.model.newTab).flatMap { AgentPaneNewTabFrame.shared.cover(in: paneView, size: paneView.contentHost.bounds.size, appearance: paneView.launchImageAppearance, screen: $0) } }
         let saved = { images.takeCoveringPicture(images.slot(key, machine: pane.daemon.machineID), newTab: newTab, size: paneView.contentHost.bounds.size, appearance: paneView.launchImageAppearance, in: paneView) }
         let picture = { saved() ?? newTabFrame() }
-        if paneView.launchImageView == nil, let picture = picture() { paneView.showLaunchImage(picture.image, at: picture.page) } else if paneView.launchImageView == nil {
-            // Built while the saved pages still decode: the page once they have, if this pane still shows the chat unpainted.
+        if paneView.launchImageView == nil, let picture = picture() { paneView.showLaunchImage(picture.image, at: picture.page, paneSize: picture.pane) } else if paneView.launchImageView == nil {
             images.whenReadEnds(images.slot(key, machine: pane.daemon.machineID)) { [weak pane] in guard let pane, pane.currentTabKey == key, pane.view.launchImageView == nil else { return }; let view = pane.services.agentTabs.existingView(key, machine: pane.daemon.machineID); if view?.model.hasPainted != true { AgentTabContent(pane: pane).drawLastPage(key, until: view) } }
         }
-        guard let imageView = paneView.launchImageView, let view else { return }
-        view.standOverPicture(); view.holdChromiumPageUntilPainted(rebuilt: pane.services.agentTabs.rebuiltAway.remove(key) != nil) // a Chromium New Tab page, or a chat built again for its renderer, draws over the picture only whole, once it painted
-        paneView.onLaunchImageCleared = { [weak view] in
-            view?.pictureBelowWent()
-        }
-        view.whenPageShowsOverPicture { [weak paneView, weak imageView] in if let imageView { paneView?.raiseLaunchImage(ifShowing: imageView) } } // over the page as it shows, until the window drew it
-        // The image's limit takes it only once the page has drawn (a chat read at launch can take longer: the frame it would hand the pane
-        // to is empty) and the window shows it in place (the frames after the page's paint showed an empty pane).
-        paneView.launchImageMayClear = view.clearPictureWhenShown(limit: paneLaunchImageLimit) { [weak paneView, weak imageView] in
-            guard let imageView else { return }
-            paneView?.clearLaunchImage(ifShowing: imageView)
-        }
+        guard let imageView = paneView.launchImageView else { return }
+        guard let view else { paneView.holdDeferredLaunchImage(ifShowing: imageView); return }
+        view.standOverPicture(); view.holdChromiumPageUntilPainted(rebuilt: pane.services.agentTabs.rebuiltAway.remove(key) != nil)
+        paneView.onLaunchImageCleared = { [weak view] in view?.pictureBelowWent() }
+        view.whenPageShowsOverPicture { [weak paneView, weak imageView] in if let imageView { paneView?.raiseLaunchImage(ifShowing: imageView) } }
+        paneView.attachLaunchImageClearGuard(ifShowing: imageView, limit: paneLaunchImageLimit, mayClear: view.clearPictureWhenShown(limit: paneLaunchImageLimit) { [weak paneView, weak imageView] in if let imageView { paneView?.clearLaunchImage(ifShowing: imageView) } })
     }
 
     /// A parked spare taken into this pane draws nothing until WebKit renders it in its new place

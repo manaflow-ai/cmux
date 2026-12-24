@@ -17,7 +17,9 @@
 # node_modules and no install.
 #
 # CMUX_CLOUD_V2_BRIDGE_TARGET names another bun target (bun-darwin-arm64,
-# bun-darwin-x64, ...); the default is the host's. The app is arm64 only.
+# bun-darwin-x64, universal, ...); when unset, ARCHS / NIGHTLY_COMPILE_ARCHS
+# containing both arm64 and x86_64 selects universal (lipo of arm64 + x64),
+# x86_64 alone selects bun-darwin-x64, and otherwise the host default is used.
 # scripts/cmux-next/bundle-acpmux.sh places the output in the app, and
 # scripts/sign-cmux-bundle-helpers.sh signs it with every other Mach-O in bin/
 # (cmux-helper.entitlements allows the JIT bun's runtime needs).
@@ -27,6 +29,22 @@ ROOT="$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)"
 SRC="$ROOT/cloud-ts"
 OUT="$SRC/out/cmux-cloud-v2-bridge"
 TARGET="${CMUX_CLOUD_V2_BRIDGE_TARGET:-}"
+if [ -z "$TARGET" ]; then
+  archs_hint="${ARCHS:-${NIGHTLY_COMPILE_ARCHS:-}}"
+  has_arm64=0
+  has_x86_64=0
+  case " $archs_hint " in
+    *" arm64 "*) has_arm64=1 ;;
+  esac
+  case " $archs_hint " in
+    *" x86_64 "*) has_x86_64=1 ;;
+  esac
+  if [ "$has_arm64" = 1 ] && [ "$has_x86_64" = 1 ]; then
+    TARGET="universal"
+  elif [ "$has_x86_64" = 1 ]; then
+    TARGET="bun-darwin-x64"
+  fi
+fi
 MODE=build
 case "${1:-}" in
   "") ;;
@@ -37,22 +55,54 @@ case "${1:-}" in
   *) echo "usage: $0 [--force | --verify | --path]" >&2; exit 2 ;;
 esac
 
-sha() { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi | cut -d' ' -f1; }
-
 # Every file the compile reads, by content: the bridge, the two packages it imports and the
-# tsconfig that resolves them. Tests are not compiled in.
+# tsconfig that resolves them. Tests are not compiled in. Computed in one python3 -I pass
+# (byte-identical key) instead of find/sort/xargs/3x shasum/2x cut forks.
 source_key() {
-  (
-    cd "$SRC"
-    {
-      find apps/cmux-bridge/src packages/protocol/src packages/client/src -type f \
-        \( -name '*.ts' -o -name '*.tsx' -o -name '*.json' \) ! -name '*.test.ts' | LC_ALL=C sort | while IFS= read -r file; do
-        printf '%s %s\n' "$(sha < "$file")" "$file"
-      done
-      printf '%s tsconfig.json\n' "$(sha < tsconfig.json)"
-      printf 'target %s\n' "${TARGET:-host}"
-    } | sha
-  )
+  python3 -I - "$SRC" "${TARGET:-host}" <<'PY'
+import hashlib
+import os
+import sys
+
+src_root, target = sys.argv[1], sys.argv[2]
+
+
+def sha_file(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+files = []
+for top in ("apps/cmux-bridge/src", "packages/protocol/src", "packages/client/src"):
+    abs_top = os.path.join(src_root, top)
+    if not os.path.isdir(abs_top):
+        continue
+    stack = [(top, abs_top)]
+    while stack:
+        rel_dir, abs_dir = stack.pop()
+        with os.scandir(abs_dir) as it:
+            for entry in it:
+                rel = f"{rel_dir}/{entry.name}"
+                if entry.is_dir(follow_symlinks=False):
+                    stack.append((rel, entry.path))
+                elif (
+                    entry.is_file(follow_symlinks=False)
+                    and (entry.name.endswith(".ts") or entry.name.endswith(".tsx") or entry.name.endswith(".json"))
+                    and not entry.name.endswith(".test.ts")
+                ):
+                    files.append((rel, entry.path))
+files.sort()
+
+h = hashlib.sha256()
+for rel, full_path in files:
+    h.update(f"{sha_file(full_path)}  {rel}\n".encode("utf-8", "surrogateescape"))
+h.update(f"{sha_file(os.path.join(src_root, 'tsconfig.json'))} tsconfig.json\n".encode("utf-8"))
+h.update(f"target {target}\n".encode("utf-8"))
+print(h.hexdigest())
+PY
 }
 
 [ -f "$SRC/apps/cmux-bridge/src/main.ts" ] || { echo "error: $SRC/apps/cmux-bridge/src/main.ts is missing" >&2; exit 1; }
@@ -74,10 +124,23 @@ command -v bun >/dev/null 2>&1 || { echo "error: the Cloud v2 bridge needs bun o
 unset BUN_OPTIONS
 mkdir -p "$SRC/out"
 tmp="$OUT.tmp.$$"
-trap 'rm -f "$tmp"' EXIT
+tmp_arm64="$OUT.tmp.arm64.$$"
+tmp_x64="$OUT.tmp.x64.$$"
+trap 'rm -f "$tmp" "$tmp_arm64" "$tmp_x64"' EXIT
 (
   cd "$SRC"
-  if [ -n "$TARGET" ]; then
+  if [ "$TARGET" = "universal" ]; then
+    command -v lipo >/dev/null 2>&1 || { echo "error: universal Cloud v2 bridge needs lipo on PATH" >&2; exit 1; }
+    bun build --compile --target=bun-darwin-arm64 apps/cmux-bridge/src/main.ts --outfile "$tmp_arm64" &
+    pid_arm64=$!
+    bun build --compile --target=bun-darwin-x64 apps/cmux-bridge/src/main.ts --outfile "$tmp_x64" &
+    pid_x64=$!
+    rc=0
+    wait "$pid_arm64" || rc=1
+    wait "$pid_x64" || rc=1
+    [ "$rc" -eq 0 ] || exit 1
+    lipo -create -output "$tmp" "$tmp_arm64" "$tmp_x64"
+  elif [ -n "$TARGET" ]; then
     bun build --compile --target="$TARGET" apps/cmux-bridge/src/main.ts --outfile "$tmp"
   else
     bun build --compile apps/cmux-bridge/src/main.ts --outfile "$tmp"

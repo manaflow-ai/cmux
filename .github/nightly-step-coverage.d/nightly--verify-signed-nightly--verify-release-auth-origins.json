@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "verify-signed-nightly",
+  "step": "Verify release auth origins",
+  "nightly_only": "reads the signed channel app, which no pull request builds; tests/test_verify_release_auth_origins.py covers the script"
+}

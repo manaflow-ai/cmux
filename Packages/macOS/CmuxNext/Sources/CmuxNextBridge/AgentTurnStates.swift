@@ -1,4 +1,5 @@
-public import CmuxNextDaemon
+import CmuxNextCompat
+import CmuxNextDaemon
 public import Foundation
 public import Observation
 import os
@@ -61,6 +62,8 @@ public nonisolated struct AgentChatDetail: Hashable, Sendable {
     public var laneSinceMs: UInt64?
     /// The session's folder (`cwd`).
     public var cwd: String?
+    /// The git branch of the session's folder (acpmux `gitBranch`): a chat row's Git branch element.
+    public var branch: String?
     /// What each model call carries now and the window it fits in, in tokens, and what the
     /// session spent in the last 24 hours, in US dollars (acpmux `usageStats`: `contextTokens`,
     /// `contextWindow`, `costUsd24h`); nil when acpmux has not read them.
@@ -191,6 +194,7 @@ public nonisolated struct AgentChatDetail: Hashable, Sendable {
                                      commandsRunning: count(summary["commandsRunning"]),
                                      archived: archived(summary))
         if detail.archived { detail.archivedAtMs = archivedAtMs(summary) }
+        detail.branch = text(summary["gitBranch"])
         detail.subagents = subagents(summary["recentSubagents"])
         detail.subagentsSeen = count(summary["subagentsSeen"])
         detail.queued = count(summary["queued"])
@@ -258,6 +262,11 @@ public nonisolated struct AgentTurnStates: Hashable, Sendable {
 
     public init() {}
 
+    /// Builds a turn-state map directly from a pre-populated dictionary (single-pass watch page decode).
+    public init(states: [String: AgentTurnState]) {
+        self.states = states
+    }
+
     /// Replaces every session with the sessions of a watch result.
     public mutating func reset(_ result: [String: Any]) {
         states = [:]
@@ -308,13 +317,7 @@ public nonisolated struct AgentTurnStates: Hashable, Sendable {
     /// a counter (`cloud-item-14`) or has a hex run of 6 or more with a digit
     /// (`dispatch-019a3f2e`). Leo 2026-11-02: "that's the agents naming them like that".
     public static func isOpaqueName(_ name: String) -> Bool {
-        let bare = name.split(separator: "/", omittingEmptySubsequences: false).last.map(String.init) ?? name
-        let parts = bare.split(whereSeparator: { "-_.".contains($0) })
-        let digits = { (part: Substring) in part.allSatisfy { ("0"..."9").contains($0) } }
-        if parts.count > 1, let last = parts.last, digits(last) { return true }
-        return parts.contains { part in
-            part.count >= 6 && part.allSatisfy(\.isHexDigit) && part.contains { ("0"..."9").contains($0) }
-        }
+        name.isOpaqueSessionName
     }
 
     /// Whether someone renamed the chat (acpmux `rename`): it has former names, and its title is the one
@@ -405,22 +408,6 @@ public nonisolated struct AgentTurnStates: Hashable, Sendable {
         Set((result["sessions"] as? [Any] ?? []).compactMap { $0 as? [String: Any] }.filter(muted).compactMap { $0["sessionId"] as? String })
     }
 
-    /// A summary's reply preview. A user message is the raw prompt, not sidebar status.
-    public static func lastMessage(_ summary: [String: Any]) -> String? {
-        guard let message = summary["lastMessage"] as? [String: Any], message["role"] as? String != "user",
-              let text = message["text"] as? String, !text.isEmpty else { return nil }
-        return text
-    }
-
-    /// The last message of every session of a watch result.
-    public static func lastMessages(_ result: [String: Any]) -> [String: String] {
-        var messages: [String: String] = [:]
-        for summary in (result["sessions"] as? [Any] ?? []).compactMap({ $0 as? [String: Any] }) {
-            if let id = summary["sessionId"] as? String, let text = lastMessage(summary) { messages[id] = text }
-        }
-        return messages
-    }
-
     /// Sets one session's state. False when it already had that state: the caller then
     /// leaves the observed store untouched, so no tab or row redraws for it.
     @discardableResult
@@ -482,6 +469,9 @@ public final class AgentTurnStateStore {
         @ObservationIgnored var iconArt: HarnessIconLookup.Art??
         /// The model and running turn (`AgentChatDetail`), for the hover card.
         var detail: AgentChatDetail?
+        /// A remote chat's `cwd` and `gitBranch`, plain text (``AgentTurnStateStore/folder(for:)``; ``detail`` is local only).
+        var remoteFolder: String?
+        var remoteBranch: String?
         /// The session whose agent started this one (acpmux `startedBy`); nil for a root. Not
         /// observed: only a chat page's open request reads it.
         @ObservationIgnored var startedBy: String?
@@ -494,6 +484,27 @@ public final class AgentTurnStateStore {
         /// The store's write count when the watch last wrote this record: past
         /// ``AgentTurnStateStore/recordCap`` the idle records written longest ago go first.
         @ObservationIgnored var lastWrite: UInt64 = 0
+
+        init() {}
+
+        /// Initializes a new record directly so bulk watch loads avoid per-property Observation mutations
+        /// on freshly allocated sessions that no reader has observed yet.
+        init(state: AgentTurnState?, peers: [String: AgentPeerRow], lastMessage: String?, muted: Bool,
+             title: String?, generatedTitle: String?, sessionName: String?, identity: AgentSessionIdentity?,
+             detail: AgentChatDetail?, timeline: AgentTimeline, source: String, lastWrite: UInt64) {
+            self.state = state
+            self.peers = peers
+            self.lastMessage = lastMessage
+            self.muted = muted
+            self.title = title
+            self.generatedTitle = generatedTitle
+            self.sessionName = sessionName
+            self.identity = identity
+            self.detail = detail
+            self.timeline = timeline
+            self.source = source
+            self.lastWrite = lastWrite
+        }
     }
 
     /// The source of the app's own acpmux watch.
@@ -535,6 +546,20 @@ public final class AgentTurnStateStore {
         public func set(_ id: String, _ chat: ArchivedChat?) {
             guard byID[id] != chat else { return }
             byID[id] = chat
+        }
+
+        /// Applies a batch of archived-chat updates with at most one `@Observable` write of `byID`.
+        func applyBatch(_ updates: [(id: String, chat: ArchivedChat?)]) {
+            guard !updates.isEmpty else { return }
+            var changed = false
+            for (id, chat) in updates where byID[id] != chat {
+                changed = true
+                break
+            }
+            guard changed else { return }
+            var next = byID
+            for (id, chat) in updates { next[id] = chat }
+            byID = next
         }
 
         /// The archived chats, newest archive first (an unknown time last, then by title): `limit` of them.
@@ -612,7 +637,7 @@ public final class AgentTurnStateStore {
     }
 
     /// Tells the turn-end hooks that `session`'s running turn ended.
-    private func turnEnded(_ session: String, folder: String?) {
+    func turnEnded(_ session: String, folder: String?) {
         onTurnEnded?(session)
         for observer in turnEndedObservers { observer(session, folder) }
     }
@@ -657,8 +682,8 @@ public final class AgentTurnStateStore {
     }
 
     /// Writes a record's chat facts; only what changed.
-    private func writeFacts(_ record: Session, sessionName: String?, lastMessage: String?, muted: Bool, title: String?, generatedTitle: String?,
-                            identity: AgentSessionIdentity?, detail: AgentChatDetail?) {
+    func writeFacts(_ record: Session, sessionName: String?, lastMessage: String?, muted: Bool, title: String?, generatedTitle: String?,
+                    identity: AgentSessionIdentity?, detail: AgentChatDetail?) {
         if record.lastMessage != lastMessage { record.lastMessage = lastMessage }
         if record.muted != muted { record.muted = muted }
         if record.title != title { record.title = title }
@@ -669,57 +694,6 @@ public final class AgentTurnStateStore {
             record.iconArt = nil
         }
         if record.detail != detail { record.detail = detail }
-    }
-
-    /// Replaces every session of `source`'s watch with its page's; writes only what changed.
-    /// Sessions another watch wrote stay as they are, and so do the `keeping` ones and the
-    /// `keepingPeers` rows (by session id, then peer): a change pushed while the page's later
-    /// parts were read is newer than the page. Every other peer row of such a session is the page's.
-    public func replace(states: AgentTurnStates, lastMessages: [String: String], muted: Set<String>,
-                        titles: [String: String], generatedTitles: [String: String] = [:], sessionNames: [String: String] = [:],
-                        identities: [String: AgentSessionIdentity] = [:], details: [String: AgentChatDetail],
-                        source: String = AgentTurnStateStore.localSource, peers: [String: [String: AgentPeerRow]] = [:], keeping: Set<String> = [],
-                        keepingPeers: [String: Set<String>] = [:], only: Set<String>? = nil) {
-        let own: [String]
-        let ids: Set<String>
-        let isListed: (String) -> Bool
-        if let only {
-            // A follow on an open watch: only the rows it changed are laid over the store, which
-            // already holds every other row as the list has it. Re-laying all of them cost a pass
-            // over every session (11k on a busy Mac, 80 to 190 ms on the main thread) per follow.
-            own = only.filter { sessions[$0]?.source == source }
-            ids = only
-            isListed = { id in
-                states[id] != nil || lastMessages[id] != nil || muted.contains(id) || titles[id] != nil
-                    || generatedTitles[id] != nil || sessionNames[id] != nil || identities[id] != nil
-                    || details[id] != nil || peers[id] != nil
-            }
-        } else {
-            own = sessions.compactMap { $0.value.source == source ? $0.key : nil }
-            let listed = Set(states.bySession.keys).union(lastMessages.keys).union(muted)
-                .union(titles.keys).union(generatedTitles.keys).union(sessionNames.keys).union(identities.keys).union(details.keys).union(peers.keys)
-            ids = listed.union(own)
-            isListed = listed.contains
-        }
-        defer {
-            // A session of this watch that its whole list no longer has: acpmux dropped it.
-            for id in own where !isListed(id) && !keeping.contains(id) && keepingPeers[id] == nil { sessionEnded(id) }
-        }
-        for id in ids.union(keepingPeers.keys) {
-            if !keeping.contains(id), keepingPeers[id] == nil {
-                apply(session: id, sessionName: sessionNames[id], state: states[id], lastMessage: lastMessages[id], muted: muted.contains(id),
-                      title: titles[id], generatedTitle: generatedTitles[id], identity: identities[id], detail: details[id], source: source)
-            }
-            var rows = peers[id] ?? [:]
-            let held = record(id)
-            for name in keepingPeers[id] ?? [] { rows[name] = held.peers[name] }
-            guard held.peers != rows else { continue }
-            // A peer's turn that ran ended when the page has its row no longer working (or gone).
-            if held.peers.contains(where: { $0.value.state == .working && rows[$0.key]?.state != .working }) {
-                turnEnded(id, folder: (details[id] ?? held.detail)?.cwd)
-            }
-            held.peers = rows
-        }
     }
 
     /// Lays a usage read's numbers (`_acpmux/sessions` with `usage: true`, by session id) over

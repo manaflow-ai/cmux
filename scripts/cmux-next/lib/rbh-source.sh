@@ -53,10 +53,25 @@ rbh_cache_get() {
     rm -f "$pack"; echo "warn: source cache: the pack for $rev does not read as git objects; fetching" >&2; return 1
   fi
   rm -f "$pack"
-  git -C "$dir" cat-file -e "$rev^{commit}" 2>/dev/null || { echo "warn: source cache: $rev is not in its pack; fetching" >&2; return 1; }
-  for p in "${RBH_CACHE_PATHS[@]}"; do
-    git -C "$dir" rev-parse --verify --quiet "$rev:$p" >/dev/null || { echo "warn: source cache: $p is not in $rev's pack; fetching" >&2; return 1; }
-  done
+  # Batch commit + path existence checks into one git cat-file --batch-check fork.
+  local _idx=0 _oid_line
+  while IFS= read -r _oid_line; do
+    if (( _idx == 0 )); then
+      case "$_oid_line" in
+        *" missing"|*" ambiguous"|"missing"|"") echo "warn: source cache: $rev is not in its pack; fetching" >&2; return 1 ;;
+      esac
+    else
+      p="${RBH_CACHE_PATHS[$((_idx - 1))]}"
+      case "$_oid_line" in
+        *" missing"|*" ambiguous"|"missing"|"") echo "warn: source cache: $p is not in $rev's pack; fetching" >&2; return 1 ;;
+      esac
+    fi
+    _idx=$((_idx + 1))
+  done < <(
+    { printf '%s^{commit}\n' "$rev"; for p in "${RBH_CACHE_PATHS[@]}"; do printf '%s:%s\n' "$rev" "$p"; done; } \
+      | git -C "$dir" cat-file --batch-check='%(objectname)' 2>/dev/null || echo missing
+  )
+  (( _idx == ${#RBH_CACHE_PATHS[@]} + 1 )) || { echo "warn: source cache: $rev pack check incomplete; fetching" >&2; return 1; }
   printf '%s\n' "$rev" >"$(git -C "$dir" rev-parse --path-format=absolute --git-path FETCH_HEAD)"
 }
 
@@ -78,46 +93,110 @@ rbh_extract() {
 # into a throwaway object store (the ids git gives the same content at a commit), so a kept extract can be checked
 # against the ids its commit had when it was written, not trusted for being there.
 rbh_tree_ids() {
-  local dir="$1" tmp root p; shift
+  local dir="$1" tmp root p _idx _oid_line; shift
+  local _paths=("$@")
   tmp="$(mktemp -d "${TMPDIR:-/tmp}/rbh-verify.XXXXXX")" || return 1
   if git init --quiet --bare "$tmp/g" &&
-     GIT_INDEX_FILE="$tmp/index" git --git-dir="$tmp/g" --work-tree="$dir" -c core.autocrlf=false add -A -f -- "$@" &&
+     GIT_INDEX_FILE="$tmp/index" git --git-dir="$tmp/g" --work-tree="$dir" -c core.autocrlf=false add -A -f -- "${_paths[@]}" &&
      root="$(GIT_INDEX_FILE="$tmp/index" git --git-dir="$tmp/g" write-tree)"; then
-    for p in "$@"; do
-      printf '%s %s\n' "$p" "$(git --git-dir="$tmp/g" rev-parse --verify --quiet "$root:$p")"
-    done
+    _idx=0
+    while IFS= read -r _oid_line; do
+      p="${_paths[$_idx]}"; _idx=$((_idx + 1))
+      case "$_oid_line" in
+        *" missing"|*" ambiguous"|"missing"|"") printf '%s \n' "$p" ;;
+        *) printf '%s %s\n' "$p" "$_oid_line" ;;
+      esac
+    done < <(
+      for p in "${_paths[@]}"; do printf '%s:%s\n' "$root" "$p"; done \
+        | git --git-dir="$tmp/g" cat-file --batch-check='%(objectname)' 2>/dev/null
+    )
   fi
   rm -rf "$tmp"
 }
 
 # rbh_commit_ids GITDIR PATH...: the same lines for FETCH_HEAD's PATHs, written beside an extract as its key.
 rbh_commit_ids() {
-  local dir="$1" p; shift
-  for p in "$@"; do
-    printf '%s %s\n' "$p" "$(git -C "$dir" rev-parse --verify --quiet "FETCH_HEAD:$p")"
+  local dir="$1" p _idx=0 _oid_line; shift
+  local _paths=("$@")
+  (( ${#_paths[@]} > 0 )) || return 0
+  while IFS= read -r _oid_line; do
+    p="${_paths[$_idx]}"; _idx=$((_idx + 1))
+    case "$_oid_line" in
+      *" missing"|*" ambiguous"|"missing"|"") printf '%s \n' "$p" ;;
+      *) printf '%s %s\n' "$p" "$_oid_line" ;;
+    esac
+  done < <(
+    for p in "${_paths[@]}"; do printf 'FETCH_HEAD:%s\n' "$p"; done \
+      | git -C "$dir" cat-file --batch-check='%(objectname)' 2>/dev/null
+  )
+}
+
+# rbh_has_local_paths GITDIR REV: 0 when REV and every RBH_CACHE_PATHS entry exist locally without lazy promisor fetches.
+rbh_has_local_paths() {
+  local dir="$1" rev="$2" p _count=0 _oid_line
+  while IFS= read -r _oid_line; do
+    case "$_oid_line" in
+      *" missing"|*" ambiguous"|"missing"|"") return 1 ;;
+    esac
+    _count=$((_count + 1))
+  done < <(
+    { printf '%s^{commit}\n' "$rev"; for p in "${RBH_CACHE_PATHS[@]}"; do printf '%s:%s\n' "$rev" "$p"; done; } \
+      | GIT_NO_LAZY_FETCH=1 git -c safe.directory="$dir" -C "$dir" cat-file --batch-check='%(objectname)' 2>/dev/null || echo missing
+  )
+  (( _count == ${#RBH_CACHE_PATHS[@]} + 1 ))
+}
+
+# rbh_try_host_mirror DIR REV: lend a ready, non-partial local host mirror's objects when it already holds REV.
+rbh_try_host_mirror() {
+  local dir="$1" rev="$2" m mp mlent gdir="${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}"
+  for m in "${gdir%/}/cmux.git" "${CMUX_GIT_MIRROR_LINUX:-/var/lib/cmux-git/cmux.git}"; do
+    m="${m%/}"
+    if ! { [[ -f "$m/glaeda-verified" && ! -e "$m/glaeda-repair-pending" ]] || [[ -e "$m/cmux-ready" && ! -e "$(dirname "$m")/repair" ]]; }; then
+      continue
+    fi
+    mp="$(git -c safe.directory="$m" --git-dir="$m" config --get extensions.partialClone 2>/dev/null || true)"
+    [[ -z "$mp" ]] || continue
+    GIT_NO_LAZY_FETCH=1 git -c safe.directory="$m" --git-dir="$m" cat-file -e "$rev^{commit}" 2>/dev/null || continue
+    mlent="$(git -C "$dir" rev-parse --path-format=absolute --git-path objects/info/alternates)"
+    mkdir -p "$(dirname "$mlent")"
+    if git -c safe.directory="$m" --git-dir="$m" rev-parse --path-format=absolute --git-path objects >"$mlent"       && rbh_has_local_paths "$dir" "$rev"; then
+      printf '%s\n' "$rev" >"$(git -C "$dir" rev-parse --path-format=absolute --git-path FETCH_HEAD)"
+      return 0
+    fi
+    rm -rf "$dir" && git init --quiet "$dir"
   done
+  return 1
 }
 
 rbh_fetch_source() {
   local root="$1" dir="$2" rev="$3" remote="$4"
   rm -rf "$dir" && git init --quiet "$dir"
-  local shallow
+  local shallow partial have_local=0
   shallow="$(git -C "$root" rev-parse --is-shallow-repository 2>/dev/null || echo true)"
-  # A shallow checkout lends nothing below (its objects can hold REV through alternates and still not lend it), so it
-  # reads the cache first too; only a full checkout that has REV skips the cache.
-  if [[ -n "${CMUX_SOURCE_CACHE_URL:-}" ]] && { [[ $shallow != false ]] || ! git -C "$root" cat-file -e "$rev^{commit}" 2>/dev/null; }; then
+  partial="$(git -C "$root" config --get extensions.partialClone 2>/dev/null || true)"
+  if [[ $shallow == false && -z $partial ]] && rbh_has_local_paths "$root" "$rev"; then
+    have_local=1
+  fi
+  # A shallow or partial-clone checkout lends nothing below (a promisor checkout's bare cat-file -e
+  # without GIT_NO_LAZY_FETCH=1 silently fetches gigabytes from origin: RC run 48901340321 spent 437 s /
+  # 2901 MiB there). Check a ready host mirror, then CMUX_SOURCE_CACHE_URL, before any remote fetch.
+  if (( ! have_local )) && rbh_try_host_mirror "$dir" "$rev"; then
+    echo "remote browser host source $rev: read from host git mirror"
+    return 0
+  fi
+  if [[ -n "${CMUX_SOURCE_CACHE_URL:-}" ]] && (( ! have_local )); then
     if rbh_cache_get "$rev" "$dir"; then
       echo "remote browser host source $rev: read from the source cache"
       return 0
     fi
     rm -rf "$dir" && git init --quiet "$dir"
   fi
-  if [[ $shallow == false ]]; then
+  if [[ $shallow == false && -z $partial ]]; then
     local lent
     lent="$(git -C "$dir" rev-parse --path-format=absolute --git-path objects/info/alternates)"
     mkdir -p "$(dirname "$lent")"
     git -C "$root" rev-parse --path-format=absolute --git-path objects >"$lent"
-    if git -C "$dir" cat-file -e "$rev^{commit}" 2>/dev/null; then
+    if rbh_has_local_paths "$dir" "$rev"; then
       printf '%s\n' "$rev" >"$(git -C "$dir" rev-parse --path-format=absolute --git-path FETCH_HEAD)"
       echo "remote browser host source $rev: already in this checkout's objects"
       return 0

@@ -1,5 +1,5 @@
 public import CmuxNextDesign
-public import Foundation
+import Foundation
 
 /// `cloud.inference.consent {title, lines, agree, decline, value}`: the page asks the person, in the app's own
 /// dialog, whether an included model's provider may retain and use their prompts and outputs (shared-data mode;

@@ -7,7 +7,7 @@
 //! is still the hub's to route (`Hub::mesh_may_route`), and an ssh peer's host is never listed twice.
 
 use super::*;
-use crate::mesh::{AddressBook, BookSession};
+use crate::mesh::{AddressBook, BookSession, RoleClaim};
 use acpmux_book::index::OriginState;
 use std::collections::BTreeMap;
 
@@ -38,13 +38,13 @@ pub(crate) struct MeshBook {
     /// changed.
     left: BTreeMap<String, Bare>,
     /// Each machine listed, with its newest heartbeat (ms since the epoch).
-    hosts: BTreeMap<String, u64>,
+    pub(super) hosts: BTreeMap<String, u64>,
     /// The machines listed that the hub knows as Cloud machines (`BookDaemon::cloud`): their
     /// rows say `where: "cloud"`, every other hub machine's `where: "device"`.
     cloud_hosts: std::collections::BTreeSet<String>,
     /// The health each machine's daemon pushed on its heartbeat (RFD 0181 T1), with when the hub
     /// took it (ms): placement weighs a hub-only machine from it with no ask.
-    pushed: BTreeMap<String, (u64, Value)>,
+    pub(super) pushed: BTreeMap<String, (u64, Value)>,
     /// The book reads so far: a row no read lists now has an older one (`Bare::read`).
     reads: u64,
     /// Each machine listed, by its hub `daemonId` (its node key: what the hub carrier dials and
@@ -161,6 +161,9 @@ struct Fields<'a> {
     /// Its long tool call in flight, as its heartbeat says (`callStartedAt`, `callBoundMs`).
     call_started_at: Option<u64>,
     call_bound_ms: Option<u64>,
+    /// The roles its heartbeat lists (`SessionRow::roles`): `acpmux role ls` names a holder on
+    /// another machine from these (`Hub::mesh_role_holders`).
+    roles: &'a [RoleClaim],
 }
 
 impl<'a> Fields<'a> {
@@ -184,6 +187,7 @@ impl<'a> Fields<'a> {
             updated_at: s.updated_at.filter(|&at| at > 0),
             call_started_at: s.call_started_at.filter(|&at| at > 0),
             call_bound_ms: s.call_started_at.and(s.call_bound_ms).filter(|&b| b > 0),
+            roles: &s.roles,
         }
     }
 }
@@ -209,6 +213,7 @@ struct Bare {
     updated_at: Option<u64>,
     call_started_at: Option<u64>,
     call_bound_ms: Option<u64>,
+    roles: Vec<RoleClaim>,
     read: u64,
     /// The `updatedAt` its row lists.
     stamped: u64,
@@ -234,6 +239,7 @@ impl Bare {
             updated_at: fields.updated_at,
             call_started_at: fields.call_started_at,
             call_bound_ms: fields.call_bound_ms,
+            roles: fields.roles.to_vec(),
             read,
             stamped,
         }
@@ -257,6 +263,7 @@ impl Bare {
             updated_at: self.updated_at,
             call_started_at: self.call_started_at,
             call_bound_ms: self.call_bound_ms,
+            roles: &self.roles,
         }
     }
 
@@ -322,7 +329,11 @@ pub(crate) fn pushed_health(
 ) -> BTreeMap<String, (u64, Value)> {
     let mut out: BTreeMap<String, (u64, Value)> = BTreeMap::new();
     for d in &book.daemons {
-        let (Some(health), Some(at)) = (&d.health, d.health_at) else { continue };
+        let Some(health) = &d.health else { continue };
+        let Some(at) = d.health_at.or_else(|| (d.last_seen_at > 0).then_some(d.last_seen_at))
+        else {
+            continue;
+        };
         if !health.is_object() || !is_mine(d, own_user, own_daemon, skip) {
             continue;
         }
@@ -374,6 +385,8 @@ fn row_of(session_id: &str, fields: &Fields<'_>) -> Value {
         updated_at: _,
         call_started_at,
         call_bound_ms,
+        // Read by `acpmux role ls` from `Bare`, not listed in the row.
+        roles: _,
     } = *fields;
     let failed = state == "failed";
     let mut row = json!({
@@ -712,6 +725,30 @@ impl Hub {
         machines
     }
 
+    /// The role holders on this person's other machines, as the last hub read lists them
+    /// (`BookSession::roles`): `{host, sessionId, name, roles}` each, and whether the book was
+    /// read, the machines it lists, and why its last read failed. A session there holds its role while this machine
+    /// lists none of its own: a caller that read only this machine's roles took one held on
+    /// another machine for unowned, and claimed it from its holder (`acpmux role ls`,
+    /// `area:base-reds`, 2026-12-14 08:27Z and 2026-12-15 01:23Z).
+    pub(crate) fn mesh_role_holders(&self) -> (Vec<Value>, bool, Vec<String>, Option<String>) {
+        let book = self.mesh_book.lock().unwrap_or_else(|e| e.into_inner());
+        let rows = book
+            .rows
+            .iter()
+            .filter(|(_, (bare, _))| !bare.roles.is_empty())
+            .map(|(key, (bare, row))| {
+                let id = key.split_once('/').map_or(key.as_str(), |(_, id)| id);
+                json!({"host": row.peer, "sessionId": id, "name": bare.name, "roles": bare.roles})
+            })
+            .collect();
+        #[cfg(feature = "hub-carrier")]
+        let failure = book.hub_failure.clone();
+        #[cfg(not(feature = "hub-carrier"))]
+        let failure = None;
+        (rows, book.reads > 0, book.hosts.keys().cloned().collect(), failure)
+    }
+
     /// Replace the hub rows: watching clients hear each one that appeared, changed or left, and
     /// the shared list is rebuilt once (`list_guard.rs`). Empty when the relay stops.
     pub(crate) fn set_mesh_book(&self, hosts: BTreeMap<String, u64>, sessions: Vec<BookSession>) {
@@ -725,7 +762,7 @@ impl Hub {
         pushed: BTreeMap<String, (u64, Value)>,
     ) {
         let now = now_ms();
-        let (gone, changed, moved, came, left) = {
+        let (gone, changed, moved, came, left, pushed_changed) = {
             let mut book = self.mesh_book.lock().unwrap_or_else(|e| e.into_inner());
             book.reads = book.reads.wrapping_add(1);
             let read = book.reads;
@@ -806,9 +843,13 @@ impl Hub {
                 Default::default()
             };
             book.hosts = hosts;
+            let pushed_changed = book.pushed != pushed;
             book.pushed = pushed;
-            (gone, changed, moved, came, left)
+            (gone, changed, moved, came, left, pushed_changed)
         };
+        if pushed_changed {
+            crate::peer_health::changes().notify_waiters();
+        }
         if !gone.is_empty() || !changed.is_empty() || moved {
             self.remote_sessions.write().writes += 1;
         }
@@ -928,22 +969,7 @@ impl Hub {
         // Taken after the book's lock is let go: the two are never held together.
         let health = self.hub_health.lock().unwrap_or_else(|e| e.into_inner());
         for row in &mut rows {
-            let Some(name) = row.get("name").and_then(Value::as_str) else { continue };
-            let failed_at = health.failed_at(name);
-            let pushed_at = row.get("healthAt").and_then(Value::as_u64);
-            if let Some((at, reading)) = health.reading(name)
-                && pushed_at.is_none_or(|pushed| at > pushed)
-                && let Some(fields) = row.as_object_mut()
-            {
-                fields.insert("health".into(), reading);
-                fields.insert("healthAt".into(), json!(at));
-            }
-            // Its newest read failed: placement passes it over (`placement/reach.rs`).
-            if let Some(failed) = failed_at
-                && let Some(fields) = row.as_object_mut()
-            {
-                fields.insert("healthFailedAt".into(), json!(failed));
-            }
+            health.annotate_row(row, now);
         }
         rows
     }

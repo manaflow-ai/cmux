@@ -40,8 +40,18 @@ public final class TabFaviconStore {
     /// Counts landed icons: a reader outside an observed strip (Search Tabs, the bookmarks
     /// bars) re-reads when it moves. Never read per tab or row (each reads its own icon's cell).
     public private(set) var revision = 0
+    private struct FreshWaiter {
+        var origin: String?
+        var persist: Bool
+        var keeps: Bool
+        var current: TabImage
+        var onFresh: (@MainActor (TabImage) -> Void)?
+    }
+
     /// One fetch per missing icon; each ends on its own (the loader's timeout).
     @ObservationIgnored private var pending: [Key: Task<Void, Never>] = [:]
+    /// Callers that already showed a cached disk icon while a fresher network fetch for `Key` is in flight.
+    @ObservationIgnored private var freshWaiters: [Key: [FreshWaiter]] = [:]
     /// Failed URLs, each until its ``failureMemory`` ends.
     @ObservationIgnored private var failed: Set<Key> = []
     /// The failures waiting to end, per backoff step (0 is one ``failureMemory``).
@@ -98,9 +108,59 @@ public final class TabFaviconStore {
     /// `fetching` off reads only what is here (a list of every bookmark must not fetch every site's icon).
     public func face(for address: String?, profile: BrowserProfileID, tab: (any BrowserTab)? = nil, page: URL? = nil,
                      origin: String? = nil, persist: Bool = true, fetching: Bool = true) -> TabImage? {
-        let fresh = fetching ? image(for: address, profile: profile, tab: tab) : address.flatMap { cachedImage(for: $0, profile: profile) }
+        let fresh = fetching ? image(for: address, profile: profile, tab: tab) : known(at: address, profile: profile, tab: tab)
         return kept.face(fresh: fresh, origin: origin ?? OriginFaviconKeeper.origin(of: page), profile: profile, persist: persist,
                          keeps: OriginFaviconKeeper.keeps(tab))
+    }
+
+    /// ``face(for:profile:tab:page:origin:persist:fetching:)`` for a reader that cannot observe and so draws once per
+    /// ask (an omnibar row, of any kind): on a miss it awaits the local origin disk read first so a kept icon appears
+    /// immediately without stalling behind a slow network fetch. Only when no disk icon is kept does it wait for the
+    /// in-flight network fetch. When a kept disk icon is returned while a network fetch is still running, `onFresh` is
+    /// called on the main actor if that fetch lands a fresher image (and the origin keeper is updated too).
+    public func settledFace(for address: String?, profile: BrowserProfileID, tab: (any BrowserTab)? = nil,
+                            origin: String?, persist: Bool = true, fetching: Bool = true,
+                            onFresh: (@MainActor (TabImage) -> Void)? = nil) async -> TabImage? {
+        let read = { self.face(for: address, profile: profile, tab: tab, origin: origin, persist: persist, fetching: fetching) }
+        if let image = read() {
+            registerFreshWaiter(address: address, profile: profile, tab: tab, origin: origin, persist: persist, current: image, onFresh: onFresh)
+            return image
+        }
+        if let origin, let diskRead = kept.pendingRead(origin: origin, profile: profile) {
+            await diskRead.value
+            guard !Task.isCancelled else { return nil }
+            if let image = read() {
+                registerFreshWaiter(address: address, profile: profile, tab: tab, origin: origin, persist: persist, current: image, onFresh: onFresh)
+                return image
+            }
+        }
+        guard !Task.isCancelled else { return nil }
+        if let address, let fetch = pendingFetch(address, profile: profile) {
+            await fetch.value
+            guard !Task.isCancelled else { return nil }
+            return read()
+        }
+        return nil
+    }
+
+    private func registerFreshWaiter(address: String?, profile: BrowserProfileID, tab: (any BrowserTab)?,
+                                     origin: String?, persist: Bool, current: TabImage,
+                                     onFresh: (@MainActor (TabImage) -> Void)?) {
+        guard origin != nil || onFresh != nil, let address, let url = URL(string: address) else { return }
+        let key = Key(profile: profile, url: url)
+        guard pending[key] != nil else { return }
+        freshWaiters[key, default: []].append(FreshWaiter(
+            origin: origin, persist: persist, keeps: OriginFaviconKeeper.keeps(tab), current: current, onFresh: onFresh
+        ))
+    }
+
+    /// The icon at `address` already here, never fetched: the store's own, else the one a page's engine already
+    /// fetched (``adopt(_:tab:)``).
+    private func known(at address: String?, profile: BrowserProfileID, tab: (any BrowserTab)?) -> TabImage? {
+        guard let address, let url = URL(string: address) else { return nil }
+        let key = Key(profile: profile, url: url)
+        _ = changes[key]
+        return images.peek(key) ?? adopt(key, tab: tab)
     }
 
     /// The icon at `address` for a page of `profile`, or nil while it loads
@@ -150,10 +210,9 @@ public final class TabFaviconStore {
         URL(string: address).flatMap { images.peek(Key(profile: profile, url: $0)) }
     }
 
-    /// True while the icon at `address` for `profile` is being fetched.
-    public func isFetching(_ address: String, profile: BrowserProfileID) -> Bool {
-        guard let url = URL(string: address) else { return false }
-        return pending[Key(profile: profile, url: url)] != nil
+    /// The fetch of the icon at `address` for `profile` while it is out, nil when none is (an omnibar row awaits it).
+    public func pendingFetch(_ address: String, profile: BrowserProfileID) -> Task<Void, Never>? {
+        URL(string: address).flatMap { pending[Key(profile: profile, url: $0)] }
     }
 
     private func load(_ key: Key, tab: (any BrowserTab)?) {
@@ -164,11 +223,21 @@ public final class TabFaviconStore {
             guard let self else { return }
             self.pending[key] = nil
             if let cgImage = icon?.cgImage(forProposedRect: nil, context: nil, hints: nil) {
-                self.images.set(TabImage(cgImage), for: key)
+                let landed = TabImage(cgImage)
+                self.images.set(landed, for: key)
                 self.failures.removeAll { $0 == key }
                 self.moved(key)
                 self.revision += 1
+                if let waiters = self.freshWaiters.removeValue(forKey: key) {
+                    for waiter in waiters {
+                        if waiter.keeps, let origin = waiter.origin {
+                            self.kept.keep(landed, origin: origin, profile: key.profile, persist: waiter.persist)
+                        }
+                        if landed !== waiter.current { waiter.onFresh?(landed) }
+                    }
+                }
             } else {
+                self.freshWaiters.removeValue(forKey: key)
                 self.remember(failed: key)
             }
         }

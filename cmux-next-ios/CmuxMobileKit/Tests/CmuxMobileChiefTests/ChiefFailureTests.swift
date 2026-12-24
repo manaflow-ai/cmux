@@ -29,7 +29,7 @@ let gatewayOutage = "(turn failed on claude: API Error: 503 no non-exhausted cla
         #expect(failure.reply.isEmpty)
         #expect(failure.detail.hasPrefix("API Error: 503"))
         #expect(failure.detail.contains("100.89.225.106:31415"))
-        for shown in [failure.displayText, failure.barTitle, failure.modelStatus ?? ""] {
+        for shown in [failure.displayText, failure.modelStatus ?? ""] {
             #expect(!shown.contains("100.89"))
             #expect(!shown.contains("31415"))
             #expect(!shown.lowercased().contains("inference"))
@@ -244,9 +244,17 @@ final class ScriptedChiefMac: @unchecked Sendable {
         #expect(session.engineReport?.engine.model == "opus")
         // use() reads once on its own; the watch read three times.
         #expect(mac.engineReads >= 3)
-        #expect(ChiefSession.retryDelay(attempt: 0) == .seconds(2))
-        #expect(ChiefSession.retryDelay(attempt: 3) == .seconds(16))
-        #expect(ChiefSession.retryDelay(attempt: 9) == .seconds(30))
+    }
+
+    @Test func engineAndCloudShareBackoffAfterTheCloudFirstRetry() {
+        // The same wait sequence as send_outbox_tests.rs, with a 1 s head start for a socket.
+        let attempts = [Int.min, -1, 0, 1, 2, 3, 4, 5, 6, Int.max]
+        let engineSeconds = [2, 2, 2, 4, 8, 16, 30, 30, 30, 30]
+        let cloudSeconds = [1, 1, 1, 2, 4, 8, 16, 30, 30, 30]
+        for (index, attempt) in attempts.enumerated() {
+            #expect(ChiefSession.retryDelay(attempt: attempt) == .seconds(engineSeconds[index]))
+            #expect(ChiefCloudBackend.Core.retryDelay(attempt: attempt) == .seconds(cloudSeconds[index]))
+        }
     }
 
     @Test func watchingStopsOnARefusal() async throws {
@@ -268,7 +276,9 @@ final class ScriptedChiefMac: @unchecked Sendable {
         session.retryFailedTurn()
         #expect(session.store.messages.allSatisfy { $0.senderID != session.store.meID })
         #expect(mac.daemon.ops.allSatisfy { $0["kind"] as? String != "message.send" })
-        if case .failure? = session.barItem {} else { Issue.record("Retry was consumed without sending") }
+        // Nothing to send again: no Try Again is offered (its button would go and send nothing).
+        #expect(session.failedTurnToRetry == nil)
+        #expect(session.store.messageAction == nil)
     }
 
     @Test(arguments: ["text", "photo", "photo-only", "file", "file-only"])
@@ -290,14 +300,19 @@ final class ScriptedChiefMac: @unchecked Sendable {
         try await waitUntil("the failed turn to reach the session") { session.lastTurnFailure != nil }
         let shown = try #require(session.store.messages.last)
         #expect(!shown.text.contains("31415"))
-        guard case .failure(_, let failure)? = session.barItem else {
-            Issue.record("expected Try Again on the bar")
+        guard let failed = session.failedTurnToRetry else {
+            Issue.record("expected Try Again under the failed reply")
             return
         }
-        #expect(failure.kind == .modelBusy)
+        #expect(failed.failure.kind == .modelBusy)
+        // A failed turn is Try Again under its reply in the transcript, never a bar or a toast.
+        #expect(session.barItem == nil)
+        #expect(session.store.messageAction == ConversationMessageAction(messageID: failed.id, title: "Try Again"))
 
-        session.retryFailedTurn()
-        session.retryFailedTurn() // A second tap must not send another copy.
+        // The transcript's button runs Try Again.
+        session.store.performMessageAction(messageID: failed.id)
+        session.store.performMessageAction(messageID: failed.id) // A second tap must not send another copy.
+        #expect(session.store.messageAction == nil)
         try await waitUntil("Try Again to resend") { mac.daemon.ops.filter({ $0["kind"] as? String == "message.send" }).count >= 2 }
         let sends = mac.daemon.ops.filter { $0["kind"] as? String == "message.send" }
         #expect(sends.count == 2)
@@ -312,7 +327,130 @@ final class ScriptedChiefMac: @unchecked Sendable {
             if kind.hasPrefix("photo") { #expect(attachment["mime_type"] as? String == "image/png") }
             if kind.hasPrefix("file") { #expect(attachment["name"] as? String == "table.csv") }
         }
-        // Once tried again, the bar no longer offers it.
-        if case .failure? = session.barItem { Issue.record("Try Again offered twice") }
+        // Once tried again, the button no longer offers it.
+        if session.failedTurnToRetry != nil { Issue.record("Try Again offered twice") }
     }
+
+    /// A reader far up a long history holds a window away from the newest messages: the failed
+    /// turn is not in it. The reply still offers Try Again (it follows the newest message in
+    /// memory), and the tap looked the turn up in the window and sent nothing.
+    @Test func tryAgainWorksWithTheWindowAwayFromTheNewestMessages() async throws {
+        let mac = ScriptedChiefMac([(true, ScriptedChiefMac.report)])
+        let session = try await session(mac, preferences: ChiefPreferences(defaults: defaults()), macID: "mac-1")
+        try await waitUntil("Chief to connect") { session.isConnected }
+        session.store.send(text: "summarize the open PRs")
+        try await waitUntil("Chief's reply") { session.store.messages.contains(where: { $0.text == "On it." }) }
+        mac.daemon.queueChiefMessage(gatewayOutage)
+        _ = try await (session.backend as! ChiefDaemonBackend).history(beforeSeq: nil, limit: 50)
+        try await waitUntil("the failed turn to reach the session") { session.lastTurnFailure != nil }
+        try await waitUntil("my message acknowledged") { session.store.messages.first?.seq != nil }
+        // The window keeps its oldest message alone: the reply and the failed turn are below it.
+        #expect(session.store.trimNewer(keepingOldest: 1))
+        #expect(!session.store.isAtNewest)
+        guard session.failedTurnToRetry != nil else {
+            Issue.record("expected Try Again under the failed reply")
+            return
+        }
+        session.retryFailedTurn()
+        try await waitUntil("Try Again to resend") { mac.daemon.ops.filter({ $0["kind"] as? String == "message.send" }).count >= 2 }
+        let parts = try #require(mac.daemon.ops.last(where: { $0["kind"] as? String == "message.send" })?["parts"] as? [[String: Any]])
+        #expect(parts.first(where: { $0["type"] as? String == "text" })?["text"] as? String == "summarize the open PRs")
+    }
+}
+
+/// Chief's turn can fail before the Mac acknowledges the message it answered (a model that can't be
+/// reached fails at once): the message has no seq yet, so there is nothing to send again. Once the
+/// ack gives it one, Try Again is offered (the button under the failed reply follows this observed value).
+@Suite @MainActor struct ChiefFailedTurnBeforeAckTests {
+    @Test(.timeLimit(.minutes(1))) func tryAgainIsOfferedOnceTheAnsweredMessageIsAcknowledged() async throws {
+        let backend = AckLaterBackend()
+        let session = ChiefSession(backend: backend)
+        defer { session.store.stop() }
+        try await waitUntil("Chief to connect") { session.isConnected && session.store.meID != nil }
+        #expect(session.send(ConversationComposeMessage(text: "summarize the open PRs"), asksForAlerts: false))
+        try await waitUntil("the send to show") { session.store.messages.contains { $0.text == "summarize the open PRs" } }
+
+        backend.failTurn()
+        try await waitUntil("the failed turn") { session.lastTurnFailure != nil }
+        // The message it answered has no seq yet: nothing to send again.
+        #expect(session.failedTurnToRetry == nil)
+
+        backend.acknowledge()
+        try await waitUntil("Try Again once the message is acknowledged") { session.failedTurnToRetry != nil }
+        #expect(session.failedTurnToRetry?.id == AckLaterBackend.failedID)
+        // The connection, the send, the failed reply and the ack each ran the session's refresh:
+        // the backend was asked once whether it keeps failed turns, not once per store event
+        // (the cast searched every conformance in the app each time the runtime's cache of
+        // misses was dropped: most of a 21.1 ms frame of a fling, 2026-12-12).
+        #expect(session.failureSourceLookups == 1)
+    }
+}
+
+/// A Mac Chief whose ack of a send comes after Chief's failed reply to it.
+private final class AckLaterBackend: ConversationBackend, ChiefFailureSource, @unchecked Sendable { // crash-allow: lock-guarded
+    static let failedID = "msg_failed"
+    let failureLog = ChiefFailureLog()
+    private let identity = ChiefIdentity.standard
+    private let lock = NSLock()
+    private var continuation: AsyncStream<ConversationBackendEvent>.Continuation?
+    private var ack: CheckedContinuation<Void, Never>?
+    private var acknowledged = false
+
+    func events() -> AsyncStream<ConversationBackendEvent> {
+        let (stream, continuation) = AsyncStream<ConversationBackendEvent>.makeStream()
+        lock.withLock { self.continuation = continuation }
+        continuation.yield(.connected(info: identity.info(id: "conv_chief"), meID: identity.meID, lagged: false))
+        return stream
+    }
+
+    func history(beforeSeq: Int?, limit: Int) async throws -> ConversationHistoryPage {
+        ConversationHistoryPage(messages: [], hasMore: false)
+    }
+
+    func send(_ draft: ConversationOutgoingDraft) async throws -> ConversationMessage {
+        await withCheckedContinuation { (waiting: CheckedContinuation<Void, Never>) in
+            let now = lock.withLock { () -> Bool in
+                if acknowledged { return true }
+                ack = waiting
+                return false
+            }
+            if now { waiting.resume() }
+        }
+        return ConversationMessage(id: "msg_asked", seq: 1, clientMessageID: draft.clientMessageID, senderID: identity.meID,
+                                   sentAt: Date(), text: draft.text, delivery: .delivered)
+    }
+
+    /// Chief's reply to the message fails (seq 2), before its ack.
+    func failTurn() {
+        let failure = ChiefTurnFailure(kind: .modelUnreachable, reply: "", detail: "connection refused")
+        failureLog.record(failure, messageID: Self.failedID)
+        let message = ConversationMessage(id: Self.failedID, seq: 2, clientMessageID: "chief-2", senderID: identity.chiefID,
+                                          sentAt: Date(), text: failure.displayText)
+        _ = lock.withLock { continuation }?.yield(.message(message, eventSeq: 1))
+    }
+
+    func acknowledge() {
+        let waiting = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+            acknowledged = true
+            defer { ack = nil }
+            return ack
+        }
+        waiting?.resume()
+    }
+
+    func react(messageID: String, reaction: ConversationReaction?) async throws -> ConversationMessage { throw CancellationError() }
+    func edit(messageID: String, text: String) async throws -> ConversationMessage { throw CancellationError() }
+    func unsend(messageID: String) async throws -> ConversationMessage { throw CancellationError() }
+    func setTyping(_ isTyping: Bool) async {}
+    func markRead(upToSeq: Int) async {}
+    func uploadImage(_ data: Data, mimeType: String) async throws -> ConversationAttachment { throw CancellationError() }
+    func close() { lock.withLock { continuation }?.finish() }
+    func linkPreview(for url: URL) async throws -> ConversationLinkPreview? { nil }
+    func votePoll(messageID: String, optionID: String, selected: Bool) async throws -> ConversationMessage { throw CancellationError() }
+    func addPollOption(messageID: String, text: String) async throws -> ConversationMessage { throw CancellationError() }
+    func scheduledMessages() async throws -> [ConversationMessage] { [] }
+    func scheduleSend(_ draft: ConversationOutgoingDraft, at date: Date) async throws -> ConversationMessage { throw CancellationError() }
+    func reschedule(scheduledID: String, to date: Date) async throws -> ConversationMessage { throw CancellationError() }
+    func cancelScheduled(scheduledID: String) async throws {}
+    func sendScheduledNow(scheduledID: String) async throws -> ConversationMessage { throw CancellationError() }
 }

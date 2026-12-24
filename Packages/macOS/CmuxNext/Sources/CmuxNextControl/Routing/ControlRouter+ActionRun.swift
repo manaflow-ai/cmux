@@ -1,5 +1,5 @@
 import CmuxNextActions
-public import CmuxNextSettings
+import CmuxNextSettings
 import Foundation
 import os
 
@@ -166,7 +166,7 @@ extension ControlRouter {
         try Self.placeBesideCaller(&placed, action: action, topology: call.snapshot.topology)
         Self.placeBesideTargetChat(&placed, action: action, topology: call.snapshot.topology)
         try Self.aimBrowserActionAtCaller(&placed, action: action, topology: call.snapshot.topology)
-        let request = try await resolvedTargets(placed, snapshot: call.snapshot, deadline: call.deadline)
+        let request = try BrowserAgentSignedOut.signOutAction(await resolvedTargets(placed, snapshot: call.snapshot, deadline: call.deadline), action: action, call: call)
         guard call.snapshot.catalog.isAvailable(action, target: request.target) || action.unavailableReason != nil else {
             throw ControlError(code: "unavailable", message: ControlStrings.format("control.error.actionNotAvailableInContext", "%@ is not available in the current context", action.id), data: [
                 "action": .string(action.id), "requires": .array(action.requires.map(JSONValue.string)),

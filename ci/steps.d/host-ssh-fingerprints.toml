@@ -5,6 +5,8 @@
 [step.host-ssh-fingerprints]
 job = "linux"
 tier = "push"
+# Host-dependent: reads /etc/ssh/ssh_host_*_key.pub and hostname from the runner host, never reuse across hosts.
+reuse = false
 timeout = 60
 title = "Host SSH key fingerprints: public keys only, read from the host the step runs on"
 about = "scripts/measure/host-ssh-fingerprints.sh: ssh-keygen -lf on each /etc/ssh/ssh_host_*_key.pub; a read-back for comparing a rebuilt host with a keyscan"

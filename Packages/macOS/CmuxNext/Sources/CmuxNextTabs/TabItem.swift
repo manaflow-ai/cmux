@@ -29,6 +29,18 @@ public struct TabItem: Identifiable, Hashable, Sendable {
     /// A busy page still waiting for its first response, until the page commits and loads.
     /// Its spinner turns like every other one (same direction and phase); this is state only.
     public var isWaiting = false
+    /// Draws the loading indicator in the leading favicon/icon slot instead of the trailing
+    /// cluster, and grows the icon back into place when loading finishes (browser page loads;
+    /// Leo 2026-12-12). False for agents and terminals, which keep their identity icon on the
+    /// left and their working/busy spinner on the right.
+    public var showsLoadingInIconSlot = false
+
+    /// Marks this item as a loading browser page whose spinner replaces its leading favicon.
+    public mutating func setPageLoading(waiting: Bool) {
+        isBusy = true
+        isWaiting = waiting
+        showsLoadingInIconSlot = true
+    }
     /// The reporter's indicator style hint; nil uses
     /// `appearance.statusIndicator.style`.
     public var busyStyle: StatusIndicatorStyle?
@@ -84,6 +96,9 @@ public struct TabItem: Identifiable, Hashable, Sendable {
     /// tab that is no agent chat: it reserves no pill slot. 0: an agent chat with nothing to count, which keeps
     /// the slot so its title never moves when a count comes.
     public var agentBadgeCount: Int?
+    /// The count a page tab's own content sets, a helper app's badge (PROTOCOL.md, "Notifications and badges"): drawn
+    /// as the same count pill, experiment or not, while above 0. Nil or 0: none, and no slot.
+    public var contentBadgeCount: Int?
     /// What the hover card says beyond the title and subtitle (Leo 2026-10-14).
     public var hover = TabHoverFacts()
 

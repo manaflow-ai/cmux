@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "prepare-nightly-variant-primary",
+  "step": "Thin bundle to the variant architecture",
+  "nightly_only": "lipo-thins the Release app and drops CEF slices; needs the Release cmux.app that only the nightly builds (xcodebuild Release on a Mac). thin-app-bundle.sh alone is tested by ci-macos.yml release-build on pull requests into main"
+}

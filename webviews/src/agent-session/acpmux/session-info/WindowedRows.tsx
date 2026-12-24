@@ -16,6 +16,7 @@
 // in one commit, and keeps them while they hold the view; the viewports of overscan apply from its
 // first scroll. So the open's frame mounts no row only to remove it before paint, and no more rows
 // than the grow-only list it replaced.
+import { observeElementResize } from "../../../ui/sharedResizeObserver";
 import { useLayoutEffect, useRef, useState, type ReactNode, type Key, type ReactElement, type RefObject } from "react";
 import {
   FIRST_PAINT_OVERSCAN_ROWS,
@@ -60,14 +61,9 @@ type Pending = { index: number; edge: "first" | "last" };
 /// rows left out. A list that fits draws as it did, every row and no box. A windowed list's rows carry
 /// `aria-setsize` and `aria-posinset`, so a screen reader reads each row's place in the whole list.
 /// Rows `start` to `end` of `items`, as `render` draws them.
-function windowRows<T>(
-  items: readonly T[],
-  render: (item: T, index: number) => ReactNode,
-  start: number,
-  end: number,
-): ReactNode[] {
+function windowRows(renderAt: (index: number) => ReactNode, start: number, end: number): ReactNode[] {
   const nodes: ReactNode[] = [];
-  for (let index = start; index < end; index += 1) nodes.push(render(items[index]!, index));
+  for (let index = start; index < end; index += 1) nodes.push(renderAt(index));
   return nodes;
 }
 
@@ -90,18 +86,21 @@ function RowsBox({ boxRef, next }: { boxRef: RefObject<HTMLLIElement | null>; ne
   );
 }
 
-export function WindowedRows<T>({
-  items,
-  render,
-  overscan = OVERSCAN_VIEWS,
-}: {
-  items: readonly T[];
-  render: (item: T, index: number) => ReactNode;
+type WindowedRowsProps<T> = (
+  | { items: readonly T[]; render: (item: T, index: number) => ReactNode }
+  /// A concatenated or computed list needs no intermediate array of entries or React elements.
+  | { count: number; renderAt: (index: number) => ReactNode }
+) & {
   /// Viewports of rows mounted past each edge of the view (default one, at most two).
   overscan?: number;
-}) {
+};
+
+export function WindowedRows<T>(props: WindowedRowsProps<T>) {
+  const { overscan = OVERSCAN_VIEWS } = props;
   const views = Math.min(MAX_OVERSCAN_VIEWS, Math.max(0, overscan));
-  const total = items.length;
+  const total = "items" in props ? props.items.length : props.count;
+  const renderAt = (index: number) =>
+    "items" in props ? props.render(props.items[index]!, index) : props.renderAt(index);
   const opening = firstRowCount(viewHeight());
   const [range, setRange] = useState<Range>(() => ({ start: 0, end: opening }));
   const [pin, setPin] = useState<Pin | null>(null);
@@ -118,7 +117,7 @@ export function WindowedRows<T>({
   // The row focus is in, while it is still that row, where it falls outside the window.
   let kept: { index: number; node: ReactNode } | null = null;
   if (windowed && pin && pin.index < total && (pin.index < start || pin.index >= end)) {
-    const node = render(items[pin.index]!, pin.index);
+    const node = renderAt(pin.index);
     if (keyOf(node) === pin.key) kept = { index: pin.index, node };
   }
 
@@ -137,7 +136,7 @@ export function WindowedRows<T>({
   // What the listeners read: the window as it is in the last commit.
   const now = useRef({ start, end, total, kept: kept?.index, views });
   // The window's rows, and the keys of this render's rows by place (for `keys` once it commits).
-  const windowNodes = windowRows(items, render, windowed ? start : end, end);
+  const windowNodes = windowRows(renderAt, windowed ? start : end, end);
   const rendered = keysByPlace(windowNodes, start, kept);
   // First of the commit's effects, so the ones below and the listeners read this commit's window.
   const committed = { start, end, total, kept: kept?.index, views };
@@ -376,15 +375,14 @@ export function WindowedRows<T>({
     for (const target of scrolled) target.addEventListener("scroll", moved, { passive: true });
     window.addEventListener("resize", moved);
     // A panel that changes height without the window: one observer, on the nearest scroller.
-    const resized = scrollers[0] && typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
-    if (scrollers[0]) resized?.observe(scrollers[0]);
+    const stopResize = scrollers[0] ? observeElementResize(scrollers[0], measure) : undefined;
     host.addEventListener("focusin", focusIn);
     host.addEventListener("focusout", focusOut);
     host.addEventListener("keydown", keyDown);
     return () => {
       for (const target of scrolled) target.removeEventListener("scroll", moved);
       window.removeEventListener("resize", moved);
-      resized?.disconnect();
+      stopResize?.();
       host.removeEventListener("focusin", focusIn);
       host.removeEventListener("focusout", focusOut);
       host.removeEventListener("keydown", keyDown);
@@ -392,7 +390,7 @@ export function WindowedRows<T>({
     // The listeners read the window through `now`: set up once while the list leaves rows out.
   }, [windowed]);
 
-  if (!windowed) return <>{items.map(render)}</>;
+  if (!windowed) return <>{windowRows(renderAt, 0, total)}</>;
   const rows: ReactNode[] = [];
   if (kept && kept.index < start) {
     rows.push(

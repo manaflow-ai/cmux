@@ -85,9 +85,9 @@ pub const SERVER_IDLE_ENV: &str = "ACPMUX_CODEX_POOL_SERVER_IDLE_SECS";
 /// How often the keeper asks the server for its loaded threads.
 const WATCH_EVERY: Duration = Duration::from_secs(15);
 /// The longest a relay waits for a server it started to listen.
-const START_WAIT: Duration = Duration::from_secs(15);
+const START_WAIT: Duration = Duration::from_secs(15); // timeout: a relay must yield when its app-server never listens
 /// The longest a relay waits for its unsubscribes when the chat ends.
-const UNSUBSCRIBE_WAIT: Duration = Duration::from_millis(1500);
+const UNSUBSCRIBE_WAIT: Duration = Duration::from_millis(1500); // timeout: chat shutdown gets a bounded unsubscribe grace
 /// The id prefix of the relay's own requests, whose answers the chat never sees.
 const OWN_ID: &str = "acpmux.codex-link.";
 /// The longest line taken either way (a turn's image input).
@@ -97,7 +97,7 @@ const MAX_SOCKET_PATH: usize = 100;
 /// Chats per shared server; the next go to another server of the same launch.
 pub const SHARD_CHATS: usize = 32;
 /// Servers per launch; past them a chat runs its own app-server.
-const MAX_SHARDS: usize = 64;
+const MAX_SHARDS: usize = 128;
 /// A server that ends on its own more than this many times in [`RESTART_WINDOW`] is not
 /// started again by its keeper.
 pub const RESTARTS: usize = 5;
@@ -149,10 +149,8 @@ pub fn link_argv(program: &str) -> Option<(String, Vec<String>)> {
     Some((me.exe.to_string_lossy().into_owned(), argv))
 }
 
-/// Whether `program` (found on `path`, the launch's PATH, when it names no folder) serves app-server
-/// connections on a Unix socket: its `app-server --help` names `unix://` (Codex 0.174 and later).
-/// Asked once per binary and modification time; a Codex that cannot, or does not answer within
-/// 3 s, keeps an app-server per chat.
+/// Whether `program` serves app-server over Unix sockets (Codex >= 0.174, cached per binary/mtime;
+/// non-matching or slow binaries fall back to one app-server per chat).
 pub fn serves_unix(program: &str, path: Option<&str>) -> bool {
     use std::sync::{Mutex, OnceLock};
     static SEEN: OnceLock<Mutex<HashMap<(PathBuf, Option<std::time::SystemTime>), bool>>> =
@@ -164,19 +162,20 @@ pub fn serves_unix(program: &str, path: Option<&str>) -> bool {
     if let Some(known) = seen.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
         return *known;
     }
-    // The version first: an older `app-server` (before 0.131) has no `--help` and serves stdio
-    // until the deadline.
+    // Check version first: pre-0.131 `app-server` has no `--help` and serves stdio until timeout.
     let answer = quick_output(&found, &["--version"]).is_some_and(|v| version_pools(&v))
         && quick_output(&found, &["app-server", "--help"]).is_some_and(|h| h.contains("unix://"));
-    seen.lock().unwrap_or_else(|e| e.into_inner()).insert(key, answer);
+    let mut map = seen.lock().unwrap_or_else(|e| e.into_inner());
+    if !map.contains_key(&key) && map.len() >= 64 {
+        map.clear();
+    }
+    map.insert(key, answer);
     answer
 }
 
-/// The first Codex release whose shared app-server the pool can use: it serves `--listen
-/// unix://` (0.131) and unloads a thread no connection subscribes to after
-/// `thread_unload_delay_secs` (0.154). Before 0.154 an unsubscribed thread stays loaded until the
-/// server ends, so idle chats would never give their memory back and a chat could not move to
-/// another server (an upgrade's): such a Codex keeps an app-server per chat, as before.
+/// First Codex release usable by the shared app-server pool: serves `--listen unix://` (0.131)
+/// and unloads unsubscribed threads via `thread_unload_delay_secs` (0.154), so idle chats release
+/// memory and can migrate across upgrades.
 pub const MIN_VERSION: (u64, u64, u64) = (0, 154, 0);
 
 /// Whether `codex --version` output (`codex-cli 0.174.0`) names [`MIN_VERSION`] or later. A
@@ -833,7 +832,7 @@ async fn relay(
     let mut rejoin = Rejoin::default();
     let mut stdin = tokio::io::BufReader::with_capacity(1 << 16, tokio::io::stdin()).lines();
     let mut stdout = tokio::io::stdout();
-    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    let mut term = crate::worker_term::WorkerTerm::install()?;
     // The chat's `initialize` and `initialized`, sent again to a new server.
     let mut handshake: Vec<Value> = Vec::new();
     let mut lost = false;
@@ -920,7 +919,7 @@ async fn relay(
                     }
                 }
             }
-            _ = term.recv() => break,
+            _ = term.stopped() => break,
         }
     }
     // The chat ended (hibernate, stop, close): let the server unload its threads now.
@@ -1114,7 +1113,7 @@ fn serve_main(_args: &[OsString]) -> Result<()> {
 /// [`RESTARTS`] times in [`RESTART_WINDOW`].
 #[cfg(unix)]
 async fn serve(socket: &Path, program: &str, launch: &[String]) -> Result<()> {
-    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    let mut term = crate::worker_term::WorkerTerm::install()?;
     let mut ends: std::collections::VecDeque<tokio::time::Instant> = Default::default();
     let mut idle = Duration::ZERO;
     let server_idle = std::env::var(SERVER_IDLE_ENV)
@@ -1164,7 +1163,7 @@ async fn serve(socket: &Path, program: &str, launch: &[String]) -> Result<()> {
                               ends.len(), RESTART_WINDOW.as_secs());
                     break ends.len() > RESTARTS;
                 }
-                _ = term.recv() => {
+                _ = term.stopped() => {
                     end_server(&mut child, &mut exit, group).await;
                     return Ok(());
                 }
@@ -1262,7 +1261,7 @@ pub async fn loaded_threads(socket: &Path) -> Result<usize> {
         }
         Ok(count)
     };
-    let count = tokio::time::timeout(Duration::from_secs(10), ask)
+    let count = tokio::time::timeout(Duration::from_secs(10), ask) // timeout: pool status asks must yield if the server stalls
         .await
         .map_err(|_| anyhow!("timed out"))?;
     let _ = ws.close(None).await;

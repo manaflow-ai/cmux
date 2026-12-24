@@ -16,10 +16,11 @@ impl Driver {
             // and keeps the rest.
             let route = roamed && self.underlay.moved_to_new_route();
             self.stack.path_changed(route);
-            self.pacer.path_changed(route);
+            self.pacer.path_changed(route, Instant::now());
         }
         let path_rtt = self.path_rtt();
         self.stack.set_path_rtt(path_rtt);
+        self.pacer.set_lan(self.underlay.on_direct_lan());
     }
 
     /// The carrier under the tunnel was replaced: Auto reads gaps as the new

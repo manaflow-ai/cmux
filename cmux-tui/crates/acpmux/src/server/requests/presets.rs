@@ -22,6 +22,10 @@ pub(super) async fn handle(
         let name = name
             .clone()
             .ok_or_else(|| RpcError::invalid_params("name is required to change a preset"))?;
+        #[cfg(unix)]
+        if !clear && conn.origin == Origin::Local && set.is_some() {
+            hub.retry_chief_model().await;
+        }
         let mut cfg = hub.config.write().await;
         let mut logged = None;
         // REMOTE-FLOOR v3: a remote-origin client builds its settings
@@ -157,12 +161,22 @@ pub(super) async fn handle(
                     .get(&profile)
                     .map(|h| crate::config::derive_family(&profile, h))
                     .unwrap_or_default();
-                p.env = crate::config::chief_builtins::env(
+                let built = crate::config::chief_builtins::env(
                     &builtin,
                     &family,
                     &crate::config::chief_builtins::Context::current(),
                 )
                 .map_err(RpcError::invalid_params)?;
+                // Refresh after a restart must not turn a home-bound
+                // preset into a standalone one from the new launcher.
+                if let Some(home) = p.env.get("MUX_HOME")
+                    && built.get("MUX_HOME") != Some(home)
+                {
+                    return Err(RpcError::invalid_params(
+                        "cannot change or forget the preset's Chief home on refresh",
+                    ));
+                }
+                p.env = built;
             }
             crate::config::check_preset_args(kind, &p.args).map_err(RpcError::invalid_params)?;
             let keeps_prompt =

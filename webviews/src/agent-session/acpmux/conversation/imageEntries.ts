@@ -31,12 +31,14 @@ let entryChars = 0;
 /// Reads in flight, so two bubbles showing one image ask acpmux once.
 const reading = new Map<string, Promise<ImageEntry | undefined>>();
 // A sent file's existing worker job supplies its thumbnail even if the bubble mounts mid-decode.
-const fileThumbnails = new Map<string, Promise<ImageEntry | undefined>>();
+const fileThumbnails = new Map<string, { job: Promise<unknown>; pending: Promise<ImageEntry | undefined> }>();
 /// Measured sizes by acpmux id or source fingerprint; a size is a few bytes, so many are kept.
 const MAX_SIZES = 4096;
 const sizes = new Map<string, ImageSize>();
 /// Images that have drawn once (by fingerprint): they never fade in again.
 const drawn = new Set<string>();
+/// Sources decoded ahead (`decodeImage`), by fingerprint: a bubble drawing one uses `decoding="sync"`.
+const decodedSrcs = new Set<string>();
 /// Data URLs whose header names no size (an SVG, a format it does not read), so it is read once.
 const headless = new Set<string>();
 /// Bubbles showing a sent image not kept yet, by acpmux id: each is told the moment the image is
@@ -129,6 +131,18 @@ export function sentImageEntry(id: string): ImageEntry | undefined {
   return entry;
 }
 
+/// Keeps a sent image `id` when the composer already made its preview (e.g. a linked image's
+/// worker thumbnail), so the sent bubble draws it on its first frame with no placeholder or
+/// duplicate host read.
+export function keepSentImage(id: string, entry: ImageEntry): ImageEntry {
+  const current = entries.get(id);
+  if (current && current.src === entry.src) {
+    if (entry.size && !current.size) rememberImageSize({ id }, entry.size);
+    return current;
+  }
+  return keep(id, entry);
+}
+
 function keep(id: string, entry: ImageEntry): ImageEntry {
   const before = entries.get(id);
   if (before) {
@@ -162,6 +176,9 @@ export async function decodeImage(src: string): Promise<{ size?: ImageSize; deco
   } catch {
     return { size: header };
   }
+  const key = sourceKey(src);
+  decodedSrcs.add(key);
+  if (decodedSrcs.size > MAX_SIZES) decodedSrcs.delete(decodedSrcs.values().next().value!);
   const size =
     image.naturalWidth && image.naturalHeight ? { width: image.naturalWidth, height: image.naturalHeight } : header;
   return { size, decoded: true };
@@ -181,10 +198,12 @@ export function loadSentImage(
   if (inFlight) return inFlight;
   const load = (async () => {
     try {
-      const pendingThumb = fileThumbnails.get(id);
+      const pendingThumb = fileThumbnails.get(id)?.pending;
       if (pendingThumb) {
         const thumb = await pendingThumb;
         if (thumb) return thumb;
+        const primed = entries.get(id);
+        if (primed) return primed;
       }
       const src = await withAttachmentRetries(() => read(id));
       if (!src) return undefined;
@@ -214,16 +233,29 @@ export async function primeSentImages(attachments: readonly ComposerAttachment[]
       const preview = attachment[localImagePreview];
       if (preview && attachment.kind === "link" && attachment.path) {
         const id = `file:${attachment.path}`;
-        const pending: Promise<ImageEntry | undefined> = preview()
-          .then((thumb) =>
-            thumb && fileThumbnails.get(id) === pending
-              ? keep(id, { src: thumb.url, size: { width: thumb.width, height: thumb.height }, thumbnail: true })
-              : undefined,
-          )
-          .catch(() => undefined);
-        fileThumbnails.set(id, pending);
-        await pending;
-        if (fileThumbnails.get(id) === pending) fileThumbnails.delete(id);
+        const job = preview();
+        const existing = fileThumbnails.get(id);
+        if (existing?.job === job) {
+          await existing.pending;
+          return;
+        }
+        const entry: { job: Promise<unknown>; pending: Promise<ImageEntry | undefined> } = {
+          job,
+          pending: job
+            .then((thumb) =>
+              thumb && fileThumbnails.get(id) === entry
+                ? keepSentImage(id, {
+                    src: thumb.url,
+                    size: { width: thumb.width, height: thumb.height },
+                    thumbnail: true,
+                  })
+                : undefined,
+            )
+            .catch(() => undefined),
+        };
+        fileThumbnails.set(id, entry);
+        await entry.pending;
+        if (fileThumbnails.get(id) === entry) fileThumbnails.delete(id);
         return;
       }
       if (!digest || attachment.kind !== "image" || !attachment.data) return;
@@ -263,15 +295,33 @@ export async function primeSentImages(attachments: readonly ComposerAttachment[]
 /// video's frame, a preview sent as its original's link) keeps no `src` and is read by its id,
 /// which always draws its own bytes.
 export function withSentShapes<
-  Image extends { id: string; mimeType: string; name?: string; width?: number; height?: number; src?: string },
->(named: readonly Image[], sent: readonly { mimeType: string; name?: string; src?: string }[] | undefined): Image[] {
+  Image extends {
+    id: string;
+    attachmentId?: string;
+    mimeType: string;
+    name?: string;
+    width?: number;
+    height?: number;
+    src?: string;
+  },
+>(
+  named: readonly Image[],
+  sent: readonly { attachmentId?: string; mimeType: string; name?: string; src?: string }[] | undefined,
+): Image[] {
   // A queued send has no pane row left to pair with (`sent` is undefined or empty), but its bytes
   // are primed by id at send: the id match still gives the echo its bytes and shape.
   return matchSentImages(named, sent ?? []).map((match, index) => {
     const image = named[index]!;
     if (!match) return image;
     const size = image.width && image.height ? undefined : knownImageSize(match.src);
-    return { ...image, src: match.src, ...(size && { width: size.width, height: size.height }) };
+    const attachmentId =
+      image.attachmentId ?? (match.sent !== undefined ? sent?.[match.sent]?.attachmentId : undefined);
+    return {
+      ...image,
+      ...(attachmentId && { attachmentId }),
+      src: match.src,
+      ...(size && { width: size.width, height: size.height }),
+    };
   });
 }
 
@@ -458,7 +508,7 @@ export function useStableImage(source: StableImageSource, meta?: { width?: numbe
     ...(size && { width: size.width, height: size.height }),
     status,
     fresh: fade.current?.fresh ?? true,
-    decoded: entry?.decoded === true || (src !== undefined && hasDrawn(src)),
+    decoded: entry?.decoded === true || (src !== undefined && (hasDrawn(src) || decodedSrcs.has(sourceKey(src)))),
     onLoad,
     retry: () => {
       setLoaded(undefined);
@@ -476,6 +526,7 @@ export function clearImageEntries(): void {
   fileThumbnails.clear();
   sizes.clear();
   drawn.clear();
+  decodedSrcs.clear();
   headless.clear();
   digested.clear();
 }
@@ -485,17 +536,30 @@ export function clearImageEntries(): void {
 /// The pixel size a data URL's image header declares (PNG, GIF, WebP, JPEG with its EXIF orientation,
 /// base64; SVG's root size, base64 or percent-encoded), or undefined for any other source or a header
 /// it cannot read.
+const BASE64_META_RE = /;base64$/i;
+const SVG_ROOT_TAG_RE = /<svg\b[^>]*>/i;
+const SVG_WIDTH_ATTR_RE = /\swidth\s*=\s*["']([^"']*)["']/i;
+const SVG_HEIGHT_ATTR_RE = /\sheight\s*=\s*["']([^"']*)["']/i;
+const SVG_VIEWBOX_ATTR_RE = /\sviewBox\s*=\s*["']([^"']*)["']/i;
+const SVG_PIXELS_RE = /^\d+(?:\.\d+)?(?:px)?$/;
+const TRAILING_PCT_RE = /%[0-9a-f]?$/i;
+
 export function dataUrlImageSize(src: string): ImageSize | undefined {
+  if (!src.startsWith("data:image/")) return undefined;
   const comma = src.indexOf(",");
-  if (src.startsWith("data:image/svg+xml") && comma > 0) return svgSize(src.slice(0, comma), src.slice(comma + 1));
-  if (!src.startsWith("data:image/") || comma < 0 || !/;base64$/i.test(src.slice(0, comma))) return undefined;
-  const body = src.slice(comma + 1);
+  if (comma < 0) return undefined;
+  const meta = src.slice(0, comma);
+  const bodyStart = comma + 1;
+  if (src.startsWith("data:image/svg+xml")) return svgSize(meta, src, bodyStart);
+  if (!BASE64_META_RE.test(meta)) return undefined;
+  const bodyLen = src.length - bodyStart;
   const bytes = (length: number) => {
-    const chars = Math.min(body.length, Math.ceil(length / 3) * 4);
+    const chars = Math.min(bodyLen, Math.ceil(length / 3) * 4);
+    const usable = chars - (chars % 4);
     try {
-      const text = atob(body.slice(0, chars - (chars % 4)));
+      const text = atob(src.slice(bodyStart, bodyStart + usable));
       const out = new Uint8Array(text.length);
-      for (let index = 0; index < text.length; index++) out[index] = text.charCodeAt(index);
+      for (let index = 0; index < text.length; index += 1) out[index] = text.charCodeAt(index);
       return out;
     } catch {
       return undefined;
@@ -556,26 +620,26 @@ export function dataUrlImageSize(src: string): ImageSize | undefined {
 
 /// An SVG's drawn size: its root's `width` and `height` in pixels, else its `viewBox`'s, from the
 /// first 4 KB of its text.
-function svgSize(meta: string, body: string): ImageSize | undefined {
+function svgSize(meta: string, src: string, bodyStart: number): ImageSize | undefined {
   let text: string;
   try {
-    text = /;base64$/i.test(meta)
-      ? atob(body.slice(0, 5464))
-      : decodeURIComponent(body.slice(0, 4096).replace(/%[0-9a-f]?$/i, ""));
+    text = BASE64_META_RE.test(meta)
+      ? atob(src.slice(bodyStart, bodyStart + 5464))
+      : decodeURIComponent(src.slice(bodyStart, bodyStart + 4096).replace(TRAILING_PCT_RE, ""));
   } catch {
     return undefined;
   }
-  const root = /<svg\b[^>]*>/i.exec(text)?.[0];
+  const root = SVG_ROOT_TAG_RE.exec(text)?.[0];
   if (!root) return undefined;
-  const attribute = (name: string) => new RegExp(`\\s${name}\\s*=\\s*["']([^"']*)["']`, "i").exec(root)?.[1]?.trim();
-  const pixels = (value: string | undefined) =>
-    value && /^\d+(\.\d+)?(px)?$/.test(value) ? Number.parseFloat(value) : undefined;
-  const width = pixels(attribute("width"));
-  const height = pixels(attribute("height"));
+  const pixels = (pattern: RegExp) => {
+    const value = pattern.exec(root)?.[1]?.trim();
+    return value && SVG_PIXELS_RE.test(value) ? Number.parseFloat(value) : undefined;
+  };
+  const width = pixels(SVG_WIDTH_ATTR_RE);
+  const height = pixels(SVG_HEIGHT_ATTR_RE);
   if (width && height) return { width, height };
-  const box = attribute("viewBox")
-    ?.split(/[\s,]+/)
-    .map(Number);
+  const viewBox = SVG_VIEWBOX_ATTR_RE.exec(root)?.[1]?.trim();
+  const box = viewBox?.split(/[\s,]+/).map(Number);
   if (box?.length === 4 && box[2]! > 0 && box[3]! > 0) return { width: box[2]!, height: box[3]! };
   return undefined;
 }
@@ -583,7 +647,16 @@ function svgSize(meta: string, body: string): ImageSize | undefined {
 /// Whether an APP1 segment's EXIF orientation turns the image a quarter (5-8), which the engine
 /// applies, so it draws with its width and height swapped.
 function exifRotates(b: Uint8Array, start: number, end: number): boolean {
-  if (end > b.length || String.fromCharCode(...b.subarray(start, start + 4)) !== "Exif") return false;
+  if (
+    end > b.length ||
+    start + 4 > end ||
+    b[start] !== 0x45 ||
+    b[start + 1] !== 0x78 ||
+    b[start + 2] !== 0x69 ||
+    b[start + 3] !== 0x66
+  ) {
+    return false;
+  }
   const tiff = start + 6;
   const little = b[tiff] === 0x49;
   const u16 = (at: number) => (little ? b[at]! | (b[at + 1]! << 8) : (b[at]! << 8) | b[at + 1]!);

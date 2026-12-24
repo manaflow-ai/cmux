@@ -16,6 +16,7 @@
 
 import type { MdBlock } from "./markdownModel";
 import type { RowHeight } from "./keptLayouts";
+import { keptPrefix } from "./prefixFlatMap";
 
 export const RENDER_CACHE_SCHEMA = "v1";
 const DB_NAME = "cmux.turnRenderCache.v1";
@@ -25,6 +26,13 @@ export const L1_MAX_ENTRIES = 2048;
 export const L1_MAX_BYTES = 8 * 1024 * 1024;
 export const L2_MAX_ENTRIES = 4096;
 export const L2_MAX_BYTES = 24 * 1024 * 1024;
+/// Bounded per-idle-turn write batch so background IndexedDB persistence never blocks an animation frame.
+const IDLE_FLUSH_BATCH = 64;
+/// Bounded per-transaction IndexedDB read batch so large hydrations yield between chunks instead of
+/// delivering thousands of `IDBRequest.onsuccess` callbacks in a single blocking frame.
+const IDB_GET_BATCH = 64;
+/// Bounded per-transaction IndexedDB prune delete batch.
+const IDB_PRUNE_BATCH = 128;
 /// The most keys kept as "not on disk". Past it the set starts over, and those keys are asked once more.
 const ABSENT_MAX_KEYS = 16_384;
 
@@ -168,38 +176,58 @@ export function createIndexedDbBackend(dbName = DB_NAME): RenderCacheDiskBackend
     return dbPromise;
   };
 
+  const keyBytes = new Map<string, number>();
+  let approxBytes = 0;
+
   return {
     async getMany(keys: readonly string[]): Promise<DiskRecord[]> {
       if (keys.length === 0) return [];
       const db = await openDb();
       if (!db) return [];
-      return new Promise((resolve, reject) => {
-        try {
-          const tx = db.transaction(STORE_NAME, "readonly");
-          const store = tx.objectStore(STORE_NAME);
-          const found: DiskRecord[] = [];
-          for (const key of keys) {
-            const req = store.get(key);
-            req.onsuccess = () => {
-              const rec = req.result as DiskRecord | undefined;
-              if (rec && rec.schema === RENDER_CACHE_SCHEMA) found.push(rec);
-            };
+      const getBatch = (slice: readonly string[]): Promise<DiskRecord[]> =>
+        new Promise((resolve, reject) => {
+          try {
+            const tx = db.transaction(STORE_NAME, "readonly");
+            const store = tx.objectStore(STORE_NAME);
+            const found: DiskRecord[] = [];
+            for (const key of slice) {
+              const req = store.get(key);
+              req.onsuccess = () => {
+                const rec = req.result as DiskRecord | undefined;
+                if (rec && rec.schema === RENDER_CACHE_SCHEMA) found.push(rec);
+              };
+            }
+            tx.oncomplete = () => resolve(found);
+            // A read that stopped part way says nothing of the keys it did not reach.
+            const stopped = () => reject(new Error("render cache read did not end"));
+            tx.onerror = stopped;
+            tx.onabort = stopped;
+          } catch (error) {
+            reject(error);
           }
-          tx.oncomplete = () => resolve(found);
-          // A read that stopped part way says nothing of the keys it did not reach.
-          const stopped = () => reject(new Error("render cache read did not end"));
-          tx.onerror = stopped;
-          tx.onabort = stopped;
-        } catch (error) {
-          reject(error);
+        });
+      if (keys.length <= IDB_GET_BATCH) return getBatch(keys);
+      const found: DiskRecord[] = [];
+      for (let at = 0; at < keys.length; at += IDB_GET_BATCH) {
+        const part = await getBatch(keys.slice(at, at + IDB_GET_BATCH));
+        for (const rec of part) found.push(rec);
+        if (at + IDB_GET_BATCH < keys.length) {
+          await new Promise<void>((r) => setTimeout(r, 0));
         }
-      });
+      }
+      return found;
     },
 
     async putMany(records: readonly DiskRecord[]): Promise<void> {
       if (records.length === 0) return;
       const db = await openDb();
       if (!db) return;
+      for (const rec of records) {
+        const prev = keyBytes.get(rec.key) ?? 0;
+        const next = typeof rec.bytes === "number" && Number.isFinite(rec.bytes) ? rec.bytes : 0;
+        keyBytes.set(rec.key, next);
+        approxBytes += next - prev;
+      }
       return new Promise((resolve) => {
         try {
           const tx = db.transaction(STORE_NAME, "readwrite");
@@ -217,42 +245,79 @@ export function createIndexedDbBackend(dbName = DB_NAME): RenderCacheDiskBackend
     async prune(maxEntries: number, maxBytes: number): Promise<void> {
       const db = await openDb();
       if (!db) return;
-      return new Promise((resolve) => {
+      // Fast O(1) entry count check before opening any cursor.
+      const count = await new Promise<number>((resolve) => {
         try {
-          const tx = db.transaction(STORE_NAME, "readwrite");
-          const store = tx.objectStore(STORE_NAME);
-          const index = store.index("usedAt");
-          const all: { key: string; bytes: number }[] = [];
-          let totalBytes = 0;
-          const cursorReq = index.openCursor();
-          cursorReq.onsuccess = () => {
-            const cursor = cursorReq.result;
-            if (cursor) {
-              const val = cursor.value as DiskRecord;
-              const b = typeof val.bytes === "number" ? val.bytes : 0;
-              all.push({ key: val.key, bytes: b });
-              totalBytes += b;
-              cursor.continue();
-              return;
-            }
-            let count = all.length;
-            for (const item of all) {
-              if (count <= maxEntries && totalBytes <= maxBytes) break;
-              store.delete(item.key);
-              count -= 1;
-              totalBytes -= item.bytes;
-            }
-          };
-          tx.oncomplete = () => resolve();
-          tx.onerror = () => resolve();
-          tx.onabort = () => resolve();
+          const tx = db.transaction(STORE_NAME, "readonly");
+          const req = tx.objectStore(STORE_NAME).count();
+          req.onsuccess = () => resolve(typeof req.result === "number" ? req.result : 0);
+          req.onerror = () => resolve(0);
+          tx.onerror = () => resolve(0);
+          tx.onabort = () => resolve(0);
         } catch {
-          resolve();
+          resolve(0);
         }
       });
+      let remainingEntries = Math.max(0, count - maxEntries);
+      if (remainingEntries === 0 && approxBytes <= maxBytes) return;
+
+      // Delete only the oldest excess entries in bounded chunks so prune never blocks a frame.
+      while (remainingEntries > 0 || approxBytes > maxBytes) {
+        const needBytes = approxBytes > maxBytes;
+        const batchLimit =
+          !needBytes && remainingEntries > 0 ? Math.min(remainingEntries, IDB_PRUNE_BATCH) : IDB_PRUNE_BATCH;
+        const deleted = await new Promise<number>((resolve) => {
+          try {
+            const tx = db.transaction(STORE_NAME, "readwrite");
+            const store = tx.objectStore(STORE_NAME);
+            const index = store.index("usedAt");
+            let removed = 0;
+            const openReq =
+              !needBytes && typeof index.openKeyCursor === "function" ? index.openKeyCursor() : index.openCursor();
+            openReq.onsuccess = () => {
+              const cursor = openReq.result;
+              if (!cursor || removed >= batchLimit) return;
+              if (needBytes && remainingEntries <= 0 && approxBytes <= maxBytes) return;
+              const primaryKey = String(cursor.primaryKey);
+              let recBytes = keyBytes.get(primaryKey);
+              if (recBytes === undefined && "value" in cursor) {
+                const val = (cursor as IDBCursorWithValue).value as DiskRecord | undefined;
+                recBytes = typeof val?.bytes === "number" ? val.bytes : 0;
+              }
+              if (recBytes !== undefined) {
+                approxBytes = Math.max(0, approxBytes - recBytes);
+                keyBytes.delete(primaryKey);
+              }
+              store.delete(cursor.primaryKey);
+              removed += 1;
+              if (remainingEntries > 0) remainingEntries -= 1;
+              if (removed < batchLimit && (remainingEntries > 0 || approxBytes > maxBytes)) {
+                cursor.continue();
+              }
+            };
+            tx.oncomplete = () => resolve(removed);
+            tx.onerror = () => resolve(0);
+            tx.onabort = () => resolve(0);
+          } catch {
+            resolve(0);
+          }
+        });
+        if (deleted === 0) {
+          if (approxBytes > maxBytes) {
+            keyBytes.clear();
+            approxBytes = 0;
+          }
+          break;
+        }
+        if (remainingEntries > 0 || approxBytes > maxBytes) {
+          await new Promise<void>((r) => setTimeout(r, 0));
+        }
+      }
     },
 
     async clear(): Promise<void> {
+      keyBytes.clear();
+      approxBytes = 0;
       const db = await openDb();
       if (!db) return;
       return new Promise((resolve) => {
@@ -283,6 +348,7 @@ export type TurnRenderCacheOptions = {
   l2MaxEntries?: number;
   l2MaxBytes?: number;
   flushDelayMs?: number;
+  idleFlushBatch?: number;
   now?: () => number;
 };
 
@@ -293,6 +359,7 @@ export class TurnRenderCache {
   private readonly l2MaxEntries: number;
   private readonly l2MaxBytes: number;
   private readonly flushDelayMs: number;
+  private readonly idleFlushBatch: number;
   private readonly now: () => number;
 
   private readonly l1 = new Map<string, L1Entry>();
@@ -300,6 +367,7 @@ export class TurnRenderCache {
   private readonly pending = new Map<string, DiskRecord>();
   private flushTimer: ReturnType<typeof setTimeout> | undefined;
   private flushIdle: number | undefined;
+  private activeFlush: Promise<void> | undefined;
   private writesSincePrune = 0;
   private inFlightHydrate = new Set<string>();
   /// A row's text hash, by row object. A chat's rows are read at each commit (`putRowHeights`,
@@ -308,8 +376,47 @@ export class TurnRenderCache {
   /// `key`: the height key last built from it, for that kind, width, scale and look.
   private readonly hashes = new WeakMap<
     object,
-    { text: string; hash: string; kind?: string; width?: number; scale?: number; look?: string; key?: string }
+    {
+      text: string;
+      hash: string;
+      kind?: string;
+      width?: number;
+      scale?: number;
+      look?: string;
+      key?: string;
+      putMeasured?: RowHeight;
+      putHeight?: number;
+      putDrops?: number;
+      putWidth?: number;
+      putScale?: number;
+      putLook?: string;
+    }
   >();
+  /// Bounded O(1) cursor for incremental `putRowHeights` passes (WeakRef avoids retaining old snapshots).
+  private lastPut:
+    | {
+        rows: WeakRef<readonly CacheableRow[]>;
+        heights: WeakRef<WeakMap<object, RowHeight>>;
+        width: number;
+        scale: number;
+        lookKey: string;
+        drops: number;
+        settledPrefix: number;
+        lastTextIndex: number;
+      }
+    | undefined;
+  /// Bounded O(1) cursor for incremental `hydrateRows` passes (WeakRef avoids retaining old snapshots).
+  private lastHydrate:
+    | {
+        rows: WeakRef<readonly CacheableRow[]>;
+        rw: number;
+        rs: number;
+        lookKey: string;
+        variant: string;
+        drops: number;
+        settledPrefix: number;
+      }
+    | undefined;
   /// A row's disk keys, by row object, with the text, time, kind, width, scale and look they are for.
   /// `settled`: the `drops` count at which each key was in L1 or absent. No key left either since
   /// while the count is the same, so the row has nothing to ask.
@@ -320,6 +427,7 @@ export class TurnRenderCache {
       at: number | undefined;
       kind: string | undefined;
       variant: string;
+      mdKeys: string[];
       keys: string[];
       settled?: number;
     }
@@ -350,6 +458,7 @@ export class TurnRenderCache {
     this.l2MaxEntries = options.l2MaxEntries ?? L2_MAX_ENTRIES;
     this.l2MaxBytes = options.l2MaxBytes ?? L2_MAX_BYTES;
     this.flushDelayMs = options.flushDelayMs ?? 150;
+    this.idleFlushBatch = Math.max(1, options.idleFlushBatch ?? IDLE_FLUSH_BATCH);
     this.now = options.now ?? (() => Date.now());
   }
 
@@ -395,20 +504,59 @@ export class TurnRenderCache {
   }
 
   private scheduleFlush(): void {
-    if (this.flushTimer !== undefined || this.flushIdle !== undefined) return;
-    const run = () => {
-      this.flushTimer = undefined;
-      this.flushIdle = undefined;
-      void this.flush();
-    };
+    if (this.flushTimer !== undefined || this.flushIdle !== undefined || this.activeFlush !== undefined) return;
     if (typeof requestIdleCallback === "function") {
-      this.flushIdle = requestIdleCallback(run, { timeout: Math.max(500, this.flushDelayMs * 4) });
+      this.flushIdle = requestIdleCallback(
+        (deadline) => {
+          this.flushIdle = undefined;
+          const limit =
+            deadline && !deadline.didTimeout && deadline.timeRemaining() < 4
+              ? Math.min(16, this.idleFlushBatch)
+              : this.idleFlushBatch;
+          void this.flushChunk(limit);
+        },
+        { timeout: Math.max(500, this.flushDelayMs * 4) },
+      );
     } else {
-      this.flushTimer = setTimeout(run, this.flushDelayMs);
+      this.flushTimer = setTimeout(() => {
+        this.flushTimer = undefined;
+        void this.flushChunk(this.idleFlushBatch);
+      }, this.flushDelayMs);
     }
   }
 
-  /// Flushes queued writes to the disk backend immediately and prunes past L2 caps.
+  /// Flushes up to `limit` queued writes per idle turn and re-schedules any remainder.
+  private async flushChunk(limit: number): Promise<void> {
+    if (!this.backend || this.pending.size === 0 || this.activeFlush !== undefined) return;
+    const batch: DiskRecord[] = [];
+    for (const [key, rec] of this.pending) {
+      batch.push(rec);
+      this.pending.delete(key);
+      if (batch.length >= limit) break;
+    }
+    const run = (async () => {
+      try {
+        await this.backend!.putMany(batch);
+        this.stats.diskFlushes += 1;
+        this.writesSincePrune += batch.length;
+        if (this.writesSincePrune >= 64 && (this.pending.size === 0 || this.writesSincePrune >= 256)) {
+          this.writesSincePrune = 0;
+          await this.backend!.prune(this.l2MaxEntries, this.l2MaxBytes);
+        }
+      } catch {
+        // Persistence failure never affects rendering; L1 stays intact.
+      }
+    })();
+    this.activeFlush = run;
+    try {
+      await run;
+    } finally {
+      if (this.activeFlush === run) this.activeFlush = undefined;
+      if (this.pending.size > 0) this.scheduleFlush();
+    }
+  }
+
+  /// Flushes all queued writes to the disk backend immediately and prunes past L2 caps.
   async flush(): Promise<void> {
     if (this.flushTimer !== undefined) {
       clearTimeout(this.flushTimer);
@@ -418,19 +566,32 @@ export class TurnRenderCache {
       cancelIdleCallback(this.flushIdle);
       this.flushIdle = undefined;
     }
+    if (this.activeFlush !== undefined) {
+      await this.activeFlush;
+    }
     if (!this.backend || this.pending.size === 0) return;
-    const batch = [...this.pending.values()];
-    this.pending.clear();
-    try {
-      await this.backend.putMany(batch);
-      this.stats.diskFlushes += 1;
-      this.writesSincePrune += batch.length;
-      if (this.writesSincePrune >= 64) {
-        this.writesSincePrune = 0;
-        await this.backend.prune(this.l2MaxEntries, this.l2MaxBytes);
+    while (this.pending.size > 0) {
+      const batch = [...this.pending.values()];
+      this.pending.clear();
+      const run = (async () => {
+        try {
+          await this.backend!.putMany(batch);
+          this.stats.diskFlushes += 1;
+          this.writesSincePrune += batch.length;
+          if (this.writesSincePrune >= 64) {
+            this.writesSincePrune = 0;
+            await this.backend!.prune(this.l2MaxEntries, this.l2MaxBytes);
+          }
+        } catch {
+          // Persistence failure never affects rendering; L1 stays intact.
+        }
+      })();
+      this.activeFlush = run;
+      try {
+        await run;
+      } finally {
+        if (this.activeFlush === run) this.activeFlush = undefined;
       }
-    } catch {
-      // Persistence failure never affects rendering; L1 stays intact.
     }
   }
 
@@ -492,11 +653,7 @@ export class TurnRenderCache {
     return undefined;
   }
 
-  /// Records a finished row's measured height in L1 and queues disk persistence.
-  putRowHeight(row: CacheableRow, width: number, scale: number, lookKey: string, height: RowHeight): void {
-    if (!isValidRowHeight(height)) return;
-    const key = this.rowKey(row, width, scale, lookKey);
-    if (!key) return;
+  private putRowHeightWithKey(key: string, height: RowHeight): void {
     const clean: RowHeight = {
       width: height.width,
       height: height.height,
@@ -509,7 +666,66 @@ export class TurnRenderCache {
     this.enqueueDisk(key, "row", bytes, clean);
   }
 
+  /// Records a finished row's measured height in L1 and queues disk persistence.
+  putRowHeight(row: CacheableRow, width: number, scale: number, lookKey: string, height: RowHeight): void {
+    if (!isValidRowHeight(height)) return;
+    const key = this.rowKey(row, width, scale, lookKey);
+    if (!key) return;
+    this.putRowHeightWithKey(key, height);
+  }
+
+  private putSingleRowHeight(
+    row: CacheableRow,
+    heights: WeakMap<object, RowHeight>,
+    width: number,
+    scale: number,
+    lookKey: string,
+  ): boolean {
+    if (row.streaming) return false;
+    if (!row.text) return true;
+    const measured = heights.get(row);
+    if (!measured || Math.abs(measured.width - width) > 0.5 || !isValidRowHeight(measured)) return false;
+    const cached = this.hashes.get(row);
+    if (
+      cached !== undefined &&
+      cached.putMeasured === measured &&
+      cached.putHeight === measured.height &&
+      cached.putDrops === this.drops &&
+      cached.putWidth === width &&
+      cached.putScale === scale &&
+      cached.putLook === lookKey &&
+      cached.text === row.text &&
+      cached.kind === row.kind
+    ) {
+      return true;
+    }
+    const key = this.rowKey(row, width, scale, lookKey);
+    if (!key) return false;
+    const existing = this.l1.get(key);
+    if (
+      !existing ||
+      existing.kind !== "row" ||
+      !isValidRowHeight(existing.payload) ||
+      Math.abs(existing.payload.height - measured.height) >= 0.5
+    ) {
+      this.putRowHeightWithKey(key, measured);
+    }
+    const entry = this.hashes.get(row);
+    if (entry !== undefined) {
+      entry.putMeasured = measured;
+      entry.putHeight = measured.height;
+      entry.putDrops = this.drops;
+      entry.putWidth = width;
+      entry.putScale = scale;
+      entry.putLook = lookKey;
+    }
+    return true;
+  }
+
   /// Batch-records settled heights for finished rows (skips rows already identical in L1).
+  /// On streaming/append commits where `rows` shares an immutable prefix with the prior commit
+  /// (`prefixFlatMap.ts`), jumps straight to the changed tail in O(1) while also re-checking the
+  /// last finished text row before the tail in case an appended footer changed its edge height.
   putRowHeights(
     rows: readonly CacheableRow[],
     heights: WeakMap<object, RowHeight>,
@@ -518,29 +734,74 @@ export class TurnRenderCache {
     lookKey: string,
   ): void {
     if (!this.backend || width <= 0) return;
-    for (const row of rows) {
-      if (row.streaming || !row.text) continue;
-      const measured = heights.get(row);
-      if (!measured || Math.abs(measured.width - width) > 0.5) continue;
-      const key = this.rowKey(row, width, scale, lookKey);
-      if (!key) continue;
-      const existing = this.l1.get(key);
-      if (
-        existing &&
-        existing.kind === "row" &&
-        isValidRowHeight(existing.payload) &&
-        Math.abs(existing.payload.height - measured.height) < 0.5
-      ) {
+    const dropsBefore = this.drops;
+    let start = 0;
+    let lastTextIndex = -1;
+    const prev = this.lastPut;
+    const prevRows = prev?.rows.deref();
+    if (
+      prev !== undefined &&
+      prevRows !== undefined &&
+      rows !== prevRows &&
+      prev.heights.deref() === heights &&
+      prev.width === width &&
+      prev.scale === scale &&
+      prev.lookKey === lookKey &&
+      prev.drops === dropsBefore &&
+      prev.settledPrefix > 0
+    ) {
+      const kept = keptPrefix(prevRows, rows);
+      const reusable = Math.min(kept, prev.settledPrefix);
+      if (reusable > 0) {
+        start = reusable;
+        lastTextIndex = prev.lastTextIndex < reusable ? prev.lastTextIndex : -1;
+        // A row appended or changed at `kept` can change the edge height of the last finished
+        // text row immediately preceding it (e.g. a footer arriving after a reply): re-check it.
+        if (lastTextIndex >= 0 && (kept < rows.length || kept < prevRows.length)) {
+          this.putSingleRowHeight(rows[lastTextIndex]!, heights, width, scale, lookKey);
+        }
+      }
+    }
+    let prefixSettling = true;
+    let settledPrefix = start;
+    for (let i = start; i < rows.length; i += 1) {
+      const row = rows[i]!;
+      if (row.streaming) {
+        prefixSettling = false;
         continue;
       }
-      this.putRowHeight(row, width, scale, lookKey, measured);
+      if (!row.text) {
+        if (prefixSettling) settledPrefix = i + 1;
+        continue;
+      }
+      const ok = this.putSingleRowHeight(row, heights, width, scale, lookKey);
+      if (ok && prefixSettling) {
+        settledPrefix = i + 1;
+        lastTextIndex = i;
+      } else if (!ok) {
+        prefixSettling = false;
+      }
     }
+    this.lastPut =
+      this.drops === dropsBefore
+        ? {
+            rows: new WeakRef(rows),
+            heights: new WeakRef(heights),
+            width,
+            scale,
+            lookKey,
+            drops: this.drops,
+            settledPrefix,
+            lastTextIndex,
+          }
+        : undefined;
   }
 
   /// Hydrates L1 from disk in a single batched transaction for any finished rows (both their
   /// Markdown parses and their measured heights) not already warm in L1. Never throws.
-  /// Callers pass a chat's rows at each commit: a row's keys are built once, and a key the disk does
-  /// not have is asked once.
+  /// Callers pass a chat's rows at each commit: a row's keys are built once, a key the disk does
+  /// not have is asked once, and streaming/append commits sharing an immutable prefix skip the
+  /// settled prefix in O(1).
   async hydrateRows(
     rows: readonly (CacheableRow & { at?: number })[],
     width: number,
@@ -550,19 +811,52 @@ export class TurnRenderCache {
     if (!this.backend || rows.length === 0) return 0;
     const keys: string[] = [];
     // The width and scale as the row key rounds them.
-    const variant = `${Math.round(width * 2) / 2}:${Math.round(scale * 100) / 100}:${lookKey}`;
-    for (const row of rows) {
+    const rw = Math.round(width * 2) / 2;
+    const rs = Math.round(scale * 100) / 100;
+    const prev = this.lastHydrate;
+    const sameVariant = prev !== undefined && prev.rw === rw && prev.rs === rs && prev.lookKey === lookKey;
+    const variant = sameVariant ? prev.variant : `${rw}:${rs}:${lookKey}`;
+    const dropsBefore = this.drops;
+    let start = 0;
+    const prevRows = sameVariant ? prev.rows.deref() : undefined;
+    if (
+      prev !== undefined &&
+      prevRows !== undefined &&
+      rows !== prevRows &&
+      prev.drops === dropsBefore &&
+      prev.settledPrefix > 0
+    ) {
+      const kept = keptPrefix(prevRows, rows);
+      start = Math.min(kept, prev.settledPrefix);
+    }
+    let prefixSettling = true;
+    let settledPrefix = start;
+    for (let i = start; i < rows.length; i += 1) {
+      const row = rows[i]!;
       const text = row.text;
-      if (row.streaming || !text) continue;
+      if (row.streaming) {
+        prefixSettling = false;
+        continue;
+      }
+      if (!text) {
+        if (prefixSettling) settledPrefix = i + 1;
+        continue;
+      }
       let kept = this.rowKeys.get(row);
       if (!kept || kept.text !== text || kept.at !== row.at || kept.kind !== row.kind || kept.variant !== variant) {
-        const of = [markdownCacheKey(text, row.at)];
-        // Also without messageAt (many callers omit messageAt).
-        if (row.at !== undefined) of.push(markdownCacheKey(text, undefined));
+        const mdKeys =
+          kept && kept.text === text && kept.at === row.at
+            ? kept.mdKeys
+            : row.at !== undefined
+              ? [markdownCacheKey(text, row.at), markdownCacheKey(text, undefined)]
+              : [markdownCacheKey(text, undefined)];
         const rowKey = width > 0 ? this.rowKey(row, width, scale, lookKey) : undefined;
-        if (rowKey) of.push(rowKey);
-        this.rowKeys.set(row, (kept = { text, at: row.at, kind: row.kind, variant, keys: of }));
-      } else if (kept.settled === this.drops) continue;
+        const of = rowKey ? [...mdKeys, rowKey] : mdKeys;
+        this.rowKeys.set(row, (kept = { text, at: row.at, kind: row.kind, variant, mdKeys, keys: of }));
+      } else if (kept.settled === this.drops) {
+        if (prefixSettling) settledPrefix = i + 1;
+        continue;
+      }
       let settled = true;
       for (const key of kept.keys) {
         if (this.l1.has(key) || this.absent.has(key)) continue;
@@ -571,8 +865,22 @@ export class TurnRenderCache {
         keys.push(key);
         this.inFlightHydrate.add(key);
       }
-      if (settled) kept.settled = this.drops;
+      if (settled) {
+        kept.settled = this.drops;
+        if (prefixSettling) settledPrefix = i + 1;
+      } else {
+        prefixSettling = false;
+      }
     }
+    this.lastHydrate = {
+      rows: new WeakRef(rows),
+      rw,
+      rs,
+      lookKey,
+      variant,
+      drops: this.drops,
+      settledPrefix,
+    };
     if (keys.length === 0) return 0;
     try {
       const records = await this.backend.getMany(keys);
@@ -621,6 +929,8 @@ export class TurnRenderCache {
     this.inFlightHydrate.clear();
     this.absent.clear();
     this.writtenInFlight.clear();
+    this.lastPut = undefined;
+    this.lastHydrate = undefined;
     this.drops += 1;
   }
 }

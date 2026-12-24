@@ -271,6 +271,25 @@ impl Translator {
         self.outgoing(out)
     }
 
+    /// During broker sign-in even a new command may not have a host
+    /// entry yet. Only an explicit Stop bypasses that gate.
+    pub(crate) fn can_yield_text(&self) -> bool {
+        if !self.provider.try_lock().is_ok_and(|pin| !pin.pending()) {
+            return false;
+        }
+        #[cfg(unix)]
+        {
+            self.auth.try_lock().is_ok_and(|auth| {
+                !auth.pending()
+                    && auth.failed.is_none()
+                    && auth.held.is_empty()
+                    && auth.held_client.is_empty()
+            })
+        }
+        #[cfg(not(unix))]
+        true
+    }
+
     fn translate_client(&self, msg: &Value) -> Vec<Out> {
         #[cfg(unix)]
         {
@@ -338,7 +357,31 @@ impl Translator {
         if catalog.hold_pick(msg) {
             return Vec::new();
         }
-        self.inner.from_client(msg)
+        self.apply_pick(msg)
+    }
+
+    /// Codex config calls the fast tier `fast`; some model catalogs offer only
+    /// `priority`. Let the translator validate the exact value first, then the
+    /// alias, against the running model after all catalog pages have arrived.
+    fn apply_pick(&self, msg: &Value) -> Vec<Out> {
+        let reply = self.inner.from_client(msg);
+        if msg["method"] == "session/set_config_option"
+            && matches!(msg["params"]["configId"].as_str(), Some("service_tier" | "fast-mode"))
+            && matches!(reply.as_slice(), [Out::Client(error)] if error["error"]["code"] == -32602)
+        {
+            let alias = match msg["params"]["value"].as_str() {
+                Some("fast") => "priority",
+                Some("priority") => "fast",
+                _ => return reply,
+            };
+            let mut pick = msg.clone();
+            pick["params"].set("value", Value::from(alias));
+            let alternative = self.inner.from_client(&pick);
+            if matches!(alternative.as_slice(), [Out::Client(ok)] if ok.get("result").is_some()) {
+                return alternative;
+            }
+        }
+        reply
     }
 
     /// One line from the app-server.
@@ -479,7 +522,7 @@ impl Translator {
         let mut out = self.inner.from_server(msg);
         catalog.start(&mut out);
         for pick in picks {
-            out.extend(self.inner.from_client(&pick));
+            out.extend(self.apply_pick(&pick));
         }
         self.message_phases.lock().unwrap_or_else(|e| e.into_inner()).enrich(raw, &mut out);
         out

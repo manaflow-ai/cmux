@@ -1,4 +1,5 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test as bunTest } from "bun:test";
+import { concurrentTest as test } from "./helpers/concurrent-test";
 import { spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -73,7 +74,9 @@ import {
   RD_XAUTHORITY,
   rdCookieCopy,
   rdHostPath,
+  rdOpenh264InstallCommand,
   rdOpenh264Unit,
+  RD_OPENH264_START_TIMEOUT_S,
   rdSetupCommand,
   rdSocketUnit,
   rdStartScript,
@@ -639,9 +642,9 @@ describe("cmux VM agent tools (bead cx-h8n)", () => {
   });
 
   const haveXvfb = ["/usr/bin/Xvfb", "/usr/bin/xprop", "/usr/bin/xauth", "/usr/bin/mcookie"].every((f) => existsSync(f));
-  (haveXvfb ? test : test.skip)("the root property writer against a real Xvfb with a cookie (runs where Xvfb and xprop are installed)", async () => {
+  (haveXvfb ? test : bunTest.skip)("the root property writer against a real Xvfb with a cookie (runs where Xvfb and xprop are installed)", async () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), "cmux-root-prop-"));
-    const display = `:${200 + Math.floor(Math.random() * 500)}`;
+    const display = `:${200 + Math.floor(Math.random() * 250)}`;
     const auth = path.join(dir, "Xauthority");
     // The cookie first: Xvfb reads its -auth file once, at start.
     const cookie = (await runChild("/usr/bin/mcookie", [])).stdout.trim();
@@ -701,9 +704,9 @@ describe("cmux VM agent tools (bead cx-h8n)", () => {
   });
 
   const haveXvfbAlone = ["/usr/bin/Xvfb", "/usr/bin/xauth", "/usr/bin/mcookie"].every((f) => existsSync(f));
-  (haveXvfbAlone ? test : test.skip)("the desktop check fails loudly on a black display and passes once a window is mapped (runs where Xvfb is installed)", async () => {
+  (haveXvfbAlone ? test : bunTest.skip)("the desktop check fails loudly on a black display and passes once a window is mapped (runs where Xvfb is installed)", async () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), "cmux-desktop-check-"));
-    const display = `:${200 + Math.floor(Math.random() * 500)}`;
+    const display = `:${450 + Math.floor(Math.random() * 250)}`;
     const auth = path.join(dir, "Xauthority");
     const cookie = (await runChild("/usr/bin/mcookie", [])).stdout.trim();
     expect((await runChild("/usr/bin/xauth", ["-q", "-f", auth, "add", display, ".", cookie])).status).toBe(0);
@@ -921,7 +924,7 @@ print(json.dumps({"status": p.returncode, "pid": p.pid, "stderr": err.strip(), "
 
     test("OpenH264 is its own oneshot unit as cmux-rd, first start only, the only cmux-rd unit with network families", () => {
       const unit = rdOpenh264Unit(hostBin);
-      expect(unit).toContain(`ExecStart=${hostBin} openh264-install\n`);
+      expect(unit).toContain(`ExecStart=/bin/sh -c '${rdOpenh264InstallCommand(hostBin)}'\n`);
       expect(unit).toContain("ConditionPathExists=!/var/lib/cmux-rd/openh264-installed\n");
       expect(unit).toContain("ExecStartPost=/usr/bin/touch /var/lib/cmux-rd/openh264-installed\n");
       expect(unit).toContain("Type=oneshot\n");
@@ -930,6 +933,39 @@ print(json.dumps({"status": p.returncode, "pid": p.pid, "stderr": err.strip(), "
       expect(unit).toContain("\nCapabilityBoundingSet=\n");
       expect(unit).toContain("\nRestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK\n");
       expect(unit).not.toContain("[Install]");
+    });
+
+    // Roll 48852573583: the first start's one download from Cisco failed (exit-code) and the host never started.
+    // Cisco's license covers only a binary each machine downloads from Cisco, so it cannot be baked: the unit retries.
+    test("OpenH264 install retries a failed download, bounded (three tries, backoff, one start timeout that covers them)", async () => {
+      const unit = rdOpenh264Unit(hostBin);
+      const command = rdOpenh264InstallCommand(hostBin);
+      // systemd expands $ and % in ExecStart, and the command sits in single quotes.
+      expect(command).not.toMatch(/[$%']/);
+      expect(command.split(`${hostBin} openh264-install`).length - 1).toBe(3);
+      expect(command).toContain("sleep 5");
+      expect(command).toContain("sleep 15");
+      // Three tries of at most 30 s connect plus reads, and the sleeps, fit the start timeout; the probe waits it out.
+      expect(RD_OPENH264_START_TIMEOUT_S).toBeGreaterThanOrEqual(200);
+      expect(unit).toContain(`TimeoutStartSec=${RD_OPENH264_START_TIMEOUT_S}\n`);
+      expect(rdActivateCommand()).toContain(`seq 1 ${(RD_OPENH264_START_TIMEOUT_S + 10) * 5}`);
+      const dir = mkdtempSync(path.join(os.tmpdir(), "cmux-rd-openh264-"));
+      try {
+        const count = path.join(dir, "count");
+        const stub = path.join(dir, "cmux-rd");
+        // Fails its first `fails` calls, then succeeds; counts every call.
+        writeFileSync(stub, `#!/bin/sh\nn=$(($(cat ${count} 2>/dev/null || echo 0) + 1)); echo $n > ${count}\n[ "$n" -gt "$(cat ${count}.fails)" ]\n`);
+        chmodSync(stub, 0o755);
+        for (const [fails, status, calls] of [[0, 0, 1], [2, 0, 3], [5, 1, 3]] as const) {
+          rmSync(count, { force: true });
+          writeFileSync(`${count}.fails`, String(fails));
+          const r = await runChild("sh", ["-c", rdOpenh264InstallCommand(stub, [0, 0])], { timeout: 20_000 });
+          expect([fails, r.status]).toEqual([fails, status]);
+          expect([fails, readFileSync(count, "utf8").trim()]).toEqual([fails, String(calls)]);
+        }
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
     });
 
     test("ExecStartPre: root never opens the agent's cookie; it is read as cmux (no groups, no caps), regular files only, size-capped", async () => {
@@ -1037,6 +1073,11 @@ print(json.dumps({"status": p.returncode, "pid": p.pid, "stderr": err.strip(), "
       expect(read).toBeLessThan(activate.indexOf('kill "$held"'));
       // The host is started by a connection as the work user, the link receiver's uid; another user is refused.
       expect(rdActivateCommand()).toContain(`setpriv --reuid=cmux --regid=cmux --init-groups python3`);
+      // A failed host start names the OpenH264 first-start unit's state and its last journal lines (roll 48852573583
+      // failed on "unit failed" with no reason in the step log).
+      expect(activate).toContain("rd-openh264=$(systemctl is-active cmux-agent-rd-openh264.service)");
+      expect(activate).toContain("journalctl -u cmux-agent-rd-openh264.service");
+      expect(activate).toContain("journalctl -u cmux-agent-rd.service");
       expect(rdOtherUserCommand()).toContain("setpriv --reuid=nobody --regid=nogroup --clear-groups python3");
       const dir = mkdtempSync(path.join(os.tmpdir(), "cmux-rd-connect-"));
       try {

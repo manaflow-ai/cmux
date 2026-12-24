@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 import CmuxNextSettings
 
 /// Read aloud in agent chats (the speaker under a message): one voice for the whole app, so a

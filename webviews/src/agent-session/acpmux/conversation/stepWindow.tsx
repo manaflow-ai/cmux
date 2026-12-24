@@ -69,10 +69,86 @@ export type StepPiece = { from: number; to: number; rest?: number };
 
 type View = { top: number; height: number };
 
+type CachedAncestors = {
+  box: HTMLElement | undefined;
+  scroller: HTMLElement | undefined;
+  row: HTMLElement;
+};
+
+function resolveAncestors(node: HTMLElement, cached?: CachedAncestors): CachedAncestors {
+  if (cached) return cached;
+  return {
+    box: node.closest<HTMLElement>(".cv-run-scroll") ?? undefined,
+    scroller: node.closest<HTMLElement>(".acpmux-scroll") ?? undefined,
+    row: node.closest<HTMLElement>(".acpmux-row") ?? node,
+  };
+}
+
+/// Shared per-window rAF coordinator across all mounted StepWindows: coalesces multi-event 120Hz
+/// scroll bursts into a single animation frame, reading every dirty list's geometry before any
+/// synchronous React commit so sibling tool runs never thrash layout against each other.
+type ScrollBatchEntry = {
+  read: () => View | undefined;
+  commit: (next: View) => void;
+};
+type WindowScrollBatch = {
+  frame: number | undefined;
+  pending: Set<ScrollBatchEntry>;
+};
+const scrollBatches = new WeakMap<Window, WindowScrollBatch>();
+
+/// Commits a step-window range or height redraw synchronously before paint so newly visible steps
+/// draw in the scroll or resize frame without flashing an empty rest spacer.
+function commitStepsSync(fn: () => void): void {
+  flushSync(fn);
+}
+
+function scheduleStepScroll(win: Window | null | undefined, entry: ScrollBatchEntry): void {
+  if (!win || typeof win.requestAnimationFrame !== "function") {
+    const next = entry.read();
+    if (next) commitStepsSync(() => entry.commit(next));
+    return;
+  }
+  let batch = scrollBatches.get(win);
+  if (!batch) {
+    batch = { frame: undefined, pending: new Set() };
+    scrollBatches.set(win, batch);
+  }
+  batch.pending.add(entry);
+  if (batch.frame !== undefined) return;
+  batch.frame = win.requestAnimationFrame(() => {
+    batch!.frame = undefined;
+    const entries = [...batch!.pending];
+    batch!.pending.clear();
+    // Phase 1: read all views while layout is clean.
+    const dirty: [ScrollBatchEntry, View][] = [];
+    for (const item of entries) {
+      const next = item.read();
+      if (next) dirty.push([item, next]);
+    }
+    // Phase 2: commit all changed step windows in a single synchronous pass.
+    if (dirty.length > 0) {
+      commitStepsSync(() => {
+        for (const [item, next] of dirty) item.commit(next);
+      });
+    }
+  });
+}
+
+function cancelStepScroll(win: Window | null | undefined, entry: ScrollBatchEntry): void {
+  if (!win) return;
+  const batch = scrollBatches.get(win);
+  if (!batch) return;
+  batch.pending.delete(entry);
+  if (batch.pending.size === 0 && batch.frame !== undefined) {
+    win.cancelAnimationFrame?.(batch.frame);
+    batch.frame = undefined;
+  }
+}
+
 /// What clips the list, plus the view's top (in list px) and height: the run's box while it scrolls, else the transcript's scroller, never more than the window shows. No layout (test DOM): the box's offset over its cap.
-function readView(node: HTMLElement): View & { clip?: HTMLElement } {
-  const box = node.closest<HTMLElement>(".cv-run-scroll") ?? undefined;
-  const scroller = node.closest<HTMLElement>(".acpmux-scroll") ?? undefined;
+function readView(node: HTMLElement, ancestors?: CachedAncestors): View & { clip?: HTMLElement } {
+  const { box, scroller } = resolveAncestors(node, ancestors);
   if (!node.getClientRects().length)
     return { top: box?.scrollTop ?? 0, height: box ? BOX_PX : window.innerHeight || BOX_PX, clip: box };
   const clip = box && box.scrollHeight > box.clientHeight + 1 ? box : (scroller ?? box);
@@ -86,16 +162,16 @@ function readView(node: HTMLElement): View & { clip?: HTMLElement } {
   return { top: top - listTop, height: bottom - top, clip };
 }
 
-/// The transcript row a list is drawn in (the list itself outside a transcript).
-const rowOf = (node: HTMLElement) => node.closest<HTMLElement>(".acpmux-row") ?? node;
-/// What a list's change of height shows as in its row: its run's box (capped at its own height), else
-/// the list.
-const boxOf = (node: HTMLElement) => node.closest<HTMLElement>(".cv-run-scroll") ?? node;
-
 /// Whether the list at `top` px into the view is this view's to hold: always in the run's own box; in the transcript's scroller, when its row (`drawn` px, as last drawn) reaches below the view's top. That is the row the transcript holds in place (`useStepWindow` measure), judged from the pre-change layout: a row shrinking off the top is still the list's to correct, one growing onto it is the transcript's. Reads only, before any write, so no layout.
-function heldByView(node: HTMLElement, top: number, clip: HTMLElement | undefined, drawn: number): boolean {
+function heldByView(
+  node: HTMLElement,
+  top: number,
+  clip: HTMLElement | undefined,
+  drawn: number,
+  ancestors: CachedAncestors,
+): boolean {
   if (clip?.classList.contains("cv-run-scroll")) return true;
-  return rowOf(node).getBoundingClientRect().top + drawn > node.getBoundingClientRect().top + top;
+  return ancestors.row.getBoundingClientRect().top + drawn > node.getBoundingClientRect().top + top;
 }
 
 /// How far the view's offset moves for `moved` px of change above its top, `top` px into the list
@@ -113,11 +189,13 @@ function viewShift(
   clip: HTMLElement | undefined,
   boxDrawn: number,
   moved: number,
+  ancestors: CachedAncestors,
 ): number {
   if (clip?.classList.contains("cv-run-scroll")) return moved;
-  const row = rowOf(node);
+  const row = ancestors.row;
+  const boxNode = ancestors.box ?? node;
   const gap = row.querySelector<HTMLElement>(":scope > .acpmux-row__gap")?.getBoundingClientRect().height ?? 0;
-  const oldEnd = row.getBoundingClientRect().bottom - (boxOf(node).getBoundingClientRect().height - boxDrawn) + gap;
+  const oldEnd = row.getBoundingClientRect().bottom - (boxNode.getBoundingClientRect().height - boxDrawn) + gap;
   const room = oldEnd - (node.getBoundingClientRect().top + top);
   return room <= 0 ? 0 : Math.min(moved, room - 1);
 }
@@ -125,6 +203,15 @@ function viewShift(
 /// The first and last step a view mounts: itself and a view's height over and under it.
 function range(heights: StepHeights, view: View): [number, number] {
   return [heights.at(view.top - view.height), heights.at(view.top + 2 * view.height)];
+}
+
+/// True when the currently mounted overscan window already covers the viewport plus a half-viewport
+/// cushion on both edges, so intermediate 120Hz scroll steps need not trigger a React commit.
+function withinScrollCushion(heights: StepHeights, view: View, drawnFirst: number, drawnLast: number): boolean {
+  const half = view.height * 0.5;
+  const needFrom = heights.at(view.top - half);
+  const needTo = heights.at(view.top + view.height + half);
+  return drawnFirst <= needFrom && drawnLast >= needTo;
 }
 
 /// A drawn step's height with margins (flex column, so they never collapse).
@@ -216,28 +303,45 @@ export function useStepWindow({
   /// The list's box height (`boxOf`) as that same draw left it: `viewShift`'s row's old end.
   const boxDrawn = useRef<number | undefined>(undefined);
 
+  const ancestorsRef = useRef<CachedAncestors | undefined>(undefined);
+  const scrollOnlyRef = useRef(false);
+
   /// Reads drawn steps' heights; a change above the view's top shifts its offset equally so the reader's view stays put. Returns whether a height changed.
   /// In the transcript's scroller only a list whose row the view's top cuts through shifts it: the transcript keeps the top row and its offset as rows above change (preserveScrollAnchorTop). Correcting here too, each tool row mounting above a reader scrolling up pushed the view down by its guess (22 px a step vs 32 drawn), fighting the scroll.
-  const measure = useRef<() => boolean>(() => false);
-  measure.current = () => {
+  const measure = useRef<(scrollOnly?: boolean) => boolean>(() => false);
+  measure.current = (scrollOnly = false) => {
     const node = list.current;
     if (!node || !node.getClientRects().length) return false;
+    const ancestors = resolveAncestors(node, ancestorsRef.current);
     const now = built.current!;
-    const { top, clip } = readView(node);
-    // The step at the view's top and the list's height, as last painted.
+    const skipMeasured = scrollOnly && usual.current !== undefined;
+    let changed = false;
+    let viewInfo: (View & { clip?: HTMLElement }) | undefined;
+    let anchor = -1;
+    let was = 0;
+    let total = 0;
     const drawnRow = rowDrawn.current;
     const drawnBox = boxDrawn.current;
-    const anchor = drawnRow !== undefined && top > 0 ? now.heights.at(top) : -1;
-    const was = anchor >= 0 ? now.heights.before(anchor) : 0;
-    const total = now.heights.total();
-    let changed = false;
+    const ensureView = () => {
+      if (viewInfo) return viewInfo;
+      viewInfo = readView(node, ancestors);
+      anchor = drawnRow !== undefined && viewInfo.top > 0 ? now.heights.at(viewInfo.top) : -1;
+      was = anchor >= 0 ? now.heights.before(anchor) : 0;
+      total = now.heights.total();
+      return viewInfo;
+    };
+    if (!skipMeasured) ensureView();
     const seen = new Set<number>();
-    for (const element of node.querySelectorAll<HTMLElement>(":scope > [data-step]")) {
-      const key = element.dataset.step!;
+    for (const child of node.children) {
+      if (!(child instanceof HTMLElement)) continue;
+      const key = child.dataset.step;
+      if (key === undefined) continue;
       const at = now.index.get(key);
       if (at === undefined) continue;
       seen.add(at);
-      const height = outerHeight(element);
+      if (skipMeasured && measured.current.has(key)) continue;
+      if (!viewInfo) ensureView();
+      const height = outerHeight(child);
       measured.current.set(key, height);
       if (now.heights.set(at, height)) changed = true;
     }
@@ -246,7 +350,10 @@ export function useStepWindow({
       if (piece.rest === undefined)
         for (let at = piece.from; at < piece.to; at++)
           if (!seen.has(at)) {
-            measured.current.set(now.keys[at]!, 0);
+            const key = now.keys[at]!;
+            if (skipMeasured && measured.current.get(key) === 0) continue;
+            if (!viewInfo) ensureView();
+            measured.current.set(key, 0);
             if (now.heights.set(at, 0)) changed = true;
           }
     if (usual.current === undefined && seen.size) {
@@ -260,14 +367,17 @@ export function useStepWindow({
       }
     }
     if (!changed) {
-      rowDrawn.current = rowOf(node).getBoundingClientRect().height;
-      boxDrawn.current = boxOf(node).getBoundingClientRect().height;
+      if (!skipMeasured || rowDrawn.current === undefined || boxDrawn.current === undefined) {
+        rowDrawn.current = ancestors.row.getBoundingClientRect().height;
+        boxDrawn.current = (ancestors.box ?? node).getBoundingClientRect().height;
+      }
       return false;
     }
+    const { top, clip } = ensureView();
     const heights = built.current!.heights;
     // A view top past the list's end is under every step: the whole change is above it.
     const moved =
-      anchor < 0 || !heldByView(node, top, clip, drawnRow!)
+      anchor < 0 || !heldByView(node, top, clip, drawnRow!, ancestors)
         ? 0
         : top >= total
           ? heights.total() - total
@@ -275,22 +385,33 @@ export function useStepWindow({
     // The change above the view's top whether or not `heldByView` holds it: `viewShift` decides how
     // much of it this list corrects, the gap under its row included, stopping inside the row's old end.
     const above = anchor < 0 ? 0 : top >= total ? heights.total() - total : heights.before(anchor) - was;
-    const shift = drawnBox === undefined || Math.abs(above) < 0.5 ? moved : viewShift(node, top, clip, drawnBox, above);
+    const shift =
+      drawnBox === undefined || Math.abs(above) < 0.5 ? moved : viewShift(node, top, clip, drawnBox, above, ancestors);
     if (clip && Math.abs(shift) >= 0.5) writeScrollBy(clip, shift, "steps");
     // The transcript places the rows under this one before paint while its height settles.
     markHeightFold(node, SETTLE_MS);
     return true;
   };
 
+  /// Reads the view and returns the next View only when the mounted window needs to shift.
+  const readFollow = useRef<(useCushion: boolean) => View | undefined>(() => undefined);
+  readFollow.current = (useCushion) => {
+    const node = list.current;
+    if (!node) return undefined;
+    const next = readView(node, ancestorsRef.current);
+    const heights = built.current!.heights;
+    if (useCushion && withinScrollCushion(heights, next, drawn.current.first, drawn.current.last)) return undefined;
+    const [from, to] = range(heights, next);
+    if (from === drawn.current.first && to === drawn.current.last) return undefined;
+    return next;
+  };
+
   /// Takes the view's new place; redraws only when other steps mount.
   const follow = useRef<(sync: boolean) => void>(() => {});
   follow.current = (sync) => {
-    const node = list.current;
-    if (!node) return;
-    const next = readView(node);
-    const [from, to] = range(built.current!.heights, next);
-    if (from === drawn.current.first && to === drawn.current.last) return;
-    if (sync) flushSync(() => setView(next));
+    const next = readFollow.current(false);
+    if (!next) return;
+    if (sync) commitStepsSync(() => setView(next));
     else setView(next);
   };
 
@@ -299,25 +420,36 @@ export function useStepWindow({
   // changes none settles it.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- after every draw by design: what it reads is the DOM just drawn
   useLayoutEffect(() => {
-    if (measure.current()) redraw((n) => n + 1);
-    follow.current(false);
+    const scrollOnly = scrollOnlyRef.current;
+    scrollOnlyRef.current = false;
+    const changed = measure.current(scrollOnly);
+    if (changed) redraw((n) => n + 1);
+    if (!scrollOnly || changed) follow.current(false);
   });
 
   // Scrolls, list and view sizes, focus and selection, for the list's life.
   useLayoutEffect(() => {
     const node = list.current;
     if (!node) return;
-    const box = node.closest<HTMLElement>(".cv-run-scroll");
-    const scroller = node.closest<HTMLElement>(".acpmux-scroll");
-    const scrolled = () => follow.current(true);
+    const ancestors = resolveAncestors(node);
+    ancestorsRef.current = ancestors;
+    const { box, scroller } = ancestors;
     const view = node.ownerDocument.defaultView;
+    const batchEntry: ScrollBatchEntry = {
+      read: () => readFollow.current(true),
+      commit: (next) => {
+        scrollOnlyRef.current = true;
+        setView(next);
+      },
+    };
+    const scrolled = () => scheduleStepScroll(view, batchEntry);
     box?.addEventListener("scroll", scrolled, { passive: true });
     scroller?.addEventListener("scroll", scrolled, { passive: true });
     view?.addEventListener("scroll", scrolled, { passive: true });
-    const Observer = node.ownerDocument.defaultView?.ResizeObserver;
+    const Observer = view?.ResizeObserver;
     const sizes = Observer
       ? new Observer(() => {
-          if (measure.current()) flushSync(() => redraw((n) => n + 1));
+          if (measure.current(false)) commitStepsSync(() => redraw((n) => n + 1));
           follow.current(true);
         })
       : undefined;
@@ -361,6 +493,8 @@ export function useStepWindow({
     node.addEventListener("focusout", focusout);
     doc.addEventListener("selectionchange", selection);
     return () => {
+      cancelStepScroll(view, batchEntry);
+      ancestorsRef.current = undefined;
       box?.removeEventListener("scroll", scrolled);
       scroller?.removeEventListener("scroll", scrolled);
       view?.removeEventListener("scroll", scrolled);

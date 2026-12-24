@@ -1,18 +1,17 @@
 import AppKit
 import CmuxNextAgentPane
-import CmuxNextComputerUse
+import CmuxNextComputerUse; import CmuxNextComputerUsePreview
 import CmuxNextDaemon
 
-/// The App's ``ComputerUseFocusing``: the target app by pid,
-/// the calling terminal through the same reveal as a tab link.
-@MainActor
-final class AppComputerUseFocus: ComputerUseFocusing {
+/// The App's ``ComputerUseFocusing`` (target app by pid, calling terminal via tab reveal) and chat preview bridge.
+@MainActor final class AppComputerUseFocus: ComputerUseFocusing {
+    static func showPreview(_ card: ComputerUseChatPreview?, on view: AgentPaneView, onAction: @escaping @MainActor (String, ComputerUseChatPreview.Action) -> Void) {
+        let mapped = card.map { c in AgentPaneComputerUsePreview(session: c.session, app: c.app, done: c.done, frame: c.frame, pointer: c.pointer.map { .init(x: $0.x, y: $0.y, click: $0.click, windowWidth: $0.windowWidth) }, place: c.place.map { .init(x: $0.x, y: $0.y, size: .init(rawValue: $0.size.rawValue) ?? .small) }, hidden: c.hidden) }
+        AgentPaneComputerUsePreview.show(mapped, on: view) { session, action in switch action { case .open: onAction(session, .open); case .close: onAction(session, .close); case .show: onAction(session, .show); case .place(let m): onAction(session, .place(.init(x: m.x, y: m.y, size: m.size.flatMap { .init(rawValue: $0.rawValue) }))) } }
+    }
     private weak var services: AppServices?
 
-    init(services: AppServices) {
-        self.services = services
-    }
-
+    init(services: AppServices) { self.services = services }
     func raiseTarget(of session: ComputerUseLiveSession) -> Bool {
         guard let target = session.target else { return false }
         // The host reports the pid it acted on; a recycled pid of another app is refused by the bundle id.

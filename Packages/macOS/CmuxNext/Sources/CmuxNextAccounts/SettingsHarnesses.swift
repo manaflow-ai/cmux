@@ -2,6 +2,7 @@ public import CmuxNextAgentPane
 import CmuxNextAgentUpdates
 import CmuxNextCompat
 import CmuxNextDaemonService
+import CmuxNextDesign
 public import CmuxNextPages
 public import CmuxNextSettings
 public import Foundation
@@ -112,7 +113,12 @@ public final class SettingsHarnesses {
             "problem": problem.map(JSONValue.string) ?? .null,
             "jobs": updateState(),
             "accounts": accountsState,
-            "harnesses": .array(rows.map { row -> JSONValue in
+            // Usage read for sign-ins that are no listed account (Antigravity's own login), by id.
+            "nativeUsage": .object(Dictionary(uniqueKeysWithValues: Self.nativeUsageIds.compactMap { id in
+                accountUsage[id].map { (id, $0) }
+            })),
+            // The Cloud bridge is no harness a person set up (``AcpmuxHarnessRow/isCloudBridge``).
+            "harnesses": .array(rows.filter { !$0.isCloudBridge && !$0.hiddenByReleaseGate(particleOpen: DesignSettings.shared.releaseGate("particleInferenceRelease")) }.map { row -> JSONValue in
                 let health = health[row.id]
                 let update = health?["update"].flatMap { plan -> JSONValue? in
                     guard let command = plan["command"]?.stringValue else { return nil }
@@ -120,13 +126,15 @@ public final class SettingsHarnesses {
                 }
                 return [
                     "id": .string(row.id), "name": row.name.map(JSONValue.string) ?? .null, "kind": .string(row.kind),
-                    "source": .string(row.source), "problem": row.problem.map(JSONValue.string) ?? .null,
+                    "source": .string(row.source), "problem": Self.problem(row, health).map(JSONValue.string) ?? .null,
                     "version": health?["version"]?.stringValue.map(JSONValue.string) ?? .null,
                     "latest": health?["latest"]?.stringValue.map(JSONValue.string) ?? .null,
                     // Which install it is: two profiles of one binary get one update card.
                     "path": health?["path"]?.stringValue.map(JSONValue.string) ?? .null,
                     "package": health?["package"]?.stringValue.map(JSONValue.string) ?? .null,
                     "outdated": .bool(health?["outdated"]?.boolValue ?? false),
+                    // Below the floor cmux runs (acpmux `minimum.rs`): the only Update prompt a Connect dialog shows.
+                    "updateNeeded": .bool(health?["updateNeeded"]?.boolValue ?? false),
                     "auth": .string(health?["auth"]?.stringValue ?? "unknown"),
                     "update": update ?? .null,
                     // The update owner runs only npm, Bun and native installations; others show no Update.
@@ -231,7 +239,7 @@ public final class SettingsHarnesses {
     /// `/bin/sh 'PATH'` for a 0700 script in this user's temporary folder that runs `line`, written
     /// off the main actor. The lines are acpmux's single-quoted words (`AcpmuxEnvironment.shellLine`),
     /// which sh reads as bash and zsh do; the short line runs in fish too.
-    nonisolated static func scriptLine(for line: String, folder: URL = FileManager.default.temporaryDirectory) async throws -> String {
+    @concurrent nonisolated static func scriptLine(for line: String, folder: URL = FileManager.default.temporaryDirectory) async throws -> String {
         let script = folder.appending(path: "cmux-sign-in-\(UUID().uuidString.lowercased()).sh", directoryHint: .notDirectory)
         guard !script.path.contains("'") else { throw PageError.invalidParams("this sign-in cannot be typed into a shell") }
         let body = "#!/bin/sh\nrm -f \"$0\"\n" + line + "\n"

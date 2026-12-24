@@ -17,7 +17,7 @@
 // places they had in the list: only the models of one line trade places, so a harness's own order
 // of its lines (Opus before Fable) stands.
 
-import { isDefaultChoice } from "./defaultChoice";
+import { isDefaultChoiceName } from "./defaultChoice";
 
 /// A snapshot date in a name ("2025-06-14", "2025-06", "20250614"): a release's date, never its version.
 const DATE = /(?<!\d)((?:19|20)\d{2})[-./]?(0[1-9]|1[0-2])(?:[-./]?(0[1-9]|[12]\d|3[01]))?(?!\d)/u;
@@ -79,55 +79,111 @@ export function compareVersions(a: VersionKey, b: VersionKey): number {
   return b.date - a.date;
 }
 
+const ALNUM_CHAR = /[\p{L}\p{N}]/u;
+function isAlnumChar(text: string, index: number): boolean {
+  const code = text.charCodeAt(index);
+  if (code < 128) return (code >= 97 && code <= 122) || (code >= 65 && code <= 90) || (code >= 48 && code <= 57);
+  return ALNUM_CHAR.test(text[index]!);
+}
+
 /// How well a query's model words match a name, strongest 0: the whole name of a numbered model
 /// (letters and digits, "fable 5" is "Fable 5"), every word starting a word of the name, every word inside the name,
 /// else 3 (it matched the id or the harness name).
 export function matchStrength(name: string, queryWords: readonly string[]): number {
-  if (queryWords.length === 0) return 0;
-  const { text, nameWords, flatName, numbered } = nameParts(name);
+  const count = queryWords.length;
+  if (count === 0) return 0;
+  const { text, wordOffsets, flatName, numbered } = nameParts(name);
   const { flats, flatQuery } = compiled(queryWords);
   // A name with no version that the query spells names its line ("fable"), not one model: its
   // numbered models stay ahead of it.
   if (flatQuery !== "" && flatQuery === flatName && numbered) return 0;
-  const starts = (word: string, index: number) => {
+  let allStart = true;
+  let allInside = true;
+  for (let index = 0; index < count; index += 1) {
+    const word = queryWords[index]!;
     const flat = flats[index]!;
-    if (flat === "") return false;
-    for (let at = text.indexOf(word); at >= 0; at = text.indexOf(word, at + 1))
-      if (at === 0 || !/[\p{L}\p{N}]/u.test(text[at - 1]!)) return true;
-    // "opus55" starts "Opus 5.5": the word's letters and digits start a run of the name's words.
-    let tail = flatName;
-    for (const part of nameWords) {
-      if (tail.startsWith(flat)) return true;
-      tail = tail.slice(part.length);
+    const firstAt = text.indexOf(word);
+    if (flat === "") {
+      allStart = false;
+      if (firstAt < 0) allInside = false;
+      else {
+        for (let rest = index + 1; rest < count; rest += 1) {
+          const w = queryWords[rest]!;
+          const f = flats[rest]!;
+          if (!text.includes(w) && !(f !== "" && flatName.includes(f))) {
+            allInside = false;
+            break;
+          }
+        }
+      }
+      break;
     }
-    return false;
-  };
-  if (queryWords.every(starts)) return 1;
-  const inside = (word: string, index: number) => text.includes(word) || flatName.includes(flats[index]! || "\u0000");
-  return queryWords.every(inside) ? 2 : 3;
+    let started = false;
+    for (let at = firstAt; at >= 0; at = text.indexOf(word, at + 1)) {
+      if (at === 0 || !isAlnumChar(text, at - 1)) {
+        started = true;
+        break;
+      }
+    }
+    if (!started && (firstAt < 0 || word.length > 1)) {
+      // "opus55" starts "Opus 5.5": the word's letters and digits start a run of the name's words.
+      for (let w = 0; w < wordOffsets.length; w += 1) {
+        if (flatName.startsWith(flat, wordOffsets[w]!)) {
+          started = true;
+          break;
+        }
+      }
+    }
+    if (!started) {
+      allStart = false;
+      if (firstAt < 0 && !flatName.includes(flat)) {
+        allInside = false;
+        break;
+      }
+      // Check remaining words only for `inside` (tier 2 vs 3).
+      for (let rest = index + 1; rest < count; rest += 1) {
+        const w = queryWords[rest]!;
+        const f = flats[rest]!;
+        if (!text.includes(w) && !(f !== "" && flatName.includes(f))) {
+          allInside = false;
+          break;
+        }
+      }
+      break;
+    }
+  }
+  if (allStart) return 1;
+  return allInside ? 2 : 3;
 }
 
 /// A query's words with only their letters and digits, and those joined: once per query, not per name.
-let lastQuery: { key: string; flats: string[]; flatQuery: string } | undefined;
+let lastQuery: { ref?: readonly string[]; key: string; flats: string[]; flatQuery: string } | undefined;
 function compiled(queryWords: readonly string[]): { flats: string[]; flatQuery: string } {
+  if (lastQuery?.ref === queryWords) return lastQuery;
   const key = queryWords.join("\u0000");
   if (lastQuery?.key !== key) {
     const flats = queryWords.map((word) => words(word).join(""));
-    lastQuery = { key, flats, flatQuery: flats.join("") };
-  }
+    lastQuery = { ref: queryWords, key, flats, flatQuery: flats.join("") };
+  } else lastQuery.ref = queryWords;
   return lastQuery;
 }
 
-/// A name lowercased, its words, those joined, and whether it states a version: once per name.
-type NameParts = { text: string; nameWords: string[]; flatName: string; numbered: boolean };
+/// A name lowercased, its word offsets in `flatName`, `flatName`, and whether it states a version: once per name.
+type NameParts = { text: string; wordOffsets: Uint16Array; flatName: string; numbered: boolean };
 const partsKept = new Map<string, NameParts>();
 function nameParts(name: string): NameParts {
   let parts = partsKept.get(name);
   if (parts) return parts;
   const nameWords = words(name);
+  const wordOffsets = new Uint16Array(nameWords.length);
+  let offset = 0;
+  for (let i = 0; i < nameWords.length; i += 1) {
+    wordOffsets[i] = offset;
+    offset += nameWords[i]!.length;
+  }
   parts = {
     text: name.toLowerCase(),
-    nameWords,
+    wordOffsets,
     flatName: nameWords.join(""),
     numbered: versionKey(name).version.length > 0,
   };
@@ -158,33 +214,54 @@ export function newestFirst<T>(
   strength?: (row: T) => number,
   fixed?: (row: T) => boolean,
 ): readonly T[] {
-  if (rows.length < 2) return rows;
-  const items = rows.map((row, index) => ({
-    row,
-    index,
-    key: versionKey(nameOf(row)),
-    strength: strength?.(row) ?? 0,
-  }));
+  const len = rows.length;
+  if (len < 2) return rows;
+  const items: { row: T; index: number; name: string; key: VersionKey; strength: number }[] = [];
+  const numbered = new Set<string>();
+  let minStrength = Infinity;
+  let maxStrength = -Infinity;
+  for (let index = 0; index < len; index += 1) {
+    const row = rows[index]!;
+    const name = nameOf(row);
+    const key = versionKey(name);
+    const s = strength ? strength(row) : 0;
+    if (s < minStrength) minStrength = s;
+    if (s > maxStrength) maxStrength = s;
+    if (key.version.length > 0) numbered.add(key.line);
+    items.push({ row, index, name, key, strength: s });
+  }
   // Stronger matches first; the sort is stable, so each strength keeps the list's order.
-  if (strength) items.sort((a, b) => a.strength - b.strength);
-  const numbered = new Set(items.filter((item) => item.key.version.length > 0).map((item) => item.key.line));
+  if (strength && minStrength < maxStrength) items.sort((a, b) => a.strength - b.strength);
   const lines = new Map<string, number[]>();
-  items.forEach((item, at) => {
+  for (let at = 0; at < len; at += 1) {
+    const item = items[at]!;
     // The agent's Default is no line's version, and a `fixed` row (one that can't be picked) never
     // takes another's place: each stays in its own.
-    if (isDefaultChoice({ id: "", name: nameOf(item.row) }) || fixed?.(item.row)) return;
+    if (isDefaultChoiceName(item.name) || fixed?.(item.row)) continue;
     const line = `${item.strength}\u0000${lineOf(item.key, numbered)}`;
     const places = lines.get(line);
     if (places) places.push(at);
     else lines.set(line, [at]);
-  });
-  const ordered = [...items];
+  }
+  const ordered = items.slice();
   for (const places of lines.values()) {
     if (places.length < 2) continue;
-    const members = places.map((at) => items[at]!).sort((a, b) => compareVersions(a.key, b.key) || a.index - b.index);
-    places.forEach((at, slot) => (ordered[at] = members[slot]!));
+    const members: (typeof items)[number][] = [];
+    for (let i = 0; i < places.length; i += 1) members.push(items[places[i]!]!);
+    members.sort((a, b) => compareVersions(a.key, b.key) || a.index - b.index);
+    for (let slot = 0; slot < places.length; slot += 1) ordered[places[slot]!] = members[slot]!;
   }
-  return ordered.every((item, at) => item.index === at) ? rows : ordered.map((item) => item.row);
+  let moved = false;
+  for (let at = 0; at < len; at += 1) {
+    if (ordered[at]!.index !== at) {
+      moved = true;
+      break;
+    }
+  }
+  if (!moved) return rows;
+  const out: T[] = [];
+  for (let at = 0; at < len; at += 1) out.push(ordered[at]!.row);
+  return out;
 }
 
 /// `newestFirst` within each run of rows that share a section (a harness), sections kept in place:
@@ -202,10 +279,11 @@ export function newestFirstBySection<T>(
     const section = sectionOf(rows[start]!);
     let end = start + 1;
     while (end < rows.length && sectionOf(rows[end]!) === section) end += 1;
+    if (start === 0 && end === rows.length) return newestFirst(rows, nameOf, strength);
     const run = rows.slice(start, end);
     const ranked = newestFirst(run, nameOf, strength);
     if (ranked !== run) changed = true;
-    out.push(...ranked);
+    for (let i = 0; i < ranked.length; i += 1) out.push(ranked[i]!);
     start = end;
   }
   return changed ? out : rows;
@@ -227,30 +305,78 @@ export function newestFirstInPlaces<T>(
   const fixed = (row: T) => options.fixed?.(row) ?? false;
   const top = [...newestFirst(shown, nameOf, undefined, fixed)];
   let rest = [...newestFirst(more, nameOf, undefined, fixed)];
-  const detail = (row: T) => nameOf(row).split(" · ")[1] ?? "";
+  if (top.length === 0 || rest.length === 0) return { shown: top, more: rest };
+  const detailOf = (name: string) => {
+    const sep = name.indexOf(" · ");
+    if (sep < 0) return "";
+    const next = name.indexOf(" · ", sep + 3);
+    return next < 0 ? name.slice(sep + 3) : name.slice(sep + 3, next);
+  };
+
+  type RestEntry = { row: T; key: ReturnType<typeof versionKey>; removed: boolean };
+  const restEntries: RestEntry[] = [];
+  const buckets = new Map<string, number[]>();
+  for (let index = 0; index < rest.length; index += 1) {
+    const candidate = rest[index]!;
+    const name = nameOf(candidate);
+    const key = versionKey(name);
+    restEntries.push({ row: candidate, key, removed: false });
+    if (fixed(candidate) || key.version.length === 0) continue;
+    const bucketKey = `${key.line}\u0000${detailOf(name)}`;
+    const bucket = buckets.get(bucketKey);
+    if (bucket) bucket.push(index);
+    else buckets.set(bucketKey, [index]);
+  }
+
+  const outTop: T[] = [];
   let moved = false;
   for (let at = 0; at < top.length; at += 1) {
     const row = top[at]!;
-    const key = versionKey(nameOf(row));
-    if (fixed(row) || key.version.length === 0) continue;
+    const name = nameOf(row);
+    const key = versionKey(name);
+    if (fixed(row) || key.version.length === 0) {
+      outTop.push(row);
+      continue;
+    }
+    const bucket = buckets.get(`${key.line}\u0000${detailOf(name)}`);
     let best = -1;
-    rest.forEach((candidate, index) => {
-      const other = versionKey(nameOf(candidate));
-      if (fixed(candidate) || other.line !== key.line || detail(candidate) !== detail(row)) return;
-      if (!biggerVersion(other.version, key.version)) return;
-      if (best < 0 || compareVersions(other, versionKey(nameOf(rest[best]!))) < 0) best = index;
-    });
-    if (best < 0) continue;
-    top[at] = rest[best]!;
+    let bestKey: ReturnType<typeof versionKey> | undefined;
+    if (bucket) {
+      for (let i = 0; i < bucket.length; i += 1) {
+        const index = bucket[i]!;
+        const entry = restEntries[index]!;
+        if (entry.removed) continue;
+        if (!biggerVersion(entry.key.version, key.version)) continue;
+        if (best < 0 || compareVersions(entry.key, bestKey!) < 0) {
+          best = index;
+          bestKey = entry.key;
+        }
+      }
+    }
+    if (best < 0) {
+      outTop.push(row);
+      continue;
+    }
+    const chosen = restEntries[best]!;
+    outTop.push(chosen.row);
     moved = true;
     if (options.keep?.(row)) {
-      rest.splice(best, 1);
-      top.splice(at + 1, 0, row);
-      at += 1;
-    } else rest[best] = row;
+      chosen.removed = true;
+      outTop.push(row);
+    } else {
+      chosen.row = row;
+      chosen.key = key;
+    }
   }
-  if (moved) rest = [...newestFirst(rest, nameOf, undefined, fixed)];
-  return { shown: top, more: rest };
+  if (moved) {
+    const remaining: T[] = [];
+    for (let i = 0; i < restEntries.length; i += 1) {
+      const entry = restEntries[i]!;
+      if (!entry.removed) remaining.push(entry.row);
+    }
+    rest = [...newestFirst(remaining, nameOf, undefined, fixed)];
+  }
+  return { shown: outTop, more: rest };
 }
 
 /// Whether version `a` is strictly bigger than `b`, number by number (5.10 above 5.9, 5.1 above 5).

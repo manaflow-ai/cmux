@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// A sidebar section of the Debug Settings window. Modules declare their
 /// tunables in one of these; `order` sorts the sidebar.

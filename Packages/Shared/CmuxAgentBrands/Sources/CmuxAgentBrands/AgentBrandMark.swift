@@ -1,5 +1,5 @@
 #if canImport(SwiftUI)
-import SwiftUI
+public import SwiftUI
 
 /// An agent's brand mark, or the generic agent glyph when it has none.
 ///

@@ -1,29 +1,32 @@
 import AppKit
 
-/// What onboarding does to the Dock and menu bar (Leo: "the dock sometimes opening there in the immersive
-/// onboarding... is that ok? or do we want to adjust that too?"). While the stage is in front they are hidden
-/// outright (`.hideDock`, `.hideMenuBar`), not auto-hidden, so a pointer at the screen edge no longer pulls the
-/// Dock up over the stage. At every hand-off (System Settings, a browser, a prompt), on finish and on skip the
-/// person's own options come back. AppKit applies an app's options only while it is active, so a quit or a crash
-/// gives the Dock back on its own.
+/// Presentation options for onboarding's Theater Window.
+/// The Theater Window stays inside `screen.visibleFrame` at standard `.normal` window level and
+/// never hides or auto-hides the macOS Dock or Menu Bar. Any legacy hide/auto-hide options left
+/// from an older build are still stripped when restoring the person's own options.
 nonisolated enum StagePresentation {
-    /// The options the stage sets while it is in front.
-    static let stage: NSApplication.PresentationOptions = [.hideDock, .hideMenuBar]
+    /// The Theater Window never hides or auto-hides the Dock or Menu Bar.
+    static let stage: NSApplication.PresentationOptions = []
 
-    /// Every option onboarding ever sets, including the auto-hide pair earlier builds used. Never saved as the person's own.
-    static let owned: NSApplication.PresentationOptions = [.hideDock, .hideMenuBar, .autoHideDock, .autoHideMenuBar]
+    /// Legacy options onboarding previously touched, plus macOS-managed full-screen options so
+    /// another native full-screen window's flags are never saved and written back manually.
+    static let owned: NSApplication.PresentationOptions = [.hideDock, .hideMenuBar, .autoHideDock, .autoHideMenuBar, .fullScreen, .autoHideToolbar]
 
-    /// The person's options, read before onboarding changes anything.
+    /// The person's options, read before onboarding runs.
     static func personal(from current: NSApplication.PresentationOptions) -> NSApplication.PresentationOptions {
         current.subtracting(owned)
     }
 
-    /// The options to apply now: the stage's while it is in front and nothing is handed off, the person's otherwise.
+    /// Preserves the person's own presentation options (and `.fullScreen` whenever another window
+    /// in the app owns a native macOS Full-Screen Space) without ever hiding the Dock or Menu Bar.
     static func target(
-        stageInFront: Bool,
+        stageInFront _: Bool,
         saved: NSApplication.PresentationOptions?,
         current: NSApplication.PresentationOptions
     ) -> NSApplication.PresentationOptions {
-        stageInFront ? stage : (saved ?? personal(from: current))
+        if current.contains(.fullScreen) {
+            return current
+        }
+        return saved ?? personal(from: current)
     }
 }

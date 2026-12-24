@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "decide",
+  "step": "Routing read token (decide-spare-token)",
+  "plumbing": true
+}

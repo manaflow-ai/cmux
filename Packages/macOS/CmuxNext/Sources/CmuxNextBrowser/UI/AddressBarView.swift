@@ -72,9 +72,11 @@ public final class AddressBarView: NSView {
     private var cursorTextArea = NSRect.zero
     /// The page's title, for a drag of the address out of the bar.
     public var pageTitle: (() -> String?)?
-    /// The site icon of a page suggestion row, fetched as the tab fetches
-    /// favicons (the App names the site's icon address). Nil: kind glyphs.
-    public var rowFavicon: ((URL) async -> NSImage?)? {
+    /// The site icon of a suggestion row that names a site, the one already known for its site or
+    /// fetched as the tab fetches favicons. `fetching` off answers only an icon already known for the site (an open
+    /// tab's, the favicon cache's, the site's last good icon kept on disk) and never touches the network, as for the
+    /// typed address, whose host may be half typed. Nil: kind glyphs.
+    public var rowFavicon: ((_ url: URL, _ fetching: Bool, _ onUpdate: @escaping @MainActor (NSImage) -> Void) async -> NSImage?)? {
         get { panel.faviconSource }
         set { panel.faviconSource = newValue }
     }
@@ -243,11 +245,9 @@ public final class AddressBarView: NSView {
             density.bind(badges.trailingAnchor.constraint(equalTo: trailingAnchor)) { -OmnibarStyle.badgesTrailingInset },
             badges.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
-        panel.onPick = { [weak self] row, disposition in
-            self?.commitMarkedText()
-            self?.controller.send(.rowClick(row: row, disposition))
-        }
+        panel.onPick = { [weak self] row, disposition in self?.commitMarkedText(); self?.controller.send(.rowClick(row: row, disposition)) }
         panel.onHover = { [weak self] row, pointer in self?.controller.send(.rowHover(row: row, pointer: pointer)) }
+        panel.onPreviewFavicon = { [weak self] in self?.chip.previewFavicon = $0 }
         keptCard.onDrop = { [weak self] in
             self?.panel.dismiss()
             self?.updateChrome()

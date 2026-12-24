@@ -12,8 +12,8 @@ afterEach(async () => { await current?.dispose(); current = undefined; });
 
 const refusing = async (reason: string) => {
   const base = await Effect.runPromise(Effect.provide(TenantLimits, memoryLimitsLayer()));
-  return Layer.succeed(TenantLimits, { ...base, advance: (tenant, key, progress) =>
-    progress.phase === "creating" ? Effect.fail(new LimitsUnavailable({ cause: new Error(reason) })) : base.advance(tenant, key, progress) });
+  return Layer.succeed(TenantLimits, { ...base, advance: (tenant, key, progress, holder) =>
+    progress.phase === "creating" ? Effect.fail(new LimitsUnavailable({ cause: new Error(reason) })) : base.advance(tenant, key, progress, holder) });
 };
 const create = (t: Harness, key: string) => t.request("/v1/vms", { ...bearer(key), "idempotency-key": "refused-create" }, { method: "POST", body: { displayName: "agent", labels: { role: "team-vm" } } });
 

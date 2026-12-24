@@ -29,6 +29,35 @@ pub fn auto_work(host: Option<&str>) -> Option<&'static str> {
 /// re-made on a fleet host yet. The app's
 /// own chats never come through here: it creates them over its own connection (`session/new`),
 /// so they stay where they were opened.
+/// The host input to [`new_target`]: an explicit `--machine` (`--host`) or `--stay`
+/// always wins; otherwise `defaultMachine` from `config.json` (when non-empty) applies.
+pub fn effective_host<'a>(
+    explicit: Option<&'a str>,
+    default_machine: Option<&'a str>,
+) -> Option<&'a str> {
+    explicit.or_else(|| default_machine.map(str::trim).filter(|s| !s.is_empty()))
+}
+
+/// Resolve the effective host for CLI `new`/`run`/`exec`: explicit `--machine`/`--stay`
+/// wins; otherwise fall back to `defaultMachine` from `config.json`.
+pub fn effective_host_from_config(explicit: Option<&str>) -> Option<String> {
+    if let Some(host) = explicit {
+        return Some(host.to_owned());
+    }
+    let configured = crate::config::Config::section::<Option<String>>("defaultMachine").flatten();
+    effective_host(None, configured.as_deref()).map(str::to_owned)
+}
+
+/// Whether `host` explicitly requests automatic placement (`auto`, case-insensitive).
+pub fn is_auto(host: Option<&str>) -> bool {
+    host.is_some_and(|h| h.eq_ignore_ascii_case("auto"))
+}
+
+/// Display suffix for `acpmux machine ls` when `name` matches `defaultMachine`.
+pub fn default_peer_tag(default_machine: Option<&str>, name: &str) -> &'static str {
+    if default_machine.is_some_and(|d| d.eq_ignore_ascii_case(name)) { "  [default]" } else { "" }
+}
+
 pub fn new_target(
     host: Option<&str>,
     interactive: bool,
@@ -36,7 +65,7 @@ pub fn new_target(
     agent: bool,
 ) -> Target {
     match host {
-        Some("local") => Target::Here,
+        Some(h) if h.eq_ignore_ascii_case("local") => Target::Here,
         None if interactive && folder_named && agent => Target::FolderRefused,
         None if interactive && folder_named => Target::HereForFolder,
         None if interactive => Target::Place("agent"),
@@ -166,6 +195,29 @@ pub async fn resolve(
     eprintln!("{placed}");
     Ok((v.get("local").and_then(Value::as_bool) != Some(true)).then(|| pick.to_owned()))
 }
+
+/// A command-line `new --machine HOST` (`Target::Host`) on a machine reserved for someone
+/// (`placement::reserved`: acpmux's reservations file, `placement/reservation_ledger.rs`)
+/// stops before anything starts there, naming the holder and the host the pick would use
+/// instead (`reserved_refusal`). `reserved_ok` (`--reserved-ok`): the holder said yes, so it
+/// starts. Before, a named host skipped every reservation (2026-12-13).
+pub async fn refuse_reserved(client: &Client, host: &str, reserved_ok: bool) -> Result<()> {
+    if reserved_ok || host.eq_ignore_ascii_case("local") {
+        return Ok(());
+    }
+    let registry = crate::placement::load_registry();
+    let Some(why) = crate::placement::reserved(registry.as_ref(), host) else {
+        return Ok(());
+    };
+    let next = client
+        .request("_acpmux/place", json!({"work": "agent", "skip": [host]}))
+        .await
+        .ok()
+        .and_then(|v| v.get("pick").and_then(Value::as_str).map(str::to_owned));
+    bail!("{}", reserved_refusal(host, &why, next.as_deref()))
+}
+
+pub use crate::placement::reservation_ledger::reserved_refusal;
 
 /// The most machines one automatic `new` starts on before it gives up: the pick, then the next
 /// candidates after a refusal by the pick's own remote chain (`try_next`).

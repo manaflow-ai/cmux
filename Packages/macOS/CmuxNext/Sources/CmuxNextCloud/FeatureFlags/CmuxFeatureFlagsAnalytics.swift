@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Closed-schema product analytics events sent via `POST /v1/flags/events` so PostHog funnels
 /// and Axiom logs automatically correlate with every active `$feature/<key>` flag, Sentry
@@ -36,15 +36,7 @@ extension CmuxFeatureFlagsWire {
         transport: CmuxFeatureFlagsTransport
     ) async {
         guard let body = try? JSONEncoder().encode(batch) else { return }
-        var request = URLRequest(url: base.appending(path: "v1/flags/events"))
-        request.httpMethod = "POST"
-        request.timeoutInterval = 5
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        if let token, !token.isEmpty {
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        }
-        request.httpBody = body
-        _ = try? await transport.send(request)
+        _ = try? await transport.send(CmuxFeatureFlagsCall(base: base, route: "events", body: body, credential: token ?? ""))
     }
 }
 

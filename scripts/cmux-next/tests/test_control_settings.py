@@ -136,8 +136,25 @@ class SettingsSetTests(unittest.TestCase):
 
         got = control_settings.settings_set(call, "appearance.theme", "Dark", seconds=2, sleep=clock.sleep,
                                             clock=clock)
-        self.assertIn("debug.daemon: ", got["daemon"])
-        self.assertIn("method_not_found", control_settings.failure("x", got))
+        self.assertIn("a release build (no debug.daemon)", got["daemon"])
+        self.assertIn("a release build", control_settings.failure("x", got))
+
+    def test_a_release_build_names_its_daemon_state_from_the_snapshot(self):
+        # cmux#78225's look (2026-12-10): a NIGHTLY copy answered debug.daemon with method_not_found and "this cmux
+        # CLI is older than this app", naming the copy's own bundled CLI. The public snapshot says what happened.
+        clock = Clock()
+        missing = {"error": {"code": "method_not_found", "message": "Unknown method debug.daemon: this cmux CLI is older"}}
+        snapshot = {"topology": {"daemon_state": "disconnected", "daemon_failure": "no socket at /x.sock"}}
+
+        def call(method, params):
+            return {"debug.daemon": missing, "snapshot.get": snapshot}.get(method, UNAVAILABLE)
+
+        got = control_settings.settings_set(call, "appearance.theme", "Dark", seconds=2, sleep=clock.sleep,
+                                            clock=clock)
+        line = control_settings.failure("settings.set appearance.theme", got)
+        self.assertIn("a release build (no debug.daemon)", line)
+        self.assertIn("daemon_state=disconnected, daemon_failure=no socket at /x.sock", line)
+        self.assertNotIn("older", line)
 
     def test_a_write_that_lands_asks_nothing_more(self):
         sent = []
@@ -146,11 +163,67 @@ class SettingsSetTests(unittest.TestCase):
         self.assertNotIn("daemon", got)
         self.assertNotIn("daemon", control_settings.failure("x", {"error": "e", "attempts": 1, "waited_s": 0}))
 
+    def test_retries_on_timeout_until_write_lands(self):
+        clock, replies = Clock(), [{"error": "timed out"}, {"error": {"code": "timeout", "message": "RPC timed out"}},
+                                   {"ok": True}]
+
+        def call(method, params):
+            reply = replies.pop(0)
+            if "error" in reply:
+                clock.now += 25.0
+            return reply
+
+        got = control_settings.settings_set(call, "appearance.theme", "Dark", sleep=clock.sleep, clock=clock)
+        self.assertNotIn("error", got)
+        self.assertEqual(got["attempts"], 3)
+        self.assertGreater(got["waited_s"], 50.0)
+
+    def test_gives_up_on_repeated_timeout_at_bound_with_daemon_report(self):
+        clock = Clock()
+
+        def call(method, params):
+            if method == "debug.daemon":
+                return {"result": {"startup": "ready", "connection": "connected"}}
+            clock.now += 25.0
+            return {"error": "timed out"}
+
+        got = control_settings.settings_set(call, "appearance.theme", "Dark", sleep=clock.sleep, clock=clock)
+        self.assertEqual(got["error"], "timed out")
+        self.assertEqual(got["attempts"], 3)
+        self.assertIn("startup=ready", got["daemon"])
+
+    def test_unavailable_stays_distinct_from_timed_out(self):
+        self.assertFalse(control_settings.unavailable("timed out"))
+        self.assertTrue(control_settings.timed_out("timed out"))
+        self.assertTrue(control_settings.retryable("timed out"))
+        self.assertTrue(control_settings.retryable(UNAVAILABLE["error"]))
+        self.assertFalse(control_settings.retryable({"code": "invalid_params", "message": "bad"}))
+
     def test_extra_params_ride_along(self):
         sent = []
         control_settings.settings_set(lambda m, p: sent.append(p) or {}, ["labs", "liveCode"], True,
                                       extra={"confirm": True})
         self.assertEqual(sent, [{"path": ["labs", "liveCode"], "value": True, "confirm": True}])
+
+
+class RecordedSteps(unittest.TestCase):
+    """`send`: a flow's step names its method as data, so hot-verify cannot call `settings_set` by name."""
+
+    def test_a_settings_set_step_is_sent_again_until_the_writer_connects(self):
+        clock, replies, sent = Clock(), [UNAVAILABLE, UNAVAILABLE, {"value": "Dark"}], []
+
+        def call(method, params):
+            sent.append((method, params))
+            return replies.pop(0)
+        got = control_settings.send(call, "settings.set", {"path": "appearance.theme", "value": "Dark"},
+                                    sleep=clock.sleep, clock=clock)
+        self.assertNotIn("error", got)
+        self.assertEqual(sent, [("settings.set", {"path": "appearance.theme", "value": "Dark"})] * 3)
+
+    def test_any_other_step_is_sent_once(self):
+        sent = []
+        got = control_settings.send(lambda m, p: sent.append((m, p)) or dict(UNAVAILABLE), "tab.focus", {"tab": "t"})
+        self.assertEqual((got, sent), (UNAVAILABLE, [("tab.focus", {"tab": "t"})]))
 
 
 class RawSettingsSetIsRetried(unittest.TestCase):

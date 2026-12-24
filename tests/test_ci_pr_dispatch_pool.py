@@ -14,6 +14,7 @@ off at once, and every identity spent waits once for the soonest reset (media) o
 """
 from __future__ import annotations
 
+import functools
 import os
 import re
 import stat
@@ -24,6 +25,13 @@ import unittest
 from pathlib import Path
 
 import yaml
+
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
@@ -71,10 +79,21 @@ def pr_jobs(doc: dict) -> set[str]:
     return {jid for jid in jobs if reachable(jid)}
 
 
+@functools.lru_cache(maxsize=1)
+def _repo_lone_token_dispatches() -> tuple[str, ...]:
+    return tuple(_scan_lone_token_dispatches(WORKFLOWS))
+
+
 def lone_token_dispatches(root: Path = WORKFLOWS) -> list[str]:
+    if root == WORKFLOWS:
+        return list(_repo_lone_token_dispatches())
+    return _scan_lone_token_dispatches(root)
+
+
+def _scan_lone_token_dispatches(root: Path) -> list[str]:
     found = []
     for wf in sorted(root.glob("*.y*ml")):
-        doc = yaml.safe_load(wf.read_text())
+        doc = _safe_load_yaml(wf.read_text())
         if not isinstance(doc, dict) or not (triggers(doc) & PR_EVENTS):
             continue
         for jid in sorted(pr_jobs(doc)):
@@ -122,16 +141,18 @@ class NoLoneJobTokenDispatch(unittest.TestCase):
             self.assertEqual(lone_token_dispatches(Path(tmp)), ["x.yml#request: Dispatch"])
 
 
-# `workflow run` reads the outcome for $GH_TOKEN from $FAKE_DIR/<token> (consumed in order: ok, ratelimit, other;
+# A dispatch reads the outcome for $GH_TOKEN from $FAKE_DIR/<token> (consumed in order: ok, ratelimit, other;
 # none left answers ratelimit). `api rate_limit` prints $FAKE_DIR/reset-<token>.
 FAKE_GH = """#!/usr/bin/env bash
-if [ "$1" = "workflow" ]; then
+if [ "$1" = "workflow" ] || [ "$1 $2 $3" = "api -X POST" ]; then
   echo "$GH_TOKEN" >> "$FAKE_DIR/tries"
   f="$FAKE_DIR/$GH_TOKEN"; touch "$f"
   outcome="$(head -n 1 "$f")"; tail -n +2 "$f" > "$f.next"; mv "$f.next" "$f"
   case "${outcome:-ratelimit}" in
     ok) exit 0 ;;
     ratelimit) echo "HTTP 403: API rate limit exceeded for installation." >&2; exit 1 ;;
+    expired) echo "gh: Bad credentials (HTTP 401)" >&2; exit 1 ;;
+    ambiguous) echo "gh: context deadline exceeded" >&2; exit 1 ;;
     *) echo "HTTP 403: Resource not accessible by integration" >&2; exit 1 ;;
   esac
 fi
@@ -143,7 +164,7 @@ IDENTITIES = {"POOL_1": "p1", "POOL_2": "p2", "CMUX_BOT": "bot", "JOB_TOKEN": "j
 
 
 def step(workflow: str, job: str, name: str) -> dict:
-    doc = yaml.safe_load((WORKFLOWS / workflow).read_text())
+    doc = _safe_load_yaml((WORKFLOWS / workflow).read_text())
     return next(s for s in doc["jobs"][job]["steps"] if s.get("name") == name)
 
 
@@ -163,8 +184,11 @@ def run(step_: dict, outcomes: dict, resets: dict | None = None):
         summary.write_text("")
         env = dict(os.environ, PATH=f"{tmp / 'bin'}:{os.environ['PATH']}", FAKE_DIR=str(tmp), GITHUB_RUN_ID="8",
                    GITHUB_STEP_SUMMARY=str(summary), GITHUB_REPOSITORY="manaflow-ai/cmux", BRANCH="lane/x",
-                   GITHUB_SERVER_URL="https://github.com", **IDENTITIES)
-        proc = subprocess.run(["bash", "-e", "-c", step_["run"]], env=env, capture_output=True, text=True)
+                   GITHUB_SERVER_URL="https://github.com", RUNNER_TEMP=str(tmp), REPO="manaflow-ai/cmux",
+                   PR="42", SHA="a" * 40, ACTION="ready_for_review", BEFORE="", SIZE_EDIT="false",
+                   UI_EDIT="false", DRAFT="false",
+                   TOKENS="p1 p2 job", **IDENTITIES)
+        proc = subprocess.run(["bash", "-e", "-c", step_["run"]], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         read = lambda n: (tmp / n).read_text().split() if (tmp / n).exists() else []  # noqa: E731
         return proc, read("tries"), read("slept")
 
@@ -172,13 +196,26 @@ def run(step_: dict, outcomes: dict, resets: dict | None = None):
 class PooledDispatchSteps(unittest.TestCase):
     MEDIA = ("cmux-next-media.yml", "hand-off", "Start the publisher on feat-cmux-next")
     GOLDEN = ("cmux-next-motion-golden.yml", "dispatch", "Start the golden interactions on this branch")
+    ADVISORY = ("pr-router.yml", "route", "Hand the advisory report to the base tip")
 
     def test_a_spent_identity_hands_off_at_once(self) -> None:
-        for where in (self.MEDIA, self.GOLDEN):
+        for where in (self.MEDIA, self.GOLDEN, self.ADVISORY):
             with self.subTest(where[0]):
                 proc, tries, slept = run(step(*where), {"p1": ["ratelimit"], "p2": ["ok"]})
                 self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
                 self.assertEqual((tries, slept), (["p1", "p2"], []))
+
+    def test_advisory_dispatch_uses_the_job_token_if_both_pool_tokens_expired(self) -> None:
+        proc, tries, slept = run(step(*self.ADVISORY), {"p1": ["expired"], "p2": ["expired"], "job": ["ok"]})
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual((tries, slept), (["p1", "p2", "job"], []))
+
+    def test_advisory_dispatch_stops_on_an_ambiguous_response_or_policy_refusal(self) -> None:
+        for outcome in ("ambiguous", "other"):
+            with self.subTest(outcome=outcome):
+                proc, tries, slept = run(step(*self.ADVISORY), {"p1": [outcome], "p2": ["ok"]})
+                self.assertEqual(proc.returncode, 1)
+                self.assertEqual((tries, slept), (["p1"], []))
 
     def test_a_token_that_cannot_dispatch_never_blocks_github_token(self) -> None:
         for where in (self.MEDIA, self.GOLDEN):
@@ -197,7 +234,7 @@ class PooledDispatchSteps(unittest.TestCase):
         self.assertEqual(tries[-1], "bot")
 
     def test_media_job_timeout_covers_its_wait(self) -> None:
-        doc = yaml.safe_load((WORKFLOWS / "cmux-next-media.yml").read_text())
+        doc = _safe_load_yaml((WORKFLOWS / "cmux-next-media.yml").read_text())
         self.assertGreaterEqual(doc["jobs"]["hand-off"]["timeout-minutes"] * 60, 3900 + 120)
 
     def test_golden_ends_green_with_a_notice_when_every_identity_is_spent(self) -> None:

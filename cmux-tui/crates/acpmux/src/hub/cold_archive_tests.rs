@@ -155,6 +155,9 @@ async fn the_automatic_pass_takes_only_chats_idle_past_the_setting() {
         chat(&*store, "today", now_ms(), 2);
         store.flush().unwrap();
     }
+    // An idle chat's log was last written when it last changed (`log_back_lately`, #79543).
+    age_log(&root.0, "old", now_ms() - 40 * day);
+    age_log(&root.0, "recent", now_ms() - 10 * day);
     let (_, hub) = open(&root.0);
     let after = std::time::Duration::from_millis(30 * day);
     assert_eq!(hub.cold_pass_after(after), 1);
@@ -184,6 +187,8 @@ async fn a_chat_brought_back_is_not_archived_again_by_the_pass_until_the_hold_en
         chat(&*store, "old", now_ms() - 40 * day, 2);
         store.flush().unwrap();
     }
+    // An idle chat's log was last written when it last changed (`log_back_lately`, #79543).
+    age_log(&root.0, "old", now_ms() - 40 * day);
     let (_, hub) = open(&root.0);
     let after = std::time::Duration::from_millis(30 * day);
     assert_eq!(hub.cold_pass_after(after), 1);
@@ -203,9 +208,84 @@ async fn a_chat_brought_back_is_not_archived_again_by_the_pass_until_the_hold_en
     // The hold over, the pass takes it as before.
     let past = now_ms() - REARCHIVE_HOLD_MS - 1;
     hub.cold_recent.lock().unwrap().at.insert("old".into(), past);
+    // The disk's copy of the hold (`log_back_lately`): the log came back now, so still held.
+    assert_eq!(hub.cold_pass_after(after), 0);
+    age_log(&root.0, "old", past);
     assert_eq!(hub.cold_pass_after(after), 1);
     assert!(hub.store.is_cold("old"));
     hub.shutdown_all().await;
+}
+
+/// Sets the write time of every file of chat `id`'s log under `root` to `at` (ms).
+fn age_log(root: &Path, id: &str, at: u64) {
+    fn walk(dir: &Path, id: &str, at: std::time::SystemTime, in_log: bool) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let ty = entry.file_type().unwrap();
+            if ty.is_dir() {
+                let parent_is_chat = dir.file_name().is_some_and(|n| n == id);
+                walk(&path, id, at, in_log || (parent_is_chat && name == "events"));
+            } else if ty.is_file() && in_log {
+                let file = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+                file.set_modified(at).unwrap();
+            }
+        }
+    }
+    let at = std::time::UNIX_EPOCH + std::time::Duration::from_millis(at);
+    walk(root, id, at, false);
+}
+
+#[tokio::test]
+async fn a_chat_brought_back_stays_out_of_the_pass_after_a_restart() {
+    // A developer Mac, 2026-12-08..10: `Recent` lived in memory, so each of 45 daemon starts
+    // archived again the chats reads had brought back (about 17k archives, 70% of them in the
+    // 10 minutes after a start). The log's write time keeps the hold across a restart.
+    let root = Root(std::env::temp_dir().join(format!("acpmux-cold-hub-{}", uuid::Uuid::now_v7())));
+    let mut cfg = Config::default();
+    cfg.store.mode = StoreMode::Local;
+    let day = 86_400_000;
+    {
+        let store = crate::store::open(&cfg.store, &root.0).unwrap();
+        chat(&*store, "old", now_ms() - 40 * day, 2);
+        store.flush().unwrap();
+    }
+    // An idle chat's log was last written when it last changed (`log_back_lately`, #79543).
+    age_log(&root.0, "old", now_ms() - 40 * day);
+    let after = std::time::Duration::from_millis(30 * day);
+    {
+        let (_, hub) = open(&root.0);
+        assert_eq!(hub.cold_pass_after(after), 1);
+        let session = hub.resolve("old").unwrap();
+        assert_eq!(hub.history(&session, 10).len(), 2);
+        assert!(!hub.store.is_cold("old"));
+        hub.settle_rehydrated();
+        hub.shutdown_all().await;
+    }
+    // A new daemon: nothing in its `Recent`, the log came back minutes ago.
+    let (_, hub) = open(&root.0);
+    assert!(hub.cold_recent.lock().unwrap().len() == 0);
+    assert_eq!(hub.cold_pass_after(after), 0);
+    assert!(!hub.store.is_cold("old"));
+    // Past the hold, the pass takes it as before.
+    age_log(&root.0, "old", now_ms() - REARCHIVE_HOLD_MS - 1);
+    assert_eq!(hub.cold_pass_after(after), 1);
+    assert!(hub.store.is_cold("old"));
+    hub.shutdown_all().await;
+}
+
+#[test]
+fn log_back_lately_holds_a_log_written_since_its_last_change() {
+    let now = 10 * REARCHIVE_HOLD_MS;
+    // Rehydrated (or compacted) a minute ago, unchanged for days: held.
+    assert!(log_back_lately(Some(now - 60_000), now - 3 * REARCHIVE_HOLD_MS, now));
+    // Written past the hold: not held.
+    assert!(!log_back_lately(Some(now - REARCHIVE_HOLD_MS), 0, now));
+    // A record moved `updated_at` with the write: a change, not a read; the cutoff decides.
+    assert!(!log_back_lately(Some(now - 60_000), now - 60_000, now));
+    // A cold chat has no log to read a time from.
+    assert!(!log_back_lately(None, 0, now));
 }
 
 #[test]
@@ -491,4 +571,116 @@ async fn a_read_that_brings_a_chat_back_holds_no_runtime_worker() {
         ran.iter().all(|&n| n > 0),
         "the runtime ran no task while a cold chat came back: {ran:?}"
     );
+}
+
+/// Automatic cold-archive passes cap both chat count and uncompressed bytes per pass while always
+/// making progress on at least one chat, reporting `has_more` only when another eligible chat
+/// remains.
+#[tokio::test]
+async fn cold_pass_respects_chat_and_byte_caps_and_reports_more() {
+    let root = Root(std::env::temp_dir().join(format!("acpmux-cold-cap-{}", uuid::Uuid::now_v7())));
+    let mut cfg = Config::default();
+    cfg.store.mode = StoreMode::Local;
+    let day = 86_400_000;
+    let base = now_ms() - 40 * day;
+    {
+        let store = crate::store::open(&cfg.store, &root.0).unwrap();
+        for i in 0..4u64 {
+            chat(&*store, &format!("c{i}"), base + i * 1_000, 4);
+        }
+        store.flush().unwrap();
+    }
+    for i in 0..4u64 {
+        age_log(&root.0, &format!("c{i}"), base + i * 1_000);
+    }
+    let (_, hub) = open(&root.0);
+    hub.load_logs();
+    let after = std::time::Duration::from_millis(30 * day);
+
+    // Chat cap of 2 archives the 2 oldest and reports more eligible.
+    assert_eq!(hub.cold_pass_after_capped(after, 2, u64::MAX), (2, true));
+    assert!(hub.store.is_cold("c0"));
+    assert!(hub.store.is_cold("c1"));
+    assert!(!hub.store.is_cold("c2"));
+    assert!(!hub.store.is_cold("c3"));
+
+    // Byte cap of 1 byte still archives 1 chat so a chat larger than PASS_MAX_BYTES makes progress.
+    assert_eq!(hub.cold_pass_after_capped(after, 16, 1), (1, true));
+    assert!(hub.store.is_cold("c2"));
+    assert!(!hub.store.is_cold("c3"));
+
+    // Final eligible chat drains the backlog cleanly with has_more == false.
+    assert_eq!(hub.cold_pass_after_capped(after, 16, 1), (1, false));
+    assert!(hub.store.is_cold("c3"));
+    assert_eq!(hub.cold_pass_after_capped(after, 16, u64::MAX), (0, false));
+    hub.shutdown_all().await;
+}
+
+/// Cold-archiving a chat releases its in-memory log-derived session caches so idle archived chats
+/// do not retain history folds or dedupe indices in RAM.
+#[tokio::test]
+async fn cold_archive_releases_session_log_caches() {
+    let root = Root(std::env::temp_dir().join(format!("acpmux-cold-mem-{}", uuid::Uuid::now_v7())));
+    let mut cfg = Config::default();
+    cfg.store.mode = StoreMode::Local;
+    {
+        let store = crate::store::open(&cfg.store, &root.0).unwrap();
+        chat(&*store, "old", 2, 5);
+        store.flush().unwrap();
+    }
+    let (_, hub) = open(&root.0);
+    hub.load_logs();
+    let session = hub.resolve("old").unwrap();
+
+    // Populate session-level log caches before archiving.
+    *session.history_fold.lock().unwrap() = Some(Default::default());
+    *session.message_ids.lock().unwrap() =
+        Some(std::collections::HashSet::from(["m-1".to_owned()]));
+    *session.prompt_index.lock().unwrap() = Some(Default::default());
+
+    hub.cold_archive_request(session.clone(), true).await.unwrap();
+    assert!(hub.store.is_cold("old"));
+    assert!(session.history_fold.lock().unwrap().is_none(), "history_fold cleared");
+    assert!(session.message_ids.lock().unwrap().is_none(), "message_ids cleared");
+    assert!(session.prompt_index.lock().unwrap().is_none(), "prompt_index cleared");
+    hub.shutdown_all().await;
+}
+
+/// Streaming preview extraction via `scan_matching` + `project_records` matches `text_entries`
+/// and writes no throwaway `search-index/` directory before `commit_cold`.
+#[tokio::test]
+async fn cold_archive_preview_streams_without_writing_search_index() {
+    let root =
+        Root(std::env::temp_dir().join(format!("acpmux-cold-stream-{}", uuid::Uuid::now_v7())));
+    let mut cfg = Config::default();
+    cfg.store.mode = StoreMode::Local;
+    {
+        let store = crate::store::open(&cfg.store, &root.0).unwrap();
+        chat(&*store, "stream", 2, 6);
+        store.flush().unwrap();
+    }
+    let (_, hub) = open(&root.0);
+    hub.load_logs();
+
+    let mut streamed = Vec::new();
+    crate::session_search::project_records(
+        |feed| {
+            hub.store.scan_matching("stream", 0, &preview_line_may_match, &mut |rec| {
+                feed(rec);
+                true
+            })
+        },
+        &mut |entry| streamed.push(entry),
+    )
+    .unwrap();
+    let search_index_dir = root.0.join("sessions").join("stream").join("search-index");
+    assert!(
+        !search_index_dir.exists(),
+        "streaming cold-archive preview must not create search-index/"
+    );
+
+    let mut indexed = Vec::new();
+    hub.store.text_entries("stream", &mut |entry| indexed.push(entry)).unwrap();
+    assert_eq!(streamed, indexed);
+    hub.shutdown_all().await;
 }

@@ -25,7 +25,7 @@ use cmux_worktree_care::inventory::now_ms;
 use serde_json::json;
 
 use crate::care_machine::{self, Ask, Tick};
-use crate::cli::output::print_json;
+use crate::output::print_json;
 
 #[derive(Subcommand, Debug, PartialEq, Eq)]
 pub enum CareCmd {
@@ -143,7 +143,14 @@ fn pass(apply: bool, families: Vec<String>, json_out: bool) -> Result<()> {
         store,
         Vec::new(),
         None,
-        Ask { apply, only: Vec::new(), only_families: families, roots: Vec::new(), pressure: None },
+        Ask {
+            automatic: false,
+            apply,
+            only: Vec::new(),
+            only_families: families,
+            roots: Vec::new(),
+            pressure: None,
+        },
     );
     let report = care::run(&config, None);
     if let Some(claim) = claim
@@ -220,6 +227,7 @@ fn why(path: PathBuf, json_out: bool) -> Result<()> {
         Vec::new(),
         None,
         Ask {
+            automatic: false,
             apply: false,
             only: Vec::new(),
             only_families: Vec::new(),

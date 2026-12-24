@@ -16,7 +16,9 @@ on:
     types: [opened, synchronize, reopened, ready_for_review, labeled]
     paths:
       - "ios/**"
-      - "Packages/**"
+      - "Packages/iOS/**"
+      - "Packages/Shared/**"
+      - "Packages/macOS/CmuxPhonePush/**"
       - "vendor/stack-auth-swift-sdk-prerelease/**"
       - "scripts/lint-ios-package-conventions*"
       - "scripts/lint_swift_namespaces.py"
@@ -25,6 +27,8 @@ on:
       - "scripts/swift_source_mask.py"
       - "scripts/tests/test_ios_package_conventions.py"
       - "scripts/tests/test_pr_scoped_lint_gates.py"
+      # Fixture manifest read by scripts/tests/test_pr_scoped_lint_gates.py.
+      - "Packages/macOS/CmuxNext/Package.swift"
       - "scripts/ci/package-conventions-gate.sh"
       - "scripts/ci/crash-class-gate.sh"
       # The crash-class lint test_pr_scoped_lint_gates.py runs: check-concurrency.sh and what it loads.
@@ -41,7 +45,6 @@ on:
       - "scripts/ci/ios_simulator_inputs.py"
       - "scripts/cmux-next/notices/**"
       - ".github/workflows/test-ios.yml"
-  merge_group:
   # Every push to feat-cmux-next (the cmux-next "main") builds the iOS app and
   # runs its unit tests, whatever the push touched: a Mac-side change to a
   # shared package can break the iPhone app too. Pushes land ~30 times an
@@ -49,6 +52,11 @@ on:
   # (the newest push); superseded waiting pushes drop out.
   push:
     branches: [feat-cmux-next]
+    paths-ignore:
+      - "images/cmux-vm/inputs.lock.json"
+      - "workers/cmux-vm/wrangler.jsonc"
+      - "docs/**.md"
+      - "*.md"
   workflow_dispatch:
     inputs:
       ref:
@@ -124,9 +132,9 @@ env:
   # (scripts/ci/pr_added_namespace_types.py; label namespace-lint-override skips it).
   # main and release tags still fail. Same expression as
   # CMUX_NEXT_STYLE_GUARDS_LEVEL in ci-web.yml (tests/test_style_guards_level.py).
-  CMUX_NEXT_STYLE_GUARDS: ${{ (github.base_ref == 'main' || github.event.merge_group.base_ref == 'refs/heads/main' || (!github.base_ref && !github.event.merge_group && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')))) && 'fail' || 'warn' }}
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  CMUX_NEXT_STYLE_GUARDS: ${{ (github.base_ref == 'main' || (!github.base_ref && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')))) && 'fail' || 'warn' }}
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux's ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 
 # A newer push to the same pull request replaces its run; dispatches never
@@ -136,7 +144,7 @@ env:
 # replaces the one waiting run with the newest push.
 concurrency:
   group: ${{ github.event_name == 'pull_request' && format('test-ios-pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && format('test-ios-push-{0}', github.ref_name) || format('test-ios-{0}', github.run_id) }}${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled') && format('-label-{0}', github.run_id) || '' }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ (github.event_name == 'pull_request') && github.event.action != 'labeled' && github.event.action != 'unlabeled' }}
 jobs:
   # Full-ci base merge carry (scripts/ci/head_tier.py, full_carry): a full-ci or ready-to-land label on a head that
   # is only a base merge onto a head whose full run passed carries that run, so detect-ios-changes answers false and
@@ -147,7 +155,7 @@ jobs:
     name: full-ci base merge carry
     # Only where a root job below would run on this event: with full-ci (or CI_LAND_FULL_PER_PR, which runs the full
     # tier on ready-to-land); otherwise those jobs skip anyway and this job's runner decides nothing.
-    if: ${{ (github.event_name == 'pull_request' && github.event.action == 'labeled' && contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) && (contains(github.event.pull_request.labels.*.name, 'full-ci') || vars.CI_LAND_FULL_PER_PR == '1') && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.draft != true) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    if: "${{ (((github.event_name == 'pull_request' && github.event.action == 'labeled' && contains(fromJSON('[\"full-ci\",\"ready-to-land\"]'), github.event.label.name) && (contains(github.event.pull_request.labels.*.name, 'full-ci') || vars.CI_LAND_FULL_PER_PR == '1') && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.draft != true) || (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0')))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('[\"full-ci\",\"ready-to-land\"]'), github.event.label.name) || github.event.action == 'unlabeled'))) && ((github.event_name == 'pull_request' && github.event.action == 'labeled' && contains(fromJSON('[\"full-ci\",\"ready-to-land\"]'), github.event.label.name) && (contains(github.event.pull_request.labels.*.name, 'full-ci') || vars.CI_LAND_FULL_PER_PR == '1') && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.draft != true) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('[\"full-ci\",\"ready-to-land\"]'), github.event.label.name) || github.event.action == 'unlabeled'))) }}"
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 3
     env:
@@ -164,7 +172,11 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.pull_request.base.sha }}
-          sparse-checkout: scripts/ci
+          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Full-ci base merge carry
         id: carry
         continue-on-error: true
@@ -180,7 +192,7 @@ jobs:
     # file skips the pool pick too.
     needs: detect-ios-changes
     if: ${{ github.event_name != 'pull_request' && !cancelled() && !failure() && needs.detect-ios-changes.result == 'success' && ((github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) && needs.detect-ios-changes.outputs.should_run == 'true') }}
-    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
+    environment: ${{ !contains(fromJSON('["pull_request"]'), github.event_name) && 'ci-routing-agent' || '' }}
     # The macOS pool ios-simulator-build runs on.
     # ios_runner_pool.py still sizes the simulator need for the deleted
     # per-family ios-simulator test jobs, which over-reserves until the
@@ -191,15 +203,15 @@ jobs:
     # token, when the pool picker E2E uses (e2e_runner_pool.py, pull request
     # CI's rule, with CI_PR_POOL_QUEUE_ROUNDS) places its two jobs on the
     # owned pool within the queue rounds and CI_OWNED_POOL_SLOTS'
-    # glaeda-ios-sim entry leaves one simulator mini free per requested
+    # iOS simulator entry leaves one simulator mini free per requested
     # device family. The build job then asks for
-    # the pool label with glaeda-ios-sim, the label glaeda puts on minis with
+    # the pool label with the iOS simulator capability, the label put on minis with
     # an iOS 26.x simulator runtime. Otherwise, and for an ios_version run, the
     # default holds. `owned` forces the owned pool for a proof run. A job an
     # owned Mac leaves queued or refuses is re-run by ci-owned-pool-rescue.yml
     # (its sweeper), and every re-run attempt takes retry_runs_on (Blacksmith).
     # scripts/ci/ios_runner_pool.py has the rules.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'pull_request' && vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 5
     # Reads the queue janitor's pool snapshot and the runs created since it
     # (see ios_runner_pool.py for the API budget).
@@ -211,7 +223,7 @@ jobs:
       # the GitHub-hosted image, as each job's own fork branch does.
       label: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || steps.pool.outputs.label }}
       retry_label: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || steps.pool.outputs.retry_label }}
-      # runs-on as JSON: a label, or an owned pool label with glaeda-ios-sim.
+      # runs-on as JSON: a label, or an owned pool label with the iOS simulator capability.
       runs_on: ${{ steps.pool.outputs.runs_on }}
       # ios-simulator-build's own: glaeda's sim-first label alone when an owned run sees one of those runners
       # idle (glaeda#2057 admits the build there), else runs_on (ios_runner_pool.py, Build placement).
@@ -236,6 +248,8 @@ jobs:
             scripts/ci/simple_pool_picker.py
             scripts/ci/warm_distance.py
             .gitmodules
+            scripts/ci/ci_process_tree.py
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
@@ -253,8 +267,8 @@ jobs:
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
-          app-id: ${{ vars.CMUX_BOT_APP_ID || vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}
+          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-administration: read
           permission-organization-self-hosted-runners: read
 
@@ -268,10 +282,14 @@ jobs:
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
-          app-id: ${{ vars.CMUX_BOT_APP_ID || vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}
+          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-administration: read
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Pick the macOS pool
         id: pool
         env:
@@ -337,7 +355,7 @@ jobs:
               glaeda-*)
                 {
                   echo "retry_label=$label"
-                  printf 'retry_runs_on=["%s","glaeda-ios-sim"]\n' "$label"
+                  printf 'retry_runs_on=["%s","mac-ios-sim"]\n' "$label"
                 } | tee -a "$GITHUB_OUTPUT"
                 ;;
               *)
@@ -369,7 +387,7 @@ jobs:
           path: ${{ steps.marker.outputs.path }}
           retention-days: 1  # retention-class: handoff
 
-      # The simulator jobs the run will hold, for the janitor's glaeda-ios-sim
+      # The simulator jobs the run will hold, for the janitor's iOS simulator
       # count (queue_janitor.capability_marker), before those jobs exist.
       - name: Upload the simulator capacity marker
         if: ${{ steps.marker.outputs.path != '' && steps.pool.outputs.sim_jobs != '0' }}
@@ -396,6 +414,8 @@ jobs:
     if: ${{ (!cancelled() && ((github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
+    env:
+      GH_HTTP_DEADLINE_S: "240"
     permissions:
       actions: read  # a push reads this branch's last successful push run (ios_simulator_inputs.py last-green)
       contents: read
@@ -442,6 +462,9 @@ jobs:
             Packages/*/*/Package.swift
             vendor/stack-auth-swift-sdk-prerelease/Package.swift
             .gitmodules
+            scripts/ci/deadline_http.py
+            scripts/ci/gh_http.py
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
           persist-credentials: false
           submodules: false
@@ -455,7 +478,11 @@ jobs:
         run: |
           set -euo pipefail
           target_sha="$DEFAULT_SHA"
-          if [ -n "$REQUESTED_REF" ]; then
+          # A full 40-character SHA is already the answer: no API call (resolve-dispatch-ref.yml's
+          # rule; the call 403'd on a token with 0 core requests left, run 48303801120).
+          if [[ "$REQUESTED_REF" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            target_sha="$(printf '%s' "$REQUESTED_REF" | tr 'A-F' 'a-f')"
+          elif [ -n "$REQUESTED_REF" ]; then
             target_sha="$(python3 - "$GITHUB_REPOSITORY" "$REQUESTED_REF" <<'PY'
           import json
           import os
@@ -486,6 +513,10 @@ jobs:
           echo "sha=$target_sha" >> "$GITHUB_OUTPUT"
           echo "Resolved iOS test revision: $target_sha"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Detect iOS changes
         id: detect
         env:
@@ -547,7 +578,7 @@ jobs:
           ios_inputs="${RUNNER_TEMP}/ios-inputs.txt"
           should_run=false
           ios_build=false
-          if grep -E '^(ios/|Packages/|vendor/stack-auth-swift-sdk-prerelease/|scripts/lint-ios-package-conventions\.sh$|scripts/lint_swift_namespaces\.py$|scripts/swift_source_mask\.py$|scripts/tests/test_ios_package_conventions\.py$|scripts/ci/ios_runner_pool\.py$|scripts/ci/select_ios_simulator\.py$|scripts/ci/ios_simulator_inputs\.py$|scripts/cmux-next/notices/|\.github/workflows/test-ios\.yml$)' "${RUNNER_TEMP}/changed-files.txt" > "$ios_inputs"; then
+          if grep -E '^(ios/|Packages/(iOS|Shared|macOS/CmuxPhonePush)/|vendor/stack-auth-swift-sdk-prerelease/|scripts/lint-ios-package-conventions\.sh$|scripts/lint_swift_namespaces\.py$|scripts/swift_source_mask\.py$|scripts/tests/test_ios_package_conventions\.py$|scripts/ci/ios_runner_pool\.py$|scripts/ci/select_ios_simulator\.py$|scripts/ci/ios_simulator_inputs\.py$|scripts/cmux-next/notices/|\.github/workflows/test-ios\.yml$)' "${RUNNER_TEMP}/changed-files.txt" > "$ios_inputs"; then
             classifier_output="$(python3 scripts/ci/ios_simulator_inputs.py --changed-files "$ios_inputs")"
             printf '%s\n' "$classifier_output"
             ios_build="$(sed -n 's/^run=//p' <<< "$classifier_output")"
@@ -603,6 +634,10 @@ jobs:
           persist-credentials: false
           submodules: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Lint iOS package conventions
         env:
           GATE_SCOPE: ${{ github.event_name == 'pull_request' && '--pr' || '' }}
@@ -648,6 +683,10 @@ jobs:
           persist-credentials: false
           submodules: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       # python3 for the lane's watchdog; CmuxMobilePairedMac links the system SQLite.
       - name: Swift 6.2 toolchain
         run: bash scripts/ci/ensure-swift.sh
@@ -760,6 +799,7 @@ jobs:
         id: checkout
         continue-on-error: true
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 45
         with:
           ref: ${{ needs.detect-ios-changes.outputs.target_sha }}
           persist-credentials: false
@@ -774,6 +814,7 @@ jobs:
       - name: Retry checkout without the git object seed
         if: steps.checkout.outcome == 'failure'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 45
         with:
           ref: ${{ needs.detect-ios-changes.outputs.target_sha }}
           persist-credentials: false
@@ -793,6 +834,10 @@ jobs:
           # here, so a reused runner keeps nothing in ~/.cache.
           echo "CMUX_GHOSTTYKIT_CACHE_DIR=$RUNNER_TEMP/cmux-ghosttykit-cache" >> "$GITHUB_ENV"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Reuse this owned Mac's iOS build state
         # An owned Mac outlives the job, so it keeps this job's DerivedData and
         # resolved packages instead of downloading the packages from R2 and
@@ -878,6 +923,30 @@ jobs:
           # a local-path binaryTarget, so it must exist before package resolve.
           ./scripts/ensure-ghosttykit.sh
 
+      - name: Seed this Mac's SwiftPM binary artifacts
+        # xcodebuild downloads the iOS graph's binary targets (sentry-cocoa's
+        # xcframework zips) itself, into ~/Library/Caches/org.swift.swiftpm,
+        # with no stall bound, so one slow download can time the job out.
+        # The prefetcher keeps each artifact in this Mac's checksum-keyed store
+        # (one download per Mac, the way ci-ios-ghosttykit keeps GhosttyKit),
+        # changes route when a download stalls, and links the file in at
+        # SwiftPM's cache name, so xcodebuild only reads it. The remote pins
+        # are the workspace's Package.resolved, which no package directory
+        # holds: a manifest-only root carries it. Fails soft (xcodebuild
+        # downloads what the seed missed).
+        if: ${{ runner.os == 'macOS' }}
+        continue-on-error: true
+        env:
+          # Why: 2026-11-26-mac-github-403.md
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          pins="$PWD/.ci-ios-pin-root"
+          mkdir -p "$pins"
+          printf '%s\n' '// swift-tools-version:5.9' 'import PackageDescription' 'let package = Package(name: "CmuxIOSPins")' > "$pins/Package.swift"
+          cp ios/cmux.xcworkspace/xcshareddata/swiftpm/Package.resolved "$pins/Package.resolved"
+          python3 scripts/ci/swiftpm_prefetch_binary_artifacts.py --package-path "$pins" --package-path ios/CmuxiOS
+
       - name: Pick build simulator
         env:
           DEVICE_FAMILY: ${{ github.event_name == 'workflow_dispatch' && inputs.device_family == 'ipad' && 'ipad' || 'iphone' }}
@@ -912,13 +981,29 @@ jobs:
             offline=(-skipPackageUpdates)
           fi
           rm -f "$stamp"
+          # Which route a download not in the seeded cache takes: the runner's
+          # HTTPS proxy when it is set and answers, else the direct line.
+          proxy="${HTTPS_PROXY:-${https_proxy:-}}"
+          route=direct
+          if [ -n "$proxy" ]; then
+            hostport="${proxy#*://}"; hostport="${hostport%%/*}"
+            if /usr/bin/nc -z -G 2 "${hostport%:*}" "${hostport##*:}" >/dev/null 2>&1; then
+              route="proxy $hostport"
+            else
+              route="direct (proxy $hostport set but not answering)"
+            fi
+          fi
+          echo "resolve: downloads go $route" | tee "$IOS_DERIVED_DATA/logs/resolve-route.log"
           xcodebuild -workspace ios/cmux.xcworkspace \
             -scheme cmux-ios \
             -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
             -derivedDataPath "$IOS_DERIVED_DATA" \
             -clonedSourcePackagesDirPath "$IOS_SPM_CACHE" \
             ${offline[@]+"${offline[@]}"} \
-            -resolvePackageDependencies
+            -resolvePackageDependencies \
+            2>&1 | tee "$IOS_DERIVED_DATA/logs/resolve.log"
+          # The producer-log upload keeps resolve.log, so a failed resolve
+          # (exit 74) names the artifact URL and host it could not fetch.
           if [ -n "${IOS_OWNED_STORE:-}" ]; then
             printf '%s\n' "$resolved_sha" > "$stamp"
             echo "IOS_PACKAGES_RESOLVED=1" >> "$GITHUB_ENV"

@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 #[test]
 fn a_link_is_listed_once_and_the_list_stays_bounded() {
     let open = |c: &AtomicBool| c.load(Ordering::SeqCst);
-    let mut list = Vec::new();
+    let mut list = VecDeque::new();
     let link = Arc::new(AtomicBool::new(true));
     for _ in 0..100 {
         register(&mut list, &link, open);
@@ -18,21 +18,21 @@ fn a_link_is_listed_once_and_the_list_stays_bounded() {
     assert_eq!(list.len(), OWNERS_MAX);
     others.last().unwrap().store(false, Ordering::SeqCst);
     register(&mut list, &link, open);
-    assert!(Arc::ptr_eq(&list.last().unwrap().link.upgrade().unwrap(), &link));
+    assert!(Arc::ptr_eq(&list.back().unwrap().link.upgrade().unwrap(), &link));
     assert!(list.iter().all(|o| o.link.upgrade().is_some_and(|c| open(&c))));
 }
 
-fn owners(n: usize) -> (Vec<Arc<AtomicBool>>, Vec<Owner<AtomicBool>>) {
+fn owners(n: usize) -> (Vec<Arc<AtomicBool>>, VecDeque<Owner<AtomicBool>>) {
     let open = |c: &AtomicBool| c.load(Ordering::SeqCst);
     let links: Vec<_> = (0..n).map(|_| Arc::new(AtomicBool::new(true))).collect();
-    let mut list = Vec::new();
+    let mut list = VecDeque::new();
     for l in &links {
         register(&mut list, l, open);
     }
     (links, list)
 }
 
-fn first(list: &[Owner<AtomicBool>], now: u64) -> Arc<AtomicBool> {
+fn first(list: &VecDeque<Owner<AtomicBool>>, now: u64) -> Arc<AtomicBool> {
     ranked(list, |c: &AtomicBool| c.load(Ordering::SeqCst), now).remove(0)
 }
 

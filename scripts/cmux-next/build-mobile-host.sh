@@ -23,7 +23,9 @@ Environment:
 USAGE
 }
 
-build_allowed() { [[ -n "${CI:-}${GITHUB_ACTIONS:-}${CMUX_FLEET_BUILD_TAG:-}${NX_JOB_ID:-}" ]]; }
+# A machine that carries the no-local-builds marker (an interactive Mac) takes no fleet-tag build: only CI there.
+no_local_builds() { [[ -e "${CMUX_NO_LOCAL_BUILDS_FILE:-$HOME/.config/cmux/no-local-builds}" ]]; }
+build_allowed() { [[ -n "${CI:-}${GITHUB_ACTIONS:-}${NX_JOB_ID:-}" ]] || { [[ -n "${CMUX_FLEET_BUILD_TAG:-}" ]] && ! no_local_builds; }; }
 cached_only=0
 print_path=0
 output=""
@@ -63,12 +65,24 @@ inputs=(cmux-next-ios/rust cmux-tui/crates/cmux-wg cmux-tui/crates/cmux-transpor
 # catch_unwind FFI guards) keeps unwinding: it is built by its own scripts.
 size_profile=(CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 CARGO_PROFILE_RELEASE_PANIC=abort)
 key_material="${size_profile[*]}"$'\n'
-for input in "${inputs[@]}"; do
-  key_material+="$(git -C "$repo_root" rev-parse "HEAD:$input" 2>/dev/null || echo "missing:$input")"$'\n'
-done
+# Batch all 10 HEAD:<input> lookups into one git cat-file --batch-check fork
+# instead of 10 sequential git rev-parse forks (byte-identical key_material).
+idx=0
+while IFS= read -r oid_line; do
+  input="${inputs[$idx]}"
+  idx=$((idx + 1))
+  case "$oid_line" in
+    *" missing"|*" ambiguous"|"missing"|"") key_material+="missing:$input"$'\n' ;;
+    *) key_material+="$oid_line"$'\n' ;;
+  esac
+done < <(
+  printf 'HEAD:%s\n' "${inputs[@]}" | git -C "$repo_root" cat-file --batch-check='%(objectname)' 2>/dev/null ||
+  printf 'missing\n%.0s' "${inputs[@]}"
+)
 key_material+="$(git -C "$repo_root" diff HEAD -- "${inputs[@]}" 2>/dev/null || true)"
 key_material+="$(git -C "$repo_root" ls-files --others --exclude-standard -- "${inputs[@]}" 2>/dev/null || true)"
-source_key="$(printf '%s' "$key_material" | shasum -a 256 | cut -c1-16)"
+if command -v shasum >/dev/null 2>&1; then sha256() { shasum -a 256; }; else sha256() { sha256sum; }; fi
+source_key="$(printf '%s' "$key_material" | sha256 | cut -c1-16)"
 
 normalize_archs() {
   local raw="${CMUX_NEXT_MOBILE_HOST_ARCHS:-${ARCHS:-}}"
@@ -95,9 +109,19 @@ cache_bin="$cache_dir/cmux-mobile-host"
 copy_output() {
   [[ -n "$output" && "$output" != "$cache_bin" ]] || return 0
   mkdir -p "$(dirname "$output")"
-  cp -f "$cache_bin" "$output"
-  cp -f "$cache_bin.ref" "$output.ref" 2>/dev/null || true
-  chmod 755 "$output"
+  if ! { [[ -f "$output" && -x "$output" && ! -L "$output" ]] && cmp -s "$cache_bin" "$output"; }; then
+    rm -f "$output"
+    cp -c "$cache_bin" "$output" 2>/dev/null || cp -f "$cache_bin" "$output"
+    chmod 755 "$output"
+  fi
+  if [[ -f "$cache_bin.ref" ]]; then
+    if [[ ! -f "$output.ref" || -L "$output.ref" ]] || ! cmp -s "$cache_bin.ref" "$output.ref"; then
+      rm -f "$output.ref"
+      cp -f "$cache_bin.ref" "$output.ref"
+    fi
+  else
+    rm -f "$output.ref"
+  fi
 }
 
 if [[ -x "$cache_bin" ]]; then
@@ -126,11 +150,43 @@ source "$repo_root/scripts/lib/rust-targets.sh"
 # the next build of a warm slot is incremental. Cargo locks it.
 build_root="${CMUX_NEXT_MOBILE_HOST_TARGET_DIR:-$rust_root/target/cmux-mobile-host-app}"
 mkdir -p "$build_root" "$cache_dir"
-slices=()
-for target in "${rust_targets[@]}"; do
+build_mobile_target() {
+  local target="$1" target_dir="$2"
   echo "==> building cmux-mobile-host ($source_key, $target)"
-  (cd "$rust_root" && env "${size_profile[@]}" CARGO_TARGET_DIR="$build_root" cargo build --locked --release --package cmux-mobile-host --bin cmux-mobile-host --target "$target")
-  slice="$build_root/$target/release/cmux-mobile-host"
+  if [[ -f "$repo_root/scripts/cmux-next/lib/rust-cache-env.sh" ]]; then
+    # shellcheck source=lib/rust-cache-env.sh
+    source "$repo_root/scripts/cmux-next/lib/rust-cache-env.sh"
+    cmux_next_rust_cache_env
+  fi
+  mkdir -p "$target_dir"
+  (cd "$rust_root" && env "${size_profile[@]}" CARGO_TARGET_DIR="$target_dir" cargo build --locked --release --package cmux-mobile-host --bin cmux-mobile-host --target "$target")
+}
+
+target_dirs=()
+for target in "${rust_targets[@]}"; do
+  if [[ ${#rust_targets[@]} -gt 1 ]]; then
+    target_dirs+=("$build_root/$target")
+  else
+    target_dirs+=("$build_root")
+  fi
+done
+if [[ ${#rust_targets[@]} -eq 1 ]]; then
+  build_mobile_target "${rust_targets[0]}" "${target_dirs[0]}"
+else
+  build_pids=()
+  for i in "${!rust_targets[@]}"; do
+    build_mobile_target "${rust_targets[$i]}" "${target_dirs[$i]}" &
+    build_pids+=("$!")
+  done
+  build_status=0
+  for pid in "${build_pids[@]}"; do
+    wait "$pid" || build_status=1
+  done
+  (( build_status == 0 )) || exit 1
+fi
+slices=()
+for i in "${!rust_targets[@]}"; do
+  slice="${target_dirs[$i]}/${rust_targets[$i]}/release/cmux-mobile-host"
   [[ -x "$slice" ]] || { echo "error: cargo did not produce $slice" >&2; exit 1; }
   slices+=("$slice")
 done
@@ -140,7 +196,9 @@ rm -f "$staged"
 if [[ ${#slices[@]} -eq 1 ]]; then cp "${slices[0]}" "$staged"; else lipo -create "${slices[@]}" -output "$staged"; fi
 chmod 755 "$staged"
 mv -f "$staged" "$cache_bin"
+bin_sha="$(sha256 < "$cache_bin" | awk '{print $1}')"
+[[ -n "$bin_sha" ]] || { echo "error: failed to compute sha256 for $cache_bin" >&2; exit 1; }
 printf '%s\n' "key=$source_key" "commit=$(git -C "$repo_root" rev-parse HEAD 2>/dev/null || true)" "archs=$archs" \
-  "sha256=$(shasum -a 256 "$cache_bin" | awk '{print $1}')" > "$cache_bin.ref"
+  "sha256=$bin_sha" > "$cache_bin.ref"
 copy_output
 if [[ "$print_path" -eq 1 ]]; then printf '%s\n' "$cache_bin"; else echo "cmux-mobile-host built at $cache_bin"; fi

@@ -201,6 +201,12 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/remote.circuit",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/tailnet/join",
       "params": true,
       "result": true
@@ -1113,6 +1119,42 @@
     },
     {
       "kind": "request",
+      "name": "artifact/create",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "artifact/update",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "artifact/list",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "artifact/get",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "artifact/delete",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "artifact/export",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/history/read",
       "params": true,
       "result": true
@@ -1668,6 +1710,12 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/pick/next",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/queue_remove",
       "params": {
         "$ref": "#/types/QueueRemoveParams"
@@ -1863,6 +1911,12 @@
     {
       "kind": "request",
       "name": "_acpmux/who_else",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/workspace_roster",
       "params": true,
       "result": true
     },
@@ -2763,6 +2817,24 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/accounts/state",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/accounts/models",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/chat/select",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/connections",
       "params": true,
       "result": true
@@ -2938,6 +3010,24 @@
     {
       "kind": "request",
       "name": "_acpmux/schema",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "api.list",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "api.describe",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "api.llms",
       "params": true,
       "result": true
     },
@@ -3508,6 +3598,11 @@
     },
     {
       "kind": "notification",
+      "name": "_acpmux/accounts_changed",
+      "params": true
+    },
+    {
+      "kind": "notification",
       "name": "_acpmux/connections.changed",
       "params": true
     },
@@ -3676,6 +3771,7 @@
         "ifNameTaken": true,
         "inlineParts": true,
         "interrupt": true,
+        "linkWaitMs": true,
         "localAppToken": true,
         "machine": true,
         "mcpServers": true,
@@ -3711,6 +3807,7 @@
         "restricted": true,
         "roles": true,
         "route": true,
+        "routeId": true,
         "senderHarness": true,
         "senderHarnessChecked": true,
         "senderToken": true,
@@ -4507,11 +4604,25 @@
     "CreatedBy": {
       "description": "Who created a session (`hub/created_by.rs`), the shape cmux-tui's\n`workspace.create {created_by}` takes.",
       "properties": {
+        "by": {
+          "description": "For a `script`: the program that ran the create, as this machine's kernel shows the unix\nsocket peer's process chain (`hub/created_by.rs`, named as `sender_program.rs` names a\nsend's): `backup.py`, `rotate.py`. Provenance only, never proof.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "kind": {
           "$ref": "#/types/CreatorKind"
         },
         "session": {
           "description": "The acpmux session whose agent created it; only for `agent`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "via": {
+          "description": "For a `script`: the service-manager job that started it, a launchd label\n(`com.example.backup`) or a systemd unit (`backup.service`).",
           "type": [
             "string",
             "null"
@@ -5201,6 +5312,13 @@
         },
         "requestId": {
           "description": "Persisted retry identity, nonempty and at most 512 UTF-8 bytes; scoped to the source.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "routeId": {
+          "description": "With `live`: target account route for a live account-switch fork across isolated account\nhomes (a named route id, or explicit `null` for the family's built-in CLI login).",
           "type": [
             "string",
             "null"
@@ -7516,8 +7634,11 @@
         "cursor": true,
         "endedWithin": true,
         "limit": true,
+        "order": true,
         "recent": true,
-        "sessionId": true
+        "sessionId": true,
+        "state": true,
+        "summary": true
       },
       "type": "object"
     },
@@ -10275,7 +10396,7 @@
           ]
         },
         "peer": {
-          "description": "`_acpmux/sessions` only (a watch refuses it): only the sessions this acpmux peer owns\n(its name, e.g. `huge-blue`). Empty is no filter.",
+          "description": "`_acpmux/sessions` only (a watch refuses it): only the sessions this acpmux peer owns\n(its name, e.g. `workstation`). Empty is no filter.",
           "type": [
             "string",
             "null"
@@ -10719,7 +10840,8 @@
         "before": true,
         "limit": true,
         "runId": true,
-        "sessionId": true
+        "sessionId": true,
+        "toolUseId": true
       },
       "type": "object"
     },
@@ -11496,8 +11618,12 @@
         "_meta": {
           "$ref": "#/types/RequestMeta"
         },
+        "endsOwner": true,
+        "endsTerminal": true,
         "ifLive": true,
-        "sessionId": true
+        "sessionId": true,
+        "stopsWork": true,
+        "waitWhileLive": true
       },
       "type": "object"
     },

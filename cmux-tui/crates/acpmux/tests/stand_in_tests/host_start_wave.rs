@@ -12,7 +12,6 @@
 //! not wait on a timer is decided only by what the host does.
 #![cfg(unix)]
 
-use crate::daemon_env;
 // This process starts stand-in agent hosts (python3), no agent.
 
 use acpmux::agent_host::link::{self, HostLauncher};
@@ -55,6 +54,7 @@ fn spec(dir: &Path, session: &str) -> SpawnSpec {
         buffer_cap: agent_host::DEFAULT_BUFFER_CAP,
         cwd_pin: None,
         orphan_exit: None,
+        interrupt_servers: Vec::new(),
         prompt_suggestions_managed: None,
         holder: None,
         copilot_scratch: None,

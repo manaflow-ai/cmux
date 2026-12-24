@@ -450,7 +450,7 @@ final class SidebarListView: NSView {
     override func mouseMoved(with event: NSEvent) { pointerEvent(event) }
     override func mouseEntered(with event: NSEvent) { pointerEvent(event) }
     override func mouseExited(with event: NSEvent) {
-        forgetStillPointer()
+        groupNameClick.flush(now: event.timestamp); forgetStillPointer()
         setHovered(nil)
         hoverCards.pointerMoved(to: window.map { $0.convertPoint(toScreen: event.locationInWindow) })
         // Onto the row's hover card: rows hold still until the pointer leaves the card too.
@@ -486,7 +486,8 @@ final class SidebarListView: NSView {
         // The stuck header covers the rows under it (`SidebarListView+StickyHeader`).
         if let stuck = stuckHit(at: point) { return stuck }
         return displayed.hoverRow(at: point, current: hoveredKey, frame: frame(for:),
-                           cornerRadius: Metrics.cornerRadius(nestedIn: SidebarStyle.rowCornerRadius, inset: -Metrics.space1), inset: Metrics.space1)
+                           cornerRadius: Metrics.cornerRadius(nestedIn: SidebarStyle.rowCornerRadius, inset: -Metrics.space1),
+                           inset: Metrics.space1, horizontalInset: SidebarStyle.horizontalInset)
     }
     /// The row a click at `point` acts on: the hovered row when the pointer
     /// hovers one, so a click never lands on a row other than the lit one;

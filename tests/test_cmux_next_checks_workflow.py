@@ -11,9 +11,13 @@ so it can never mask the Swift god-type check.
 """
 from __future__ import annotations
 
+import copy
 import fnmatch
+import functools
 import importlib.util
+import io
 import json
+import multiprocessing
 import os
 import re
 import shlex
@@ -22,6 +26,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -34,14 +39,44 @@ import yaml
 _YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 
-def load_yaml(stream):
-    return yaml.load(stream, Loader=_YAML_LOADER)
+@functools.lru_cache(maxsize=16)
+def _parsed_yaml(text: str):
+    return yaml.load(text, Loader=_YAML_LOADER)
+
+
+def load_yaml(text: str):
+    # A workflow (including inlined step bodies) is read hundreds of times by
+    # independent assertions. Cache by exact content, not path or mtime, and
+    # hand each caller a fresh document so mutations and YAML aliases retain
+    # the same semantics as a new load. Bound memory on tests with variants.
+    return copy.deepcopy(_parsed_yaml(text))
+
+
+class WorkflowYamlCacheTest(unittest.TestCase):
+    def test_same_content_reuses_parse_without_sharing_mutable_objects(self):
+        source = "shared: &a [first]\nsecond: *a\n"
+        _parsed_yaml.cache_clear()
+        try:
+            first = load_yaml(source)
+            self.assertIs(first["shared"], first["second"])
+            first["shared"].append("changed")
+            second = load_yaml(source)
+            self.assertEqual(second["shared"], ["first"])
+            self.assertIs(second["shared"], second["second"])
+            self.assertIsNot(first["shared"], second["shared"])
+            self.assertEqual(_parsed_yaml.cache_info().hits, 1)
+            self.assertEqual(_parsed_yaml.cache_info().misses, 1)
+            self.assertEqual(load_yaml(source.replace("first", "new"))["second"], ["new"])
+            self.assertEqual(_parsed_yaml.cache_info().misses, 2)
+        finally:
+            _parsed_yaml.cache_clear()
 
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 sys.path.insert(0, str(ROOT / "tests"))
 import workflow_jobs  # noqa: E402
+import gh_expressions  # noqa: E402
 # The one sanctioned runs-on variable: the Linux overflow switch tail (`|| [vars.CI_GATE_LINUX ||]
 # vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}`, cmux#75392, cmux#75445). It names a hosted overflow label, never a mini.
 from test_ci_linux_runs_on_no_variable import OVERFLOW_SWITCH as LINUX_OVERFLOW_SWITCH  # noqa: E402
@@ -60,6 +95,14 @@ _process_gone_spec = _git_fixture_importlib.spec_from_file_location("process_gon
 process_gone = _git_fixture_importlib.module_from_spec(_process_gone_spec)
 _process_gone_spec.loader.exec_module(process_gone)
 WORKFLOW = ROOT / ".github/workflows/cmux-next.yml"
+# The push's DEV landing compile, split out of WORKFLOW for its size.
+LANDING_WORKFLOW = WORKFLOW.with_name("cmux-next-dev-landing.yml")
+
+
+def next_jobs() -> dict:
+    """cmux-next.yml's jobs and the landing jobs split out of it."""
+    return {**load_yaml(inline_steps(LANDING_WORKFLOW.read_text(encoding="utf-8")))["jobs"],
+            **load_yaml(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]}
 
 
 def runs_on_text(job: dict) -> str | None:
@@ -148,9 +191,16 @@ GRANT_PICK = ("fromJSON(needs.macos-placement.outputs.grant_runner) ||",
               "fromJSON(needs.macos-placement.outputs.grant_runner)[0] ||")
 
 
+# The base tier's daemon tests ask for a machine by size on attempt 1; the copy leaves that out, so the job's steps still
+# read the shared label (tests/test_ci_owned_job_wait_rescue.py).
+BASE_TIER_GRANT = ("github.event_name == 'workflow_dispatch' && inputs.base_tier == true && github.run_attempt == 1 && "
+                   "fromJSON(format('[\"cmux-{0}-{1}-mac\",\"cmux-size-6c\",\"cmux-mem-20g\"]', "
+                   "github.run_id, github.run_attempt)) || ")
+
+
 def label_copy(runs_on: str) -> str:
     """runs-on as the job's own CMUX_NEXT_RUNNER copy states it."""
-    return runs_on.replace(*DAILY_PICK).replace(*GRANT_PICK)
+    return runs_on.replace(*DAILY_PICK).replace(*GRANT_PICK).replace(BASE_TIER_GRANT, "")
 
 class ChecksJobStructure(unittest.TestCase):
     def split(self) -> tuple[list[dict], list[dict], dict]:
@@ -1017,8 +1067,7 @@ class PathRoutingStructure(unittest.TestCase):
         swift = jobs["swift-test"]
         self.assertNotIn("same-tree-cmux-tui", swift["needs"])
         # Only `path`, which names where the tree would be and never fetches or waits (#26809's broad pass
-        # reads it once so every shard sees the same tree), and a `fetch` that looks once and never waits
-        # (CMUX_TUI_TREE_WAIT_SECONDS=0 in the same step: the CloudBringBack cases, 2026-12-02).
+        # reads it once so every shard sees the same tree), and a future `fetch` must look once and never wait.
         for step in swift["steps"]:
             run = step.get("run", "")
             calls = re.findall(r"pin-cmux-tui\.sh(?:[ \t]+(\S+))?", run)
@@ -1039,8 +1088,6 @@ class PathRoutingStructure(unittest.TestCase):
         self.assertIn("SWIFT_PRIORITY_FILTER", script)
         self.assertIn("--skip", script)
         self.assertIn("priority", script.lower())
-        cloud = next(step for step in swift["steps"] if step.get("name") == "Run CloudBringBack cases in fresh processes")
-        self.assertNotIn("!contains(env.SWIFT_PRIORITY_FILTER, 'CloudBringBackTests')", cloud["if"])
 
     def test_generated_files_are_checked_outside_the_package_tests(self):
         """a925bd9 went red when PRs that skipped swift test landed a stale export."""
@@ -1253,18 +1300,21 @@ class PathRoutingStructure(unittest.TestCase):
             with self.subTest(job=job_id):
                 self.assertIn("github.event_name != 'pull_request'", step["if"])
                 self.assertTrue(step["continue-on-error"])
-                self.assertEqual(step["with"]["app-id"], "${{ vars.CMUX_BOT_APP_ID }}")
+                if "app-id" in step["with"]:
+                    self.assertEqual(step["with"]["app-id"], "${{ vars.CMUX_BOT_APP_ID }}")
+                else:
+                    self.assertEqual(step["with"]["client-id"], "${{ vars.CMUX_BOT_CLIENT_ID }}")
                 self.assertFalse(any(key.startswith("permission-") and value == "write"
                                      for key, value in step["with"].items()))
 
-    def test_push_head_preflight_skips_superseded_macos_jobs(self):
+    def test_push_head_preflight_gates_macos_jobs(self):
         jobs = load_yaml(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]
         preflight = jobs["push-head-preflight"]
         # tip-swift-admission runs first since cmux#73232; the head check is the step with id `head`.
         head = next(step for step in preflight["steps"] if step.get("id") == "head")
         self.assertIn("github.sha", head["env"]["SHA"])
-        self.assertIn("git", head["run"])
-        self.assertIn("ls-remote", head["run"])
+        # A started feat-cmux-next push run finishes (#74900): the step no longer looks up a newer head.
+        self.assertNotIn("ls-remote", head["run"])
         self.assertIn("current", preflight["outputs"])
         for job_id in ("macos-placement", "swift-test", "daemon-test", "generated-files", "release-compile", "cmux-scheme-compile"):
             job = jobs[job_id]
@@ -1449,16 +1499,30 @@ class PathRoutingStructure(unittest.TestCase):
         self.assertNotIn("next-batch", jobs["request-nightly-next"]["if"])
         self.assertNotIn("next-batch", jobs["request-cmux-next-dev-publish"]["if"])
 
-    def test_branch_lookup_uses_git_https_basic_auth_and_a_timeout(self):
+    def test_preflights_look_up_no_newer_head(self):
+        """A feat-cmux-next push run is never superseded by a newer head (#74900, #76246), so neither
+        preflight asks the remote for the branch's head."""
         for filename, job_id, step_id in (("cmux-next.yml", "push-head-preflight", "head"),
                                           ("cmux-tui-artifacts.yml", "tree-preflight", "inspect")):
             document = load_yaml((WORKFLOW.parent / filename).read_text())
             script = preflight_step(document, job_id, step_id)["run"]
             with self.subTest(workflow=filename):
-                self.assertIn("Authorization: Basic", script)
-                self.assertIn("x-access-token:%s", script)
-                self.assertIn("timeout 15 git", script)
-                self.assertNotIn("Authorization: Bearer", script)
+                # cmux-tui-artifacts.yml still uses ls-remote strictly inside the rc/* guard to refuse an RC cut directly at feat-cmux-next tip.
+                checked = re.sub(
+                    r'if \[\[ "\$REF" == refs/heads/rc/\* \]\]; then.*?\n  fi',
+                    "",
+                    script,
+                    flags=re.DOTALL,
+                ) if filename == "cmux-tui-artifacts.yml" else script
+                self.assertNotIn("ls-remote", checked)
+
+    def test_tree_fetch_uses_git_https_basic_auth_and_a_timeout(self):
+        document = load_yaml((WORKFLOW.parent / "cmux-tui-artifacts.yml").read_text())
+        script = preflight_step(document, "tree-preflight", "inspect")["run"]
+        self.assertIn("Authorization: Basic", script)
+        self.assertIn("x-access-token:%s", script)
+        self.assertRegex(script, r"timeout --kill-after=\d+ \"\$1\" bash -c '\n\s+git ")
+        self.assertNotIn("Authorization: Bearer", script)
 
 
 class SwiftCanaryFleetCoverage(unittest.TestCase):
@@ -1697,8 +1761,9 @@ printf '%064d  cmux-tui-aarch64-apple-darwin\\n' 3
     def test_current_push_keeps_native_compile(self):
         self.assertEqual(self.run_preflight()["current"], "true")
 
-    def test_superseded_push_is_not_current(self):
-        self.assertEqual(self.run_preflight(remote="b" * 40)["current"], "false")
+    def test_a_newer_head_does_not_supersede_a_push(self):
+        # Leo: "stop superseding a push just because it is outdated" (#74900).
+        self.assertEqual(self.run_preflight(remote="b" * 40)["current"], "true")
 
     def test_ref_lookup_failure_keeps_current_compile_enabled(self):
         self.assertEqual(self.run_preflight(remote="")["current"], "true")
@@ -1733,10 +1798,10 @@ printf '%064d  cmux-tui-aarch64-apple-darwin\\n' 3
         self.assertEqual(output["run_macos"], "true")
         self.assertEqual(output["superseded"], "false")
 
-    def test_same_tree_superseded_push_skips_complete_tree_build(self):
+    def test_a_newer_head_skips_a_complete_tree_build_without_superseding(self):
         output = self.run_preflight(artifacts=True, remote="b" * 40, published=True)
         self.assertEqual(output["run_macos"], "false")
-        self.assertEqual(output["superseded"], "true")
+        self.assertEqual(output["superseded"], "false")
 
     def test_distinct_tree_superseded_push_keeps_missing_tree_build(self):
         output = self.run_preflight(artifacts=True, remote="b" * 40, remote_tree_key="3" * 40)
@@ -1790,6 +1855,10 @@ def can_run_on_owned_runner(job: dict) -> bool:
     return False
 
 
+# A side checkout of the base's pool-token helper (cmux-infra's tests/test_ci_infra_overlay_steps.py keeps the same set).
+AUXILIARY_CHECKOUTS = {".ci-pool-mint"}
+
+
 class ReusedWorkspaceSubmodules(unittest.TestCase):
     """A reused mini workspace keeps the previous job's submodule checkouts.
 
@@ -1800,6 +1869,28 @@ class ReusedWorkspaceSubmodules(unittest.TestCase):
     """
 
     CHECKOUT_FAILED = "steps.checkout.outcome == 'failure'"
+    # RFD 0284: the reset script is scripts/ci, so cmux-infra's ci-stable copy is laid over the checkout first
+    # (.github/actions/ci-infra-lay). The lay only writes into scripts/ci and touches no submodule.
+    LAY = "Lay ci-stable scripts/ci (RFD 0284)"
+
+    def is_lay(self, step: dict) -> bool:
+        # The artifact download, or .github/actions/ci-infra-lay laying ci-stable in the job itself (RFD 0284).
+        return (step.get("name") == self.LAY
+                and (str(step.get("uses", "")).startswith("actions/download-artifact@")
+                     or step.get("uses") == "./.github/actions/ci-infra-lay")
+                and (step.get("with") or {}).get("path") == "scripts/ci")
+
+    def is_clean_before_lay(self, step: dict) -> bool:
+        """`git clean -ffd` alone: it drops untracked leftovers before the lay and touches no submodule."""
+        return str(step.get("run", "")).strip() == "git clean -ffd"
+
+    def is_side_checkout(self, step: dict) -> bool:
+        """A sparse checkout of a few files into its own directory (the CI pool mint's .ci-pool-mint, #81195) is a
+        separate repository: it never moves the workspace's superproject or its submodules, so no reset follows it."""
+        with_ = step.get("with") or {}
+        path = str(with_.get("path") or "").strip().strip("/")
+        return (path not in ("", ".") and bool(str(with_.get("sparse-checkout") or "").strip())
+                and "submodules" not in with_)
 
     def on_failed_checkout(self, step: dict) -> bool:
         """A step of the failed checkout's retry: its condition is the failure, or the failure and more
@@ -1808,7 +1899,7 @@ class ReusedWorkspaceSubmodules(unittest.TestCase):
         return condition == self.CHECKOUT_FAILED or condition.startswith("${{ " + self.CHECKOUT_FAILED + " && ")
 
     def test_every_submodule_free_checkout_on_an_owned_runner_resets_submodules(self):
-        jobs = load_yaml(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]
+        jobs = next_jobs()
         checked = []
         for job_id, job in jobs.items():
             if not can_run_on_owned_runner(job):
@@ -1819,14 +1910,25 @@ class ReusedWorkspaceSubmodules(unittest.TestCase):
                     continue
                 if str(step.get("with", {}).get("submodules", False)).lower() in ("true", "recursive"):
                     continue
+                # The CI pool token helper (cmux#81195) is a sparse checkout of three scripts into its own directory,
+                # not the workspace root: it holds no submodule, so no reset follows it
+                # (tests/test_ci_infra_overlay_steps.py AUXILIARY_CHECKOUTS).
+                if str((step.get("with") or {}).get("path", "")).rstrip("/") in AUXILIARY_CHECKOUTS:
+                    continue
                 # A failed checkout's retry pair (tests/test_cmux_next_checkout_retry.py)
                 # sits between the checkout and the reset, which follows either way.
-                if self.on_failed_checkout(step):
+                if self.on_failed_checkout(step) or self.is_side_checkout(step):
                     continue
                 checked.append(job_id)
                 with self.subTest(job=job_id):
                     after = index + 1
                     while after < len(job_steps) and self.on_failed_checkout(job_steps[after]):
+                        after += 1
+                    # A workspace clean goes before the lay, never after it (tests/test_ci_overlay_not_cleaned.py).
+                    if (after + 1 < len(job_steps) and self.is_clean_before_lay(job_steps[after])
+                            and self.is_lay(job_steps[after + 1])):
+                        after += 1
+                    if after < len(job_steps) and self.is_lay(job_steps[after]):
                         after += 1
                     following = job_steps[after] if after < len(job_steps) else {}
                     self.assertIn(RESET_STALE_SUBMODULES, following.get("run", ""),
@@ -1862,7 +1964,7 @@ class SupersededCommitIsNotRed(unittest.TestCase):
     """
 
     def jobs(self) -> dict:
-        return load_yaml(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]
+        return next_jobs()
 
     def test_every_tree_fetching_job_runs_only_on_a_ready_tree(self):
         fetching = {
@@ -1879,21 +1981,6 @@ class SupersededCommitIsNotRed(unittest.TestCase):
                 condition = " ".join(job["if"].split())
                 self.assertIn("needs.path_route.outputs.tree_state == 'ready'", condition)
                 self.assertIn("path_route", job["needs"])
-
-    def test_a_job_that_only_looks_once_for_the_tree_gives_no_verdict_on_a_miss(self):
-        # swift-test needs no tree to run: its CloudBringBack cases look once for it, and a miss (a superseded
-        # commit's tree is never published) is no verdict in a step of its own, never a red on the code
-        # (docs/ci/cmux-next-workflow-notes/2026-12-02-cloud-bring-back-no-verdict.md).
-        looking = [(name, index) for name, job in self.jobs().items()
-                   for index, step in enumerate(job.get("steps", []))
-                   if "pin-cmux-tui.sh fetch" in step.get("run", "") and looks_once(step)]
-        self.assertEqual([name for name, _ in looking], ["swift-test"])
-        steps = self.jobs()["swift-test"]["steps"]
-        after = steps[looking[0][1] + 1]
-        self.assertEqual(after["name"], "CloudBringBack cases gave no verdict")
-        self.assertIn("required tests did not run", (ROOT / "scripts/ci/cmux-next-steps/swift-test-cloud-bring-back.sh").read_text())
-
-
 
 class SameTreeIsAnEvent(unittest.TestCase):
     """No runner waits for the same-tree cmux-tui.
@@ -1923,7 +2010,10 @@ class SameTreeIsAnEvent(unittest.TestCase):
         self.assertIn("tree_state", route["outputs"])
         runs = " ".join(step.get("run", "") for step in route["steps"])
         self.assertIn("pin-cmux-tui.sh probe", runs)
-        uploads = [step for step in route["steps"] if "upload-artifact" in str(step.get("uses", ""))]
+        uploads = [
+            step for step in route["steps"]
+            if "upload-artifact" in str(step.get("uses", ""))
+        ]
         self.assertEqual(len(uploads), 1)
         self.assertTrue(uploads[0]["with"]["name"].startswith("cmux-next-tree-wait-"))
         # This job executes checked-out PR scripts, so it can inspect but never
@@ -2077,7 +2167,7 @@ class FastTierBuildsLibghosttyVt(unittest.TestCase):
 
     @staticmethod
     def tier_run(job: dict) -> str:
-        return next(step["run"] for step in job["steps"] if "scripts/cmux-next/fast-tier.py" in step.get("run", ""))
+        return next(step["run"] for step in job["steps"] if "python3 -I scripts/cmux-next/fast-tier.py" in step.get("run", ""))
 
     def test_the_cargo_job_can_build_cmux_tui_core(self):
         """cmux-tui-core's ghostty-vt-sys builds libghostty-vt from the ghostty-next gitlink with
@@ -2225,7 +2315,7 @@ class MacFastTierFollowsTheRoute(unittest.TestCase):
 
     def setUp(self):
         sys.path.insert(0, str(ROOT / "tests"))
-        from test_seed_derived_data import evaluate
+        from gha_expr_eval import evaluate
         self.evaluate = evaluate
         self.jobs = load_yaml(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]
 
@@ -2489,7 +2579,7 @@ class JobsReuseAPassOnTheSameInputs(unittest.TestCase):
         for name in ("Record this pass for the same inputs", "Save the pass"):
             with self.subTest(step=name):
                 step = steps[index_of(steps, lambda s, n=name: s.get("name") == n)]
-                self.assertIn("(!startsWith(env.CMUX_NEXT_RUNNER, 'glaeda-') || steps.cef.outputs.dir != '')", step["if"])
+                self.assertIn("(!(startsWith(env.CMUX_NEXT_RUNNER, 'glaeda-') || startsWith(env.CMUX_NEXT_RUNNER, 'mac-') || startsWith(env.CMUX_NEXT_RUNNER, 'cmux-mac')) || steps.cef.outputs.dir != '')", step["if"])
 
     def test_a_hit_skips_every_step_that_builds_or_tests(self):
         for job in self.JOBS:
@@ -2629,7 +2719,7 @@ class JobsReuseAPassOnTheSameInputs(unittest.TestCase):
         # The Mac pool: owned minis, Blacksmith and hosted Macs differ in Reduce Motion/Transparency.
         pool = next(line for line in self.steps("fast-tier")[index_of(
             self.steps("fast-tier"), lambda s: s.get("id") == "reuse-key")]["run"].splitlines() if '"pool=' in line)
-        for needle in ("'-glaeda'", "'blacksmith-'", "'github-hosted'"):
+        for needle in ("'self-hosted'", "'blacksmith-'", "'github-hosted'"):
             self.assertIn(needle, pool)
 
 
@@ -2664,7 +2754,7 @@ class GuiJobsStartFromTheSeed(unittest.TestCase):
                 self.assertLess(restore, replay, names)
                 self.assertLess(replay, build, names)
                 key_id, restore_id = steps[key]["id"], steps[restore]["id"]
-                self.assertIn("!contains(runner.name, '-glaeda')", steps[key]["if"], "owned Macs keep their own build")
+                self.assertIn("!(runner.environment == 'self-hosted' && !startsWith(runner.name, 'blacksmith-'))", steps[key]["if"], "owned Macs keep their own build")
                 if REUSE_GUARD in steps[link].get("if", ""):
                     self.assertIn(REUSE_GUARD, steps[key]["if"])
                 cache = steps[restore]
@@ -2711,7 +2801,7 @@ class FastTierStartsWarm(unittest.TestCase):
                 self.assertEqual(restore["with"]["backend"], "r2")
                 self.assertEqual(restore.get("env", {}).get("CI_CACHE_R2_PUBLIC_URL"), NEXT_PUBLIC_URL)
                 self.assertIs(restore.get("continue-on-error"), True)
-        self.assertIn("!contains(runner.name, '-glaeda')", key_step.get("if", ""))
+        self.assertIn("!(runner.environment == 'self-hosted' && !startsWith(runner.name, 'blacksmith-'))", key_step.get("if", ""))
         # Only the pass record (JobsReuseAPassOnTheSameInputs) is saved, never a build.
         self.assertEqual([s.get("name") for s in steps if is_cache_save(s)], [])
         self.assertEqual(workflow_jobs.secret_names(job), set())
@@ -2781,7 +2871,9 @@ class FastTierStartsWarm(unittest.TestCase):
         # One lane per pool, not one for the workflow: seed run 39396578253 sat queued on
         # blacksmith-12vcpu-macos-26 from 08:53 to past 20:50 on 2026-10-20 while holding the
         # workflow's group, so the next 299 pushes' seeds were cancelled pending and none landed.
-        self.assertNotIn("concurrency", seed, "a stalled pool never holds another pool's seed")
+        if "concurrency" in seed:
+            self.assertFalse(seed["concurrency"].get("cancel-in-progress", True),
+                             "coalescing push concurrency never cancels a running seed")
         lane = seed["jobs"]["seed"]["concurrency"]
         self.assertIn("matrix.pool", lane["group"])
         self.assertFalse(lane.get("cancel-in-progress", True),
@@ -3152,7 +3244,9 @@ FAST_TIER_REPORT_CLAUSE = (
     "&& needs.fast-tier-mac-fleet.outputs.verdict != 'queued' || "
     "contains(fromJSON('[\"success\",\"failure\",\"cancelled\"]'), needs.fast-tier-fleet.result) "
     "&& needs.fast-tier-fleet.outputs.verdict != 'queued' && needs.fast-tier-fleet.outputs.verdict != 'unavailable') "
-    "&& 'cmux-linux' || "
+    # cmux#80765 rung this report-only Linux arm: attempt 1 stays on cmux-linux, a re-run spills to Namespace
+    # (cmux#80361). The fast tier holds no secret off main, so the spill is allowed (tests/test_ci_owned_linux_spill.py).
+    "&& (github.run_attempt == 1 && 'cmux-linux' || 'nscloud-ubuntu-24.04-amd64-4x16') || "
     "(needs.fast-tier-mac-fleet.outputs.verdict || needs.fast-tier-fleet.outputs.verdict) == 'queued' && vars.CI_PR_POOL_OWNED == '1' && format('cmux-{0}-{1}-mac', github.run_id, github.run_attempt) || "
     "(needs.fast-tier-mac-fleet.outputs.verdict || needs.fast-tier-fleet.outputs.verdict) == 'queued' && "
     "(vars.CI_SIDE_LANE_RUNNER || fromJSON(vars.RUNNER_POOLS).macos_26) || "
@@ -3279,7 +3373,7 @@ class GeneratedFilesRunner(unittest.TestCase):
         self.assertEqual(evaluate(one_runs_on(job), context), "glaeda-session-std-xcode-26.6")
         context["github.event_name"] = "pull_request"
         context["github.event.pull_request.head.repo.full_name"] = "manaflow-ai/cmux"
-        self.assertEqual(evaluate(one_runs_on(job), context), "glaeda-side-std-xcode-26.6")
+        self.assertEqual(evaluate(one_runs_on(job), context), "mac-std")
         context["github.event.pull_request.head.repo.full_name"] = "outside/cmux"
         self.assertEqual(evaluate(one_runs_on(job), context), "macos-26")
         context["github.repository_owner"] = "outside"
@@ -3312,15 +3406,19 @@ class ChecksAndRouterTakeOneLabel(unittest.TestCase):
                 self.assertNotIn("vars.", LINUX_OVERFLOW_SWITCH.sub("|| 'cmux-linux' }}", runs_on))
                 self.assertNotIn("needs.", runs_on)
                 # Switch on: an own run takes the overflow label; a fork never reads it.
-                # path_route is frozen-label (it holds a secret that must not reach a vendor runner): it reads no variable.
+                # path_route runs GitHub-hosted ubuntu-24.04 on pull_request (like pr-router.yml in #80333) so PRs
+                # never queue behind the shared cmux-linux pool, and keeps cmux-linux on non-PR events; it reads no
+                # vendor overflow variable.
+                own = "cmux-linux"
+                pr_own = "ubuntu-24.04" if name == "path_route" else own
                 switched = {"vars.CI_OVERFLOW_LINUX": "overflow-linux"}
-                want = "cmux-linux" if name == "path_route" else "overflow-linux"
+                want = pr_own if name == "path_route" else "overflow-linux"
                 self.assertEqual(evaluate(runs_on, self.context(**switched)), want)
                 self.assertEqual(evaluate(runs_on, self.context(**switched, **{"github.repository_owner": "someone"})),
                                  "ubuntu-24.04")
                 for attempt in (1, 2, 3):
-                    self.assertEqual(evaluate(runs_on, self.context(**{"github.run_attempt": attempt})), "cmux-linux")
-                self.assertEqual(evaluate(runs_on, self.context(**{"github.event_name": "push"})), "cmux-linux")
+                    self.assertEqual(evaluate(runs_on, self.context(**{"github.run_attempt": attempt})), pr_own)
+                self.assertEqual(evaluate(runs_on, self.context(**{"github.event_name": "push"})), own)
                 self.assertEqual(evaluate(runs_on, self.context(**{"github.repository_owner": "someone"})),
                                  "ubuntu-24.04")
                 fork_pr = self.context(**{"github.event.pull_request.head.repo.full_name": "someone/cmux"})
@@ -3864,6 +3962,36 @@ class SameRepositoryPullRequestsRunTheirTiers(unittest.TestCase):
         same_tree["inputs.same_tree_origin"] = "push"
         self.assertFalse(evaluate(self.jobs()["daemon-test"]["if"], same_tree))
 
+    def test_pr_rescue_dispatch_requires_pull_request_same_tree_origin(self):
+        outputs = self.jobs()["macos-placement"]["outputs"]
+
+        def context(origin: str) -> dict:
+            values = self.context("workflow_dispatch", ref="refs/heads/topic",
+                                  same_tree_sha="a" * 40, same_tree_state="ready",
+                                  same_tree_tiers="daemon", same_tree_origin=origin)
+            values.update({
+                "github.run_attempt": 2,
+                "github.triggering_actor": "github-actions[bot]",
+                "vars.CI_BLACKSMITH_MACOS": "pr-rescue",
+                "vars.RUNNER_POOLS": json.dumps({"macos_26_large": "large", "macos_26": "small"}),
+                "env.CMUX_NEXT_PULL_DISPATCH": "true",
+                "steps.place.outputs.blacksmith_12_jobs": " daemon-test ",
+                "steps.place.outputs.blacksmith_6_jobs": "",
+                "steps.place.outputs.retry_jobs": "",
+                "steps.place.outputs.owned_jobs": "",
+            })
+            return values
+
+        for origin, expected_12, expected_6, expected_daemon in (
+            ("", "", "", ""),
+            ("pull_request", "large", "small", "large"),
+        ):
+            with self.subTest(origin=origin):
+                values = context(origin)
+                self.assertEqual(evaluate(outputs["rescue_runner_12"], values), expected_12)
+                self.assertEqual(evaluate(outputs["rescue_runner_6"], values), expected_6)
+                self.assertEqual(evaluate(outputs["daemon_rescue_runner"], values), expected_daemon)
+
     def test_web_bundles_run_only_for_a_tier_that_restores_them(self):
         only_fast = self.context()
         for tier in ("swift", "daemon", "generated"):
@@ -4024,7 +4152,6 @@ class HeavyMacCompilesBehindFullCi(unittest.TestCase):
             # The build fleet compiled the PR's head (app-compile-fleet), so no Mac Release compile is needed.
             "needs.app-compile-fleet.outputs.verdict": fleet,
             # The cheap gate (note-cheap-gate): Linux cargo is not red.
-            "needs.fast-tier-cargo.result": "success",
             # The shared web producer completed before the scheme consumer.
             "needs.web-bundles.result": "success",
             "needs.release-compile-fast.result": "skipped",
@@ -4183,7 +4310,6 @@ class BuildFleetGatewayJobsFallBack(unittest.TestCase):
             # The router succeeded: on a pull request its `!= 'false'` reads need that (#58306).
             "needs.path_route.result": "success",
             # The PR's live labels as path_route hands them (note-97, #57329): none.
-            "needs.path_route.outputs.labels": ",,",
             # The cheap gate (note-cheap-gate, #58899): Linux cargo is not red.
             "needs.fast-tier-cargo.result": "success",
             "needs.path_route.outputs.native": "true", "needs.path_route.outputs.swift_canary": "true",
@@ -4275,7 +4401,6 @@ class PullRequestCompileOnTheBuildFleet(unittest.TestCase):
             "github.repository_owner": "manaflow-ai", "vars.CI_COMPILE_CHECK_GATEWAY": gateway,
             "needs.path_route.outputs.native": native, "needs.push-head-preflight.outputs.current": "true",
             # The router succeeded: on a pull request its `!= 'false'` reads need that (#58306).
-            "needs.path_route.result": "success",
             "needs.fast-tier-cargo.result": "success",
             # The router ran: the job checks its result (#56987).
             "needs.path_route.result": "success",
@@ -4304,7 +4429,7 @@ class PullRequestCompileOnTheBuildFleet(unittest.TestCase):
         and the tip check's Release compile, so neither this job nor its placement runs, and release-compile does
         not start in its place (Leo, 2026-11-25: "maintaining a partial semblance of checks. and we can infrequenrly
         have fuller checks.")."""
-        jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        jobs = load_yaml(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
         context = {**self.context(), "needs.path_route.outputs.mac_release": "false",
                    "needs.path_route.outputs.macos": "true", "vars.CI_PR_POOL_OWNED": "1",
                    "needs.app-compile-placement.outputs.gateway_attempt": "1",
@@ -4348,7 +4473,7 @@ class PullRequestCompileOnTheBuildFleet(unittest.TestCase):
         self.assertNotIn("gateway_runner", job["if"])
 
     def test_both_placements_run_for_a_landing_pr_regardless_of_cargo(self):
-        jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        jobs = load_yaml(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
         context = {
             **self.context(labels=("ready-to-land",)),
             "github.event.pull_request.base.ref": "feat-cmux-next",
@@ -4473,7 +4598,8 @@ sys.exit({reader_exit})
         self.assertNotIn("tip check's SwiftPM Release", step["run"])
         checkout = next(s for s in job["steps"] if s.get("uses", "").startswith("actions/checkout@"))
         self.assertEqual(checkout["with"]["ref"], "${{ github.event.pull_request.base.sha }}")
-        self.assertEqual(checkout["with"]["sparse-checkout"], "scripts/ci")
+        # scripts/ci, and the action that lays ci-stable over it when the job lays it itself (RFD 0284).
+        self.assertIn(checkout["with"]["sparse-checkout"].split(), (["scripts/ci"], ["scripts/ci", ".github/actions/ci-infra-lay"]))
 
     def test_a_fleet_compile_failure_is_the_prs_red(self):
         result, output, _, _ = self.run_check("fail")
@@ -4648,11 +4774,23 @@ class GatewayRunsOnlyTheFleetClient(unittest.TestCase):
                 "elif", "else", "fi", "while", "do", "done", "for", "in", "true", "false", "!", "[[", "{", "}",
                 "test", "shift", "break", "continue", ":", "case"}
 
-    # No picker (2026-12-05-fast-tier-grant-label.md): the frozen mac-gateway label, which the controller places.
-    CLIENT_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }}"
+    # No picker (2026-12-05-fast-tier-grant-label.md): one frozen label; #78954 moved the thin client from the
+    # mac-gateway label to the RFD 0030 packed controller slot (cmux-ctl-linux-x64), in an ubuntu container.
+    # A fork pull request leads with a GitHub-hosted label: it never reaches a host we own (fork-reach guard).
+    CLIENT_RUNS_ON = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04'"
+                      " || github.event_name == 'pull_request'"
+                      " && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04'"
+                      " || 'cmux-ctl-linux-x64' }}")
+    CLIENT_LABEL = "cmux-ctl-linux-x64"
+    CLIENT_CONTAINER = "ubuntu:24.04"
+    # The packed slot reaches the controller as the host, which refuses a tailnet submit; fleet_client retries by the
+    # run's OIDC token on the public route (#78954), so id-token: write is the one grant beyond reading contents.
+    CLIENT_PERMISSIONS = ({}, {"contents": "read"}, {"contents": "read", "id-token": "write"})
     # The steps a client job may take before its client: a credential-less sparse checkout of the fleet-client
-    # action, the stale-submodule reset and the action itself (it exports CMUX_CI_CLIENT).
-    SETUP_USES = ("actions/checkout", "./.github/actions/fleet-client")
+    # action, the RFD 0284 lay of ci-stable scripts/ci (.github/actions/ci-infra-lay: no token input), the
+    # stale-submodule reset and the action itself (it exports CMUX_CI_CLIENT).
+    SETUP_USES = ("actions/checkout", "./.github/actions/ci-infra-lay", "./.github/actions/fleet-client")
+    INLINE_LAY_WITH = {"path": "scripts/ci"}  # .github/actions/ci-infra-lay: ci-stable itself, no token input
     SETUP_RUNS = ("scripts/ci/reset-stale-submodules.sh",)
 
     def jobs(self) -> dict:
@@ -4662,7 +4800,7 @@ class GatewayRunsOnlyTheFleetClient(unittest.TestCase):
         """Jobs that stand in on the gateway when the fleet's Linux read of a tier gave no verdict."""
         return {name: job for name, job in self.jobs().items()
                 if (route_text := runs_on_text(job)) is None
-                or ("mac-gateway" in route_text
+                or (self.CLIENT_LABEL in route_text
                     and re.search(r"needs\.[\w-]+-fleet\.outputs\.verdict == 'unavailable'", str(job.get("if", ""))))}
 
     def client_step(self) -> dict:
@@ -4686,8 +4824,9 @@ class GatewayRunsOnlyTheFleetClient(unittest.TestCase):
             with self.subTest(job=name):
                 self.assertEqual(workflow_jobs.runs_on_cells(job), [self.CLIENT_RUNS_ON])
                 # The Linux waiter's sparse checkout of the fleet-client action reads contents (#67656): no write, no secret.
-                self.assertIn(job.get("permissions"), ({}, {"contents": "read"}), "no write token on the gateway")
-                for key in ("container", "services", "environment", "uses", "secrets", "env", "defaults"):
+                self.assertIn(job.get("permissions"), self.CLIENT_PERMISSIONS, "no write token on the gateway")
+                self.assertEqual(job.get("container"), self.CLIENT_CONTAINER, "only the packed slot's bare container")
+                for key in ("services", "environment", "uses", "secrets", "env", "defaults"):
                     self.assertNotIn(key, job, f"a client job has no {key}")
                 text = yaml.safe_dump(job)
                 self.assertEqual(workflow_jobs.secret_names(job), set())
@@ -4697,6 +4836,9 @@ class GatewayRunsOnlyTheFleetClient(unittest.TestCase):
                         self.assertIn(step["uses"].split("@")[0], self.SETUP_USES)
                         if step["uses"].startswith("actions/checkout"):
                             self.assertIs(step["with"]["persist-credentials"], False)
+                        if step["uses"] == "./.github/actions/ci-infra-lay":
+                            self.assertEqual(step.get("name"), "Lay ci-stable scripts/ci (RFD 0284)")
+                            self.assertEqual(step.get("with"), self.INLINE_LAY_WITH, "only ci-stable scripts/ci, no token")
                         continue
                     if step.get("run") in self.SETUP_RUNS:
                         continue
@@ -4787,11 +4929,14 @@ esac
                 fake = root / "python3"
                 fake.write_text('#!/bin/bash\nprintf "%s\\n" "$@" > "$ARGS_FILE"\n')
                 fake.chmod(0o755)
-                script = re.sub(r"\$\{\{.*?\}\}", tmp, step["run"])
+                script = gh_expressions.EXPRESSION.sub(tmp, step["run"])
                 env = git_fixture_env.fixture_env({"PATH": tmp, "RUNNER_TEMP": tmp,
                       "ARGS_FILE": str(root / "args"), "FFI_REPIN": repin})
-                subprocess.run(["/bin/bash", "-eu", "-c", script], env=env, check=True,
-                               capture_output=True, text=True, timeout=10)
+                # The fleet's Linux check can execute the same script with the pinned Bash 3.2 build.
+                shell = os.environ.get("CMUX_PARSE_BASH", "/bin/bash")
+                result = subprocess.run([shell, "-eu", "-c", script], env=env,
+                                        capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 0, result.stderr)
                 args = (root / "args").read_text().splitlines()
                 self.assertEqual("--only" in args, repin == "true")
                 if repin == "true":
@@ -4864,14 +5009,14 @@ esac
 
     def test_the_client_runs_on_the_gateway_only_when_the_linux_read_gave_no_verdict(self):
         # 2026-12-05-fast-tier-grant-label.md: no picker reads the gateway (fast-tier-rerun-placement is gone); the
-        # job asks for the frozen mac-gateway label and the controller places it, on every attempt alike.
+        # job asks for one frozen label (the packed controller slot since #78954), on every attempt alike.
         job = self.jobs()["fast-tier-mac-fleet"]
         self.assertEqual(job["needs"], ["fast-tier-fleet", "path_route"])
         for attempt in (1, 2, 3):
             context = {**self.context(event="push", attempt=attempt), "needs.fast-tier-fleet.outputs.verdict": "unavailable"}
             with self.subTest(attempt=attempt):
                 self.assertTrue(evaluate(job["if"], context))
-                self.assertEqual(evaluate(one_runs_on(job), context), "mac-gateway")
+                self.assertEqual(evaluate(one_runs_on(job), context), self.CLIENT_LABEL)
         unavailable = {**self.context(event="push"), "needs.fast-tier-fleet.outputs.verdict": "unavailable"}
         self.assertEqual(evaluate(one_runs_on(job), {**unavailable, "github.repository_owner": "someone"}), "ubuntu-24.04")
         for why, context in (("a pass", {**unavailable, "needs.fast-tier-fleet.outputs.verdict": "pass"}),
@@ -4953,6 +5098,7 @@ esac
         text = text.replace("env.CMUX_FAST_TIER_FLEET", "'report'")
         text = re.sub(r"\bsteps\.[\w-]+\.outputs\.[\w-]+", "''", text)
         text = re.sub(r"\bsteps\.[\w-]+\.outcome", "'skipped'", text)
+        text = text.replace("runner.environment", "'self-hosted'")
         text = text.replace("runner.name", repr(runner))
         text = text.replace("success()", "true").replace("failure()", "False")
         self.assertNotRegex(text, r"\b(env|steps|runner|job|matrix)\.", "a context this check does not model")
@@ -5274,5 +5420,163 @@ class NetemJobsAskForTheNetemCap(unittest.TestCase):
         self.assertFalse(self.needs_netem("sudo tc qdisc add dev eth0 root netem loss 1% || true"))
 
 
+_HEAVY_CLASS_PRIORITY = {
+    "FastTierCargoRoute": 1,
+    "ChecksBringNodeAndTimeoutToAMini": 2,
+    "MacFastTierFollowsTheRoute": 3,
+    "PushPreflightBehavior": 4,
+    "ReleaseCompileOnCmuxNextSwiftPullRequests": 5,
+    "GodfilePullRequestScope": 6,
+    "ScriptTestsAreListed": 7,
+    "AppFfiPinStepJudgesWithTheBaseCopy": 8,
+    "FastTierStartsWarm": 9,
+    "PullRequestCompileOnTheBuildFleet": 10,
+    "PathRoutingStructure": 11,
+    "JobsReuseAPassOnTheSameInputs": 12,
+    "GodfileScopes": 13,
+}
+# Classes with expensive setUpClass fixtures stay grouped as one work item so setUpClass runs once.
+_CLASS_LEVEL_CLASSES = frozenset(("GodfileScopes",))
+
+
+def _available_cpus() -> int:
+    if hasattr(os, "sched_getaffinity"):
+        try:
+            n = len(os.sched_getaffinity(0))
+            if n > 0:
+                return n
+        except OSError:
+            pass
+    return os.cpu_count() or 1
+
+
+def _run_checks_workflow_work_item(item: tuple[str, str | None]):
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    loader = unittest.defaultTestLoader
+    if method_name is None:
+        names = loader.getTestCaseNames(cls)
+        suite = unittest.TestSuite([cls(n) for n in names])
+    else:
+        suite = unittest.TestSuite([cls(method_name)])
+    stream = io.StringIO()
+    runner = unittest.TextTestRunner(stream=stream, verbosity=0)
+    result = runner.run(suite)
+    failures = [(result.getDescription(test), err) for test, err in result.failures]
+    errors = [(result.getDescription(test), err) for test, err in result.errors]
+    return (
+        result.testsRun,
+        failures,
+        errors,
+        len(result.skipped),
+        len(result.expectedFailures),
+        len(result.unexpectedSuccesses),
+    )
+
+
+def _run_parallel_main() -> int:
+    t0 = time.perf_counter()
+    workers = min(_available_cpus(), 8)
+    # Warm cached YAML parse of the main workflow once before fork so workers inherit it copy-on-write.
+    if WORKFLOW.is_file():
+        try:
+            _parsed_yaml(WORKFLOW.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+
+    mod = sys.modules[__name__]
+    loader = unittest.defaultTestLoader
+    items: list[tuple[int, str, str | None]] = []
+    for name in dir(mod):
+        obj = getattr(mod, name)
+        if (
+            isinstance(obj, type)
+            and issubclass(obj, unittest.TestCase)
+            and obj is not unittest.TestCase
+            and obj.__module__ == __name__
+        ):
+            methods = loader.getTestCaseNames(obj)
+            if not methods:
+                continue
+            prio = _HEAVY_CLASS_PRIORITY.get(obj.__name__, 50)
+            if obj.__name__ in _CLASS_LEVEL_CLASSES:
+                items.append((prio, obj.__name__, None))
+            else:
+                for method in methods:
+                    items.append((prio, obj.__name__, method))
+
+    items.sort(key=lambda t: (t[0], t[1], t[2] or ""))
+    work = [(cls_name, method) for _, cls_name, method in items]
+
+    total_run = 0
+    all_failures: list[tuple[str, str]] = []
+    all_errors: list[tuple[str, str]] = []
+    total_skipped = 0
+    total_xfail = 0
+    total_xpass = 0
+
+    ctx = multiprocessing.get_context("fork")
+    pool = ctx.Pool(processes=workers)
+    try:
+        for ran, fails, errs, sk, xf, xp in pool.imap_unordered(_run_checks_workflow_work_item, work, chunksize=1):
+            total_run += ran
+            all_failures.extend(fails)
+            all_errors.extend(errs)
+            total_skipped += sk
+            total_xfail += xf
+            total_xpass += xp
+    finally:
+        pool.close()
+        pool.join()
+
+    elapsed = time.perf_counter() - t0
+    out = sys.stderr
+    for desc, err in sorted(all_errors, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"ERROR: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    for desc, err in sorted(all_failures, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"FAIL: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    out.write("-" * 70 + "\n")
+    out.write(f"Ran {total_run} test{'' if total_run == 1 else 's'} in {elapsed:.3f}s\n\n")
+    infos = []
+    ok = not all_failures and not all_errors and not total_xpass
+    if not ok:
+        out.write("FAILED")
+        if all_failures:
+            infos.append(f"failures={len(all_failures)}")
+        if all_errors:
+            infos.append(f"errors={len(all_errors)}")
+    else:
+        out.write("OK")
+    if total_skipped:
+        infos.append(f"skipped={total_skipped}")
+    if total_xfail:
+        infos.append(f"expected failures={total_xfail}")
+    if total_xpass:
+        infos.append(f"unexpected successes={total_xpass}")
+    if infos:
+        out.write(f" ({', '.join(infos)})")
+    out.write("\n")
+    out.flush()
+    return 0 if ok else 1
+
+
 if __name__ == "__main__":
+    if (
+        len(sys.argv) == 1
+        and os.environ.get("TEST_CHECKS_WORKFLOW_SERIAL") != "1"
+        and _available_cpus() > 1
+        and len(threading.enumerate()) == 1
+        and hasattr(os, "fork")
+    ):
+        sys.exit(_run_parallel_main())
     unittest.main()
