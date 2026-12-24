@@ -98,4 +98,137 @@ struct UpdateIdleGateFactsTests {
         #expect(census.idleFactsKnown)
         #expect(census.inTurn == 0 && census.drafts == 0 && census.workingBelow == 0)
     }
+
+    private nonisolated static func holdingDrafts(_ count: Int = 1) -> AcpmuxSessionCensus {
+        var census = AcpmuxSessionCensus(live: 1)
+        census.drafts = count
+        census.idleFactsKnown = true
+        return census
+    }
+
+    /// When the connected `_acpmux/watch` push stream supplies a live census, UpdateAgentActivity
+    /// serves it directly and never opens fallback `_acpmux/sessions` polls across 60 ticks/min.
+    @Test func liveWatchCensusEliminatesFallbackPolling() async {
+        let clock = Clock()
+        let reads = Counter()
+        var live: AcpmuxSessionCensus? = Self.holdingDrafts(3)
+        let activity = UpdateAgentActivity(
+            environment: Self.environment(),
+            clock: { clock.now },
+            liveCensus: { _ in live },
+            readCensus: { _ in
+                reads.increment()
+                return Self.holdingDrafts(3)
+            }
+        )
+        for _ in 0..<60 {
+            let blockers = activity.applying(to: .empty)
+            #expect(!blockers.daemonStateUnavailable)
+            #expect(activity.census?.drafts == 3)
+            clock.now += .seconds(1)
+        }
+        await Task.yield()
+        #expect(reads.count == 0, "live push census must never poll _acpmux/sessions")
+
+        // When the watch drops, fallback polling takes over cleanly.
+        live = nil
+        let blockers = activity.applying(to: .empty)
+        #expect(blockers.daemonStateUnavailable)
+        for _ in 0..<50 where reads.count == 0 { await Task.yield() }
+        #expect(reads.count == 1)
+    }
+
+    /// When fallback polling runs while an unsent draft holds the update, reads are spaced by
+    /// `holdRefreshInterval` (15 s) instead of 1 Hz, and the holding census does not flicker to nil.
+    @Test func fallbackPollingSpacesHoldingDraftReads() async {
+        let clock = Clock()
+        let reads = Counter()
+        let activity = UpdateAgentActivity(
+            environment: Self.environment(),
+            clock: { clock.now },
+            liveCensus: { _ in nil },
+            readCensus: { _ in
+                reads.increment()
+                return Self.holdingDrafts(2)
+            }
+        )
+        // First read fires immediately.
+        _ = activity.applying(to: .empty)
+        for _ in 0..<50 where activity.census == nil { await Task.yield() }
+        #expect(reads.count == 1)
+        #expect(activity.census?.drafts == 2)
+
+        // 14 more 1-second ticks: zero additional reads and no flicker to unknown.
+        for _ in 1..<15 {
+            clock.now += .seconds(1)
+            let blockers = activity.applying(to: .empty)
+            #expect(!blockers.daemonStateUnavailable)
+            #expect(activity.census?.drafts == 2)
+        }
+        await Task.yield()
+        #expect(reads.count == 1)
+
+        // At t=15s, one refresh fires.
+        clock.now += .seconds(1)
+        _ = activity.applying(to: .empty)
+        for _ in 0..<50 where reads.count < 2 { await Task.yield() }
+        #expect(reads.count == 2)
+    }
+
+    /// Failed fallback reads back off exponentially (`1s, 2s, 4s, ...`) instead of hammering a dead
+    /// or hung daemon every second.
+    @Test func fallbackPollingBacksOffAfterFailures() async {
+        let clock = Clock()
+        let reads = Counter()
+        let activity = UpdateAgentActivity(
+            environment: Self.environment(),
+            clock: { clock.now },
+            liveCensus: { _ in nil },
+            readCensus: { _ in
+                reads.increment()
+                return nil
+            }
+        )
+        // t=0: attempt 1 fails -> next wait 1s
+        _ = activity.applying(to: .empty)
+        for _ in 0..<50 where reads.count < 1 { await Task.yield() }
+        #expect(reads.count == 1)
+
+        // t=1s: attempt 2 fails -> next wait 2s
+        clock.now += .seconds(1)
+        _ = activity.applying(to: .empty)
+        for _ in 0..<50 where reads.count < 2 { await Task.yield() }
+        #expect(reads.count == 2)
+
+        // t=2s: still inside 2s backoff -> no read
+        clock.now += .seconds(1)
+        _ = activity.applying(to: .empty)
+        await Task.yield()
+        #expect(reads.count == 2)
+
+        // t=3s: backoff elapsed -> attempt 3 fails -> next wait 4s
+        clock.now += .seconds(1)
+        _ = activity.applying(to: .empty)
+        for _ in 0..<50 where reads.count < 3 { await Task.yield() }
+        #expect(reads.count == 3)
+
+        // t=6s: still inside 4s backoff -> no read
+        clock.now += .seconds(3)
+        _ = activity.applying(to: .empty)
+        await Task.yield()
+        #expect(reads.count == 3)
+
+        // t=7s: attempt 4
+        clock.now += .seconds(1)
+        _ = activity.applying(to: .empty)
+        for _ in 0..<50 where reads.count < 4 { await Task.yield() }
+        #expect(reads.count == 4)
+    }
+
+    private nonisolated final class Counter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value = 0
+        var count: Int { lock.withLock { value } }
+        func increment() { lock.withLock { value += 1 } }
+    }
 }
