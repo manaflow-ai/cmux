@@ -84,10 +84,18 @@ import UIKit
     }
 
     @Test func everyRowIsReachableAndFocusScrollsItIn() throws {
-        let (_, list, window) = try host(rows: 200)
+        let (controller, list, window) = try host(rows: 200)
         defer { window.isHidden = true }
         let rows = elements(list).filter { $0.accessibilityLabel?.hasPrefix("agent ") == true }
-        #expect(rows.count == 200, "every row, drawn or not: \(rows.count)")
+        let lastID = WorkspacesListModel.rowID("w199")
+        let lastItem = list.engine.item(lastID)
+        #expect(rows.count == 200, """
+            every row, drawn or not: \(rows.count) of \(list.accessibilityElements?.count ?? -1) elements, \
+            \(elements(list).count) with words, \(list.engine.items.count) items; \
+            last row: \(String(describing: lastItem?.row.content(as: WorkspacesMetalContent.self)?.body)), \
+            presenter says \(lastItem.map { controller.presenter.accessibility(for: $0.row).label } ?? "no item"), \
+            spoken \(controller.spokenContent(lastID)?.label ?? "nil"), closure \(controller.presenter.pendingSpoken != nil)
+            """)
         #expect(list.engine.drawnRows.count < 200)
         let last = try #require(rows.last)
         #expect(last.accessibilityLabel?.hasPrefix("agent 199") == true)
