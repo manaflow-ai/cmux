@@ -48,6 +48,9 @@ public protocol ListDragDelegate: AnyObject {
     /// `holding`: the drop targets it now, so a host can widen the band once the pointer is in (the gap opening
     /// under a header then does not flip the target at its edge). Default: 25% to 75% either way.
     func listIntoBand(for row: ListItem, holding: Bool) -> ClosedRange<CGFloat>
+    /// The finger left the list mid-drag (over a view laid on it: `ListLayoutEngine.dragExited()`): the place is gone
+    /// until it is back; a host clears what it showed for the place. Default: nothing.
+    func listDragExited(_ row: ListRow)
 }
 
 public extension ListDragDelegate {
@@ -57,6 +60,7 @@ public extension ListDragDelegate {
         proposal
     }
     func listDragCancelled(_ row: ListRow) {}
+    func listDragExited(_ row: ListRow) {}
     func listIntoBand(for row: ListItem, holding: Bool) -> ClosedRange<CGFloat> { ListDragMath.intoBand }
 }
 

@@ -61,6 +61,14 @@ extension MetalListView: UIDragInteractionDelegate, UIDropInteractionDelegate {
         startLink()
     }
 
+    /// The finger anywhere: off the list (`dropInteraction(_:sessionDidExit:)`) the lifted row follows it.
+    public func dragInteraction(_ interaction: UIDragInteraction, sessionDidMove session: UIDragSession) {
+        guard engine.isDragging, engine.dragIsOutside else { return }
+        touch()
+        engine.moveDragOutside(to: session.location(in: self))
+        startLink()
+    }
+
     public func dragInteraction(_ interaction: UIDragInteraction, sessionAllowsMoveOperation session: UIDragSession)
         -> Bool { true }
 
@@ -87,6 +95,16 @@ extension MetalListView: UIDragInteractionDelegate, UIDropInteractionDelegate {
         engine.moveDrag(to: session.location(in: self))
         startLink()
         return UIDropProposal(operation: .move)
+    }
+
+    /// Over a view laid on the list (the composer, a bar) the session leaves it, as it leaves a collection view: no
+    /// place and no autoscroll until it is back (`sessionDidUpdate`).
+    public func dropInteraction(_ interaction: UIDropInteraction, sessionDidExit session: UIDropSession) {
+        guard engine.isDragging else { return }
+        touch()
+        engine.dragExited()
+        engine.moveDragOutside(to: session.location(in: self))
+        startLink()
     }
 
     public func dropInteraction(_ interaction: UIDropInteraction, performDrop session: UIDropSession) {

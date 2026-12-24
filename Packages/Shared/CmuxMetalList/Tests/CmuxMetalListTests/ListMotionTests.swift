@@ -145,6 +145,8 @@ import Testing
     /// the end of the group above instead. Headers never go into other headers.
     final class GroupRules: ListDragDelegate {
         var dropped: ListDropTarget?
+        var exited = 0
+        func listDragExited(_ row: ListRow) { exited += 1 }
         func listValidateDrop(_ proposal: ListDropProposal, dragging: ListItem, over: ListItem) -> ListDropProposal? {
             if dragging.isHeader && proposal.region == .into { return nil }
             if !dragging.isHeader, over.isHeader, proposal.region == .before {
@@ -195,6 +197,38 @@ import Testing
         // The top band sits under the top inset, scrolling up.
         #expect(at(150) < 0)
         #expect(at(190) == 0)
+    }
+
+    /// The finger over a view laid on the list (the composer): no place, no autoscroll, the lifted row following the
+    /// finger; letting go there puts the row back. The Metal list kept the last pointer in the band and scrolled to the
+    /// list's end (WorkspacesMetalParityUITests at 669787e2); the UIKit list stopped and sent the row back.
+    @MainActor @Test func aDragThatLeavesTheListStopsScrollingAndLosesItsPlace() {
+        let rules = GroupRules()
+        let engine = engine(rules)
+        engine.setViewport(width: 200, height: 300, scale: 2)
+        engine.contentInsetBottom = 100
+        engine.autoscrollBand = .collectionView
+        _ = engine.frame(at: 2)
+        #expect(engine.beginDrag(rowID: "a0", at: CGPoint(x: 50, y: 60)))
+        _ = engine.moveDrag(to: CGPoint(x: 50, y: 190))
+        #expect(engine.dropTarget != nil)
+        #expect(engine.autoscroll(frameSeconds: 1.0 / 60))
+        engine.dragExited()
+        #expect(engine.dragIsOutside && rules.exited == 1)
+        #expect(engine.dropTarget == nil, "no place off the list")
+        #expect(!engine.autoscroll(frameSeconds: 1.0 / 60), "no autoscroll off the list")
+        engine.moveDragOutside(to: CGPoint(x: 60, y: 250))
+        #expect(engine.dragPointer == CGPoint(x: 60, y: 250), "the lifted row follows the finger")
+        #expect(!engine.autoscroll(frameSeconds: 1.0 / 60))
+        // Back over the list: the place and the autoscroll return.
+        _ = engine.moveDrag(to: CGPoint(x: 50, y: 190))
+        #expect(!engine.dragIsOutside && engine.dropTarget != nil)
+        #expect(engine.autoscroll(frameSeconds: 1.0 / 60))
+        // Off it again and let go: no drop, the row goes back.
+        engine.dragExited()
+        engine.endDrag(drop: true)
+        #expect(rules.dropped == nil)
+        #expect(!engine.dragIsOutside && !engine.isDragging)
     }
 
     @MainActor @Test func aDragNearTheBottomInsetScrollsOnlyWithInsetBands() {

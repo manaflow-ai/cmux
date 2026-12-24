@@ -1255,6 +1255,7 @@ public final class ListLayoutEngine {
     /// Lifts the row at `point` (viewport). Returns false when there is none or the host refuses.
     @discardableResult
     public func beginDrag(rowID id: String, at point: CGPoint) -> Bool {
+        dragIsOutside = false
         guard drag == nil, let index = indexByID[id], let drawn = lastFrame.rows.first(where: { $0.id == id && $0.index != nil }) else {
             return false
         }
@@ -1282,15 +1283,45 @@ public final class ListLayoutEngine {
         guard var state = drag else { return nil }
         state.pointer = point
         drag = state
+        dragIsOutside = false
         updateDropTarget()
         setNeedsDisplay()
         return drag?.target
     }
 
+    /// Whether the drag's finger is off the list (`dragExited()`), until it moves over it again (`moveDrag`).
+    public private(set) var dragIsOutside = false
+
+    /// The finger left the list (over a view laid on it: the phone's composer or a bar), as a drop session exits a
+    /// collection view: no place, no autoscroll, and letting go there puts the row back, until the finger is over the
+    /// list again (`moveDrag`). The UIKit Workspaces list's autoscroll stopped as the finger reached the composer and
+    /// its row went back; the Metal list kept the last pointer in the band and scrolled to the list's end
+    /// (WorkspacesMetalParityUITests at 669787e2).
+    public func dragExited() {
+        guard let state = drag, !dragIsOutside else { return }
+        dragIsOutside = true
+        if state.target != nil {
+            let captured = capturePositions()
+            let oldInto = state.target?.intoRowID
+            drag?.target = nil
+            if let oldInto { stateChanged(oldInto) }
+            flip(from: captured)
+        }
+        dragDelegate?.listDragExited(items[state.index].row)
+        setNeedsDisplay()
+    }
+
+    /// The finger off the list moved: the lifted row follows it (as the system's preview does), with no place.
+    public func moveDragOutside(to point: CGPoint) {
+        guard dragIsOutside, drag != nil else { return }
+        drag?.pointer = point
+        setNeedsDisplay()
+    }
+
     /// One frame of autoscroll while dragging (the pointer near or past an edge). Returns whether it scrolled.
     @discardableResult
     public func autoscroll(frameSeconds: Double) -> Bool {
-        guard let state = drag else { return false }
+        guard let state = drag, !dragIsOutside else { return false }
         let velocity: Double
         if let band = autoscrollBand {
             velocity = Double(ListDragMath.autoscrollVelocity(
@@ -1343,7 +1374,7 @@ public final class ListLayoutEngine {
     }
 
     private func updateDropTarget() {
-        guard let state = drag else { return }
+        guard let state = drag, !dragIsOutside else { return }
         // The finger on a still layout (as a collection view's drop session reads it), else the lifted row's centre.
         let center = dragKeepsSlots ? Double(state.pointer.y) : Double(state.pointer.y - state.grab.y) + state.height / 2
         var target: ListDropTarget?
@@ -1406,6 +1437,7 @@ public final class ListLayoutEngine {
     /// apply the moved snapshot, during which the row settles into its new slot); otherwise the row settles back.
     public func endDrag(drop: Bool) {
         guard let state = drag else { return }
+        dragIsOutside = false
         let row = items[state.index].row
         settle = (state.id, Double(state.pointer.y - state.grab.y), state.scale.value)
         settleX = Double(state.pointer.x - state.grab.x)

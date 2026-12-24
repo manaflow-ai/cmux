@@ -104,6 +104,28 @@ import UIKit
         #expect(frame.rows.first { $0.id == id(1) }?.origin.y == slot.minY)
     }
 
+    /// The finger over the composer leaves the list, as a drop session leaves the UIKit list's collection view: the
+    /// line and the place go, and letting go there puts the row back (669787e2's parity run: the Metal list kept the
+    /// place and scrolled to the end).
+    @Test func offTheListTheLineAndThePlaceGoAndTheRowGoesBack() throws {
+        let host = try host()
+        defer { host.window.isHidden = true }
+        let engine = host.list.engine
+        let w0 = try #require(host.controller.cellFrame(of: id(0)))
+        let w3 = try #require(host.controller.cellFrame(of: id(3)))
+        let w4 = try #require(host.controller.cellFrame(of: id(4)))
+        let before = host.controller.shownItemIDs(inSection: "recent")
+        #expect(engine.beginDrag(rowID: id(0), at: CGPoint(x: w0.midX, y: w0.midY)))
+        _ = engine.moveDrag(to: CGPoint(x: w0.midX, y: (w3.midY + w4.midY) / 2))
+        turn()
+        #expect(host.controller.dropLineShown != nil)
+        engine.dragExited()
+        #expect(host.controller.dropLineShown == nil, "no line off the list")
+        #expect(host.controller.rowDrag?.gap == nil && host.controller.rowDrag?.moves == false)
+        engine.endDrag(drop: true)
+        #expect(host.controller.shownItemIDs(inSection: "recent") == before, "the row went back")
+    }
+
     @Test func atItsOwnPlaceNoLineAndNoDrop() throws {
         let host = try host()
         defer { host.window.isHidden = true }

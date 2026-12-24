@@ -155,6 +155,19 @@ extension WorkspacesMetalController: @preconcurrency ListDragDelegate {
         actions?.drop?(item, gap) { [weak self] accepted in self?.dropAnswered(id: id, accepted: accepted) }
     }
 
+    /// The finger left the list (over the composer or a bar): no line, no highlight, no place, as the UIKit list's
+    /// `dropSessionDidExit` clears them; letting go there puts the row back.
+    func listDragExited(_ row: ListRow) {
+        showJoined(nil)
+        clearDropLine()
+        guard var drag = rowDrag else { return }
+        drag.gap = nil
+        drag.intoHeader = nil
+        drag.destination = nil
+        drag.moves = false
+        rowDrag = drag
+    }
+
     func listDragCancelled(_ row: ListRow) {
         showJoined(nil)
         clearDropLine()
