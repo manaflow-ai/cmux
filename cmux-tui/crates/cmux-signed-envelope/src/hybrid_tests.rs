@@ -1,7 +1,6 @@
-use aws_lc_rs::signature::{KeyPair as _, ML_DSA_87_SIGNING, PqdsaKeyPair};
+use aws_lc_rs::rand::SystemRandom;
+use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair as _, ML_DSA_87_SIGNING, PqdsaKeyPair};
 use base64::Engine as _;
-use ring::rand::SystemRandom;
-use ring::signature::{Ed25519KeyPair, KeyPair as _};
 use serde_json::{Value, json};
 
 use super::*;
@@ -163,7 +162,7 @@ fn a_reader_without_hybrid_support_still_opens_a_hybrid_file() {
     let payload = b64.decode(old.payload).unwrap();
     let opened = old.signatures.iter().any(|s| {
         s.key_id == signer.classical_id()
-            && ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, signer.raw())
+            && UnparsedPublicKey::new(&aws_lc_rs::signature::ED25519, signer.raw())
                 .verify(&payload, &b64.decode(&s.sig).unwrap())
                 .is_ok()
     });
