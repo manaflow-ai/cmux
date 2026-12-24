@@ -1,0 +1,21 @@
+{
+  "name": "failed-browser-tab",
+  "why": "A change to how a browser tab opens. A page's link is longer than the 32 KB address a tab may hold, so its new tab is refused: the app says so, and no tab is left behind.",
+  "paths": [
+    "Packages/macOS/CmuxNext/Sources/CmuxNextApp/PaneBrowserTabOpener.swift"
+  ],
+  "steps": [
+    {"cmux": ["browser", "open", "data:text/html,%3C%21doctype%20html%3E%3Cmeta%20charset%3Dutf-8%3E%3Ctitle%3ELink%20test%3C/title%3E%3Cbody%20style%3D%22font%3A28px%20-apple-system%3Bmargin%3A80px%22%3E%3Ca%20id%3Dl%20target%3D_blank%3EOpen%20this%20link%20in%20a%20new%20tab%3C/a%3E%3Cscript%3El.href%3D%22https%3A//example.com/%3Fq%3D%22%2B%22a%22.repeat%2840000%29%3C/script%3E"], "name": "Open a page with one link"},
+    {"look": {"element": {"role": "AXLink", "labelContains": "Open this link"}, "timeout": 20}, "name": "The link is drawn"},
+    {"wait": 1.0},
+    {"shot": "link-page"},
+    {"click": {"element": {"role": "AXLink", "labelContains": "Open this link"}}, "name": "Open the link in a new tab"},
+    {"look": {"element": {"role": "AXLink", "labelContains": "Open this link"}, "timeout": 10}, "name": "The page is still there"},
+    {"shot": "link-refused"},
+    {"wait": 0.6},
+    {"shot": "link-refused-later"}
+  ],
+  "cleanup": [
+    {"action": "closeTab", "name": "Close the page"}
+  ]
+}
