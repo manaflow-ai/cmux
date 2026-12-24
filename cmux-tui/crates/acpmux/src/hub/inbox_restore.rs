@@ -82,7 +82,8 @@ impl Hub {
         > = Default::default();
         // The senders read so far, each held once: a chat's messages come from a few senders,
         // and a copy per message held 169 MB of a 709 MB start (heap sample, 2,020 chats).
-        let mut senders: Vec<std::sync::Arc<Value>> = Vec::new();
+        let mut senders: std::collections::VecDeque<std::sync::Arc<Value>> =
+            std::collections::VecDeque::new();
         let kinds = Self::INBOX_KINDS;
         let mut visit = |e: EventRecord| {
             counts.restore(&e);
@@ -642,19 +643,20 @@ const SENDERS_SHARED: usize = 32;
 /// `sender` held once across a restore's messages: the one already read when it is equal, else
 /// a new one kept for the messages after it.
 fn intern_sender(
-    senders: &mut Vec<std::sync::Arc<Value>>,
+    senders: &mut std::collections::VecDeque<std::sync::Arc<Value>>,
     sender: &Value,
 ) -> std::sync::Arc<Value> {
-    if let Some(at) = senders.iter().position(|s| **s == *sender) {
-        let shared = senders.remove(at);
-        senders.push(shared.clone());
+    if let Some(at) = senders.iter().position(|s| **s == *sender)
+        && let Some(shared) = senders.remove(at)
+    {
+        senders.push_back(shared.clone());
         return shared;
     }
     if senders.len() == SENDERS_SHARED {
-        senders.remove(0);
+        senders.pop_front();
     }
     let shared = std::sync::Arc::new(sender.clone());
-    senders.push(shared.clone());
+    senders.push_back(shared.clone());
     shared
 }
 
@@ -664,7 +666,7 @@ mod intern_sender_tests {
 
     #[test]
     fn equal_senders_share_one_value() {
-        let mut senders = Vec::new();
+        let mut senders = std::collections::VecDeque::new();
         let a = json!({"label": "lane-1", "relay": {"by": "mesh-hub"}});
         let b = json!({"label": "lane-2"});
         let first = intern_sender(&mut senders, &a);

@@ -7,6 +7,7 @@
 //! ```
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
+use super::unix_bind::tighten_socket_dir_for_uid;
 use super::{bind_daemon_unix, bind_unix, peer_uid_allowed, stream_peer_uid, tighten_socket_dir};
 
 fn mode(path: &std::path::Path) -> u32 {
@@ -64,11 +65,121 @@ fn acpmuxs_own_directory_is_narrowed_and_a_named_one_is_left() {
     tighten_socket_dir(&named).unwrap_or_else(|e| panic!("tighten: {e}"));
     assert_eq!(mode(&own), 0o700);
     assert_eq!(mode(&named), 0o775, "a directory the person named is never changed");
-    // A symlink named like ours is not followed or changed.
+    // A symlink named like ours is rejected without following or changing its target.
     let link = tmp.path().join("acpmux-link");
     std::os::unix::fs::symlink(&named, &link).unwrap_or_else(|e| panic!("symlink: {e}"));
-    tighten_socket_dir(&link).unwrap_or_else(|e| panic!("tighten: {e}"));
+    let err = tighten_socket_dir(&link).expect_err("symlinked acpmux dir must fail closed");
+    assert!(
+        format!("{err:#}").contains("not a symlink or non-directory"),
+        "unexpected error: {err:#}"
+    );
     assert_eq!(mode(&named), 0o775);
+}
+
+#[tokio::test]
+async fn symlinked_socket_dir_is_rejected_by_tighten_and_bind() {
+    let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("tempdir: {e}"));
+    let target = tmp.path().join("target");
+    std::fs::create_dir(&target).unwrap_or_else(|e| panic!("mkdir: {e}"));
+    set_mode(&target, 0o775);
+    let link = tmp.path().join("acpmux-test");
+    std::os::unix::fs::symlink(&target, &link).unwrap_or_else(|e| panic!("symlink: {e}"));
+
+    assert!(tighten_socket_dir(&link).is_err(), "tighten_socket_dir must reject symlink");
+    assert!(
+        bind_unix(&link.join("a.sock")).await.is_err(),
+        "bind_unix must reject symlinked acpmux parent dir"
+    );
+    assert_eq!(mode(&target), 0o775, "symlink target mode must remain untouched");
+    let entries: Vec<_> =
+        std::fs::read_dir(&target).unwrap_or_else(|e| panic!("read_dir: {e}")).collect();
+    assert!(entries.is_empty(), "nothing may be staged or bound in symlink target: {entries:?}");
+}
+
+#[tokio::test]
+async fn trailing_slash_dot_and_parent_traversal_socket_paths_are_rejected() {
+    let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("tempdir: {e}"));
+    let target = tmp.path().join("target");
+    std::fs::create_dir(&target).unwrap_or_else(|e| panic!("mkdir: {e}"));
+    set_mode(&target, 0o775);
+    let link = tmp.path().join("acpmux-test");
+    std::os::unix::fs::symlink(&target, &link).unwrap_or_else(|e| panic!("symlink: {e}"));
+
+    let trailing_slash = std::path::PathBuf::from(format!("{}/", link.display()));
+    let err = tighten_socket_dir(&trailing_slash)
+        .expect_err("trailing slash on symlinked acpmux dir must fail closed");
+    assert!(
+        format!("{err:#}").contains("not a symlink or non-directory"),
+        "unexpected error: {err:#}"
+    );
+
+    let trailing_dot = link.join(".");
+    let err = tighten_socket_dir(&trailing_dot)
+        .expect_err("trailing dot on symlinked acpmux dir must fail closed");
+    assert!(
+        format!("{err:#}").contains("not a symlink or non-directory"),
+        "unexpected error: {err:#}"
+    );
+
+    let parent_dir = link.join("sub/..");
+    let err = tighten_socket_dir(&parent_dir)
+        .expect_err("parent traversal in socket dir must fail closed");
+    assert!(format!("{err:#}").contains("parent directory traversal"), "unexpected error: {err:#}");
+
+    let err = bind_unix(&link.join("sub/../a.sock"))
+        .await
+        .expect_err("bind_unix must reject parent directory traversal before create_dir_all");
+    assert!(format!("{err:#}").contains("parent directory traversal"), "unexpected error: {err:#}");
+
+    assert_eq!(mode(&target), 0o775, "symlink target mode must remain untouched");
+    let entries: Vec<_> =
+        std::fs::read_dir(&target).unwrap_or_else(|e| panic!("read_dir: {e}")).collect();
+    assert!(
+        entries.is_empty(),
+        "nothing may be created inside symlink target when traversal is rejected: {entries:?}"
+    );
+}
+
+#[tokio::test]
+async fn symlink_ancestor_with_real_leaf_socket_dir_succeeds() {
+    let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("tempdir: {e}"));
+    let real_parent = tmp.path().join("private-tmp");
+    std::fs::create_dir(&real_parent).unwrap_or_else(|e| panic!("mkdir: {e}"));
+    let parent_link = tmp.path().join("tmp");
+    std::os::unix::fs::symlink(&real_parent, &parent_link)
+        .unwrap_or_else(|e| panic!("symlink: {e}"));
+    let leaf = parent_link.join("acpmux-leaf");
+    std::fs::create_dir(&leaf).unwrap_or_else(|e| panic!("mkdir: {e}"));
+    set_mode(&leaf, 0o755);
+
+    let socket = leaf.join("a.sock");
+    let _listener = bind_unix(&socket).await.unwrap_or_else(|e| panic!("bind: {e:#}"));
+    assert_eq!(mode(&leaf), 0o700);
+    assert_eq!(mode(&socket), 0o600);
+}
+
+#[test]
+fn foreign_owned_and_non_directory_socket_dirs_are_rejected() {
+    let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("tempdir: {e}"));
+    let foreign = tmp.path().join("acpmux-foreign");
+    std::fs::create_dir(&foreign).unwrap_or_else(|e| panic!("mkdir: {e}"));
+    set_mode(&foreign, 0o775);
+
+    // SAFETY: geteuid has no preconditions.
+    let own = unsafe { libc::geteuid() };
+    let other_uid = own.wrapping_add(1);
+    let err = tighten_socket_dir_for_uid(&foreign, other_uid)
+        .expect_err("foreign-owned acpmux dir must fail closed");
+    assert!(format!("{err:#}").contains("owned by uid"), "unexpected error: {err:#}");
+    assert_eq!(mode(&foreign), 0o775, "foreign-owned dir mode must remain untouched");
+
+    let file = tmp.path().join("acpmux-file");
+    std::fs::write(&file, b"").unwrap_or_else(|e| panic!("write: {e}"));
+    let err = tighten_socket_dir(&file).expect_err("non-directory acpmux path must fail closed");
+    assert!(
+        format!("{err:#}").contains("not a symlink or non-directory"),
+        "unexpected error: {err:#}"
+    );
 }
 
 #[tokio::test]
