@@ -1,3 +1,4 @@
+import CmuxNextWakeups
 import Darwin
 import Foundation
 import os
@@ -89,7 +90,7 @@ extension AgentTurnStateFeed {
         guard fd >= 0 else { return }
         let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .rename, .delete], queue: .main)
         source.setEventHandler { [weak self] in
-            Task { @MainActor in self?.connect() }
+            MainDelivery().run { self?.connect() }
         }
         source.setCancelHandler { close(fd) }
         directoryWatch = source
