@@ -2,6 +2,7 @@ import AppKit
 @testable import CmuxNextDevices
 @testable import CmuxNextDesign
 @testable import CmuxNextMacScreen
+import CmuxNextTestSupport
 import CmuxNextWakeups
 import Foundation
 import Testing
@@ -13,7 +14,7 @@ import Testing
 /// Sharing page built every device row (2414 views for 150 hosts) and the solve held the main thread for
 /// seconds. This bounds that system at the cause: the page's views and constraints stay flat as the device list
 /// grows, and the window's display-cycle pass after a presence change stays short at fleet size.
-@MainActor @Suite(.serialized) struct MacScreenHomeConstraintBoundTests {
+@MainActor @Suite(.serialized, .closesItsWindows) struct MacScreenHomeConstraintBoundTests {
     struct Census: CustomStringConvertible {
         var views = 0
         var constraints = 0

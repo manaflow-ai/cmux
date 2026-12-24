@@ -216,7 +216,8 @@
         "CmuxNextDesign",
         "CmuxNextPalette",
         "CmuxNextSidebar",
-        "CmuxNextTestSupport"
+        "CmuxNextTestSupport",
+        "CmuxNextWakeups"
       ],
       "packages": [
         "CmuxAgentBrands"
@@ -2393,6 +2394,7 @@
         "CmuxNextDesign",
         "CmuxNextRemoteLayerPane",
         "CmuxNextSettings",
+        "CmuxNextTestSupport",
         "CmuxNextWakeupsTestSupport"
       ],
       "packages": [
@@ -2459,7 +2461,8 @@
       "kind": "test",
       "path": "Packages/macOS/CmuxNext/Tests/CmuxNextRemoteViewTests",
       "targets": [
-        "CmuxNextRemoteView"
+        "CmuxNextRemoteView",
+        "CmuxNextTestSupport"
       ],
       "packages": [],
       "reads": []

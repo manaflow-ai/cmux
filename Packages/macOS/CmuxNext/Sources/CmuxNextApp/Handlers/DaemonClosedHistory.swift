@@ -92,7 +92,7 @@ enum DaemonClosedHistory {
     private static func performClaimedReopen(_ entry: Entry, shown: ReopenedTabCommand.Pending?, services: AppServices) async -> ActionWorkFailure? {
         let daemon = entry.daemon, item = entry.item, coordinator = services.machines.reopenCoordinator
         var landed = false; defer { if !landed { shown?.failed() } } // a reopen that failed or never ran takes its stand-in back
-        let pane = item.paneID.flatMap { id in daemon.store.workspaces.lazy.flatMap(\.screens).flatMap(\.panes).first { $0.resourceID == id } }
+        let pane = item.paneID.flatMap(daemon.store.pane(resourceID:))
         let clock = ContinuousClock(), start = clock.now; if daemon.isLocal { services.cache.pageRequests.closedHistories.expect(item) }
         var claimSucceeded = false, tabReopenActive = false
         defer {
@@ -126,7 +126,7 @@ enum DaemonClosedHistory {
             undo?.reopenWatch?.cancel()
             undo?.reopenWatch = Task { @MainActor [weak undo] in
                 await daemon.appliedThroughReply(on: connection, after: "reopen closed")
-                let inStore = { tabs.allSatisfy { id in daemon.store.workspaces.contains { $0.screens.contains { $0.panes.contains { $0.tabs.contains { $0.resourceID == id } } } } } }
+                let inStore = { tabs.allSatisfy { daemon.store.tab(resourceID: $0) != nil } }
                 undo?.lastReopen?.applied = start.duration(to: clock.now)
                 undo?.lastReopen?.tabsInStoreAtApplied = inStore()
                 // When the reopened tabs reach the store (nxdog54: the first restore only after another event).
