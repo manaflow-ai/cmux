@@ -39,7 +39,9 @@ impl Hub {
     /// a host started read the whole log once per read (three for a local chat: 1.48x the 1M
     /// chat's restart peak RSS at 1G, against 1.12x for the next restart, which resumed).
     pub(super) fn save_checkpoint_now(&self, session: &Session, incarnation: &str) {
-        if session.read_meta(|m| m.fork_seq).is_some() {
+        if session.read_meta(|m| m.fork_seq.is_some() || m.cold.is_some())
+            || self.store.is_cold(&session.id)
+        {
             return;
         }
         self.catch_up(session);
@@ -88,17 +90,24 @@ impl Hub {
         // A log this short folds whole in milliseconds.
         const FROM_RECORDS: u64 = 10_000;
         static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        if session.read_meta(|m| m.fork_seq).is_some()
-            || session.seq.load(Ordering::SeqCst) < FROM_RECORDS
+        if session.read_meta(|m| {
+            m.status == SessionStatus::Closed || m.fork_seq.is_some() || m.cold.is_some()
+        }) || session.seq.load(Ordering::SeqCst) < FROM_RECORDS
             || Self::host_record_live(&session.id)
+            || self.store.is_cold(&session.id)
         {
             return;
         }
         let hub = self.clone();
         self.spawn_checkpoint_save(session, None, move |session| {
             let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
-            // A host that started meanwhile saves its own; this one would hold its start.
-            if !hub.shutting_down() && !Self::host_record_live(&session.id) {
+            // A host that started meanwhile saves its own; a chat that closed or went cold
+            // while queued behind `ONE_AT_A_TIME` must never be rehydrated for a checkpoint.
+            if !hub.shutting_down()
+                && !Self::host_record_live(&session.id)
+                && session.read_meta(|m| m.status != SessionStatus::Closed && m.cold.is_none())
+                && !hub.store.is_cold(&session.id)
+            {
                 crate::qos::background(|| hub.save_checkpoint_now(session, UNSTARTED));
             }
         });

@@ -198,6 +198,169 @@ mod write_budget_tests {
             (1.0 - after_bytes.len() as f64 / legacy_bytes.len() as f64) * 100.0
         );
     }
+
+    #[tokio::test]
+    async fn durable_adoption_checkpoint_survives_reboot_with_zero_rewrites() {
+        use super::UNSTARTED;
+        use crate::config::{Config, StoreMode};
+        use crate::hub::Hub;
+        use crate::store::EventRecord;
+        use serde_json::{Value, json};
+        use std::sync::atomic::Ordering;
+
+        let root =
+            std::env::temp_dir().join(format!("acpmux-ckpt-reboot-{}", uuid::Uuid::now_v7()));
+        let mut cfg = Config::default();
+        cfg.store.mode = StoreMode::Local;
+        {
+            let store = crate::store::open(&cfg.store, &root).unwrap();
+            store
+                .save(
+                    &serde_json::from_value(json!({
+                        "schema": crate::store::META_SCHEMA, "id": "chat0", "name": "chat0",
+                        "harness": "claude", "cwd": "/tmp", "status": "idle", "createdAt": 1,
+                        "updatedAt": 2, "lastSeq": 2, "eventCount": 2,
+                    }))
+                    .unwrap(),
+                )
+                .unwrap();
+            for (seq, kind, msg) in [
+                (1, "turn_started", json!({"turnId": "t1"})),
+                (2, "turn_result", json!({"turnId": "t1", "status": "ok"})),
+            ] {
+                store
+                    .append(
+                        "chat0",
+                        &EventRecord {
+                            seq,
+                            at: 100 + seq,
+                            dir: "mux".into(),
+                            kind: kind.into(),
+                            msg,
+                            host_seq: None,
+                        },
+                    )
+                    .unwrap();
+            }
+            store.close_log("chat0");
+            store.flush().unwrap();
+        }
+        let hub = Hub::new(cfg.clone(), crate::store::open(&cfg.store, &root).unwrap());
+        let session = hub.resolve("chat0").unwrap();
+        session.seq.store(2, Ordering::SeqCst);
+        hub.catch_up(&session);
+        let settled = hub.settled_seq(&session);
+        let point = hub.fold_checkpoint(&session, UNSTARTED, settled).expect("checkpoint");
+        hub.save_adoption_checkpoint(&session, point);
+
+        let file = hub.store.session_dir("chat0").unwrap().join("adoption-checkpoint.json");
+        let raw = hub.store.adoption_checkpoint("chat0").expect("saved checkpoint");
+        let mut doc: Value = serde_json::from_slice(&raw).unwrap();
+        assert_eq!(doc["stampDurable"], json!(true));
+
+        // Simulate a reboot: change `boot` while keeping `stampDurable: true`.
+        doc["boot"] = json!(doc["boot"].as_u64().unwrap_or(0).wrapping_add(1));
+        let rebooted = serde_json::to_vec(&doc).unwrap();
+        hub.store.save_adoption_checkpoint("chat0", rebooted.clone()).unwrap();
+        let mtime_before = std::fs::metadata(&file).unwrap().modified().unwrap();
+        let inputs = hub.fold_inputs(&session);
+        assert!(
+            hub.adoption_checkpoint(&session, UNSTARTED, &inputs).is_some(),
+            "durable checkpoint must remain valid across a simulated reboot"
+        );
+
+        // Calling `save_checkpoint_now` on an unchanged session must produce 0 rewrites.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        hub.save_checkpoint_now(&session, UNSTARTED);
+        let mtime_after = std::fs::metadata(&file).unwrap().modified().unwrap();
+        assert_eq!(mtime_before, mtime_after, "unchanged checkpoint must not be rewritten on boot");
+        assert_eq!(hub.store.adoption_checkpoint("chat0").unwrap(), rebooted);
+
+        // Legacy checkpoint (without `stampDurable`) still rejects a mismatched `boot`.
+        doc.as_object_mut().unwrap().remove("stampDurable");
+        hub.store.save_adoption_checkpoint("chat0", serde_json::to_vec(&doc).unwrap()).unwrap();
+        assert!(
+            hub.adoption_checkpoint(&session, UNSTARTED, &inputs).is_none(),
+            "legacy checkpoint without stampDurable must still reject a different boot id"
+        );
+
+        hub.shutdown_all().await;
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn checkpoint_after_load_never_unpacks_cold_or_rewrites_closed_sessions() {
+        use super::UNSTARTED;
+        use crate::config::{Config, StoreMode};
+        use crate::hub::Hub;
+        use crate::store::EventRecord;
+        use serde_json::json;
+        use std::sync::atomic::Ordering;
+
+        let root =
+            std::env::temp_dir().join(format!("acpmux-ckpt-cold-closed-{}", uuid::Uuid::now_v7()));
+        let mut cfg = Config::default();
+        cfg.store.mode = StoreMode::Local;
+        {
+            let store = crate::store::open(&cfg.store, &root).unwrap();
+            for (id, status) in [("cold-idle", "idle"), ("closed-chat", "closed")] {
+                store
+                    .save(
+                        &serde_json::from_value(json!({
+                            "schema": crate::store::META_SCHEMA, "id": id, "name": id,
+                            "harness": "claude", "cwd": "/tmp", "status": status, "createdAt": 1,
+                            "updatedAt": 2, "lastSeq": 1, "eventCount": 1,
+                        }))
+                        .unwrap(),
+                    )
+                    .unwrap();
+                store
+                    .append(
+                        id,
+                        &EventRecord {
+                            seq: 1,
+                            at: 100,
+                            dir: "mux".into(),
+                            kind: "user_message".into(),
+                            msg: json!({"text": "hello"}),
+                            host_seq: None,
+                        },
+                    )
+                    .unwrap();
+                store.close_log(id);
+            }
+            store.flush().unwrap();
+        }
+        let hub = Hub::new(cfg.clone(), crate::store::open(&cfg.store, &root).unwrap());
+        let cold = hub.resolve("cold-idle").unwrap();
+        let closed = hub.resolve("closed-chat").unwrap();
+        hub.cold_archive_request(cold.clone(), true).await.unwrap();
+        assert!(hub.store.is_cold("cold-idle"));
+
+        cold.seq.store(20_000, Ordering::SeqCst);
+        closed.seq.store(20_000, Ordering::SeqCst);
+
+        hub.checkpoint_after_load(&cold);
+        hub.checkpoint_after_load(&closed);
+        hub.save_checkpoint_now(&cold, UNSTARTED);
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+        assert!(
+            hub.store.is_cold("cold-idle"),
+            "checkpointing must never unpack a cold.zst archive"
+        );
+        assert!(
+            hub.store.adoption_checkpoint("cold-idle").is_none(),
+            "cold session must not write adoption-checkpoint.json"
+        );
+        assert!(
+            hub.store.adoption_checkpoint("closed-chat").is_none(),
+            "closed session must not write adoption-checkpoint.json on load"
+        );
+
+        hub.shutdown_all().await;
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
 
 /// The incarnation of no host: the folds it gives are those of any incarnation not started yet.
@@ -213,9 +376,13 @@ pub(super) struct Checkpoint {
     at: u64,
     kind: String,
     digest: String,
-    /// Existing records changed under this count. It is durable within a system boot.
+    /// Existing records changed under this count.
     stamp: u64,
     boot: u64,
+    /// True when written after `log-stamp` became fsynced across reboots (`store/log_bytes.rs`).
+    /// Legacy checkpoints without this flag still require `boot` to match the current boot.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    stamp_durable: bool,
     /// Where the record after it starts, when the fold read it.
     pub(super) next: Option<LinePos>,
     incarnation: String,
@@ -303,6 +470,7 @@ impl Checkpoint {
             digest: String::new(),
             stamp,
             boot: acpmux_core::boot::system_boot_id(),
+            stamp_durable: true,
             next,
             incarnation: incarnation.to_owned(),
             inputs,
@@ -386,7 +554,7 @@ impl Hub {
             || point.seq == 0
             || point.seq > session.seq.load(Ordering::SeqCst)
             || point.inputs != *inputs
-            || point.boot != acpmux_core::boot::system_boot_id()
+            || (!point.stamp_durable && point.boot != acpmux_core::boot::system_boot_id())
             || self.store.log_stamp(&session.id).ok() != Some(point.stamp)
             || session.read_meta(|m| m.fork_seq).is_some()
         {
@@ -424,7 +592,7 @@ impl Hub {
         incarnation: &str,
     ) {
         static PRIMING: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-        if session.read_meta(|m| m.fork_seq).is_some()
+        if session.read_meta(|m| m.fork_seq.is_some() || m.cold.is_some())
             || tokio::runtime::Handle::try_current().is_err()
         {
             return;
@@ -440,6 +608,9 @@ impl Hub {
                 priming.push(session.id.clone());
             }
             crate::qos::background(|| {
+                if session.read_meta(|m| m.cold.is_some()) || hub.store.is_cold(&session.id) {
+                    return;
+                }
                 let inputs = hub.fold_inputs(&session);
                 if !hub.shutting_down()
                     && hub.adoption_checkpoint(&session, &incarnation, &inputs).is_none()
