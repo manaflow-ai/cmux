@@ -526,6 +526,24 @@ struct OmnibarChromeParityTests {
         #expect(query == "example.com")
     }
 
+    // MARK: Emptying the field
+
+    /// Lawrence 2026-11-23 ("we need to fix that jank frame"): Option-Backspace empties the field, and the typed
+    /// text's rows go in the same step, not when the recent pages for the empty field arrive.
+    @Test func emptyingTheFieldTakesTheTypedRowsOffAtOnce() throws {
+        let row = BrowserSuggestion(kind: .search, title: "dlksdjf", detail: "", url: try #require(URL(string: "https://www.google.com/search?q=dlksdjf")), score: 1)
+        let recent = BrowserSuggestion(kind: .navigate, title: "swift.org", detail: "", url: try #require(URL(string: "https://swift.org/")), score: 1)
+        let (typing, _) = reduce(OmnibarState(), typed("dlksdjf"))
+        let (open, _) = reduce(typing, [.suggestions(generation: typing.generation, rows: [row])])
+        try #require(open.isPopupOpen)
+        let empty = OmnibarInput.fieldChanged(.init(text: "", selection: NSRange(location: 0, length: 0)), .delete)
+        let (emptied, effects) = reduce(open, [empty])
+        #expect(!emptied.isPopupOpen, "the old rows stay up under the empty field: \(emptied.popup.rows.map(\.title))")
+        #expect(effects.contains(.query(generation: emptied.generation, text: "")), "the recent pages are asked for: \(effects)")
+        let (recents, _) = reduce(emptied, [.suggestions(generation: emptied.generation, rows: [recent])])
+        #expect(recents.isPopupOpen && recents.popup.rows.map(\.title) == ["swift.org"])
+    }
+
     // MARK: Drag the address out
 
     /// Chrome: dragging the page-info chip drags the page as a link (URL,

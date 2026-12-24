@@ -50,6 +50,8 @@ public nonisolated struct OmnibarState: Equatable, Sendable {
         public var pointer: CGPoint?
         /// The rows were produced for older text (the user typed on).
         public var stale = false
+        /// The rows answer an empty field (recent pages), not typed text.
+        public var isZeroPrefix = false
 
         /// The one row drawn highlighted.
         public var highlighted: Int? {
