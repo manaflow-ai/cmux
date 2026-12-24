@@ -102,5 +102,74 @@ extension MobileHostSupervisor {
             self.assertEqual(check.main([str(a), str(b)]), 0)
 
 
+class Wave9TwoPassAndPoolTests(unittest.TestCase):
+    @staticmethod
+    def _load_mod():
+        import importlib.util
+
+        script = Path(__file__).resolve().parents[1] / "check-swift-duplicate-types.py"
+        spec = importlib.util.spec_from_file_location("wave9_sdt_mod", script)
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod, script
+
+    def test_python39_ast_and_managed_fork_pool_lifecycle(self) -> None:
+        import ast
+        from unittest import mock
+
+        mod, script = self._load_mod()
+        ast.parse(script.read_text(encoding="utf-8"), str(script), feature_version=(3, 9))
+
+        fake_ok = mock.MagicMock()
+        fake_ctx = mock.MagicMock()
+        fake_ctx.Pool.return_value = fake_ok
+        with mock.patch.object(mod.multiprocessing, "get_context", return_value=fake_ctx):
+            with mod._managed_fork_pool(2) as pool:
+                self.assertIs(pool, fake_ok)
+        fake_ok.close.assert_called_once()
+        fake_ok.terminate.assert_not_called()
+        fake_ok.join.assert_called_once()
+
+        fake_err = mock.MagicMock()
+        fake_ctx.Pool.return_value = fake_err
+        with mock.patch.object(mod.multiprocessing, "get_context", return_value=fake_ctx):
+            with self.assertRaises(KeyboardInterrupt):
+                with mod._managed_fork_pool(2) as pool:
+                    self.assertIs(pool, fake_err)
+                    raise KeyboardInterrupt("stop")
+        fake_err.terminate.assert_called_once()
+        fake_err.close.assert_not_called()
+        fake_err.join.assert_called_once()
+
+    def test_comment_gap_between_keyword_and_name_still_catches_duplicate_in_peer_file(self) -> None:
+        mod, _ = self._load_mod()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            a = root / "A.swift"
+            b = root / "B.swift"
+            c = root / "C.swift"
+            a.write_text("struct /* comment */ SharedType {}\n", encoding="utf-8")
+            b.write_text("struct SharedType {}\n", encoding="utf-8")
+            c.write_text("struct UniqueOnly {}\n", encoding="utf-8")
+            dups = mod.duplicates([a, b, c], root)
+            self.assertEqual(list(dups.keys()), [("SharedType", "", ())])
+            self.assertEqual(dups[("SharedType", "", ())], ["A.swift:1", "B.swift:1"])
+
+    def test_fast_strip_matches_general_strip_on_edge_cases(self) -> None:
+        mod, _ = self._load_mod()
+        samples = [
+            'struct A { let url = "https://example.com" // "quote in comment"\n }\n',
+            'let escaped = "a\\\"b"\nlet unterminated = "abc\nstruct B {}\n',
+            'let eof_backslash = "abc\\',
+            'struct Plain { let x = 1 }\n',
+        ]
+        for s in samples:
+            fast = mod.strip(s)
+            # Compare against general path by adding a dummy /* */ block comment and removing its spaces
+            slow = mod.strip("/**/" + s)[4:]
+            self.assertEqual(fast, slow, f"strip mismatch on {s!r}")
+
+
 if __name__ == "__main__":
     unittest.main()

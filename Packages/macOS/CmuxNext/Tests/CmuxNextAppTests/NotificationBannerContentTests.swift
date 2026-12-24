@@ -211,4 +211,13 @@ struct NotificationBannerContentTests {
         }.0)
         #expect(posted.body == "")
     }
+
+    @Test func plainTextPreservesUnicodeEmojiCombiningMarksAndDollarBackrefs() {
+        let markdown = """
+        ### > - **Costs $5 \\1** in [café e\u{0301} 🎉](https://example.com) and ![ok](img.png)
+        Math 2*3*4 stays, *italic* and ~~old~~ and `code` strip cleanly.
+        """
+        let expected = "• Costs $5 \\1 in café e\u{0301} 🎉 and ok\nMath 2*3*4 stays, italic and old and code strip cleanly."
+        #expect(format.plainText(markdown) == expected)
+    }
 }

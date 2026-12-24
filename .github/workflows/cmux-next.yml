@@ -4954,6 +4954,7 @@ jobs:
 
   # Why: note-59
   generated-files-linux:
+    env: {GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: safe.directory, GIT_CONFIG_VALUE_0: "*"}
     needs: [path_route, push-head-preflight, generated-files-base-red]
     if: ${{ (!cancelled() && format('{0}', vars.CI_GENERATED_FILES_LINUX) != '0' && needs.generated-files-base-red.outputs.base_red != 'true' && (github.event_name == 'pull_request' || needs.push-head-preflight.outputs.current == 'true') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository || contains(needs.path_route.outputs.labels, ',full-ci,')) && needs.path_route.outputs.generated_host == 'generated-files') && needs.path_route.outputs.at_land != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     name: cmux-next generated files
@@ -5014,8 +5015,6 @@ jobs:
       - *lay-ci-stable-scripts-ci-rfd-0284-step
       - name: Swift 6.2 toolchain
         run: bash scripts/ci/ensure-swift.sh
-      - name: Trust workspace
-        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: Set up pinned cmux-tui Rust
         uses: ./.github/actions/setup-cmux-tui-rust
       - name: Can this runner export?

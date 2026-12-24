@@ -53,14 +53,14 @@ futures-util = { version = "0.3", default-features = false, features = ["sink", 
 getrandom = { workspace = true, optional = true }
 jsonschema = { workspace = true, optional = true }
 libc = { workspace = true, optional = true }
-regex = { workspace = true, optional = true }
+regex = { version = "1", default-features = false, features = ["std", "perf"], optional = true }
 ring = { workspace = true, optional = true }
 schemars = { version = "1", optional = true }
 serde.workspace = true
 serde_json.workspace = true
 sha2 = { workspace = true, optional = true }
-tokio = { version = "1", default-features = false, features = ["fs", "io-util", "macros", "net", "process", "rt", "rt-multi-thread", "sync", "time"], optional = true }
-tokio-tungstenite = { workspace = true, optional = true }
+tokio = { version = "1", default-features = false, features = ["fs", "io-util", "macros", "net", "process", "rt", "sync", "time"], optional = true }
+tokio-tungstenite = { version = "0.29", default-features = false, features = ["handshake"], optional = true }
 
 [dev-dependencies]
 tempfile = "3"

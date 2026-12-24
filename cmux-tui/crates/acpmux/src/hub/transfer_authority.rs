@@ -132,6 +132,11 @@ impl Hub {
             after,
             &["transfer_out", "transferred", "transferred_in", "transfer_aborted"],
             &mut |record| {
+                // Only daemon records carry fencing epochs; an agent update (`dir: "in"`)
+                // may carry any kind.
+                if record.dir != "mux" {
+                    return true;
+                }
                 if let Some(value) = record.msg.get("epoch") {
                     if let Some(value) = value.as_u64() {
                         epoch = epoch.max(value);
