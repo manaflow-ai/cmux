@@ -474,8 +474,9 @@ impl WebSocket {
 
     /// Like [`recv`], but also wakes immediately (returning `Ok(None)`) when `wake_fd` becomes
     /// readable (e.g. a Linux `inotify` descriptor) so callers can sleep until their next ping
-    /// instead of polling on a short timer. Drives socket reads non-blocking so a partial TLS
-    /// record never stalls `wake_fd` notifications behind a long read timeout.
+    /// instead of polling on a short timer. Only the socket read itself runs non-blocking so a
+    /// partial TLS record never stalls `wake_fd` while `take_message` pong/close writes stay
+    /// blocking with `IO_TIMEOUT`.
     #[cfg(unix)]
     #[allow(clippy::indexing_slicing, reason = "n is what read returned for chunk")]
     pub fn recv_or_wake(
@@ -492,8 +493,6 @@ impl WebSocket {
                 let _ = self.tcp.set_nonblocking(false);
             }
         }
-        let guard = NonBlockingGuard { tcp: self.conn.tcp.try_clone()? };
-        guard.tcp.set_nonblocking(true)?;
         let deadline = Instant::now() + timeout;
         loop {
             if let Some(message) = self.take_message()? {
@@ -530,7 +529,12 @@ impl WebSocket {
                 }
             }
             let mut chunk = [0u8; 16 * 1024];
-            match self.conn.io.read(&mut chunk) {
+            let read = {
+                let guard = NonBlockingGuard { tcp: self.conn.tcp.try_clone()? };
+                guard.tcp.set_nonblocking(true)?;
+                self.conn.io.read(&mut chunk)
+            };
+            match read {
                 Ok(0) => return Ok(Some(Message::Closed(1006, "connection closed".into()))),
                 Ok(n) => self.buf.extend_from_slice(&chunk[..n]),
                 // Partial TLS record or spurious wakeup: return to poll so wake_fd stays live.

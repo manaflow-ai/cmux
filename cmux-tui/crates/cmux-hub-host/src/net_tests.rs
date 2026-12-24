@@ -168,7 +168,7 @@ fn recv_or_wake_wakes_immediately_on_wake_fd_and_keeps_socket_open() -> Res<()> 
         // returns to poll and still wakes immediately on `wake_fd` instead of blocking 30 s.
         out.write_all(&[0x81, 2, b'o'])?;
         sent.recv()?;
-        out.write_all(&[b'k'])?;
+        out.write_all(b"k")?;
         let _ = io::copy(&mut reader, &mut io::sink());
         Ok(())
     });
