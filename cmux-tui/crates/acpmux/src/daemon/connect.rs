@@ -214,7 +214,6 @@ where
     S: FnMut() -> StartFut,
     StartFut: std::future::Future<Output = Result<String>>,
 {
-    let _ = timing.dial_bound;
     loop {
         // A live holder: this command never starts one more `daemon run` behind it (13 queued on
         // one Mac, 2026-11-27); it waits for that one, replacing it once it is proven hung.
@@ -223,11 +222,27 @@ where
             return Ok(c);
         }
         let ready = start().await?;
-        let error = match connect().await {
-            Ok(c) => return Ok(c),
-            Err(e) => e,
+        let held = lock_held(&ready);
+        let post_start_bound = if held { timing.probe_bound } else { timing.dial_bound };
+        // timeout: hazard is a newly started daemon or racing lock holder whose accept loop is
+        // wedged; fallback is `not_ready` (no lock held) or the lock-holder wait loop.
+        #[cfg(unix)]
+        let dialed = tokio::time::Instant::now();
+        let error = match tokio::time::timeout(post_start_bound, connect()).await {
+            Ok(Ok(c)) => return Ok(c),
+            Ok(Err(e)) => e,
+            Err(_) => {
+                #[cfg(unix)]
+                if held && serving_holder(current_home) {
+                    hung_since.get_or_insert(dialed);
+                }
+                anyhow!(
+                    "timed out after {post_start_bound:?} waiting for {} to answer",
+                    path.display()
+                )
+            }
         };
-        if !lock_held(&ready) {
+        if !held {
             return Err(not_ready(path, &ready, &error));
         }
         // Another start already waits for the holder and replaces it if it hung
@@ -263,8 +278,20 @@ where
             return Err(serves_elsewhere_in(current_home, path, &other));
         }
         tokio::time::sleep(timing.retry_delay).await;
-        if let Ok(c) = connect().await {
-            return Ok(c);
+        // timeout: hazard is a lock holder whose accept loop is wedged; fallback is looping back
+        // to `wait_on_holder_in` so the stall bound and client deadline apply.
+        #[cfg(unix)]
+        let dialed = tokio::time::Instant::now();
+        match tokio::time::timeout(timing.probe_bound, connect()).await {
+            Ok(Ok(c)) => return Ok(c),
+            Ok(Err(_)) => {}
+            Err(_) =>
+            {
+                #[cfg(unix)]
+                if serving_holder(current_home) {
+                    hung_since.get_or_insert(dialed);
+                }
+            }
         }
     }
 }
@@ -490,27 +517,37 @@ async fn holder_elsewhere_in(
     if keeper_without_daemon(&home) {
         return None;
     }
-    let mut candidates = Vec::new();
+    let mut candidates: Vec<std::path::PathBuf> = Vec::new();
     for socket in lock::holder_socket(&home.join("daemon.lock"))
         .into_iter()
         .chain([crate::config::socket_path_for(&home, None)])
     {
-        if socket != path && !candidates.contains(&socket) {
+        if !lock::same_path(&socket, path)
+            && !candidates.iter().any(|existing| lock::same_path(existing, &socket))
+        {
             candidates.push(socket);
         }
     }
     for socket in candidates {
-        // The connect too: a stopped (suspended) daemon accepts and never answers `initialize`.
-        let Ok(client) = Client::connect(&socket).await else { continue };
-        let Ok(status) =
-            client.request(crate::rpc::method::MUX_STATUS, serde_json::json!({})).await
+        // timeout: hazard is a stopped (suspended) or wedged daemon that accepts and never answers
+        // `initialize` or `MUX_STATUS`; fallback is skipping the candidate.
+        let Ok(Ok(client)) =
+            tokio::time::timeout(hung_holder::PROBE_BOUND, Client::connect(&socket)).await
+        else {
+            continue;
+        };
+        let Ok(Ok(status)) = tokio::time::timeout(
+            hung_holder::PROBE_BOUND,
+            client.request(crate::rpc::method::MUX_STATUS, serde_json::json!({})),
+        )
+        .await
         else {
             continue;
         };
         let serves =
             |key: &str| status.get(key).and_then(Value::as_str).map(std::path::PathBuf::from);
-        if serves("home").as_deref() == Some(home.as_path())
-            && let Some(serving) = serves("socket").filter(|s| s != path)
+        if serves("home").as_deref().is_some_and(|h| lock::same_path(h, &home))
+            && let Some(serving) = serves("socket").filter(|s| !lock::same_path(s, path))
         {
             return Some(serving);
         }
@@ -694,7 +731,6 @@ pub(super) fn not_ready(
     )
 }
 
-
 #[cfg(all(test, acpmux_tests_rest, unix))]
 mod tests {
     use super::*;
@@ -791,6 +827,56 @@ mod tests {
             .expect("handover retry dial must be bounded instead of hanging forever")
             .expect_err("second start returns sentinel error");
         assert!(err.to_string().contains("reached next iteration"), "{err:#}");
+        assert_eq!(connect_calls.load(Ordering::SeqCst), 2);
+        assert_eq!(start_calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn start_and_connect_bounds_lock_held_dials_against_wedged_listener() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("acpmux.sock");
+        // Keep the listener bound without ever calling accept(), simulating a wedged lock holder.
+        let _wedged = tokio::net::UnixListener::bind(&socket).unwrap();
+        let timing = ConnectTiming {
+            dial_bound: Duration::from_secs(30),
+            probe_bound: Duration::from_millis(80),
+            retry_delay: Duration::from_millis(10),
+        };
+        let start_calls = Arc::new(AtomicUsize::new(0));
+        let connect_calls = Arc::new(AtomicUsize::new(0));
+
+        let start_calls_for_start = Arc::clone(&start_calls);
+        let connect_calls_for_connect = Arc::clone(&connect_calls);
+        let socket_for_connect = socket.clone();
+
+        let outcome = tokio::time::timeout(
+            Duration::from_secs(1),
+            start_and_connect_loop(
+                dir.path(),
+                &socket,
+                move || {
+                    connect_calls_for_connect.fetch_add(1, Ordering::SeqCst);
+                    dial_unaccepted(socket_for_connect.clone())
+                },
+                move || {
+                    let call = start_calls_for_start.fetch_add(1, Ordering::SeqCst);
+                    async move {
+                        if call == 0 {
+                            Ok(r#"{"ready":false,"lockHeld":true}"#.to_owned())
+                        } else {
+                            Err(anyhow!("looped after both bounded lockHeld dials"))
+                        }
+                    }
+                },
+                None,
+                timing,
+            ),
+        )
+        .await;
+        let err = outcome
+            .expect("both lockHeld dials must use probe_bound instead of hanging")
+            .expect_err("second start returns sentinel error");
+        assert!(err.to_string().contains("looped after both bounded lockHeld dials"), "{err:#}");
         assert_eq!(connect_calls.load(Ordering::SeqCst), 2);
         assert_eq!(start_calls.load(Ordering::SeqCst), 2);
     }
