@@ -688,9 +688,10 @@ pub struct Acpmux {
     builtins: std::sync::atomic::AtomicBool,
     /// When `refresh_preset` last ran, by preset.
     refreshed: Mutex<HashMap<String, std::time::Instant>>,
-    /// Harnesses whose models declare no effort, after one refused it at
-    /// start: their later sessions send none.
-    no_effort: Mutex<HashSet<String>>,
+    /// Local `(harness, model)` pairs whose catalog lists no reasoning effort
+    /// levels, after one refused an effort at start: later sessions on that
+    /// model send none. Another model on the same harness is unaffected.
+    no_effort: Mutex<HashSet<(String, String)>>,
     /// Whether the link may start a daemon on the socket when none answers
     /// (false: [`Acpmux::joining`]).
     starts: bool,
@@ -1595,11 +1596,27 @@ pub const SESSION_NEW_DEADLINE: Duration = Duration::from_secs(200);
 /// harness whose work it cannot read (not macOS), comes this far.
 pub const START_WAIT_CEILING: Duration = Duration::from_secs(30 * 60);
 
-/// Whether `session/new` failed because the harness takes no `effort`: acpmux
-/// wraps its own answer as `session/new: effort "<e>" for <harness>: ...`
-/// (cursor and opencode models declare no efforts).
+/// Whether `session/new` failed while acpmux applied the session's `effort`:
+/// acpmux wraps its own answer as `session/new: effort "<e>" for <harness>:
+/// ...`. That can mean the model declares no effort levels (cursor, an
+/// opencode model without choices) or that it refuses this level; callers
+/// check the model's catalog before remembering a refusal.
 fn effort_refused(error: &str) -> bool {
-    error.starts_with("session/new: effort ")
+    error.starts_with("session/new: effort \"")
+}
+
+/// Whether acpmux's model catalog lists `model` for local `harness` with no
+/// reasoning effort levels at all. Only such a model is remembered as taking
+/// no effort: an unreadable catalog or a model that lists other levels leaves
+/// later sessions free to send effort.
+fn model_takes_no_effort(client: &RpcClient, harness: &str, model: &str) -> bool {
+    const CATALOG_DEADLINE: Duration = Duration::from_secs(2);
+    let Ok(answer) =
+        client.request_within("_acpmux/models", models_params(harness), CATALOG_DEADLINE)
+    else {
+        return false;
+    };
+    ModelCatalog(answer).takes_effort(harness, model) == Some(false)
 }
 
 /// `session/new` with acpmux's name, harness, policy, model and preset.
@@ -1756,15 +1773,24 @@ impl AgentPort for Acpmux {
         let client = self.client()?;
         // A harness whose models declare no effort refuses one at start
         // (cursor, opencode: acpmux answers `effort "max" for <harness>`): the
-        // session runs on the harness's own level, and later sessions on it
-        // send none.
+        // session runs on the harness's own level, and later sessions on the
+        // same model send none. Never cache by harness alone: one model with
+        // no choices must not disable effort for a model on the same harness
+        // that supports it. Local sessions only (the catalog is this daemon's).
         let mut spec = spec.clone();
-        if self
-            .no_effort
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .contains(&spec.harness)
-        {
+        let key = if spec.peer.is_none() {
+            spec.model
+                .as_ref()
+                .map(|model| (spec.harness.clone(), model.clone()))
+        } else {
+            None
+        };
+        if key.as_ref().is_some_and(|key| {
+            self.no_effort
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .contains(key)
+        }) {
             spec.effort = None;
         }
         match new_session_watching(&client, &spec, preset, keep_waiting) {
@@ -1774,10 +1800,14 @@ impl AgentPort for Acpmux {
                     spec.harness,
                     spec.effort.as_deref().unwrap_or("")
                 ));
-                self.no_effort
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .insert(spec.harness.clone());
+                if let Some((harness, model)) = &key
+                    && model_takes_no_effort(&client, harness, model)
+                {
+                    self.no_effort
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .insert((harness.clone(), model.clone()));
+                }
                 spec.effort = None;
                 new_session_watching(&client, &spec, preset, keep_waiting)
             }
