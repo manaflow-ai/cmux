@@ -3,6 +3,7 @@
 // fused popover (`0px-split-lock` layout). Opening `View more` or any custom source locks
 // `Show less` and `[Upload | Link | Folder]` 0.0 px over the closed shelf footer and aligns
 // flush with the card's left and right edges.
+import { hasIntersectionObserver, observeElementIntersection } from "../../../ui/sharedIntersectionObserver";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "../../../ui/Button";
@@ -396,20 +397,18 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
   // Lazy load more tiles as the user scrolls inside the bounded popover grid.
   useEffect(() => {
     if (!open || (tab !== "gallery" && tab !== "live") || remainingCount === 0) return;
-    if (typeof IntersectionObserver === "undefined") return;
     const node = sentinelRef.current;
     const root = scrollRef.current;
-    if (!node) return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
+    if (!node || !hasIntersectionObserver(node)) return;
+    return observeElementIntersection(
+      node,
+      (entry) => {
+        if (entry.isIntersecting) {
           setVisibleCount((count) => Math.min(filteredItems.length, count + GALLERY_STEP));
         }
       },
       { root, rootMargin: "320px 0px" },
     );
-    observer.observe(node);
-    return () => observer.disconnect();
   }, [open, tab, remainingCount, visibleCount, filteredItems.length]);
 
   const activeLabel =
