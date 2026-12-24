@@ -3,6 +3,7 @@
 @preconcurrency import CmuxMetalListCore
 import Foundation
 import QuartzCore
+import UIKit
 import os
 
 /// The parity clips show the lifted row standing still for about 100 ms, one frame, then about 140 ms in the middle of
@@ -11,6 +12,11 @@ import os
 /// thread's busy stretches in the gap (from waking to its next wait, a blocked wait included), the host's drag work
 /// that ran in it, and the next frame's own split (build, GPU and drawable waits, encode). A gap with no busy stretch
 /// was not the main thread's.
+///
+/// Both lists, by one measure: every main run loop turn over 80 ms while a row of either list is dragged logs
+/// `MAIN-HOLD list=old|metal busy=N ms`, the UIKit list's once it registers (`watchOld`), so a run shows whether the
+/// UIKit list's main thread is held at the same points of the same drags (load on the simulator's Mac) or the Metal
+/// list's alone (its own work).
 @MainActor final class WorkspacesMetalDragHoldProbe {
     static let shared = WorkspacesMetalDragHoldProbe()
 
@@ -21,6 +27,7 @@ import os
     private var spans: [(name: String, start: Double, ms: Double)] = []
     private var lastDrawn = 0.0
     private var dragging = false
+    private weak var oldList: UIView?
 
     /// Watches the main run loop's wakes and waits, once.
     func install() {
@@ -34,13 +41,28 @@ import os
         self.observer = observer
     }
 
+    /// The UIKit list's collection view: its drags' main thread turns are logged too.
+    func watchOld(_ view: UICollectionView) {
+        install()
+        oldList = view
+    }
+
     private func ran(_ activity: CFRunLoopActivity, at now: Double) {
         if activity == .afterWaiting {
             wokeAt = now
-        } else if dragging, wokeAt > 0, now - wokeAt > 0.05 {
+            return
+        }
+        guard wokeAt > 0 else { return }
+        let turn = now - wokeAt
+        if dragging, turn > 0.05 {
             busy.append((wokeAt, now))
             if busy.count > 32 { busy.removeFirst(busy.count - 32) }
         }
+        guard turn > 0.08 else { return }
+        let oldDrags = (oldList as? UICollectionView)?.hasActiveDrag == true
+        guard dragging || oldDrags else { return }
+        let line = "MAIN-HOLD list=\(oldDrags ? "old" : "metal") busy=\(Int((turn * 1000).rounded()))ms"
+        log.notice("\(line, privacy: .public)")
     }
 
     /// Times `body` while a row is dragged.

@@ -729,6 +729,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         #if DEBUG
         ListApplyProbe.shared.shownRows["workspaces"] = { [weak self] in self?.shownRowsForProbe() ?? [] }
         ListApplyProbe.shared.listView["workspaces"] = { [weak view] in view }
+        WorkspacesMetalDragHoldProbe.shared.watchOld(view)
         ListApplyProbe.shared.seek["workspaces"] = { [weak self] place in self?.seekForBench(place) }
         ListApplyProbe.shared.indicator["workspaces"] = { [weak self] in self?.indicatorForBench() }
         ListApplyProbe.shared.indicatorHeld["workspaces"] = { [weak self] in self?.indicatorIsHeld() ?? false }
