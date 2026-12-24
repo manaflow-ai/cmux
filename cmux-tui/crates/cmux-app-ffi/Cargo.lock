@@ -1040,10 +1040,12 @@ dependencies = [
 name = "cmux-wallpaper"
 version = "0.1.0"
 dependencies = [
+ "cmux-embed",
  "cmux-wallpaper-manifest",
  "cmux-wallpaper-signature",
  "naga",
  "serde_json",
+ "zstd",
 ]
 
 [[package]]
