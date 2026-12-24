@@ -65,7 +65,7 @@ impl<T: ?Sized + fmt::Debug> fmt::Debug for FastMutex<T> {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(all(test, acpmux_tests_rest))]
 mod tests {
     use super::*;
     use std::sync::Arc;
