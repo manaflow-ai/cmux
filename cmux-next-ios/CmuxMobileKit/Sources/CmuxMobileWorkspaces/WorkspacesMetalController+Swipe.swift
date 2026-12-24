@@ -22,10 +22,10 @@ final class WorkspacesMetalSwipe {
     var display: ListRowDisplay?
     /// The spinner turning in the image, at a working row's mark.
     var spinner: UIView?
-    var buttons: [UIButton] = []
-    var widths: [CGFloat] = []
+    /// The actions, the trailing one (Close) first, as the configuration lists them.
+    var buttons: [WorkspacesMetalSwipeAction] = []
     var offset: CGFloat = 0
-    var openWidth: CGFloat { widths.reduce(0, +) }
+    var openWidth: CGFloat { WorkspacesMetalSwipeAction.openWidth(buttons.count) }
 
     init(id: String, configuration: UISwipeActionsConfiguration) {
         self.id = id
@@ -101,27 +101,12 @@ extension WorkspacesMetalController {
         container.accessibilityIdentifier = "workspaces.swipe"
         let type = presenter.type(list.engine.appearance.contentSizeCategory)
         for action in configuration.actions {
-            var config = UIButton.Configuration.plain()
-            config.title = action.title
-            config.image = action.image
-            config.imagePlacement = .top
-            config.imagePadding = 4
-            config.baseForegroundColor = .white
-            config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
-                var attributes = attributes
-                attributes.font = type.footnoteSemibold
-                return attributes
-            }
-            let button = UIButton(configuration: config, primaryAction: UIAction { [weak self] tapped in
-                guard let self, let button = tapped.sender as? UIButton else { return }
+            let button = WorkspacesMetalSwipeAction(action, font: type.footnote)
+            button.addAction(UIAction { [weak self, weak button] _ in
+                guard let self, let button else { return }
                 action.handler(action, button) { [weak self] _ in self?.closeSwipe(animated: true) }
-            })
-            button.backgroundColor = action.backgroundColor
-            button.accessibilityLabel = action.title
-            button.accessibilityIdentifier = "workspaces.swipe.\(action.title ?? "")"
-            let width = max(74, ceil(button.intrinsicContentSize.width) + 16)
+            }, for: .touchUpInside)
             swipe.buttons.append(button)
-            swipe.widths.append(width)
             container.addSubview(button)
         }
         swipe.row.backgroundColor = theme.colors.bg.uiColor
@@ -197,18 +182,21 @@ extension WorkspacesMetalController {
         }
     }
 
-    /// The row at its offset and the buttons in the room it leaves, each its share of it (UIKit's reveal), the
-    /// first action at the trailing edge.
-    private func layoutSwipe(_ swipe: WorkspacesMetalSwipe) {
+    /// The row at its offset and each action in its slot, centred on the row, the first at the trailing edge; an
+    /// action shows once the row has slid past its slot's trailing edge (`WorkspacesMetalSwipeAction`).
+    private func layoutSwipe(_ swipe: WorkspacesMetalSwipe, animated: Bool = true) {
         let bounds = swipe.container.bounds
         swipe.row.frame = CGRect(x: swipe.offset, y: 0, width: bounds.width, height: bounds.height)
         let room = -swipe.offset
-        let open = max(1, swipe.openWidth)
-        var x = bounds.width - room
-        for (button, width) in zip(swipe.buttons, swipe.widths).reversed() {
-            let share = room * width / open
-            button.frame = CGRect(x: x, y: 0, width: max(0, share), height: bounds.height)
-            x += share
+        let width = WorkspacesMetalSwipeAction.capsule.width
+        for (index, button) in swipe.buttons.enumerated() {
+            let center = CGPoint(x: bounds.width - WorkspacesMetalSwipeAction.margin - width / 2
+                                    - WorkspacesMetalSwipeAction.pitch * CGFloat(index),
+                                 y: bounds.midY)
+            let size = CGSize(width: width, height: button.groupHeight)
+            if button.bounds.size != size { button.bounds = CGRect(origin: .zero, size: size) }
+            button.center = center
+            button.reveal(room >= WorkspacesMetalSwipeAction.threshold(index), animated: animated)
         }
     }
 

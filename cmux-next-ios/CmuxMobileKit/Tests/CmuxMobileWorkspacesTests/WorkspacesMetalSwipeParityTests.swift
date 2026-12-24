@@ -77,12 +77,33 @@ import UIKit
         host.controller.openSwipe(id)
         let swipe = try #require(host.controller.swipe)
         host.controller.setSwipeOffset(-swipe.openWidth, animated: false)
-        let frames = swipe.buttons.map(\.frame)
         #expect(swipe.buttons.map(\.accessibilityLabel) == ["Close", "Mark as Read", "Rename"])
-        // Left to right on screen: Rename, Mark as Read, Close (UIKit's trailing order).
-        #expect(frames[2].maxX <= frames[1].minX + 0.5)
-        #expect(frames[1].maxX <= frames[0].minX + 0.5)
-        #expect(abs(frames[0].maxX - swipe.container.bounds.width) < 0.5, "Close is at the trailing edge")
+        // The UIKit list's look on iOS 26 and later (its parity run's video): capsules 60 x 33 pt, 10 pt apart and from
+        // the trailing edge, Close there; Rename, Mark as Read, Close left to right; the row opens by 220 pt.
+        let pills = swipe.buttons.map { $0.pill.convert($0.pill.bounds, to: swipe.container) }
+        let width = swipe.container.bounds.width
+        #expect(swipe.openWidth == 220)
+        for (index, pill) in pills.enumerated() {
+            #expect(abs(pill.width - 60) < 0.5 && abs(pill.height - 33) < 0.5, "\(index): \(pill)")
+            #expect(abs(pill.maxX - (width - 10 - 70 * CGFloat(index))) < 0.5, "\(index): \(pill)")
+        }
+        // The capsule and its title are centred on the row.
+        let first = swipe.buttons[0]
+        #expect(abs(first.frame.midY - swipe.container.bounds.midY) < 0.5)
+        #expect(first.title.frame.minY >= first.pill.frame.maxY + 3.5)
+    }
+
+    /// An action shows once the row has slid past its slot's trailing edge, and hides below it: Close at 10 pt, Mark as
+    /// Read at 80, Rename at 150 (the UIKit list's, frame by frame in its parity run's video).
+    @Test func eachActionShowsAsTheRowPassesItsSlot() throws {
+        let host = host()
+        defer { host.window.isHidden = true; RowSwipeActions.shared.closeAll() }
+        host.controller.openSwipe(WorkspacesListModel.rowID("w2"))
+        let swipe = try #require(host.controller.swipe)
+        for (room, shown) in [(5.0, 0), (12, 1), (79, 1), (81, 2), (149, 2), (151, 3), (40, 1)] {
+            host.controller.setSwipeOffset(-CGFloat(room), animated: false)
+            #expect(swipe.buttons.filter(\.revealed).count == shown, "room \(room)")
+        }
     }
 
     @Test func anOpenRowShowsItsLiveState() throws {
