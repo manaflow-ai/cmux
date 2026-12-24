@@ -42,7 +42,10 @@ prefix="cmux-vm-image/$TAG"
 # on 2026-12-23. Successful 2.7-3.3 GB transfers finish in a few minutes. Bound connection setup, low-throughput
 # stalls, each attempt, and the whole retry loop so the export gives the next rolled image a chance within 20 min.
 curl_r2() {
-  curl --connect-timeout "${QCOW2_CURL_CONNECT_TIMEOUT_S:-10}" \
+  # curl checks --retry-max-time before starting a retry; its final attempt may otherwise run past that clock.
+  # The outer deadline bounds the complete curl process, including every attempt and retry delay.
+  timeout --signal=TERM --kill-after=5s "${QCOW2_CURL_TOTAL_TIMEOUT_S:-1200}" \
+    curl --connect-timeout "${QCOW2_CURL_CONNECT_TIMEOUT_S:-10}" \
     --max-time "${QCOW2_CURL_MAX_TIME_S:-900}" \
     --speed-limit "${QCOW2_CURL_MIN_BYTES_S:-1048576}" \
     --speed-time "${QCOW2_CURL_SPEED_TIME_S:-60}" \
