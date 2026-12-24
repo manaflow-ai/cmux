@@ -161,8 +161,9 @@ public final class ChiefBackgroundSync {
         } onCancel: { work.cancel() }
     }
 
+    // fileprivate: `@Observable` extends it at file scope.
     @MainActor @Observable
-    private final class Acquiring { var ended = false }
+    fileprivate final class Acquiring { var ended = false }
 
     private var sceneCame = false
 
