@@ -224,3 +224,10 @@ export function parseTheme(source) {
   }
   return theme;
 }
+
+/** The whole-screen replay in an attach event. A resize names its bytes `replay` (`data` from an
+ * older daemon), the first state `data` (cmux-tui/spec/events.md). */
+export function replayOf(event) {
+  if (event.event !== "vt-state" && event.event !== "resized") return null;
+  return { cols: event.cols, rows: event.rows, data: event.replay ?? event.data ?? "" };
+}

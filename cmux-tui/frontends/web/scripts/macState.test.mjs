@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { admits, allowedCommand, diffState, parseTheme, projectSidebar, projectWorkspace } from "./macState.mjs";
+import {
+  admits,
+  allowedCommand,
+  diffState,
+  parseTheme,
+  projectSidebar,
+  projectWorkspace,
+  replayOf,
+} from "./macState.mjs";
 
 const pane = (tabs) => [
   { id: 9, active_pane: 1, layout: { type: "leaf", pane: 1 }, panes: [{ id: 1, active_tab: 0, tabs }] },
@@ -142,4 +150,11 @@ it("reads a Ghostty theme file", () => {
     background: "#272822",
     cursor: "#c0c1b5",
   });
+});
+
+it("takes a replay from either field, and none from other events", () => {
+  const size = { cols: 80, rows: 24 };
+  expect(replayOf({ event: "vt-state", ...size, data: "QQ==" })).toEqual({ ...size, data: "QQ==" });
+  expect(replayOf({ event: "resized", ...size, replay: "Qg==" })).toEqual({ ...size, data: "Qg==" });
+  expect(replayOf({ event: "output", data: "Qw==" })).toBeNull();
 });

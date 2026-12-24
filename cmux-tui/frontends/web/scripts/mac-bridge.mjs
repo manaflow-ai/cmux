@@ -12,7 +12,15 @@ import { readFileSync } from "node:fs";
 import { connect } from "node:net";
 import { join, normalize } from "node:path";
 import { parseArgs } from "node:util";
-import { admits, allowedCommand, diffState, parseTheme, projectSidebar, projectWorkspace } from "./macState.mjs";
+import {
+  admits,
+  allowedCommand,
+  diffState,
+  parseTheme,
+  projectSidebar,
+  projectWorkspace,
+  replayOf,
+} from "./macState.mjs";
 
 const { values: opts } = parseArgs({
   options: {
@@ -282,8 +290,8 @@ class Viewer {
   }
   async #openTerminal({ surface, cols, rows }) {
     const session = this.#attach(surface, (event) => {
-      if (event.event === "vt-state" || event.event === "resized")
-        this.push({ t: "vt", surface, replay: true, cols: event.cols, rows: event.rows, data: event.data });
+      const replay = replayOf(event);
+      if (replay) this.push({ t: "vt", surface, replay: true, ...replay });
       else if (event.event === "output") this.push({ t: "vt", surface, data: event.data });
       else if (event.event === "overflow" || event.event === "detached") session.close();
     });
