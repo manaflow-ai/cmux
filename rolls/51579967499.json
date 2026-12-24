@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51579967499",
+  "recorded_at": "2026-12-24T12:05:37Z",
+  "reason": "cmux-tui 5320367067d1 changes the image's cmux-tui (pinned d2a6e6f85a22)",
+  "dry_run": false,
+  "cmux_tui": "5320367067d12b0b10fdfcecf2bab14312616879",
+  "fixes": [
+    {
+      "sha": "5320367067d12b0b10fdfcecf2bab14312616879",
+      "mergedAt": "2026-12-24T11:41:12Z",
+      "subject": "fix(acpmux): document 4 short-timeout constants to clear base-branch ratchet debt (#88381)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-24T12:05:37Z",
+    "snapshot_id": "sh-d727db346f074af6b892466996ee93e2",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51579967499): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "e57a6b8356470791c35456d83734efb0584dff52",
+    "image": "cloud-native-auto-53203670-51579967499-1",
+    "revision": "ci-51579967499-1",
+    "at": "2026-12-24T12:05:37Z"
+  },
+  "rolled_back": false
+}
