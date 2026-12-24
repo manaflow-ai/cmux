@@ -218,7 +218,7 @@ import Testing
         let folding = DropsWithoutAnimation()
         folding.after = snapshot(["a1", "a2"], ["b0", "b1"])
         folding.landsInto = ("hB", 200.0 / 3, 4)
-        let into = engine(folding, motion: .default)
+        let into = self.engine(folding, motion: .default)
         into.dragPreviewIsSystems = true
         #expect(into.beginDrag(rowID: "a0", at: CGPoint(x: 50, y: 60), alreadyLifted: true))
         #expect(into.moveDrag(to: CGPoint(x: 50, y: 180))?.intoRowID == "hB")
@@ -227,7 +227,7 @@ import Testing
         #expect(!into.frame(at: 3.05).rows.contains { $0.id == "a0" }, "no landing row of the engine's")
 
         // A cancel: no flight back; the source is just the row again.
-        let cancelling = engine(DropsWithoutAnimation(), motion: .default)
+        let cancelling = self.engine(DropsWithoutAnimation(), motion: .default)
         cancelling.dragPreviewIsSystems = true
         #expect(cancelling.beginDrag(rowID: "a1", at: CGPoint(x: 50, y: 100), alreadyLifted: true))
         _ = cancelling.moveDrag(to: CGPoint(x: 50, y: 250))
