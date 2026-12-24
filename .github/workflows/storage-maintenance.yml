@@ -6,6 +6,7 @@ name: Storage maintenance
 # The cache prune runs hourly. The superseded-build prune runs every 3 h: 07:53 is
 # its one cold pass (it writes and publishes the cold queue); the other seven
 # passes only delete what is already past its floor and never touch cold-queue/.
+# A push to main that changes the census reruns only the census.
 on:
   schedule:
     - cron: "37 * * * *"
@@ -14,6 +15,16 @@ on:
     - cron: "53 7 * * *"
     - cron: "53 1,4,10,13,16,19,22 * * *"
     - cron: "41 6 * * 1"
+  # The census is weekly, so a red one stayed the latest result for a week after its fix merged
+  # (run 46370356259 went red 11-30 06:59Z; the retry fix #70708 merged 12-01 03:10Z; nothing reran it).
+  # A merge that changes what the census runs reruns the read-only census at once, so its fix closes
+  # its own red. Only the census jobs accept push; every prune job stays schedule or dispatch only.
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/storage-maintenance.yml
+      - scripts/ci/r2_storage_census.py
+      - scripts/ci/r2_cache_census.py
   workflow_dispatch:
     inputs:
       task:
@@ -43,7 +54,10 @@ permissions: {}
 
 env:
   # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else printf ''%s\n'' ''unset BASH_ENV; case " ${NODE_OPTIONS-} " in *" --import=data:text/javascript,"*api-call-log*) read -r -a _w <<<"$NODE_OPTIONS"; _k=; for _x in "${_w[@]}"; do case $_x in --import=data:text/javascript,*api-call-log*) ;; *) _k="${_k:+$_k }$_x" ;; esac; done; if [ -n "$_k" ]; then export NODE_OPTIONS="$_k"; else unset NODE_OPTIONS; fi; unset _w _k _x ;; esac'' > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # GitHub calls of JavaScript action steps (BASH_ENV never reaches them; the runner refuses NODE_OPTIONS from GITHUB_ENV):
+  # load the gh-call hook a bash step's env.sh copied to $RUNNER_TEMP, or an owned runner's own copy; else nothing.
+  NODE_OPTIONS: '--import=data:text/javascript,import{existsSync%20as%20e}from%22node:fs%22;import{createRequire%20as%20r}from%22node:module%22;try{for(const%20f%20of[process.env.RUNNER_TEMP+%22/api-call-log/js/fetch_hook.cjs%22,%22/opt/cmux-elastic/api-call-log.cjs%22,%22/opt/lhr/api-call-log.cjs%22])if(e(f)){r(f)(f);break}}catch{}'
 
 jobs:
   actions-artifacts:
@@ -185,6 +199,13 @@ jobs:
           # 08:55:30Z; the job's 900 s cap ran out at 08:14 and `gh release view` failed, so the day's prune did
           # not run. This job runs once a day and a reset is at most an hour away: wait it out.
           GH_BUDGET_WAIT_MAX_SECONDS: "3600"
+          # Run 49156413956 (2026-12-13 20:00Z): the read pool got a deleted run's 404, the shim ran the read again on
+          # the job token, and the attest reserve (scripts/ci/api_call_log/gh) answered "API rate limit exceeded"
+          # because the shared hour was under 200 a few minutes before its reset; the 404 branch below never ran, and
+          # 7 of 8 passes on 12-13 were red. With no reserve here the read reaches gh_budget_wait.sh, which waits out
+          # a spent hour (inside the 3600 s above) and returns the 404. The job token pays only for reads the pool
+          # failed: one per deleted run.
+          API_CALL_LOG_RESERVE_FLOOR: "0"
           REPOSITORY: ${{ github.repository }}
         run: |
           set -euo pipefail
@@ -309,7 +330,7 @@ jobs:
 
   r2-census-binaries:
     name: Census (binaries)
-    if: ${{ (github.ref == 'refs/heads/main') && ((github.event_name == 'schedule' && github.event.schedule == '41 6 * * 1') || (github.event_name == 'workflow_dispatch' && inputs.task == 'r2-census')) }}
+    if: ${{ (github.ref == 'refs/heads/main') && ((github.event_name == 'schedule' && github.event.schedule == '41 6 * * 1') || github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.task == 'r2-census')) }}
     concurrency:
       group: r2-storage-census-binaries
       cancel-in-progress: false
@@ -346,7 +367,7 @@ jobs:
 
   r2-census-cef:
     name: Census (cef)
-    if: ${{ (github.ref == 'refs/heads/main') && ((github.event_name == 'schedule' && github.event.schedule == '41 6 * * 1') || (github.event_name == 'workflow_dispatch' && inputs.task == 'r2-census')) }}
+    if: ${{ (github.ref == 'refs/heads/main') && ((github.event_name == 'schedule' && github.event.schedule == '41 6 * * 1') || github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.task == 'r2-census')) }}
     concurrency:
       group: r2-storage-census-cef
       cancel-in-progress: false
@@ -382,7 +403,7 @@ jobs:
 
   r2-census-ci-cache:
     name: Census (ci-cache)
-    if: ${{ (github.ref == 'refs/heads/main') && ((github.event_name == 'schedule' && github.event.schedule == '41 6 * * 1') || (github.event_name == 'workflow_dispatch' && inputs.task == 'r2-census')) }}
+    if: ${{ (github.ref == 'refs/heads/main') && ((github.event_name == 'schedule' && github.event.schedule == '41 6 * * 1') || github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.task == 'r2-census')) }}
     concurrency:
       group: r2-storage-census-ci-cache
       cancel-in-progress: false

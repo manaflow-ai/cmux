@@ -683,6 +683,12 @@ final class HostSettingsActions: SettingsHostActions {
             }
     }
 
+    var canTryCmuxNext: Bool { AppDelegate.shared?.canTryCmuxNext ?? false }
+
+    func tryCmuxNext() {
+        AppDelegate.shared?.tryCmuxNext()
+    }
+
     func restartApp() {
         let bundlePath = Bundle.main.bundlePath
         let task = Process()

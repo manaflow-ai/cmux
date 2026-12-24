@@ -39,9 +39,12 @@ permissions:
 
 env:
   # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
-  SWIFT_VERSION: 6.2.1
-  SWIFT_SHA256: 4022cb64faf7e2681c19f9b62a22fb7d9055db6194d9e4a4bef9107b6ce10946
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else printf ''%s\n'' ''unset BASH_ENV; case " ${NODE_OPTIONS-} " in *" --import=data:text/javascript,"*api-call-log*) read -r -a _w <<<"$NODE_OPTIONS"; _k=; for _x in "${_w[@]}"; do case $_x in --import=data:text/javascript,*api-call-log*) ;; *) _k="${_k:+$_k }$_x" ;; esac; done; if [ -n "$_k" ]; then export NODE_OPTIONS="$_k"; else unset NODE_OPTIONS; fi; unset _w _k _x ;; esac'' > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # GitHub calls of JavaScript action steps (BASH_ENV never reaches them; the runner refuses NODE_OPTIONS from GITHUB_ENV):
+  # load the gh-call hook a bash step's env.sh copied to $RUNNER_TEMP, or an owned runner's own copy; else nothing.
+  NODE_OPTIONS: '--import=data:text/javascript,import{existsSync%20as%20e}from%22node:fs%22;import{createRequire%20as%20r}from%22node:module%22;try{for(const%20f%20of[process.env.RUNNER_TEMP+%22/api-call-log/js/fetch_hook.cjs%22,%22/opt/cmux-elastic/api-call-log.cjs%22,%22/opt/lhr/api-call-log.cjs%22])if(e(f)){r(f)(f);break}}catch{}'
+  SWIFT_VERSION: 6.2.4
+  SWIFT_SHA256: 15608c4fa0364ef906014343d81639cf58169e8a40de2b2d3503c3f35a8bb66d
 
 jobs:
   ratchet:
@@ -64,17 +67,26 @@ jobs:
       - name: Install Swift ${{ env.SWIFT_VERSION }}
         run: |
           set -euo pipefail
-          if swift --version 2>/dev/null | grep -q "Swift version $SWIFT_VERSION "; then
+          have() { [ -x "$1/swift" ] && "$1/swift" --version 2>/dev/null | grep -q "Swift version $SWIFT_VERSION "; }
+          if p="$(command -v swift 2>/dev/null)" && have "$(dirname "$p")"; then
             swift --version
             exit 0
           fi
-          dir="$RUNNER_TEMP/swift-$SWIFT_VERSION"
+          for dir in             /opt/swift-6.2/usr/bin             "${RUNNER_TOOL_CACHE:-$HOME/.cache}/swift-$SWIFT_VERSION/usr/bin"             "/opt/hostedtoolcache/swift-$SWIFT_VERSION/usr/bin"; do
+            if have "$dir"; then
+              echo "$dir" >> "$GITHUB_PATH"
+              "$dir/swift" --version
+              exit 0
+            fi
+          done
+          dir="${RUNNER_TOOL_CACHE:-$RUNNER_TEMP}/swift-$SWIFT_VERSION"
           url="https://download.swift.org/swift-$SWIFT_VERSION-release/ubuntu2404/swift-$SWIFT_VERSION-RELEASE/swift-$SWIFT_VERSION-RELEASE-ubuntu24.04.tar.gz"
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/swift.tgz" "$url"
           echo "$SWIFT_SHA256  $RUNNER_TEMP/swift.tgz" | sha256sum -c -
-          mkdir -p "$dir"
-          tar xzf "$RUNNER_TEMP/swift.tgz" -C "$dir" --strip-components=1
-          rm "$RUNNER_TEMP/swift.tgz"
+          mkdir -p "$dir.new"
+          tar xzf "$RUNNER_TEMP/swift.tgz" -C "$dir.new" --strip-components=1
+          rm -rf "$RUNNER_TEMP/swift.tgz" "$dir"
+          mv "$dir.new" "$dir"
           echo "$dir/usr/bin" >> "$GITHUB_PATH"
           "$dir/usr/bin/swift" --version
       - name: Build every first-party Swift target on Linux and check the ratchet

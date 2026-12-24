@@ -2626,7 +2626,10 @@ class RerunAPI:
     settles after `settles_after` seconds of the test clock."""
 
     def __init__(self, clock, *, attempt=2, jobs=None, snapshot=None, path=rescue.CMUX_NEXT_WORKFLOW_PATH,
-                 status="queued", settles_after=10, workflow=None, pull_head=HEAD):
+                 status="queued", settles_after=10, workflow=None, pull_head=HEAD, pulls=True, title=None,
+                 tip=HEAD, newer_runs=()):
+        self.pulls, self.title, self.tip = pulls, title, tip  # a dispatch run names no pull request
+        self.newer_runs = list(newer_runs)  # GitHub.newer_dispatch_runs(): the branch's newer dispatch runs
         self.clock, self.attempt, self.path, self.status = clock, attempt, path, status
         self.jobs_now = jobs if jobs is not None else placed_jobs()
         self.snapshot = snapshot or (lambda seconds: {"generated_at": stamp(seconds), "pools": {}})
@@ -2640,14 +2643,24 @@ class RerunAPI:
         done = self.status == "completed" or (
             self.cancelled_at is not None and self.clock.seconds - self.cancelled_at >= self.settles_after)
         return {"id": RUN_ID, "path": self.path, "event": "workflow_dispatch", "name": "cmux-next",
-                "display_title": f"cmux-next · {HEAD}", "status": "completed" if done else self.status,
+                "display_title": self.title or f"cmux-next · {HEAD}", "status": "completed" if done else self.status,
                 "conclusion": "cancelled" if done else None, "run_attempt": self.attempt, "head_sha": HEAD,
-                "head_branch": "lane/x", "head_repository": {"full_name": "manaflow-ai/cmux"},
-                "pull_requests": [{"number": 42}], "triggering_actor": {"login": "teamleaderleo"}}
+                "head_branch": "lane/x" if self.pulls else "feat-cmux-next",
+                "head_repository": {"full_name": "manaflow-ai/cmux"},
+                "pull_requests": [{"number": 42}] if self.pulls else [],
+                "triggering_actor": {"login": "teamleaderleo"}}
 
     def pull(self, number):
         self.calls.append("pull")
         return {"state": "open", "head": {"sha": self.pull_head}}
+
+    def branch_head(self, branch):
+        self.calls.append(f"tip:{branch}")
+        return self.tip
+
+    def newer_dispatch_runs(self, path, run_id, branch):
+        self.calls.append(f"newer:{branch}")
+        return list(self.newer_runs)
 
     def jobs(self, run_id, attempt):
         self.calls.append(f"jobs:{attempt}")
@@ -2710,6 +2723,50 @@ class RerunInput(unittest.TestCase):
         self.assertIn(f"rerun-job:{PLACEMENT_ID}", api.calls)
         self.assertLess(api.calls.index("cancel"), api.calls.index(f"rerun-job:{PLACEMENT_ID}"))
         self.assertIn("attempt 3", summary)
+
+    def test_a_dispatch_run_at_its_branch_tip_is_cancelled_and_re_run(self):
+        # Run 49811824535 (cmux-next tip Swift suite, 2026-12-16): its swift test waited on mac-std for an hour and
+        # the rescue answered "names no pull request". A dispatch has no pull request, so its head is read live.
+        clock = Clock()
+        api = RerunAPI(clock, pulls=False)
+        code, summary = run_rerun(api, clock)
+        self.assertEqual(code, 0)
+        self.assertIn("tip:feat-cmux-next", api.calls)
+        self.assertNotIn("pull", api.calls)
+        self.assertIn(f"rerun-job:{PLACEMENT_ID}", api.calls)
+        self.assertIn("attempt 3", summary)
+
+    def test_a_tip_swift_suite_whose_tip_moved_is_re_run_while_no_run_shares_its_group(self):
+        # The tip Swift suite's concurrency group is its sha: another sha's run is in another group.
+        clock = Clock()
+        other_sha = {"id": RUN_ID + 5, "event": "workflow_dispatch", "status": "queued", "conclusion": None,
+                     "head_sha": "c" * 40, "head_branch": "feat-cmux-next",
+                     "display_title": f"cmux-next tip Swift suite · {'c' * 40}"}
+        api = RerunAPI(clock, pulls=False, tip="b" * 40, newer_runs=[other_sha],
+                       title=f"cmux-next tip Swift suite · {HEAD}")
+        run_rerun(api, clock)
+        self.assertIn("cancel", api.calls)
+        self.assertIn(f"rerun-job:{PLACEMENT_ID}", api.calls)
+
+    def test_a_dispatch_run_with_a_newer_run_in_its_group_stays_and_names_it(self):
+        newer = {"id": RUN_ID + 7, "event": "workflow_dispatch", "status": "queued", "conclusion": None,
+                 "head_sha": HEAD, "head_branch": "feat-cmux-next",
+                 "display_title": f"cmux-next tip Swift suite · {HEAD}"}
+        for title in (f"cmux-next tip Swift suite · {HEAD}", f"cmux-next base tier · {HEAD}"):
+            clock = Clock()
+            api = RerunAPI(clock, pulls=False, tip="b" * 40, newer_runs=[newer], title=title)
+            _, summary = run_rerun(api, clock)
+            self.assertFalse(any(call.startswith(("cancel", "rerun")) for call in api.calls), api.calls)
+            self.assertIn(f"not re-run: run {RUN_ID + 7}", summary)
+
+    def test_a_run_that_is_neither_a_pull_request_nor_a_dispatch_stays(self):
+        clock = Clock()
+        api = RerunAPI(clock, pulls=False)
+        original = api.run
+        api.run = lambda run_id: {**original(run_id), "event": "push"}
+        _, summary = run_rerun(api, clock)
+        self.assertNotIn("cancel", api.calls)
+        self.assertIn("names no pull request", summary)
 
     def test_a_job_the_placement_would_not_bring_back_takes_the_failed_jobs_re_run(self):
         # A cancelled Linux check needs no placement: a placement re-run would leave it cancelled.
@@ -3059,6 +3116,22 @@ class SideLanes(unittest.TestCase):
         self.assertNotIn("cancel", api.calls)
         self.assertNotIn("force-cancel", api.calls)
         self.assertNotIn("rerun", api.calls)
+
+    def test_rosetta_smoke_rescues_a_gui_refusal_without_retrying_a_cancel(self):
+        # The opt-in RC smoke runs on feat-cmux-next's GUI pool. A cancelled launch
+        # (49676738793) is not evidence of a runner refusal.
+        for event in ("push", "workflow_dispatch"):
+            with self.subTest(event=event):
+                payload = side_event(path=".github/workflows/rc-rosetta-smoke.yml", event=event,
+                                     pull_requests=[], head_branch="lane/run/rc-rosetta-49401538246")
+                clock = Clock()
+                launch = refused_job("launch", labels=("mac-gui",))
+                api = SupersedingAPI(clock, lambda seconds: [launch], finished=lambda seconds: True)
+                code, summary = run_main(api, clock, payload=payload)
+                self.assertEqual(code, 0, summary)
+                self.assertEqual(api.calls.count("rerun-failed"), 1, summary)
+                self.assertNotIn("cancel", api.calls)
+                self.assertFalse(rescue.refused(dict(launch, conclusion="cancelled")))
 
     def test_a_refused_cmux_next_push_job_is_still_rerun(self):
         # The refusal re-run stays: with no newer push run, the finished run's
@@ -4973,6 +5046,7 @@ class Nightly(unittest.TestCase):
         self.assertEqual(rescue.assess([plain], now=now, budget_seconds=90, reserved=True).action, "rescue")
         self.assertEqual(rescue.reserved_runner({"labels": [TRUSTED, "glaeda-runner-x"]}), "glaeda-runner-x")
         self.assertIsNone(rescue.reserved_runner({"labels": [TRUSTED]}))
+        self.assertEqual(rescue.reserved_runner({"labels": [TRUSTED, "cmux-runner-x"]}), "cmux-runner-x")
 
     def test_a_superseded_main_commit_is_never_rerun(self):
         # On main: a newer push run that is already running or done, not pending.
@@ -7189,7 +7263,7 @@ class NightlySigningStall(unittest.TestCase):
         text = (ROOT / ".github/workflows/ci-owned-pool-rescue.yml").read_text()
         self.assertNotIn("- Nightly macOS build", text)
         self.assertIn("NIGHTLY_MAIN_WATCHED: ${{ (startsWith(vars.CI_SEED_TRUSTED_POOL, 'glaeda-trusted-') || startsWith(vars.CI_SEED_TRUSTED_POOL, 'mac-trusted-')) && "
-                      "startsWith(vars.CI_NIGHTLY_TRUSTED_RUNNER, 'glaeda-runner-') }}", text)
+                      "(startsWith(vars.CI_NIGHTLY_TRUSTED_RUNNER, 'cmux-runner-') || startsWith(vars.CI_NIGHTLY_TRUSTED_RUNNER, 'glaeda-runner-')) }}", text)
 
     def test_a_later_attempt_never_cancels_started_work_and_stops_at_the_last_attempt(self):
         # The arm64 sign/notarize job still runs on attempt 2: the stalled legacy sign waits for it.
@@ -7784,6 +7858,18 @@ class BotRerunRouteTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertIn(path, rescue.SIDE_WORKFLOW_PATHS)
                 self.assertFalse(rescue.bot_rerun_leaves_owned(path, 5))
+
+    def test_ios_retry_on_the_same_runtime_does_not_reset_a_queue_wait(self):
+        at = START + dt.timedelta(seconds=rescue.OWNED_WAIT_BOUND_SECONDS + 60)
+        for path in (rescue.IOS_TEST_WORKFLOW_PATH, rescue.IOS_SCREENSHOTS_WORKFLOW_PATH):
+            for label in ("glaeda-std-xcode-27.2", "glaeda-sim-xcode-27.2"):
+                with self.subTest(path=path, label=label):
+                    target = rescue.Target(RUN_ID, 1, HEAD, 42, path=path)
+                    queued = [job("ios-simulator-build", labels=[label], created=0)]
+                    self.assertEqual(rescue.past_wait_bound(target, queued, at), "")
+                    verdict, reason = rescue.move_verdict(None, target, now=at, sleep=None, log=None, sources={label})
+                    self.assertEqual(verdict, "deeper", reason)
+                    self.assertIn("own queue", reason)
 
     def test_the_bound_s_escape_leaves_the_minis_with_blacksmith_macos_off(self):
         """past_wait_bound() moves a job only where bot_rerun_leaves_owned() says the bot's re-run leaves the owned
@@ -9120,6 +9206,28 @@ class OpenHeadPlacementRerun(unittest.TestCase):
         result, lines = self.run_rescue(api, clock, target)
         self.assertEqual([call for call in api.calls if call.startswith("rerun")], [f"rerun-job:{self.PLACEMENT_ID}"])
         self.assertIn(f"GitHub refused the re-run of {rescue.CMUX_NEXT_PLACEMENT_JOB}", result)
+
+    def test_cancel_requires_the_same_successful_placement_at_send_time(self):
+        for change in (None, {"id": 4242}, {"conclusion": "failure"}, {"status": "in_progress"}):
+            with self.subTest(change=change):
+                clock, api, target = self.world(self.shape())
+                cancel, jobs = api.cancel, api.jobs
+
+                def changed(run_id, attempt):
+                    current = jobs(run_id, attempt)
+                    if change is None:
+                        return [item for item in current if item.get("id") != self.PLACEMENT_ID]
+                    return [{**item, **change} if item.get("id") == self.PLACEMENT_ID else item for item in current]
+
+                def cancel_with_change(run_id, before_send=None):
+                    with unittest.mock.patch.object(api, "jobs", changed):
+                        cancel(run_id, before_send=before_send)
+
+                api.cancel = cancel_with_change
+                result, _ = self.run_rescue(api, clock, target)
+                self.assertIn("placement", result)
+                self.assertNotIn("cancel", api.calls)
+                self.assertFalse([call for call in api.calls if call.startswith("rerun")], api.calls)
 
     def test_a_job_that_queues_while_the_guard_reads_the_run_drops_the_cancel(self):
         # open_head_guard() reads the jobs after the run: a job outside the placement's subtree that queued while the
@@ -10519,6 +10627,58 @@ class StallMove(unittest.TestCase):
         self.assertEqual(scan(api, logs)[0], 0)
         self.assertTrue(any("next scan" in line for line in logs), logs)
 
+    def test_dispatch_refreshes_only_its_current_placement_after_a_bounded_wait(self):
+        clock = Clock()
+        api_name = rescue.CMUX_NEXT_PLACEMENT_JOB
+        placement = stall_job(api_name, job_id=22, status="completed", conclusion="success", started=1,
+                              label="ubuntu-latest", steps=[("Identify a dispatch eligible for PR rescue", 1, 2)])
+        scheme = stall_job("cmux app scheme compile (Debug)", job_id=23)
+        jobs = [placement, scheme]
+        api = StallAPI(clock, lambda attempt, seconds: jobs, attempt=1)
+        record = api.record
+        api.record = lambda: {**record(), "event": "workflow_dispatch", "display_title": f"cmux-next · {HEAD}"}
+        api.workflow_text = """jobs:
+  macos-placement:
+    name: cmux-next macOS placement
+    runs-on: ubuntu-latest
+    env:
+      dispatch_rescue_runner: ${{ steps.rescue-dispatch.outputs.runner }}
+  cmux-scheme-compile:
+    name: cmux app scheme compile (Debug)
+    needs: macos-placement
+    runs-on: ${{ needs.macos-placement.outputs.placed_attempt == format('{0}', github.run_attempt) && needs.macos-placement.outputs.dispatch_rescue_runner || vars.CI_SIDE_LANE_RUNNER }}
+"""
+        starts, logs = [], []
+
+        def scan():
+            return rescue.stall_scan(api, "manaflow-ai/cmux", now=clock.now, log=logs.append, moved=set(),
+                                     moves=[], pull_only=True, start=lambda target, stalls, placement:
+                                     starts.append((target, stalls, placement)))
+
+        clock.advance(rescue.OWNED_WAIT_BOUND_SECONDS - 1)
+        self.assertEqual(scan(), 0)
+        clock.advance(1)
+        for replacement in ({**placement, "steps": []}, {**placement, "started_at": stamp(-10)}):
+            jobs[0] = replacement
+            self.assertEqual(scan(), 0)
+        jobs[0] = placement
+        for replacement in ({**scheme, "name": "a job the placement cannot move"},
+                             {**scheme, "status": "in_progress", "runner_name": "mini"}):
+            jobs[1] = replacement
+            self.assertEqual(scan(), 0)
+        jobs[1] = scheme
+        api.snapshot = room_snapshot(running=20)
+        self.assertEqual(scan(), 1, logs)
+        self.assertTrue(any("past the owned wait bound" in line for line in logs), logs)
+        target, stalls, plan = starts.pop()
+        self.assertEqual(plan.job_id, placement["id"])
+        with unittest.mock.patch.object(api, "rerun_job") as rerun:
+            result = rescue.stall_move(api, target, stalls, now=clock.now, sleep=clock.sleep, log=logs.append,
+                                       deadline=clock.now() + dt.timedelta(hours=2), placement=plan)
+        self.assertIn("re-ran", result)
+        rerun.assert_called_once_with(RUN_ID, placement["id"], 2)
+        self.assertEqual([call for call in api.calls if call.startswith(("cancel", "rerun"))], ["cancel:1"])
+
     def test_a_handover_ends_a_pass_through_between_rounds(self):
         clock = Clock()
 
@@ -11218,6 +11378,44 @@ class VersionFreeLabels(unittest.TestCase):
                                     ("mac-std", "mac-light"), ("mac-std", "mac-std"), ("mac-gui", "mac-std")):
             self.assertIn("names no Xcode", rescue.owned_compatible(source, destination), (source, destination))
 
+
+class StallHoldFailover(unittest.TestCase):
+    """Run 49654832565 (PR #84777, 2026-12-15): attempt 2 sat 27 min on mac-std, its 5-minute stall-hold sleeps blind to
+    the open-head failover; Blacksmith started the re-run in 22 s."""
+
+    def test_the_stall_recheck_offers_the_failover_every_look(self):
+        clock = Clock()
+        target = rescue.Target(RUN_ID, 2, HEAD, 84777)
+        looks = []
+
+        def failover(*args, **kwargs):
+            looks.append(clock.seconds)
+            return rescue.Failover("waited 3 min on a label that started nothing") if len(looks) == 2 \
+                else rescue.NO_FAILOVER
+        with unittest.mock.patch.object(rescue, "open_head_failover", failover):
+            found = rescue.recheck_wait(None, target, now=clock.now, sleep=clock.sleep, log=lambda _: None, seen={})
+        self.assertIn("started nothing", found)
+        self.assertEqual(looks, [rescue.FAILOVER_LOOK_SECONDS, 2 * rescue.FAILOVER_LOOK_SECONDS])
+        self.assertLess(clock.seconds, rescue.STALL_RECHECK_SECONDS)
+
+    def test_the_stall_recheck_sleeps_its_interval_when_the_head_is_kept(self):
+        clock = Clock()
+        target = rescue.Target(RUN_ID, 2, HEAD, 84777)
+        with unittest.mock.patch.object(rescue, "open_head_failover", lambda *a, **k: rescue.NO_FAILOVER):
+            found = rescue.recheck_wait(None, target, now=clock.now, sleep=clock.sleep, log=lambda _: None, seen={})
+        self.assertEqual(found, "")
+        self.assertEqual(clock.seconds, rescue.STALL_RECHECK_SECONDS)
+
+
+
+class PlainPoolDepthTest(unittest.TestCase):
+    def test_a_plain_label_reads_its_pools_depth_and_the_gates_row_of_either_spelling(self):
+        snapshot = {"pools": {"glaeda-std-xcode-27.2": {"queued": 4, "oldest_queued_minutes": 3}},
+                    "gates": {"labels": {"mac-light": {"queued": 2, "oldest_queued_s": 90}}}}
+        self.assertEqual(rescue.pool_depth(snapshot, "glaeda-std-xcode-27.2"), (4, 180))
+        self.assertEqual(rescue.pool_depth(snapshot, "mac-std"), (4, 180))
+        self.assertEqual(rescue.pool_depth(snapshot, "mac-light"), (2, 90))
+        self.assertIsNone(rescue.pool_depth(snapshot, "mac-gui"))
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

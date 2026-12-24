@@ -99,6 +99,17 @@ class RetryPolicyTests(unittest.TestCase):
                              {2: [{"title": "", "message": "Process completed with exit code 1."}]})
         self.assertEqual(other.action, "rerun-failed-jobs")
 
+    def test_a_missing_sparse_source_path_is_not_retried(self):
+        log = "error: cmux-tui/crates/cmux-rd-host is missing\n"
+        jobs = tree_jobs(job(2, "failure"))
+        self.assertEqual(retry.missing_checkout_path_failure(jobs, lambda current: log), ["job 2"])
+        decision = retry.decide(run(head_branch="nightly-next"), jobs, {},
+                                missing_checkout_red=["job 2"])
+        self.assertEqual(decision.action, "skip")
+        self.assertIn("SAME_FAILURE_SKIP", decision.reason)
+        self.assertEqual(retry.missing_checkout_path_failure(
+            jobs, lambda current: "error: a temporary worker file is missing\n"), [])
+
     def test_attempt_cap(self):
         self.assertEqual(retry.decide(run(run_attempt=3), tree_jobs(job(2, "failure")), {2: []}).action, "skip")
 
@@ -301,6 +312,10 @@ class CompileErrorTests(unittest.TestCase):
                 patch.object(retry, "_log_text", lambda url, token: log_text):
             self.assertEqual(retry.main(["--repo", "o/r", "--run-id", "7"]), 0)
         return [c.args[1] for c in api.call_args_list if c.args[0] == "POST"]
+
+    def test_main_holds_a_missing_sparse_source_path(self):
+        missing = "2026-12-15T09:35:42.0000000Z error: cmux-tui/crates/cmux-rd-host is missing\n"
+        self.assertEqual(self._main(missing), [])
 
     def test_main_holds_a_compile_red_run(self):
         self.assertEqual(self._main(COMPILE_LOG), [])

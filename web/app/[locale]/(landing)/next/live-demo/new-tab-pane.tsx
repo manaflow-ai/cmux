@@ -430,7 +430,10 @@ export function NewTabPane({
                     type="button"
                     className={`cm-nt-model-btn${modelPickerOpen ? " active" : ""}`}
                     data-tour="nt-model-btn"
-                    onClick={onToggleModelPicker}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onToggleModelPicker();
+                    }}
                     aria-expanded={modelPickerOpen}
                   >
                     <ProviderInlineMark provider={selectedModel.provider} />

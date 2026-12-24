@@ -36,6 +36,11 @@ on:
   schedule:
     - cron: "*/10 * * * *"
   workflow_dispatch:
+    inputs:
+      rescan_from:
+        description: "pr-media commit to rescan from (exclusive), for media that landed before a pattern existed; the marker never moves back"
+        required: false
+        default: ""
 
 permissions: {}
 
@@ -45,7 +50,10 @@ concurrency:
 
 env:
   # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else printf ''%s\n'' ''unset BASH_ENV; case " ${NODE_OPTIONS-} " in *" --import=data:text/javascript,"*api-call-log*) read -r -a _w <<<"$NODE_OPTIONS"; _k=; for _x in "${_w[@]}"; do case $_x in --import=data:text/javascript,*api-call-log*) ;; *) _k="${_k:+$_k }$_x" ;; esac; done; if [ -n "$_k" ]; then export NODE_OPTIONS="$_k"; else unset NODE_OPTIONS; fi; unset _w _k _x ;; esac'' > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # GitHub calls of JavaScript action steps (BASH_ENV never reaches them; the runner refuses NODE_OPTIONS from GITHUB_ENV):
+  # load the gh-call hook a bash step's env.sh copied to $RUNNER_TEMP, or an owned runner's own copy; else nothing.
+  NODE_OPTIONS: '--import=data:text/javascript,import{existsSync%20as%20e}from%22node:fs%22;import{createRequire%20as%20r}from%22node:module%22;try{for(const%20f%20of[process.env.RUNNER_TEMP+%22/api-call-log/js/fetch_hook.cjs%22,%22/opt/cmux-elastic/api-call-log.cjs%22,%22/opt/lhr/api-call-log.cjs%22])if(e(f)){r(f)(f);break}}catch{}'
 
 jobs:
   check:
@@ -65,6 +73,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
+          RESCAN_FROM: ${{ inputs.rescan_from || '' }}
         run: |
           set -euo pipefail
           refs="$(git ls-remote "https://x-access-token:${GH_TOKEN}@github.com/${REPOSITORY}.git" \
@@ -73,6 +82,7 @@ jobs:
           scanned="$(awk '$2 == "refs/pr-media-privacy/scanned" { print $1 }' <<<"$refs")"
           changed=false
           if [ -n "$tip" ] && [ "$tip" != "$scanned" ]; then changed=true; fi
+          if [ -n "$tip" ] && [ -n "$RESCAN_FROM" ]; then changed=true; fi
           echo "pr-media ${tip:-missing}, scanned ${scanned:-never}: changed=$changed"
           {
             echo "changed=$changed"
@@ -114,6 +124,7 @@ jobs:
         id: fetch
         env:
           SCANNED: ${{ needs.check.outputs.scanned }}
+          RESCAN_FROM: ${{ inputs.rescan_from || '' }}
         run: |
           set -euo pipefail
           # Trees only; the scanner reads the blobs of changed files on demand.
@@ -125,6 +136,15 @@ jobs:
           git fetch --no-tags --filter=blob:none origin "${refspecs[@]}"
           from=""
           if [ -n "$SCANNED" ]; then from="$(git rev-parse refs/pr-media-privacy/scanned)"; fi
+          if [ -n "$RESCAN_FROM" ]; then
+            # A dispatch rescans media that landed before a pattern existed (2026-12-13: an IP address).
+            if ! printf '%s' "$RESCAN_FROM" | grep -Eq '^[0-9a-f]{40}$' \
+                || ! git merge-base --is-ancestor "$RESCAN_FROM" refs/remotes/origin/pr-media; then
+              echo "::error title=pr-media privacy::rescan_from must be a full pr-media commit sha"
+              exit 2
+            fi
+            from="$RESCAN_FROM"
+          fi
           {
             echo "to=$(git rev-parse refs/remotes/origin/pr-media)"
             echo "from=$from"
@@ -156,8 +176,14 @@ jobs:
       - name: Advance the scanned marker
         env:
           MARKER: ${{ steps.scan.outputs.marker || steps.fetch.outputs.to }}
+          SCANNED: ${{ needs.check.outputs.scanned }}
         run: |
           set -euo pipefail
+          # A rescan that stopped early must not move the marker back behind media already scanned.
+          if [ -n "$SCANNED" ] && ! git merge-base --is-ancestor "$SCANNED" "$MARKER"; then
+            echo "The scan stopped at ${MARKER:0:12}, behind the marker; the marker stays."
+            exit 0
+          fi
           # Hits were removed or reported above; the next run scans from here. The marker is
           # the gate's own removal commit when that sits right on the scanned tip.
           git push --force origin "$MARKER:refs/pr-media-privacy/scanned"

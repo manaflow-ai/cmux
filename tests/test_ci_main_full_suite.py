@@ -10,7 +10,9 @@ import sys
 import tempfile
 import textwrap
 import unittest
+from argparse import Namespace
 from datetime import datetime, timezone
+from unittest.mock import patch
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ci/main_full_suite.py"
@@ -187,6 +189,51 @@ class ReportTests(unittest.TestCase):
         ]
         self.assertEqual(MODULE.latest_tested_run(runs)["id"], 2)
         self.assertIsNone(MODULE.latest_tested_run([run(conclusion="cancelled")]))
+
+    def test_older_completion_cannot_change_newer_main_status(self):
+        # Use the run IDs from the green/red pair in cmux#82819; delivery
+        # order and timestamps here are deliberately controlled.
+        for old_result, new_result in (("success", "failure"), ("failure", "success")):
+            for in_window in (True, False):
+                with self.subTest(old_result=old_result, in_window=in_window):
+                    older = run(id=49158033630, run_number=1, conclusion=old_result,
+                                created_at="2026-12-12T00:00:00Z")
+                    newer = run(id=49186531028, run_number=2, conclusion=new_result,
+                                created_at="2026-12-12T01:00:00Z")
+                    recent = [newer, older] if in_window else [newer]
+                    args = Namespace(repo="test/repo", branch="main", run_id=str(older["id"]), extra_section=None)
+                    with patch.object(MODULE, "list_runs", return_value=recent) as read, \
+                         patch.object(MODULE, "gh_json_lines", return_value=[older]) as by_id, \
+                         patch.object(MODULE, "open_issue", return_value={"number": 7}) as issue, \
+                         patch.object(MODULE, "issue_mentions", return_value=True), \
+                         patch.object(MODULE, "gh_write", return_value=True) as write:
+                        self.assertEqual(MODULE.command_report(args), 0)
+                    read.assert_called_once()
+                    self.assertEqual(by_id.call_count, 0 if in_window else 1)
+                    issue.assert_not_called()
+                    write.assert_not_called()
+
+    def test_current_completion_reuses_list_and_ignores_later_cancelled_run(self):
+        current = run(id=1, run_number=1, conclusion="success")
+        cancelled = run(id=2, run_number=2, conclusion="cancelled",
+                        created_at="2026-09-22T01:00:00Z")
+        args = Namespace(repo="test/repo", branch="main", run_id="1", extra_section=None)
+        with patch.object(MODULE, "list_runs", return_value=[cancelled, current]) as read, \
+             patch.object(MODULE, "gh_json_lines", return_value=[current]) as by_id, \
+             patch.object(MODULE, "open_issue", return_value={"number": 7}) as issue, \
+             patch.object(MODULE, "issue_mentions", return_value=False), \
+             patch.object(MODULE, "gh_write", return_value=True) as write:
+            self.assertEqual(MODULE.command_report(args), 0)
+        read.assert_called_once()
+        by_id.assert_not_called()
+        issue.assert_called_once()
+        self.assertEqual(write.call_count, 2)
+
+    def test_same_second_dispatches_use_workflow_run_number(self):
+        older = run(id=1, run_number=10, conclusion="success")
+        newer = run(id=2, run_number=11, conclusion="failure")
+        self.assertEqual(MODULE.latest_tested_run([older, newer])["id"], 2)
+        self.assertEqual(MODULE.latest_tested_run([newer, older])["id"], 2)
 
     def test_a_transient_gh_read_failure_is_retried(self):
         # Run 46295286884: one `connection reset by peer` failed the whole issue sync.
@@ -488,6 +535,21 @@ class WorkflowWiringTests(unittest.TestCase):
             if ref.startswith("./"):
                 continue  # an action in this repo, read at the checked-out commit
             self.assertRegex(ref, r"@[0-9a-f]{40}$")
+
+    def test_report_installs_bounded_budget_wait_after_token_routing(self):
+        report = self.text.split("\n  report:\n", 1)[1]
+        token = report.index("run: bash scripts/ci/gh_app_token.sh --install --reads-only")
+        budget = report.index("run: bash scripts/ci/gh_budget_wait.sh --install")
+        attribution = report.index("- name: Attribute new failures to merged pull requests")
+        sync = report.index("- name: Open, update or close the tracking issue")
+        self.assertLess(token, budget)
+        self.assertLess(budget, attribution)
+        self.assertLess(budget, sync)
+        wait = int(re.search(r'GH_BUDGET_WAIT_MAX_SECONDS: "(\d+)"', report).group(1))
+        job_minutes = int(re.search(r"timeout-minutes: (\d+)", report).group(1))
+        attribution_minutes = int(re.search(r"timeout-minutes: (\d+)", report[attribution:]).group(1))
+        self.assertGreater(wait, 0)
+        self.assertLessEqual(wait + attribution_minutes * 60 + 60, job_minutes * 60)
 
     def test_report_only_follows_dispatched_ci_on_main(self):
         report = self.text.split("\n  report:\n", 1)[1]

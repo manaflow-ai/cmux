@@ -13,7 +13,6 @@
     "manual flake hunt, non-urgent background work) is cost policy and is not",
     "expressed here."
   ],
-
   "capabilities": {
     "linux": "x86_64 Linux; the default for every non-macOS job",
     "linux_arm64": "aarch64 Linux; native ARM64 package entrypoint verification",
@@ -24,7 +23,6 @@
     "macos_26_ios": "macOS 26 with installed iOS runtimes and a working simctl",
     "macos_26_large": "macOS 26 on the large SKU: 12 vCPU, 48 GB RAM, 250 GB disk"
   },
-
   "fleets": {
     "blacksmith": {
       "linux": "blacksmith-4vcpu-ubuntu-2404",
@@ -47,14 +45,17 @@
       "macos_26_large": "macos-26"
     }
   },
-
   "owners": {
     "manaflow-ai": "blacksmith"
   },
-
   "default_fleet": "hosted",
-
-  "hosted_light_jobs": {},
+  "hosted_light_jobs": {
+    "nightly-next-release-follow.yml:check": {
+      "runner": "ubuntu-24.04",
+      "why": "Read-only comparison of the nightly-next feed with its tag and release body (curl and gh api GETs, contents: read, no environment); on the fleet it queued behind builds and left the release note behind the published nightly."
+    }
+  },
+  "portable_light_jobs": {},
   "pools": {
     "$comment": [
       "The one routing source (scripts/ci/runner_pools.py, docs/ci-runners.md \"Runner pools\").",
@@ -111,7 +112,8 @@
       "ephemeral_only": true,
       "members": [
         "blacksmith-4vcpu-ubuntu-2404",
-        "blacksmith-16vcpu-ubuntu-2404"
+        "blacksmith-16vcpu-ubuntu-2404",
+        "nscloud-ubuntu-24.04-amd64-4x16"
       ]
     },
     "linux_8": {
@@ -262,8 +264,8 @@
     "cmux-need-2c": {
       "why": "A cmux-need-* trait label (Leo, 2026-12-09: \"we need to make sure we still keep them [blacksmith and namespace], but just absorb them into our traits/union\"). A workflow names the need, never a vendor label; the pool holds the vendor shapes (Blacksmith, then Namespace where it has the same one) with exactly the need's cores, RAM, arch and OS, so the job lands where it did before. Same names and shapes as cmux-ci's tools/owned-runners/tools/need_traits.py.",
       "members": [
-        "blacksmith-2vcpu-ubuntu-2404",
-        "nscloud-ubuntu-24.04-amd64-2x8"
+        "nscloud-ubuntu-24.04-amd64-2x8",
+        "blacksmith-2vcpu-ubuntu-2404"
       ]
     },
     "cmux-need-4c": {
@@ -276,6 +278,7 @@
     "cmux-need-8c": {
       "why": "A cmux-need-* trait label (Leo, 2026-12-09: \"we need to make sure we still keep them [blacksmith and namespace], but just absorb them into our traits/union\"). A workflow names the need, never a vendor label; the pool holds the vendor shapes (Blacksmith, then Namespace where it has the same one) with exactly the need's cores, RAM, arch and OS, so the job lands where it did before. Same names and shapes as cmux-ci's tools/owned-runners/tools/need_traits.py.",
       "members": [
+        "nscloud-ubuntu-24.04-amd64-8x32",
         "blacksmith-8vcpu-ubuntu-2404"
       ]
     },
@@ -290,7 +293,8 @@
     "cmux-need-32c": {
       "why": "A cmux-need-* trait label (Leo, 2026-12-09: \"we need to make sure we still keep them [blacksmith and namespace], but just absorb them into our traits/union\"). A workflow names the need, never a vendor label; the pool holds the vendor shapes (Blacksmith, then Namespace where it has the same one) with exactly the need's cores, RAM, arch and OS, so the job lands where it did before. Same names and shapes as cmux-ci's tools/owned-runners/tools/need_traits.py.",
       "members": [
-        "blacksmith-32vcpu-ubuntu-2404"
+        "blacksmith-32vcpu-ubuntu-2404",
+        "nscloud-ubuntu-24.04-amd64-32x64"
       ],
       "min_vcpu": 32
     },

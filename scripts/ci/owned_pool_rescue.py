@@ -554,6 +554,8 @@ SIDE_WORKFLOW_PATHS = frozenset({
     ".github/workflows/ios-fast-verdict-dispatch.yml",
     # feat-cmux-next only; its Computer Use helper check takes the side label on attempt 1.
     ".github/workflows/cmux-next-cua-helper-identity.yml",
+    # feat-cmux-next only (cmux#82289); its dev-landing-compile reads vars.CI_SIDE_LANE_RUNNER.
+    ".github/workflows/cmux-next-dev-landing.yml",
     ".github/workflows/cmux-next-media.yml",  # feat-cmux-next only
     # feat-cmux-next only; its ci-web.yml call's react-apps-base-check reads vars.CI_LINUX_GATE_OWNED_RUNNER.
     ".github/workflows/cmux-next-post-merge.yml",
@@ -581,6 +583,7 @@ SIDE_WORKFLOW_PATHS = frozenset({
     # The post-publish launch smoke's Mac job takes the side label on attempt 1.
     ".github/workflows/nightly-next-cua-signed-host.yml",  # feat-cmux-next only
     ".github/workflows/nightly-next-launch-smoke.yml",
+    ".github/workflows/rc-rosetta-smoke.yml",  # feat-cmux-next only, mac-gui on attempt 1
     # feat-cmux-next only; calls pr-pipeline.yml, whose ios job takes the ios-runner pool picker's output.
     ".github/workflows/pr-router.yml",
     ".github/workflows/ios-fast-verdict-dispatch.yml",  # same call as pr-router.yml (feat-cmux-next only)
@@ -1084,7 +1087,7 @@ def app_built(jobs: Sequence[Mapping[str, Any]]) -> bool:
 
 
 def reserved_runner(job: Mapping[str, Any]) -> str | None:
-    """The one runner a job asked for by its own label (`glaeda-runner-<name>`), if any.
+    """The one runner a job asked for by its own label (`glaeda-runner-<name>` or its plain twin `cmux-runner-<name>`), if any.
 
     Only honoured for a nightly build (assess(reserved=True)): nightly.yml names the runner kept for it
     (vars.CI_NIGHTLY_TRUSTED_RUNNER, vars.CI_NIGHTLY_NEXT_TRUSTED_RUNNER) beside the trusted pool, so the
@@ -1092,7 +1095,7 @@ def reserved_runner(job: Mapping[str, Any]) -> str | None:
     runner, but only as a preference the rescue may override (pr_runner_pool.py's warm affinity).
     """
     for label in job.get("labels") or []:
-        if str(label).startswith(RUNNER_LABEL_PREFIX):
+        if str(label).startswith((RUNNER_LABEL_PREFIX, "cmux-runner-")):
             return str(label)
     return None
 
@@ -2842,6 +2845,17 @@ class GitHub:
     def branch_head(self, branch: str) -> str:
         return str(((self.request("GET", f"/branches/{branch}") or {}).get("commit") or {}).get("sha") or "")
 
+    def newer_dispatch_runs(self, path: str, run_id: int, branch: str) -> list[Mapping[str, Any]]:
+        """`path`'s workflow_dispatch runs on `branch` newer than `run_id` and not cancelled (one request): the
+        candidates for a run that shares the concurrency group of a dispatch run a re-run would join
+        (dispatch_group_rivals())."""
+        workflow = path.rsplit("/", 1)[-1]
+        data = self.request("GET", f"/actions/workflows/{workflow}/runs?branch={urllib.parse.quote(branch, safe='')}"
+                                   "&event=workflow_dispatch&per_page=30")
+        return [run for run in (data or {}).get("workflow_runs") or []
+                if isinstance(run, Mapping) and int(run.get("id") or 0) > run_id
+                and run.get("event") == "workflow_dispatch" and run.get("conclusion") != "cancelled"]
+
     def branch_exists(self, branch: str) -> bool:
         """Whether the run's ref still exists as a branch or a tag (a dispatch on a tag names the tag as its
         head_branch). False only when both answer 404; other errors raise, so read() retries them."""
@@ -3409,6 +3423,26 @@ STALL_RECHECK_SECONDS = 5 * 60
 FAILOVER_LOOK_SECONDS = 2 * 60
 
 
+def recheck_wait(client: GitHub, target: Target, *, now: Callable[[], dt.datetime],
+                 sleep: Callable[[float], None], log: Callable[[str], None],
+                 seen: Mapping[Any, dt.datetime]) -> str:
+    """Sleep STALL_RECHECK_SECONDS of a stall hold, but offer a pull request run the open-head failover every
+    FAILOVER_LOOK_SECONDS meanwhile: returns its reason as soon as it holds, else "". A whole-interval sleep left a
+    job on a dead owned label (nothing started for UNSTARTED_STALL_SECONDS) blind to the failover, whose label runs
+    nothing so a Blacksmith reading, itself stale, is no reason to wait: run 49654832565 (PR #84777, 2026-12-15)
+    waited 6 min on mac-light and 27 min on mac-std in such sleeps, though Blacksmith started its re-run in 22 s."""
+    end = now() + dt.timedelta(seconds=STALL_RECHECK_SECONDS)
+    while True:
+        left = (end - now()).total_seconds()
+        if left <= 0:
+            return ""
+        sleep(min(float(FAILOVER_LOOK_SECONDS), left))
+        if target.pr_number:
+            found = open_head_failover(client, target, now=now, sleep=sleep, log=log, first_seen=seen)
+            if found:
+                return found.why
+
+
 def hold_for_destination(client: GitHub, target: Target, outcome: str, reason: str, *, budget_seconds: int,
                          floor_seconds: int | None, deadline: dt.datetime, now: Callable[[], dt.datetime],
                          sleep: Callable[[float], None], log: Callable[[str], None],
@@ -3480,12 +3514,20 @@ def hold_for_destination(client: GitHub, target: Target, outcome: str, reason: s
             held = label
             log(f"held on the owned pool: {reason}, but the re-run would take {label}; "
                 f"looking again in {STALL_RECHECK_SECONDS}s")
-            sleep(STALL_RECHECK_SECONDS)
+            found = recheck_wait(client, target, now=now, sleep=sleep, log=log, seen=seen)
+            if found:
+                # rescue() checks the failover again and makes it, with no hold for a Blacksmith slot.
+                outcome, reason = "rescue", found
+                break
         elif verdict == "stalled":
             held = f"{label} is stalled (simple_pool_picker.blacksmith_stalled())"
             log(f"held on the owned pool: {reason}, but the re-run would take {held}; "
                 f"looking again in {STALL_RECHECK_SECONDS}s")
-            sleep(STALL_RECHECK_SECONDS)
+            found = recheck_wait(client, target, now=now, sleep=sleep, log=log, seen=seen)
+            if found:
+                # rescue() checks the failover again and makes it, with no hold for a Blacksmith slot.
+                outcome, reason = "rescue", found
+                break
         else:
             held = f"{label} has no free slot"
             log(f"held on the owned pool: {reason}, but the re-run would take {label}, which has no free slot; "
@@ -3528,7 +3570,8 @@ def past_wait_bound(target: "Target", jobs: Sequence[Mapping[str, Any]], now: dt
     (bot_rerun_leaves_owned(), with `side_label` from rerun_side_label(): while vars.CI_BLACKSMITH_MACOS is off a
     cmux-next re-run takes that owned label on every attempt; a cmux-next attempt the stall scan moves instead,
     stall_scan())."""
-    if is_delivery_target(target) or not bot_rerun_leaves_owned(target.path, target.attempt, side_label=side_label):
+    if is_delivery_target(target) or not bot_rerun_leaves_owned(
+            target.path, target.attempt, side_label=side_label, sources=(job_pool(job) or "" for job in jobs)):
         return ""
     seen = first_seen or {}
     waits = [(str(job.get("name") or job.get("id")), owned_wait(job, now, seen.get(job.get("id")))) for job in jobs]
@@ -3536,7 +3579,12 @@ def past_wait_bound(target: "Target", jobs: Sequence[Mapping[str, Any]], now: dt
                      for name, waited in sorted(waits) if waited >= OWNED_WAIT_BOUND_SECONDS)
 
 
-def bot_rerun_leaves_owned(path: str, attempt: int, *, side_label: str = "") -> bool:
+def ios_keeps_placement(path: str, sources: Iterable[str]) -> bool:
+    return path in (IOS_TEST_WORKFLOW_PATH, IOS_SCREENSHOTS_WORKFLOW_PATH) and any(
+        pr_runner_pool.ios_retry_keeps_pool(label) for label in sources)
+
+
+def bot_rerun_leaves_owned(path: str, attempt: int, *, side_label: str = "", sources: Iterable[str] = ()) -> bool:
     """Whether a bot's re-run of failed jobs of `attempt` sends a leg queued on an owned label elsewhere.
 
     queue_janitor.py's unclaimed-leg rule cancels a run whose owned leg no runner claimed within its bound
@@ -3560,7 +3608,7 @@ def bot_rerun_leaves_owned(path: str, attempt: int, *, side_label: str = "") -> 
     - nightly, the UNRESCUED_WORKFLOW_PATHS and any workflow not watched here are a person's call.
     """
     following = attempt + 1
-    if path in OWNED_EVERY_ATTEMPT_PATHS:
+    if path in OWNED_EVERY_ATTEMPT_PATHS or ios_keeps_placement(path, sources):
         return False
     if path == CMUX_NEXT_WORKFLOW_PATH:
         return following > REFUSAL_RESCUE_ATTEMPT and not side_label
@@ -3735,7 +3783,7 @@ def nightly_retry_destinations(api: GitHub, target: Target, sleep: Callable[[flo
 
 # The Blacksmith label a re-run of a picker-routed workflow takes after the picker put attempt 1 on an owned pool
 # (the only placement the sweeper watches): test-ios.yml's jobs read `retry_runs_on` from its runner job, which
-# ios_runner_pool.py sets to SMALL_RUNNER for a persistent placement, whatever vars.CI_BLACKSMITH_MACOS says (a test
+# ios_runner_pool.py sets to SMALL_RUNNER unless ios_keeps_placement() rules out a move first (a test
 # keeps them equal: BotRerunRouteTests). retry_labels()
 # cannot see through a picker output (PICKED_RETRY), so without this every Blacksmith label counted: on
 # 2026-11-16 one Seed DerivedData job queued on blacksmith-12vcpu-macos-26 from 09:33Z held run 43863208774's
@@ -3777,7 +3825,10 @@ def pool_depth(snapshot: Mapping[str, Any], label: str) -> tuple[int, int] | Non
     gates = snapshot.get("gates")
     labels = gates.get("labels") if isinstance(gates, Mapping) else None
     try:
-        entry = pools.get(label) if isinstance(pools, Mapping) else None
+        # The snapshot's pools are keyed by the owned pool (a job on a plain label counts toward it), the gates by
+        # either spelling: a plain label reads its pool's entry when it has none of its own.
+        entry = next((pools[key] for key in dict.fromkeys((label, pr_runner_pool.pool_form(label)))
+                      if isinstance(pools, Mapping) and key in pools), None)
         if isinstance(entry, Mapping) and "queued" in entry:
             return (max(0, int(entry.get("queued") or 0)),
                     max(0, int(float(entry.get("oldest_queued_minutes") or 0) * 60)))
@@ -3823,6 +3874,8 @@ def move_verdict(api: GitHub, target: Target, *, now: dt.datetime, sleep: Callab
     """
     if repicks(target):
         return "free", ""
+    if ios_keeps_placement(target.path, sources):
+        return "deeper", "the iOS retry needs the same host runtime and would rejoin its own queue"
     reader = getattr(api, "pool_snapshot", None)
     try:
         snapshot = reader(now) if reader is not None else None
@@ -4516,6 +4569,7 @@ class PlacementRerun:
     # The workflow jobs whose runs-on reads the placement's light_jobs on the attempt the placement ran
     # (LIGHT_RERUN_CLAUSE): the jobs a placement re-run can move to an idle light side runner (light_wait()).
     light_readers: frozenset[str] = frozenset()
+    dispatch_rescue_readers: frozenset[str] = frozenset()
 
     def keys(self, job: Mapping[str, Any]) -> set[str]:
         name = str(job.get("name") or "")
@@ -4614,8 +4668,9 @@ def placement_rerun(workflow_text: str | None, jobs: Sequence[Mapping[str, Any]]
             f"{placement_job} and the {len(below)} jobs that need it ({route_proof})"
     light = frozenset(key for key in below if any(
         name == key for name in LIGHT_RERUN_CLAUSE.findall(str(spec[key].get("runs-on") or ""))))
+    dispatch = frozenset(key for key in below if DISPATCH_RESCUE_ROUTE in str(spec[key].get("runs-on") or ""))
     return PlacementRerun(int(found[0]["id"]), frozenset(below), patterns, placement_key, placement_job,
-                          light_readers=light), \
+                          light_readers=light, dispatch_rescue_readers=dispatch), \
         f"{placement_job} and the {len(below)} jobs that need it"
 
 
@@ -5096,6 +5151,13 @@ def open_head_guard(api: GitHub, target: Target, sleep: Callable[[float], None],
         jobs = read(lambda: api.jobs(target.run_id, target.attempt), sleep, log)
         if len(jobs) >= MAX_JOB_PAGES * 100:
             raise OpenHeadStarted(f"the run lists {len(jobs)} jobs, maybe more, so none can be shown unstarted")
+        # failover_loses exempts the placement itself. Its successful result must still
+        # be present in this attempt before we cancel and request that specific job.
+        if plan is not None:
+            current = [job for job in jobs if job.get("id") == plan.job_id]
+            if (len(current) != 1 or current[0].get("status") != "completed"
+                    or current[0].get("conclusion") != "success"):
+                raise OpenHeadStarted(f"placement job {plan.job_id} is missing or no longer successful")
         taken = sorted(str(job.get("name") or job.get("id")) for job in jobs if failover_loses(job, plan))
         if taken:
             raise OpenHeadStarted(f"{', '.join(taken)} started before the cancel")
@@ -5358,7 +5420,7 @@ def rescue(api: GitHub, target: Target, *, now: Callable[[], dt.datetime], sleep
            before_cancel: Callable[[], None] | None = None,
            first_seen: Mapping[Any, dt.datetime] | None = None, stall: str = "",
            stall_check: Callable[[Sequence[Mapping[str, Any]], dt.datetime], str] | None = None,
-           stall_where: str = "") -> str:
+           stall_where: str = "", stall_placement: PlacementRerun | None = None) -> str:
     """Cancel and re-run, unless the pull request has moved on. Returns what happened.
 
     `stall` (stall_move(): why an owned cmux-next job is stalled) is the stall move's exception to OPEN_HEAD_RULE:
@@ -5443,10 +5505,12 @@ def rescue(api: GitHub, target: Target, *, now: Callable[[], dt.datetime], sleep
     refusal_now = not stall and refusal and run.get("status") != "completed" and bool(target.pr_number) \
         and refusal_rerun_now(read(lambda: api.jobs(target.run_id, target.attempt), sleep, log), target)
     if stall:
-        log(f"{STALL_MOVE}: {stall}; cancelling run {target.run_id} to re-run its failed and cancelled jobs")
-        receipt = stall_receipt(target, stall, log, stall_where)
+        plan = stall_placement
+        retry = plan.placement_job if plan else "its failed and cancelled jobs"
+        log(f"{STALL_MOVE}: {stall}; cancelling run {target.run_id} to re-run {retry}")
+        receipt = stall_receipt(target, stall, log, stall_where, plan)
         # Every finished job keeps its result; the stalled and waiting jobs (cancelled by the cancel) run again.
-        failed_only = True
+        failed_only = plan is None
         before_cancel = stall_guard(api, target, sleep, log, before_cancel, stall_check, now)
     elif refusal_now:
         # A refused job whose siblings only wait for a runner: the cancel kills no work, so OPEN_HEAD_RULE (which
@@ -5537,7 +5601,7 @@ def rescue(api: GitHub, target: Target, *, now: Callable[[], dt.datetime], sleep
         receipt()
     # The re-run to follow, for a successor if this job stops first (rerun_intended()): one job and its dependents
     # (a placement failover's placement job, a settled-sibling failover's waiting job), every job, or the failed ones.
-    one = only_job if only_job is not None else plan.job_id if failover and plan is not None else None
+    one = only_job if only_job is not None else plan.job_id if plan is not None else None
     tail = ONE_JOB.format(one) if one is not None else EVERY_JOB if not failed_only else ""
     log(f"{CANCEL_SENT} run {target.run_id} attempt {target.attempt}{tail}")
     try:
@@ -6060,6 +6124,47 @@ def rerun_placement_plan(text: str | None, path: str, jobs: Sequence[Mapping[str
     return plan
 
 
+# cmux-next.yml's concurrency group of a tip Swift suite dispatch is its sha (`cmux-next-tip-swift-{sha}`, no cancel in
+# progress): only a run at the same sha shares it. Any other dispatch run shares its ref's group.
+TIP_SWIFT_SUITE_TITLE = "cmux-next tip Swift suite"
+
+
+def dispatch_group_rivals(run: Mapping[str, Any], newer: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """The runs of `newer` (GitHub.newer_dispatch_runs()) that share `run`'s concurrency group, oldest first: a re-run
+    of `run` would join that group and cancel or queue behind them."""
+    per_sha = str(run.get("display_title") or "").startswith(TIP_SWIFT_SUITE_TITLE)
+    rivals = []
+    for other in newer:
+        if per_sha:
+            same = (str(other.get("display_title") or "").startswith(TIP_SWIFT_SUITE_TITLE)
+                    and other.get("head_sha") == run.get("head_sha"))
+        else:
+            same = other.get("head_branch") == run.get("head_branch")
+        if same:
+            rivals.append(other)
+    return sorted(rivals, key=lambda other: int(other.get("id") or 0))
+
+
+def dispatch_superseded(api: GitHub, run: Mapping[str, Any], path: str, *,
+                        sleep: Callable[[float], None], log: Callable[[str], None]) -> str:
+    """Why a workflow_dispatch run (no pull request, so no head to check) must not be re-run, or "" when it may: its
+    head is still the tip of its branch (read live), or no newer run shares its concurrency group. A dispatch run
+    names the newer run it would collide with."""
+    branch, head = str(run.get("head_branch") or ""), str(run.get("head_sha") or "")
+    if not branch or not head:
+        return f"run {run.get('id')} names no branch or head"
+    tip = read(lambda: api.branch_head(branch), sleep, log)
+    if tip == head:
+        return ""
+    rivals = dispatch_group_rivals(run, read(lambda: api.newer_dispatch_runs(path, int(run.get("id") or 0), branch),
+                                             sleep, log) or [])
+    if rivals:
+        other = rivals[0]
+        return (f"run {other.get('id')} ({other.get('display_title') or other.get('name')}, {other.get('status')}) "
+                f"is newer in the same concurrency group, and {branch} has moved on from {head[:12]} to {str(tip)[:12]}")
+    return ""
+
+
 def rerun_named(api: GitHub, run_id: int, repository: str, *, now: Callable[[], dt.datetime],
                 sleep: Callable[[float], None], log: Callable[[str], None], side_label: str = "") -> str:
     """The rerun input (ci-owned-pool-rescue.yml `rerun: 1` with `run_id`): re-run a named run's failed and cancelled
@@ -6091,13 +6196,16 @@ def rerun_named(api: GitHub, run_id: int, repository: str, *, now: Callable[[], 
     following = attempt + 1
     head = str(run.get("head_sha") or "")
     pulls = [int(pr["number"]) for pr in run.get("pull_requests") or [] if isinstance(pr, Mapping) and pr.get("number")]
-    if not pulls:
-        # Only a pull request's run has a head to check: a re-run of an older push or dispatch would join its
+    if not pulls and run.get("event") != "workflow_dispatch":
+        # Only a pull request's or a dispatch's run has a head to check: a re-run of an older push would join its
         # concurrency group and cancel a newer run there.
         return f"not re-run: run {run_id} names no pull request, so whether its head is current cannot be checked"
 
     def head_moved() -> str:
         # A re-run of a superseded head would join its concurrency group and cancel the newer head's run.
+        if not pulls:
+            # A dispatch has no pull request: its head is the branch tip, else no newer run may share its group.
+            return dispatch_superseded(api, run, path, sleep=sleep, log=log)
         for number in pulls:
             pull = read(lambda: api.pull(number), sleep, log) or {}
             if pull.get("state") != "open" or str((pull.get("head") or {}).get("sha") or "") != head:
@@ -6622,30 +6730,51 @@ PULL_DISPATCH_PLACEMENT = "CMUX_NEXT_PULL_DISPATCH:"
 def stall_pull_only(switch: str | None) -> bool:
     """Whether the stall move may move pull request runs only: vars.CI_BLACKSMITH_MACOS is `pr-rescue`, under which
     cmux-next.yml sends only a pull_request run's re-run off the side lane, and, where the run's head carries
-    PULL_DISPATCH_RESCUE_CLAUSE, a bot's re-run of a dispatch gating a pull request (stall_moves_dispatch()). Every
+    PULL_DISPATCH_RESCUE_CLAUSE, a bot's re-run of a dispatch gating a pull request (dispatch_stall_route()). Every
     other dispatch's re-run still takes CI_SIDE_LANE_RUNNER."""
     return (switch or "").strip() == "pr-rescue"
 
 
-def stall_moves_dispatch(client: GitHub, run: Mapping[str, Any], log: Callable[[str], None]) -> bool:
-    """Whether the stall move under `pr-rescue` (stall_pull_only()) may move a cmux-next.yml run that is not a
-    pull_request run: a dispatch gating one pull request (same_tree_pull_dispatch()) whose head's cmux-next.yml
-    carries PULL_DISPATCH_RESCUE_CLAUSE or PULL_DISPATCH_PLACEMENT, so the bot's re-run leaves the side lane. One
-    read of the workflow at the run's head; a failed read leaves the run to the next scan."""
+DISPATCH_RESCUE_ROUTE = ("needs.macos-placement.outputs.placed_attempt == format('{0}', github.run_attempt) && "
+                         "needs.macos-placement.outputs.dispatch_rescue_runner")
+
+
+def dispatch_stall_route(client: GitHub, run: Mapping[str, Any], jobs: Sequence[Mapping[str, Any]],
+                         stalls: Sequence[Stall], log: Callable[[str], None]) -> tuple[bool, PlacementRerun | None]:
+    """Check the workflow at this run's head. Older eligible heads reroute failed jobs directly.
+    A measured dispatch must rerun its placement and may only repeat jobs that have yet to run."""
     if not same_tree_pull_dispatch(run):
-        return False
+        return False, None
     head = str(run.get("head_sha") or "")
     try:
         text = client.workflow_file(CMUX_NEXT_WORKFLOW_PATH, head)
     except READ_ERRORS as error:
         log(f"[run {run.get('id')}] {STALL_MOVE}: could not read {CMUX_NEXT_WORKFLOW_PATH} at {head[:12]} ({error}); "
             "next scan")
-        return False
+        return False, None
+    if "dispatch_rescue_runner: ${{ steps.rescue-dispatch.outputs.runner }}" in (text or ""):
+        plan, why = placement_rerun(text, jobs, attempt=int(run["run_attempt"]))
+        actor = (run.get("triggering_actor") or {}).get("login")
+        if int(run["run_attempt"]) > 1 and actor not in RESCUE_ACTORS:
+            log(f"[run {run.get('id')}] {STALL_MOVE} leaves a person's re-run on its chosen route")
+            return False, None
+        placement = next((job for job in jobs if plan and job.get("id") == plan.job_id), {})
+        verified = any(step.get("name") == "Identify a dispatch eligible for PR rescue"
+                       and step.get("conclusion") == "success" for step in placement.get("steps") or ())
+        started = parse_time(placement.get("started_at"))
+        began = parse_time(run.get("run_started_at"))
+        waiting = {stall.job_id for stall in stalls}
+        if (plan is None or not verified or started is None or began is None or started < began
+                or any(not plan.keys(job) <= plan.dispatch_rescue_readers for job in jobs if job_key(job) in waiting)
+                or any(failover_loses(job, plan) for job in jobs)):
+            log(f"[run {run.get('id')}] {STALL_MOVE} leaves it: no safe PR dispatch placement re-run ({why})")
+            return False, None
+        return True, plan
     if PULL_DISPATCH_RESCUE_CLAUSE not in (text or "") and PULL_DISPATCH_PLACEMENT not in (text or ""):
         log(f"[run {run.get('id')}] {STALL_MOVE} leaves it: its head {head[:12]}'s {CMUX_NEXT_WORKFLOW_PATH} sends a "
             "bot's re-run of this dispatch to the side lane under pr-rescue")
-        return False
-    return True
+        return False, None
+    return True, None
 
 
 def stall_destinations(runner: str | None, pools: str | None, switch: str | None = "on") -> tuple[str, ...] | None:
@@ -6866,12 +6995,15 @@ def stall_destination(target: Target) -> str:
 
 
 def stall_receipt(target: Target, why: str, log: Callable[[str], None],
-                  where: str = "") -> Callable[[], None]:
+                  where: str = "", placement: PlacementRerun | None = None) -> Callable[[], None]:
     """The stall move's receipt, given once its cancel went out: a notice annotation on the rescue's run and a log
     line. `where` names the re-run's label when stall_destination() does not (long_queue_move())."""
     pull = f"of PR #{target.pr_number} " if target.pr_number else ""
+    action = (f"re-running {placement.placement_job} and its dependents" if placement else
+              "re-running its failed and cancelled jobs")
+    destination = "the configured macos_26 pool on a fresh placement" if placement else where or stall_destination(target)
     line = (f"run {target.run_id} attempt {target.attempt} {pull}at {target.head_sha[:12]}: "
-            f"cancelled and its failed and cancelled jobs re-run because {why}; {where or stall_destination(target)}")
+            f"cancelled and {action} because {why}; {destination}")
 
     def emit() -> None:
         log(f"{STALL_MOVE} receipt: {line}")
@@ -6891,7 +7023,8 @@ def pass_through_check(attempt_started: dt.datetime | None) -> Callable[[Sequenc
 
 def stall_move(api: GitHub, target: Target, stalls: Sequence[Stall], *, now: Callable[[], dt.datetime],
                sleep: Callable[[float], None], log: Callable[[str], None],
-               deadline: dt.datetime | None = None, stopped: Callable[[], bool] = lambda: False) -> str:
+               deadline: dt.datetime | None = None, stopped: Callable[[], bool] = lambda: False,
+               placement: PlacementRerun | None = None) -> str:
     """Move `target`'s stalled owned jobs to Blacksmith (see STALL_MOVE): cancel the run and re-run its failed and
     cancelled jobs, passing an attempt that rejoins the owned label through while no mini takes it. Returns what
     happened. `stopped` (the sweeper is handing over) ends the move between rounds, never between a cancel and its
@@ -6902,12 +7035,19 @@ def stall_move(api: GitHub, target: Target, stalls: Sequence[Stall], *, now: Cal
 
     def first(jobs: Sequence[Mapping[str, Any]], at: dt.datetime) -> str:
         found, blocked = stall_verdict(jobs, at, started)
+        if placement is not None:
+            if any(failover_loses(job, placement) for job in jobs):
+                return "a placement dependent started or cannot be safely re-run"
+            original = {stall.job_id for stall in stalls}
+            if not any(stall.job_id in original and not stall.step and stall.seconds >= OWNED_WAIT_BOUND_SECONDS
+                       for stall in found):
+                return "the original owned wait cleared before the cancel"
         return blocked or ("" if found else "no owned job is stalled any more")
     check: Callable[[Sequence[Mapping[str, Any]], dt.datetime], str] = first
     while True:
         lands = bot_rerun_leaves_owned(target.path, target.attempt)
         result = rescue(api, target, now=now, sleep=sleep, log=log, failed_only=True, deadline=deadline,
-                        stall=why, stall_check=check)
+                        stall=why, stall_check=check, stall_placement=placement)
         if lands or not result.startswith("re-ran the failed jobs"):
             return result
         target = dataclasses.replace(target, attempt=target.attempt + 1, refusals_only=True)
@@ -7243,7 +7383,7 @@ def stall_scan(client: GitHub, repository: str, *, now: Callable[[], dt.datetime
     label as its fourth argument, at most OWNED_MOVES_PER_SWEEP moves start, and a run moves at most once. Returns how
     many it started. Raises READ_ERRORS on a failed listing; a failed read of one run's jobs only skips that run.
     `pull_only` (stall_pull_only()) leaves every run but a pull_request one and a dispatch gating one whose head
-    sends the bot's re-run off the side label (stall_moves_dispatch(), read once a run has stalled): any other's
+    sends the bot's re-run off the side label (dispatch_stall_route(), read once a run has stalled): any other's
     re-run would rejoin the owned side label."""
     in_owned = destination is None and owned is not None
     cap = OWNED_MOVES_PER_SWEEP if in_owned else STALL_MOVES_PER_SWEEP
@@ -7285,8 +7425,14 @@ def stall_scan(client: GitHub, repository: str, *, now: Callable[[], dt.datetime
         if blocked:
             log(f"[run {run_id}] {STALL_MOVE} waits: {what}, but {blocked}")
             continue
-        if pull_only and dispatch and not stall_moves_dispatch(client, run, log):
-            continue
+        placement = None
+        if pull_only and dispatch:
+            eligible, placement = dispatch_stall_route(client, run, jobs, stalls, log)
+            if not eligible:
+                continue
+            if placement and (in_owned or any(stall.step for stall in stalls)
+                              or not any(stall.seconds >= OWNED_WAIT_BOUND_SECONDS for stall in stalls)):
+                continue
         # OWNED_WAIT_BOUND_SECONDS: the stalled jobs that have waited past the bound for a runner to start them. Only
         # toward Blacksmith: the owned stall move's re-run stays on the owned labels.
         stalled = {stall.job_id for stall in stalls}
@@ -7346,6 +7492,8 @@ def stall_scan(client: GitHub, repository: str, *, now: Callable[[], dt.datetime
             + (f" to {owned.label}" if owned is not None and destination is None else ""))
         if owned is not None and destination is None:
             start(target, stalls, (), owned.label)
+        elif placement is not None:
+            start(target, stalls, placement=placement)
         else:
             start(target, stalls)
         started += 1
@@ -7714,7 +7862,8 @@ def sweep(client: GitHub, repository: str, *, seconds: int, queue_rounds: str | 
         watching[run_id] = thread
         return True
 
-    def move(target: Target, stalls: list[Stall], newer: Sequence[int] = (), label: str = "") -> None:
+    def move(target: Target, stalls: list[Stall], newer: Sequence[int] = (), label: str = "",
+             placement: PlacementRerun | None = None) -> None:
         def say(text: str) -> None:
             log(f"[run {target.run_id}] {text}")
         try:
@@ -7723,7 +7872,7 @@ def sweep(client: GitHub, repository: str, *, seconds: int, queue_rounds: str | 
                 owned_stall_move(client, target, stalls, label, now=now, sleep=wait, log=say,
                                  deadline=latest) if label else \
                 stall_move(client, target, stalls, now=now, sleep=wait, log=say, deadline=latest,
-                           stopped=stopping.is_set)
+                           stopped=stopping.is_set, placement=placement)
         except QuotaSpent as error:
             outcome = "quota spent"
             say(f"{STALL_MOVE} stopped: {error.why}")
@@ -7739,8 +7888,9 @@ def sweep(client: GitHub, repository: str, *, seconds: int, queue_rounds: str | 
             key = f"{STALL_MOVE}: {outcome.split(':')[0]}"
             outcomes[key] = outcomes.get(key, 0) + 1
 
-    def start_move(target: Target, stalls: list[Stall], newer: Sequence[int] = (), label: str = "") -> None:
-        thread = threading.Thread(target=move, args=(target, stalls, newer, label), name=f"stall-{target.run_id}",
+    def start_move(target: Target, stalls: list[Stall], newer: Sequence[int] = (), label: str = "",
+                   placement: PlacementRerun | None = None) -> None:
+        thread = threading.Thread(target=move, args=(target, stalls, newer, label, placement), name=f"stall-{target.run_id}",
                                   daemon=True)
         thread.start()
         threads.append(thread)

@@ -34,12 +34,18 @@ final class UpdateDriver: NSObject, @preconcurrency SPUUserDriver {
     private var pendingCheckTransitionState: UpdateState?
     private var checkTimeoutTask: Task<Void, Never>?
     private(set) var lastFeedURLString: String?
+    /// Where the person's classic-or-NEXT choice is kept (``EditionPreference``): the app's own
+    /// defaults, which cmux NEXT shares (one bundle id).
+    let editionDefaults: UserDefaults
+    /// This update cycle found an update while the choice is `next` (``EditionPreference``).
+    var nextUpdateFoundThisCycle = false
 
     init(
         model: UpdateStateModel,
         log: any UpdateLogging,
         clock: any UpdateClock,
         isDevLikeBundle: Bool = false,
+        editionDefaults: UserDefaults = .standard,
         infoFeedURLProvider: @escaping () -> String? = {
             Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") as? String
         }
@@ -47,6 +53,7 @@ final class UpdateDriver: NSObject, @preconcurrency SPUUserDriver {
         self.model = model
         self.log = log
         self.clock = clock
+        self.editionDefaults = editionDefaults
         self.infoFeedURLProvider = infoFeedURLProvider
         self.isDevLikeBundle = isDevLikeBundle
         super.init()
@@ -332,7 +339,44 @@ final class UpdateDriver: NSObject, @preconcurrency SPUUserDriver {
         if let lastFeedURLString {
             return lastFeedURLString
         }
-        return UpdateFeedResolver().resolve(infoFeedURL: infoFeedURLProvider()).url
+        return editionFeedURL(UpdateFeedResolver().resolve(infoFeedURL: infoFeedURLProvider()))
+    }
+
+    /// The feed this classic reads: its own, or cmux NEXT's for its channel once the person chose
+    /// Try cmux NEXT (``EditionPreference``).
+    func editionFeedURL(_ resolved: UpdateFeedResolver.Resolution) -> String {
+        guard EditionPreference(defaults: editionDefaults).current == EditionPreference.nextValue,
+              let next = resolved.channel.nextEditionFeedURL() else { return resolved.url }
+        return next
+    }
+
+    /// The end of an update cycle: a `next` choice whose cycle read NEXT's feed and found no cmux NEXT
+    /// update (`checkFailed` false: none published for this Mac) goes, so classic is never left reading
+    /// only NEXT's feed and getting no update at all. A found one keeps it, so a later check offers it
+    /// again. A failed check (offline, a feed error) keeps it too, so the next check tries again, but
+    /// only ``EditionPreference/failedChecksAllowed`` times in a row: a feed that keeps failing drops it.
+    func settleEditionChoice(checkFailed: Bool) {
+        defer { nextUpdateFoundThisCycle = false }
+        let choice = EditionPreference(defaults: editionDefaults)
+        guard choice.current == EditionPreference.nextValue else { return }
+        if nextUpdateFoundThisCycle { choice.recordFailedChecks(0); return }
+        if checkFailed, choice.failedChecks + 1 < EditionPreference.failedChecksAllowed {
+            choice.recordFailedChecks(choice.failedChecks + 1)
+            return
+        }
+        choice.set(nil)
+        log.append("edition: no cmux NEXT update found; back to this classic's own feed")
+    }
+
+    /// While the person chose classic (NEXT's Switch to cmux classic), the newest classic item of
+    /// `versions` (display versions, Sparkle's filtered top-level items) by index, so a feed that
+    /// also lists cmux NEXT never updates classic back into it: nil lets Sparkle pick (no choice,
+    /// or nothing but classic items), `.some(nil)` means no item is valid.
+    func classicPick(_ versions: [String], newer: (Int, Int) -> Bool) -> Int?? {
+        guard EditionPreference(defaults: editionDefaults).current == EditionPreference.classicValue else { return nil }
+        let classic = versions.indices.filter { EditionPreference.isClassic(displayVersion: versions[$0]) }
+        guard classic.count != versions.count else { return nil }
+        return .some(classic.reduce(nil as Int?) { best, index in best.map { newer(index, $0) ? index : $0 } ?? index })
     }
 
     func recordFeedURLString(_ feedURLString: String, usedFallback: Bool) {

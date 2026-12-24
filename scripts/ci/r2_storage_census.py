@@ -21,11 +21,13 @@ import datetime as dt
 import functools
 import hashlib
 import hmac
+import http.client
 import json
 import os
 from pathlib import Path
 import re
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -191,10 +193,40 @@ def signed_get(endpoint_url: str, path: str, query: dict[str, str], *, timeout: 
         return response.read().decode("utf-8")
 
 
+GET_ATTEMPTS = 4
+
+
+def _transient(error: BaseException) -> bool:
+    """A dropped or overloaded R2 read: worth asking again, not a census failure."""
+    if isinstance(error, urllib.error.HTTPError):
+        return error.code == 429 or error.code >= 500
+    return isinstance(error, (http.client.IncompleteRead, http.client.RemoteDisconnected,
+                              urllib.error.URLError, ConnectionError, TimeoutError))
+
+
+def get_with_retry(getter, endpoint_url: str, path: str, query: dict[str, str], *,
+                   attempts: int = GET_ATTEMPTS, sleep=time.sleep) -> str:
+    """One GET that survives a transient drop (IncompleteRead mid-body, reset, 5xx).
+
+    A walk of a large bucket makes thousands of page reads; one connection cut
+    must not void the whole census (Census (binaries), 2026-11-30 07:24Z).
+    """
+    for attempt in range(1, attempts + 1):
+        try:
+            return getter(endpoint_url, path, query)
+        except Exception as error:  # noqa: BLE001 - filtered by _transient
+            if attempt == attempts or not _transient(error):
+                raise
+            print(f"warning: R2 GET {path} attempt {attempt}/{attempts} failed "
+                  f"({type(error).__name__}: {error}); retrying", file=sys.stderr)
+            sleep(2 ** attempt)
+    raise AssertionError("unreachable")
+
+
 def list_buckets(endpoint_url: str, *, getter=signed_get) -> list[str] | None:
     """Every bucket the key can list, or None when the key may not list buckets."""
     try:
-        text = getter(endpoint_url, "/", {})
+        text = get_with_retry(getter, endpoint_url, "/", {})
     except urllib.error.HTTPError as error:
         if error.code in (401, 403):
             return None
@@ -207,7 +239,7 @@ def list_page(endpoint_url: str, bucket: str, token: str | None, *, getter=signe
     query = {"list-type": "2", "max-keys": "1000"}
     if token:
         query["continuation-token"] = token
-    return getter(endpoint_url, "/" + urllib.parse.quote(bucket, safe="~"), query)
+    return get_with_retry(getter, endpoint_url, "/" + urllib.parse.quote(bucket, safe="~"), query)
 
 
 def main(argv: list[str] | None = None) -> int:

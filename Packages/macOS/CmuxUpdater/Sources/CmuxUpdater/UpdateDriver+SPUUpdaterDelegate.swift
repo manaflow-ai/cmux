@@ -20,8 +20,25 @@ extension UpdateDriver: @preconcurrency SPUUpdaterDelegate {
         // - cmux NIGHTLY and cmux RC have their channel appcast URL injected by CI
         let resolved = UpdateFeedResolver().resolve(infoFeedURL: infoFeedURLProvider())
         log.append("update channel: \(resolved.channel.rawValue)")
-        recordFeedURLString(resolved.url, usedFallback: resolved.usedFallback)
-        return resolved.url
+        let url = editionFeedURL(resolved)
+        if url != resolved.url { log.append("edition: cmux NEXT chosen; reading its \(resolved.channel.rawValue) feed") }
+        recordFeedURLString(url, usedFallback: resolved.usedFallback && url == resolved.url)
+        return url
+    }
+
+    /// Classic chosen over cmux NEXT (``EditionPreference``): only a classic item is offered.
+    func bestValidUpdate(in appcast: SUAppcast, for updater: SPUUpdater) -> SUAppcastItem? {
+        let items = appcast.items
+        let comparator = SUStandardVersionComparator.default
+        let pick = classicPick(items.map(\.displayVersionString)) { a, b in
+            comparator.compareVersion(items[a].versionString, toVersion: items[b].versionString) == .orderedDescending
+        }
+        guard let pick else { return nil }
+        guard let index = pick else {
+            log.append("edition: classic chosen; the feed lists no classic build, so nothing is offered")
+            return SUAppcastItem.empty()
+        }
+        return items[index]
     }
 
     func updater(_ updater: SPUUpdater, willScheduleUpdateCheckAfterDelay delay: TimeInterval) {
@@ -67,6 +84,7 @@ extension UpdateDriver: @preconcurrency SPUUpdaterDelegate {
     /// awkward to construct) so the dev/staging gate is unit-testable directly from an
     /// ``UpdateStateModel`` and an `SUAppcastItem`.
     func handleDidFindValidUpdate(_ item: SUAppcastItem) {
+        if !EditionPreference.isClassic(displayVersion: item.displayVersionString) { nextUpdateFoundThisCycle = true }
         if isDevLikeBundle {
             // DEV/staging builds are not on the public release train. ``UpdateController`` already
             // gates every known path (automatic checks, the launch probe, and manual
@@ -120,6 +138,9 @@ extension UpdateDriver: @preconcurrency SPUUpdaterDelegate {
     func handleDidFinishUpdateCycle(_ updateCheck: SPUUpdateCheck, error: (any Error)?) {
         let errorText = error.map(formatErrorForLog) ?? "none"
         log.append("update cycle finished (check=\(updateCheck.rawValue), error=\(errorText))")
+        // Sparkle ends a check that found nothing with SUNoUpdateError (1001); any other error is a failed check.
+        let nsError = error.map { $0 as NSError }
+        settleEditionChoice(checkFailed: nsError.map { !($0.domain == SUSparkleErrorDomain && $0.code == 1001) } ?? false)
         eventDelegate?.updateDriverDidFinishCycle(updateCheck, error: error.map { $0 as NSError })
     }
 

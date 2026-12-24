@@ -19,9 +19,11 @@ name: CI queue janitor watchdog
 # online and 82 busy, and the sweep waited 77 min for one). Before filing, the
 # watchdog reads the label's live roster (scripts/ci/janitor_watchdog_roster.py):
 # an online runner on it means saturated (a warning, no starved issue, and a
-# starved issue this watchdog filed is closed); none online means starved; an
-# unreadable roster files nothing until the snapshot is UNREAD_ROSTER_SECONDS
-# old, then keeps the snapshot-only alert and names the roster unknown
+# starved issue this watchdog filed is closed); none online on two reads means
+# starved and files the issue; an unreadable roster files nothing (a red run
+# that names the roster unknown). An unknown roster used to file the issue, and
+# the next run, reading the roster, closed it as saturated a minute later
+# (cmux#50767, #51512, #51605): only a confirmed "starved" opens one now
 # (tests/test_ci_janitor_watchdog.py). 2026-11-22 23:13Z: GitHub's runner
 # listings answered 503 and timed out, and cmux#51120 filed cmux-fleet-linux-x64
 # "starved" at a 2816 s snapshot while 2215 of its runners were online.
@@ -39,7 +41,10 @@ concurrency:
 
 env:
   # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else printf ''%s\n'' ''unset BASH_ENV; case " ${NODE_OPTIONS-} " in *" --import=data:text/javascript,"*api-call-log*) read -r -a _w <<<"$NODE_OPTIONS"; _k=; for _x in "${_w[@]}"; do case $_x in --import=data:text/javascript,*api-call-log*) ;; *) _k="${_k:+$_k }$_x" ;; esac; done; if [ -n "$_k" ]; then export NODE_OPTIONS="$_k"; else unset NODE_OPTIONS; fi; unset _w _k _x ;; esac'' > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # GitHub calls of JavaScript action steps (BASH_ENV never reaches them; the runner refuses NODE_OPTIONS from GITHUB_ENV):
+  # load the gh-call hook a bash step's env.sh copied to $RUNNER_TEMP, or an owned runner's own copy; else nothing.
+  NODE_OPTIONS: '--import=data:text/javascript,import{existsSync%20as%20e}from%22node:fs%22;import{createRequire%20as%20r}from%22node:module%22;try{for(const%20f%20of[process.env.RUNNER_TEMP+%22/api-call-log/js/fetch_hook.cjs%22,%22/opt/cmux-elastic/api-call-log.cjs%22,%22/opt/lhr/api-call-log.cjs%22])if(e(f)){r(f)(f);break}}catch{}'
 
 jobs:
   watch:
@@ -161,11 +166,15 @@ jobs:
             exit 0
           fi
           if [ "$state" = "starved" ]; then
-            why="The live roster confirms it: $detail."
+            why="The live roster confirms it on two reads: $detail."
           elif [ "$state" = "jit" ]; then
             why=""
           else
-            why="The live roster could not be read, so whether the label is starved or saturated is unknown ($detail)."
+            # Unread is not starved: the run that next reads the roster would close the issue as saturated
+            # (cmux#50767, #51512, #51605). A red run, no issue; an issue already open is left as it is.
+            echo "::error::Runner label $LABEL: no janitor snapshot for ${age}s, and the roster is unknown, so no starved issue: $detail"
+            echo "- Runner label $LABEL: no janitor snapshot for ${age}s; roster unknown, no starved issue filed: $detail" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
           fi
           if [ "$LABEL" = "cmux-fleet-linux-x64" ]; then
             move="The sweep runs on \`$LABEL\` (a dispatch with \`on_fleet\`), so that label is likely booting no runners. Dispatch ci-queue-janitor.yml without \`on_fleet\` to run the sweep on its one-job repair VM \`cmux-need-secret-repair\`"

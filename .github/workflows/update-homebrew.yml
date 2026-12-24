@@ -4,7 +4,7 @@ on:
   # Trigger after the release workflow completes (not on release:published,
   # which fires before assets finish uploading — causing SHA mismatch).
   workflow_run:
-    workflows: ["Release macOS app"]
+    workflows: ["Release macOS app", "Publish a prepared public macOS release"]
     types: [completed]
   workflow_dispatch:
     inputs:
@@ -20,13 +20,16 @@ permissions:
 
 env:
   # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else printf ''%s\n'' ''unset BASH_ENV; case " ${NODE_OPTIONS-} " in *" --import=data:text/javascript,"*api-call-log*) read -r -a _w <<<"$NODE_OPTIONS"; _k=; for _x in "${_w[@]}"; do case $_x in --import=data:text/javascript,*api-call-log*) ;; *) _k="${_k:+$_k }$_x" ;; esac; done; if [ -n "$_k" ]; then export NODE_OPTIONS="$_k"; else unset NODE_OPTIONS; fi; unset _w _k _x ;; esac'' > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # GitHub calls of JavaScript action steps (BASH_ENV never reaches them; the runner refuses NODE_OPTIONS from GITHUB_ENV):
+  # load the gh-call hook a bash step's env.sh copied to $RUNNER_TEMP, or an owned runner's own copy; else nothing.
+  NODE_OPTIONS: '--import=data:text/javascript,import{existsSync%20as%20e}from%22node:fs%22;import{createRequire%20as%20r}from%22node:module%22;try{for(const%20f%20of[process.env.RUNNER_TEMP+%22/api-call-log/js/fetch_hook.cjs%22,%22/opt/cmux-elastic/api-call-log.cjs%22,%22/opt/lhr/api-call-log.cjs%22])if(e(f)){r(f)(f);break}}catch{}'
   # The file that must carry the display name in the trigger above. Renaming a
   # workflow silently stops every `workflow_run` consumer of it, so
   # tests/test_ci_workflow_run_sources.py derives the expected name from this
   # path and fails the pull request that renames it. The job name the gate
   # below matches is pinned the same way, by tests/test_release_homebrew_gate.py.
-  SOURCE_WORKFLOW_PATHS: .github/workflows/release.yml
+  SOURCE_WORKFLOW_PATHS: .github/workflows/release.yml .github/workflows/publish-prepared-release.yml
 
 jobs:
   gate:
@@ -55,22 +58,49 @@ jobs:
     if: >-
       ${{ github.event_name == 'workflow_dispatch' || (
         github.event.workflow_run.conclusion != 'cancelled' &&
-        github.event.workflow_run.path == '.github/workflows/release.yml' &&
         github.event.workflow_run.head_repository.full_name == github.repository &&
-        contains(fromJSON('["push", "workflow_dispatch"]'), github.event.workflow_run.event)
+        ((github.event.workflow_run.path == '.github/workflows/publish-prepared-release.yml' &&
+          github.repository == 'manaflow-ai/cmux' &&
+          github.event.workflow_run.workflow_id == 455842988 &&
+          github.event.workflow_run.head_branch == 'main' &&
+          github.event.workflow_run.event == 'workflow_dispatch' &&
+          github.event.workflow_run.conclusion == 'success') ||
+         (github.event.workflow_run.path == '.github/workflows/release.yml' &&
+          github.event.workflow_run.workflow_id == 227907677 &&
+          contains(fromJSON('["push", "workflow_dispatch"]'), github.event.workflow_run.event)))
       ) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     container: ${{ vars.CI_JOB_CONTAINER }}
     timeout-minutes: 5
     outputs:
       proceed: ${{ steps.gate.outputs.proceed }}
+      tag: ${{ steps.gate.outputs.tag }}
+      sha256: ${{ steps.gate.outputs.sha256 }}
     steps:
-      - name: Check the signed macOS build job
+      - &publication-verifier
+        name: Load verifier from the consumer's default-branch commit
+        if: github.event.workflow_run.workflow_id == 455842988
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/homebrew_publication.py
+            /scripts/public_release_publish.py
+            /scripts/public_release_feeds.py
+            /scripts/ci/compose_stable_appcast.py
+            /scripts/ci/publish-release-assets.py
+            /scripts/ci/finalize-release.py
+            /scripts/ci/upload-r2-object.py
+      - name: Check the publication receipt or Classic signed build
         id: gate
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
+          SOURCE_PATH: ${{ github.event.workflow_run.path }}
           RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
           REPOSITORY: ${{ github.repository }}
         run: |
           set -euo pipefail
@@ -79,9 +109,17 @@ jobs:
             echo "proceed=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          if [ "$SOURCE_PATH" = ".github/workflows/publish-prepared-release.yml" ]; then
+            exec python3 -I scripts/homebrew_publication.py
+          fi
+          [[ "$SOURCE_PATH" == ".github/workflows/release.yml" ]]
+          # A preparation run can share the Classic job name, but only
+          # Classic publishes from that job.
           conclusion="$(gh api \
-            "repos/$REPOSITORY/actions/runs/$RUN_ID/jobs?filter=latest&per_page=100" \
-            --jq '[.jobs[] | select(.name == "build-sign-notarize") | .conclusion] | first // ""')"
+            "repos/$REPOSITORY/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100" \
+            --jq '[.jobs[] | select(.name == "build-sign-notarize")
+                   | select(any(.steps[]?; .name | startswith("Retain the prepared public release receipt")) | not)
+                   | .conclusion] | first // ""')"
           echo "build-sign-notarize concluded: ${conclusion:-<not present>}"
           if [ "$conclusion" = "success" ]; then
             echo "proceed=true" >> "$GITHUB_OUTPUT"
@@ -95,7 +133,10 @@ jobs:
     # environment's deployment branch policy: main, tags v*).
     environment: release
     needs: gate
+    env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
+    timeout-minutes: 15
     if: ${{ needs.gate.outputs.proceed == 'true' }}
     steps:
       - name: Get version
@@ -105,10 +146,13 @@ jobs:
         # `$(cmd)` would run with this job's tap token.
         env:
           INPUT_VERSION: ${{ github.event.inputs.version }}
+          PUBLISHED_TAG: ${{ needs.gate.outputs.tag }}
           HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
           EVENT_NAME: ${{ github.event_name }}
         run: |
-          if [ -n "$INPUT_VERSION" ]; then
+          if [ -n "$PUBLISHED_TAG" ]; then
+            VERSION="$PUBLISHED_TAG"
+          elif [ -n "$INPUT_VERSION" ]; then
             VERSION="$INPUT_VERSION"
           else
             # workflow_run: extract tag from the triggering workflow's head branch
@@ -119,24 +163,29 @@ jobs:
             echo "Could not determine version" >&2
             exit 1
           fi
-          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          if [[ -n "$PUBLISHED_TAG" && "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            : # The prepared publisher also accepts four-component release tags.
+          elif ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
               echo "Invalid version: ${VERSION}" >&2
               exit 1
             fi
             echo "Skipping homebrew cask update for non-release ref: ${VERSION}"
-            echo "skip=true" >> $GITHUB_OUTPUT
+            echo "skip=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          echo "skip=false" >> $GITHUB_OUTPUT
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "Updating homebrew cask to version $VERSION"
 
+      - *publication-verifier
       - name: Download DMG and get SHA256
         id: sha
         if: steps.version.outputs.skip != 'true'
         env:
           VERSION: ${{ steps.version.outputs.version }}
+          EXPECTED_SHA: ${{ needs.gate.outputs.sha256 }}
+          PREPARED: ${{ github.event.workflow_run.workflow_id == 455842988 }}
         run: |
           URL="https://github.com/manaflow-ai/cmux/releases/download/v${VERSION}/cmux-macos.dmg"
           MAX_RETRIES=5
@@ -155,14 +204,30 @@ jobs:
             sleep 30
           done
           SHA256=$(shasum -a 256 cmux.dmg | cut -d' ' -f1)
-          echo "sha256=$SHA256" >> $GITHUB_OUTPUT
+          if [[ "$PREPARED" == true && "$SHA256" != "$EXPECTED_SHA" ]]; then
+            echo "Downloaded DMG differs from the verified publication" >&2
+            exit 1
+          fi
+          echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
           echo "DMG SHA256: $SHA256"
+
+      # A release environment wait or a rerun of just this job may outlive
+      # the gate's view of Latest. Check it again before touching the tap.
+      - name: Confirm the same publication is still current
+        if: github.event.workflow_run.workflow_id == 455842988
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+          SHA256: ${{ steps.sha.outputs.sha256 }}
+        run: python3 -I scripts/homebrew_publication.py "v$VERSION" "$SHA256"
 
       - name: Checkout homebrew-cmux
         if: steps.version.outputs.skip != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           repository: manaflow-ai/homebrew-cmux
+          ref: main
+          fetch-depth: 0
           token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           path: homebrew-cmux
 
@@ -214,18 +279,39 @@ jobs:
           fi
           echo "SHA verification passed: $CASK_SHA"
 
-      - name: Commit and push
+      - name: Propose the verified cask for tap review
         if: steps.version.outputs.skip != 'true'
         env:
           VERSION: ${{ steps.version.outputs.version }}
+          SHA256: ${{ steps.sha.outputs.sha256 }}
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
         run: |
+          set -euo pipefail
           cd homebrew-cmux
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add Casks/cmux.rb
-          if git diff --staged --quiet; then
-            echo "No changes - cask already up to date"
-          else
-            git commit -m "Update cmux to ${VERSION}"
-            git push
+          tap=manaflow-ai/homebrew-cmux
+          branch="update-cmux-$VERSION"
+          current=$(git show HEAD:Casks/cmux.rb | sed -n 's/^  version "\([0-9.]*\)"$/\1/p')
+          [[ "$current" =~ ^[0-9]+(\.[0-9]+){2,3}$ ]]
+          if [[ "$current" == "$VERSION" ]] || ! printf '%s\n' "$current" "$VERSION" | sort -VC; then
+            echo "Tap already at $current. Leaving it unchanged."
+            exit 0
           fi
+
+          # Recover a push followed by a failed PR request. Never overwrite a
+          # conflicting branch or include unrelated changes in the proposal.
+          git add Casks/cmux.rb
+          if git show-ref --verify --quiet "refs/remotes/origin/$branch"; then
+            git diff --cached --exit-code "origin/$branch" --stat
+          else
+            git -c user.name='github-actions[bot]' -c user.email='github-actions[bot]@users.noreply.github.com' \
+              commit -m "Update cmux to $VERSION"
+            git push origin "HEAD:refs/heads/$branch"
+          fi
+          existing=$(gh api "repos/$tap/pulls?state=open&base=main&head=manaflow-ai:$branch" --jq '.[0].html_url // ""')
+          if [[ -n "$existing" ]]; then
+            echo "$existing"
+            exit 0
+          fi
+          gh pr create --repo "$tap" --base main --head "$branch" \
+            --title "Update cmux to $VERSION" \
+            --body "Verified cmux-macos.dmg for v$VERSION (SHA256 $SHA256) in $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID."

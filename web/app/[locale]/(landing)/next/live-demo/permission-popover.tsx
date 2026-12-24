@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { useDemoWindowPortal, useWindowPopoverPosition } from "./demo-popover-portal";
 import type { ModelOption, PermissionMode } from "./interactive-data";
 
 type PermRow = {
@@ -138,6 +140,19 @@ export function PermissionMenuButton({
 }: PermissionButtonProps) {
   const [open, setOpen] = useState(false);
   const anchorRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
+  const portalHost = useDemoWindowPortal();
+  const usePortal = Boolean(portalHost);
+
+  useWindowPopoverPosition({
+    open: open && usePortal,
+    portalHost,
+    triggerRef,
+    popoverRef,
+    placement,
+    align: "start",
+  });
 
   const isClaude = provider === "claude";
   const rows = isClaude ? CLAUDE_PERM_ROWS : AGENT_PERM_ROWS;
@@ -147,25 +162,98 @@ export function PermissionMenuButton({
 
   useEffect(() => {
     if (!open) return;
+    popoverRef.current
+      ?.querySelector<HTMLButtonElement>(".cm-perm-row.on, .cm-perm-row")
+      ?.focus({ preventScroll: true });
+
+    const isOutside = (target: Node | null) =>
+      Boolean(
+        anchorRef.current &&
+          (!target ||
+            (!anchorRef.current.contains(target) && !popoverRef.current?.contains(target))),
+      );
     const onPointerDown = (e: PointerEvent) => {
-      if (anchorRef.current && !anchorRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
+      if (isOutside(e.target as Node | null)) setOpen(false);
+    };
+    const onFocusIn = (e: FocusEvent) => {
+      if (isOutside(e.target as Node | null)) setOpen(false);
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key === "Escape") {
+        setOpen(false);
+        triggerRef.current?.focus({ preventScroll: true });
+      }
     };
     document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("focusin", onFocusIn);
     window.addEventListener("keydown", onKeyDown);
     return () => {
       document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("focusin", onFocusIn);
       window.removeEventListener("keydown", onKeyDown);
     };
   }, [open]);
 
+  const menu = open ? (
+    <div
+      ref={popoverRef}
+      className={`cm-perm-pop is-${placement}${isClaude ? " is-claude" : " is-agent"}${
+        usePortal ? " is-portaled" : ""
+      }`}
+      data-placement={placement}
+      role="menu"
+      aria-label="Permission mode"
+      data-tour="perm-menu"
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={(e) => e.stopPropagation()}
+    >
+      {rows.map((row) => {
+        const selected = row.id === mode;
+        return (
+          <button
+            key={row.id}
+            type="button"
+            role="menuitemradio"
+            aria-checked={selected}
+            className={`cm-perm-row${selected ? " on" : ""}`}
+            onClick={() => {
+              onSelect(row.id);
+              setOpen(false);
+              triggerRef.current?.focus({ preventScroll: true });
+            }}
+          >
+            {row.iconKind && (
+              <span
+                className={`cm-perm-row-ic${row.iconKind === "warn" ? " is-warn" : ""}`}
+                aria-hidden="true"
+              >
+                <ShieldGlyph kind={row.iconKind} />
+              </span>
+            )}
+            <span className="cm-perm-row-body">
+              <span className="cm-perm-row-head">
+                <span className="cm-perm-row-title">{row.label}</span>
+                {row.badge && <span className="cm-perm-badge">{row.badge}</span>}
+              </span>
+              <span className="cm-perm-row-desc">{row.description}</span>
+            </span>
+            <span className="cm-perm-row-trail">
+              {selected ? (
+                <CheckMark />
+              ) : row.shortcut ? (
+                <span className="cm-perm-key">{row.shortcut}</span>
+              ) : null}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  ) : null;
+
   return (
     <div ref={anchorRef} className="cm-perm-anchor" onClick={(e) => e.stopPropagation()}>
       <button
+        ref={triggerRef}
         type="button"
         className={`${triggerClassName}${open ? " active" : ""}`}
         aria-haspopup="menu"
@@ -191,54 +279,7 @@ export function PermissionMenuButton({
         </svg>
       </button>
 
-      {open && (
-        <div
-          className={`cm-perm-pop is-${placement}${isClaude ? " is-claude" : " is-agent"}`}
-          role="menu"
-          aria-label="Permission mode"
-          data-tour="perm-menu"
-        >
-          {rows.map((row) => {
-            const selected = row.id === mode;
-            return (
-              <button
-                key={row.id}
-                type="button"
-                role="menuitemradio"
-                aria-checked={selected}
-                className={`cm-perm-row${selected ? " on" : ""}`}
-                onClick={() => {
-                  onSelect(row.id);
-                  setOpen(false);
-                }}
-              >
-                {row.iconKind && (
-                  <span
-                    className={`cm-perm-row-ic${row.iconKind === "warn" ? " is-warn" : ""}`}
-                    aria-hidden="true"
-                  >
-                    <ShieldGlyph kind={row.iconKind} />
-                  </span>
-                )}
-                <span className="cm-perm-row-body">
-                  <span className="cm-perm-row-head">
-                    <span className="cm-perm-row-title">{row.label}</span>
-                    {row.badge && <span className="cm-perm-badge">{row.badge}</span>}
-                  </span>
-                  <span className="cm-perm-row-desc">{row.description}</span>
-                </span>
-                <span className="cm-perm-row-trail">
-                  {selected ? (
-                    <CheckMark />
-                  ) : row.shortcut ? (
-                    <span className="cm-perm-key">{row.shortcut}</span>
-                  ) : null}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      )}
+      {menu && (usePortal && portalHost ? createPortal(menu, portalHost) : menu)}
     </div>
   );
 }
