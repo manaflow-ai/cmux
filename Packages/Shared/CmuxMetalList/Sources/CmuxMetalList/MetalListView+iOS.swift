@@ -85,6 +85,8 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
     private lazy var menuInteraction = UIContextMenuInteraction(delegate: self)
     /// The row a system drag is lifting, and where the press was (`+SystemDrag`).
     var systemDragStart: (rowID: String, point: CGPoint)?
+    /// Menu previews the system shows now, per row (`+MenuPreview`).
+    var menuPreviewsShown: [String: Int] = [:]
 
     /// `pipelines`: the host's shader cache (`ListPipelineCache`), made once at launch and shared by its lists.
     public init?(presenter: ListRowPresenter, motion: ListMotion = .default,
@@ -449,8 +451,9 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
         guard let id = identifier as? String ?? (identifier as? NSString).map({ $0 as String }),
               let row = engine.lastFrame.rows.first(where: { $0.id == id && $0.index != nil }),
               let image = surface.renderRow(id) else { return nil }
-        let view = UIImageView(image: UIImage(cgImage: image, scale: surface.scale, orientation: .up))
+        let view = ListMenuPreviewView(image: UIImage(cgImage: image, scale: surface.scale, orientation: .up))
         view.frame = CGRect(origin: .zero, size: row.frame.size)
+        view.onShown = { [weak self] shown in self?.menuPreview(of: id, shown: shown) }
         for overlay in previewOverlays?(row) ?? [] { view.addSubview(overlay) }
         let parameters = UIPreviewParameters()
         let highlight = row.row.flatMap { item in

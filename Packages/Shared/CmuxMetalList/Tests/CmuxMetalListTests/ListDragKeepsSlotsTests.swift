@@ -89,7 +89,12 @@ import Testing
         let midCentre = mid.map { Double($0.origin.y) + 20 } ?? -1
         #expect(mid.map { $0.scale < 0.95 && $0.scale > 1.0 / 3 } == true, "shrinking: \(String(describing: mid?.scale))")
         #expect(midCentre < startY + 20 && midCentre > 140, "on its way to the header's middle: \(midCentre)")
-        #expect(mid.map { $0.opacity < 1 && $0.opacity > 0 } == true, "fading")
+        // Over every row, as lifted, opaque and with the lift's shadow, as the collection view's drop preview (at
+        // f12c7d8f it faded under the rows and the header's text showed through it).
+        let midFrame = engine.frame(at: 3.15)
+        #expect(midFrame.rows.last?.id == "a0", "drawn over every row")
+        #expect(mid.map { $0.isLifted && $0.opacity == 1 && $0.under.contains { $0.kind == .shadow } } == true,
+                "opaque, lifted, with its shadow")
         // Frames as a display link draws them (a step advances motion by at most 0.1 s).
         var time = 3.15, last = engine.frame(at: time)
         while time < 5 {
@@ -118,6 +123,20 @@ import Testing
 
     /// `dragSourceOpacity`: the lifted row's own slot shows the row dimmed, as the phone's UIKit list keeps its drag
     /// source's cell at half opacity (the parity run's video at 69ac7ef7: the Metal list left the slot empty).
+    /// A row under its context menu preview keeps its slot and its frame row at opacity 0 (the preview stands in for
+    /// it, as a collection view hides the cell), and comes back whole when the preview goes.
+    @MainActor @Test func aRowUnderItsMenuPreviewIsDrawnClear() {
+        let engine = engine(DropsWithoutAnimation(), motion: .none)
+        engine.previewedRows = ["a1"]
+        var frame = engine.frame(at: 2)
+        #expect(frame.rows.first { $0.id == "a1" }?.opacity == 0, "the preview stands in for the row")
+        #expect(frame.rows.first { $0.id == "a1" }?.origin.y == 80, "its slot is kept")
+        #expect(frame.rows.first { $0.id == "a2" }?.opacity == 1)
+        engine.previewedRows = []
+        frame = engine.frame(at: 3)
+        #expect(frame.rows.first { $0.id == "a1" }?.opacity == 1)
+    }
+
     @MainActor @Test func theSourceSlotShowsTheRowDimmed() {
         let delegate = DropsWithoutAnimation()
         let engine = engine(delegate, motion: .none)

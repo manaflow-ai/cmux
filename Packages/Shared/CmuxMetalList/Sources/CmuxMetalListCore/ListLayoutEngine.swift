@@ -146,6 +146,14 @@ public final class ListLayoutEngine {
     /// With `dragKeepsSlots`, the lifted row's own slot shows the row at this opacity, as a UICollectionView keeps its
     /// drag source's cell, dimmed (the phone's UIKit Workspaces list: 0.5); nil, the slot stays empty.
     public var dragSourceOpacity: Double?
+    /// Rows the system's context menu preview stands in for (iOS): each keeps its slot, its place in the motion
+    /// bookkeeping and its frame row, drawn at opacity 0, as a UICollectionView hides a cell while its menu preview
+    /// lifts it. A row drawn there as well showed through the menu's translucent platter as the menu rose
+    /// (WorkspacesMetalParityUITests' rename clip, every run to f12c7d8f: a second copy of the row under the menu).
+    /// Its highlights and the host's views over it follow the row's opacity. A lifted (dragged) row is drawn.
+    public var previewedRows: Set<String> = [] {
+        didSet { if previewedRows != oldValue { setNeedsDisplay() } }
+    }
     /// A mark the host places in the list's content (the drop line between still rows): drawn over the rows'
     /// highlights and under every row, so a lifted row passes over it. Content coordinates: a slot frame's y plus
     /// `offset`.
@@ -202,6 +210,8 @@ public final class ListLayoutEngine {
     private var settleX: Double = 0
     /// Set inside `listPerformDrop`: a dropped row that leaves the list lands inside this row's box.
     private var settleInto: (id: String, insetX: Double, insetY: Double)?
+    /// The dropped row's display as it was drawn lifted (its rounded card), for a landing (`landDroppedRow`).
+    private var settleDisplay: ListRowDisplay?
 
     private let queue = DispatchQueue(label: "cmux.metal-list.layout", qos: .userInitiated)
     private var inFlight: Set<String> = []
@@ -483,10 +493,12 @@ public final class ListLayoutEngine {
         // A dropped row the snapshot no longer has, which the host asked to land inside another row: its display,
         // taken before the cache lets it go.
         var landing: (into: (id: String, insetX: Double, insetY: Double), display: ListRowDisplay)?
-        if let settling, let into = settleInto, newIndex[settling.id] == nil, let display = cache[settling.id] {
+        if let settling, let into = settleInto, newIndex[settling.id] == nil,
+           let display = settleDisplay ?? cache[settling.id] {
             landing = (into, display)
         }
         settleInto = nil
+        settleDisplay = nil
 
         if !animated || motion.reducedOrNone {
             rowMotion.removeAll()
@@ -822,9 +834,9 @@ public final class ListLayoutEngine {
             var ghost = ghost
             // An additive ghost (`ListLayoutEngine+Additive`) lives as long as its terms or its fold band.
             if ghost.track != nil { return pruneGhost(ghost, at: now) }
-            ghost.dy.step(to: now)
+            let falling = ghost.dy.step(to: now)
             let moving = [ghost.dx.step(to: now), ghost.scale.step(to: now)].contains(true)
-            return ghost.opacity.step(to: now) || moving ? ghost : nil
+            return ghost.opacity.step(to: now) || moving || (ghost.lifted && falling) ? ghost : nil
         }
         pruneTracks(at: now)
         for (id, var fade) in hoverFade {
@@ -922,7 +934,7 @@ public final class ListLayoutEngine {
         // Additive motion is a function of time: a frame for an earlier time than the clock (a test, a late frame)
         // draws that time's terms.
         let bandRects = placeBands(offset: offset, at: time)
-        for ghost in ghosts {
+        for ghost in ghosts where !ghost.lifted {
             if let track = ghost.track {
                 if let row = placeGhost(ghost, track: track, offset: offset, bands: bandRects, at: time) { frame.rows.append(row) }
                 continue
@@ -954,7 +966,7 @@ public final class ListLayoutEngine {
             var visible = ListVisibleRow(
                 id: id, index: index, row: item.row, display: display, origin: CGPoint(x: 0, y: y),
                 opacity: CGFloat((state?.opacity.value ?? 1) * (track?.opacity.value(at: time) ?? 1)
-                    * (isSource ? dragSourceOpacity ?? 1 : 1)),
+                    * (isSource ? dragSourceOpacity ?? 1 : previewedRows.contains(id) ? 0 : 1)),
                 scale: CGFloat(state?.scale.value ?? 1),
                 overrides: [:], fadingOut: [], hidden: hidden[id] ?? [],
                 isLifted: false, under: [])
@@ -995,17 +1007,21 @@ public final class ListLayoutEngine {
                 origin: CGPoint(x: lifted.pointer.x - lifted.grab.x, y: y), opacity: CGFloat(lifted.opacity.value),
                 scale: scale, overrides: [:], fadingOut: [], hidden: hidden[lifted.id] ?? [],
                 isLifted: true, under: [])
-            let shadow = motion.liftShadow
             let strength = Float(lifted.shadow.value)
-            if strength > 0.001 {
-                var item = ListDrawItem(kind: .shadow,
-                                        frame: CGRect(x: 0, y: shadow.offsetY, width: width, height: display.height),
-                                        color: shadow.color.withAlpha(shadow.color.a * strength))
-                item.radius = shadow.radius
-                item.blur = shadow.blur
-                row.under = [item]
-            }
+            if strength > 0.001 { row.under = [liftShadow(height: display.height, strength: strength)] }
             if display.hasSpinner { frame.hasSpinner = true }
+            frame.rows.append(row)
+        }
+        // A landing row over everything, as lifted.
+        for ghost in ghosts where ghost.lifted {
+            let y = ghost.contentY + ghost.dy.value - offset
+            guard y + Double(ghost.display.height) > 0, y < viewportHeight else { continue }
+            var row = ListVisibleRow(
+                id: ghost.id, index: nil, row: nil, display: ghost.display, origin: CGPoint(x: ghost.dx.value, y: y),
+                opacity: CGFloat(ghost.opacity.value), scale: CGFloat(ghost.scale.value), overrides: [:], fadingOut: [],
+                hidden: [], isLifted: true, under: [])
+            row.under = [liftShadow(height: ghost.display.height, strength: 1)]
+            if ghost.display.hasSpinner { frame.hasSpinner = true }
             frame.rows.append(row)
         }
         frame.highlights = placeHighlights(frame.rows)
@@ -1017,6 +1033,16 @@ public final class ListLayoutEngine {
         trimCache(around: range)
         if backgroundLayout { prefetch(around: range) }
         return frame
+    }
+
+    /// The lift's shadow under a lifted row `height` tall, at `strength` of its colour.
+    private func liftShadow(height: CGFloat, strength: Float) -> ListDrawItem {
+        let shadow = motion.liftShadow
+        var item = ListDrawItem(kind: .shadow, frame: CGRect(x: 0, y: shadow.offsetY, width: width, height: height),
+                                color: shadow.color.withAlpha(shadow.color.a * strength))
+        item.radius = shadow.radius
+        item.blur = shadow.blur
+        return item
     }
 
     private func placeHighlights(_ rows: [ListVisibleRow]) -> [ListPlacedHighlight] {
@@ -1441,7 +1467,9 @@ public final class ListLayoutEngine {
         ghost.dy.animate(to: Double(box.midY) - (ghost.contentY + h / 2), curve: motion.settle, now: now)
         ghost.dx.animate(to: Double(box.midX) - w / 2, curve: motion.settle, now: now)
         ghost.scale.animate(to: fit, curve: motion.settle, now: now)
-        ghost.opacity.animate(to: 0, curve: motion.settle, now: now)
+        // Opaque all the way, as the collection view's drop preview: a row fading as it flew showed the header under
+        // it through its text (the folded-group clip at f12c7d8f: two tall merged lines).
+        ghost.lifted = true
         ghosts.append(ghost)
         rowMotion[settling.id] = nil
     }
@@ -1455,6 +1483,7 @@ public final class ListLayoutEngine {
         settle = (state.id, Double(state.pointer.y - state.grab.y), state.scale.value)
         settleX = Double(state.pointer.x - state.grab.x)
         settleInto = nil
+        settleDisplay = lastFrame.rows.first { $0.isLifted && $0.id == state.id }?.display
         if drop, let target = state.target {
             dragDelegate?.listPerformDrop(row, at: target)
         } else {

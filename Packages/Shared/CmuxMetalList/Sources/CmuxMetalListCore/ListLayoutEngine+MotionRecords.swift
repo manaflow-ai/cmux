@@ -78,6 +78,9 @@ struct Ghost {
     /// A landing dropped row: it outlives the unanimated applies that follow the drop (the data path's own model of
     /// the move), which drop every other ghost.
     var lands = false
+    /// Drawn as the lifted row is: over every row, with the lift's shadow, as a UICollectionView's drop preview flies
+    /// over the cells (a landing row; it stays opaque and goes once it reaches its box).
+    var lifted = false
     /// Additive motion (`ListMotion.additive`): its offset from `contentY`, opacity, open height and fold band.
     var track: RowTrack?
 }
