@@ -42,7 +42,9 @@ extension OnboardingMakeItYoursStepTests {
             #expect(host.presses.isEmpty)
             try press(19)
             #expect(host.presses.count == 1)
-            #expect(host.presses.first?.window === host)
+            // The press names the host. AppKit looks that window up by its number, which it has only with a window server.
+            #expect(host.presses.first?.windowNumber == host.windowNumber)
+            if host.windowNumber > 0 { #expect(host.presses.first?.window === host) }
             #expect(host.presses.first?.locationInWindow == NSPoint(x: 510, y: host.frame.height - 19))
             host.presses.removeAll()
         }

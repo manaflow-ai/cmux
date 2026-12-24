@@ -510,6 +510,7 @@ dependencies = [
 name = "cmux-cloud-start-core"
 version = "0.1.0"
 dependencies = [
+ "cmux-embed",
  "hex",
  "serde",
  "serde_json",
