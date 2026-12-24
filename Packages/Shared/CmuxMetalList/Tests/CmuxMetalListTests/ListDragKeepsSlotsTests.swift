@@ -87,7 +87,13 @@ import Testing
         #expect(mid.map { $0.scale < 0.95 && $0.scale > 1.0 / 3 } == true, "shrinking: \(String(describing: mid?.scale))")
         #expect(midCentre < startY + 20 && midCentre > 140, "on its way to the header's middle: \(midCentre)")
         #expect(mid.map { $0.opacity < 1 && $0.opacity > 0 } == true, "fading")
-        #expect(!engine.frame(at: 6).rows.contains { $0.id == "a0" }, "gone once landed")
+        // Frames as a display link draws them (a step advances motion by at most 0.1 s).
+        var time = 3.15, last = engine.frame(at: time)
+        while time < 5 {
+            time += 1.0 / 60
+            last = engine.frame(at: time)
+        }
+        #expect(!last.rows.contains { $0.id == "a0" }, "gone once landed")
     }
 
     /// `dragSourceOpacity`: the lifted row's own slot shows the row dimmed, as the phone's UIKit list keeps its drag
