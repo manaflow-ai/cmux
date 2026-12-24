@@ -86,6 +86,7 @@ s3() {
       -w '%{http_code}' "$@"
 }
 
+check_sums=""
 if [[ -z "$dir" ]]; then
   dir="$work/assets"
   mkdir -p "$dir"
@@ -95,35 +96,57 @@ if [[ -z "$dir" ]]; then
   # that does not match its line, publishes nothing.
   gh release download "$tag" --repo "$repo" --pattern SHA256SUMS --dir "$work" >/dev/null 2>&1 ||
     { echo "error: $repo $tag has no SHA256SUMS; refusing to publish unchecked assets" >&2; exit 1; }
-  # A line is `<sha256> <mode><name>`: mode ' ' (text) or '*' (binary), then the
-  # whole rest of the line is the name, spaces included (bash 3.2 safe).
-  sum_of() {
-    local line
-    while IFS= read -r line || [[ -n "$line" ]]; do
-      if [[ "$line" =~ ^([0-9a-fA-F]{64})\ [\ *](.+)$ && "${BASH_REMATCH[2]}" == "$1" ]]; then
-        printf '%s\n' "${BASH_REMATCH[1]}" | tr 'A-F' 'a-f'
-        return
-      fi
-    done < "$work/SHA256SUMS"
-  }
-  for path in "$dir"/*.tar.xz; do
-    [[ -e "$path" ]] || continue
-    name="$(basename "$path")"
-    want="$(sum_of "$name")"
-    [[ -n "$want" ]] || { echo "error: $name is not listed in the release SHA256SUMS" >&2; exit 1; }
-    got="$(shasum -a 256 "$path" | awk '{print $1}')"
-    [[ "$got" == "$want" ]] || { echo "error: $name does not match the release SHA256SUMS" >&2; exit 1; }
-  done
+  check_sums="$work/SHA256SUMS"
 fi
 
 shopt -s nullglob
 assets=("$dir"/*.tar.xz)
 (( ${#assets[@]} )) || { echo "error: no .tar.xz assets in $dir" >&2; exit 1; }
 
+# Hash every .tar.xz ONCE in a single python3 -I pass (and verify against SHA256SUMS
+# when downloaded), avoiding a second full-disk read of multi-hundred-MB archives.
+asset_shas="$work/asset-shas.tsv"
+python3 -I - "$check_sums" "$asset_shas" "${assets[@]}" <<'PY'
+import hashlib
+import os
+import re
+import sys
+
+sums_path, out_tsv = sys.argv[1], sys.argv[2]
+asset_paths = sys.argv[3:]
+
+expected = {}
+if sums_path:
+    line_re = re.compile(r"^([0-9a-fA-F]{64}) [ *](.+)$")
+    with open(sums_path, "r", encoding="utf-8", errors="replace") as f:
+        for raw in f:
+            m = line_re.match(raw.rstrip("\r\n"))
+            if m and m.group(2) not in expected:
+                expected[m.group(2)] = m.group(1).lower()
+
+rows = []
+for ap in asset_paths:
+    name = os.path.basename(ap)
+    if sums_path and name not in expected:
+        print(f"error: {name} is not listed in the release SHA256SUMS", file=sys.stderr)
+        sys.exit(1)
+    h = hashlib.sha256()
+    with open(ap, "rb") as f:
+        for chunk in iter(lambda: f.read(1048576), b""):
+            h.update(chunk)
+    digest = h.hexdigest()
+    if sums_path and digest != expected[name]:
+        print(f"error: {name} does not match the release SHA256SUMS", file=sys.stderr)
+        sys.exit(1)
+    rows.append(f"{digest}\t{ap}\n")
+
+with open(out_tsv, "w", encoding="utf-8") as f:
+    f.writelines(rows)
+PY
+
 keys=()
-for path in "${assets[@]}"; do
+while IFS=$'\t' read -r sha path; do
   name="$(basename "$path")"
-  sha="$(shasum -a 256 "$path" | awk '{print $1}')"
   key="cef/$sha/$name"
   url="$endpoint/$bucket/$key"
   status="$(s3 write -o /dev/null -H 'If-None-Match: *' -H 'content-type: application/x-xz' \
@@ -140,7 +163,7 @@ for path in "${assets[@]}"; do
   [[ "$actual" == "$sha" ]] || { echo "error: $key read back as $actual" >&2; exit 1; }
   echo "==> verified $key" >&2
   keys+=("$name $sha $key")
-done
+done < "$asset_shas"
 
 printf '%s\n' "${keys[@]}"
 

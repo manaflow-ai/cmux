@@ -161,6 +161,14 @@ public nonisolated enum AcpmuxHarnessMethod: String, Sendable, CaseIterable {
     case claudeLoginStatus = "_acpmux/agent_login/status"
     case claudeLoginLogout = "_acpmux/agent_login/logout"
 
+    /// Whether acpmux requires a proved-person socket connection for this method.
+    var requiresPersonProof: Bool {
+        switch self {
+        case .routeAdd, .routeRemove, .routeTest: true
+        default: false
+        }
+    }
+
     /// Doctor starts the harness and sends one prompt; a registry refresh fetches over HTTPS; a
     /// health check runs each harness's `--version` and may ask npm and Homebrew for the newest.
     var deadline: Duration {
@@ -203,6 +211,9 @@ extension AcpmuxEnvironment {
     /// One harness operation. Throws ``AcpmuxRPCError``: a daemon refusal (an older daemon
     /// answers `isMethodMissing`), or `isUnreachable` when no daemon runs.
     public nonisolated func harness(_ method: AcpmuxHarnessMethod, params: [String: any Sendable] = [:]) async throws -> Data {
+        if method.requiresPersonProof {
+            return try await personHarness(method, params: params)
+        }
         do {
             let result = try await AcpmuxStatusClient.call(socketPath: socketPath, method: method.rawValue, params: params,
                                                            deadline: method.deadline, detailed: true)

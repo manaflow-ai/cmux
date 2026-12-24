@@ -3026,9 +3026,7 @@ async fn dispatch_method(
         | method::MUX_ROUTE_TEST
         | method::MUX_ROUTE_DEFAULT_SET
         | method::MUX_CHAT_ROUTE_SET => {
-            if m == method::MUX_ROUTE_TEST && params["listModels"] == true && !conn.is_person() {
-                return Err(conn.person_only("checking a model connection"));
-            }
+            super::routes::check_access(m, conn, &params)?;
             let reply = heap(|| super::routes::handle(hub, conn.origin, m, &params)).await;
             if reply.is_ok() && super::connections::changes_connections(m) {
                 super::connections::announce_later(hub);

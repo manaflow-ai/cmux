@@ -127,11 +127,12 @@ const LINE_COMMENT: Record<string, string> = {
   viml: '"',
 };
 
-const canonicalId = new Map<string, string>();
-for (const info of bundledLanguagesInfo) {
-  canonicalId.set(info.id, info.id);
-  for (const alias of info.aliases ?? []) canonicalId.set(alias, info.id);
-}
+const canonicalId: ReadonlyMap<string, string> = new Map(
+  bundledLanguagesInfo.flatMap((info) => [
+    [info.id, info.id] as const,
+    ...(info.aliases ?? []).map((alias) => [alias, info.id] as const),
+  ]),
+);
 
 async function languageConfiguration(id: string): Promise<monaco.languages.LanguageConfiguration> {
   const canonical = canonicalId.get(id) ?? id;

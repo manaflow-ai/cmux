@@ -2,7 +2,7 @@ import AppKit
 import CmuxNextAgentPane
 import CmuxNextBridge
 import CmuxNextCompat
-import CmuxNextDaemon
+import CmuxNextDaemon; import CmuxNextDaemonService
 import CmuxNextDesign
 import CmuxNextFloating
 import CmuxNextKeys

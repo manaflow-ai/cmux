@@ -1,7 +1,7 @@
 import AppKit
 import CmuxNextActions
 import CmuxNextAppInstallLink
-import CmuxNextDaemon
+import CmuxNextDaemon; import CmuxNextDaemonService
 import CmuxNextDesign
 import CmuxNextMacScreen
 import Foundation

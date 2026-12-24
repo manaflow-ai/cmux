@@ -316,7 +316,7 @@ extension AppOnboardingServices {
     }
 
     /// One classic window's workspaces, plus its Dock (restored into the right dock, hidden by default); returns waiting SSH turns.
-    fileprivate func makeClassicWindow(_ index: Int, run: ClassicMigrationRunState) async throws -> [ClassicWorkspaceTurn] {
+    fileprivate func makeClassicWindow(_ index: Int, run: ClassicMigrationRunState<DaemonService>) async throws -> [ClassicWorkspaceTurn] {
         var waiting: [ClassicWorkspaceTurn] = []
         for saved in run.plan.windows[index].workspaces {
             if let remote = saved.remote, let host = run.hosts[remote.sshDestination], host.connection == nil {
@@ -329,7 +329,7 @@ extension AppOnboardingServices {
     }
 
     /// Makes one classic workspace, recording it in the ledger before, while and after.
-    fileprivate func makeClassicWorkspace(_ saved: ClassicSessionWorkspace, window index: Int, run: ClassicMigrationRunState) async throws {
+    fileprivate func makeClassicWorkspace(_ saved: ClassicSessionWorkspace, window index: Int, run: ClassicMigrationRunState<DaemonService>) async throws {
         defer { run.handled() }
         let window = run.plan.windows[index]
         let frame = index == 0 ? nil : window.frame(onScreens: NSScreen.screens.map(\.visibleFrame))
