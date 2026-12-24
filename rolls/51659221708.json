@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51659221708",
+  "recorded_at": "2026-12-24T20:29:55Z",
+  "reason": "cmux-tui 304640b8f650 changes the image's cmux-tui (pinned 0436ee39742a)",
+  "dry_run": false,
+  "cmux_tui": "304640b8f650affb5568f2a2e76201c5cfd4846a",
+  "fixes": [
+    {
+      "sha": "304640b8f650affb5568f2a2e76201c5cfd4846a",
+      "mergedAt": "2026-12-24T11:56:49-08:00",
+      "subject": "perf(cmux-tui): eliminate 10Hz machine_agent polling and 10s inference_gateway watch interval (#88536)"
+    },
+    {
+      "sha": "f3700239f9738549c8a3b6680d29c5853cf1fd7f",
+      "mergedAt": "2026-12-24T19:54:43Z",
+      "subject": "perf(cmux-browser-rules): zero-alloc UrlFilter PreparedUrl, cookie/address/agent_url ASCII fast paths (#88541)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-24T20:29:55Z",
+    "snapshot_id": "sh-f6fed7c0bacd48a9aa9c499c231a2136",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51659221708): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "87fe70cc2572186617f6ba6eddb993b1ce7f52e9",
+    "image": "cloud-native-auto-304640b8-51659221708-1",
+    "revision": "ci-51659221708-1",
+    "at": "2026-12-24T20:29:55Z"
+  },
+  "rolled_back": false
+}
