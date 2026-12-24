@@ -1,0 +1,119 @@
+{
+  "version": 1,
+  "build": "5157176076901",
+  "notes": "notes/5157176076901.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 88373,
+      "title": "static checks: run the published comparison, which puts the same scripts on both sides",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84903,
+      "title": "ios sim: drop a kept DerivedData's embedded extensions before each build",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88270,
+      "title": "test(app): the hibernated terminal picture tests use a public tab id",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88307,
+      "title": "Workspace label: read up to the first non-blank line, not the whole title",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88321,
+      "title": "Onboarding: the first visit tip is not named like an address bar",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88321/hv-13fdea9f63b1-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 88268,
+      "title": "test(home): the compact selection test asks for the slab that hugs the avatar",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88312,
+      "title": "Onboarding: the splash homepage takes its page from the browser engine",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88312/hv-11d7745964bd-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 88310,
+      "title": "App pane: the followed window is read and resized off the main thread",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88294,
+      "title": "cmux-next: pin CCmuxAppFFI to cmux-app-ffi-50b0c3affd30f3700e4711f19762478669860238",
+      "author": "manaflow-cmux-ffi-release[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88354,
+      "title": "test(classic import): a running classic has a live pid; compare the run's own workspaces",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88305,
+      "title": "Agent chat: six scroll writes and four list reads need no exemption",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88305/hv-17a75816ae96-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 88347,
+      "title": "build(rust): trim unused features and proc-macro edges across 5 standalone workspaces (wave 43)",
+      "author": "quota-goblin-9013[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88287,
+      "title": "perf(rust): skip unchanged build.rs writes and convert hot FIFO queues to VecDeque",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88314,
+      "title": "fix(acpmux): fail closed on symlink or foreign-owned socket dir in bind_unix",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88342,
+      "title": "fix(cmux-tui): gate unix-only tests behind cfg(unix) and declare cmux-device-kind dev-dep",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88342/hv-6e0c5c32e656-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 88344,
+      "title": "fix(acpmux): do not kill adopted orphan session when handoffs.put fails",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88329,
+      "title": "perf(webviews): fix scroll-rail jump misses and cut rail-click + fast-fling latency",
+      "author": "cmux-agents-ci-watch-5[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88329/hv-05990a5ecbbb-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
