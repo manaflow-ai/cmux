@@ -45,7 +45,8 @@
 // (composerStates.css), so the chat above moves one row at most, and scrolls freely: a scroll rests
 // where it stops, its end too. It stays open for its chat until closed (not across reloads);
 // prompts sent now always show.
-import { createSharedResizeObserver, observeElementResize } from "../../ui/sharedResizeObserver";
+import { sameJson } from "./sameJson";
+import { observeElementResize, createSharedResizeObserver } from "../../ui/sharedResizeObserver";
 import { RESUME_NOTE_DELAY_MS, useAfterDelay } from "./afterDelay";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useEffectEvent } from "react";
 import { createPortal } from "react-dom";
@@ -992,8 +993,8 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   const sameRestorablePrompt = (now: QueuedEntry, entry: QueuedEntry) =>
     !now.previewOnly &&
     now.prompt === entry.prompt &&
-    (now.images === entry.images || JSON.stringify(now.images) === JSON.stringify(entry.images)) &&
-    (now.inlineParts === entry.inlineParts || JSON.stringify(now.inlineParts) === JSON.stringify(entry.inlineParts));
+    sameJson(now.images, entry.images) &&
+    sameJson(now.inlineParts, entry.inlineParts);
   const cancelEdit =
     onCancelEdit &&
     (async (entry: QueuedEntry) => {

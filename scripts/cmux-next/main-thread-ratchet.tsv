@@ -4,9 +4,6 @@
 # a row by hand: a new hit takes the fix the check prints, or an inline `// <rule>-allow: <why>` a reviewer accepts.
 observable-generic	Packages/macOS/CmuxNext/Sources/CmuxNextCompat/ObservedMap.swift	23	public final class ObservedMap<Key: Hashable & Sendable, Value: Equatable> {
 observable-generic	Packages/macOS/CmuxNext/Sources/CmuxNextWakeups/WorkTurn.swift	49	public final class WorkLine<Result: Sendable> {
-per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextHome/Conversations/HomeRowText.swift	42	let formatter = DateFormatter()
-per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextMacScreen/MacScreenRecording.swift	83	let formatter = DateFormatter()
-per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextPalette/TabSearch/TabSearchPlan.swift	179	let formatter = RelativeDateTimeFormatter()
 store-scan	Packages/macOS/CmuxNext/Sources/CmuxNextApp/ActionScope.swift	46	return services.machines.daemon(machine: machine)?.store.workspaces.first { $0.id == target.id }
 store-scan	Packages/macOS/CmuxNext/Sources/CmuxNextApp/AgentCursor/AgentCursorSnapshotBuilder.swift	43	services.machines.allWorkspaces.first { workspace, _ in
 store-scan	Packages/macOS/CmuxNext/Sources/CmuxNextApp/AgentTabs+AgentFolder.swift	63	return store.workspaces.first { workspace in
@@ -44,9 +41,3 @@ store-scan	Packages/macOS/CmuxNext/Sources/CmuxNextOnboarding/Immersive/Immersiv
 store-scan	Packages/macOS/CmuxNext/Sources/CmuxNextOnboarding/Immersive/ImmersiveOnboardingAppAdapter.swift	428	guard let tabs = daemon.store.workspaces.first(where: { $0.id == workspaceID })?
 store-scan	Packages/macOS/CmuxNext/Sources/CmuxNextOnboarding/Immersive/ImmersiveOnboardingAppAdapter.swift	499	guard let ws = daemon.store.workspaces.first(where: { $0.id == workspaceID }) else { return nil }
 store-scan	Packages/macOS/CmuxNext/Sources/CmuxNextOnboarding/Immersive/ImmersiveOnboardingAppAdapter.swift	515	guard let tab = daemon.store.workspaces.first(where: { $0.id == workspaceID })?
-main-hop-per-item	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/DaemonClosedHistory.swift	217	services.registry.track(Task { @MainActor in
-main-hop-per-item	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/WorkspaceBulkClose.swift	132	for cleanup in cleanups { Task { @MainActor in await cleanup.run() } }
-main-hop-per-item	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/WorkspaceSelectionClose.swift	54	for cleanup in cleanups { Task { @MainActor in await cleanup.run() } }
-main-hop-per-item	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Pages/Files/FileQuitDocument.swift	126	Task { @MainActor in
-main-hop-per-item	Packages/macOS/CmuxNext/Sources/CmuxNextPhone/Android/AndroidScreenStream.swift	60	Task { @MainActor [weak self] in self?.onSample?(sample.buffer) }
-observation-scope	Packages/macOS/CmuxNext/Sources/CmuxNextApp/PaneContentView+AgentTag.swift	16	for await presence in ObservationStream({ model.tabs.first { $0.id == model.selectedID }?.presence }) {
