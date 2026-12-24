@@ -63,37 +63,62 @@ case "$CHANNEL" in
     ;;
 esac
 
-# Verify all 6 Info.plist channel metadata fields in one python3 -I (plistlib)
-# pass instead of 6 sequential /usr/libexec/PlistBuddy forks.
-python3 -I - "$INFO_PLIST" "$EXPECTED_NAME" "$EXPECTED_BUNDLE_ID" "$EXPECTED_ICON_NAME" <<'PY'
+# Read all 6 Info.plist channel metadata fields in one python3 -I (plistlib)
+# pass instead of 6 sequential /usr/libexec/PlistBuddy forks (bash 3.2 safe).
+PLIST_KEYS=()
+PLIST_VALS=()
+while IFS=$'\t' read -r _k _v; do
+  PLIST_KEYS+=("$_k")
+  PLIST_VALS+=("$_v")
+done < <(
+  python3 -I - "$INFO_PLIST" <<'PY'
 import plistlib
 import sys
 
-plist_path, expected_name, expected_bundle_id, expected_icon_name = sys.argv[1:5]
 try:
-    with open(plist_path, "rb") as f:
+    with open(sys.argv[1], "rb") as f:
         data = plistlib.load(f)
 except Exception:
     data = {}
 if not isinstance(data, dict):
     data = {}
 
-checks = (
-    ("CFBundleName", expected_name),
-    ("CFBundleDisplayName", expected_name),
-    ("CFBundleIdentifier", expected_bundle_id),
-    ("CrProductDirName", f"{expected_bundle_id}/Chromium"),
-    ("CFBundleIconFile", expected_icon_name),
-    ("CFBundleIconName", expected_icon_name),
-)
-for key, expected in checks:
+for key in (
+    "CFBundleName",
+    "CFBundleDisplayName",
+    "CFBundleIdentifier",
+    "CrProductDirName",
+    "CFBundleIconFile",
+    "CFBundleIconName",
+):
     val = data.get(key)
-    actual = "" if val is None else str(val)
-    if actual != expected:
-        shown = actual if actual else "<missing>"
-        print(f"error: {key} expected '{expected}', found '{shown}'", file=sys.stderr)
-        sys.exit(1)
+    s = "" if val is None else str(val).replace("\t", " ").replace("\n", " ")
+    print(f"{key}\t{s}")
 PY
+)
+
+expect_plist_value() {
+  local key="$1"
+  local expected="$2"
+  local actual="" i
+  for (( i = 0; i < ${#PLIST_KEYS[@]}; i++ )); do
+    if [[ "${PLIST_KEYS[$i]}" == "$key" ]]; then
+      actual="${PLIST_VALS[$i]}"
+      break
+    fi
+  done
+  if [[ "$actual" != "$expected" ]]; then
+    echo "error: $key expected '$expected', found '${actual:-<missing>}'" >&2
+    exit 1
+  fi
+}
+
+expect_plist_value CFBundleName "$EXPECTED_NAME"
+expect_plist_value CFBundleDisplayName "$EXPECTED_NAME"
+expect_plist_value CFBundleIdentifier "$EXPECTED_BUNDLE_ID"
+expect_plist_value CrProductDirName "${EXPECTED_BUNDLE_ID}/Chromium"
+expect_plist_value CFBundleIconFile "$EXPECTED_ICON_NAME"
+expect_plist_value CFBundleIconName "$EXPECTED_ICON_NAME"
 
 ICON_PATH="$APP_PATH/Contents/Resources/${EXPECTED_ICON_NAME}.icns"
 if [[ ! -s "$ICON_PATH" ]]; then
