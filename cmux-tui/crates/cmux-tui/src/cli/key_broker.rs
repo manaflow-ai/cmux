@@ -196,20 +196,19 @@ fn parse_ttl(text: &str) -> Result<Duration, UsageError> {
     let bad = || {
         UsageError::new(format!("--ttl {text:?}: expected a number and d, h or m (at most 365d)"))
     };
-    let (number, unit) = text.split_at(text.len().saturating_sub(1));
-    let n: u64 = number.parse().map_err(|_| bad())?;
-    let seconds = match unit {
-        "d" => n.checked_mul(86_400),
-        "h" => n.checked_mul(3_600),
-        "m" => n.checked_mul(60),
-        _ => None,
-    }
-    .ok_or_else(bad)?;
-    let ttl = Duration::from_secs(seconds);
-    if ttl.is_zero() || ttl > MAX_TTL {
+    let number = text.strip_suffix(['d', 'h', 'm']).ok_or_else(bad)?;
+    if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
         return Err(bad());
     }
-    Ok(ttl)
+    let n: u64 = number.parse().map_err(|_| bad())?;
+    let unit = match text.as_bytes().last() {
+        Some(b'd') => 86_400,
+        Some(b'h') => 3_600,
+        Some(b'm') => 60,
+        _ => return Err(bad()),
+    };
+    let ttl = Duration::from_secs(n.checked_mul(unit).ok_or_else(bad)?);
+    (!ttl.is_zero() && ttl <= MAX_TTL).then_some(ttl).ok_or_else(bad)
 }
 
 pub(super) fn parse(args: &[String]) -> Result<Command, UsageError> {
