@@ -721,6 +721,36 @@ main {
   background: currentColor;
 }
 
+/* The Mac's agent pane lies over its slot (chatFrame.ts), under menus and notices. */
+.chat-frame {
+  position: absolute;
+  z-index: 1;
+  border: 0;
+  background: var(--ground);
+}
+.chat-slot {
+  flex: 1;
+  min-width: 0;
+  margin-bottom: env(safe-area-inset-bottom);
+}
+.new-chat {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding-bottom: 12%;
+}
+.new-chat h1 {
+  margin: 0 16px 16px;
+  text-align: center;
+  font-size: 20px;
+  font-weight: 500;
+}
+.new-chat .chat-note {
+  text-align: center;
+}
+
 /* Over everything */
 .link-state {
   position: absolute;

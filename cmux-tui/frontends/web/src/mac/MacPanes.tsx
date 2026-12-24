@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { Icon, type IconName } from "./icons";
-import { MacChat } from "./MacChat";
+import type { ChatFrame } from "./chatFrame";
+import { MacAgentPane } from "./MacAgentPane";
 import { MarkView } from "./MacSidebar";
 import { MacTerminal } from "./MacTerminal";
 import type { MacLayout, MacPane, MacScreen, MacSession, MacTab } from "./session";
@@ -18,7 +19,7 @@ const KIND_ICON: Record<MacTab["kind"], IconName> = {
 export function tabTitle(tab: MacTab): string {
   if (tab.title) return tab.title;
   if (tab.kind === "terminal") return m("untitled");
-  if (tab.kind === "chat") return tab.harness || m("chat");
+  if (tab.kind === "chat") return tab.session ? tab.harness || m("chat") : m("newChat");
   if (tab.kind === "page") return tab.route?.split("/").at(-1) || tab.page || m("page");
   return tab.kind === "browser" ? m("browser") : m("chat");
 }
@@ -42,10 +43,18 @@ function Placeholder({ tab, text, url }: { tab: MacTab; text: string; url?: stri
   );
 }
 
-function TabBody({ session, tab, focused }: { session: MacSession; tab: MacTab; focused: boolean }) {
+interface BodyProps {
+  session: MacSession;
+  frame: ChatFrame;
+  tab: MacTab;
+  focused: boolean;
+}
+
+function TabBody({ session, frame, tab, focused }: BodyProps) {
   if (tab.kind === "terminal")
     return <MacTerminal key={tab.surface} session={session} surface={tab.surface} focused={focused} />;
-  if (tab.kind === "chat" && tab.here) return <MacChat key={tab.surface} session={session} surface={tab.surface} />;
+  if (tab.kind === "chat" && tab.here)
+    return <MacAgentPane key={tab.surface} session={session} frame={frame} tab={tab} focused={focused} />;
   if (tab.kind === "browser") return <Placeholder tab={tab} text={m("browserBody")} url={tab.url} />;
   return <Placeholder tab={tab} text={tab.kind === "chat" ? m("chatElsewhere") : m("pageBody")} url={tab.route} />;
 }
@@ -60,13 +69,14 @@ export interface PaneActions {
 
 interface PaneProps extends PaneActions {
   session: MacSession;
+  frame: ChatFrame;
   screen: MacScreen;
   pane: MacPane;
   picks: Picks;
   narrow: boolean;
 }
 
-function Pane({ session, screen, pane, picks, narrow, ...actions }: PaneProps) {
+function Pane({ session, frame, screen, pane, picks, narrow, ...actions }: PaneProps) {
   const tab = pickTab(pane, picks);
   const active = pickPane(screen, picks)?.id === pane.id;
   const strip = useRef<HTMLDivElement>(null);
@@ -142,7 +152,11 @@ function Pane({ session, screen, pane, picks, narrow, ...actions }: PaneProps) {
         )}
       </div>
       <div className="pane-body">
-        {tab ? <TabBody session={session} tab={tab} focused={active} /> : <p className="note">{m("empty")}</p>}
+        {tab ? (
+          <TabBody session={session} frame={frame} tab={tab} focused={active} />
+        ) : (
+          <p className="note">{m("empty")}</p>
+        )}
       </div>
     </section>
   );

@@ -11,6 +11,8 @@ export interface MacTab {
   url?: string;
   harness?: string;
   here?: boolean;
+  /** The acpmux session a chat tab shows; null for a new chat that has not started. */
+  session?: string | null;
   page?: string;
   route?: string;
   dead?: boolean;
@@ -61,6 +63,8 @@ export interface MacState {
   rows: MacRow[];
   elsewhere: number;
   theme: ITheme | null;
+  /** The agent pane's link token: undefined until asked for, null when this Mac serves no pane. */
+  paneToken?: string | null;
 }
 
 /** Everything the bridge sends about one surface. */
@@ -82,6 +86,7 @@ export class MacSession {
   private waiting = new Map<number, { resolve(data: { surface?: number }): void; reject(error: Error): void }>();
   private next = 1;
   private attempt = 0;
+  private wantsPane = false;
   private retry: ReturnType<typeof setTimeout> | undefined;
   private hide: ReturnType<typeof setTimeout> | undefined;
 
@@ -129,6 +134,7 @@ export class MacSession {
     let first = true;
     socket.onopen = () => {
       for (const { open } of this.streams.values()) this.post(open());
+      if (this.wantsPane && !this.state.paneToken) this.post({ t: "pane" });
     };
     socket.onmessage = (event: MessageEvent<string>) => {
       const message = JSON.parse(event.data) as { t: string; [key: string]: unknown };
@@ -137,6 +143,7 @@ export class MacSession {
         this.apply(message, first);
         first = false;
       } else if (message.t === "theme") this.set({ theme: message.theme as ITheme });
+      else if (message.t === "pane") this.set({ paneToken: message.token as string | null });
       else if (message.t === "link") {
         if (!message.up) this.set({ link: "down" });
         else if (this.state.workspaces.size) this.set({ link: "up" });
@@ -168,6 +175,14 @@ export class MacSession {
 
   post(message: object) {
     if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(message));
+  }
+
+  /** Asks for the agent pane's link; again after a restart of its daemon gave it a new one. */
+  askPane(again = false) {
+    if (this.wantsPane && !again) return;
+    this.wantsPane = true;
+    if (again) this.set({ paneToken: undefined });
+    this.post({ t: "pane" });
   }
 
   command(cmd: string, args: object = {}): Promise<{ surface?: number }> {

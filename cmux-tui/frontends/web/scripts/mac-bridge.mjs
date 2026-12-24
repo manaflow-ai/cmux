@@ -3,11 +3,16 @@
 // running cmux session over its Unix socket.
 //
 //   bun scripts/mac-bridge.mjs --socket PATH --dist DIR --login you@example.com \
-//     --origin https://NAME.ts.net:8450 [--port 8450] [--theme GHOSTTY_THEME_FILE]
+//     --origin https://NAME.ts.net:8450 [--port 8450] [--theme GHOSTTY_THEME_FILE] [--acpmux PATH]
 //
 // It listens on loopback only; `tailscale serve --https=8450 http://127.0.0.1:8450` puts HTTPS and
 // the caller's identity in front. Terminals are full shell access, so a request without an allowed
 // login is refused, and the page can send only the commands in macState.mjs.
+//
+// With --acpmux, `/app/` is that acpmux daemon's own browser agent pane, passed through unchanged:
+// its token, Host and Origin rules (`websocket.allowedHosts`, `allowedOrigins`) and its email
+// sign-in all still hold.
+import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { connect } from "node:net";
 import { join, normalize } from "node:path";
@@ -16,6 +21,7 @@ import {
   CHAT_KINDS,
   admits,
   allowedCommand,
+  chatHost,
   diffState,
   parseTheme,
   projectSidebar,
@@ -31,6 +37,7 @@ const { values: opts } = parseArgs({
     login: { type: "string", multiple: true },
     origin: { type: "string", multiple: true },
     theme: { type: "string" },
+    acpmux: { type: "string" },
   },
 });
 if (!opts.socket || !opts.dist || !opts.login?.length || !opts.origin?.length) {
@@ -114,11 +121,88 @@ class Session {
   }
 }
 
+/** The daemon's browser-pane link, asked each time: a restart moves its port, a rotation its token. */
+function paneLink() {
+  return new Promise((resolve) => {
+    if (!opts.acpmux) return resolve(null);
+    execFile(opts.acpmux, ["web", "--app", "--no-open", "--json"], { timeout: 10_000 }, (error, stdout) => {
+      try {
+        const url = new URL(JSON.parse(stdout).url);
+        resolve({ base: url.host, token: new URLSearchParams(url.hash.slice(1)).get("token") });
+      } catch {
+        console.error("mac-bridge: no acpmux pane link", error?.code ?? "");
+        resolve(null);
+      }
+    });
+  });
+}
+let paneBase = null;
+async function paneHost(fresh = false) {
+  if (fresh || !paneBase) paneBase = (await paneLink())?.base ?? null;
+  return paneBase;
+}
+
+async function paneFile(request, url) {
+  for (const fresh of [false, true]) {
+    const base = await paneHost(fresh);
+    if (!base) break;
+    const answer = await fetch(`http://${base}${url.pathname}${url.search}`, {
+      headers: { host: request.headers.get("host") ?? "" },
+      redirect: "manual",
+    }).catch(() => null);
+    if (!answer) continue;
+    const headers = new Headers({ "Content-Security-Policy": "frame-ancestors 'self'" });
+    for (const name of ["content-type", "cache-control", "referrer-policy", "x-content-type-options"])
+      if (answer.headers.has(name)) headers.set(name, answer.headers.get(name));
+    return new Response(answer.body, { status: answer.status, headers });
+  }
+  return new Response("The agent pane is not available.\n", { status: 502 });
+}
+
+/** The pane's socket: opened to the daemon first, so its refusal is the browser's refusal. */
+async function paneSocket(request, self) {
+  const protocols = (request.headers.get("sec-websocket-protocol") ?? "").split(",").map((p) => p.trim());
+  const headers = { Host: request.headers.get("host") ?? "", Origin: request.headers.get("origin") ?? "" };
+  for (const fresh of [false, true]) {
+    const base = await paneHost(fresh);
+    if (!base) break;
+    const early = [];
+    const upstream = new WebSocket(`ws://${base}/app/ws`, { protocols: protocols.filter(Boolean), headers });
+    upstream.binaryType = "nodebuffer";
+    upstream.onmessage = ({ data }) => early.push(data);
+    const opened = await new Promise((resolve) => {
+      upstream.onopen = () => resolve(true);
+      upstream.onerror = upstream.onclose = () => resolve(false);
+    });
+    if (!opened) continue;
+    const answered = upstream.protocol ? { "Sec-WebSocket-Protocol": upstream.protocol } : {};
+    if (self.upgrade(request, { data: { upstream, early }, headers: answered })) return undefined;
+    upstream.close();
+    return new Response("upgrade failed", { status: 400 });
+  }
+  return new Response("The agent pane refused this connection.\n", { status: 502 });
+}
+
+/** Joins the two ends. A phone too slow for the pane's stream is closed, never given a gap: the
+ * pane reconnects and reads what it missed. */
+function joinPane(ws) {
+  const { upstream, early } = ws.data;
+  const down = (data) => {
+    if (ws.send(data, true) === 0) ws.close(1013, "too slow");
+  };
+  for (const data of early.splice(0)) down(data);
+  upstream.onmessage = ({ data }) => down(data);
+  // 1005, 1006 and 1015 are never sent on the wire.
+  upstream.onclose = ({ code }) => ws.close([1005, 1006, 1015].includes(code) || !code ? 1011 : code, "pane closed");
+  if (upstream.readyState !== WebSocket.OPEN) ws.close(1011, "pane closed");
+}
+
 const viewers = new Set();
 const titles = new Map();
 const asked = new Map();
 let shared = null;
 let state = null;
+let newChatHost = null;
 let refreshTimer = null;
 let refreshing = false;
 let again = false;
@@ -165,6 +249,7 @@ async function refresh() {
       session.request({ cmd: "list-workspaces" }),
       session.operation("sidebar.get").catch(() => ({ sections: [], items: [] })),
     ]);
+    newChatHost = chatHost(tree);
     const workspaces = tree.workspaces.map((workspace) => projectWorkspace(workspace, titles));
     state = { workspaces, sidebar: projectSidebar(doc, workspaces, session.info.session_id) };
     for (const viewer of viewers) viewer.sync();
@@ -231,6 +316,10 @@ class Viewer {
     if (t === "look") return void learnTitles(message.key);
     if (t === "open") return this.#openTerminal(message);
     if (t === "chat") return this.#openChat(message);
+    if (t === "pane") {
+      const link = await paneLink();
+      return void this.push({ t: "pane", token: link?.token ?? null });
+    }
     const session = this.open.get(surface);
     if (!session) return;
     const failed = (error) => this.push({ t: "fail", surface, error: error.message });
@@ -262,7 +351,7 @@ class Viewer {
   async #command({ id, cmd, args }) {
     try {
       await this.ready;
-      const body = allowedCommand(cmd, args);
+      const body = allowedCommand(cmd, args, newChatHost);
       if (!body) throw new Error("this command is not available on the web");
       const data = await this.control.request(body);
       await refresh();
@@ -337,7 +426,7 @@ class Viewer {
 
 const HEADERS = {
   "Content-Security-Policy":
-    "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'",
+    "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'",
   "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "no-referrer",
 };
@@ -361,19 +450,25 @@ const server = Bun.serve({
     const login = request.headers.get("tailscale-user-login");
     if (!admits({ login, origin: request.headers.get("origin"), upgrade }, access))
       return new Response("This cmux belongs to another Tailscale account.\n", { status: 403 });
-    const { pathname } = new URL(request.url);
+    const url = new URL(request.url);
+    const { pathname } = url;
+    if (upgrade && pathname === "/app/ws") return paneSocket(request, self);
     if (upgrade && pathname === "/session") {
       const device = /iPhone/.test(request.headers.get("user-agent") ?? "") ? "iphone" : "browser";
       return self.upgrade(request, { data: { device } }) ? undefined : new Response("upgrade failed", { status: 400 });
     }
     if (request.method !== "GET") return new Response("not allowed", { status: 405 });
+    if (pathname.startsWith("/app/")) return paneFile(request, url);
     return (await file(pathname).catch(() => null)) ?? new Response("not found", { status: 404 });
   },
   websocket: {
     perMessageDeflate: true,
     idleTimeout: 120,
-    maxPayloadLength: 1 << 20,
+    // The agent pane sends a prompt with its images in one frame (acpmux `WS_MAX_MESSAGE_BYTES`).
+    maxPayloadLength: 64 << 20,
+    backpressureLimit: 64 << 20,
     open(ws) {
+      if (ws.data.upstream) return joinPane(ws);
       const viewer = new Viewer(ws, ws.data.device);
       ws.data.viewer = viewer;
       viewers.add(viewer);
@@ -384,6 +479,11 @@ const server = Bun.serve({
       queueRefresh();
     },
     message(ws, raw) {
+      if (ws.data.upstream) {
+        if (ws.data.upstream.readyState === WebSocket.OPEN) ws.data.upstream.send(raw);
+        return;
+      }
+      if (raw.length > 1 << 20) return ws.close(1009, "too big");
       try {
         void ws.data.viewer
           .receive(JSON.parse(raw))
@@ -393,6 +493,7 @@ const server = Bun.serve({
       }
     },
     close(ws) {
+      if (ws.data.upstream) return ws.data.upstream.close();
       viewers.delete(ws.data.viewer);
       ws.data.viewer.close();
       if (!viewers.size) {

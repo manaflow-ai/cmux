@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { useVisualViewport } from "../hooks/useVisualViewport";
 import { Icon } from "./icons";
 import { MacPanes, tabTitle } from "./MacPanes";
+import { ChatFrame } from "./chatFrame";
+import { setSimpleChat, simpleChat } from "./MacAgentPane";
 import { MacSidebar } from "./MacSidebar";
 import { MacSession, type MacTab } from "./session";
 import { m } from "./strings";
@@ -35,6 +37,8 @@ type Menu = { title: string; items: { label: string; danger?: boolean; run(): vo
 export function MacApp() {
   useVisualViewport();
   const session = useMemo(() => new MacSession(), []);
+  const frame = useMemo(() => new ChatFrame(), []);
+  useEffect(() => () => frame.reset(), [frame]);
   useEffect(() => session.start(), [session]);
   const state = useSyncExternalStore(session.subscribe, session.snapshot);
   const narrow = useNarrow();
@@ -61,11 +65,12 @@ export function MacApp() {
   useEffect(() => {
     const theme = state.theme;
     if (!theme) return;
+    frame.setTheme(theme);
     const root = document.documentElement.style;
     if (theme.background) root.setProperty("--ground", theme.background);
     if (theme.foreground) root.setProperty("--ink", theme.foreground);
     document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme.background ?? "#272822");
-  }, [state.theme]);
+  }, [frame, state.theme]);
   useEffect(() => {
     if (workspace) session.post({ t: "look", key: workspace.key });
   }, [session, workspace?.key, state.link]);
@@ -137,6 +142,25 @@ export function MacApp() {
       title: tabTitle(target),
       items: [
         { label: m("newTab"), run: () => void run("new-tab", { pane: inPane }) },
+        { label: m("newChat"), run: () => void run("new-chat", { pane: inPane }) },
+        ...(target.kind === "chat" && target.here
+          ? [
+              {
+                label: m("reloadChat"),
+                run: () => {
+                  frame.reset();
+                  session.askPane(true);
+                },
+              },
+              {
+                label: m(simpleChat() ? "fullChat" : "simpleChat"),
+                run: () => {
+                  setSimpleChat(!simpleChat());
+                  setPicks((current) => ({ ...current }));
+                },
+              },
+            ]
+          : []),
         { label: m("splitRight"), run: () => void run("split", { pane: inPane, dir: "right" }) },
         { label: m("splitDown"), run: () => void run("split", { pane: inPane, dir: "down" }) },
         {
@@ -221,6 +245,7 @@ export function MacApp() {
               <MacPanes
                 key={screen.id}
                 session={session}
+                frame={frame}
                 screen={screen}
                 picks={picks}
                 narrow={narrow}

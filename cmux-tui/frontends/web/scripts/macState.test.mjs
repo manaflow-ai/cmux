@@ -3,6 +3,7 @@ import {
   CHAT_KINDS,
   admits,
   allowedCommand,
+  chatHost,
   diffState,
   parseTheme,
   projectSidebar,
@@ -163,4 +164,41 @@ it("takes a replay from either field, and none from other events", () => {
 it("asks only for chat records cmux accepts by name", () => {
   expect(CHAT_KINDS).toContain("user_message");
   for (const kind of CHAT_KINDS) expect(kind).toMatch(/^[a-z_]+$/);
+});
+
+describe("chats", () => {
+  const chat = (surface, agent_session) => ({ kind: "browser", surface, title: "", conversation: { agent_session } });
+  const mine = { host: "install:mac-1", host_name: "My Mac" };
+
+  it("names a chat tab's session, and null for a chat that has not started", () => {
+    const tabs = [chat(1, { ...mine, session: "s-1" }), chat(2, mine), chat(3, { host: "chief:9", session: "c" })];
+    const projected = workspace("w", "W", tabs).screens[0].panes[0].tabs;
+    expect(projected.map(({ session, here }) => [session, here])).toEqual([
+      ["s-1", true],
+      [null, true],
+      ["c", false],
+    ]);
+  });
+  it("makes a new chat on this Mac's own host only", () => {
+    const tree = (tabs) => ({ workspaces: [{ screens: pane(tabs) }] });
+    const host = chatHost(tree([chat(1, { host: "chief:9" }), chat(2, { host: "install:mac-1" }), chat(3, mine)]));
+    expect(host).toEqual(mine);
+    expect(chatHost(tree([chat(1, { host: "chief:9" })]))).toBeNull();
+    expect(allowedCommand("new-chat", { pane: 4, agent_session: { host: "x" } }, host)).toEqual({
+      cmd: "new-conversation-tab",
+      pane: 4,
+      agent_session: mine,
+    });
+    expect(allowedCommand("new-chat", { pane: 4 })).toBeNull();
+  });
+  it("binds a chat to an empty tab only", () => {
+    expect(allowedCommand("bind-chat", { surface: 7, session: "01a2-b", expected_session: "other" })).toEqual({
+      cmd: "bind-conversation-tab-session",
+      surface: 7,
+      session: "01a2-b",
+      expected_session: null,
+    });
+    for (const session of ["", "../x", "a b", null, "x".repeat(257)])
+      expect(allowedCommand("bind-chat", { surface: 7, session })).toBeNull();
+  });
 });

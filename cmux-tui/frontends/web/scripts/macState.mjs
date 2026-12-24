@@ -35,11 +35,36 @@ function projectTab(tab, titles) {
     kind,
     title,
     ...(kind === "browser" && tab.url && tab.url !== "about:blank" ? { url: tab.url } : {}),
-    ...(agent ? { harness: agent.harness ?? "", here: !String(agent.host ?? "").startsWith("chief:") } : {}),
+    ...(agent
+      ? {
+          harness: agent.harness ?? "",
+          here: !String(agent.host ?? "").startsWith("chief:"),
+          session: agent.session ?? null,
+        }
+      : {}),
     ...(source.page ? { page: source.page, route: source.route ?? "" } : {}),
     ...(tab.dead ? { dead: true } : {}),
     ...(tabMark(tab) ? { mark: tabMark(tab) } : {}),
   };
+}
+
+/** The host this Mac's own chat tabs name (`install:<id>`), for a chat tab made here; null when no
+ * tab shows it yet. */
+export function chatHost(tree) {
+  const seen = new Map();
+  for (const workspace of tree.workspaces ?? [])
+    for (const screen of workspace.screens ?? [])
+      for (const pane of screen.panes ?? [])
+        for (const { conversation } of pane.tabs ?? []) {
+          const { host, host_name } = conversation?.agent_session ?? {};
+          if (!String(host ?? "").startsWith("install:")) continue;
+          const entry = seen.get(host) ?? { host, count: 0 };
+          entry.count += 1;
+          if (host_name) entry.host_name = host_name;
+          seen.set(host, entry);
+        }
+  const best = [...seen.values()].sort((a, b) => b.count - a.count)[0];
+  return best ? { host: best.host, ...(best.host_name ? { host_name: best.host_name } : {}) } : null;
 }
 
 export function projectWorkspace(workspace, titles = new Map()) {
@@ -172,6 +197,7 @@ export function diffState(sent, state) {
 
 const id = (value) => Number.isSafeInteger(value) && value >= 0;
 const text = (value, max) => typeof value === "string" && value.length <= max;
+const SESSION = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/;
 
 /** The session commands a browser may send: everything else is refused, because the session socket
  * itself would also accept shutdown, credential and pairing commands. */
@@ -185,11 +211,18 @@ export const COMMANDS = {
     id(a.workspace) && text(a.name, 200) && a.name.trim() ? { workspace: a.workspace, name: a.name.trim() } : null,
   "rename-surface": (a) => (id(a.surface) && text(a.name, 200) ? { surface: a.surface, name: a.name.trim() } : null),
   "ack-tab-notifications": (a) => (id(a.surface) ? { surface: a.surface } : null),
+  "new-chat": (a, host) =>
+    id(a.pane) && host ? { cmd: "new-conversation-tab", pane: a.pane, agent_session: host } : null,
+  // Only an empty chat tab takes a chat: `expected_session: null` refuses a tab that has one.
+  "bind-chat": (a) =>
+    id(a.surface) && text(a.session, 256) && SESSION.test(a.session)
+      ? { cmd: "bind-conversation-tab-session", surface: a.surface, session: a.session, expected_session: null }
+      : null,
 };
 
-export function allowedCommand(cmd, args) {
+export function allowedCommand(cmd, args, host = null) {
   const check = Object.hasOwn(COMMANDS, cmd) ? COMMANDS[cmd] : null;
-  const params = check?.(args ?? {});
+  const params = check?.(args ?? {}, host);
   return params ? { cmd, ...params } : null;
 }
 
