@@ -1,3 +1,5 @@
+import { observeRootAttributes } from "../../ui/rootAttributeObserver";
+import { observeElementIntersection } from "../../ui/sharedIntersectionObserver";
 import { observeElementResize } from "../../ui/sharedResizeObserver";
 import { useEffect, useRef } from "react";
 import { sceneMotionEnv } from "./motionProps";
@@ -114,12 +116,11 @@ export function SceneParticles({ node }: { node: SceneNode }) {
     };
     resize();
     const stopResize = observeElementResize(canvas, resize);
-    const visibility = new view.IntersectionObserver((entries) => {
-      onScreen = entries.some((entry) => entry.isIntersecting);
+    const stopVisibility = observeElementIntersection(canvas, (entry) => {
+      onScreen = entry.isIntersecting;
       if (onScreen) start();
       else stop();
     });
-    visibility.observe(canvas);
     // The app's motion switch and Reduce Motion can change while the field runs.
     const recheck = () => {
       env = sceneMotionEnv(doc, canvas);
@@ -130,19 +131,15 @@ export function SceneParticles({ node }: { node: SceneNode }) {
         current.particles.length = 0;
       }
     };
-    const switches = new view.MutationObserver(recheck);
-    switches.observe(doc.documentElement, {
-      attributes: true,
-      attributeFilter: ["data-cmux-motion", "data-agent-motion"],
-    });
+    const stopSwitches = observeRootAttributes(doc, ["data-cmux-motion", "data-agent-motion"], recheck);
     const reduced = view.matchMedia?.("(prefers-reduced-motion: reduce)");
     reduced?.addEventListener?.("change", recheck);
     doc.addEventListener("visibilitychange", recheck);
     return () => {
       stop();
       stopResize();
-      visibility.disconnect();
-      switches.disconnect();
+      stopVisibility();
+      stopSwitches();
       reduced?.removeEventListener?.("change", recheck);
       doc.removeEventListener("visibilitychange", recheck);
       kick.current = () => {};
