@@ -20,6 +20,8 @@ public final class WindowLaunchImages {
     private let isTerminating: @MainActor () -> Bool
     private let work: BackgroundWork
     private let setRecordImage: @MainActor (_ windowID: String, _ image: LaunchImageRef?) -> Void
+    private let isLiveResizing: @MainActor (NSWindow) -> Bool
+    private let encodePNG: @Sendable (CGImage) -> Data?
     /// The window as the person sees it, Chromium's pages painted in (the app's `AppWindowImage`): the
     /// window server alone leaves a browser tab or app page blank. Nil: no image now.
     private let image: @MainActor (NSWindow) async -> CGImage?
@@ -59,12 +61,16 @@ public final class WindowLaunchImages {
     public init(windows: @escaping @MainActor () -> [(id: String, window: NSWindow)], isTerminating: @escaping @MainActor () -> Bool,
                 work: BackgroundWork, image: @escaping @MainActor (NSWindow) async -> CGImage?,
                 setRecordImage: @escaping @MainActor (_ windowID: String, _ image: LaunchImageRef?) -> Void,
+                isLiveResizing: @escaping @MainActor (NSWindow) -> Bool = { $0.inLiveResize },
+                encodePNG: @escaping @Sendable (CGImage) -> Data?,
                 build: String, directory: URL?) {
         liveWindows = windows
         self.image = image
         self.isTerminating = isTerminating
         self.work = work
         self.setRecordImage = setRecordImage
+        self.isLiveResizing = isLiveResizing
+        self.encodePNG = encodePNG
         self.build = build
         self.directory = directory
     }
@@ -95,7 +101,7 @@ public final class WindowLaunchImages {
         let live = windows
         for (id, window) in live {
             guard let schedule = schedule(id) else { continue }
-            let inResize = Motion.isLiveResizing(window)
+            let inResize = isLiveResizing(window)
             if inResize, resizing.insert(id).inserted { _ = cmux_launch_image_schedule_note(schedule, 4, now) }
             if !inResize, resizing.remove(id) != nil { _ = cmux_launch_image_schedule_note(schedule, 5, now) }
             _ = cmux_launch_image_schedule_note(schedule, Self.shown(window) ? 3 : 2, now)
@@ -178,8 +184,9 @@ public final class WindowLaunchImages {
         let live = windows.map(\.id)
         let taken = await image(window)
         let shot = taken.flatMap { abs($0.width - expected.width) <= 1 && abs($0.height - expected.height) <= 1 ? $0 : nil }
+        let encodePNG = encodePNG
         let publish = try? await work.run(.userVisible, mayBlock: .files) { () -> Publish in
-            guard let shot, let png = shot.unfilteredPNGData() else { return .notEncoded }
+            guard let shot, let png = encodePNG(shot) else { return .notEncoded }
             try? FileManager.checked.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             var out = CmuxLaunchImage()
             let ok = png.withUnsafeBytes { bytes in
