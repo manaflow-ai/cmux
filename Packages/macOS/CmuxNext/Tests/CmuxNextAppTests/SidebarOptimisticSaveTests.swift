@@ -347,11 +347,19 @@ struct SidebarDocOptimisticGroupTests {
         window.orderFrontRegardless()
         bridge.resync()
         let list = bridge.container.sidebarView.list
+        print("DIAG 0 rows \(list.rowViews.count) displayed \(list.displayed.rows.count) sections \(list.listSections.count) visible \(list.visibleRect) hold \(list.holdsModelChange) sidebar \(bridge.container.sidebarView.frame)")
         list.reload(animated: false)
         list.layoutSubtreeIfNeeded()
+        print("DIAG 1 reload rows \(list.rowViews.count) displayed \(list.displayed.rows.count) sections \(list.listSections.count) visible \(list.visibleRect) hold \(list.holdsModelChange) sidebar \(bridge.container.sidebarView.frame)")
+        bridge.container.layoutSubtreeIfNeeded()
+        print("DIAG 2 container laid out rows \(list.rowViews.count) displayed \(list.displayed.rows.count) sections \(list.listSections.count) visible \(list.visibleRect) hold \(list.holdsModelChange) sidebar \(bridge.container.sidebarView.frame)")
+        bridge.container.sidebarView.renderNow()
+        print("DIAG 3 renderNow rows \(list.rowViews.count) displayed \(list.displayed.rows.count) sections \(list.listSections.count) visible \(list.visibleRect) hold \(list.holdsModelChange) sidebar \(bridge.container.sidebarView.frame)")
+        list.reload(animated: false)
+        list.layoutSubtreeIfNeeded()
+        print("DIAG 4 reload rows \(list.rowViews.count) displayed \(list.displayed.rows.count) sections \(list.listSections.count) visible \(list.visibleRect) hold \(list.holdsModelChange) sidebar \(bridge.container.sidebarView.frame)")
 
         let group = GroupID("g_g-work")
-        print("DIAG rows \(list.rowViews.keys.map { "\($0)" }.sorted()) | sections \(bridge.model.sections.map { s in "\(s.id): " + s.nodes.map { n in if case let .group(g) = n { "G \(g.id.rawValue) \(g.name) \(g.members.count)" } else { "W" } }.joined(separator: ",") }) | active \(services.sidebarDoc.isActive) same \(services.sidebarDoc.store === docStore) list \(list.frame) hidden \(list.isHiddenOrHasHiddenAncestor) registry \(services.windows.registry.provisional)")
         let header = try #require(list.rowViews[.group(group)] as? GroupHeaderRowView, "group header not realized")
         try #require(header.name.stringValue == "Work")
 
