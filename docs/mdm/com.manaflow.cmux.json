@@ -5082,6 +5082,12 @@
       "title" : "Jump Up Button",
       "type" : "boolean"
     },
+    "experiments.keepRunningCount" : {
+      "default" : false,
+      "description" : "The Keep Running switch shows how many chats your plan keeps running, the hours used, and what turning it on will do.",
+      "title" : "Keep Running Count",
+      "type" : "boolean"
+    },
     "experiments.lookDescriptions" : {
       "default" : "phrase",
       "description" : "How each look in the Looks gallery is described.",
