@@ -113,6 +113,7 @@ export const createSnapshotCapture = (rawVm: string, payload: CreateSnapshotRequ
       ttlSeconds: payload.ttlSeconds ?? null, autoDeleteSeconds: payload.autoDeleteSeconds ?? null });
     const prior = yield* limits.snapshotCapture(caller.value.tenantId, { op: "inspect", key }).pipe(Effect.mapError(unavailable));
     if (prior.state === "record") yield* name(prior.record.intent.id, (snapshot) => authorizedSnapshotCapture(caller, snapshot).pipe(Effect.asVoid));
+    if (prior.state === "legacyDone") yield* legacySnapshotCaptureStatus(caller, prior.id);
     if (prior.state === "absent") {
       const owns = yield* tenantOwnsVm(caller, vm).pipe(Effect.mapError(unavailable));
       if (owns === null) return yield* Effect.fail(vmNotFound());

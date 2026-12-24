@@ -82,7 +82,7 @@ export const snapshotCapture = (storage: LedgerStorage, command: SnapshotCapture
       if (isCapture(raw)) {
         if (raw.intent.id !== command.expectedId) return recordResult(raw);
         const allowed = Object.entries(command.labels).every(([k, v]) => raw.intent.labels[k] === v)
-          && actorReachesCloudResource(command.createdBy, raw.intent, command.cloudCreatorRule)
+          && actorReachesCloudResource(command.createdBy, raw.intent, command.cloudCreatorRule ?? true)
           && (!command.createdBy.startsWith("service:") || raw.intent.createdBy === command.createdBy);
         if (!allowed) return { state: "mismatch" };
         const terminal = raw.state === "cancelled" || raw.state === "claimed" || (raw.state === "pending" && (raw.dispatch?.state === "ready" || raw.dispatch?.state === "rejected"));

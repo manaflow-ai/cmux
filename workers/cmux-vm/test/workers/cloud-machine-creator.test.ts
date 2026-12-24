@@ -5,6 +5,8 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { bearer, VM_ENDPOINTS, type VmEndpointCase } from "../support/endpoints.ts";
+import { memoryLedgerStorage, TenantLedger } from "../../src/limits/ledger.ts";
+import { memoryLimitsLayer } from "../../src/limits/service.ts";
 import { makeHarness } from "../support/harness.ts";
 
 type Harness = Awaited<ReturnType<typeof makeHarness>>;
@@ -168,6 +170,37 @@ describe("Cloud snapshot captures", () => {
     for (const caller of [bob, teamKey]) {
       expect((await h.request("/v1/snapshot-creations/by-key", { ...caller, "idempotency-key": "cloud-absent-fence" })).status).toBe(404);
       expect((await h.request("/v1/snapshot-creations/by-key/cancel", { ...caller, "idempotency-key": "cloud-absent-fence" }, { method: "POST", body: { expectedSnapshotId: null } })).status).toBe(404);
+      expect((await h.request("/v1/snapshot-creations/by-key/cancel", { ...caller, "idempotency-key": "cloud-absent-fence" }, { method: "POST", body: { expectedSnapshotId: `snap_${"2".repeat(26)}` } })).status).toBe(404);
+    }
+  });
+
+  it("hides legacyDone Cloud snapshots without leaking a 409 mismatch oracle on create or key cancel", async () => {
+    const storage = memoryLedgerStorage(), ledger = new TenantLedger(storage);
+    const local = await makeHarness({ limits: memoryLimitsLayer(() => storage) });
+    const digest = async (key: string) =>
+      Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(["key", key])))), (b) => b.toString(16).padStart(2, "0")).join("");
+    try {
+      local.addMember(TEAM, "user_amy");
+      local.addMember(TEAM, "user_bob");
+      const { snapshotId } = local.s3a.addSnapshot(TEAM, { labels: cloudOf("user_amy") });
+      const { vmId: bobVm } = local.addVm(TEAM, "running", { role: "dev" });
+      const key = await digest("legacy-cloud-snap");
+      await ledger.begin(key, "legacy-cloud-fingerprint", 0);
+      await ledger.advance(key, { phase: "snapshotDone", snapshotId }, 1);
+
+      const bob = { ...bearer(await local.sessionToken("user_bob")), "x-cmux-team-id": TEAM };
+      const teamKey = bearer(await local.addKey(TEAM, ["snapshot:read", "snapshot:write"]));
+      const before = local.upstreamRequests.length;
+      for (const caller of [bob, teamKey]) {
+        expect((await local.request(`/v1/vms/${bobVm}/snapshots`, { ...caller, "idempotency-key": "legacy-cloud-snap" }, { method: "POST", body: { displayName: "probe" } })).status).toBe(404);
+        expect((await local.request("/v1/snapshot-creations/by-key", { ...caller, "idempotency-key": "legacy-cloud-snap" })).status).toBe(404);
+        expect((await local.request("/v1/snapshot-creations/by-key/cancel", { ...caller, "idempotency-key": "legacy-cloud-snap" }, { method: "POST", body: { expectedSnapshotId: snapshotId } })).status).toBe(404);
+        expect((await local.request("/v1/snapshot-creations/by-key/cancel", { ...caller, "idempotency-key": "legacy-cloud-snap" }, { method: "POST", body: { expectedSnapshotId: null } })).status).toBe(404);
+      }
+      expect(local.upstreamRequests).toHaveLength(before);
+      expect(local.s3a.snapshotRows(TEAM).map((row) => row.cmuxId)).toEqual([snapshotId]);
+    } finally {
+      await local.dispose();
     }
   });
 

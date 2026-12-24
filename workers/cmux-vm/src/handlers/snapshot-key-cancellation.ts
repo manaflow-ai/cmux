@@ -32,13 +32,16 @@ export const cancelSnapshotCaptureKey = (rawKey: string, expectedId: SnapshotId 
     } else if (found.state === "legacyDone") {
       yield* legacySnapshotCaptureStatus(caller, found.id);
       if (found.id !== expectedId) return yield* Effect.fail(changed());
+    } else if (found.state === "fenced") {
+      if (!snapshotFenceAllowed(principal, found.fence)) return yield* Effect.fail(snapshotNotFound());
+      if (expectedId !== null) return yield* Effect.fail(changed());
     } else if (expectedId !== null) return yield* Effect.fail(changed());
-    if (found.state === "fenced" && !snapshotFenceAllowed(principal, found.fence)) return yield* Effect.fail(snapshotNotFound());
     const fenced = yield* limits.snapshotCapture(principal.tenantId, { op: "fence", key, expectedId,
       createdBy: actorRef(principal.actor), labels: principal.requiredLabels ?? {}, cloudCreatorRule: isCloudCreatorRuleEnabled() }).pipe(Effect.mapError(unavailable));
-    if (fenced.state === "fenced" && fenced.granted) {
+    if (fenced.state === "fenced") {
       if (!snapshotFenceAllowed(principal, fenced.fence)) return yield* Effect.fail(snapshotNotFound());
-      return new SnapshotKeyCancellation({ state: "fenced", id: null });
+      if (fenced.granted) return new SnapshotKeyCancellation({ state: "fenced", id: null });
+      return yield* Effect.fail(changed());
     }
     if (fenced.state === "record" && fenced.granted) return yield* name(fenced.record.intent.id, (snapshot) =>
       reconcileCapturedSnapshot(caller, snapshot, scope).pipe(Effect.map((status) => new SnapshotKeyCancellation({
