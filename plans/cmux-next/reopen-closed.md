@@ -511,7 +511,7 @@ touch it.
   CMUX_TAG, LANG and the LC_* categories, and any key containing TOKEN, KEY, SECRET, PASSWORD, AUTH,
   COOKIE or CREDENTIAL is dropped even when allowlisted (`relaunch_store`, nxdog62).
   TERM_PROGRAM_VERSION left the allowlist with cmux#24804: no terminal child sees it, so a replay
-  must not put it back. Inherited and user env is not kept. Unix only.
+  must not put it back. Other inherited and user env is not kept. Unix only.
   Follow-ups (beads): the 2 GB byte budget across archives; reopen at the archived size (today the
   screen replays into the pane size); the agent resume offer on reopen; non-Unix archives.
 - S4 (Swift): S4.0 repro of today's Cmd-Shift-T failure on cmux-lawrence-2; `history.reopenClosed`

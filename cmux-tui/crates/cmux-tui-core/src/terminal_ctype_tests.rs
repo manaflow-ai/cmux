@@ -31,3 +31,17 @@ fn the_launch_environment_wins_over_this_process() {
     assert!(default_ctype_over_own_env(&launch("")).is_some());
     assert_eq!(default_ctype_over_own_env(&launch("ja_JP.UTF-8")), None);
 }
+
+#[test]
+fn a_locale_this_process_names_reaches_the_child() {
+    let inherited = |key: &str| (key == "LANG").then(|| OsString::from("C"));
+    let ctype = |launch_langs: &[&str]| {
+        let launch: Vec<_> =
+            launch_langs.iter().map(|lang| ("LANG".to_string(), lang.to_string())).collect();
+        default_ctype_over(&launch, inherited)
+    };
+    assert_eq!(ctype(&[]), None);
+    assert!(ctype(&[""]).is_some(), "an empty launch value hides the inherited one");
+    assert!(ctype(&["C", ""]).is_some(), "the last value of a repeated key wins");
+    assert_eq!(default_ctype_over_own_env(&[]), default_ctype(|key| std::env::var_os(key)));
+}

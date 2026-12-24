@@ -61,9 +61,9 @@ fn holder_children_identify_as_cmux() {
 }
 
 /// A shell whose launch and daemon both name no locale ran in the C locale,
-/// where `pbcopy` loses non-ASCII text (#86640). `LANG` stays unset for the
-/// shell's startup files, and a locale the launch or daemon names stays as it
-/// is.
+/// where `pbcopy` garbles or drops non-ASCII text (#86640). `LANG` stays unset
+/// for the shell's startup files, and a locale the launch or daemon names stays
+/// as it is.
 #[cfg(target_os = "macos")]
 #[test]
 fn holder_children_without_a_locale_get_a_utf8_ctype() {

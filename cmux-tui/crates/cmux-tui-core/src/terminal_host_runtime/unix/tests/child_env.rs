@@ -44,7 +44,7 @@ fn child_ctype(ctype: &str) -> String {
         workspace_key: String::new(),
     };
     let host = spawn_host_runtime(&launch, &bootstrapped).unwrap();
-    // The host reads its program only once its owner is attached.
+    // The host reads its program's output only once its owner is attached.
     host.mark_launch_owner_stream_ready();
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
