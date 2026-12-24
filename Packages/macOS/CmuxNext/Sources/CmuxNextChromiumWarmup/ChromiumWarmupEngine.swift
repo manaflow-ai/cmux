@@ -1,4 +1,4 @@
-public import CmuxNextWakeups
+public import CmuxNextCompat
 public import Foundation
 
 /// The Chromium engine surface driven by ``ChromiumWarmup``, decoupled from `CmuxNextBrowser`.
