@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51619142458",
+  "recorded_at": "2026-12-24T16:11:24Z",
+  "reason": "cmux-tui 36d4c3fe6a23 changes the image's cmux-tui (pinned 26e4747194bf)",
+  "dry_run": false,
+  "cmux_tui": "36d4c3fe6a234a1d869dc29e78a8267a7570086c",
+  "fixes": [
+    {
+      "sha": "36d4c3fe6a234a1d869dc29e78a8267a7570086c",
+      "mergedAt": "2026-12-24T15:39:09Z",
+      "subject": "build(bundle): zstd-pack embedded wallpaper shaders & manifests (-516 KiB) (#88436)"
+    },
+    {
+      "sha": "1cfcba434b942e4761ed57f0be28998bb041b0ea",
+      "mergedAt": "2026-12-24T15:35:02Z",
+      "subject": "perf(acpmux): reap abandoned agent-host death watches on timeout or cancel (#88424)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-24T16:11:24Z",
+    "snapshot_id": "sh-31742c4ab1284bf9b9f8d4807a935caf",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51619142458): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "3790ccb23db5682e0442f55d5f012aac838c7d0e",
+    "image": "cloud-native-auto-36d4c3fe-51619142458-1",
+    "revision": "ci-51619142458-1",
+    "at": "2026-12-24T16:11:24Z"
+  },
+  "rolled_back": false
+}
