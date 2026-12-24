@@ -1,7 +1,7 @@
 import CCmuxScreenKit
-import CoreGraphics
-import Foundation
-import QuartzCore
+public import CoreGraphics
+public import Foundation
+public import QuartzCore
 
 /// Follow mode's camera: a crop of the shared display that follows what the
 /// person on the Mac does (pointer, text caret, focused window, changed

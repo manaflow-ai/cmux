@@ -1,4 +1,4 @@
-import CmuxTelemetryUplink
+public import CmuxTelemetryUplink
 import Foundation
 #if canImport(os)
 import os
