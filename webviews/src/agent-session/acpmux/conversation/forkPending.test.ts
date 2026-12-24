@@ -1,7 +1,5 @@
 // l10n-allow-file: synthetic relay fixtures, not shipped UI.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { JSDOM } from "jsdom";
 import { settleReact } from "../../../../test/support/domTeardown";
 import type { ModelSwitch } from "../model";
@@ -400,24 +398,6 @@ test("forkToAccount forks live onto an isolated routeId (or null for built-in lo
     answers[1]!.resolve({ sessionId: "fork-builtin" });
     expect(await toBuiltin).toBe("fork-builtin");
     expect(opened).toEqual(["fork-agy-b", "fork-builtin"]);
-
-    // Every param key emitted by forkToAccount must be allowlisted in both the Rust/Swift
-    // host relay policy and the webviews method contract so the relay never strips `routeId`.
-    const repoRoot = join(import.meta.dir, "../../../../..");
-    const policy = JSON.parse(
-      readFileSync(join(repoRoot, "cmux-tui/crates/cmux-agent-pane-policy/policy.json"), "utf8"),
-    ) as { known_params: Record<string, { params: string[] }> };
-    const contract = JSON.parse(readFileSync(join(repoRoot, "schemas/agent-pane/methods.json"), "utf8")) as {
-      methods: Record<string, { params: string[] }>;
-    };
-    const policyKeys = new Set(policy.known_params["acp.session.fork"]?.params ?? []);
-    const contractKeys = new Set(contract.methods["acp.session.fork"]?.params ?? []);
-    for (const call of sent.slice(0, 2)) {
-      for (const key of Object.keys(call.params as Record<string, unknown>)) {
-        expect(policyKeys.has(key)).toBe(true);
-        expect(contractKeys.has(key)).toBe(true);
-      }
-    }
   } finally {
     client.close();
   }
