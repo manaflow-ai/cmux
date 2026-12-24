@@ -11,6 +11,7 @@
 // each mounted row's content and attributes itself and a row compares what they draw, not the
 // callbacks' identity: a caller's inline renderItem re-renders no row, and one whose drawn output
 // changed (data its closure reads) re-renders that row.
+import { observeElementResize } from "./sharedResizeObserver";
 import {
   memo,
   useCallback,
@@ -210,21 +211,20 @@ export function Listbox<T>({
     if (!ownWindow) return;
     readView();
     const node = scroller.current;
-    if (!node || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(readView);
-    observer.observe(node);
-    return () => observer.disconnect();
+    if (!node) return;
+    return observeElementResize(node, readView);
   }, [ownWindow, readView]);
   // A mounted row that changes height on its own (an interface scale or text size change, a line
   // added to it) reads the heights again: one observer for the list, each row observed once.
   const [resized, setResized] = useState(0);
-  const rowObserver = useRef<{ observer: ResizeObserver; rows: Set<Element> } | undefined>(undefined);
+  const rowObserver = useRef<{ onRowResize: () => void; rows: Map<Element, () => void> } | undefined>(undefined);
   useLayoutEffect(() => {
     if (!ownWindow || typeof ResizeObserver === "undefined") return;
-    const watch = { observer: new ResizeObserver(() => setResized((count) => count + 1)), rows: new Set<Element>() };
+    const watch = { onRowResize: () => setResized((count) => count + 1), rows: new Map<Element, () => void>() };
     rowObserver.current = watch;
     return () => {
-      watch.observer.disconnect();
+      for (const stop of watch.rows.values()) stop();
+      watch.rows.clear();
       if (rowObserver.current === watch) rowObserver.current = undefined;
     };
   }, [ownWindow]);
@@ -238,20 +238,18 @@ export function Listbox<T>({
     const rows = scroller.current?.querySelectorAll<HTMLElement>(":scope > [role='option']") ?? [];
     const watch = rowObserver.current;
     if (watch) {
-      for (const row of watch.rows)
+      for (const [row, stop] of watch.rows)
         if (!row.isConnected) {
-          watch.observer.unobserve(row);
+          stop();
           watch.rows.delete(row);
         }
       for (const row of rows) {
         if (!watch.rows.has(row)) {
-          watch.observer.observe(row);
-          watch.rows.add(row);
+          watch.rows.set(row, observeElementResize(row, watch.onRowResize));
         }
         const prev = row.previousElementSibling;
         if (prev instanceof HTMLElement && prev.hasAttribute("data-listbox-header") && !watch.rows.has(prev)) {
-          watch.observer.observe(prev);
-          watch.rows.add(prev);
+          watch.rows.set(prev, observeElementResize(prev, watch.onRowResize));
         }
       }
     }

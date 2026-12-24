@@ -78,7 +78,7 @@ public nonisolated enum TabSearchPlan {
         let closedSection = TabSearchSection(id: "tabSearch.closed", title: PaletteStrings.tabSearchClosedSection,
                                              order: TabSearchSection.closedOrder)
         let listed = style == .compact ? closedListedCompact : closedListed
-        let closedFormatter = closed.isEmpty ? nil : (relativeFormatter ?? makeRelativeFormatter())
+        let closedFormatter = closed.isEmpty ? nil : (relativeFormatter ?? cachedRelativeFormatter())
         for (index, entry) in closed.enumerated() {
             var closedRow = row(entry, section: closedSection, style: style, rank: index, now: now, relativeFormatter: closedFormatter)
             closedRow.rankBias = 0
@@ -174,8 +174,7 @@ public nonisolated enum TabSearchPlan {
         }
     }
 
-    /// Builds a configured formatter callers may reuse across `rows(_:style:now:relativeFormatter:)` passes.
-    public static func makeRelativeFormatter() -> RelativeDateTimeFormatter {
+    private static let relativeFormatterFactory: @Sendable () -> RelativeDateTimeFormatter = {
         let formatter = RelativeDateTimeFormatter()
         formatter.unitsStyle = .abbreviated
         // "now" for a tab closed this second, never "in 0s".
@@ -183,7 +182,17 @@ public nonisolated enum TabSearchPlan {
         return formatter
     }
 
+    /// Builds a configured formatter callers may reuse across `rows(_:style:now:relativeFormatter:)` passes.
+    public static func makeRelativeFormatter() -> RelativeDateTimeFormatter {
+        relativeFormatterFactory()
+    }
+
+    private static func cachedRelativeFormatter() -> RelativeDateTimeFormatter {
+        let dict = Thread.current.threadDictionary, key = "cmux.TabSearchPlan.relative"
+        return (dict[key] as? RelativeDateTimeFormatter) ?? { let f = relativeFormatterFactory(); dict[key] = f; return f }()
+    }
+
     static func relative(_ date: Date, now: Date, formatter: RelativeDateTimeFormatter? = nil) -> String {
-        (formatter ?? makeRelativeFormatter()).localizedString(for: min(date, now), relativeTo: now)
+        (formatter ?? cachedRelativeFormatter()).localizedString(for: min(date, now), relativeTo: now)
     }
 }

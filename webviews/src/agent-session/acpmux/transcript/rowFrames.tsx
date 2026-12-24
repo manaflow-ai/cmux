@@ -151,7 +151,7 @@ type RowFramesView = {
   setSizeRef: React.MutableRefObject<string>;
   rowWidth: number;
   expanded: Folds;
-  observer: ResizeObserver | undefined;
+  observer: Pick<ResizeObserver, "observe" | "unobserve" | "disconnect"> | undefined;
   measureRef?: (node: HTMLElement | null) => void;
   queueDrawn: QueueDrawn;
   sentPromptIds: ReadonlySet<string>;

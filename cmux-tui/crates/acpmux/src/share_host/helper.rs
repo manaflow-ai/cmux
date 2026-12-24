@@ -206,7 +206,37 @@ fn keep(home: &Path, resolved: &Resolved) {
         "at": crate::store::now_ms(),
     });
     let file = super::dir(home).join(RESOLVED_RECORD);
-    let _ = cmux_hub_host::identity::write_private(&file, record.to_string().as_bytes());
+    let _ = write_record_if_changed(&file, &record);
+}
+
+/// Whether two persisted helper records agree on every field except their `"at"` timestamp.
+fn same_record_ignoring_at(existing: &Value, next: &Value) -> bool {
+    let Some((existing, next)) = existing.as_object().zip(next.as_object()) else {
+        return false;
+    };
+    let count = |map: &serde_json::Map<String, Value>| {
+        map.keys().filter(|key| key.as_str() != "at").count()
+    };
+    count(existing) == count(next)
+        && next
+            .iter()
+            .filter(|(key, _)| key.as_str() != "at")
+            .all(|(key, value)| existing.get(key) == Some(value))
+}
+
+/// Persists `record` only when `file` is missing, unreadable, or differs in any field other than
+/// `"at"`, avoiding redundant atomic file rewrites on repeated readiness probes.
+fn write_record_if_changed(file: &Path, record: &Value) -> bool {
+    let unchanged = cmux_hub_host::identity::read_private(file)
+        .ok()
+        .flatten()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .is_some_and(|existing| same_record_ignoring_at(&existing, record));
+    if unchanged {
+        return false;
+    }
+    let _ = cmux_hub_host::identity::write_private(file, record.to_string().as_bytes());
+    true
 }
 
 /// What the last share resolved, as `share-host status` shows it, with the join's install and
@@ -305,6 +335,55 @@ pub(super) fn probe_grants(home: &Path, executable: &Path) -> Result<Value, &'st
     let record = grants_record(executable, &printed, crate::store::now_ms())
         .ok_or("the permission check returned no grant result")?;
     let file = super::dir(home).join(GRANTS_RECORD);
-    let _ = cmux_hub_host::identity::write_private(&file, record.to_string().as_bytes());
+    let _ = write_record_if_changed(&file, &record);
     Ok(record)
+}
+
+#[cfg(all(test, acpmux_tests_rest))]
+mod record_write_tests {
+    use super::*;
+
+    #[test]
+    fn write_record_if_changed_skips_unchanged_rewrite_and_writes_on_change() -> std::io::Result<()>
+    {
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join(GRANTS_RECORD);
+        let first = json!({
+            "screen_recording": true,
+            "accessibility": false,
+            "listed_as": "cmux NIGHTLY Helper",
+            "at": 100,
+        });
+        assert!(write_record_if_changed(&file, &first));
+
+        // Only the timestamp changed: skip disk write and keep the original file intact.
+        let same_later = json!({
+            "screen_recording": true,
+            "accessibility": false,
+            "listed_as": "cmux NIGHTLY Helper",
+            "at": 200,
+        });
+        assert!(!write_record_if_changed(&file, &same_later));
+        let stored: Value = serde_json::from_slice(
+            &cmux_hub_host::identity::read_private(&file).ok().flatten().unwrap_or_default(),
+        )
+        .unwrap_or(Value::Null);
+        assert_eq!(stored.get("at"), Some(&json!(100)));
+
+        // A grant flipped: rewrite with the updated record.
+        let granted = json!({
+            "screen_recording": true,
+            "accessibility": true,
+            "listed_as": "cmux NIGHTLY Helper",
+            "at": 300,
+        });
+        assert!(write_record_if_changed(&file, &granted));
+        let stored_after: Value = serde_json::from_slice(
+            &cmux_hub_host::identity::read_private(&file).ok().flatten().unwrap_or_default(),
+        )
+        .unwrap_or(Value::Null);
+        assert_eq!(stored_after.get("accessibility"), Some(&json!(true)));
+        assert_eq!(stored_after.get("at"), Some(&json!(300)));
+        Ok(())
+    }
 }

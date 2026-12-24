@@ -4,12 +4,28 @@
 // simply have the claude icon").
 import { agentBrandSpec } from "./agentBrand";
 
+/** Most agent brand mask URL lookups retained in LRU order. */
+export const MAX_AGENT_BRAND_MASK_CACHE = 128;
+
 const cache = new Map<string, string | undefined>();
+
+export function agentBrandMaskCacheStats(): { entries: number } {
+  return { entries: cache.size };
+}
+
+export function resetAgentBrandMaskCacheForTest(): void {
+  cache.clear();
+}
 
 /// `agent`'s mark as a CSS `url(…)` for `mask-image`, or undefined for an agent with no mark.
 export function agentMaskUrl(agent: string | undefined): string | undefined {
   if (!agent) return undefined;
-  if (cache.has(agent)) return cache.get(agent);
+  if (cache.has(agent)) {
+    const hit = cache.get(agent);
+    cache.delete(agent);
+    cache.set(agent, hit);
+    return hit;
+  }
   const spec = agentBrandSpec(agent);
   let url: string | undefined;
   if (spec && !spec.wordmark) {
@@ -29,5 +45,8 @@ export function agentMaskUrl(agent: string | undefined): string | undefined {
     url = `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
   }
   cache.set(agent, url);
+  while (cache.size > MAX_AGENT_BRAND_MASK_CACHE) {
+    cache.delete(cache.keys().next().value!);
+  }
   return url;
 }

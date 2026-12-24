@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextTestSupport
 import Foundation
 import Testing
 @testable import CmuxNextAgentPane
@@ -9,7 +10,7 @@ import CmuxNextPages
 /// device chats on each change of the chat index, a few per turn while agents ran, and each pane's
 /// page got its own evaluate, hidden or not. A pane's app-wide state pushes now go once per turn,
 /// and a pane nobody can see gets them when it shows (``AgentPaneShownPushes``).
-@Suite(.serialized)
+@Suite(.serialized, .closesItsWindows)
 @MainActor
 struct AgentPaneShownPushesTests {
     private actor NoHost: AgentPaneHostProviding {

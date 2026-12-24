@@ -171,11 +171,14 @@ nonisolated public struct UpdateHighlights: Codable, Equatable, Sendable {
         return text.hasSuffix("T00:00:00Z") ? nil : text
     }
 
+    private static let makeDayFormatter: @Sendable () -> DateFormatter = {
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(identifier: "UTC")
+        f.dateFormat = "yyyy-MM-dd"; return f
+    }
+
     static func day(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(identifier: "UTC")
-        formatter.dateFormat = "yyyy-MM-dd"
+        let dict = Thread.current.threadDictionary, key = "cmux.UpdateHighlights.day"
+        let formatter = (dict[key] as? DateFormatter) ?? { let f = makeDayFormatter(); dict[key] = f; return f }()
         return formatter.string(from: date)
     }
 }

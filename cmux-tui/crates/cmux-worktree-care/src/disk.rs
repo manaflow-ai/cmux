@@ -87,6 +87,7 @@ struct WalkCtx<'a> {
     timed_out: &'a AtomicBool,
 }
 
+#[cfg(any(not(target_os = "linux"), test))]
 fn scan_dir_portable(
     dir: &Path,
     owner: Option<usize>,
@@ -144,7 +145,151 @@ fn scan_dir(
     scan_dir_portable(dir, owner, depth, ctx, part_totals)
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
+struct RawDir(*mut libc::DIR);
+
+#[cfg(target_os = "linux")]
+impl Drop for RawDir {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            // SAFETY: `self.0` was returned by `fdopendir` and has not been closed yet.
+            unsafe {
+                libc::closedir(self.0);
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn open_dir_linux(dir: &Path) -> Option<RawDir> {
+    use std::os::unix::ffi::OsStrExt;
+    let raw = dir.as_os_str().as_bytes();
+    let mut cpath = Vec::with_capacity(raw.len() + 1);
+    cpath.extend_from_slice(raw);
+    cpath.push(0);
+    // SAFETY: `cpath` is NUL-terminated and outlives `open(2)`.
+    let fd = unsafe {
+        libc::open(
+            cpath.as_ptr().cast(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        )
+    };
+    if fd < 0 {
+        return None;
+    }
+    // SAFETY: `fd` is a valid open directory fd; ownership transfers to `fdopendir`.
+    let dirp = unsafe { libc::fdopendir(fd) };
+    if dirp.is_null() {
+        // SAFETY: `fdopendir` failed, so we still own `fd`.
+        unsafe {
+            libc::close(fd);
+        }
+        return None;
+    }
+    Some(RawDir(dirp))
+}
+
+#[cfg(target_os = "linux")]
+#[inline]
+fn stat_mtime_ms(st: &libc::stat) -> Option<u64> {
+    let ms = (st.st_mtime as i128)
+        .checked_mul(1000)?
+        .checked_add((st.st_mtime_nsec as i128) / 1_000_000)?;
+    u64::try_from(ms).ok()
+}
+
+#[cfg(target_os = "linux")]
+fn scan_dir_linux(
+    dir: &Path,
+    owner: Option<usize>,
+    depth: usize,
+    ctx: &WalkCtx<'_>,
+    part_totals: &mut [u64],
+) -> DirResult {
+    use std::ffi::{CStr, OsStr};
+    use std::os::unix::ffi::OsStrExt;
+
+    let Some(raw_dir) = open_dir_linux(dir) else {
+        return DirResult { total: 0, stats: 0, dirs: 0, subdirs: Vec::new() };
+    };
+    // SAFETY: `raw_dir.0` is a valid open `DIR*`.
+    let dirfd = unsafe { libc::dirfd(raw_dir.0) };
+    if dirfd < 0 {
+        return DirResult { total: 0, stats: 0, dirs: 0, subdirs: Vec::new() };
+    }
+
+    let mut total = 0u64;
+    let mut stats = 0u64;
+    let mut subdirs = Vec::new();
+    let check_wanted = owner.is_none() && !ctx.wanted.is_empty() && depth < ctx.max_wanted_depth;
+
+    loop {
+        if (stats & 1023) == 0
+            && (ctx.timed_out.load(Ordering::Relaxed) || Instant::now() >= ctx.deadline)
+        {
+            ctx.timed_out.store(true, Ordering::Relaxed);
+            break;
+        }
+        // SAFETY: `raw_dir.0` is a valid open `DIR*` exclusively owned by this thread.
+        let ent = unsafe { libc::readdir(raw_dir.0) };
+        if ent.is_null() {
+            break;
+        }
+        // SAFETY: `ent` is non-null and `d_name` is a NUL-terminated C string.
+        let name_ptr = unsafe { (*ent).d_name.as_ptr() };
+        let name_bytes = unsafe { CStr::from_ptr(name_ptr).to_bytes() };
+        if name_bytes == b"." || name_bytes == b".." {
+            continue;
+        }
+        stats += 1;
+        let mut st = std::mem::MaybeUninit::<libc::stat>::uninit();
+        // SAFETY: `dirfd` is open, `name_ptr` is NUL-terminated, and `st` is written on 0 return.
+        if unsafe { libc::fstatat(dirfd, name_ptr, st.as_mut_ptr(), libc::AT_SYMLINK_NOFOLLOW) }
+            != 0
+        {
+            continue;
+        }
+        // SAFETY: `fstatat` returned 0, so `st` is initialized.
+        let st = unsafe { st.assume_init() };
+        let bytes = (st.st_blocks.max(0) as u64).saturating_mul(512);
+        let is_dir = (st.st_mode & libc::S_IFMT) == libc::S_IFDIR;
+        let enter_dir = is_dir && ctx.device.is_none_or(|d| st.st_dev == d);
+        let mut joined: Option<PathBuf> = None;
+        let entry_owner = match owner {
+            Some(idx) => Some(idx),
+            None if check_wanted => {
+                let p = dir.join(OsStr::from_bytes(name_bytes));
+                let found = ctx.wanted.get(&p).copied();
+                joined = Some(p);
+                found
+            }
+            None => None,
+        };
+        total += bytes;
+        if let Some(part_total) = entry_owner.and_then(|idx| part_totals.get_mut(idx)) {
+            *part_total += bytes;
+        }
+        if enter_dir {
+            let path = joined.unwrap_or_else(|| dir.join(OsStr::from_bytes(name_bytes)));
+            subdirs.push((path, entry_owner, depth + 1));
+        }
+    }
+    DirResult { total, stats, dirs: 1, subdirs }
+}
+
+#[cfg(target_os = "linux")]
+fn scan_dir(
+    dir: &Path,
+    owner: Option<usize>,
+    depth: usize,
+    ctx: &WalkCtx<'_>,
+    part_totals: &mut [u64],
+    _buf: &mut [u8],
+) -> DirResult {
+    scan_dir_linux(dir, owner, depth, ctx, part_totals)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn scan_dir(
     dir: &Path,
     owner: Option<usize>,
@@ -345,7 +490,88 @@ pub(crate) fn activity_walk(
     {
         macos_bulk::activity_walk(folder, max_depth, limit, reject_special)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    {
+        use std::ffi::{CStr, OsStr};
+        use std::os::unix::ffi::OsStrExt;
+
+        let mut seen = 0u64;
+        let newest = (|| {
+            let mut newest = modified_ms(&std::fs::symlink_metadata(folder).ok()?)?;
+            let mut stack = vec![(folder.to_path_buf(), 0usize)];
+            while let Some((dir, depth)) = stack.pop() {
+                let raw_dir = open_dir_linux(&dir)?;
+                // SAFETY: `raw_dir.0` is a valid open `DIR*`.
+                let dirfd = unsafe { libc::dirfd(raw_dir.0) };
+                if dirfd < 0 {
+                    return None;
+                }
+                loop {
+                    // SAFETY: `__errno_location` returns a valid thread-local errno pointer.
+                    unsafe {
+                        *libc::__errno_location() = 0;
+                    }
+                    // SAFETY: `raw_dir.0` is exclusively owned by this thread.
+                    let ent = unsafe { libc::readdir(raw_dir.0) };
+                    if ent.is_null() {
+                        // SAFETY: `__errno_location` returns a valid thread-local errno pointer.
+                        if unsafe { *libc::__errno_location() } != 0 {
+                            return None;
+                        }
+                        break;
+                    }
+                    // SAFETY: `ent` is non-null and `d_name` is a NUL-terminated C string.
+                    let name_ptr = unsafe { (*ent).d_name.as_ptr() };
+                    let name_bytes = unsafe { CStr::from_ptr(name_ptr).to_bytes() };
+                    if name_bytes == b"." || name_bytes == b".." {
+                        continue;
+                    }
+                    seen += 1;
+                    if seen > limit as u64 {
+                        return None;
+                    }
+                    // SAFETY: `ent` is non-null.
+                    let d_type = unsafe { (*ent).d_type };
+                    if reject_special
+                        && matches!(
+                            d_type,
+                            libc::DT_SOCK | libc::DT_FIFO | libc::DT_BLK | libc::DT_CHR
+                        )
+                    {
+                        return None;
+                    }
+                    let mut st = std::mem::MaybeUninit::<libc::stat>::uninit();
+                    // SAFETY: `dirfd` is open, `name_ptr` is NUL-terminated, `st` written on 0.
+                    if unsafe {
+                        libc::fstatat(dirfd, name_ptr, st.as_mut_ptr(), libc::AT_SYMLINK_NOFOLLOW)
+                    } != 0
+                    {
+                        return None;
+                    }
+                    // SAFETY: `fstatat` returned 0, so `st` is initialized.
+                    let st = unsafe { st.assume_init() };
+                    let ftype = st.st_mode & libc::S_IFMT;
+                    if reject_special
+                        && matches!(
+                            ftype,
+                            libc::S_IFSOCK | libc::S_IFIFO | libc::S_IFBLK | libc::S_IFCHR
+                        )
+                    {
+                        return None;
+                    }
+                    if let Some(ms) = stat_mtime_ms(&st) {
+                        newest = newest.max(ms);
+                    }
+                    if ftype == libc::S_IFDIR && depth + 1 < max_depth {
+                        stack.push((dir.join(OsStr::from_bytes(name_bytes)), depth + 1));
+                    }
+                }
+            }
+            Some(newest)
+        })();
+        (newest, seen)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         let mut seen = 0u64;
         let newest = (|| {
@@ -384,7 +610,7 @@ pub(crate) fn modified_ms(meta: &std::fs::Metadata) -> Option<u64> {
         .and_then(|d| u64::try_from(d.as_millis()).ok())
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "linux")))]
 fn is_special(meta: &std::fs::Metadata) -> bool {
     use std::os::unix::fs::FileTypeExt;
     let t = meta.file_type();
@@ -405,7 +631,7 @@ pub fn sizes_memo(root: &Path, parts: &[PathBuf], deadline: Instant) -> Sizes {
     })
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, any(not(target_os = "linux"), test)))]
 fn allocated(meta: &std::fs::Metadata) -> u64 {
     use std::os::unix::fs::MetadataExt;
     meta.blocks().saturating_mul(512)

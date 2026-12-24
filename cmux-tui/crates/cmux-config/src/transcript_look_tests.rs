@@ -3,7 +3,7 @@ use serde_json::json;
 
 #[test]
 fn the_table_parses_and_every_look_is_valid() {
-    let spec: Spec = serde_json::from_str(SOURCE).expect("transcript-look.json parses");
+    let spec: Spec = serde_json::from_str(&SOURCE.inflate()).expect("transcript-look.json parses");
     assert_eq!(spec.version, 1);
     assert!(spec.tokens.len() >= 10);
     for token in &spec.tokens {

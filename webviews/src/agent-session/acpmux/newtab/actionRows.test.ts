@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { EMPTY_OMNIBAR, omnibarContext, type OmnibarContext } from "../omnibar";
+import { EMPTY_OMNIBAR, foldedScore, omnibarContext, type OmnibarAction, type OmnibarContext } from "../omnibar";
 import { actionRows, screenRows } from "./screenModel";
 
 // The New Tab dropdown lists the Commands palette's actions (Lawrence 2026-10-29): the host sends
@@ -137,4 +137,113 @@ test("New terminal tab is searchable before the native action catalog arrives", 
       (row) => row.type === "create" && row.kind === "terminal",
     ),
   ).toBe(true);
+});
+
+test("indexed actionRows matches naive full-scan ranking across 1-char, 2-char, 3+-char, padded, and high-limit queries", () => {
+  const words = ["alpha", "beta", "gamma", "delta", "toggle", "sidebar", "window", "search", "terminal", "release"];
+  const actions: OmnibarAction[] = Array.from({ length: 120 }, (_, i) => ({
+    id: `cmd.${i}`,
+    title: `${words[i % words.length]}-${words[(i + 3) % words.length]} ${i}`,
+    detail: i % 2 === 0 ? "View" : undefined,
+    keywords: [
+      `${words[(i + 5) % words.length]}_kw`,
+      i % 7 === 0 ? "foo/bar:baz" : `extra${i}`,
+      ...(i === 99 ? ["café résumé"] : []),
+    ],
+  }));
+  const uses: Record<string, number> = {
+    "action:cmd.10": 8,
+    "action:cmd.40": 12,
+    "action:cmd.70": 8,
+    "action:cmd.99": 5,
+  };
+  const bar = { ...EMPTY_OMNIBAR, actions, uses };
+  const barNoUses = { ...EMPTY_OMNIBAR, actions };
+
+  const reference = (query: string, useMap: Record<string, number> | undefined, limit: number) => {
+    if (!query || limit <= 0) return [];
+    const needle = query.trim().toLowerCase();
+    if (!needle) return [];
+    const minScore = query.length >= 3 ? 1 : 2;
+    return actions
+      .map((action, index) => {
+        let score = 0;
+        for (const text of [action.title, ...action.keywords]) {
+          score = Math.max(score, foldedScore(needle, text.toLowerCase()));
+        }
+        return { action, index, score, used: useMap?.[`action:${action.id}`] ?? 0 };
+      })
+      .filter((entry) => entry.score >= minScore)
+      .sort((a, b) => b.score - a.score || b.used - a.used || a.index - b.index)
+      .slice(0, limit)
+      .map(({ action }) => ({
+        type: "action" as const,
+        id: action.id,
+        title: action.title,
+        ...(action.detail ? { detail: action.detail } : {}),
+      }));
+  };
+
+  const queries = [
+    "",
+    "   ",
+    "a",
+    "b",
+    "z",
+    "al",
+    "be",
+    "kw",
+    "ba",
+    "zz",
+    " a ",
+    " l ",
+    "alp",
+    "bar",
+    "baz",
+    "lph",
+    "ide",
+    "extra11",
+    "alpha-delta",
+    "toggle-sidebar 4",
+    "café",
+    "résumé",
+    "no-such-match",
+  ];
+  for (const limit of [0, 1, 3, 6, 20]) {
+    for (const query of queries) {
+      expect(actionRows(query, bar, limit)).toEqual(reference(query, uses, limit));
+      expect(actionRows(query, barNoUses, limit)).toEqual(reference(query, undefined, limit));
+    }
+  }
+});
+
+test("cached tab and history indices preserve deduplication, title cleaning, and exact workspace/tab matching", () => {
+  const bar = omnibarContext({
+    ...EMPTY_OMNIBAR,
+    tabs: [
+      {
+        id: "tb1",
+        kind: "browser",
+        title: "Reddit - Dive into anything",
+        detail: "https://www.reddit.com/?utm_source=test",
+        workspace: "social",
+      },
+      { id: "tt1", kind: "terminal", title: "~", detail: "~/code/cmux", workspace: "work" },
+    ],
+    workspaces: [{ id: "ws1", name: "Work", detail: "~/code" }],
+    history: [
+      { url: "https://www.reddit.com/?utm_source=other", title: "Reddit - Front page" },
+      { url: "https://github.com/manaflow-ai/cmux", title: "manaflow-ai/cmux - GitHub" },
+    ],
+  })!;
+  // Repeated keystrokes hit cached tab/history maps and collapse the open tab over matching history.
+  const first = screenRows("reddit", { omnibar: bar, ask: { harness: "claude", agent: "Claude" } });
+  const second = screenRows("reddit", { omnibar: bar, ask: { harness: "claude", agent: "Claude" } });
+  expect(first).toEqual(second);
+  expect(first[0]).toMatchObject({ type: "tab", id: "tb1", title: "Reddit", url: "reddit.com" });
+  expect(first.some((row) => row.type === "history" && row.url.includes("reddit.com"))).toBe(false);
+
+  // Exact workspace match leads over Ask.
+  const wsRows = screenRows("work", { omnibar: bar, ask: { harness: "claude", agent: "Claude" } });
+  expect(wsRows[0]).toMatchObject({ type: "workspace", id: "ws1", title: "Work" });
 });

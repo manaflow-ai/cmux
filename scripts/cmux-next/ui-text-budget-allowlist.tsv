@@ -48,7 +48,6 @@ Packages/macOS/CmuxNext/Sources/CmuxNextApp/Resources/Handlers.xcstrings	subagen
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Resources/Keybindings.xcstrings	keybinding.error.needsKeybindingsJSON	23	20
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Resources/Localizable.xcstrings	classicImport.toast.classicOpen	21	12
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Resources/Localizable.xcstrings	classicImport.toast.cloudVMsStay	13	12
-Packages/macOS/CmuxNext/Sources/CmuxNextApp/Resources/Localizable.xcstrings	classicImport.toast.inUseBefore	19	12
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Resources/Localizable.xcstrings	sessionTransfer.error.chatFolderMissing	26	20
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Resources/Localizable.xcstrings	sessionTransfer.error.peerRefused	21	20
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Resources/Localizable.xcstrings	sessionTransfer.error.sourceAgentsStopped	16	12

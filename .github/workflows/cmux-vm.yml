@@ -2009,6 +2009,12 @@ jobs:
       - name: Install the release rails
         working-directory: scripts/cmux-next/release
         run: bun install --frozen-lockfile
+      - name: Restore pscale 0.349.0 archive cache
+        id: pscale_cache
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ${{ runner.temp }}/pscale-archive
+          key: pscale-0.349.0-linux-${{ runner.arch }}-139dc952-c319e1f1
       - name: Install pscale 0.349.0 (checksum pinned)
         run: |
           set -euo pipefail
@@ -2017,14 +2023,23 @@ jobs:
             aarch64|arm64) arch=arm64; sum=c319e1f1c6699e0fc1ec455329be241c0c555ef244b0edb0f90751eb5cc13f09 ;;
             *) echo "::error::no pinned pscale for $(uname -m)"; exit 1 ;;
           esac
+          archive_dir="$RUNNER_TEMP/pscale-archive"
+          tarball="$archive_dir/pscale.tar.gz"
           dir="$RUNNER_TEMP/pscale"
-          mkdir -p "$dir"
-          tarball="$dir/pscale.tar.gz"
-          curl -fsSL --retry 3 -o "$tarball" "https://github.com/planetscale/cli/releases/download/v0.349.0/pscale_0.349.0_linux_${arch}.tar.gz"
+          mkdir -p "$archive_dir" "$dir"
+          if ! echo "$sum  $tarball" | sha256sum -c - >/dev/null 2>&1; then
+            curl -fsSL --retry 3 -o "$tarball" "https://github.com/planetscale/cli/releases/download/v0.349.0/pscale_0.349.0_linux_${arch}.tar.gz"
+          fi
           echo "$sum  $tarball" | sha256sum -c -
           tar -xzf "$tarball" -C "$dir" pscale
           "$dir/pscale" version
           echo "PSCALE_BIN=$dir/pscale" >> "$GITHUB_ENV"
+      - name: Save pscale 0.349.0 archive cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && steps.pscale_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ${{ runner.temp }}/pscale-archive
+          key: pscale-0.349.0-linux-${{ runner.arch }}-139dc952-c319e1f1
       # The pool cap goes first: migrate needs a free slot, and a Worker pool bigger than the server takes them all
       # (53300), which stopped this job before the deploy that carries the cap (run 46202349281, cmux#65722,
       # 2026-11-28). cap reaches only the Cloudflare API, and changes and restarts nothing when the limit is already
@@ -2307,6 +2322,12 @@ jobs:
       - name: Install the release rails
         working-directory: scripts/cmux-next/release
         run: bun install --frozen-lockfile
+      - name: Restore pscale 0.349.0 archive cache
+        id: pscale_cache
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ${{ runner.temp }}/pscale-archive
+          key: pscale-0.349.0-linux-${{ runner.arch }}-139dc952-c319e1f1
       - name: Install pscale 0.349.0 (checksum pinned)
         run: |
           set -euo pipefail
@@ -2315,14 +2336,23 @@ jobs:
             aarch64|arm64) arch=arm64; sum=c319e1f1c6699e0fc1ec455329be241c0c555ef244b0edb0f90751eb5cc13f09 ;;
             *) echo "::error::no pinned pscale for $(uname -m)"; exit 1 ;;
           esac
+          archive_dir="$RUNNER_TEMP/pscale-archive"
+          tarball="$archive_dir/pscale.tar.gz"
           dir="$RUNNER_TEMP/pscale"
-          mkdir -p "$dir"
-          tarball="$dir/pscale.tar.gz"
-          curl -fsSL --retry 3 -o "$tarball" "https://github.com/planetscale/cli/releases/download/v0.349.0/pscale_0.349.0_linux_${arch}.tar.gz"
+          mkdir -p "$archive_dir" "$dir"
+          if ! echo "$sum  $tarball" | sha256sum -c - >/dev/null 2>&1; then
+            curl -fsSL --retry 3 -o "$tarball" "https://github.com/planetscale/cli/releases/download/v0.349.0/pscale_0.349.0_linux_${arch}.tar.gz"
+          fi
           echo "$sum  $tarball" | sha256sum -c -
           tar -xzf "$tarball" -C "$dir" pscale
           "$dir/pscale" version
           echo "PSCALE_BIN=$dir/pscale" >> "$GITHUB_ENV"
+      - name: Save pscale 0.349.0 archive cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && steps.pscale_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ${{ runner.temp }}/pscale-archive
+          key: pscale-0.349.0-linux-${{ runner.arch }}-139dc952-c319e1f1
       - name: ${{ (github.event_name == 'workflow_dispatch' && inputs.action == 'migrate-staging' && inputs.dry_run) && 'Plan (dry run; staging unchanged)' || 'Apply to cmux-prod staging as cmux_vm_migrator' }}
         working-directory: scripts/cmux-next/release
         env:

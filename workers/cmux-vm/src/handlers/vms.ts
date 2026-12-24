@@ -225,7 +225,7 @@ const createRecorded = <C, S, M = never>(
     readonly source?: { readonly snapshot: Named<S, SnapshotId>; readonly owns: TenantOwnsResource<C, S> };
     readonly mesh?: MeshToJoin<C, M>;
   },
-  attempt: { readonly key: string; readonly prior: IdempotencyProgress | null; readonly snapshotId?: string; readonly entered?: number },
+  attempt: { readonly key: string; readonly prior: IdempotencyProgress | null; readonly snapshotId?: string; readonly entered?: number; readonly holder?: string },
 ) =>
   Effect.gen(function* () {
     const started = yield* Clock.currentTimeMillis;
@@ -336,7 +336,7 @@ const createRecordedTimed = <C, S, M>(
     readonly source?: { readonly snapshot: Named<S, SnapshotId>; readonly owns: TenantOwnsResource<C, S> };
     readonly mesh?: MeshToJoin<C, M>;
   },
-  attempt: { readonly key: string; readonly prior: IdempotencyProgress | null; readonly snapshotId?: string },
+  attempt: { readonly key: string; readonly prior: IdempotencyProgress | null; readonly snapshotId?: string; readonly holder?: string },
   phases: TimedPhases,
 ) =>
   Effect.gen(function* () {
@@ -397,7 +397,7 @@ const createRecordedTimed = <C, S, M>(
           ...(proofs.image === undefined ? {} : { bootImage: vmImageEvidenceOf(proofs.image).receipt }),
           ...(proofs.network === undefined ? {} : { initialNetwork: vmNetworkEvidenceOf(proofs.network).receipt }),
         }, probe, floors: spec.size ?? {}, createdAt: createdAt.toISOString() };
-        return limits.advance(caller.value.tenantId, attempt.key, { phase: "creating", vmId: cmuxId, reservationId: proofs.mayCreate.reservationId, context, createdBy, intent, ...(dispatch === undefined ? {} : { dispatch }), ...(attempt.snapshotId === undefined ? {} : { snapshotId: attempt.snapshotId }) }).pipe(
+        return limits.advance(caller.value.tenantId, attempt.key, { phase: "creating", vmId: cmuxId, reservationId: proofs.mayCreate.reservationId, context, createdBy, intent, ...(dispatch === undefined ? {} : { dispatch }), ...(attempt.snapshotId === undefined ? {} : { snapshotId: attempt.snapshotId }) }, attempt.holder).pipe(
           // Name the ledger's refusal (claim expired, intent changed, reservation expired, ...): an anonymous
           // "persistCreateIntent (no response)" 503 left staging creates retrying blind until create_overdue.
           Effect.tapError((e) => Effect.logWarning("create_intent_refused", { vmId: cmuxId, reason: createIntentRefusal(e) })),
@@ -509,11 +509,11 @@ const createRecordedTimed = <C, S, M>(
  * A committed ownership row repairs completion without allocating again, including after deletion.
  * An uncommitted row is resumed like an unrecorded allocation: the retry grows the same VM.
  */
-const replayRecordedAttempt = <C>(caller: Named<C, Principal>, scope: KeyHasScope<C, "vm:write">, prior: IdempotencyProgress | null, key: string | null) => Effect.gen(function* () {
+const replayRecordedAttempt = <C>(caller: Named<C, Principal>, scope: KeyHasScope<C, "vm:write">, prior: IdempotencyProgress | null, key: string | null, holder: string | null) => Effect.gen(function* () {
   if (prior?.phase !== "creating" || key === null) return null;
   const status = yield* (yield* OwnershipStore).allocationStatus(caller.value.tenantId, prior.vmId).pipe(Effect.mapError(unavailable));
   if (status === "absent" || status === "pending") return null;
-  yield* (yield* TenantLimits).advance(caller.value.tenantId, key, { phase: "done", vmId: prior.vmId }).pipe(Effect.mapError(unavailable));
+  yield* (yield* TenantLimits).advance(caller.value.tenantId, key, { phase: "done", vmId: prior.vmId }, holder ?? undefined).pipe(Effect.mapError(unavailable));
   if (status === "deleted") return yield* Effect.fail(vmNotFound());
   return yield* replayVm(caller, scope, prior.vmId);
 });
@@ -691,9 +691,9 @@ const createVm = (requested: CreateVmRequest, idempotencyKey: string | undefined
         principal,
         effectiveKey,
         request,
-        (prior, key) =>
+        (prior, key, holder) =>
           Effect.gen(function* () {
-            const existing = yield* replayRecordedAttempt(caller, scope, prior, key);
+            const existing = yield* replayRecordedAttempt(caller, scope, prior, key, holder);
             if (existing !== null) return existing;
             if (key === null) return yield* Effect.fail(unavailable());
             // The mesh is proven here, after the replay above: a retry of a create that already finished answers its
@@ -710,7 +710,7 @@ const createVm = (requested: CreateVmRequest, idempotencyKey: string | undefined
               yield* reclaimGoneCiVms(caller, scope);
               agentSlot = yield* agentBudgetAllows(caller, scope, payload.resources);
             }
-            const attempt = { key, prior, entered };
+            const attempt = { key, prior, entered, ...(holder === null ? {} : { holder }) };
             const joining = mesh === undefined ? {} : { mesh };
             const create = payload.snapshotId === undefined
               ? withCreateSlot(caller, (mayCreate) => createRecorded(caller, spec, { mayCreate, scope, ...(network === undefined ? {} : { network }), ...(image === undefined ? {} : { image }), ...joining }, attempt), resumeSlot(key, prior))
@@ -972,7 +972,7 @@ const forkVm = (rawVmId: string, payload: ForkVmRequest, idempotencyKey: string 
           principal,
           effectiveKey,
           request,
-          (resumeFrom, keyed) => Effect.gen(function* () {
+          (resumeFrom, keyed, holder) => Effect.gen(function* () {
             if (keyed === null) return yield* Effect.fail(unavailable());
             // Once a snapshot is retained, the source is no longer an input to this attempt.
             // Completed retries authorize the destination above; fresh forks still prove the source.
@@ -981,7 +981,7 @@ const forkVm = (rawVmId: string, payload: ForkVmRequest, idempotencyKey: string 
             if (!retainedSnapshot && sourceOwns === null) return yield* Effect.fail(vmNotFound());
             yield* forbidAllowlisted(principal);
             yield* requireServiceLabels(principal, payload.labels ?? {});
-            const existing = yield* replayRecordedAttempt(caller, scope, resumeFrom, keyed);
+            const existing = yield* replayRecordedAttempt(caller, scope, resumeFrom, keyed, holder);
             if (existing !== null) {
               if (resumeFrom?.phase === "creating" && resumeFrom.snapshotId !== undefined) yield* cleanupForkSnapshot(caller, scope, resumeFrom.snapshotId);
               return existing;
@@ -1014,7 +1014,7 @@ const forkVm = (rawVmId: string, payload: ForkVmRequest, idempotencyKey: string 
                       captureKey: yield* scopedForkSnapshotKey(keyed), reservationId: mayCreate.reservationId,
                       createdBy: actorRef(principal.actor), createdAt: new Date(yield* Clock.currentTimeMillis).toISOString(),
                       receipt: { id: vmId, displayName: spec.displayName, labels: spec.labels, idleTimeoutSeconds: spec.idleTimeoutSeconds } };
-                    yield* limits.advance(principal.tenantId, keyed, parent).pipe(Effect.mapError(unavailable));
+                    yield* limits.advance(principal.tenantId, keyed, parent, holder ?? undefined).pipe(Effect.mapError(unavailable));
                   }
                   snapshotId = yield* acquireForkSnapshot(caller, source, scope, keyed, parent, generated !== undefined);
                   resumeFrom = parent;
@@ -1027,7 +1027,7 @@ const forkVm = (rawVmId: string, payload: ForkVmRequest, idempotencyKey: string 
                     if (owns === null) {
                       return yield* Effect.fail(conflict("The snapshot from the first attempt is gone; retry with a new Idempotency-Key"));
                     }
-                    const vm = yield* createRecorded(caller, spec, { mayCreate, scope, source: { snapshot, owns } }, { key: keyed, prior: resumeFrom, snapshotId }).pipe(
+                    const vm = yield* createRecorded(caller, spec, { mayCreate, scope, source: { snapshot, owns } }, { key: keyed, prior: resumeFrom, snapshotId, ...(holder === null ? {} : { holder }) }).pipe(
                       Effect.mapError(() => new ForkIncomplete({ message: FORK_INCOMPLETE_MESSAGE, snapshotId: snapshot.value })),
                     );
                     yield* cleanupForkSnapshot(caller, scope, snapshot.value);

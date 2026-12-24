@@ -92,7 +92,7 @@ enum DaemonClosedHistory {
     private static func performClaimedReopen(_ entry: Entry, shown: ReopenedTabCommand.Pending?, services: AppServices) async -> ActionWorkFailure? {
         let daemon = entry.daemon, item = entry.item, coordinator = services.machines.reopenCoordinator
         var landed = false; defer { if !landed { shown?.failed() } } // a reopen that failed or never ran takes its stand-in back
-        let pane = item.paneID.flatMap { id in daemon.store.workspaces.lazy.flatMap(\.screens).flatMap(\.panes).first { $0.resourceID == id } }
+        let pane = item.paneID.flatMap(daemon.store.pane(resourceID:))
         let clock = ContinuousClock(), start = clock.now; if daemon.isLocal { services.cache.pageRequests.closedHistories.expect(item) }
         var claimSucceeded = false, tabReopenActive = false
         defer {
@@ -126,7 +126,7 @@ enum DaemonClosedHistory {
             undo?.reopenWatch?.cancel()
             undo?.reopenWatch = Task { @MainActor [weak undo] in
                 await daemon.appliedThroughReply(on: connection, after: "reopen closed")
-                let inStore = { tabs.allSatisfy { id in daemon.store.workspaces.contains { $0.screens.contains { $0.panes.contains { $0.tabs.contains { $0.resourceID == id } } } } } }
+                let inStore = { tabs.allSatisfy { daemon.store.tab(resourceID: $0) != nil } }
                 undo?.lastReopen?.applied = start.duration(to: clock.now)
                 undo?.lastReopen?.tabsInStoreAtApplied = inStore()
                 // When the reopened tabs reach the store (nxdog54: the first restore only after another event).
@@ -213,18 +213,21 @@ enum DaemonClosedHistory {
         for entry in entries([.window], in: services) where sinceMs.map({ entry.item.closedAtMs >= $0 }) ?? true {
             releaseWindow(of: entry.item, daemon: entry.daemon, services: services)
         }
-        for daemon in services.machines.daemons where daemon.store.servesStateResources {
-            services.registry.track(Task { @MainActor in
-                guard let connection = daemon.connection else { return ActionWorkFailure(MiscHandlerStrings.daemonOffline) }
-                do {
-                    try await connection.state.deleteAllClosed(sinceMs: sinceMs); if daemon.isLocal { emptyAgentHomeTrash() }
-                    return nil
-                } catch {
-                    daemon.logger.error("closed.delete all failed: \(String(describing: error), privacy: .public)")
-                    return "closed.delete: \(error)"
+        let daemons = services.machines.daemons.filter { $0.store.servesStateResources }, offline = ActionWorkFailure(MiscHandlerStrings.daemonOffline)
+        guard !daemons.isEmpty else { return }
+        services.registry.track(Task {
+            await withTaskGroup(of: ActionWorkFailure?.self) { group in
+                for daemon in daemons {
+                    let connection = daemon.connection, isLocal = daemon.isLocal, logger = daemon.logger
+                    group.addTask {
+                        guard let connection else { return offline }
+                        do { try await connection.state.deleteAllClosed(sinceMs: sinceMs); if isLocal { await emptyAgentHomeTrash() }; return nil }
+                        catch { logger.error("closed.delete all failed: \(String(describing: error), privacy: .public)"); return "closed.delete: \(error)" }
+                    }
                 }
-            })
-        }
+                var first: ActionWorkFailure?; for await failure in group where first == nil { first = failure }; return first
+            }
+        })
     }
 
     /// Shows a reopened item once the store has it.

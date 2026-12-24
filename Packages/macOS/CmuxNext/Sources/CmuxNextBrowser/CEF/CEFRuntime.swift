@@ -84,7 +84,7 @@ final class CEFRuntime {
             guard let self else { return [] }
             return tabsByBrowser.map { browser, tab in
                 let clients: [Int32] = if case .chromiumRendererClients(let ids) = tab.contentProcesses { ids } else { [] }
-                return CEFPageRendererGC.Page(browser: browser, isCmuxPage: CEFPageRendererGC.isCmuxPage(tab.state.url), rendererClients: clients)
+                return CEFPageRendererGC.Page(browser: browser, isCmuxPage: CEFPageRendererGC.isCmuxPage(tab.state.url), rendererClients: clients, isHidden: tab.isContentHidden)
             }
         },
         heapUsed: { [weak self] browser in await CEFPageRendererGC.heapUsed(of: browser, in: self) },

@@ -147,7 +147,7 @@ nonisolated struct AcpmuxPeerUpdateSource: Sendable {
     /// Downloads `artifact` of the bundled build and places it as `file` (mode 755), unless the
     /// published build is another commit than `build` (a tree build of an earlier commit): its
     /// daemon would report another build and the CLI would roll it back.
-    func stage(_ artifact: String, as file: URL, for build: DaemonBuildCommit) async throws {
+    @concurrent func stage(_ artifact: String, as file: URL, for build: DaemonBuildCommit) async throws {
         let (downloaded, commit) = try await download(artifact)
         guard build.sameCommit(commit) else {
             throw StageError(description: "published build \(commit.prefix(12)) is not \(build.hash)")

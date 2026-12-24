@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextDesign
 import CmuxNextDesignTokens
+import CmuxNextTestSupport
 import Testing
 
 /// The user, 2026-11-19, on the nightly with Clear Glass over a picture: "weird white border at top
@@ -12,7 +13,7 @@ import Testing
 ///
 /// The line is drawn by the window server's frame layer, so it shows only in a session with a
 /// screen; a host that does not draw it on a plain window (the control below) cannot show the bug.
-@MainActor @Suite(.serialized, .enabled(if: !NSScreen.screens.isEmpty, "needs a display: AppKit draws the titlebar decoration only with one"))
+@MainActor @Suite(.serialized, .enabled(if: !NSScreen.screens.isEmpty, "needs a display: AppKit draws the titlebar decoration only with one"), .closesItsWindows)
 struct WindowTopEdgeTests {
     /// A window as cmux makes one (content under a transparent titlebar) over a solid fill, given its
     /// content through the window kit (`install`), or set directly (the control: AppKit's own look).

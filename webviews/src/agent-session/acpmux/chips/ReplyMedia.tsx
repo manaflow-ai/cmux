@@ -16,6 +16,7 @@
 // empty card (Lawrence, 2026-12-04: "can we handle videos better"). `never` shows its link only,
 // `always` loads every site at once. The host fetches it under its network rules and plays a
 // checked copy.
+import { observeRootAttributes } from "../../../ui/rootAttributeObserver";
 import { observeElementResize } from "../../../ui/sharedResizeObserver";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Dialog } from "../../../ui/Dialog";
@@ -37,7 +38,9 @@ import {
   loadsMediaWithoutClick,
   mediaOpenRequest,
   formatDuration,
+  forgetWebGranted,
   loadPlayableMediaOutcome,
+  touchWebGranted,
   webGranted,
   watchPlaybackStall,
 } from "./replyMediaModel";
@@ -65,11 +68,12 @@ function useMediaLoad(source: string, auto: boolean) {
     [source],
   );
   useEffect(() => {
-    if (auto && !src && state === "idle") ask(false);
-  }, [auto, src, state, ask]);
+    if (src) touchWebGranted(source);
+    else if (auto && state === "idle") ask(false);
+  }, [auto, source, src, state, ask]);
   const load = useCallback(() => ask(true), [ask]);
   const fail = useCallback(() => {
-    webGranted.delete(source);
+    forgetWebGranted(source);
     setSrc(undefined);
     setState("failed");
   }, [source]);
@@ -422,14 +426,14 @@ function useMediaPreviewAllowed(): boolean {
     const update = () => setAllowed(mediaPreviewAllowed(root));
     update();
     query?.addEventListener("change", update);
-    const observer = typeof MutationObserver === "undefined" ? undefined : new MutationObserver(update);
-    observer?.observe(root, {
-      attributes: true,
-      attributeFilter: ["data-agent-motion", "data-cmux-motion", "data-status-indicators"],
-    });
+    const stopRoot = observeRootAttributes(
+      document,
+      ["data-agent-motion", "data-cmux-motion", "data-status-indicators"],
+      update,
+    );
     return () => {
       query?.removeEventListener("change", update);
-      observer?.disconnect();
+      stopRoot();
     };
   }, []);
   return allowed;

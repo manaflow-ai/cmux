@@ -1,4 +1,4 @@
-import CmuxNextBrowser
+import CmuxNextBrowser; import CmuxNextDaemonService
 import CmuxNextHistory
 import CmuxNextMacScreen
 import CmuxNextSettings

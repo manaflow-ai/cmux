@@ -1,7 +1,6 @@
 public import AppKit
 public import CmuxNextDaemon
 public import CmuxRemoteLayerWire
-import CmuxNextPages
 import Foundation
 
 /// Every any-content pane of the app, by tab key: their sessions, the helpers tabs about to open will show, and the
@@ -32,9 +31,7 @@ public final class RemoteLayerPanes {
     /// Opens a web link a helper asked for (`link.open`) as a link clicked in its pane: the link, whether its tab
     /// opens in the background, and the pane's view. It goes through ``LinkRouter``, as a terminal's link does: the
     /// person's link settings, a cmux browser tab beside the pane.
-    public var openLink: ((URL, Bool, NSView) -> Void)? = { url, background, view in
-        LinkRouter.shared.open(url, background: background, source: LinkRouter.shared.sourceTab(view))
-    }
+    public var openLink: ((URL, Bool, NSView) -> Void)?
     /// Which tab of cmux each key is. Its store tab's id is what `cmux tab` commands know it by: `remoteLayer.state`
     /// prints it as `store_tab`, and every `tab` parameter takes it, so `cmux tab <store_tab> close` closes the tab
     /// `helper open` opened.

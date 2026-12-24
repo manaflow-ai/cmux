@@ -26,7 +26,7 @@ extension RemoteLayerAXElement {
 
     var verbs: [Verb] {
         // AppKit's own list for the element, which it gives an assistive app; asked by name, its Swift name is deprecated.
-        let names = read(#selector(RemoteLayerAttributeMethods.actionNames)) as? [String] ?? []
+        let names = (object as AnyObject).axActionNames?() ?? []
         var verbs = Self.methods.filter { names.contains($0.name) || implements($0.method) }.map(\.verb)
         if names.contains(Self.scrollToVisible) { verbs.append(.scrollToVisible) }
         if view?.acceptsFirstResponder == true { verbs.append(.focus) }
@@ -66,9 +66,7 @@ extension RemoteLayerAXElement {
     }
 
     private func performNamed(_ name: String) {
-        let method = #selector(RemoteLayerAttributeMethods.performAction(_:))
-        guard object.responds(to: method) else { return }
-        _ = object.perform(method, with: name)
+        (object as AnyObject).axPerformAction?(name)
     }
 
     /// Replaces the element's text and tells the app, as typing over all of it would: a value set on AppKit's element

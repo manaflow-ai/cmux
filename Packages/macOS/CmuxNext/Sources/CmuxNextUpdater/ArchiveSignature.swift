@@ -74,7 +74,7 @@ nonisolated public struct ArchiveSignature: Sendable, Equatable, Decodable {
 
     /// Status-aware HTTPS fetch for `<dmg>.signature.json` distinguishing 404 (not published)
     /// from transport errors, 5xx responses, and non-200 status codes so callers can fail closed.
-    public nonisolated static func downloadSidecar(_ url: URL) async -> SidecarFetchResult {
+    @concurrent public nonisolated static func downloadSidecar(_ url: URL) async -> SidecarFetchResult {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 15)
         request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
         do {

@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 
 /// Delivers a voice note to a Chief that takes text messages only.
 ///

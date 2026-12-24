@@ -196,9 +196,9 @@ const LIST_VMS: &str = "run `cmux vm ls` for your VMs, or use --on vm:new";
 /// `--account` and `--make-room` refused for a chat that does not start a Cloud machine.
 const CLOUD_START_ONLY: &str = "--account, --make-room, --size, --snapshot and --team pick, size and make room for a Cloud machine: \
      use them with --on cloud, vm, vm:new, vm:new:NAME or vm:ID|NAME";
-
 /// `cmux chat --help` (chat_start/usage.txt).
-pub(super) const USAGE: &str = include_str!("chat_start/usage.txt");
+pub(super) static USAGE: cmux_embed::PackedStr =
+    cmux_embed::packed_str!(include_str!("chat_start/usage.txt"));
 
 /// A parsed `cmux chat …` start.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -330,8 +330,8 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     let start = match parsed {
         Ok(Parsed::Help) => {
             // The cmux app's `chat …` verbs too (cli/app_action_help.rs).
-            let usage = super::app_action_help::append("chat", USAGE);
-            print!("{}", usage.as_deref().unwrap_or(USAGE));
+            let usage = super::app_action_help::append("chat", USAGE.get());
+            print!("{}", usage.as_deref().unwrap_or(USAGE.get()));
             return Some(0);
         }
         Ok(Parsed::Run(start)) => start,
@@ -1122,7 +1122,7 @@ fn cloud_start(global: &GlobalArgs, start: &Start, machine: &Machine) -> i32 {
         Ok(words) => match cloud_start_chat::parse(&words, read_stdin) {
             Ok(cloud_start_chat::Parsed::Run(request)) => cloud_start_chat::start(global, &request),
             Ok(cloud_start_chat::Parsed::Help) => {
-                print!("{USAGE}");
+                print!("{}", USAGE.get());
                 0
             }
             Err(error) => usage_failure(&error, global.output),
@@ -1491,7 +1491,7 @@ fn usage_failure(error: &UsageError, output: OutputMode) -> i32 {
     if let Some(code) = cloud_start_chat::folder_refused(error, output) {
         return code;
     }
-    super::app::failure("usage.invalid", &format!("cmux: {}\n{USAGE}", error.0), output, 2)
+    super::app::failure("usage.invalid", &format!("cmux: {}\n{}", error.0, USAGE.get()), output, 2)
 }
 
 mod auto_place;

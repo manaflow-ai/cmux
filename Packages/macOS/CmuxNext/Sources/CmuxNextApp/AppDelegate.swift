@@ -153,7 +153,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // The diff page's files live in the app bundle (markdown-viewer/webviews-app).
         PageDescriptor.registerDiffRoot()
         PageDescriptor.registerFilePageRoots()
-        PageDescriptor.registerAgentActivityRoot()
+        PageDescriptor.registerAgentActivityRoot(); if let r = AgentPaneView.bundledPage?.deletingLastPathComponent() { PageID.registerBundledRoot(r, for: PageDescriptor.agent.id) }
         DebugTimings.markLaunch("dfl.theme")
         let services = AppServices(environment: environment, keyWindowSource: { NSApp.keyWindow }, appActiveSource: { NSApp.isActive },
                                    heldKeyReplay: { event, _, _ in NSApp.sendEvent(event) }, memoryPressureSource: KernelMemoryPressureSource.app(), work: launchReads.work, mainWork: mainWork, launchImages: launchReads.images, relaunchWake: launchReads.wake, peerApprover: PeerApprovalsApp.approver(), preloadedSidebarSnapshot: .some(preloadedSidebar), preloadedChatFaces: .some(preloadedFaces))
@@ -403,7 +403,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AnonymousTelemetryConsent.install(on: settings) // after hang reports: `app.sendAnonymousTelemetry` writes reach the app's preference
         // Prefetch cmux-next feature flags off the critical path so onboarding and runtime gates are hot without blocking first paint.
         services.featureFlags.refreshInBackground()
-        launchSettle.whenSettled { [weak services] in services.map { KeepAwakeService.shared.start(settings: settings, store: $0.daemon.store, menuBar: $0.menuBarExtra, hasWorkingChat: { AgentTurnStateStore.shared.hasWorkingSession }, tabsWorking: { StatusMapping.shared.isWorking(tabs: $0) }); AgentResumeOffers(toastsIn: { [weak services] in services?.windows.active?.window ?? NSApp.mainWindow }, settings: settings, cli: { [bundled = $0.bundledCLI] in await bundled.resolve() }).follow($0.daemon.store) } } // after launch settles: keep-awake's per-workspace feed; "Turn on resume for <agent>?" when an agent CLI without hooks starts
+        launchSettle.whenSettled { [weak services] in services.map { KeepAwakeService.shared.start(waitForSettings: { await settings.waitForLoad(atLeast: 1) }, readSettings: { let s = settings.snapshot.sessions; return KeepAwakeSettings(agents: KeepAwakePowerMode(rawValue: s.keepAwake.rawValue) ?? .pluggedIn, commands: s.keepAwakeForCommands, phone: KeepAwakePowerMode(rawValue: s.phoneKeepAwake.rawValue) ?? .pluggedIn, phoneWhileConnected: s.phoneKeepsAwakeWhileConnected) }, store: $0.daemon.store, onKeepingAwake: { [weak mb = $0.menuBarExtra] hold in mb?.keepingAwake = hold }, hasWorkingChat: { AgentTurnStateStore.shared.hasWorkingSession }, tabsWorking: { StatusMapping.shared.isWorking(tabs: $0) }); AgentResumeOffers(toastsIn: { [weak services] in services?.windows.active?.window ?? NSApp.mainWindow }, settings: settings, cli: { [bundled = $0.bundledCLI] in await bundled.resolve() }).follow($0.daemon.store) } } // after launch settles: keep-awake's per-workspace feed; "Turn on resume for <agent>?" when an agent CLI without hooks starts
         // The agents environment checks the acpmux file's signature: off the main thread (hang 40be171618); the pager reads chats once it is known.
         AgentPageChats.wirePager(services.agentTabs, environment: nil, opener: services.chatsOpener)
         Task { [weak services] in
@@ -453,7 +453,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         services.terminalTheme.follow(settings)
         services.themes.start()
         services.themes.followChromeTheme(settings)
-        services.remoteLocalhost.follow(settings)
+        services.remoteLocalhost.follow { let s = settings.snapshot.remoteLocalhost; return .init(enabled: s.enabled, workspaceOverrides: s.workspaceOverrides) }
         services.bookmarks.follow(settings)
         services.apps.start()
         Task {
