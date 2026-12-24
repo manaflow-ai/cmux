@@ -78,26 +78,33 @@ import Testing
     }
 
     private let stays = ChiefStaysOnItsMacTests()
+    /// This test's own Chief and history: other suites' links put the app's one on their Macs.
+    private let history = ConversationTranscriptCache(directory: FileManager.default.temporaryDirectory.appending(path: "chief-refresh-\(UUID().uuidString)"))
+    private let phone: ChiefSession
+
+    init() {
+        phone = ChiefSession(backend: ChiefOfflineBackend(), transcripts: history)
+        phone.useTranscriptAccount("me")
+        phone.historySync = ChiefHistorySync()
+    }
 
     /// A linked phone with Chief open on `mine`, then in the background.
     private func away(_ chief: MacChief) async -> (LiveCoordinator, AppStore, ChiefCountingDialer) {
-        UserDefaults.standard.set("mine", forKey: stays.key)
         let store = AppStore(teams: [], activeTeamID: "", workspaces: [], feed: [], tabMemory: .inMemory())
         let dialer = ChiefCountingDialer { mac, data in mac == "mine" ? chief.answer(data) : [] }
-        let live = stays.coordinator(store: store, dialer: dialer)
+        let live = stays.coordinator(store: store, dialer: dialer, chief: phone)
         live.showing(macIDs: nil)
-        await stays.settle { live.chiefIsServed && ChiefSession.shared.store.hasLoadedNewest && texts == ["Morning."] }
+        await stays.settle { live.chiefIsServed && phone.store.hasLoadedNewest && texts == ["Morning."] }
         live.background()
         return (live, store, dialer)
     }
 
     private func finish(_ live: LiveCoordinator) {
         live.stop()
-        ChiefSession.shared.discardTranscripts()
-        UserDefaults.standard.removeObject(forKey: stays.key)
+        history.removeAll()
     }
 
-    private var texts: [String] { ChiefSession.shared.store.messages.map(\.text) }
+    private var texts: [String] { phone.store.messages.map(\.text) }
 
     /// `away`: a short time keeps the link and probes it, a long one dials beside it.
     @Test(arguments: [Duration.seconds(5), .seconds(600)])
@@ -113,13 +120,13 @@ import Testing
         let mine = live.sessions["mine"]
         #expect(result == .current(news: true), """
         asked \(chief.commands), phase \(String(describing: mine?.link.phase)), served \(mine?.servedLink != nil), \
-        chiefLive \(live.chiefLive), connected \(ChiefSession.shared.isConnected), backend \(type(of: ChiefSession.shared.backend))
+        chiefLive \(live.chiefLive), connected \(phone.isConnected), backend \(type(of: phone.backend))
         """)
         // Before the app is opened:
         #expect(live.isBackgrounded)
         #expect(texts.last == "Update 30")
         #expect(texts.count == 31)
-        #expect(await ChiefSession.transcripts.syncedRange("mac:mine")?.newestSeq == 31, "a launch after a kill reads it from disk")
+        #expect(await history.syncedRange("mac:mine")?.newestSeq == 31, "a launch after a kill reads it from disk")
         #expect(live.sessions["mine"]?.link.isBackgrounded == true, "its link rests again")
         #expect(live.sessions["other"]?.link.isBackgrounded == true, "the other Mac's never moved")
         #expect(live.parkedAt["mine"] != nil)
@@ -148,13 +155,13 @@ import Testing
         func shown(_ mac: String) -> [ConversationMessage] {
             [ConversationMessage(id: "push:\(mac)", seq: nil, clientMessageID: nil, senderID: "agent_mux", sentAt: Date(), text: "From \(mac)")]
         }
-        ChiefSession.shared.notifiedMessages = ["mine": shown("mine"), "other": shown("other")]
-        defer { ChiefSession.shared.notifiedMessages = [:] }
+        phone.notifiedMessages = ["mine": shown("mine"), "other": shown("other")]
+        defer { phone.notifiedMessages = [:] }
         chief.say("While away")
         #expect(await live.refreshChief(within: .seconds(20)) == .current(news: true))
         let shows = await live.waitUntil(within: .seconds(10), { texts.last == "While away" })
-        #expect(shows, "shows \(texts), asked \(chief.commands), known \(ChiefSession.shared.newestKnownSeq)")
-        #expect(ChiefSession.shared.notifiedMessages.keys.sorted() == ["other"])
+        #expect(shows, "shows \(texts), asked \(chief.commands), known \(phone.newestKnownSeq)")
+        #expect(phone.notifiedMessages.keys.sorted() == ["other"])
     }
 
     @Test func aMacThatIsNotReachedEndsTheWakeInItsBudget() async throws {
@@ -166,10 +173,10 @@ import Testing
         mine.link.send(.linkDropped(generation: mine.link.dialGeneration, reason: "dropped"))
         #expect(await live.refreshChief(within: .milliseconds(500)) == .unreachable)
         #expect(mine.link.isBackgrounded)
-        let chiefSession = ChiefSession.shared
+        let chiefSession = phone
         // An offline store reads what the phone kept from disk.
         _ = await live.waitUntil(within: .seconds(10), { texts == ["Morning."] })
-        let onDisk = await ChiefSession.transcripts.syncedRange("mac:mine")
+        let onDisk = await history.syncedRange("mac:mine")
         #expect(texts == ["Morning."], """
         the kept conversation stays: backend \(type(of: chiefSession.backend)), mac \(chiefSession.macID ?? "none"), \
         target \(chiefSession.chiefTarget ?? "none"), kept \(chiefSession.store.isShowingKeptTranscript), loaded \(chiefSession.store.hasLoadedNewest), \

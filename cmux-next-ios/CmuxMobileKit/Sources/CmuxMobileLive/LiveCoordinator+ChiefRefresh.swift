@@ -22,7 +22,6 @@ extension LiveCoordinator {
     public func refreshChief(within budget: Duration) async -> ChiefRefresh {
         let started = instants.now()
         func left() -> Duration { max(.zero, budget - (instants.now() - started)) }
-        let chief = ChiefSession.shared
         let before = chief.newestKnownSeq
         let woken = isBackgrounded ? chiefHome().flatMap { sessions[$0] } : nil
         if let woken {
@@ -55,7 +54,7 @@ extension LiveCoordinator {
     /// Chief is connected over the served link of its Mac.
     var chiefIsServed: Bool {
         // Read first: these are what Observation follows here.
-        let connected = ChiefSession.shared.isConnected
+        let connected = chief.isConnected
         guard let owner = (chiefMacID ?? chiefHome()).flatMap({ sessions[$0] }) else { return false }
         _ = owner.served.count
         guard owner.link.phase.isConnected, connected, chiefMacID != nil, chiefLive, !chiefStarting, let link = owner.servedLink else { return false }

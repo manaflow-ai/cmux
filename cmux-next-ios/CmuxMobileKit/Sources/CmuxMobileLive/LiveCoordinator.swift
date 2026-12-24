@@ -284,6 +284,8 @@ public final class LiveCoordinator {
     @ObservationIgnored var removalRunning = false
     /// How many times this phone was removed from its Macs (tests).
     @ObservationIgnored public internal(set) var removedFromMacsCount = 0
+    /// The Mac's Chief on this phone: it runs on its Mac's link.
+    @ObservationIgnored let chief: ChiefSession
     @ObservationIgnored var chiefLive = false
     /// The Mac whose link Chief runs on.
     @ObservationIgnored var chiefMacID: String?
@@ -369,6 +371,7 @@ public final class LiveCoordinator {
         blockUDP: Bool = false,
         dialer: any MacLinkDialer,
         feedStore: FeedStore = .shared,
+        chief: ChiefSession = .shared,
         keys: PhoneKeys? = nil,
         snapshots: LiveSnapshotStore = .standard,
         pagesRecord: WorkspacePagesRecord = .standard,
@@ -386,6 +389,7 @@ public final class LiveCoordinator {
         self.secrets = secrets
         ConnectTimeline.shared.mark("coordinator_start")
         self.snapshots = snapshots
+        self.chief = chief
         self.pagesRecord = pagesRecord
         self.store = store
         self.api = api

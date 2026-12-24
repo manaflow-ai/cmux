@@ -118,7 +118,7 @@ extension LiveCoordinator {
     private func deliverToChief(_ reply: PushReply, budget: Duration) async throws {
         guard case .text(let text, let names) = reply.action else { throw PushReplyFailure(reason: .refused("")) }
         if focusedMacID != reply.mac || chiefHome() != reply.mac { select(macID: reply.mac) }
-        let chief = ChiefSession.shared
+        let chief = self.chief
         let mac = reply.mac
         guard await waitUntil(within: budget, { [weak self] in self?.chiefMacID == mac && chief.isConnected }) else {
             throw PushReplyFailure(reason: .unreachable)

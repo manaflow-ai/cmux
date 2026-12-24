@@ -98,7 +98,7 @@ final class ChiefCountingDialer: MacLinkDialer, @unchecked Sendable {
         [MacDevice(id: "mine", name: "Studio", isOnline: mineOnline), MacDevice(id: "other", name: "MacBook Pro", isOnline: true)]
     }
 
-    func coordinator(store: AppStore, dialer: ChiefCountingDialer) -> LiveCoordinator {
+    func coordinator(store: AppStore, dialer: ChiefCountingDialer, chief: ChiefSession = .shared) -> LiveCoordinator {
         let directory = FileManager.default.temporaryDirectory.appending(path: "cmux-mobile-chiefmac-\(UUID().uuidString)")
         let snapshots = LiveSnapshotStore(directory: directory)
         let saved = Date(timeIntervalSince1970: 1_000)
@@ -112,7 +112,7 @@ final class ChiefCountingDialer: MacLinkDialer, @unchecked Sendable {
             api: LiveAPI(baseURL: URL(string: "https://\(host)")!, session: ServiceStub.session()) { _ in "token" },
             identity: DeviceIdentity(link: UUID().uuidString, presence: UUID().uuidString),
             userID: userID, deviceName: "iPhone", transport: .wireGuard, dialer: dialer,
-            feedStore: FeedStore(items: []), snapshots: snapshots
+            feedStore: FeedStore(items: []), chief: chief, snapshots: snapshots
         )
     }
 
