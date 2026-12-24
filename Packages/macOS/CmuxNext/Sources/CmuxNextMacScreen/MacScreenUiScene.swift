@@ -24,7 +24,7 @@ public struct MacScreenUiScene {
     static let offline: [MacScreenHomeSnapshot.Device] = [
         .init(id: "dev-work-mac", name: "Work Mac", isPhone: false, online: false, macScreenShared: true,
               access: MacScreenAccess(.ask), setup: .make(isMac: true, online: false, verbs: .all, run: nil)),
-        .init(id: "dev-old-mac", name: "Old Mac", isPhone: false, online: false, macScreenShared: true,
+        .init(id: "dev-old-mac", name: "Old Mac, new row code", isPhone: false, online: false, macScreenShared: true,
               access: MacScreenAccess(.ask)),
         devices[1],
     ]
