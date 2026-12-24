@@ -232,6 +232,10 @@ import Testing
                                                trailingFillInset: strip.newTabButton.trailingFillInset, scale: scale)
         let restGlyphX = plusFrame.minX + restGeom.glyphCenter.x - strip.newTabButton.glyphLean
         #expect(strip.newTabButton.glyphLean == 0, "+ has zero lean at rest")
+        if preset == .compact {
+            MathProofEmitter.renderView(strip, name: "plus-button-rest-compact",
+                                        source: "PaneToolbarNarrowPaneTests.crowdedInnerPaneHoverRevealsChevronWithoutShiftingPlus")
+        }
 
         // Hovering + reveals ⌄ with 0.0 pt shift of +.
         let plusCenter = strip.newTabButton.convert(NSPoint(x: strip.newTabButton.bounds.midX, y: strip.newTabButton.bounds.midY), to: strip)
@@ -247,12 +251,26 @@ import Testing
                                                 roundsAsTabBarControl: strip.newTabButton.look.roundsAsTabBarControl,
                                                 trailingFillInset: strip.newTabButton.trailingFillInset, scale: scale)
         let hoverGlyphX = plusFrame.minX + hoverGeom.glyphCenter.x - strip.newTabButton.glyphLean
-        #expect(abs(hoverGlyphX - restGlyphX) == 0, "+ glyph center X shifts 0.0 pt on hover")
+        let hoverShiftPt = abs(hoverGlyphX - restGlyphX)
+        #expect(hoverShiftPt == 0, "+ glyph center X shifts 0.0 pt on hover")
 
         // Positive glyph separation between + right edge and ⌄ left edge.
         let plusGlyphRight = hoverGlyphX + Metrics.addGlyphExtent / 2
         let chooserGlyphLeft = chooserFrame.midX - PlusButtonLook.chevronHalfWidth
-        #expect(chooserGlyphLeft - plusGlyphRight >= 2, "clean separation between + (\(plusGlyphRight)) and ⌄ (\(chooserGlyphLeft))")
+        let glyphSeparationPt = chooserGlyphLeft - plusGlyphRight
+        #expect(glyphSeparationPt >= 2, "clean separation between + (\(plusGlyphRight)) and ⌄ (\(chooserGlyphLeft))")
+
+        if MathProofEmitter.isEnabled {
+            let tag = String(describing: preset)
+            let src = "PaneToolbarNarrowPaneTests.crowdedInnerPaneHoverRevealsChevronWithoutShiftingPlus(\(tag))"
+            MathProofEmitter.record("plus_button_hover_shift_\(tag)", op: .lte, actual: hoverShiftPt, expected: 0.0, unit: "pt", source: src)
+            MathProofEmitter.record("plus_button_glyph_lean_\(tag)", op: .eq, actual: strip.newTabButton.glyphLean, expected: 0.0, unit: "pt", source: src)
+            MathProofEmitter.record("plus_chevron_separation_\(tag)", op: .gte, actual: glyphSeparationPt, expected: 2.0, unit: "pt", source: src)
+            MathProofEmitter.record("chooser_strip_overflow_\(tag)", op: .lte, actual: max(0, chooserFrame.maxX - strip.bounds.width), expected: 0.5, unit: "pt", source: src)
+            if preset == .compact {
+                MathProofEmitter.renderView(strip, name: "plus-button-hover-compact", source: src)
+            }
+        }
 
         // Seamless split fill with zero double-paint overlap in `.split` mode.
         if strip.trailingButtons == .split {

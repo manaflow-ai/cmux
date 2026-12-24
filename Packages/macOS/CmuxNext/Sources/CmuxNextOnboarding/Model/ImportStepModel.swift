@@ -72,7 +72,7 @@ public final class ImportStepModel {
     /// to profile id); the rest get their own matching profile.
     public private(set) var targets: [String: String] = [:]
     @ObservationIgnored private let services: any OnboardingServices
-    /// The first-run picker only offers installed browsers.
+    /// Optional caller filter for browser families shown in the picker.
     @ObservationIgnored var browserFilter: ((ImportBrowser, URL?) -> Bool)?
     @ObservationIgnored private var task: Task<Void, Never>?; @ObservationIgnored private var importRunID = 0
     /// The plan being run, and each started row's count so far (progress

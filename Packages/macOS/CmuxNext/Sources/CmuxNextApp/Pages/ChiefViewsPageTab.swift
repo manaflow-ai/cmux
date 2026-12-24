@@ -1,7 +1,7 @@
 import CmuxNextActions
 import CmuxNextAppCore
 import CmuxNextChiefViews
-import CmuxNextDaemonService
+import CmuxNextBridge
 import CmuxNextPages
 
 /// The Chief view gallery (``ChiefViewsPage``, CmuxNextChiefViews) as a page tab: in the home
@@ -17,7 +17,7 @@ enum ChiefViewsPageTab {
             personOnlyMessage: { RefusalStrings.personOnlyFromPage },
             openChat: { [weak services] in try services.map(DeepLinkNavigator.init)?.open(DeepLink(.session($0, turn: nil)), background: false) },
             revealTab: { [weak services] in services?.revealTab($0) ?? false },
-            openURL: { [weak services] in services?.home.dock.openLink($0, on: services?.daemon.connection) }).followingAgentGlow { [weak services] in services?.daemon.identity?.machineName }
+            openURL: { [weak services] in services?.home.dock.openLink($0, on: services?.daemon.connection) }, tabTitle: { TabItemMapping.shared.title($0, fallbackTitle: $1) }).followingAgentGlow { [weak services] in services?.daemon.identity?.machineName }
         services.pages.register(WebPageTab(page, symbol: ChiefViewsPage.symbol, title: ChiefViewsPage.title) { ChiefViewsPage(host: host).makeView() })
         registry.bind(ChiefViewsPage.actionID, unavailable: { ChiefViewsPage.unavailableReason }, invoke: { [weak services] invocation in if let services { _ = services.pages.show(page, in: services.windows.active, focus: invocation.allowsViewChange) } })
         bindGalleryStage(into: registry, context: context)

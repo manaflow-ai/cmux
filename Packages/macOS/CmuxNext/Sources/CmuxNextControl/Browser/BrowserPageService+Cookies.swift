@@ -1,4 +1,4 @@
-public import CmuxNextSettings
+import CmuxNextSettings
 import Foundation
 
 /// `browser.page.cookies.get|set|clear` and `browser.page.storage.get|set|clear`:

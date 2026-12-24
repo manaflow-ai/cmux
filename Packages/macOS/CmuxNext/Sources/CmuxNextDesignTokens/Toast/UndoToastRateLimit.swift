@@ -1,4 +1,4 @@
-package import Foundation
+import Foundation
 
 /// How often a destructive action's undo toast (a close) may show: at most
 /// one new toast per id in ``minimumGap``. A close made while the toast still

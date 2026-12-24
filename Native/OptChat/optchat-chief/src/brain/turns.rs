@@ -91,6 +91,29 @@ impl Brain {
         if !self.steering.is_empty() {
             return;
         }
+        // Usage-limit pause (usage_limit_hold.rs): switching to another harness
+        // or an explicit owner message/action ends the pause; all autonomous
+        // wakes and background reports stay held until then.
+        self.clear_usage_limit_hold_if_engine_changed();
+        if self.usage_limit_held() {
+            let Some((conversation, why)) = self
+                .queue
+                .iter()
+                .find(|item| self.owner_resumes_usage_limit(item))
+                .map(|item| {
+                    let why = if matches!(item.source, Source::OwnerAction { .. }) {
+                        "the owner resumed"
+                    } else {
+                        "the owner sent a message"
+                    };
+                    (item.conversation.clone(), why)
+                })
+            else {
+                return;
+            };
+            self.prioritize_conversation(conversation.as_deref());
+            self.clear_usage_limit_hold(why);
+        }
         // A turn an upstream error cut waits out its backoff first; a new
         // message from a person starts it at once.
         if self
@@ -1310,6 +1333,10 @@ impl Brain {
         let Some(speed) = engine.speed.as_deref() else {
             return false;
         };
+        // A custom adapter's model-specific pick is validated on the live session.
+        if family == crate::acpmux::Family::Other && crate::engine::is_fast(Some(speed)) {
+            return true;
+        }
         match crate::engine::check_speed(speed, family) {
             Ok(()) => crate::engine::is_fast(Some(speed)),
             Err(reason) => {
@@ -1887,6 +1914,10 @@ impl Brain {
                     .find_map(|id| self.state.awaiting.iter().find(|a| &a.id == id))
             })
             .map(|a| a.preview.clone());
+        let usage_limit_paused = !quiet
+            && !tool_stopped
+            && self
+                .maybe_start_usage_limit_hold(outcome.error.as_deref(), outcome.harness.as_deref());
         let text = if ((stalled && !held) || hung_after_run) && !(quiet || tool_stopped) {
             UNSTARTED_TEXT.to_owned()
         } else {
@@ -1897,6 +1928,11 @@ impl Brain {
                 refused_post.then_some((asked.as_deref(), self.refused_in_row)),
                 &failed,
             )
+        };
+        let text = if usage_limit_paused && !text.is_empty() {
+            format!("{text}\n\n{}", super::usage_limit_hold::PAUSED_NOTICE)
+        } else {
+            text
         };
         // NO_REPLY posts nothing: a Chief that reads every message stays
         // quiet with it (membership), and any Chief ends with it when a

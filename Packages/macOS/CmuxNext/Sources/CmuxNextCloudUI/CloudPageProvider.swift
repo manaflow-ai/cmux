@@ -3,7 +3,7 @@ import CmuxNextCompat
 package import CmuxNextDaemon
 package import CmuxNextPages
 package import CmuxNextSettings
-package import Foundation
+import Foundation
 import Observation
 
 /// Serves the Cloud page's `cmux.cloud.` namespace (webviews/src/pages/cloud) from the Cloud app

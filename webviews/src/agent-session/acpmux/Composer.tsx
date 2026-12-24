@@ -154,13 +154,7 @@ import { remoteComposer } from "./remoteEditing";
 import { UsageRingMenu } from "./composerChrome";
 import { useComposerChrome } from "./composerChromeModel";
 import { useQueueing } from "./queueing";
-import {
-  followUpSteers,
-  returnQueues,
-  steersBeforeSummary,
-  commandReturnSteers,
-  hasStreamingReply,
-} from "./followUpMode";
+import { followUpSteers, returnQueues, steersBeforeSummary, commandReturnSteers } from "./followUpMode";
 import { useMenuPressGuard } from "./menuPressGuard";
 import { setScrollToBottomOnSend, useComposerSettings, setFollowUpMode } from "./composerSettings";
 import { lookRowInBox } from "./composerLook";
@@ -2657,8 +2651,7 @@ function ComposerFrame({
     (snapshot.summary?.steering === true || (steeringUnknown && steersBeforeSummary(followUpMode, queueing))) &&
     !commandWaitsForTurn(facts.command ?? "", snapshot.summary?.harness, commands);
   const queuedAhead = running && !snapshot.summary?.queuePaused && ownQueue(turnQueue ?? snapshot.queue).length > 0;
-  const streamingReply = running && hasStreamingReply(snapshot.rows);
-  const followUp = { returnSteers, steersAlways, steersUnseen, queuedAhead, streamingReply };
+  const followUp = { returnSteers, steersAlways, steersUnseen, queuedAhead };
   // The annotation editor's ⌘Return sends one annotation alone, as its own turn, and leaves the
   // draft as it is; closing the editor puts focus back in the prompt (annotations/AnnotationLayer.tsx).
   const annotationSend = useRef<(annotations: readonly ResponseAnnotation[], taken: () => void) => boolean>(
@@ -2670,7 +2663,10 @@ function ComposerFrame({
       const taken = onSend(
         withAnnotations("", annotations, sessionId),
         annotationShots(annotations, sessionId),
-        followUpSteers("return", followUpMode, followUp),
+        followUpSteers("return", followUpMode, {
+          ...followUp,
+          returnSteers: steers && (annotations.length > 0 || returnSteers),
+        }),
       );
       if (taken === false) return false;
       trackSentAnnotations(sessionId, annotations);

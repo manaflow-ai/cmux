@@ -1,4 +1,5 @@
 import { translate } from "../i18n";
+import { sameJson } from "../sameJson";
 import type { SubagentRetryNotice } from "../subagents/retryState";
 import { queuedAuthor, type Participant } from "../multiplayer/participants";
 import type {
@@ -62,7 +63,21 @@ export function retireRefusedSteer(
       version: row.version + 1,
     });
   }
-  return [waiting.filter((w) => w.rowId !== key), late.filter((rowId) => rowId !== key)];
+  let nextWaiting = waiting;
+  for (let i = 0; i < waiting.length; i += 1) {
+    if (waiting[i]!.rowId === key) {
+      nextWaiting = waiting.filter((w) => w.rowId !== key);
+      break;
+    }
+  }
+  let nextLate = late;
+  for (let i = 0; i < late.length; i += 1) {
+    if (late[i] === key) {
+      nextLate = late.filter((rowId) => rowId !== key);
+      break;
+    }
+  }
+  return [nextWaiting, nextLate];
 }
 
 /// A refused correction after a restart can be missing context. Its daemon
@@ -258,14 +273,20 @@ export function queuedInbox(msg: any, context?: IncomingContext): InboxNotice | 
 /// names only when the two lists match.
 export function recordImages(msg: any): QueuedPromptImage[] {
   const named = promptImages(msg?.images);
-  const blocks = (Array.isArray(msg?.prompt) ? msg.prompt : []).filter(
-    (block: any) => block?.type === "image" && typeof block.data === "string",
-  );
+  const rawPrompt = msg?.prompt;
+  if (!Array.isArray(rawPrompt) || named.length === 0) return named;
+  const blocks: any[] = [];
+  for (let i = 0; i < rawPrompt.length; i += 1) {
+    const block = rawPrompt[i];
+    if (block?.type === "image" && typeof block.data === "string") blocks.push(block);
+  }
   if (blocks.length !== named.length) return named;
-  return named.map((image, index) => ({
-    ...image,
-    src: `data:${image.mimeType};base64,${blocks[index].data}`,
-  }));
+  const out: QueuedPromptImage[] = [];
+  for (let i = 0; i < named.length; i += 1) {
+    const image = named[i]!;
+    out.push({ ...image, src: `data:${image.mimeType};base64,${blocks[i].data}` });
+  }
+  return out;
 }
 
 /// The inline parts of a prompt queued by this pane before acpmux echoes its `queued` record:
@@ -330,19 +351,32 @@ export function attachedImages(attachments: readonly ComposerAttachment[]): Queu
 
 /// `images` named by acpmux, each keeping the bytes the pane already had for it.
 function withKnownBytes(images: QueuedPromptImage[], known: readonly QueuedPromptImage[] | undefined) {
-  const bytes = new Map((known ?? []).flatMap((image) => (image.src ? [[image.id, image.src] as const] : [])));
+  if (!known?.length || !images.length) return images;
+  const bytes = new Map<string, string>();
   // The source each image's `queued` record named, which acpmux's list does not carry: by
   // occurrence, since byte-identical images share an id but not a source.
   const sources = new Map<string, (AttachmentSource | undefined)[]>();
-  for (const image of known ?? []) sources.set(image.id, [...(sources.get(image.id) ?? []), image.source]);
+  for (let i = 0; i < known.length; i += 1) {
+    const image = known[i]!;
+    if (image.src) bytes.set(image.id, image.src);
+    let bucket = sources.get(image.id);
+    if (!bucket) {
+      bucket = [];
+      sources.set(image.id, bucket);
+    }
+    bucket.push(image.source);
+  }
   const seen = new Map<string, number>();
-  return images.map((image) => {
+  const out: QueuedPromptImage[] = [];
+  for (let i = 0; i < images.length; i += 1) {
+    const image = images[i]!;
     const at = seen.get(image.id) ?? 0;
     seen.set(image.id, at + 1);
     const src = bytes.get(image.id);
     const source = image.source ?? sources.get(image.id)?.[at];
-    return src || source ? { ...image, ...(src ? { src } : {}), ...(source ? { source } : {}) } : image;
-  });
+    out.push(src || source ? { ...image, ...(src ? { src } : {}), ...(source ? { source } : {}) } : image);
+  }
+  return out;
 }
 
 /// How long a send waits for acpmux before its row says it is still sending, and before it fails
@@ -381,7 +415,12 @@ export function deliveryHop(code: string | undefined, taken: boolean): PromptDel
   return "acpmux";
 }
 
-const oneLine = (text: string) => text.split(/\s+/).filter(Boolean).join(" ");
+const MULTI_SPACE = /\s{2,}|[\r\n\t\f\v\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]/;
+const oneLine = (text: string) => {
+  const trimmed = text.trim();
+  if (!trimmed || !MULTI_SPACE.test(trimmed)) return trimmed;
+  return trimmed.replace(/\s+/g, " ");
+};
 
 /// acpmux's queue (a session's `queue`, in order) over the one the pane has. acpmux lists each
 /// prompt's preview (its first 200 characters on one line), so a prompt the pane read whole from
@@ -418,144 +457,159 @@ export function mergeQueue(
   authors?: ReadonlyMap<string, Participant | null>,
   edited?: ReadonlySet<string>,
 ): QueuedPrompt[] {
-  const known = new Map(current.map((entry) => [entry.id, entry]));
+  const known = new Map<string, QueuedPrompt>();
+  for (let i = 0; i < current.length; i += 1) {
+    const entry = current[i]!;
+    known.set(entry.id, entry);
+  }
   // A background finish waiting for its turn is never a queued card (bgDoneNotice.ts), whichever
   // listing brings it back (an attach, a reload, a session change).
-  const merged = listed
-    .filter((entry) => !String(entry?.promptId ?? "").startsWith("bg-done-"))
-    .map((entry) => {
-      const id = String(entry?.promptId ?? "");
-      const preview = String(entry?.prompt ?? entry?.preview ?? "");
-      const had = known.get(id);
-      // A held prompt keeps its record's content whatever the list's preview says (THE RULE, Hold).
-      const heldRecord = had?.awaitingOwner === true && had.revision !== undefined && entry?.awaitingOwner !== false;
-      const previousLine = had && oneLine(had.prompt);
-      const whole =
-        had !== undefined &&
-        (heldRecord ||
-          previousLine === preview ||
-          (preview.endsWith("…") && previousLine?.startsWith(preview.slice(0, -1)) === true));
-      // acpmux lists its images (after a reload or a restart too); one that lists none (an older
-      // acpmux) keeps those the pane had.
-      const listedImages = Array.isArray(entry?.images)
-        ? withKnownBytes(promptImages(entry.images), had?.images)
-        : had?.images;
-      // The `queued` record the pane read names the sender, while its text is still the one listed
-      // (an edit the pane missed makes it the person's, as acpmux does). The list's `fromAgent`
-      // says so too: null is the person's (an edit past the preview's cut leaves its head the
-      // same), and a name is an agent's, also for a row the pane never read the record of (a
-      // reload). An older acpmux lists none.
-      const listed = entry?.fromAgent;
-      // Keep the complete queue record here: when `fromAgent` is absent, the
-      // sender lives in `_meta.provenance` and `queuedMessage` must see it.
-      // Override only the text with acpmux's current preview; a stale full
-      // prompt would make the provenance branch look like an edit.
-      // An agent's message the person edited, or a prompt acpmux could not attribute, lists null
-      // but its provenance (acpmux `QueuedPromptSummary.provenance`): its card names that sender.
-      const listedProvenance =
-        entry?.provenance && typeof entry.provenance === "object" ? (entry.provenance as unknown) : undefined;
-      const listedMessage = queuedMessage(
-        {
-          ...entry,
-          text: preview,
-          fromAgent: listed,
-          fromHarness: entry?.fromHarness,
-          ...(listedProvenance ? { _meta: { ...entry?._meta, provenance: listedProvenance } } : {}),
-        },
-        undefined,
-        true,
-      );
-      const kept = whole ? had.message : undefined;
-      // A queue listing may carry the full provenance even when its compatibility `fromAgent`
-      // field is absent. Preserve that parsed agent message; only an explicit null says that the
-      // prompt is the person's own. Without this, a queued agent_message was rendered as a plain
-      // user prompt until it left the queue, so its received card (and reply actions) disappeared.
-      const readMessage = listed === null ? (listedProvenance ? listedMessage : undefined) : (kept ?? listedMessage);
-      // acpmux's own prompt (a surge digest, a resume) is read from its provenance as a "from acpmux"
-      // message; it is a system row (`system`, below), not an agent's message card.
-      const message =
-        readMessage === listedMessage && !edited?.has(id) && systemKindOf({ _meta: { provenance: listedProvenance } })
+  const merged: QueuedPrompt[] = [];
+  for (let idx = 0; idx < listed.length; idx += 1) {
+    const entry = listed[idx];
+    const id = String(entry?.promptId ?? "");
+    if (id.startsWith("bg-done-")) continue;
+    merged.push(
+      (() => {
+        const preview = String(entry?.prompt ?? entry?.preview ?? "");
+        const had = known.get(id);
+        // A held prompt keeps its record's content whatever the list's preview says (THE RULE, Hold).
+        const heldRecord = had?.awaitingOwner === true && had.revision !== undefined && entry?.awaitingOwner !== false;
+        const previousLine = had && oneLine(had.prompt);
+        const whole =
+          had !== undefined &&
+          (heldRecord ||
+            previousLine === preview ||
+            (preview.endsWith("…") && previousLine?.startsWith(preview.slice(0, -1)) === true));
+        // acpmux lists its images (after a reload or a restart too); one that lists none (an older
+        // acpmux) keeps those the pane had.
+        const listedImages = Array.isArray(entry?.images)
+          ? withKnownBytes(promptImages(entry.images), had?.images)
+          : had?.images;
+        // The `queued` record the pane read names the sender, while its text is still the one listed
+        // (an edit the pane missed makes it the person's, as acpmux does). The list's `fromAgent`
+        // says so too: null is the person's (an edit past the preview's cut leaves its head the
+        // same), and a name is an agent's, also for a row the pane never read the record of (a
+        // reload). An older acpmux lists none.
+        const listed = entry?.fromAgent;
+        // Keep the complete queue record here: when `fromAgent` is absent, the
+        // sender lives in `_meta.provenance` and `queuedMessage` must see it.
+        // Override only the text with acpmux's current preview; a stale full
+        // prompt would make the provenance branch look like an edit.
+        // An agent's message the person edited, or a prompt acpmux could not attribute, lists null
+        // but its provenance (acpmux `QueuedPromptSummary.provenance`): its card names that sender.
+        const listedProvenance =
+          entry?.provenance && typeof entry.provenance === "object" ? (entry.provenance as unknown) : undefined;
+        const kept = whole ? had.message : undefined;
+        const needListedMessage = listed === null ? listedProvenance !== undefined : kept === undefined;
+        const listedMessage = needListedMessage
+          ? queuedMessage(
+              {
+                ...entry,
+                text: preview,
+                fromAgent: listed,
+                fromHarness: entry?.fromHarness,
+                ...(listedProvenance ? { _meta: { ...entry?._meta, provenance: listedProvenance } } : {}),
+              },
+              undefined,
+              true,
+            )
+          : undefined;
+        // A queue listing may carry the full provenance even when its compatibility `fromAgent`
+        // field is absent. Preserve that parsed agent message; only an explicit null says that the
+        // prompt is the person's own. Without this, a queued agent_message was rendered as a plain
+        // user prompt until it left the queue, so its received card (and reply actions) disappeared.
+        const readMessage = listed === null ? (listedProvenance ? listedMessage : undefined) : (kept ?? listedMessage);
+        // acpmux's own prompt (a surge digest, a resume) is read from its provenance as a "from acpmux"
+        // message; it is a system row (`system`, below), not an agent's message card.
+        const message =
+          needListedMessage &&
+          readMessage === listedMessage &&
+          !edited?.has(id) &&
+          systemKindOf({ _meta: { provenance: listedProvenance } })
+            ? undefined
+            : readMessage;
+        // acpmux's inbox notice: the threads acpmux lists (`inboxNotice`, its provenance), else those its
+        // `queued` record named while the text is the same. An edit makes it the person's (hub/queue.rs
+        // drops the provenance), so it keeps none. A notice whose record the pane never read (a chat
+        // reopened on a recent page) drew as the person's queued prompt under "Paused after an error"
+        // (Leo, 2026-11-05: "Why is the thing still queued? ... don't show these kinds of things").
+        // One that names no thread, or from an acpmux that lists none (its `[inbox]` text from acpmux),
+        // is still no prompt of the person's: no thread to draw, and no queue row.
+        const listedInbox =
+          entry?.inboxNotice && typeof entry.inboxNotice === "object"
+            ? (queuedInbox({ text: preview, _meta: { provenance: entry.inboxNotice } }) ?? { threads: [] })
+            : !("inboxNotice" in (entry ?? {})) && entry?.client === "acpmux" && preview.startsWith("[inbox] ")
+              ? (had?.inbox ?? { threads: [] })
+              : undefined;
+        const inbox =
+          message || edited?.has(id)
+            ? undefined
+            : (listedInbox ?? (whole && !("inboxNotice" in (entry ?? {})) ? had.inbox : undefined));
+        // A list that names the field says whose it is, null the owner's (acpmux lists it for every
+        // prompt once it serves authors); an older acpmux lists none, and the records read decide.
+        const hold = listedHold(entry, had);
+        // Text, images and parts of a held prompt are its record's, together (never a list's images
+        // under a record's text).
+        const heldKeepsRecord = heldRecord && hold.awaitingOwner === true;
+        const author =
+          entry && typeof entry === "object" && "author" in entry
+            ? queuedAuthor(entry.author)
+            : authors?.has(id)
+              ? (authors.get(id) ?? undefined)
+              : had?.author;
+        const built = queuedEntry(
+          id,
+          whole ? had.prompt : preview,
+          had?.next === true,
+          false,
+          // A held prompt's images are its text's: the record the pane holds while it keeps that text.
+          heldKeepsRecord ? had?.images : listedImages,
+          message,
+          author,
+          heldKeepsRecord ? had?.inlineParts : (recordedPromptParts(entry, had?.inlineParts) ?? had?.inlineParts),
+          // A resume comes from acpmux's word only: the listing's `subagentRetry` (from the prompt's
+          // `subagent_retry` provenance, which an edit drops), else, from an acpmux that lists none,
+          // the one its `queued` record gave while the text is the same (the preview that text or cut
+          // from it). An edit, seen or missed, drops it; a null listing removes it.
+          message || inbox || author || edited?.has(id)
+            ? undefined
+            : "subagentRetry" in (entry ?? {})
+              ? withRecovered(listedRetry(entry.subagentRetry), had?.retry)
+              : whole && (preview.endsWith("…") || previousLine === preview)
+                ? had.retry
+                : undefined,
+          // A guest's prompt that waits for the owner (acpmux lists `awaitingOwner`; an older one, none).
+          hold,
+          inbox,
+        );
+        // acpmux's own prompt (its listed `origin`, hub/queue_origin.rs); an acpmux that lists no
+        // origin reads its listed provenance, else leaves what the `queued` record said while the
+        // text is the same. An edit makes it the
+        // person's.
+        const system = edited?.has(id)
           ? undefined
-          : readMessage;
-      // acpmux's inbox notice: the threads acpmux lists (`inboxNotice`, its provenance), else those its
-      // `queued` record named while the text is the same. An edit makes it the person's (hub/queue.rs
-      // drops the provenance), so it keeps none. A notice whose record the pane never read (a chat
-      // reopened on a recent page) drew as the person's queued prompt under "Paused after an error"
-      // (Leo, 2026-11-05: "Why is the thing still queued? ... don't show these kinds of things").
-      // One that names no thread, or from an acpmux that lists none (its `[inbox]` text from acpmux),
-      // is still no prompt of the person's: no thread to draw, and no queue row.
-      const listedInbox =
-        entry?.inboxNotice && typeof entry.inboxNotice === "object"
-          ? (queuedInbox({ text: preview, _meta: { provenance: entry.inboxNotice } }) ?? { threads: [] })
-          : !("inboxNotice" in (entry ?? {})) && entry?.client === "acpmux" && preview.startsWith("[inbox] ")
-            ? (had?.inbox ?? { threads: [] })
-            : undefined;
-      const inbox =
-        message || edited?.has(id)
-          ? undefined
-          : (listedInbox ?? (whole && !("inboxNotice" in (entry ?? {})) ? had.inbox : undefined));
-      // A list that names the field says whose it is, null the owner's (acpmux lists it for every
-      // prompt once it serves authors); an older acpmux lists none, and the records read decide.
-      const hold = listedHold(entry, had);
-      // Text, images and parts of a held prompt are its record's, together (never a list's images
-      // under a record's text).
-      const heldKeepsRecord = heldRecord && hold.awaitingOwner === true;
-      const author =
-        entry && typeof entry === "object" && "author" in entry
-          ? queuedAuthor(entry.author)
-          : authors?.has(id)
-            ? (authors.get(id) ?? undefined)
-            : had?.author;
-      const built = queuedEntry(
-        id,
-        whole ? had.prompt : preview,
-        had?.next === true,
-        false,
-        // A held prompt's images are its text's: the record the pane holds while it keeps that text.
-        heldKeepsRecord ? had?.images : listedImages,
-        message,
-        author,
-        heldKeepsRecord ? had?.inlineParts : (recordedPromptParts(entry, had?.inlineParts) ?? had?.inlineParts),
-        // A resume comes from acpmux's word only: the listing's `subagentRetry` (from the prompt's
-        // `subagent_retry` provenance, which an edit drops), else, from an acpmux that lists none,
-        // the one its `queued` record gave while the text is the same (the preview that text or cut
-        // from it). An edit, seen or missed, drops it; a null listing removes it.
-        message || inbox || author || edited?.has(id)
-          ? undefined
-          : "subagentRetry" in (entry ?? {})
-            ? withRecovered(listedRetry(entry.subagentRetry), had?.retry)
-            : whole && (preview.endsWith("…") || previousLine === preview)
-              ? had.retry
-              : undefined,
-        // A guest's prompt that waits for the owner (acpmux lists `awaitingOwner`; an older one, none).
-        hold,
-        inbox,
-      );
-      // acpmux's own prompt (its listed `origin`, hub/queue_origin.rs); an acpmux that lists no
-      // origin reads its listed provenance, else leaves what the `queued` record said while the
-      // text is the same. An edit makes it the
-      // person's.
-      const system = edited?.has(id)
-        ? undefined
-        : entry && typeof entry === "object" && "origin" in entry
-          ? entry.origin === "acpmux"
-            ? (had?.system ?? (entry.subagentRetry ? "subagent_retry" : "acpmux"))
-            : undefined
-          : (systemKindOf({ _meta: { provenance: entry?.provenance } }) ?? (whole ? had.system : undefined));
-      const classified = withSystem(built, system);
-      // Whether a person's Stop holds it, as acpmux lists it (`heldByStop`); listed unheld, it was
-      // let go. A list without the field (an older acpmux) keeps what the records said.
-      const next =
-        entry?.heldByStop === true && entry?.held !== false
-          ? { ...classified, heldByStop: true as const }
-          : entry?.held === false || entry?.heldByStop === false
-            ? classified
-            : keepStopHold(classified, had);
-      // An entry the list left as it was stays the same object: the transcript keys a waiting message's
-      // card by its entry (queuedMessages.ts), so an unchanged one draws nothing again.
-      const drawn: QueuedPrompt = whole && !had.previewOnly ? next : { ...next, previewOnly: true };
-      return had && sameQueuedEntry(had, drawn) ? had : drawn;
-    });
+          : entry && typeof entry === "object" && "origin" in entry
+            ? entry.origin === "acpmux"
+              ? (had?.system ?? (entry.subagentRetry ? "subagent_retry" : "acpmux"))
+              : undefined
+            : (systemKindOf({ _meta: { provenance: entry?.provenance } }) ?? (whole ? had.system : undefined));
+        const classified = withSystem(built, system);
+        // Whether a person's Stop holds it, as acpmux lists it (`heldByStop`); listed unheld, it was
+        // let go. A list without the field (an older acpmux) keeps what the records said.
+        const next =
+          entry?.heldByStop === true && entry?.held !== false
+            ? { ...classified, heldByStop: true as const }
+            : entry?.held === false || entry?.heldByStop === false
+              ? classified
+              : keepStopHold(classified, had);
+        // An entry the list left as it was stays the same object: the transcript keys a waiting message's
+        // card by its entry (queuedMessages.ts), so an unchanged one draws nothing again.
+        const drawn: QueuedPrompt = whole && !had.previewOnly ? next : { ...next, previewOnly: true };
+        return had && sameQueuedEntry(had, drawn) ? had : drawn;
+      })(),
+    );
+  }
   // The chat's own change carries its whole queue each time (a step, its usage): the same entries
   // give the same list back, so nothing that reads the queue sees a change.
   return merged.length === current.length && merged.every((entry, index) => entry === current[index])
@@ -573,12 +627,12 @@ function sameQueuedEntry(a: QueuedPrompt, b: QueuedPrompt): boolean {
     a.next === b.next &&
     a.sending === b.sending &&
     a.heldByStop === b.heldByStop &&
-    JSON.stringify(a.images) === JSON.stringify(b.images) &&
-    JSON.stringify(a.message) === JSON.stringify(b.message) &&
-    JSON.stringify(a.inbox) === JSON.stringify(b.inbox) &&
-    JSON.stringify(a.author) === JSON.stringify(b.author) &&
-    JSON.stringify(a.inlineParts) === JSON.stringify(b.inlineParts) &&
-    JSON.stringify(a.retry) === JSON.stringify(b.retry) &&
+    sameJson(a.images, b.images) &&
+    sameJson(a.message, b.message) &&
+    sameJson(a.inbox, b.inbox) &&
+    sameJson(a.author, b.author) &&
+    sameJson(a.inlineParts, b.inlineParts) &&
+    sameJson(a.retry, b.retry) &&
     a.system === b.system &&
     a.awaitingOwner === b.awaitingOwner &&
     a.revision === b.revision &&
@@ -653,19 +707,27 @@ export function settleOptimisticPrompt(
 /// The images a `user_message` names (`images: [{id, mimeType, name?, width?, height?}]`),
 /// malformed entries left out.
 export function promptImages(value: unknown): PromptImage[] {
-  if (!Array.isArray(value)) return [];
-  const dimension = (n: unknown) => typeof n === "number" && Number.isInteger(n) && n > 0;
-  return value.flatMap((image) =>
-    image && typeof image.id === "string" && typeof image.mimeType === "string"
-      ? [
-          {
-            id: image.id,
-            mimeType: image.mimeType,
-            ...(typeof image.name === "string" && { name: image.name }),
-            ...(dimension(image.width) && dimension(image.height) && { width: image.width, height: image.height }),
-            ...(attachmentSource(image.source) && { source: attachmentSource(image.source) }),
-          },
-        ]
-      : [],
-  );
+  if (!Array.isArray(value) || value.length === 0) return [];
+  const out: PromptImage[] = [];
+  for (let i = 0; i < value.length; i += 1) {
+    const image = value[i];
+    if (!image || typeof image.id !== "string" || typeof image.mimeType !== "string") continue;
+    const item: PromptImage = { id: image.id, mimeType: image.mimeType };
+    if (typeof image.name === "string") item.name = image.name;
+    if (
+      typeof image.width === "number" &&
+      Number.isInteger(image.width) &&
+      image.width > 0 &&
+      typeof image.height === "number" &&
+      Number.isInteger(image.height) &&
+      image.height > 0
+    ) {
+      item.width = image.width;
+      item.height = image.height;
+    }
+    const source = attachmentSource(image.source);
+    if (source) item.source = source;
+    out.push(item);
+  }
+  return out;
 }

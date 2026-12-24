@@ -20,7 +20,9 @@ before every build of its target. `--out` refuses a folder SwiftPM would compile
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import os
 import re
 import sys
 import tempfile
@@ -33,7 +35,7 @@ if __package__ in {None, ""}:
 from codegen.swift_ffi.codable import CodableEmitter  # noqa: E402
 from codegen.swift_ffi.emit import HEADER_MARK, BindingError, Emitter, MethodEmitter, MethodSource  # noqa: E402
 from codegen.swift_ffi.rust_types import (  # noqa: E402
-    RustReadError, read_crate, read_file, read_function, read_ops,
+    RustReadError, read_crate, read_file, read_function, read_ops, stripped_crate_files,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -81,17 +83,21 @@ def render(bindings: dict[str, Any], repo_root: Path) -> str:
     return rendered + "".join(f"\n{body}\n" for body in codable)
 
 
-def _module_items(path: Path) -> dict:
-    """The structs and enums a dispatch file's arms can read: its own, its `#[path]` submodules' (`<stem>/*.rs`)
+def _module_files(path: Path) -> list[Path]:
+    """The files a dispatch file's arms can read: its own, its `#[path]` submodules' (`<stem>/*.rs`)
     and, for a submodule, its parent's and siblings' (a request struct split out of a long dispatch file)."""
     parent = path.parent.with_suffix(".rs")
     root = parent if parent.is_file() else path
-    files = [root, *sorted((root.parent / root.stem).glob("*.rs"))]
+    return [file for file in [root, *sorted((root.parent / root.stem).glob("*.rs"))] if file.is_file()]
+
+
+def _module_items(path: Path) -> dict:
+    """The structs and enums a dispatch file's arms can read: its own, its `#[path]` submodules' (`<stem>/*.rs`)
+    and, for a submodule, its parent's and siblings' (a request struct split out of a long dispatch file)."""
     items: dict = {}
-    for file in files:
-        if file.is_file():
-            for item in read_file(file, file.parent):
-                items.setdefault(item.name, item)
+    for file in _module_files(path):
+        for item in read_file(file, file.parent):
+            items.setdefault(item.name, item)
     return items
 
 
@@ -106,12 +112,18 @@ def method_sources(bindings: dict[str, Any], repo_root: Path, src: Path, items: 
     by_name: dict[str, list] = {}
     for item in items.values():
         by_name.setdefault(item.name, []).append(item)
+    stripped_files: list[tuple[str, str]] | None = None
     sources: dict[str, MethodSource] = {}
     for name, spec in methods.items():
         op = ops.get(spec.get("op", ""))
         if op is None:
             raise BindingError(f"method {name}: the FFI dispatch ({bindings.get('ffi_src')}) matches no op {spec.get('op')!r}")
-        function = read_function(src, *op.function) if op.function else None
+        if op.function:
+            if stripped_files is None:
+                stripped_files = stripped_crate_files(src)
+            function = read_function(src, *op.function, stripped_files=stripped_files)
+        else:
+            function = None
         request = None
         if op.request:
             bare = op.request.split("::")[-1]
@@ -201,7 +213,132 @@ def hand_written_functions(root: Path) -> dict[str, str]:
     return found
 
 
-def run(*, mode: str, repo_root: Path, files: list[Path], out: Path | None = None) -> list[str]:
+def _stat_line(label: str, path: Path) -> tuple[str, int] | None:
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return f"{label}|{st.st_ino}|{st.st_size}|{st.st_mtime_ns}|{st.st_ctime_ns}", max(st.st_mtime_ns, st.st_ctime_ns)
+
+
+def _input_fingerprint(repo_root: Path, files: list[Path], out: Path) -> tuple[str, list[str], int] | None:
+    lines: list[str] = [
+        "v2",
+        f"repo:{repo_root.resolve().as_posix()}",
+        f"out:{out.resolve().as_posix()}",
+    ]
+    max_input_ns = 0
+    expected_outputs: list[str] = []
+
+    def track(label: str, path: Path) -> bool:
+        nonlocal max_input_ns
+        res = _stat_line(label, path)
+        if res is None:
+            return False
+        line, ts = res
+        if ts > max_input_ns:
+            max_input_ns = ts
+        lines.append(line)
+        return True
+
+    # Generator implementation files (this directory + transitive parent codegen modules).
+    code_files = sorted(HERE.glob("*.py"))
+    for name in ("__init__.py", "ir.py", "validate.py", "naming.py", "writer.py"):
+        candidate = HERE.parent / name
+        if candidate.is_file():
+            code_files.append(candidate)
+    for code_file in code_files:
+        if not track(f"code:{code_file.as_posix()}", code_file):
+            return None
+    for bindings_path in files:
+        if not track(f"bindings:{bindings_path.as_posix()}", bindings_path):
+            return None
+        bindings = load_bindings(bindings_path)
+        expected_outputs.append(bindings["output"])
+        rust_src = repo_path(repo_root, bindings["rust_src"])
+        if not rust_src.is_dir():
+            return None
+        for dirpath, dirnames, filenames in os.walk(rust_src):
+            dirnames.sort()
+            for filename in sorted(filenames):
+                if not filename.endswith(".rs"):
+                    continue
+                fp = Path(dirpath) / filename
+                rel = fp.relative_to(rust_src).as_posix()
+                if not track(f"rs:{bindings['rust_src']}/{rel}", fp):
+                    return None
+        ffi_paths = sorted({
+            mod_file
+            for pattern in bindings.get("ffi_src", [])
+            for path in repo_root.glob(pattern)
+            for mod_file in (path, *_module_files(path))
+            if mod_file.is_file()
+        })
+        for fp in ffi_paths:
+            try:
+                rel = fp.relative_to(repo_root).as_posix()
+            except ValueError:
+                rel = fp.as_posix()
+            if not track(f"ffi:{rel}", fp):
+                return None
+    digest = hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()
+    return digest, sorted(set(expected_outputs)), max_input_ns
+
+
+def _output_fingerprint(out: Path, expected_outputs: list[str]) -> str | None:
+    if not out.is_dir():
+        return None
+    entries: list[str] = []
+    names: list[str] = []
+    try:
+        with os.scandir(out) as it:
+            scanned = sorted(it, key=lambda e: e.name)
+            for entry in scanned:
+                st = entry.stat(follow_symlinks=True)
+                names.append(entry.name)
+                entries.append(f"out:{entry.name}|{st.st_ino}|{st.st_size}|{st.st_mtime_ns}|{st.st_ctime_ns}")
+    except OSError:
+        return None
+    if not all(name in names for name in expected_outputs):
+        return None
+    return hashlib.sha256("\n".join(entries).encode("utf-8")).hexdigest()
+
+
+def _write_stamp_atomic(stamp: Path, value: str) -> None:
+    stamp.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=stamp.parent, prefix="." + stamp.name, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(value + "\n")
+        os.replace(tmp, stamp)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
+def run(*, mode: str, repo_root: Path, files: list[Path], out: Path | None = None,
+        stamp: Path | None = None) -> list[str]:
+    if mode == "out" and stamp is not None:
+        if out is None:
+            raise ValueError("--out needs a folder")
+        check_out_folder(out, repo_root)
+        pre = _input_fingerprint(repo_root, files, out)
+        if pre is not None:
+            in_digest, expected_outputs, max_input_ns = pre
+            out_digest = _output_fingerprint(out, expected_outputs)
+            if out_digest is not None:
+                combined = f"{in_digest}:{out_digest}"
+                try:
+                    stamp_st = os.stat(stamp)
+                    if max_input_ns < stamp_st.st_mtime_ns and stamp.read_text(encoding="utf-8").strip() == combined:
+                        return []
+                except OSError:
+                    pass
+        stamp.unlink(missing_ok=True)
+    else:
+        pre = None
+
     problems: list[str] = []
     for path in files:
         bindings = load_bindings(path)
@@ -222,6 +359,14 @@ def run(*, mode: str, repo_root: Path, files: list[Path], out: Path | None = Non
         for key, options in bindings["types"].items():
             if options["swift"] in declared:
                 problems.append(f"{options['swift']} is generated from {key} and still declared by hand in {declared[options['swift']]}")
+
+    if mode == "out" and stamp is not None and out is not None:
+        fp = pre if pre is not None else _input_fingerprint(repo_root, files, out)
+        if fp is not None:
+            in_digest, expected_outputs, _ = fp
+            out_digest = _output_fingerprint(out, expected_outputs)
+            if out_digest is not None:
+                _write_stamp_atomic(stamp, f"{in_digest}:{out_digest}")
     return problems
 
 
@@ -232,11 +377,13 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument("--check", action="store_true", help="check that every bindings file generates and is not hand-written")
     parser.add_argument("--bindings", type=Path, action="append", help="one bindings file (default: every *.json here)")
     parser.add_argument("--repo-root", type=Path, default=REPO_ROOT)
+    parser.add_argument("--stamp", type=Path, default=None,
+                        help="optional warm-build stamp file outside --out to skip unchanged prebuild runs")
     arguments = parser.parse_args(argv)
     chosen = "check" if arguments.check else "out"
     try:
         problems = run(mode=chosen, repo_root=arguments.repo_root, files=arguments.bindings or bindings_files(),
-                       out=arguments.out)
+                       out=arguments.out, stamp=arguments.stamp)
     except (BindingError, RustReadError, ValueError, OSError) as error:
         print(f"Swift FFI codegen failed: {error}", file=sys.stderr)
         return 1

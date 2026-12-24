@@ -67,9 +67,9 @@ settle); "Dogfood" is a recorded drag on a paired simulator with the Mac sidebar
 | 10 | Between two groups | Gap between group A's last member and group B's header: upper half into A, lower half before B at the top level. | Plan `between_groups` |
 | 11 | Within one group | Reorders the group. | Plan `within_group` |
 | 12 | Into an archived group | Joins it and the group stays archived (the reducer's drop plan, as the Mac's drag). | Plan `into_archived_group_stays_archived` |
-| 13 | Pinned row within Pinned | Only the Pinned band's own rows drag there (top-level pinned workspaces); they reorder the band. A workspace pinned inside a group shows in Pinned in its group's member order and does not drag there (it drags in its group). | Plan `pinned_reorder`; Model `noDragWhereTheMacTakesNoMoves`; Dogfood |
+| 13 | Pinned row within Pinned | Only the Pinned band's own rows show and drag there (top-level pinned workspaces, the Mac's Pinned section); they reorder the band. A pinned group's members show under their group, not as Pinned rows (before #87063 they listed in Pinned and a drop next to one was refused: "Couldn't move"). | Plan `pinned_reorder`; Model `noDragWhereTheMacTakesNoMoves`; Dogfood |
 | 14 | Pinned row to the Workspaces part, or a loose row into Pinned | Not offered: a drag never pins or unpins (the Mac's rule); the gap never crosses the Pinned boundary: past it the line stays at the near end of the row's own part (pair dogfood: a pinned row dragged into Workspaces drops back at the end of Pinned). Pin and Unpin stay menu actions. | Plan `a_drag_never_pins_or_unpins`; Dogfood |
-| 15 | Member pinned inside its group | Moves among the group's pinned members; an unpinned row dropped above them lands right under them (the reducer's pinned side). | Plan `pinned_member_side` |
+| 15 | Member pinned inside its group | Moves among the group's pinned members; an unpinned row dropped above them lands right under them (the reducer's pinned side). Out of its group it leaves its pin behind, as on the Mac. | Plan `pinned_member_side` |
 | 16 | Row of Mac A to Mac B's rows | Not offered: the gap only opens among the dragged row's Mac; the plan refuses it too (`cross_machine`). | Plan `another_machines_rows_refuse` |
 | 17 | Single row in the list | Lifts and drops back; nothing is sent. | Plan `single_row_unchanged` |
 | 18 | Drop at the same spot | No line shows (not one across the row's own empty cell); nothing is sent; nothing moves. At its own place a group's last member can still leave the group (lower half: the line at its cell's bottom edge) and a loose row under a group can join it (upper half: the indented line at its top edge); that drop is sent. | Plan `same_spot_unchanged`, `own_place_changes_group`; Model `dropInPlaceSendsNothing`; List `theGapFollowsTheFingerNotThePlaceholder` (line) |
@@ -90,6 +90,8 @@ settle); "Dogfood" is a recorded drag on a paired simulator with the Mac sidebar
 | 33 | A row still being created | Not draggable (no Mac place yet). | Dogfood (`WorkspacesList.canDragRow`) |
 | 34 | VoiceOver | The row's Move Workspace Above/Below actions stay; drag is the sighted path. | — |
 | 35 | A Mac without the sidebar document | The phone arranges its own store and sends the Move commands it has (`aDocumentMacShowsTheDropItself` covers the document path). | Model `aDocumentMacShowsTheDropItself`, `gapsNameTheMacsPlaces` |
+| 36 | Any gap the Mac's rules refuse (over a pinned group's header, which is the Pinned band's top level; a pin into an archived group) | Asked of the Mac's own plan once per gap while dragging (`refusesDrop`): no line, the drop is forbidden and sends nothing, as the Mac's drag, instead of a "Couldn't move" after the drop. A refusal that still comes (the Mac changed meanwhile) says why in the row's terms. | Plan `a_drag_never_pins_or_unpins`, `over_a_pinned_group_is_the_pinned_band`; Dogfood |
+| 37 | A fast drag, or the list autoscrolling under a still finger | The line follows the finger every display frame (UIKit asks for the drop target less often). | Dogfood |
 
 ## Order after the drop
 

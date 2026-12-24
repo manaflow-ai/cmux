@@ -16,7 +16,7 @@
 //! never held. A held subagent whose background work ended without waking it, or that waits past
 //! [`WAIT_SURFACE_AFTER`], reaches the Chief from the tick.
 
-mod common;
+use crate::common;
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 import CmuxNextAgentPane
 
 /// The CI dashboard's checks, one entry per pull request for the whole App (the GitHub page tab

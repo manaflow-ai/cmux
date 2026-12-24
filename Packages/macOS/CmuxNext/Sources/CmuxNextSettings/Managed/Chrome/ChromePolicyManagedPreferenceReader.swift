@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// cmux's managed preferences with the organization's Chrome policies
 /// beneath them (plans/cmux-next/chrome-enterprise-policy-DESIGN.md).

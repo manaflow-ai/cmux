@@ -1,5 +1,6 @@
 [package]
 name = "ghostty-vt"
+autotests = false
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -16,3 +17,27 @@ ghostty-vt-sys.workspace = true
 memchr.workspace = true
 simdutf8.workspace = true
 png.workspace = true
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+
+# referenced by --test in CI/scripts
+[[test]]
+name = "frame_build_bench"
+path = "tests/frame_build_bench.rs"
+
+# referenced by --test in CI/scripts
+[[test]]
+name = "resize_reflow_bench"
+path = "tests/resize_reflow_bench.rs"
+
+# referenced by --test in CI/scripts
+[[test]]
+name = "terminal"
+path = "tests/terminal.rs"
+
+# referenced by --test in CI/scripts
+[[test]]
+name = "terminal_corpus"
+path = "tests/terminal_corpus.rs"

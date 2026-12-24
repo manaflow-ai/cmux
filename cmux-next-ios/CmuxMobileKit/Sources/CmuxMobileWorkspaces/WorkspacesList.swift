@@ -1038,7 +1038,8 @@ public struct WorkspacesList: View {
             modelForPages: { pages in host.listModel(forPages: pages) },
             motion: store.listMotion,
             canDrag: { section, item in host.canDragRow(section, item) },
-            drop: { item, gap, answered in host.dropRow(item, gap, answered: answered) }
+            drop: { item, gap, answered in host.dropRow(item, gap, answered: answered) },
+            refusesDrop: { item, gap in host.refusesDrop(item, gap) }
         )
     }
 
@@ -1052,6 +1053,12 @@ public struct WorkspacesList: View {
         if section == "pinned", !model.workspace.isPinned { return false }
         let workspace = store.workspaces.first { $0.id == model.workspace.id } ?? model.workspace
         return creator.canDrag(workspace)
+    }
+
+    private func refusesDrop(_ item: WorkspacesListItem, _ gap: WorkspaceDropGap) -> Bool {
+        guard case let .row(model) = item else { return true }
+        let workspace = store.workspaces.first { $0.id == model.workspace.id } ?? model.workspace
+        return creator.refusesDrop(workspace, at: gap)
     }
 
     private func dropRow(_ item: WorkspacesListItem, _ gap: WorkspaceDropGap, answered: @escaping @MainActor (Bool) -> Void) {
@@ -1649,7 +1656,9 @@ public struct WorkspacesList: View {
 
     /// New task, inline (`InlineTaskComposer`): the composer bar beside the compose button.
     func inlineComposer(composeOpen: Bool, expanded: Binding<Bool>) -> some View {
-        InlineTaskComposer(creator: creator, sameNames: sameNames, composeOpen: composeOpen, expanded: expanded)
+        InlineTaskComposer(creator: creator, sameNames: sameNames, composeOpen: composeOpen, expanded: expanded) { ws in
+            openWorkspace(ws, status: .working)
+        }
     }
 
     /// On for the chosen scope; turning one on chooses it (turning the chosen one off does nothing).

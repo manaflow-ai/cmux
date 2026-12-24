@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Chromium's link, image and selection rows, replaced by the cmux rows
 /// (`BrowserHitMenu` in the App) so both engines show one menu.

@@ -571,6 +571,7 @@ def plan_suites(
     visual_diff_symbols_low = {s.lower() for s in visual_diff_symbols}
 
     intent_corpus = f"{pr_title}\n{pr_body}".lower()
+    has_native_visual_files = any(not is_web_visual_path(p) for p in visual_files)
 
     scored: list[dict[str, Any]] = []
     if explicit_all:
@@ -595,10 +596,17 @@ def plan_suites(
                 sym for sym in trig.get("symbols", [])
                 if sym in visual_diff_symbols or sym.lower() in visual_diff_symbols_low
             ]
-            # Intent keywords only contribute when visual files changed (prevents backend title false positives).
+            # Intent keywords only contribute when visual files changed (prevents backend title false positives),
+            # and native-only suites do not false-trigger on pure-webview PRs purely from title/body keywords.
+            allow_intent = bool(visual_files) and (
+                suite["backend"] != "host-world-native"
+                or has_native_visual_files
+                or bool(matched_paths)
+                or bool(matched_symbols)
+            )
             matched_intents = (
                 [kw for kw in trig.get("intent_keywords", []) if kw.lower() in intent_corpus]
-                if visual_files
+                if allow_intent
                 else []
             )
 

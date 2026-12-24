@@ -56,6 +56,12 @@ extension LiveWorkspaceCreationBackend: WorkspaceDropBackend {
         }
     }
 
+    public func refusal(_ workspace: Workspace, at gap: WorkspaceDropGap) -> String? {
+        guard showsDrops(on: workspace.macID), let request = dropRequest(workspace, gap) else { return nil }
+        if case .refused(let code) = sync.rowDrops.plan(request, key: "cmux-next-ios-drop-check") { return code }
+        return nil
+    }
+
     /// The gap as `row_drop::DropRequest` JSON: the document items of the dragged row and of the
     /// rows around the gap. Nil when the dragged row has no item.
     func dropRequest(_ workspace: Workspace, _ gap: WorkspaceDropGap) -> Data? {
@@ -116,6 +122,9 @@ extension LiveWorkspaceCreationBackend: WorkspaceDropBackend {
 extension MultiMacWorkspaceBackend: WorkspaceDropBackend {
     public func canDrop(on macID: String) -> Bool { linked(macID)?.canDrop(on: macID) ?? false }
     public func showsDrops(on macID: String) -> Bool { linked(macID)?.showsDrops(on: macID) ?? false }
+    public func refusal(_ workspace: Workspace, at gap: WorkspaceDropGap) -> String? {
+        linked(workspace.macID)?.refusal(workspace, at: gap)
+    }
     public func drop(_ workspace: Workspace, at gap: WorkspaceDropGap, arranged: [Workspace]?) async throws -> Bool {
         guard let backend = linked(workspace.macID) else { throw WorkspaceCreationError("Not connected") }
         return try await backend.drop(workspace, at: gap, arranged: arranged)

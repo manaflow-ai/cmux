@@ -1,9 +1,8 @@
 import XCTest
 
-/// The agent chat composer's pickers: the model button, whose menu holds the harness with its
-/// models (Claude > the model, as the Mac nests them) and Mode, and the effort chip beside it (its
-/// own menu of levels, as the Workspaces list's inline composer). One shot per state in light and
-/// dark (see `UIStateCapture.swift`), including a large text size.
+/// The agent chat composer's picker: one button whose menu holds three nested submenus, the
+/// harness with its models (Claude > the model, as the Mac nests them), Mode and Effort. One shot
+/// per state in light and dark (see `UIStateCapture.swift`), including a large text size.
 final class AgentComposerPickersCaptureUITests: UIStateCaptureCase {
     typealias C = UIStateCaptureCase
     private static let chat = ["-cmux-mobile-demo", "disclosure-chat"]
@@ -26,36 +25,23 @@ final class AgentComposerPickersCaptureUITests: UIStateCaptureCase {
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND identifier != %@", prefix, "agentChat.composer.model")).firstMatch
     }
 
-    /// Opens the picker, then the submenu whose row starts with `submenu`.
+    /// Opens the model chip's menu (a list of the chat's models) and picks `item`.
     @MainActor
-    private static func openSubmenu(_ app: XCUIApplication, _ submenu: String) -> String? {
+    private static func pickModel(_ app: XCUIApplication, _ item: String) -> String? {
         C.steps([
-            { C.tap(app.buttons["agentChat.composer.model"].firstMatch, "picker button") },
-            { C.tap(row(app, submenu), "\(submenu) submenu") },
-        ])
-    }
-
-    /// Opens the effort chip's menu.
-    @MainActor
-    private static func openEffort(_ app: XCUIApplication) -> String? {
-        C.tap(app.buttons["agentChat.composer.effort"].firstMatch, "effort chip")
-    }
-
-    /// Picks the level `name` (its row may be marked "(Default)").
-    @MainActor
-    private static func pickEffort(_ app: XCUIApplication, _ name: String) -> String? {
-        C.steps([
-            { openEffort(app) },
-            { C.tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch, name) },
+            { C.tap(app.buttons["agentChat.composer.model"].firstMatch, "model chip") },
+            { C.tap(row(app, item), item) },
             { C.pause(0.8); return nil },
         ])
     }
 
+    /// Opens the effort chip's menu and picks `item`.
     @MainActor
-    private static func pick(_ app: XCUIApplication, _ submenu: String, _ item: String) -> String? {
+    private static func pickEffort(_ app: XCUIApplication, _ item: String) -> String? {
         C.steps([
-            { openSubmenu(app, submenu) },
-            { C.tap(app.buttons[item].firstMatch, item) },
+            { C.tap(app.buttons["agentChat.composer.effort"].firstMatch, "effort chip") },
+            // Its row may be marked "(Default)".
+            { C.tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", item)).firstMatch, item) },
             { C.pause(0.8); return nil },
         ])
     }
@@ -68,30 +54,17 @@ final class AgentComposerPickersCaptureUITests: UIStateCaptureCase {
             Scene(group: g, id: "menu", args: Self.chat, settle: 6) { app in
                 C.steps([{ Self.openComposer(app) }, { C.tap(app.buttons["agentChat.composer.model"].firstMatch, "picker button") }])
             },
-            Scene(group: g, id: "claude-submenu", args: Self.chat, settle: 6) { app in
-                C.steps([{ Self.openComposer(app) }, { Self.openSubmenu(app, "Claude") }])
-            },
-            Scene(group: g, id: "mode-submenu", args: Self.chat, settle: 6) { app in
-                C.steps([{ Self.openComposer(app) }, { Self.openSubmenu(app, "Mode") }])
-            },
             Scene(group: g, id: "effort-menu", args: Self.chat, settle: 6) { app in
-                C.steps([{ Self.openComposer(app) }, { Self.openEffort(app) }])
+                C.steps([{ Self.openComposer(app) }, { C.tap(app.buttons["agentChat.composer.effort"].firstMatch, "effort chip") }])
             },
-            Scene(group: g, id: "after-picks-sonnet-plan-high", args: Self.chat, settle: 6) { app in
-                C.steps([
-                    { Self.openComposer(app) },
-                    { Self.pick(app, "Claude", "Sonnet 5.5") },
-                    { Self.pick(app, "Mode", "Plan") },
-                    { Self.pickEffort(app, "High") },
-                ])
+            Scene(group: g, id: "after-picks-sonnet-high", args: Self.chat, settle: 6) { app in
+                C.steps([{ Self.openComposer(app) }, { Self.pickModel(app, "Sonnet 5.5") }, { Self.pickEffort(app, "High") }])
             },
             Scene(group: g, id: "after-picks-menu", args: Self.chat, settle: 6) { app in
                 C.steps([
                     { Self.openComposer(app) },
-                    { Self.pick(app, "Claude", "Sonnet 5.5") },
-                    { Self.pick(app, "Mode", "Plan") },
-                    { Self.pickEffort(app, "High") },
-                    { C.tap(app.buttons["agentChat.composer.model"].firstMatch, "picker button") },
+                    { Self.pickModel(app, "Sonnet 5.5") },
+                    { C.tap(app.buttons["agentChat.composer.model"].firstMatch, "model chip") },
                 ])
             },
             Scene(group: g, id: "large-text-rest", args: Self.chat + Self.largeText, settle: 6) { app in Self.openComposer(app) },
@@ -99,7 +72,7 @@ final class AgentComposerPickersCaptureUITests: UIStateCaptureCase {
                 C.steps([{ Self.openComposer(app) }, { C.tap(app.buttons["agentChat.composer.model"].firstMatch, "picker button") }])
             },
             Scene(group: g, id: "large-text-effort-menu", args: Self.chat + Self.largeText, settle: 6) { app in
-                C.steps([{ Self.openComposer(app) }, { Self.openEffort(app) }])
+                C.steps([{ Self.openComposer(app) }, { C.tap(app.buttons["agentChat.composer.effort"].firstMatch, "effort chip") }])
             },
         ])
     }

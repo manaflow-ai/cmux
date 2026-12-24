@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Builds a ``HangReport`` by allow-list: it copies only the fields of hang-reports-DESIGN.md
 /// section 4 from typed inputs, and every frame goes through ``ImageClassifier``.

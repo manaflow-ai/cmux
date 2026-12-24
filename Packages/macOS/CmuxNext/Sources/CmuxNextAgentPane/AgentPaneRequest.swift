@@ -1,4 +1,4 @@
-public import CmuxNextCloud
+import CmuxNextCloud
 import CmuxNextDictation
 public import CmuxNextDesign
 public import CmuxNextSettings

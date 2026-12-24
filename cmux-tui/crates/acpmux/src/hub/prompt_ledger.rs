@@ -133,7 +133,7 @@ impl Hub {
         prompt_id: &str,
     ) -> Result<Value, RpcError> {
         // Subscribe before reading either source so completion cannot fall in a lookup gap.
-        let mut events = self.subscribe();
+        let mut events = self.subscribe_control();
         self.wait_adopted(session).await;
         self.session_log(session).await;
         loop {

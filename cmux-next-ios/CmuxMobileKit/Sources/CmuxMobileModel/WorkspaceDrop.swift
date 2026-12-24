@@ -88,6 +88,14 @@ public struct WorkspaceDropRefusal: Error, Equatable, Sendable {
 
     public init(code: String) { self.code = code }
 
+    /// The refusal for `workspace`: a drag never pins or unpins, so a pinned row stays in Pinned
+    /// and any other row never lands at the Pinned band's top level (over a pinned group).
+    public func message(for workspace: Workspace) -> String {
+        guard code == "pinned" else { return message }
+        if !workspace.isPinned { return "Only pinned workspaces go in Pinned. Pin it to move it there." }
+        return message
+    }
+
     /// The reducer's refusal codes (`pinned`, `cross_machine`, ...) in the Mac's words.
     public var message: String {
         switch code {
@@ -111,6 +119,13 @@ public protocol WorkspaceDropBackend: AnyObject {
     /// Drops `workspace` at `gap`. `arranged`: the Mac's unpinned rows as the phone arranged them
     /// (nil when the backend shows drops). False when nothing was sent (already in place).
     func drop(_ workspace: Workspace, at gap: WorkspaceDropGap, arranged: [Workspace]?) async throws -> Bool
+    /// The Mac's refusal code for `workspace` dropped at `gap`, planned as `drop` plans it, or nil
+    /// when it would be taken (or the backend cannot tell before sending).
+    func refusal(_ workspace: Workspace, at gap: WorkspaceDropGap) -> String?
+}
+
+public extension WorkspaceDropBackend {
+    func refusal(_ workspace: Workspace, at gap: WorkspaceDropGap) -> String? { nil }
 }
 
 extension WorkspaceCreator {
@@ -121,6 +136,14 @@ extension WorkspaceCreator {
     public func canDrag(_ workspace: Workspace) -> Bool {
         guard !workspace.isHome, canArrange(workspace), let dropper else { return false }
         return dropper.canDrop(on: workspace.macID)
+    }
+
+    /// Whether the Mac would refuse `workspace` dropped at `gap` (its `pinned`, `cross_machine`
+    /// and archived-group rules): the list shows no line there and the drop does nothing, as on
+    /// the Mac, instead of a refusal after the drop.
+    public func refusesDrop(_ workspace: Workspace, at gap: WorkspaceDropGap) -> Bool {
+        guard let dropper, !gap.isOwnPlace(of: workspace.id) else { return false }
+        return dropper.refusal(workspace, at: gap) != nil
     }
 
     /// One Mac's unpinned rows in its order (group members in their run), as the list draws them.
@@ -169,7 +192,7 @@ extension WorkspaceCreator {
                 answered?(moved)
             } catch {
                 for row in old { self?.store.updateWorkspace(row.id) { ($0.sidebarIndex, $0.group) = (row.sidebarIndex, row.group) } }
-                let message = (error as? WorkspaceDropRefusal)?.message ?? Self.message(error)
+                let message = (error as? WorkspaceDropRefusal)?.message(for: workspace) ?? Self.message(error)
                 self?.onManageFailure?(workspace, "Couldn't move \(workspace.title)", message)
                 answered?(false)
             }

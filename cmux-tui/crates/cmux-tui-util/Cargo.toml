@@ -34,7 +34,7 @@ getrandom.workspace = true
 libc.workspace = true
 rusqlite = { workspace = true, optional = true }
 serde_json.workspace = true
-tokio = { workspace = true, optional = true }
+tokio = { version = "1", default-features = false, features = ["time"], optional = true }
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["test-util"] }
+tokio = { version = "1", default-features = false, features = ["macros", "rt", "test-util", "time"] }

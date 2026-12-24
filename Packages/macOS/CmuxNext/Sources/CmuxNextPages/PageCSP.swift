@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// The one per-page Content Security Policy mechanism (decided 2026-10-04 for the agent page's
 /// loopback connections and frames and the diff page's WebAssembly and provider connection). The

@@ -14,13 +14,14 @@ struct RemoteLayerHelperAccessTests {
     typealias Card = RemoteLayerControlMethodsTests.Card
 
     /// A helper built on this Mac whose embedded Info.plist asks for `access` (nil: no key), signed ad hoc.
-    nonisolated static func helper(_ name: String, access: String?, sealed: Bool = true) throws -> String {
+    nonisolated static func helper(_ name: String, access: String?, sealed: Bool = true, background: Bool? = nil, host: String = ReproApp.host) throws -> String {
         let folder = FileManager.default.temporaryDirectory.appending(path: "rlp-access-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let path = { (file: String) in folder.appending(path: file).path }
-        try Data(ReproApp.host.utf8).write(to: folder.appending(path: "host.c"))
+        try Data(host.utf8).write(to: folder.appending(path: "host.c"))
         try Data("int lib_value(void) { return 1; }\n".utf8).write(to: folder.appending(path: "lib.c"))
         var plist: [String: Any] = ["CFBundleIdentifier": "dev.cmux.test.\(name)", "CFBundleName": name]
+        if let background { plist[RemoteLayerCode.backgroundKey] = background }
         if let access { plist[RemoteLayerCode.accessKey] = access }
         try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0).write(to: folder.appending(path: "Info.plist"))
         try ReproApp.run("/usr/bin/xcrun", ["clang", path("host.c"), path("lib.c"), "-o", path(name),

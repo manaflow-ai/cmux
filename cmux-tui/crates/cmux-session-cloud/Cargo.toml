@@ -43,7 +43,7 @@ rustls = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 sha2 = { workspace = true, optional = true }
-tokio = { workspace = true, optional = true }
+tokio = { version = "1", default-features = false, features = ["net", "rt-multi-thread", "time"], optional = true }
 zstd = { workspace = true, optional = true }
 
 [dev-dependencies]

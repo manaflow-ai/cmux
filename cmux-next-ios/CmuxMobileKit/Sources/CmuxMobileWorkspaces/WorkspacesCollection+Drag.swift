@@ -33,6 +33,9 @@ struct RowDrag {
     var intoHeader: String?
     /// A drop at the finger changes the row's place or its group (false at its own place, same group).
     var moves = false
+    /// The last gap the Mac's rules were asked about, and whether it refuses it.
+    var checked: WorkspaceDropGap?
+    var refused = false
     /// The session began moving (the menu went): models are held from here.
     var began = false
     var dropped = false
@@ -62,7 +65,9 @@ extension WorkspacesListController: UICollectionViewDragDelegate, UICollectionVi
         view.dropDelegate = self
         // Off by default on iPhone.
         view.dragInteractionEnabled = true
-        view.reorderingCadence = .fast
+        // The line follows the finger in the frame it moves (`followDrop`); UIKit's placeholder
+        // is not used, so its cadence only decides how often UIKit asks.
+        view.reorderingCadence = .immediate
     }
 
     // Holding models: `WorkspacesRowDropHolding` (shared with the Metal list).
@@ -173,6 +178,7 @@ extension WorkspacesListController: UICollectionViewDragDelegate, UICollectionVi
     func collectionView(_ collectionView: UICollectionView, dragSessionDidEnd session: UIDragSession) {
         dragLog.debug("drag ended dropped=\(self.rowDrag?.dropped == true)")
         rowDrag = nil
+        stopFollowingDrop()
         clearIntoHighlight()
         // What was held shows now, unless a drop waits for a model that shows it (`dropSettle`).
         releaseHeldModel()
@@ -199,6 +205,16 @@ extension WorkspacesListController: UICollectionViewDragDelegate, UICollectionVi
 
     func collectionView(_ collectionView: UICollectionView, dropSessionDidUpdate session: UIDropSession,
                         withDestinationIndexPath destinationIndexPath: IndexPath?) -> UICollectionViewDropProposal {
+        followDrop(session)
+        return target(session, in: collectionView)
+    }
+
+    /// The gap under the finger, its line and the header it names, from where the finger is now.
+    /// UIKit asks less often than the finger moves (a fast drag, the list scrolling under a still
+    /// finger), so a display link asks too (`followDrop`): the line moves in the finger's frame.
+    @discardableResult
+    func target(_ session: UIDropSession, in collectionView: UICollectionView) -> UICollectionViewDropProposal {
+        followedLocation = session.location(in: collectionView)
         guard var drag = rowDrag, session.localDragSession != nil else {
             return UICollectionViewDropProposal(operation: .forbidden)
         }
@@ -208,6 +224,10 @@ extension WorkspacesListController: UICollectionViewDragDelegate, UICollectionVi
             drag.intoHeader = into
             drag.gap = WorkspaceDropGap(into: header.group.id)
             drag.destination = dataSource?.indexPath(for: into)
+            if refuses(&drag) {
+                clearIntoHighlight()
+                return UICollectionViewDropProposal(operation: .forbidden)
+            }
             rowDrag = drag
             highlightInto(into)
             return UICollectionViewDropProposal(operation: .move, intent: .insertIntoDestinationIndexPath)
@@ -241,9 +261,37 @@ extension WorkspacesListController: UICollectionViewDragDelegate, UICollectionVi
             clearDropLine()
             return UICollectionViewDropProposal(operation: .move, intent: .unspecified)
         }
+        if refuses(&drag) {
+            // A place the Mac does not take (a pin into an archived group, Pinned's edge): no
+            // line, and letting go there puts the row back, as on the Mac.
+            clearDropLine()
+            clearIntoHighlight()
+            return UICollectionViewDropProposal(operation: .forbidden)
+        }
         showDropLine(for: drag, at: destination.item, inner: gap.inner, own: own, in: collectionView)
         if gap.inner, case let .workspace(above)? = gap.above { highlightGroup(ofWorkspace: above) }
         return UICollectionViewDropProposal(operation: .move, intent: .unspecified)
+    }
+
+    /// Whether the Mac refuses the drop at `drag.gap`, asked once per gap; a refused gap is
+    /// cleared from `drag` (stored), so letting go there sends nothing.
+    private func refuses(_ drag: inout RowDrag) -> Bool {
+        guard let gap = drag.gap else { return false }
+        if drag.checked != gap {
+            drag.checked = gap
+            drag.refused = actions?.refusesDrop?(drag.item, gap) == true
+            if drag.refused { dragLog.debug("gap refused by the Mac's rules: \(String(describing: gap), privacy: .public)") }
+        }
+        guard drag.refused else {
+            rowDrag = drag
+            return false
+        }
+        drag.gap = nil
+        drag.destination = nil
+        drag.intoHeader = nil
+        drag.moves = false
+        rowDrag = drag
+        return true
     }
 
     /// The finger's place in the dragged row's section, counted in the section without the row:
@@ -271,16 +319,21 @@ extension WorkspacesListController: UICollectionViewDragDelegate, UICollectionVi
     }
 
     func collectionView(_ collectionView: UICollectionView, dropSessionDidExit session: UIDropSession) {
+        stopFollowingDrop()
         clearIntoHighlight()
         clearDropLine()
     }
 
     func collectionView(_ collectionView: UICollectionView, dropSessionDidEnd session: UIDropSession) {
+        stopFollowingDrop()
         clearIntoHighlight()
         clearDropLine()
     }
 
     func collectionView(_ collectionView: UICollectionView, performDropWith coordinator: UICollectionViewDropCoordinator) {
+        stopFollowingDrop()
+        // Where the finger let go: the gap the line showed in its last frame.
+        if let collectionView = self.collectionView { target(coordinator.session, in: collectionView) }
         clearIntoHighlight()
         clearDropLine()
         dragLog.debug("perform drop gap=\(self.rowDrag?.gap != nil) destination=\(self.rowDrag?.destination.map { "\($0)" } ?? "-", privacy: .public)")
@@ -359,6 +412,34 @@ extension WorkspacesListController: UICollectionViewDragDelegate, UICollectionVi
     private func workspaceID(_ drag: RowDrag) -> String {
         if case let .row(model) = drag.item { return model.workspace.id }
         return ""
+    }
+
+    // MARK: Following the finger
+
+    /// Asks for the gap once a display frame while the drop session is over the list, when the
+    /// finger (or the list under it) moved since the last ask.
+    private func followDrop(_ session: UIDropSession) {
+        followedSession = session
+        guard dropFollower == nil else { return }
+        let link = CADisplayLink(target: self, selector: #selector(followDropFrame))
+        link.add(to: .main, forMode: .common)
+        dropFollower = link
+    }
+
+    @objc private func followDropFrame() {
+        guard let session = followedSession, let collectionView, rowDrag?.began == true else {
+            stopFollowingDrop()
+            return
+        }
+        guard session.location(in: collectionView) != followedLocation else { return }
+        target(session, in: collectionView)
+    }
+
+    func stopFollowingDrop() {
+        dropFollower?.invalidate()
+        dropFollower = nil
+        followedSession = nil
+        followedLocation = nil
     }
 
     // MARK: Into a group: its header says so

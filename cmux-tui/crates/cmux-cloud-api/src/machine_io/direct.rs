@@ -442,6 +442,7 @@ async fn read(
                     body: json!({ "path": path, "size": received }),
                     code: None,
                     file: Some(Spool::Bytes(file)),
+                    backend_diagnostics: None,
                 });
             }
         }

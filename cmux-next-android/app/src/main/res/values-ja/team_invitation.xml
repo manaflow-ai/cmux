@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="team_invite">招待</string>
+    <string name="team_invite_to">%1$s に招待</string>
+    <string name="team_invite_action">チームに招待</string>
+    <string name="team_invite_message">チームへの招待メールが届きます。</string>
+    <string name="team_invite_email">メールアドレス</string>
+    <string name="team_invite_invalid_email">有効なメールアドレスを入力してください。</string>
+    <string name="team_invite_sent">招待を送信しました</string>
+    <string name="team_invite_failed">招待を送信できませんでした。</string>
+    <string name="team_invite_unavailable">招待リンクには cmux サービスが必要です。</string>
+    <string name="team_appearance_action">色とアイコンを変更</string>
+    <string name="team_copy_name">チーム名をコピー</string>
+</resources>

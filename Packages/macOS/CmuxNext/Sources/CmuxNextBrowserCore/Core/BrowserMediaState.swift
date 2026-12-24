@@ -14,6 +14,8 @@ public nonisolated struct BrowserMediaState: Hashable, Sendable {
     /// Muted, or at volume 0.
     public var isMuted: Bool
     public var isVideo: Bool
+    /// The element has a real video track and supports Picture in Picture (or already floats).
+    public var canPictureInPicture: Bool
     /// The page's video floats in Picture in Picture (Chromium's PiP window,
     /// WebKit's presentation mode); it plays on while the tab is hidden.
     public var isPictureInPicture: Bool
@@ -38,8 +40,9 @@ public nonisolated struct BrowserMediaState: Hashable, Sendable {
     public var positionDate: Date
 
     public init(title: String, artist: String = "", album: String = "", artworkURL: URL? = nil, isPlaying: Bool,
-                isMuted: Bool = false, isVideo: Bool = false, isPictureInPicture: Bool = false, isTabMuted: Bool = false,
-                isSoundOnly: Bool = false, isOtherSound: Bool = false, actions: Set<BrowserMediaAction> = [], position: TimeInterval? = nil, duration: TimeInterval? = nil, rate: Double = 1,
+                isMuted: Bool = false, isVideo: Bool = false, canPictureInPicture: Bool? = nil, isPictureInPicture: Bool = false,
+                isTabMuted: Bool = false, isSoundOnly: Bool = false, isOtherSound: Bool = false,
+                actions: Set<BrowserMediaAction> = [], position: TimeInterval? = nil, duration: TimeInterval? = nil, rate: Double = 1,
                 positionDate: Date = Date()) {
         self.title = title
         self.artist = artist
@@ -48,6 +51,7 @@ public nonisolated struct BrowserMediaState: Hashable, Sendable {
         self.isPlaying = isPlaying
         self.isMuted = isMuted
         self.isVideo = isVideo
+        self.canPictureInPicture = isPictureInPicture || (canPictureInPicture ?? isVideo)
         self.isPictureInPicture = isPictureInPicture
         self.isTabMuted = isTabMuted
         self.isSoundOnly = isSoundOnly
@@ -105,10 +109,13 @@ public nonisolated struct BrowserMediaState: Hashable, Sendable {
         func seconds(_ key: String) -> TimeInterval? {
             (object[key] as? NSNumber).map(\.doubleValue).flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
         }
+        let isVideo = object["video"] as? Bool ?? false
+        let isPip = object["pip"] as? Bool ?? false
+        let canPip = (object["canPip"] as? Bool) ?? isVideo
         return .some(BrowserMediaState(
             title: text("title"), artist: text("artist"), album: text("album"), artworkURL: artwork,
             isPlaying: object["playing"] as? Bool ?? false, isMuted: object["muted"] as? Bool ?? false,
-            isVideo: object["video"] as? Bool ?? false, isPictureInPicture: object["pip"] as? Bool ?? false,
+            isVideo: isVideo, canPictureInPicture: isPip || canPip, isPictureInPicture: isPip,
             isTabMuted: object["tabMuted"] as? Bool ?? false, isSoundOnly: object["soundOnly"] as? Bool ?? false,
             isOtherSound: object["sound"] as? Bool ?? false,
             actions: Set(actions),

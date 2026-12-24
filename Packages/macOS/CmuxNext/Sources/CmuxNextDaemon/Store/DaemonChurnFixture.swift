@@ -1,5 +1,5 @@
 #if DEBUG || CMUX_BENCH_HOOKS
-public import Foundation
+import Foundation
 
 /// `debug.cloud_machine_fixture {churn}` (DEBUG builds; scripts/cmux-next/machine-churn-bench.py): a remote machine whose link
 /// drops and comes back. Leo's NIGHTLY of 2026-11-29 listed 649 machines whose links restarted a few times a minute

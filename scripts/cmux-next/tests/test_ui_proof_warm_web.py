@@ -268,7 +268,9 @@ class TestWarmWebEligibilityRouting(unittest.TestCase):
             ("proof_backend", {"proof_backend": "host-world-native"}),
             ("pr_label", {"pr_labels": ["ui-proof:display"]}),
             ("pr_body", {"pr_body": "UI-Proof-Backend: display\n"}),
-            ("merge_kind", {"kind": "merge"}),
+            ("merge_force_display", {"kind": "merge", "force_display": True}),
+            ("merge_pr_label", {"kind": "merge", "pr_labels": ["ui-proof:display"]}),
+            ("merge_pr_body", {"kind": "merge", "pr_body": "UI-Proof-Backend: display\n"}),
             ("needs_build", {"needs_build": True}),
         ):
             with self.subTest(override=label):
@@ -277,6 +279,105 @@ class TestWarmWebEligibilityRouting(unittest.TestCase):
                 )
                 self.assertFalse(route["eligible"])
                 self.assertEqual(route["backend"], "host-world-native")
+
+    def test_pure_webview_merge_look_routes_to_warm_web_daemon(self) -> None:
+        files = [
+            "webviews/src/agent-session/acpmux/MarkdownField.tsx",
+            "webviews/src/agent-session/acpmux/composer/plainDocAgentText.ts",
+            "webviews/src/agent-session/acpmux/newtab/NewTabScreen.tsx",
+            "webviews/src/agent-session/acpmux/newtab/boot.ts",
+            "webviews/src/agent-session/acpmux/newtab/useComposerLift.ts",
+            "webviews/src/agent-session/acpmux/newtab/useNewTabCommand.tsx",
+            "webviews/src/agent-session/acpmux/newtab/useSteadyRows.ts",
+        ]
+        plan = ups.plan_suites(
+            self.suites,
+            files,
+            pr_title="perf(webviews): eliminate New Tab composer keystroke lag (#87524)",
+        )
+        for kind in ("head", "merge"):
+            with self.subTest(kind=kind):
+                route = uww.evaluate_warm_web_eligibility(
+                    plan,
+                    hot_verify_layers=["web"],
+                    needs_build=False,
+                    kind=kind,
+                    suites_by_name=self.by_name,
+                )
+                self.assertTrue(route["eligible"], route)
+                self.assertEqual(route["backend"], "warm-web-daemon")
+                self.assertIn("newtab-composer", route["suites"])
+                self.assertEqual(route["uncovered_visual_files"], [])
+                if kind == "merge":
+                    self.assertIn("merge look", route["reason"])
+
+    def test_new_host_world_surfaces_route_to_warm_web_daemon(self) -> None:
+        cases = (
+            (
+                "webtheme-glass-fonts",
+                [
+                    "webviews/src/ui/glass/Glass.tsx",
+                    "webviews/src/theme/appTheme.ts",
+                    "webviews/src/agent-session/acpmux/chatFonts/fontPack.ts",
+                ],
+                "fix(glass): tune WebTheme tokens and font smoothing",
+            ),
+            (
+                "settings-panel",
+                [
+                    "webviews/src/pages/keybindings/KeybindingsPage.tsx",
+                    "webviews/src/pages/debug-settings/DebugSettingsPage.tsx",
+                ],
+                "fix(settings): update keybindings and debug settings panels",
+            ),
+            (
+                "diff-review",
+                [
+                    "webviews/src/diff/pageBoot.ts",
+                    "webviews/src/diff-viewer/useRenderDiff.ts",
+                    "webviews/src/pages/diff/main.tsx",
+                ],
+                "fix(diff): refine split diff viewer layout",
+            ),
+            (
+                "media-player",
+                [
+                    "webviews/src/agent-session/acpmux/chips/ReplyMedia.tsx",
+                    "webviews/src/agent-session/acpmux/chips/chips.css",
+                ],
+                "fix(media): crisp Retina video posters and short-video scrubber",
+            ),
+            (
+                "agent-session-shell",
+                [
+                    "webviews/src/ui/notice.css",
+                    "webviews/src/pages/sidebar-chats/SidebarChats.tsx",
+                ],
+                "fix(ui): compact toast row and sidebar chats",
+            ),
+            (
+                "transcript-scroll-120hz",
+                [
+                    "webviews/src/agent-session/acpmux/list/TanStackTranscript.tsx",
+                    "webviews/src/agent-session/acpmux/list/tanStackRooms.ts",
+                    "webviews/src/ui/useChatVirtualizer.ts",
+                ],
+                "fix(transcript): eliminate sent-message layout shifts (#87488)",
+            ),
+        )
+        for expected_suite, files, title in cases:
+            with self.subTest(suite=expected_suite):
+                plan = ups.plan_suites(self.suites, files, pr_title=title)
+                route = uww.evaluate_warm_web_eligibility(
+                    plan,
+                    hot_verify_layers=["web"],
+                    needs_build=False,
+                    suites_by_name=self.by_name,
+                )
+                self.assertTrue(route["eligible"], route)
+                self.assertEqual(route["backend"], "warm-web-daemon")
+                self.assertIn(expected_suite, route["suites"])
+                self.assertEqual(route["uncovered_visual_files"], [])
 
     def test_cli_plan_route_github_output(self) -> None:
         files = ["webviews/src/agent-session/acpmux/threadMinimap/ThreadMinimapRail.tsx"]
@@ -509,6 +610,25 @@ class TestWarmWebProofRecordPipeline(unittest.TestCase):
             self.assertGreaterEqual(record["visual"]["changed"], 2)
             self.assertTrue(record["visual"]["video"])
             self.assertEqual(record["coverage"]["status"], "targeted")
+            self.assertIsInstance(record.get("math_proof"), dict)
+            mp = record["math_proof"]
+            self.assertEqual(mp["schema_version"], 1)
+            self.assertTrue(mp["passed"])
+            self.assertEqual(mp["failed"], 0)
+            self.assertGreaterEqual(mp["checked"], 8)
+            mp_names = {a["name"] for a in mp["assertions"]}
+            self.assertTrue({
+                "shots_ok",
+                "cls",
+                "overlap_count",
+                "contrast_failures",
+                "console_errors",
+                "max_pixel_diff_pct",
+                "changed_shots",
+            }.issubset(mp_names), mp_names)
+            self.assertIn("| invariant | actual | expected | result |", rendered)
+            self.assertEqual(rendered.count("| invariant | actual | expected | result |"), 1)
+            self.assertIn("`shots_ok`", rendered)
 
             # Verify proof_record.parse round-trip from rendered markdown comment.
             parsed = proof_record.parse(rendered)
@@ -540,6 +660,9 @@ class TestWarmWebProofRecordPipeline(unittest.TestCase):
             )
             self.assertEqual(record["verdict"], "fail")
             self.assertEqual(record["visual"]["changed"], 0)
+            self.assertIsInstance(record.get("math_proof"), dict)
+            self.assertFalse(record["math_proof"]["passed"])
+            self.assertGreaterEqual(record["math_proof"]["failed"], 1)
             note = str(record["runs"][0].get("note") or "")
             self.assertIn("unchanged", note)
             state, _desc = ui_proof_verdict.verdict("web", "", {"web-flows": record}, [], pr=4243)
@@ -667,6 +790,11 @@ class TestHotVerifyWarmWebWorkflow(unittest.TestCase):
         self.assertEqual(inputs["force_display"]["type"], "boolean")
         self.assertIn("needs.target.outputs.warm_web != 'true'", self.jobs["request"]["if"])
         self.assertIn("warm_web", self.jobs["target"]["outputs"])
+        target_steps = {s.get("name"): s for s in self.jobs["target"]["steps"]}
+        warm_route_if = target_steps["Check warm-web-daemon eligibility"]["if"]
+        self.assertNotIn("kind != 'merge'", warm_route_if)
+        cap_steps = {s.get("name"): s for s in self.jobs["capture-web-daemon"]["steps"]}
+        self.assertIn("rev-parse \"${HEAD_SHA}^\"", cap_steps["Capture warm-web-daemon before/after proof"]["run"])
 
     def test_capture_job_is_unprivileged_and_off_display_pool(self) -> None:
         cap = self.jobs["capture-web-daemon"]
@@ -691,7 +819,7 @@ class TestHotVerifyWarmWebWorkflow(unittest.TestCase):
     def test_publish_handles_warm_web_and_preserves_privacy_and_record_gates(self) -> None:
         self.assertNotIn("publish-web-daemon", self.jobs)
         pub = self.jobs["publish"]
-        self.assertEqual(pub["needs"], ["target", "capture-web-daemon"])
+        self.assertEqual(pub["needs"], ["target", "capture-web-daemon", "capture-swift-math"])
         self.assertEqual(pub["environment"], "pr-media")
         self.assertLess(int(pub["env"]["GH_BUDGET_WAIT_MAX_SECONDS"]), int(pub["timeout-minutes"]) * 60)
         self.assertIn("needs.target.outputs.warm_web == 'true'", pub["if"])

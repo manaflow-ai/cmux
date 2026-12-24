@@ -1,5 +1,5 @@
 public import CmuxNextDesign
-public import Foundation
+import Foundation
 
 /// The All chats row design (TEMPORARY Debug Settings picker `sidebar.allChats.design`, cx-xub5):
 /// Lawrence tries the three minimal gallery designs in a tagged build and votes; then the picker

@@ -153,18 +153,70 @@ const shownLabel = (written: string, threadId: string): string => {
 /// its preview, from a notice logged before the provenance carried one.
 function previewFromText(notice: string, threadId: string): string {
   const end = ` (thread ${threadId})`;
-  const line = notice.split("\n").find((l) => l.startsWith("- ") && l.endsWith(end));
-  if (!line) return "";
-  const body = line.slice(2, -end.length);
-  const colon = body.indexOf(": ");
-  return colon < 0 ? "" : body.slice(colon + 2).trim();
+  if (!notice.includes(end)) return "";
+  const len = notice.length;
+  const minLen = 2 + end.length;
+  let start = 0;
+  while (start <= len) {
+    const nl = notice.indexOf("\n", start);
+    const lineEnd = nl === -1 ? len : nl;
+    if (lineEnd - start >= minLen && notice.startsWith("- ", start) && notice.startsWith(end, lineEnd - end.length)) {
+      const bodyStart = start + 2;
+      const bodyEnd = lineEnd - end.length;
+      const colon = notice.indexOf(": ", bodyStart);
+      if (colon < 0 || colon + 2 > bodyEnd) return "";
+      return notice.slice(colon + 2, bodyEnd).trim();
+    }
+    if (nl === -1) break;
+    start = nl + 1;
+  }
+  return "";
 }
 
 /// The notice a prompt is, from its provenance (`threads`) and its text, or undefined when it names
 /// no thread.
+type NoticeLineIndex = {
+  previews: Map<string, string>;
+  blockerThreads: Set<string>;
+  blockerLines: string[];
+};
+
+function indexNoticeLines(notice: string): NoticeLineIndex {
+  const previews = new Map<string, string>();
+  const blockerThreads = new Set<string>();
+  const blockerLines: string[] = [];
+  if (!notice.includes("- ")) return { previews, blockerThreads, blockerLines };
+  const len = notice.length;
+  let start = 0;
+  while (start <= len) {
+    const nl = notice.indexOf("\n", start);
+    const lineEnd = nl === -1 ? len : nl;
+    if (lineEnd - start >= 2 && notice.startsWith("- ", start)) {
+      const isBlocker = lineEnd - start >= 12 && notice.startsWith("- [blocker] ", start);
+      if (isBlocker) blockerLines.push(notice.slice(start, lineEnd));
+      if (lineEnd > start + 12 && notice.charCodeAt(lineEnd - 1) === 41) {
+        const tag = notice.lastIndexOf(" (thread ", lineEnd - 1);
+        if (tag >= start + 2) {
+          const id = notice.slice(tag + 9, lineEnd - 1);
+          if (isBlocker) blockerThreads.add(id);
+          if (!previews.has(id)) {
+            const colon = notice.indexOf(": ", start + 2);
+            previews.set(id, colon >= 0 && colon + 2 <= tag ? notice.slice(colon + 2, tag).trim() : "");
+          }
+        }
+      }
+    }
+    if (nl === -1) break;
+    start = nl + 1;
+  }
+  return { previews, blockerThreads, blockerLines };
+}
+
 export function inboxNotice(notice: string, provenance: Record<string, unknown>): InboxNotice | undefined {
   if (!Array.isArray(provenance.threads)) return undefined;
   const threads: InboxThread[] = [];
+  let lineIndex: NoticeLineIndex | undefined;
+  const getLineIndex = (): NoticeLineIndex => (lineIndex ??= indexNoticeLines(notice));
   for (const part of provenance.threads) {
     if (!part || typeof part !== "object") continue;
     const p = part as Record<string, unknown>;
@@ -187,6 +239,30 @@ export function inboxNotice(notice: string, provenance: Record<string, unknown>)
       unverified && held?.length && !held.at(-1)!.unverified
         ? [...held.slice(0, -1), { ...held.at(-1)!, unverified: true as const }]
         : held;
+    let preview = withoutRelayHead(text(p.preview).trim());
+    if (!preview) {
+      const fromText = !threadId.includes(" (thread ")
+        ? (getLineIndex().previews.get(threadId) ?? "")
+        : previewFromText(notice, threadId);
+      preview = withoutRelayHead(fromText) || firstLine(newest ?? "");
+    }
+    let blocker = p.blocker === true;
+    if (!blocker) {
+      const idx = getLineIndex();
+      if (idx.blockerLines.length > 0) {
+        if (idx.blockerThreads.has(threadId)) {
+          blocker = true;
+        } else {
+          const tag = `(thread ${threadId})`;
+          for (let b = 0; b < idx.blockerLines.length; b += 1) {
+            if (idx.blockerLines[b]!.includes(tag)) {
+              blocker = true;
+              break;
+            }
+          }
+        }
+      }
+    }
     threads.push({
       threadId,
       label: shownLabel(text(p.label), threadId),
@@ -196,11 +272,8 @@ export function inboxNotice(notice: string, provenance: Record<string, unknown>)
       ...(harness && { fromHarness: harness }),
       ...(unverified && { unverified: true as const }),
       count,
-      preview:
-        withoutRelayHead(text(p.preview).trim()) ||
-        withoutRelayHead(previewFromText(notice, threadId)) ||
-        firstLine(newest ?? ""),
-      blocker: p.blocker === true || previewLineBlocks(notice, threadId),
+      preview,
+      blocker,
       promptIds,
       ...(messages?.length && { messages }),
       ...(!messages?.length && typeof p.newest === "string" && { newest: withoutRelayEnvelope(p.newest) }),
@@ -234,32 +307,54 @@ export function inboxMessages(records: unknown[]): InboxMessage[] {
   });
 }
 
-/// Whether the notice's text tags a thread a blocker (one logged before `blocker` was a part).
-const previewLineBlocks = (notice: string, threadId: string): boolean =>
-  notice.split("\n").some((l) => l.startsWith("- [blocker] ") && l.includes(`(thread ${threadId})`));
-
-const firstLine = (value: string): string =>
-  value
-    .split("\n")
-    .find((l) => l.trim())
-    ?.trim() ?? "";
+function firstLine(value: string): string {
+  const len = value.length;
+  let start = 0;
+  while (start <= len) {
+    const nl = value.indexOf("\n", start);
+    const lineEnd = nl === -1 ? len : nl;
+    const trimmed = value.slice(start, lineEnd).trim();
+    if (trimmed) return trimmed;
+    if (nl === -1) break;
+    start = nl + 1;
+  }
+  return "";
+}
 
 /// Every message the notice's threads hold, for Find, else their newest messages or previews.
 export function inboxText(notice: InboxNotice): string {
-  return notice.threads
-    .map((thread) =>
-      thread.messages ? thread.messages.map((m) => m.text).join("\n\n") : (thread.newest ?? thread.preview),
-    )
-    .join("\n\n");
+  const parts: string[] = [];
+  for (let i = 0; i < notice.threads.length; i += 1) {
+    const thread = notice.threads[i]!;
+    if (thread.messages) {
+      let chunk = "";
+      for (let j = 0; j < thread.messages.length; j += 1) {
+        if (j > 0) chunk += "\n\n";
+        chunk += thread.messages[j]!.text;
+      }
+      parts.push(chunk);
+    } else {
+      parts.push(thread.newest ?? thread.preview);
+    }
+  }
+  return parts.join("\n\n");
 }
 
 /// The notice's messages and senders: "N messages", and every sender once.
 export function inboxCounts(notice: InboxNotice): { messages: number; senders: string[] } {
+  const seen = new Set<string>();
   const senders: string[] = [];
   let messages = 0;
-  for (const thread of notice.threads) {
+  for (let i = 0; i < notice.threads.length; i += 1) {
+    const thread = notice.threads[i]!;
     messages += thread.count;
-    for (const from of thread.from) if (!senders.includes(from)) senders.push(from);
+    for (let j = 0; j < thread.from.length; j += 1) {
+      const from = thread.from[j]!;
+      if (!seen.has(from)) {
+        seen.add(from);
+        senders.push(from);
+      }
+    }
   }
   return { messages, senders };
 }
@@ -289,18 +384,36 @@ const sameSender = (held: InboxThread, next: InboxThread): boolean => {
 
 /// Two notices as one: a thread in both once, with the later one's newest message.
 export function joinNotices(first: InboxNotice, later: InboxNotice): InboxNotice {
-  const threads = first.threads.map((thread) => ({ ...thread }));
-  for (const next of later.threads) {
-    const at = threads.findIndex((thread) => thread.threadId === next.threadId);
-    if (at < 0) {
+  const threads: InboxThread[] = [];
+  const indexById = new Map<string, number>();
+  for (let i = 0; i < first.threads.length; i += 1) {
+    const thread = { ...first.threads[i]! };
+    if (!indexById.has(thread.threadId)) indexById.set(thread.threadId, i);
+    threads.push(thread);
+  }
+  for (let i = 0; i < later.threads.length; i += 1) {
+    const next = later.threads[i]!;
+    const at = indexById.get(next.threadId);
+    if (at === undefined) {
+      indexById.set(next.threadId, threads.length);
       threads.push(next);
       continue;
     }
     const held = threads[at]!;
+    const mergedFrom = [...held.from];
+    if (next.from.length > 0) {
+      const heldSet = held.from.length > 4 ? new Set(held.from) : undefined;
+      for (let j = 0; j < next.from.length; j += 1) {
+        const name = next.from[j]!;
+        if (!(heldSet ? heldSet.has(name) : held.from.includes(name))) {
+          mergedFrom.push(name);
+        }
+      }
+    }
     const joined: InboxThread = {
       ...next,
       label: next.label || held.label,
-      from: [...held.from, ...next.from.filter((name) => !held.from.includes(name))],
+      from: mergedFrom,
       count: held.count + next.count,
       blocker: held.blocker || next.blocker,
       promptIds: [...held.promptIds, ...next.promptIds],

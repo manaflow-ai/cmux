@@ -280,6 +280,7 @@ mod message_key;
 mod meta_effort;
 mod meta_fast;
 mod meta_save;
+pub mod migration_fence;
 mod model_alias;
 pub(crate) mod model_availability;
 mod model_hint;
@@ -316,6 +317,7 @@ mod own_host;
 #[cfg(test)]
 mod owned_scope_bench_tests;
 pub(crate) mod owner_return;
+mod page_bytes;
 mod page_first;
 pub(crate) mod page_replies;
 mod paging;
@@ -447,8 +449,10 @@ mod session_usage;
 mod settings_watch;
 pub(crate) mod settled_view;
 mod shared;
+mod shared_session_id;
 mod turns_file;
 pub use shared::Shared;
+pub use shared_session_id::SharedSessionId;
 mod cut_cause;
 #[cfg(test)]
 mod shared_row_tests;
@@ -517,6 +521,7 @@ pub use team_directory::{TeamView, view_of_book};
 mod best_of_n;
 pub(crate) mod cache_rebuild;
 mod chunk_join;
+mod lean;
 mod team_information;
 mod team_sent;
 mod team_settings;
@@ -779,10 +784,8 @@ use crate::store::{
 };
 use anyhow::Result;
 use cmux_json::JsonSet as _;
-use serde_json::{Value, json};
-
 pub(crate) use not_waiting::NotWaiting;
-
+use serde_json::{Value, json};
 impl WaitReason {
     /// What a chat asked `request` (a permission request) waits for: a question when it carries
     /// one, else a permission.
@@ -800,9 +803,7 @@ use std::sync::{Arc, Mutex as StdMutex};
 use tokio::sync::{Mutex, Notify, RwLock, broadcast, mpsc, oneshot};
 
 pub use crate::build_info::VERSION;
-
 pub use idle::IDLE_CHILD;
-
 /// Events the hub's background readers missed because they fell behind its event ring
 /// ([`Hub::lagged_reader`]), since the daemon started.
 pub(crate) static READER_LAGS: AtomicU64 = AtomicU64::new(0);
@@ -811,7 +812,7 @@ pub(crate) static READER_LAGS: AtomicU64 = AtomicU64::new(0);
 /// `remote` carries the peer name and the peer's summary when the session lives elsewhere.
 #[derive(Debug, Clone)]
 pub struct HubEvent {
-    pub session_id: String,
+    pub session_id: SharedSessionId,
     pub record: Arc<EventRecord>,
     pub remote: Option<RemoteRef>,
     /// The record's `session/update` line as attached connections that read it raw get it (every
@@ -1251,12 +1252,12 @@ pub struct Hub {
     /// Moves on with each `peer_add` (under the config lock): a reload whose file read began
     /// before one leaves the saved peers' boundaries and GitHub lending as that add left them.
     pub(super) peer_config_gen: std::sync::atomic::AtomicU64,
-    /// The config's `usageWarnings` thresholds, set at start and on each reload
-    /// (`catalog_reload.rs`): a summary reads them here, so a writer holding the config lock never
-    /// swaps the configured rules for the defaults (`usage_warnings.rs`).
+    /// `usageWarnings` thresholds, refreshed on reload so readers never drop them under config lock.
     pub(super) usage_limits: StdMutex<crate::config::UsageLimits>,
-    /// Names in the active page rule. Inbox admission can read them while config is being written.
+    /// Names in the active page rule (read while config is being written).
     page_rule_sessions: StdMutex<HashSet<String>>,
+    /// Configured `defaultMachine` snapshot, kept in sync at start and on reload (`catalog_reload.rs`).
+    pub(crate) default_machine: StdMutex<Option<String>>,
     /// The links of Macs that lend this machine their GitHub login (`github_owner.rs`).
     pub(super) github_owners: github_owner::Owners,
     /// Agent byte channels: listeners and open channels (`server/channels.rs`).
@@ -1417,10 +1418,10 @@ pub struct Hub {
     pub(super) bg_starts: tokio::sync::Mutex<()>,
     /// The chats' task folders at their last look (`bg_folder.rs`).
     pub(super) bg_folders: bg_folder::BgFolders,
-    /// The harnesses the model probes may start (`ACPMUX_PROBE_HARNESSES`);
-    /// None: every harness.
+    /// Harnesses model probes may start (`ACPMUX_PROBE_HARNESSES`); None = all.
     pub(super) probe_only: StdMutex<Option<std::collections::BTreeSet<String>>>,
     pub(super) idle_wake: Arc<Notify>,
+    pub(super) owner_return_wake: Arc<Notify>,
     /// Paces the host's background capacity continuations (`auto_resume/capacity_gate.rs`).
     pub(super) capacity_gate: auto_resume::CapacityGate,
     pub(super) idle_reaper: AtomicBool,
@@ -1468,6 +1469,7 @@ pub struct Hub {
     pub(super) host_moved: StdMutex<HashSet<String>>,
     /// Wakes the recap loop when `recap_due` changes.
     pub(super) recap_wake: Arc<Notify>,
+    pub(crate) delta_hashes: migration_fence::DeltaHashCache,
     /// Chats with a surge triage pass due or running, and whether another is asked after it
     /// (`surge_triage.rs`).
     pub(super) surge_triage_due: StdMutex<HashMap<String, bool>>,

@@ -118,12 +118,21 @@ export function PromptText({
       const entry = width > 0 ? longPrompts.get(rowId) : undefined;
       return entry && entry.text === text && entry.join === join ? entry.widths.get(width) : undefined;
     };
-    const measure = (width: number) => {
+    let renderedLong = long;
+    const measure = (width: number, sync: boolean) => {
       const first = !measuredHere.current;
       measuredHere.current = true;
+      const apply = (next: boolean) => {
+        if (next === renderedLong) return;
+        renderedLong = next;
+        const commit = () =>
+          setMeasured((last) => ((last?.parts === parts ? last.long : guess) === next ? last : { parts, long: next }));
+        if (sync) flushSync(commit);
+        else commit();
+      };
       const known = first ? kept(width) : undefined;
       if (known !== undefined) {
-        setMeasured((last) => ((last?.parts === parts ? last.long : guess) === known ? last : { parts, long: known }));
+        apply(known);
         return;
       }
       if (!first) longPrompts.delete(rowId);
@@ -153,24 +162,23 @@ export function PromptText({
         entry.widths.set(width, next);
         if (longPrompts.size > LONG_PROMPTS_KEPT) longPrompts.delete(longPrompts.keys().next().value!);
       }
-      // Confirming the guess changes no UI. Keep that mount to one commit; a width or content
-      // change that disagrees still updates the fold synchronously before paint.
-      setMeasured((last) => ((last?.parts === parts ? last.long : guess) === next ? last : { parts, long: next }));
+      // Confirming the guess changes no UI: skip `flushSync` completely so scrolling over user
+      // prompts never forces synchronous React work. A disagreement still updates before paint.
+      apply(next);
     };
     // Measured from the observer's delivery, after the frame's layout and before its paint, never
     // in this commit: a layout read here forced a layout of the transcript in the middle of the
     // commit that mounts rows, once per prompt a scroll brings in (Leo, 2026-11-11: "scrolling up
     // is slow and it layout shift and everythng lag"). A test DOM with no observer measures here.
     if (typeof ResizeObserver !== "function") {
-      measure(0);
+      measure(0, false);
       return;
     }
-    // The fold it decides commits inside the delivery (flushSync), so the frame being drawn paints it: committed
-    // later, the prompt drew whole for a frame, then its Show more came and every row under it moved (Leo,
-    // 2026-11-15: "there is layout shift here... why...", a chat shown again).
+    // The fold it decides commits inside the delivery (flushSync) only when it disagrees with the
+    // rendered guess, so the frame being drawn paints it with zero layout shift (Leo, 2026-11-15).
     const observer = new ResizeObserver((entries?: ResizeObserverEntry[]) => {
       const entry = entries?.[entries.length - 1];
-      flushSync(() => measure(Math.round(entry?.borderBoxSize?.[0]?.inlineSize ?? entry?.contentRect.width ?? 0)));
+      measure(Math.round(entry?.borderBoxSize?.[0]?.inlineSize ?? entry?.contentRect.width ?? 0), true);
     });
     // The bubble: a text drawn whole has no box to observe.
     observer.observe(node.parentElement ?? node);

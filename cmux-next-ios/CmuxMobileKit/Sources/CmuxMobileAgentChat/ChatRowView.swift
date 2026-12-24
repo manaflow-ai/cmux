@@ -141,6 +141,8 @@ struct ChatRowView: View {
             ThoughtRow(text: text, isLive: isLive, id: row.id)
         case .worked(let line):
             WorkedLine(line: line)
+        case .missingSteps(let missing):
+            MissingStepsRow(turnID: row.turnID, missing: missing, store: store)
         case .tool(let call):
             ToolRowView(call: call)
         case .toolGroup(let calls, let turnRunning):
