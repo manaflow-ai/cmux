@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51629606406",
+  "recorded_at": "2026-12-24T17:12:32Z",
+  "reason": "cmux-tui 1cec7843c97f changes the image's cmux-tui (pinned 7bcf4c2fcaa5)",
+  "dry_run": false,
+  "cmux_tui": "1cec7843c97f6e16e25dcf0ce1b8eaed77398c56",
+  "fixes": [
+    {
+      "sha": "92a920503a54b631922ad91cb5f7c043487234f8",
+      "mergedAt": "2026-12-24T16:29:55Z",
+      "subject": "test(layout reducer): time the sidebar stress in thread CPU time (swift test base red) (#88417)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-24T17:12:32Z",
+    "snapshot_id": "sh-58d2959f122449e2b7ed2b4ed27b33f5",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51629606406): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "10d727fc7cc81f622c474ab198f28bcc6b1a08a1",
+    "image": "cloud-native-auto-1cec7843-51629606406-1",
+    "revision": "ci-51629606406-1",
+    "at": "2026-12-24T17:12:32Z"
+  },
+  "rolled_back": false
+}
