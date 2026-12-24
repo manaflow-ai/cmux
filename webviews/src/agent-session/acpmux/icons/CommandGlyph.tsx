@@ -12,10 +12,14 @@ import { Icon } from "./Icon";
 const overrides = new Map(
   catalog.icons.flatMap((entry) => (entry.overrides ?? []).map((symbol) => [symbol, entry.name] as const)),
 );
-const aliases = new Map<string, string>();
-for (const entry of catalog.icons) {
-  if (!("alias" in entry && entry.alias === false) && !aliases.has(entry.sf)) aliases.set(entry.sf, entry.name);
+function buildAliases(): ReadonlyMap<string, string> {
+  const map = new Map<string, string>();
+  for (const entry of catalog.icons) {
+    if (!("alias" in entry && entry.alias === false) && !map.has(entry.sf)) map.set(entry.sf, entry.name);
+  }
+  return map;
 }
+const aliases = buildAliases();
 
 /// An action's SF Symbol as a row icon. A symbol the cmux pack draws (an override or the pack icon
 /// for that symbol) is the pack's own SVG, the same art and padding as the rows' other icons; the

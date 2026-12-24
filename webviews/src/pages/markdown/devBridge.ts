@@ -20,6 +20,7 @@ type Envelope = { t: string; id?: number; op?: string; params?: unknown; stream?
 // The file the page shows: the `?file=` it opened with, then each file it opens or follows a link to.
 let file = new URLSearchParams(location.search).get("file") ?? "";
 const picking = new URLSearchParams(location.search).has("pick");
+const MAX_DEV_STREAMS = 256;
 const streams = new Map<string, number>();
 const seqs = new Map<number, number>();
 let nextSub = 1;
@@ -28,6 +29,10 @@ function emit(stream: string, data: unknown): void {
   const sub = streams.get(stream);
   if (sub === undefined) return;
   const seq = (seqs.get(sub) ?? 0) + 1;
+  if (!seqs.has(sub) && seqs.size >= MAX_DEV_STREAMS) {
+    const oldestSub = seqs.keys().next().value;
+    if (oldestSub !== undefined) seqs.delete(oldestSub);
+  }
   seqs.set(sub, seq);
   const receive = (globalThis as unknown as Record<string, (message: unknown) => void>)[RECEIVE_NAME];
   receive?.({ t: "ev", sub, seq, data });
@@ -44,11 +49,33 @@ async function op(name: string, params: unknown): Promise<{ ok: boolean; body: R
 
 async function postMessage(message: Envelope): Promise<unknown> {
   if (message.t === "sub" && message.stream) {
+    const prevSub = streams.get(message.stream);
+    if (prevSub !== undefined) {
+      streams.delete(message.stream);
+      seqs.delete(prevSub);
+    } else if (streams.size >= MAX_DEV_STREAMS) {
+      const oldest = streams.entries().next().value;
+      if (oldest !== undefined) {
+        streams.delete(oldest[0]);
+        seqs.delete(oldest[1]);
+      }
+    }
     const sub = nextSub++;
     streams.set(message.stream, sub);
     return { t: "ok", id: message.id, value: { sub } };
   }
-  if (message.t === "unsub") return null;
+  if (message.t === "unsub") {
+    if (typeof message.sub === "number") {
+      seqs.delete(message.sub);
+      for (const [name, id] of streams) {
+        if (id === message.sub) {
+          streams.delete(name);
+          break;
+        }
+      }
+    }
+    return null;
+  }
   if (message.t !== "call" || !message.op) return null;
   if (picking && !file && message.op === "cmux.markdown.config")
     return { t: "ok", id: message.id, value: { pick: true } };

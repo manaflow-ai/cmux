@@ -102,4 +102,53 @@ chmod 644 "$tmp/repo/cmux-tui/crates/cmux-tui-core/src/aaa_unreadable.rs"
 [[ $code -eq 1 ]] || { echo "FAIL: OSError on one .rs file must not suppress sibling violation (got $code)" >&2; cat "$tmp/err" >&2; exit 1; }
 grep -q "zzz_bad.rs" "$tmp/err" || { echo "FAIL: sibling violation zzz_bad.rs missing from stderr" >&2; cat "$tmp/err" >&2; exit 1; }
 
+# Symlinked directory matching .rs extension must be skipped cleanly; check Python 3.9 AST and pool lifecycle.
+ext_dir="$tmp/ext-nrs"
+rm -rf "$tmp/repo" "$ext_dir"
+mkdir -p "$tmp/repo/scripts/cmux-next" "$tmp/repo/cmux-tui/crates/cmux-tui-core/src" "$ext_dir"
+: > "$tmp/repo/scripts/cmux-next/raw-spawn-baseline.tsv"
+printf 'fn leak() { std::process::Command::new("git"); }\n' > "$ext_dir/leak.rs"
+ln -s "$ext_dir" "$tmp/repo/cmux-tui/crates/cmux-tui-core/src/Fake.rs"
+printf 'fn ok() {}\n' > "$tmp/repo/cmux-tui/crates/cmux-tui-core/src/ok.rs"
+if ! python3 -I "$CHECK" "$tmp/repo" >"$tmp/out" 2>"$tmp/err"; then
+    echo "FAIL: symlinked dir Fake.rs must be skipped" >&2
+    cat "$tmp/err" >&2
+    exit 1
+fi
+
+python3 - "$CHECK" <<'PY'
+import ast, importlib.util, sys
+from pathlib import Path
+from unittest import mock
+
+script = Path(sys.argv[1])
+ast.parse(script.read_text(encoding="utf-8"), str(script), feature_version=(3, 9))
+spec = importlib.util.spec_from_file_location("cnrs_mod", script)
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+
+fake_ok = mock.MagicMock()
+fake_ctx = mock.MagicMock()
+fake_ctx.Pool.return_value = fake_ok
+with mock.patch.object(mod.multiprocessing, "get_context", return_value=fake_ctx):
+    with mod._managed_fork_pool(2) as p:
+        assert p is fake_ok
+fake_ok.close.assert_called_once()
+fake_ok.terminate.assert_not_called()
+fake_ok.join.assert_called_once()
+
+fake_err = mock.MagicMock()
+fake_ctx.Pool.return_value = fake_err
+with mock.patch.object(mod.multiprocessing, "get_context", return_value=fake_ctx):
+    try:
+        with mod._managed_fork_pool(2) as p:
+            assert p is fake_err
+            raise KeyboardInterrupt("stop")
+    except KeyboardInterrupt:
+        pass
+fake_err.terminate.assert_called_once()
+fake_err.close.assert_not_called()
+fake_err.join.assert_called_once()
+PY
+
 echo "check-no-raw-spawn tests: ok"

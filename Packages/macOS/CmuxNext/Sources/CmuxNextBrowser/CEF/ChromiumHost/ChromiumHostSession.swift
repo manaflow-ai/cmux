@@ -204,7 +204,7 @@ public final class ChromiumHostSession {
         case .title:
             title = frame.text
         case .pong:
-            pongs.removeValue(forKey: frame.seq)?.resume(returning: frame)
+            if pongs[frame.seq] != nil { pongs.removeValue(forKey: frame.seq)?.resume(returning: frame) }
         case .statsReply:
             if !statsWaiters.isEmpty { statsWaiters.removeFirst().resume(returning: frame) }
         case .error:

@@ -3,6 +3,7 @@
 // that starts or ends far from the page's rows changes nothing the page sees. One read is a few
 // kilobytes whatever the chat's size (acpmux bounds the ended ones), so a closed panel reads none
 // and an open one costs the same for a chat of ten subagents or four thousand.
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { useEffect, useState } from "react";
 import type { ListedSubagent, SubagentListing } from "./listedSubagents";
 
@@ -28,10 +29,17 @@ export function useListedSubagents(
   useEffect(() => {
     if (!open || !read || !sessionId) return;
     let live = true;
+    let inFlight = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let last = "";
     let shown: ListedSubagents | undefined;
     setState((was) => (was.sessionId === sessionId ? was : { sessionId, listed: { loading: true } }));
+    const clearPending = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
     const settle = (listing: SubagentListing | undefined) => {
       if (!live) return;
       // An unchanged list keeps its array, so the panel's groups are not derived again.
@@ -48,16 +56,29 @@ export function useListedSubagents(
         setState((was) => (was.listed.loading ? { sessionId, listed: { ...was.listed, loading: false } } : was));
     };
     const once = () => {
+      if (!live || inFlight || isPageHidden()) return;
+      clearPending();
+      inFlight = true;
       read()
         .then(settle, failed)
         .finally(() => {
-          if (live) timer = setTimeout(once, LISTED_REFRESH_MS);
+          inFlight = false;
+          if (live && !isPageHidden()) timer = setTimeout(once, LISTED_REFRESH_MS);
         });
     };
-    once();
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!live) return;
+      if (hidden) {
+        clearPending();
+      } else if (!inFlight && timer === undefined) {
+        once();
+      }
+    });
+    if (!isPageHidden()) once();
     return () => {
       live = false;
-      if (timer !== undefined) clearTimeout(timer);
+      stopVisibility();
+      clearPending();
     };
   }, [read, open, sessionId]);
   return open && state.sessionId === sessionId ? state.listed : NONE;

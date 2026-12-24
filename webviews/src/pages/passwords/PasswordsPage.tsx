@@ -50,10 +50,21 @@ type SizeKind = keyof typeof ESTIMATES;
 /** About one viewport of rows above and below the visible ones. */
 const OVERSCAN = 20;
 
+const MAX_DATE_FORMATS = 32;
 const dateFormats = new Map<string, Intl.DateTimeFormat>();
 function dateFormat(language: string): Intl.DateTimeFormat {
   let format = dateFormats.get(language);
-  if (!format) dateFormats.set(language, (format = intl.DateTimeFormat(language, { dateStyle: "medium" })));
+  if (format) {
+    dateFormats.delete(language);
+    dateFormats.set(language, format);
+  } else {
+    format = intl.DateTimeFormat(language, { dateStyle: "medium" });
+    if (dateFormats.size >= MAX_DATE_FORMATS) {
+      const oldest = dateFormats.keys().next().value;
+      if (oldest !== undefined) dateFormats.delete(oldest);
+    }
+    dateFormats.set(language, format);
+  }
   return format;
 }
 

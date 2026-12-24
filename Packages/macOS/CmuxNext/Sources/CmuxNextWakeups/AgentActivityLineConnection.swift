@@ -31,6 +31,8 @@ public nonisolated final class AgentActivityLineConnection: Sendable {
         var closed = false
         /// Called once by `expire()` (a one-shot request's deadline).
         var onExpire: (@Sendable () -> Void)?
+        /// POSIX errno if `connect(2)` itself failed (nil when connected or cancelled before connect).
+        var connectError: Int32?
     }
 
     private let queue = DispatchQueue(label: "cmux.agent-activity.socket")
@@ -49,6 +51,9 @@ public nonisolated final class AgentActivityLineConnection: Sendable {
     /// The most one read takes (1 MiB unless the caller passes less): a raw consumer holds at most
     /// one read it has not acknowledged.
     let readLimit: Int
+
+    /// POSIX errno from a failed `connect(2)` attempt (e.g. `ECONNREFUSED` on a stale socket), nil if connected.
+    public var connectError: Int32? { state.withLock(\.connectError) }
 
     public init(path: String, acceptsServer: (@Sendable (UnixSocketPeer) -> Bool)? = nil, readLimit: Int = 1 << 20) {
         self.path = path
@@ -99,7 +104,11 @@ public nonisolated final class AgentActivityLineConnection: Sendable {
             return true
         }
         guard armed else { return }
-        guard let fd = Self.connect(path: path) else { return finish() }
+        let attempt = Self.connectDescriptor(path: path)
+        guard let fd = attempt.fd else {
+            state.withLock { $0.connectError = attempt.errno }
+            return finish()
+        }
         // Check the peer on this same descriptor before sending its first byte.
         if let acceptsServer {
             let peer = UnixSocketPeer(descriptor: fd)
@@ -256,17 +265,19 @@ public nonisolated final class AgentActivityLineConnection: Sendable {
     /// A connected unix socket to `path` (blocking, no SIGPIPE, close-on-exec,
     /// a bounded send), or nil when none answers. A local connect is answered
     /// at once.
-    static func connect(path: String) -> Int32? {
+    static func connect(path: String) -> Int32? { connectDescriptor(path: path).fd }
+
+    private static func connectDescriptor(path: String) -> (fd: Int32?, errno: Int32) {
         var address = sockaddr_un()
         address.sun_family = sa_family_t(AF_UNIX)
         let capacity = MemoryLayout.size(ofValue: address.sun_path)
-        guard path.utf8.count < capacity else { return nil }
+        guard path.utf8.count < capacity else { return (nil, ENAMETOOLONG) }
         withUnsafeMutableBytes(of: &address.sun_path) { buffer in
             buffer.copyBytes(from: path.utf8)
             buffer[path.utf8.count] = 0
         }
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
-        guard fd >= 0 else { return nil }
+        guard fd >= 0 else { return (nil, errno) }
         var one: Int32 = 1
         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
         var timeout = sendTimeout
@@ -279,10 +290,11 @@ public nonisolated final class AgentActivityLineConnection: Sendable {
             }
         }
         guard connected == 0 else {
+            let err = errno
             close(fd)
-            return nil
+            return (nil, err)
         }
-        return fd
+        return (fd, 0)
     }
 
     /// Sends one request line and returns the first reply line, or throws
