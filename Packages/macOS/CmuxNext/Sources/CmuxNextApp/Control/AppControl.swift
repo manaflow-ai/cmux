@@ -4,7 +4,7 @@ import CmuxNextAgentPane
 import CmuxNextBridge
 import CmuxNextBrowser
 import CmuxNextBrowserImport
-public import CmuxNextControl
+public import CmuxNextCloud; import CmuxNextControl
 import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextErrorJournal
@@ -82,7 +82,7 @@ final class AppControl {
 
     func start(registry: ActionRegistry, settings: SettingsController, launch: LaunchIdentity, services: AppServices, afterFirstFrame: @escaping @MainActor () async -> Void) async throws {
         await settings.waitForLoad(atLeast: 1)
-        let service = try await ControlService.startAfterFirstFrame(firstFrame: { await afterFirstFrame(); DebugTimings.markLaunch("control.first_frame_seen") }, registry: registry, settings: settings, launch: launch, frameSource: frames, watchdog: watchdog, sessionConsent: .forNightly(launch: launch, auth: services.cloud.auth) { await CmuxDialogCenter.shared.askConsent(title: $0, lines: $1, allow: $2, deny: $3, identifier: "session-consent") }, helpers: (services.pages.provider(.remoteLayer) as? RemoteLayerPageService)?.panes.helpers.admission(link: services.daemon.cloudAPILink, launch: launch) ?? .none); DebugTimings.markLaunch("control.socket_bound")
+        let service = try await ControlService.startAfterFirstFrame(firstFrame: { await afterFirstFrame(); DebugTimings.markLaunch("control.first_frame_seen") }, registry: registry, settings: settings, launch: launch, frameSource: frames, watchdog: watchdog, sessionConsent: .forNightly(launch: launch, isProductionAuth: services.cloud.auth.configuration.isProductionAuth, nightly: { @MainActor [auth = services.cloud.auth] in await auth.awaitRestored(); let c = auth.configuration; return SessionConsentResponder.Nightly(stackProjectID: c.stackProjectID, apiOrigin: c.apiBaseURL.absoluteString, authWebOrigin: c.authWebOrigin.absoluteString, signedIn: auth.isSignedIn, accountEmail: auth.user?.primaryEmail) }, dialog: { await CmuxDialogCenter.shared.askConsent(title: $0, lines: $1, allow: $2, deny: $3, identifier: "session-consent") }, mint: { [auth = services.cloud.auth] call in guard let tokens = try? await auth.tokens(), var origin = URLComponents(url: call.url, resolvingAgainstBaseURL: false) else { return (0, Data()) }; (origin.path, origin.query) = ("", nil); guard let url = origin.url, let ans = try? await InstallHTTPTransport(baseURL: url, buildSpace: auth.configuration.buildSpace, machineIO: auth.machineIO).post(call.url.path, json: call.body, bearer: tokens.access, headers: ["X-Stack-Refresh-Token": tokens.refresh]) else { return (0, Data()) }; return (ans.status, ans.body) }), helpers: (services.pages.provider(.remoteLayer) as? RemoteLayerPageService)?.panes.helpers.admission(link: services.daemon.cloudAPILink, launch: launch) ?? .none); DebugTimings.markLaunch("control.socket_bound")
         self.service = service; DebugTimings.markLaunch("control.socket_bound")
         let budget = ActionBudgetReporter(monitor: services.actionBudget, naming: ActionReportNaming(catalog: Set(registry.descriptors.map(\.id.rawValue))), overBudget: watchdog.overBudget, sampling: recordsTaskBudgets, logsRuns: ControlService.isDebugBuild); actionBudget = budget
         services.restartControlListener = { [weak service] in try service?.restartListener() }

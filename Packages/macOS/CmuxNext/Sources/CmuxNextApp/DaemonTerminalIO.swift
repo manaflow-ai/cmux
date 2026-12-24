@@ -281,8 +281,8 @@ nonisolated final class DaemonTerminalIO: TerminalIO {
         case .output(let data): .output(data)
         case .exited: .exited
         case .status(let status): .status(Self.connection(status))
-        case .sizing(let notice): .sizedFor(notice.map(TerminalSharingMap.sizedFor))
-        case .sharing(let state, let participant): .sizeSharing(TerminalSharingMap.sharing(state, participant: participant))
+        case .sizing(let notice): .sizedFor(notice.map { TerminalSharingMap.sizedFor(.init(ownerName: $0.ownerName, ownerKind: $0.ownerKind, sameDevice: $0.sameDevice, cols: $0.cols, rows: $0.rows, fixedSize: $0.fixedSize, takeOverSetsLatest: $0.takeOverSetsLatest)) })
+        case .sharing(let s, let participant): .sizeSharing(TerminalSharingMap.sharing(.init(cols: s.cols, rows: s.rows, owners: s.owners, policyMode: s.policy?.mode, reason: s.reason, participants: s.participants.map { .init(id: $0.id, deviceKind: $0.deviceKind, deviceName: $0.deviceName, displayName: $0.displayName, deviceID: $0.deviceID, cols: $0.viewport?.cols, rows: $0.viewport?.rows) }), participant: participant))
         case .digest(let d): .screenDigest(.init(version: d.version, alternate: d.alternate, columns: d.cols, rows: d.rows, cursorX: d.cursorX, cursorY: d.cursorY, rowHashes: d.rowHashes))
         }
     }

@@ -38,7 +38,7 @@ extension AppControl {
             .cloudRelay("cloud.automation", seconds: 30, disabledFeatures: { services.registry.disabledFeatures }, relay: CloudCLICall(cli: services.bundledCLI).automationRelay(signedIn: services.cloud.auth)),
             .cloudRelay("cloud.apps", seconds: 35, disabledFeatures: { services.registry.disabledFeatures }, relay: CloudCLICall(cli: services.bundledCLI).appsRelay(signedIn: services.cloud.auth)),
         ])
-        CaptureAuthControl().register(on: service?.router, remote: services.cmuxRemote.capture) { [weak services] in services?.cloud.auth }
+        CaptureAuthControl().register(on: service?.router, remote: services.cmuxRemote.capture) { [weak services] prepare, leaseID, bundleID in if let leaseID, let bundleID, let auth = services?.cloud.auth { return await auth.captureAuthCleanup(phase: prepare ? .prepare : .cleanup, leaseID: leaseID, requestedBundleIdentifier: bundleID) }; return CaptureAuthCleanupResult.failure(.invalidLease) }
         registerCloudEnvironmentMethods(services)
         registerVMAgentKeyMethods(services)
         // `cmux auth token` (cmux-platform#111) and `cmux auth handoff`: methods in CmuxNextControl, Cloud calls in CmuxNextCloud and cmux-tui.

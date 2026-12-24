@@ -229,9 +229,9 @@ import Testing
         // guard refuses local and plain-http URLs outright, cached or not (70976f18493).
         let art = try #require(URL(string: "https://cover-\(UUID().uuidString).invalid/cover.png"))
         let media = BrowserMediaState(title: "Weightless", artworkURL: art, isPlaying: true, position: 60, duration: 480)
-        let source = BrowserTabsNowPlaying()
+        let source = BrowserTabsNowPlaying(labels: SidebarNowPlaying.Labels(play: BrowserMediaStrings.play, pause: BrowserMediaStrings.pause, previous: BrowserMediaStrings.previous, next: BrowserMediaStrings.next, pictureInPicture: BrowserMediaStrings.pictureInPicture, exitPictureInPicture: BrowserMediaStrings.exitPictureInPicture, reveal: BrowserMediaStrings.goToTab))
         source.artworkRetry = .milliseconds(200)
-        source.follow(sessions: { [NowPlayingSession(tab: tab.id, media: media)] }, tab: { _ in tab })
+        source.follow(sessions: { [NowPlayingSession(tab: tab.id, media: media)] }, sendMedia: { _, cmd in await tab.media(cmd) }, fetchArtwork: { _, url in await tab.fetchFavicon(url) })
         // Read the way the card is fed: the model reads the source again only when it changes.
         let model = SidebarModel()
         let following = model.followNowPlaying(source, enabled: { true })
