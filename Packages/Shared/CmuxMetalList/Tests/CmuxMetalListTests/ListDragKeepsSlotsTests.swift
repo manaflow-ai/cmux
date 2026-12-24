@@ -58,6 +58,26 @@ import Testing
         engine.endDrag(drop: false)
     }
 
+    /// `dragSourceOpacity`: the lifted row's own slot shows the row dimmed, as the phone's UIKit list keeps its drag
+    /// source's cell at half opacity (the parity run's video at 69ac7ef7: the Metal list left the slot empty).
+    @MainActor @Test func theSourceSlotShowsTheRowDimmed() {
+        let delegate = DropsWithoutAnimation()
+        let engine = engine(delegate, motion: .none)
+        engine.dragSourceOpacity = 0.5
+        #expect(engine.beginDrag(rowID: "a0", at: CGPoint(x: 50, y: 60)))
+        _ = engine.moveDrag(to: CGPoint(x: 50, y: 230))
+        let frame = engine.frame(at: 2)
+        let source = frame.rows.filter { $0.id == "a0" && !$0.isLifted }
+        #expect(source.count == 1)
+        #expect(source.first?.origin.y == 40)
+        #expect(source.first?.opacity == 0.5)
+        #expect(frame.rows.first { $0.isLifted }?.id == "a0")
+        engine.endDrag(drop: false)
+        // Once the drag ends the row is drawn whole again, once.
+        let after = engine.frame(at: 3).rows.filter { $0.id == "a0" }
+        #expect(after.count == 1 && after.first?.opacity == 1)
+    }
+
     @MainActor @Test func overItsOwnSlotTheHalvesNameTheRowsAroundIt() {
         let delegate = DropsWithoutAnimation()
         let engine = engine(delegate, motion: .none)

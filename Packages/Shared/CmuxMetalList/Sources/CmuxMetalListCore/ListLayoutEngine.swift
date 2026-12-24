@@ -139,6 +139,9 @@ public final class ListLayoutEngine {
     /// unspecified intent, as the phone's UIKit Workspaces list does. Off: the rows part around a gap that follows the
     /// row (the Mac sidebar).
     public var dragKeepsSlots = false
+    /// With `dragKeepsSlots`, the lifted row's own slot shows the row at this opacity, as a UICollectionView keeps its
+    /// drag source's cell, dimmed (the phone's UIKit Workspaces list: 0.5); nil, the slot stays empty.
+    public var dragSourceOpacity: Double?
     /// A mark the host places in the list's content (the drop line between still rows): drawn over the rows'
     /// highlights and under every row, so a lifted row passes over it. Content coordinates: a slot frame's y plus
     /// `offset`.
@@ -911,7 +914,8 @@ public final class ListLayoutEngine {
         func place(_ index: Int) {
             let item = items[index]
             let id = item.row.id
-            guard !placed.contains(id), drag?.id != id else { return }
+            let isSource = drag?.id == id
+            guard !placed.contains(id), !isSource || (dragKeepsSlots && dragSourceOpacity != nil) else { return }
             guard let display = cache[id] else {
                 frame.blankRows += 1
                 return
@@ -924,7 +928,8 @@ public final class ListLayoutEngine {
             drawn[id] = y
             var visible = ListVisibleRow(
                 id: id, index: index, row: item.row, display: display, origin: CGPoint(x: 0, y: y),
-                opacity: CGFloat((state?.opacity.value ?? 1) * (track?.opacity.value(at: time) ?? 1)),
+                opacity: CGFloat((state?.opacity.value ?? 1) * (track?.opacity.value(at: time) ?? 1)
+                    * (isSource ? dragSourceOpacity ?? 1 : 1)),
                 scale: CGFloat(state?.scale.value ?? 1),
                 overrides: [:], fadingOut: [], hidden: hidden[id] ?? [],
                 isLifted: false, under: [])
