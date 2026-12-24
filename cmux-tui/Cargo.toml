@@ -18,6 +18,7 @@ resolver = "2"
 members = [
     "crates/cmux-workspace-hack",
     "crates/acpmux",
+    "crates/acpmux-flows",
     "crates/cmux-bytes",
     "crates/cmux-pool-pod",
     "crates/cmux-terminal-host-protocol",
@@ -265,6 +266,7 @@ members = [
 ]
 default-members = [
     "crates/acpmux",
+    "crates/acpmux-flows",
     "crates/acpmux-core",
     "crates/acpmux-client",
     "crates/acpmux-list-types",

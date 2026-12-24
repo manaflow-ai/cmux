@@ -9,6 +9,8 @@ use reqwest::{Client, RequestBuilder, Url};
 use serde::Deserialize;
 use tokio::time::Instant;
 
+use acpmux_flows::device_poll::{Poll, Reply, Step, TokenAnswer, Wait};
+
 use super::{Failure, KimiRegion, Provider, Record, now};
 
 const GROK_CLIENT: &str = "b1a00492-073a-47ea-816f-4c329264a828";
@@ -283,17 +285,20 @@ impl OAuth {
 
     pub async fn poll(&self, provider: Provider, challenge: Challenge) -> Result<Record, Failure> {
         let http = self.http()?;
-        let mut interval = challenge.interval;
+        // What to wait, what each answer means and which failure stands: a pure machine
+        // (`acpmux-flows` `device_poll`, played on a virtual clock in its `tests/connect.rs`).
+        let mut poll = Poll::new(challenge.interval, provider == Provider::Copilot);
         let token_url = self.token_url(provider, challenge.region);
-        let mut retried_non_json = false;
         loop {
             let seconds_left = challenge.expires_at.saturating_sub(now()).max(0) as u64;
-            let next = Instant::now() + interval.min(Duration::from_secs(seconds_left));
-            if next >= challenge.deadline {
-                tokio::time::sleep_until(challenge.deadline).await;
-                return Err("expired_token");
+            let until_deadline = challenge.deadline.saturating_duration_since(Instant::now());
+            match poll.next_wait(until_deadline, seconds_left) {
+                Wait::ThenExpire(_) => {
+                    tokio::time::sleep_until(challenge.deadline).await;
+                    return Err("expired_token");
+                }
+                Wait::ThenSend(wait) => tokio::time::sleep(wait).await,
             }
-            tokio::time::sleep_until(next).await;
             if now() >= challenge.expires_at {
                 return Err("expired_token");
             }
@@ -320,47 +325,33 @@ impl OAuth {
                 })),
             };
             let response = request.header("Accept", "application/json").send().await;
-            let response = match response {
-                Ok(response) => response,
-                Err(error) if error.is_timeout() || error.is_connect() => {
-                    interval = (interval * 2).min(Duration::from_secs(900));
-                    continue;
-                }
-                Err(_) => return Err("network"),
-            };
-            if response.status().is_server_error() {
-                interval = (interval * 2).min(Duration::from_secs(900));
-                continue;
-            }
-            if response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
-                interval = (interval + Duration::from_secs(5)).min(Duration::from_secs(900));
-                continue;
-            }
-            let ok = response.status().is_success();
-            let token: TokenReply = match response.json().await {
-                Ok(token) => token,
-                Err(_) if !retried_non_json => {
-                    retried_non_json = true;
-                    continue;
-                }
-                Err(_) => return Err("bad_reply"),
-            };
-            retried_non_json = false;
-            match token.error.as_deref() {
-                Some("authorization_pending") => {}
-                Some("slow_down") => {
-                    interval = (interval + Duration::from_secs(5))
-                        .max(Duration::from_secs(token.interval.unwrap_or(0).min(900)));
-                }
-                Some("access_denied") => return Err("access_denied"),
-                Some("enterprise_server" | "github_enterprise_server")
-                    if provider == Provider::Copilot =>
+            let (answer, token) = match response {
+                Err(error) => (
+                    Reply::Unanswered { retryable: error.is_timeout() || error.is_connect() },
+                    None,
+                ),
+                // A server error or a 429 is decided on its status: its body is not read.
+                Ok(response)
+                    if response.status().is_server_error()
+                        || response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS =>
                 {
-                    return Err("enterprise_server");
+                    (Reply::Answered { status: response.status().as_u16(), body: None }, None)
                 }
-                Some("expired_token") => return Err("expired_token"),
-                Some(_) => return Err("provider_error"),
-                None if ok => {
+                Ok(response) => {
+                    let status = response.status().as_u16();
+                    let token: Option<TokenReply> = response.json().await.ok();
+                    let body = token.as_ref().map(|token| TokenAnswer {
+                        error: token.error.clone(),
+                        interval: token.interval,
+                    });
+                    (Reply::Answered { status, body }, token)
+                }
+            };
+            match poll.on_reply(&answer) {
+                Step::Continue => {}
+                Step::Fail(code) => return Err(code),
+                Step::Done => {
+                    let Some(token) = token else { return Err("bad_reply") };
                     let mut record = token.record(provider, None)?;
                     record.region = challenge.region;
                     record.device_id = challenge.device_id;
@@ -388,7 +379,6 @@ impl OAuth {
                     }
                     return Ok(record);
                 }
-                None => return Err("provider_error"),
             }
         }
     }

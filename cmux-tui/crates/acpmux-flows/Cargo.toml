@@ -1,0 +1,19 @@
+[package]
+name = "acpmux-flows"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Pure state machines of acpmux's user flows (picker load, sign-in, connect, account switch) and their millisecond contract-test harness"
+
+# Pure: no async runtime, no network, no clock. acpmux runs the IO around these machines; the
+# contract tests (tests/*.rs) drive the same machines with a fake transport and a virtual clock.
+[dependencies]
+serde = { workspace = true, features = ["derive"] }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+
+[lints]
+workspace = true
