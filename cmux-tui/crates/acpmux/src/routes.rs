@@ -592,28 +592,13 @@ fn validate_contents(file: &RouteFile) -> Result<(), RouteError> {
                 .into(),
         ));
     }
-    if file.kind == RouteKind::ClaudeToken {
-        if file.secret.is_none() || file.families.as_slice() != ["claude"] {
-            return Err(RouteError::BadParams(
-                "a claude-token route serves claude and needs secret (keychain:ITEM)".into(),
-            ));
-        }
-        if file.health_url.is_some()
-            || file.anthropic_base_url.is_some()
-            || file.openai_base_url.is_some()
-            || !file.headers.is_empty()
-            || file.auth.is_some()
-        {
-            return Err(RouteError::BadParams(
-                "a claude-token route does not accept custom URLs, headers or auth".into(),
-            ));
-        }
-    }
+    claude_token::validate(file)?;
     crate::route_account::validate(file)
 }
 
-const CLAUDE_TOKEN_NOTES: &str =
-    "claude setup-token: serves Claude chats on this Mac and Cloud machines' Claude agents";
+#[path = "route_claude_token.rs"]
+mod claude_token;
+use claude_token::NOTES as CLAUDE_TOKEN_NOTES;
 
 fn file_from_toml(text: &str) -> Result<RouteFile, RouteError> {
     let mut file: RouteFile =
@@ -1038,9 +1023,7 @@ pub fn add(
     let mut file = file.clone();
     file.credential_instance = None;
     if replace && let Ok(previous) = find(dir, id) {
-        if previous.file.kind == RouteKind::ClaudeToken && file.kind != RouteKind::ClaudeToken {
-            return Err(RouteError::BadParams("sign in with Claude Code on this machine".into()));
-        }
+        claude_token::allow_replace(&previous.file, &file)?;
         if previous.file.kind == file.kind {
             let same_provider = previous.file.provider() == file.provider();
             let changed_key =
