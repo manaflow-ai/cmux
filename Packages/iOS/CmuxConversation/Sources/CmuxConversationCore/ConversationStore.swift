@@ -389,12 +389,15 @@ public final class ConversationStore {
         // Under a transcript only: alone, one line would read as the whole conversation.
         guard !notified.isEmpty, isAtNewest, messages.contains(where: { $0.seq != nil }) else { return false }
         var added = false
-        for row in notified where indexByID[row.id] == nil {
+        let now = Date()
+        for var row in notified where indexByID[row.id] == nil {
             let theirs = messages.suffix(Self.notifiedLookback).filter { $0.seq != nil && $0.senderID == row.senderID }
             // A notification is posted after its message was sent: one posted before the newest
             // message here is about that one or an earlier one.
             if let newest = theirs.last, row.sentAt <= newest.sentAt { continue }
             if theirs.contains(where: { Self.sameText(row, $0) }) { continue }
+            // The sender's clock may be ahead: what the person sends next still goes under it.
+            row.sentAt = min(row.sentAt, now)
             upsert(row)
             notifiedRowIDs.insert(row.id)
             added = true
